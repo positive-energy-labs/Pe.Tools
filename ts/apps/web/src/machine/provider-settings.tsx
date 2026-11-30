@@ -1,3 +1,4 @@
+import type { Lane } from "@pe/agent-contracts/pea-session";
 import { useState, type FormEvent } from "react";
 import type {
   AgentSettingsAct,
@@ -17,14 +18,7 @@ import { Terminal } from "lucide-react";
 import { ProviderMark } from "#/components/lang/provider-mark";
 import { AgentSettingsForm, type ApplySetting } from "./settings-fields";
 import { ProviderDetailView } from "./provider-parts";
-import {
-  credentialAndRouteSummary,
-  isProviderReady,
-  providerStateBadge,
-  readGatewayState,
-  visibleProviders,
-  type OfferedModel,
-} from "./provider-model";
+import { laneForProvider, laneBadge, readGatewayState } from "./provider-model";
 
 const refusal = (locked: boolean) => (locked ? "Wait for the provider to be ready." : undefined);
 
@@ -33,11 +27,7 @@ const formValue = (event: FormEvent<HTMLFormElement>, name: string) =>
 
 function isPrimaryEngine(row: ProviderReading): boolean {
   return (
-    row.id === "codex" ||
-    row.id === "pea-claude" ||
-    row.enabled ||
-    row.installed === true ||
-    row.id !== row.driver
+    row.inference !== undefined || row.enabled || row.installed === true || row.id !== row.driver
   );
 }
 
@@ -46,14 +36,14 @@ export function ProviderSettings({
   disabled,
   staleError,
   apply,
-  models,
+  lanes,
   initialProviderId,
 }: {
   snapshot: AgentSettingsSnapshot;
   disabled: boolean;
   staleError?: string;
   apply: (act: AgentSettingsAct) => Promise<void>;
-  models?: readonly OfferedModel[];
+  lanes?: readonly Lane[];
   /** Open a single engine's detail directly instead of the compact picker. */
   initialProviderId?: string;
 }) {
@@ -63,7 +53,7 @@ export function ProviderSettings({
   const [adding, setAdding] = useState<string>();
   const [openExtra, setOpenExtra] = useState<string | null>(null);
 
-  const rows = visibleProviders(snapshot);
+  const rows = snapshot.providers ?? [];
   const allRows = snapshot.providers ?? [];
   const provider = selectedId ? allRows.find(({ id }) => id === selectedId) : undefined;
   const locked = busy || disabled;
@@ -91,8 +81,11 @@ export function ProviderSettings({
       ?.fields.filter(({ path }) => !provider?.lockedFields?.includes(path[0])) ?? [];
 
   const gateway = readGatewayState(snapshot);
-  const enabledCount = rows.filter((row) => row.enabled).length;
-  const readyCount = rows.filter((row) => isProviderReady(row, models)).length;
+  const enabledCount = lanes?.filter(({ state }) => state.is !== "off").length ?? 0;
+  const readyCount = lanes?.filter(({ state }) => state.is === "ready").length ?? 0;
+  const creatable = snapshot.spec.drivers.filter(({ driver }) =>
+    snapshot.creatableDrivers?.includes(driver),
+  );
   const activeGateway = gateway.configured || gateway.applied;
 
   const primaryRows = rows.filter(isPrimaryEngine);
@@ -101,7 +94,8 @@ export function ProviderSettings({
   const displayedOther = primaryRows.length > 0 ? otherRows : [];
 
   const renderEngineRow = (row: ProviderReading) => {
-    const badge = providerStateBadge(row, models);
+    const lane = laneForProvider(row, lanes);
+    const badge = row.inference ? laneBadge(lane) : { text: "Outside Pea" };
     const facts = [row.version, row.enabled && row.account ? row.account : null].filter(Boolean);
     const openDetail = () => {
       setSelectedId(row.id);
@@ -125,7 +119,9 @@ export function ProviderSettings({
           meta={<span data-tone={badge.tone}>{badge.text}</span>}
           sub={
             <span className="flex min-w-0 items-center justify-between gap-2">
-              <span className="min-w-0 truncate text-ink-2">{credentialAndRouteSummary(row)}</span>
+              <span className="min-w-0 truncate text-ink-2">
+                {lane?.state.is === "needs" ? lane.state.what : lane?.label}
+              </span>
               <span
                 className="shrink-0"
                 onClick={(event) => event.stopPropagation()}
@@ -201,10 +197,13 @@ export function ProviderSettings({
         <ProviderDetailView
           provider={provider}
           fields={fields}
-          gatewayModels={snapshot.gatewayModels}
-          models={models}
+          lane={laneForProvider(provider, lanes)}
           save={save}
           locked={locked}
+          onFixGateway={() => {
+            setSelectedId(null);
+            setOpenExtra("defaults");
+          }}
           onBack={() => {
             setSelectedId(null);
             setError(undefined);
@@ -229,20 +228,22 @@ export function ProviderSettings({
           </Section>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <ListPopup
-              anchor="trigger"
-              aria-label="Provider drivers"
-              triggerLabel="Add provider instance"
-              trigger="Add instance"
-              items={snapshot.spec.drivers}
-              keyOf={(row) => row.driver}
-              labelOf={(row) => row.label}
-              row={(row) => ({ label: row.label })}
-              empty="No provider drivers"
-              searchAbove={7}
-              disabled={locked}
-              onPick={({ driver }) => setAdding(driver)}
-            />
+            {creatable.length ? (
+              <ListPopup
+                anchor="trigger"
+                aria-label="Provider drivers"
+                triggerLabel="Add provider instance"
+                trigger="Add instance"
+                items={creatable}
+                keyOf={(row) => row.driver}
+                labelOf={(row) => row.label}
+                row={(row) => ({ label: row.label })}
+                empty="No provider drivers"
+                searchAbove={7}
+                disabled={locked}
+                onPick={({ driver }) => setAdding(driver)}
+              />
+            ) : null}
             {activeGateway ? (
               <FactChip title={`Gateway tools configured at ${activeGateway}/v1/mcp`}>
                 gateway tools configured

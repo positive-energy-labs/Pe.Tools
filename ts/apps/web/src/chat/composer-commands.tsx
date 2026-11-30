@@ -1,6 +1,7 @@
 // The typed layer: one "/" menu with the composer's own commands and the engine's commands and
 // skills together. A composer command opens the composer's own control at its own mark, and its
 // word is the word that control uses; an engine command or skill is text Pea receives.
+import type { LaneId } from "@pe/agent-contracts/pea-session";
 import { ComposerCommands } from "@pe/agent-contracts/pea-session";
 import { filterItems, listOf, type Collection } from "@pe/kit/lang/collection";
 import { ListPopup } from "@pe/kit/lang/list-popup";
@@ -65,7 +66,7 @@ const decode = Schema.decodeUnknownOption(ComposerCommands);
 const SkillIcon = MENTION_KINDS.skill.icon;
 
 export function useComposerCommands({
-  instanceId,
+  lane,
   text,
   prefilled,
   area,
@@ -74,7 +75,7 @@ export function useComposerCommands({
   run,
   refuse,
 }: {
-  instanceId: string | undefined;
+  lane: LaneId | undefined;
   text: string;
   /** A status word's command covers the draft: only composer commands are offered, since an
    *  engine command or skill would replace the draft it covers. */
@@ -87,7 +88,7 @@ export function useComposerCommands({
   refuse: (reason: string) => void;
 }) {
   const { reading } = useEnvironmentReading(
-    instanceId ? { kind: "agent-composer-commands", instanceId } : null,
+    lane ? { kind: "agent-composer-commands", lane } : null,
   );
   const engine = listOf(reading, (value) => {
     const decoded = decode(value);
@@ -165,7 +166,7 @@ export function useComposerCommands({
         }}
         aria-label="Commands"
         items={rows}
-        status={instanceId && !prefilled ? engine.status : undefined}
+        status={lane && !prefilled ? engine.status : undefined}
         failure={engine.failure}
         keyOf={({ name }) => name}
         labelOf={({ name }) => name}

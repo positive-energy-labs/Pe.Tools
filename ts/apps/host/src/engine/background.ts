@@ -5,7 +5,7 @@ import { openHostEngine, type InferencePlan } from "./production.ts";
 
 export type SessionEnginePort = Pick<
   SessionEngine,
-  "handle" | "assets" | "observeRoster" | "observeSession" | "observeModels" | "observeCommands"
+  "handle" | "assets" | "observeRoster" | "observeSession" | "observeLanes" | "observeCommands"
 > & {
   readSession(
     ref: Parameters<SessionEngine["readSession"]>[0],
@@ -123,7 +123,7 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
     },
     assets: { stage: (input) => Effect.suspend(() => ready?.assets.stage(input) ?? unavailable) },
     observeRoster: (emit) => observe(emit, (owner) => owner.observeRoster(emit)),
-    observeModels: (emit) => observe(emit, (owner) => owner.observeModels(emit)),
+    observeLanes: (emit) => observe(emit, (owner) => owner.observeLanes(emit)),
     observeCommands: (id, emit) => observe(emit, (owner) => owner.observeCommands(id, emit)),
     observeSession: (ref, emit) => observe(emit, (owner) => owner.observeSession(ref, emit)),
     readSession: (ref) =>

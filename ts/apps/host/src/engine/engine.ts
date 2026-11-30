@@ -1,27 +1,42 @@
 import { createHash, randomUUID } from "node:crypto";
 import { normalize } from "node:path";
-import { Clock, DateTime, Effect, FiberSet, Result, Schema, type Scope, Stream } from "effect";
+import {
+  Clock,
+  DateTime,
+  Deferred,
+  Effect,
+  FiberSet,
+  Result,
+  Schema,
+  type Scope,
+  Stream,
+} from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import {
   SessionRef,
   type AgentHandle,
-  type AgentModels,
+  type LaneId,
+  type Lanes,
+  type Model,
   type AssetPort,
   type AssetRef,
   type ComposerCommands,
   type MessageDraft,
-  type ModelChoice,
-  type ModelTrait,
+  type LaneChoice,
   type Outcome,
   type RunRef,
   type SessionRow,
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
+import type { AppliedGatewayCatalog } from "./gateway-models.ts";
 import {
-  gatewayModelRefusal,
-  offerGatewayModels,
-  type AppliedGatewayCatalog,
-} from "./gateway-models.ts";
+  laneRoutes,
+  laneState,
+  refusedLane,
+  type LaneRoutes,
+  type LaneRoute,
+  type LaneResult,
+} from "./lanes.ts";
 import { connectT3 } from "./rpc.ts";
 import { providerRuntime } from "./provider-wire.ts";
 import { BindingProjection, makeBindingFeed } from "./binding-feed.ts";
@@ -30,13 +45,14 @@ import { startSidecar } from "./sidecar.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import { sessionRows, ThreadView, type ViewChange } from "./view.ts";
 import * as Wire from "./wire.ts";
-import { builtInClaude, managedClaude } from "./provider-ids.ts";
 
 export interface EngineOptions {
   readonly baseDir: string;
   readonly workspaceRoot: string;
   readonly env?: NodeJS.ProcessEnv;
-  readonly model?: typeof Wire.ModelSelection.Type;
+  readonly defaultChoice?: LaneChoice;
+  readonly saveDefault?: (choice: LaneChoice) => Effect.Effect<void, unknown>;
+  readonly routes?: LaneRoutes;
   readonly gatewayCatalog?: AppliedGatewayCatalog;
   readonly recordFrame?: (frame: string) => void;
   readonly bindRuns?: (feed: RunBindingFeed) => Effect.Effect<
@@ -62,60 +78,13 @@ const samePath = (left: string, right: string) => {
 const stableId = (...parts: string[]) =>
   createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 const wireJson = Schema.decodeUnknownEffect(Schema.Json);
-const retiredClaude =
-  "This session uses the retired Claude instance. Start a new thread to use Claude.";
+const retiredProvider =
+  "This thread uses an unmanaged engine instance. Start a new thread to use Pea.";
 const waitBeforeRetry = Effect.sleep("750 millis");
 const creation = { createdBy: "user", creationSource: "web" } as const;
 const imageMimeTypes = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"]);
 const pendingAssetLifetime = 24 * 60 * 60 * 1000;
 const maxStagedAssets = 1024;
-
-function modelTrait(
-  descriptor: NonNullable<
-    NonNullable<typeof Wire.ProviderModel.Type.capabilities>["optionDescriptors"]
-  >[number],
-): ModelTrait {
-  const { id, label } = descriptor;
-  if (descriptor.type === "boolean")
-    return { id, label, kind: "boolean", defaultValue: descriptor.currentValue ?? false };
-  const defaultValue =
-    descriptor.currentValue ?? descriptor.options.find((option) => option.isDefault)?.id;
-  return {
-    id,
-    label,
-    kind: "select",
-    choices: descriptor.options.map(({ id, label }) => ({ id, label })),
-    ...(defaultValue !== undefined ? { defaultValue } : {}),
-  };
-}
-
-export function catalogModels(
-  providers: Extract<typeof Wire.ConfigFrame.Type, { type: "snapshot" }>["config"]["providers"],
-  includeHiddenOptions = false,
-): AgentModels["models"] {
-  return providers
-    .filter(({ enabled, instanceId }) => enabled && instanceId !== builtInClaude)
-    .flatMap((provider) =>
-      provider.models.map(({ slug, name, capabilities }) => {
-        const descriptors = capabilities?.optionDescriptors?.filter(
-          ({ id }) => includeHiddenOptions || id.toLowerCase() !== "ultracode",
-        );
-        return {
-          instanceId: provider.instanceId,
-          provider:
-            provider.instanceId === managedClaude
-              ? "Claude"
-              : provider.instanceId === "codex"
-                ? "Codex"
-                : (provider.displayName ?? provider.instanceId),
-          model: slug,
-          label: name,
-          enabled: provider.availability !== "unavailable",
-          ...(descriptors?.length ? { traits: descriptors.map(modelTrait) } : {}),
-        };
-      }),
-    );
-}
 
 class ModelCatalogEnded extends Schema.TaggedError<ModelCatalogEnded>()("ModelCatalogEnded", {}) {}
 class ReloadProjection extends Schema.TaggedError<ReloadProjection>()("ReloadProjection", {}) {}
@@ -237,19 +206,14 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   };
   const threads = new Map<SessionRef, typeof Wire.ShellThread.Type>();
   const projects = new Map<string, typeof Wire.Project.Type>();
-  const projectObservers = new Set<() => void>();
   const workspaceProject = () =>
     [...projects.values()].find(({ workspaceRoot }) =>
       samePath(workspaceRoot, options.workspaceRoot),
     );
-  const projectChanged = () => {
-    for (const emit of projectObservers) emit();
-  };
   const rememberProject = (project: typeof Wire.Project.Type) => {
     const current = projects.get(project.id);
     if (current && DateTime.isGreaterThan(current.updatedAt, project.updatedAt)) return;
     projects.set(project.id, project);
-    projectChanged();
   };
   const rosterObservers = new Set<Observed<readonly SessionRow[]>>();
   const parentTitleObservers = new Set<() => void>();
@@ -307,7 +271,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       for (const item of [...frame.snapshot.threads, ...archive.threads])
         threads.set(item.id, item);
       for (const project of frame.snapshot.projects) projects.set(project.id, project);
-      projectChanged();
       shellSequence = frame.snapshot.snapshotSequence;
       archiveSequence = archive.snapshotSequence;
       rosterReady = true;
@@ -337,7 +300,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           break;
         case "project.removed":
           projects.delete(frame.projectId);
-          projectChanged();
           break;
       }
     }
@@ -594,7 +556,9 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     let parentTitle: string | undefined;
     const publish = (view: ThreadView) => {
       parentTitle = parentTitleOf(view);
-      emit({ snapshot: view.snapshot(parentTitle) });
+      emit({
+        snapshot: view.snapshot(parentTitle, byInstance(view.modelSelection.instanceId)?.lane),
+      });
     };
     const parentTitleChanged = () => {
       if (current && parentTitleOf(current) !== parentTitle) publish(current);
@@ -649,8 +613,22 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     };
   };
 
-  const defaultModel = () => workspaceProject()?.defaultModelSelection ?? options.model;
-  const rawCatalog = (includeHiddenOptions = false) =>
+  const gateway = options.gatewayCatalog;
+  const routes = laneRoutes(
+    options.routes ?? {
+      codex: { gateway: "", credential: "subscription" },
+      claude: { gateway: "", credential: "subscription" },
+    },
+  );
+  const byLane = (id: LaneId | undefined) => routes.find(({ lane }) => lane.id === id);
+  function byInstance(id: string) {
+    return routes.find(({ instanceId }) => instanceId === id);
+  }
+  let defaultChoice = options.defaultChoice;
+  // Two managed lanes. A result is replaced only by a newer observed send on the same lane.
+  const results = new Map<LaneId, { order: number; result: LaneResult }>();
+  let sendOrder = 0;
+  const rawCatalog = () =>
     rpc.subscribeServerConfig({ workspaceSnapshotsOnDemand: true }).pipe(
       Stream.filterMap((frame) => {
         const providers =
@@ -659,145 +637,144 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             : frame.type === "providerStatuses"
               ? frame.payload.providers
               : undefined;
-        if (!providers) return Result.failVoid;
-        return Result.succeed(catalogModels(providers, includeHiddenOptions));
+        return providers ? Result.succeed(providers) : Result.failVoid;
       }),
     );
-
-  const gateway = options.gatewayCatalog;
-  const projectCatalog = (
-    raw: AgentModels["models"],
+  const projectLanes = (
+    providers: typeof Wire.Providers.Type,
     reading?: Effect.Success<AppliedGatewayCatalog["read"]>,
-  ) => ({
-    raw,
-    reading,
-    models: gateway ? offerGatewayModels(raw, gateway.routes, reading) : raw,
-  });
-  type Catalog = ReturnType<typeof projectCatalog>;
-  const catalog = (includeHiddenOptions = false) => {
-    const raw = rawCatalog(includeHiddenOptions);
-    return gateway
-      ? raw.pipe(
-          Stream.mapEffect((models) =>
-            Effect.map(gateway.read, (reading) => projectCatalog(models, reading)),
-          ),
-        )
-      : raw.pipe(Stream.map((models) => projectCatalog(models)));
-  };
-  const selectDefault = (
-    models: AgentModels["models"],
-    selection: typeof Wire.ModelSelection.Type | undefined,
-  ) => {
-    if (selection)
-      return models.some(
-        ({ instanceId, model, enabled }) =>
-          enabled && instanceId === selection.instanceId && model === selection.model,
-      )
-        ? selection
-        : undefined;
-    const first = models.find(
-      ({ instanceId, enabled }) => enabled && gateway?.routes.has(instanceId),
-    );
-    return first ? { instanceId: first.instanceId, model: first.model } : undefined;
-  };
-
-  const observeCatalog = () =>
-    gateway
-      ? rawCatalog().pipe(
-          Stream.concat(Stream.fail(new ModelCatalogEnded())),
-          Stream.zipLatestWith(
-            Stream.tick("5 seconds").pipe(
-              Stream.mapEffect(() => gateway.read),
-              Stream.changesWith((previous, current) => previous === current),
-            ),
-            projectCatalog,
-          ),
-        )
-      : catalog();
-
-  const observeModels = (emit: Observed<AgentModels>) => {
-    let models: AgentModels["models"] | undefined;
-    const publish = () => {
-      if (!models) return;
-      const selection = selectDefault(models, defaultModel());
-      emit({ models, ...(selection ? { defaultModel: selection } : {}) });
-    };
-    projectObservers.add(publish);
-    const fiber = observe(
-      observeCatalog().pipe(
-        Stream.runForEach((next) =>
-          Effect.sync(() => {
-            models = next.models;
-            publish();
-          }),
-        ),
-        Effect.catch(() =>
-          Effect.sync(() => {
-            models = undefined;
-            emit({ error: "The model catalog is unavailable" });
-          }),
-        ),
-        Effect.andThen(waitBeforeRetry),
-        Effect.forever,
-      ),
-    );
-    return () => {
-      projectObservers.delete(publish);
-      fiber.interruptUnsafe();
-    };
-  };
-  const readCatalog = Effect.fn("T3Engine.readModelCatalog")(function* () {
-    // A composer edit can carry forward an option already saved on the thread.
-    const head = yield* catalog(true).pipe(Stream.runHead, Effect.timeout("10 seconds"));
-    return head._tag === "Some" ? head.value : projectCatalog([]);
-  });
-  const offeredModel = (catalog: Catalog, choice: ModelChoice) =>
-    catalog.models.find(
-      (row) => row.enabled && row.instanceId === choice.instanceId && row.model === choice.model,
-    );
-  const unavailableModel = (catalog: Catalog, choice: ModelChoice, fallback: string) => {
-    const route = gateway?.routes.get(choice.instanceId);
-    if (!route) return fallback;
-    const reason = gatewayModelRefusal(route, catalog.reading, new Set([choice.model]));
-    return reason ? `${choice.model} is unavailable. ${reason}` : fallback;
-  };
-  const checkModel = (catalog: Catalog, choice: ModelChoice, fallback: string) => {
-    const selected = offeredModel(catalog, choice);
-    if (!selected) return unavailableModel(catalog, choice, fallback);
-    const optionsValid = choice.options?.every(({ id, value }) => {
-      const trait = selected.traits?.find((option) => option.id === id);
-      return trait?.kind === "boolean"
-        ? typeof value === "boolean"
-        : trait?.choices.some((option) => option.id === value);
+    includeHiddenOptions = false,
+  ): Lanes => {
+    const lanes = routes.map((entry) => {
+      const provider = providers.find(({ instanceId }) => instanceId === entry.instanceId);
+      const state = laneState(
+        entry,
+        provider,
+        gateway?.routes.get(entry.instanceId),
+        reading,
+        results.get(entry.lane.id)?.result,
+      );
+      if (state.is === "ready" && !includeHiddenOptions) {
+        const visible = ({ traits, ...model }: Model): Model => {
+          const offered = traits?.filter(({ id }) => id.toLowerCase() !== "ultracode");
+          return { ...model, ...(offered?.length ? { traits: offered } : {}) };
+        };
+        const [first, ...rest] = state.models;
+        return {
+          ...entry.lane,
+          state: { is: "ready" as const, models: [visible(first), ...rest.map(visible)] as const },
+        };
+      }
+      return { ...entry.lane, state };
     });
-    return optionsValid === false ? fallback : undefined;
+    const first = lanes.find(({ via, state }) => via.kind === "gateway" && state.is === "ready");
+    const fallback =
+      first?.state.is === "ready"
+        ? { lane: first.id, model: first.state.models[0].model }
+        : undefined;
+    const choice = defaultChoice ?? fallback;
+    return {
+      lanes,
+      ...(choice && offeredModel({ lanes }, choice) ? { default: choice } : {}),
+    };
   };
 
-  const gatewayModelReasons = gateway
-    ? Effect.fn("T3Engine.gatewayModelReasons")(function* () {
-        const current = yield* readCatalog().pipe(Effect.orElseSucceed(() => undefined));
-        const reasons = new Map<string, string>();
-        for (const [instanceId, route] of gateway.routes) {
-          if (current?.models.some((model) => model.instanceId === instanceId && model.enabled))
-            continue;
-          const ids = new Set(
-            current?.raw
-              .filter((model) => model.instanceId === instanceId)
-              .map(({ model }) => model),
-          );
-          const reason = !current
-            ? "The model catalog is unavailable."
-            : current.reading && !ids.size
-              ? "This engine has no models in its catalog."
-              : (gatewayModelRefusal(route, current.reading, ids) ??
-                "The engine runtime is unavailable.");
-          reasons.set(instanceId, reason);
-        }
-        return reasons;
-      })
-    : undefined;
+  type Evidence = readonly [
+    typeof Wire.Providers.Type,
+    Effect.Success<AppliedGatewayCatalog["read"]>?,
+  ];
+  const firstEvidence = yield* Deferred.make<void>();
+  let evidence: Evidence | undefined;
+  let laneReadFailed = false;
+  const laneObservers = new Set<Observed<Lanes>>();
+  const laneReading = () =>
+    laneReadFailed
+      ? { error: "The lane reading is unavailable" }
+      : evidence
+        ? projectLanes(...evidence)
+        : projectLanes([]);
+  const lanesChanged = () => {
+    const reading = laneReading();
+    for (const emit of laneObservers) emit(reading);
+  };
+  const providers = rawCatalog().pipe(Stream.concat(Stream.fail(new ModelCatalogEnded())));
+  const observations = gateway
+    ? providers.pipe(
+        Stream.zipLatestWith(
+          Stream.tick("5 seconds").pipe(
+            Stream.mapEffect(() => gateway.read),
+            Stream.changesWith((previous, current) => previous === current),
+          ),
+          (rows, reading): Evidence => [rows, reading],
+        ),
+      )
+    : providers.pipe(Stream.map((rows): Evidence => [rows]));
+  observe(
+    observations.pipe(
+      Stream.runForEach((next) =>
+        Effect.sync(() => {
+          evidence = next;
+          laneReadFailed = false;
+          Deferred.doneUnsafe(firstEvidence, Effect.void);
+          lanesChanged();
+        }),
+      ),
+      Effect.catch(() =>
+        Effect.sync(() => {
+          evidence = undefined;
+          laneReadFailed = true;
+          lanesChanged();
+        }),
+      ),
+      Effect.andThen(waitBeforeRetry),
+      Effect.forever,
+    ),
+  );
 
-  const observeCommands = (instanceId: string, emit: Observed<ComposerCommands>) => {
+  const observeLanes = (emit: Observed<Lanes>) => {
+    laneObservers.add(emit);
+    emit(laneReading());
+    return () => {
+      laneObservers.delete(emit);
+    };
+  };
+  const readLanes = Effect.fn("T3Engine.readLanes")(function* () {
+    yield* Deferred.await(firstEvidence).pipe(Effect.timeout("10 seconds"));
+    if (!evidence)
+      return yield* new ActUnavailable({
+        refusal: "unavailable",
+        detail: "The lane reading is unavailable.",
+      });
+    return projectLanes(evidence[0], evidence[1], true);
+  });
+  function offeredModel({ lanes }: Lanes, choice: LaneChoice) {
+    const state = lanes.find(({ id }) => id === choice.lane)?.state;
+    return state?.is === "ready"
+      ? state.models.find(({ model }) => model === choice.model)
+      : undefined;
+  }
+  const checkModel = (catalog: Lanes, choice: LaneChoice) => {
+    const state = catalog.lanes.find(({ id }) => id === choice.lane)?.state;
+    if (state?.is === "needs") return state.what;
+    const selected = offeredModel(catalog, choice);
+    const valid =
+      selected &&
+      choice.options?.every(({ id, value }) => {
+        const trait = selected.traits?.find((option) => option.id === id);
+        return trait?.kind === "boolean"
+          ? typeof value === "boolean"
+          : trait?.choices.some((option) => option.id === value);
+      }) !== false;
+    return valid ? undefined : "This model or its options are no longer offered.";
+  };
+
+  const observeCommands = (id: LaneId, emit: Observed<ComposerCommands>) => {
+    const entry = byLane(id);
+    if (!entry) {
+      emit([]);
+      return () => {};
+    }
+    const { instanceId } = entry;
     const scan = Effect.fn("T3Engine.composerCommands")(function* () {
       const { providers } = yield* rpc["server.refreshProviders"]({
         instanceId,
@@ -855,39 +832,94 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     input: Parameters<AgentHandle["setModel"]>[0],
   ) {
     const { session } = input;
-    let choice: ModelChoice;
+    let choice: LaneChoice;
     if (session !== undefined) {
       const thread = yield* view(session);
       if (thread.archived) return refuse("closed", "The session is archived");
-      if (thread.modelSelection.instanceId === builtInClaude)
-        return refuse("refused", retiredClaude);
+      const entry = byInstance(thread.modelSelection.instanceId);
+      if (!entry) return refuse("refused", retiredProvider);
       choice = {
-        instanceId: thread.modelSelection.instanceId,
+        lane: entry.lane.id,
         model: input.model,
         ...(input.options === undefined ? {} : { options: input.options }),
       };
     } else choice = input;
-    const problem = checkModel(yield* readCatalog(), choice, "This model is no longer offered");
-    if (problem) return refuse("refused", problem);
+    const problem = checkModel(yield* readLanes(), choice);
+    const entry = byLane(choice.lane);
+    if (problem || !entry) return refuse("refused", problem ?? "This lane is no longer offered.");
     if (session) {
       yield* dispatch({
         type: "thread.model-selection.set",
         commandId: randomUUID(),
         threadId: session,
-        modelSelection: choice,
+        modelSelection: modelSelection(entry, choice),
       });
     } else {
-      const project = yield* ensureProject();
-      const updated = yield* rpc["projects.mutate"]({
-        type: "project.update",
-        commandId: randomUUID(),
-        projectId: project.id,
-        defaultModelSelection: choice,
-      }).pipe(Effect.timeout("10 seconds"));
-      rememberProject(updated);
+      if (options.saveDefault)
+        yield* options.saveDefault(choice).pipe(
+          Effect.mapError(
+            () =>
+              new ActUnavailable({
+                refusal: "unavailable",
+                detail: "Could not save the default lane.",
+              }),
+          ),
+        );
+      defaultChoice = choice;
+      lanesChanged();
     }
     return ok(choice);
   });
+
+  const modelSelection = (
+    { instanceId }: LaneRoute,
+    { model, options }: LaneChoice,
+  ): typeof Wire.ModelSelection.Type => ({
+    instanceId,
+    model,
+    ...(options === undefined ? {} : { options }),
+  });
+
+  const watchSend = (
+    session: SessionRef,
+    messageId: string,
+    entry: LaneRoute,
+    model: Model,
+    order: number,
+  ) => {
+    const watch = Effect.fn("T3Engine.watchSend")(function* () {
+      let projection: ThreadView | undefined;
+      const outcome = yield* rpc["orchestration.subscribeThread"]({ threadId: session }).pipe(
+        Stream.mapEffect(
+          Effect.fn("T3Engine.sendFrame")(function* (frame) {
+            if (frame.kind === "snapshot") projection = new ThreadView(frame.projection);
+            if (frame.kind === "event" && projection) {
+              const change = yield* projection.apply(frame.event);
+              if (change === "refetch") projection = yield* view(session);
+            }
+            const run =
+              projection &&
+              [...projection.runs.values()].find(
+                ({ userMessageId }) => userMessageId === messageId,
+              );
+            if (run?.status === "completed") return { result: { model } };
+            if (run?.status === "failed") {
+              const refusal = projection?.failureOf(run.id);
+              if (refusal) return { result: refusedLane(entry, refusal) };
+            }
+            if (run && ["cancelled", "interrupted", "rolled_back"].includes(run.status)) return {};
+          }),
+        ),
+        Stream.filter((value) => value !== undefined),
+        Stream.runHead,
+      );
+      const result = outcome._tag === "Some" ? outcome.value.result : undefined;
+      if (!result || (results.get(entry.lane.id)?.order ?? 0) > order) return;
+      results.set(entry.lane.id, { result, order });
+      lanesChanged();
+    });
+    observe(watch().pipe(Effect.timeout("12 hours"), Effect.ignore));
+  };
 
   const sent = (session: SessionRef, messageId: string, view: ThreadView) => {
     const runId = view.messages.get(messageId)?.runId;
@@ -937,30 +969,23 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     if (current?.delivery.busy || stops.has(session))
       return refuse("refused", "Pea is still running. Stop or wait before sending.");
     if (!admitted) return refuse("unavailable", "A send is already settling. Try again shortly.");
-    if (current?.modelSelection.instanceId === builtInClaude)
-      return refuse("refused", retiredClaude);
-    if (current && gateway?.routes.has(current.modelSelection.instanceId)) {
-      const catalog = yield* readCatalog();
-      if (!offeredModel(catalog, current.modelSelection))
-        return refuse(
-          "refused",
-          unavailableModel(catalog, current.modelSelection, "This model is no longer offered"),
-        );
-    }
+    const entry = current
+      ? byInstance(current.modelSelection.instanceId)
+      : byLane(input.model?.lane);
+    if (!entry)
+      return refuse("refused", current ? retiredProvider : "This lane is no longer offered.");
+    const choice = current
+      ? { lane: entry.lane.id, model: current.modelSelection.model }
+      : input.model;
+    if (!choice) return refuse("refused", "Choose a model to continue.");
+    const catalog = yield* readLanes();
+    const model = offeredModel(catalog, choice);
+    const problem = checkModel(catalog, choice);
+    if (!model || problem) return refuse("refused", problem ?? "This model is no longer offered.");
+    const order = ++sendOrder;
     const message = { messageId, ...(yield* prepareMessage(input, messageId, current)) };
     if (input.session === undefined) {
-      const modelSelection = input.model;
-      if (modelSelection.instanceId === builtInClaude)
-        return refuse(
-          "refused",
-          "The built-in Claude instance has been retired. Choose Claude in the model picker.",
-        );
-      const problem = checkModel(
-        yield* readCatalog(),
-        modelSelection,
-        "This model or its options are no longer offered",
-      );
-      if (problem) return refuse("refused", problem);
+      const selection = modelSelection(entry, choice);
       const project = yield* ensureProject();
       const initialMessage = yield* wireJson(message);
       const launched = yield* rpc["orchestration.launchThread"]({
@@ -969,13 +994,14 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         creationSource: "web",
         projectId: project.id,
         title: input.text.trim().slice(0, 100) || "Pea",
-        modelSelection,
+        modelSelection: selection,
         runtimeMode: "full-access",
         interactionMode: "default",
         workspaceStrategy: { type: "root" },
         initialMessage,
       }).pipe(Effect.timeout("20 seconds"));
       watchBinding(launched.threadId, true);
+      watchSend(session, messageId, entry, model, order);
       return sent(session, messageId, new ThreadView(launched.projection));
     }
     const command = yield* wireJson({
@@ -988,6 +1014,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     });
     if (stops.has(session)) return refuse("refused", "Pea is still stopping. Wait before sending.");
     yield* dispatch(command);
+    watchSend(session, messageId, entry, model, order);
     return sent(session, messageId, yield* view(session));
   });
 
@@ -1129,9 +1156,16 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       ),
     assets,
     observeSession,
-    observeModels,
+    observeLanes,
+    retryLane: (instanceId: string) => {
+      const entry = byInstance(instanceId);
+      const previous = entry ? results.get(entry.lane.id)?.result : undefined;
+      if (entry && previous && "is" in previous) {
+        results.delete(entry.lane.id);
+        lanesChanged();
+      }
+    },
     observeCommands,
-    gatewayModelReasons,
     settings: rpc.settings,
     providers: providerRuntime(rpc),
     pid: sidecar.pid,
@@ -1153,7 +1187,9 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     },
     readSession: (session: SessionRef) =>
       view(session).pipe(
-        Effect.map((value) => value.snapshot(parentTitleOf(value))),
+        Effect.map((value) =>
+          value.snapshot(parentTitleOf(value), byInstance(value.modelSelection.instanceId)?.lane),
+        ),
         Effect.mapError(
           ({ refusal, detail }) =>
             new InvalidRead({

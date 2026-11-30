@@ -5,7 +5,11 @@ const scalar = Schema.Union([Schema.String, Schema.Number, Schema.Boolean]);
 export const agentSettingsInstanceId = Schema.String.check(
   Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/),
 );
-const instanceId = agentSettingsInstanceId;
+export const engineSettingsId = { codex: "engine:codex", claude: "engine:claude" } as const;
+const instanceId = Schema.Union([
+  Schema.Literals([engineSettingsId.codex, engineSettingsId.claude]),
+  agentSettingsInstanceId,
+]);
 const field = Schema.Struct({
   path,
   type: Schema.Literals(["string", "number", "boolean", "choice", "json"]),
@@ -133,7 +137,6 @@ export const providerReading = Schema.Struct({
       ]),
       gateway: Schema.String,
       pending: Schema.Boolean,
-      modelUnavailableReason: optional(Schema.String),
     }),
   ),
   home: optional(Schema.String),
@@ -169,18 +172,11 @@ export const agentSettingsSnapshotSchema = Schema.Struct({
     }),
   ),
   providers: optional(Schema.Array(providerReading)),
-  gatewayModels: optional(
+  creatableDrivers: optional(Schema.Array(Schema.String)),
+  gatewayProbe: optional(
     Schema.Struct({
       gateway: Schema.String,
-      models: Schema.Array(
-        Schema.Struct({
-          id: Schema.NonEmptyString,
-          providerId: optional(Schema.String),
-          requiresClientAuth: optional(Schema.Boolean),
-          locked: optional(Schema.Union([Schema.Boolean, Schema.Literal("malformed")])),
-          endpoints: optional(Schema.Array(Schema.String)),
-        }),
-      ),
+      hasModels: Schema.Boolean,
     }),
   ),
 });
@@ -263,7 +259,11 @@ export const agentSettingsActSchema = Schema.Union([
     value: Schema.Json,
     instanceId: Schema.optionalKey(instanceId),
   }),
-  Schema.Struct({ kind: Schema.Literal("create-instance"), instanceId, driver: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("create-instance"),
+    instanceId: agentSettingsInstanceId,
+    driver: Schema.String,
+  }),
   Schema.Struct({ kind: Schema.Literal("remove-instance"), instanceId }),
   providerActSchema,
 ]);

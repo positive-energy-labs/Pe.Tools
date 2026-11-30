@@ -40,7 +40,6 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
     yield* Effect.addFinalizer(() => Effect.sync(() => request.mockRestore()));
     let override = "direct";
     const wire = { providerInstances: { "pea-claude": { driver: "claudeAgent" } } };
-    const reason = "The gateway lists no matching model that works without signing in.";
     const door = yield* makeAgentSettingsDoor(
       { getSettings: () => Effect.succeed(wire), updateSettings: () => Effect.succeed(wire) },
       () => ({
@@ -59,46 +58,24 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
               ? { gateway: firm, credential: "gateway-key" }
               : undefined,
           pending: () => false,
-          modelUnavailableReasons: () => Effect.succeed(new Map([["pea-claude", reason]])),
         },
       }),
     );
     const direct = yield* door.read();
-    expect(direct).not.toHaveProperty("gatewayModels");
-    expect(direct.providers?.find(({ id }) => id === "pea-claude")).not.toHaveProperty("inference");
+    expect(direct).not.toHaveProperty("gatewayProbe");
+    expect(direct.providers?.find(({ id }) => id === "engine:claude")).not.toHaveProperty(
+      "inference",
+    );
     expect(request).not.toHaveBeenCalled();
     override = "";
     firm = "";
-    expect(yield* door.read()).not.toHaveProperty("gatewayModels");
+    expect(yield* door.read()).not.toHaveProperty("gatewayProbe");
     expect(request).not.toHaveBeenCalled();
 
     firm = gateway;
     const [first, concurrent] = yield* Effect.all([door.read(), door.read()], { concurrency: 2 });
     expect(concurrent).toEqual(first);
-    expect(
-      first.providers?.find(({ id }) => id === "pea-claude")?.inference?.modelUnavailableReason,
-    ).toBe(reason);
-    expect(first.gatewayModels).toEqual({
-      gateway,
-      models: [
-        {
-          id: "shared-model",
-          providerId: "stored",
-          requiresClientAuth: false,
-          endpoints: ["/v1/responses"],
-        },
-        {
-          id: "shared-model",
-          providerId: "pass-through",
-          requiresClientAuth: true,
-          locked: false,
-          endpoints: ["/v1/responses"],
-        },
-        { id: "locked-model", locked: true },
-        { id: "malformed-lock", locked: "malformed" },
-        { id: "other-model" },
-      ],
-    });
+    expect(first.gatewayProbe).toEqual({ gateway, hasModels: true });
     expect(request).toHaveBeenCalledWith(
       "https://gateway.test/v1/models",
       expect.objectContaining({ method: "GET", credentials: "omit", redirect: "manual" }),
@@ -115,7 +92,7 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
     );
     const timed = yield* Effect.forkChild(door.read());
     yield* TestClock.adjust("2 seconds");
-    const { gatewayModels: _, ...withoutGatewayModels } = first;
+    const { gatewayProbe: _, ...withoutGatewayModels } = first;
     expect(yield* Fiber.join(timed)).toEqual(first);
     expect(request.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
     expect(yield* door.read()).toEqual(first);
@@ -162,7 +139,7 @@ effectTest(
     );
     const codex = door
       .read()
-      .pipe(Effect.map((snapshot) => snapshot.providers?.find(({ id }) => id === "codex")));
+      .pipe(Effect.map((snapshot) => snapshot.providers?.find(({ id }) => id === "engine:codex")));
 
     expect(yield* codex).toMatchObject({ canInstall: true, canUpdate: false });
     installation = {
@@ -281,7 +258,7 @@ effectTest(
       value: "https://machine.test",
     });
     expect(changed.values.inferenceGateway).toBe("https://machine.test");
-    expect(changed.providers?.find(({ id }) => id === "codex")?.inference).toEqual({
+    expect(changed.providers?.find(({ id }) => id === "engine:codex")?.inference).toEqual({
       credential: "gateway-key",
       gateway: "https://firm.test",
       pending: true,
@@ -291,7 +268,7 @@ effectTest(
       yield* Effect.flip(
         door.act({
           kind: "set-environment",
-          instanceId: "codex",
+          instanceId: "engine:codex",
           name: "OPENAI_BASE_URL",
           value: "https://bypass.test",
           secret: false,
@@ -300,7 +277,7 @@ effectTest(
     ).toMatchObject({ problem: "invalid-field" });
     const result = yield* door.act({
       kind: "set-environment",
-      instanceId: "codex",
+      instanceId: "engine:codex",
       name: "openai_api_key",
       value: "personal-fixture",
       secret: false,

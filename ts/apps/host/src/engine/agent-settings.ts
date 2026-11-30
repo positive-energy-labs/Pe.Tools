@@ -1,6 +1,7 @@
 ﻿import {
   agentSettingsSpecSchema,
   agentSettingsInstanceId,
+  engineSettingsId,
   type AgentSettingsAct,
   type AgentSettingsField,
   type AgentSettingsSnapshot,
@@ -10,7 +11,7 @@
 import { Context, Effect, Option, Schema, Semaphore } from "effect";
 import generated from "./agent-settings.generated.json" with { type: "json" };
 import { makeGatewayModelReader, type GatewayModelReader } from "./gateway-models.ts";
-import { builtInClaude } from "./provider-ids.ts";
+import { builtInClaude, managedClaude } from "./provider-ids.ts";
 import type { ProviderRuntime } from "./provider-wire.ts";
 
 const instance = Schema.StructWithRest(
@@ -120,6 +121,12 @@ function checkedField(
     : new AgentSettingsRefusal({ problem: "invalid-field" });
 }
 
+const peEngine = (id: string) => id === "codex" || id === managedClaude;
+const settingsId = (id: string) =>
+  id === "codex" ? engineSettingsId.codex : id === managedClaude ? engineSettingsId.claude : id;
+const runtimeId = (id: string) =>
+  id === engineSettingsId.codex ? "codex" : id === engineSettingsId.claude ? managedClaude : id;
+
 const lockedRuntimeFields = (id: string) =>
   id === "codex"
     ? ["homePath", "shadowHomePath", "setupMode", "binaryPath", "launchArgs"]
@@ -149,6 +156,9 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
   const spec = yield* Schema.decodeUnknownEffect(agentSettingsSpecSchema)(generated);
   // T3 replaces the whole instance. Extra provider writes are refused while one reads and saves.
   const providerWrites = yield* Semaphore.make(1);
+  const creatableDrivers = spec.drivers
+    .filter(({ driver }) => driver !== "codex" && driver !== builtInClaude)
+    .map(({ driver }) => driver);
   const gatewayModels =
     readGatewayModels ??
     (yield* Effect.map(
@@ -163,14 +173,15 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
   const project = (current: typeof serverSettings.Type): AgentSettingsSnapshot => ({
     spec,
     values: projectValues(spec.general, current),
+    creatableDrivers,
     instances: Object.entries(current.providerInstances).flatMap(([id, instance]) => {
       const driver = spec.drivers.find((definition) => definition.driver === instance.driver);
-      return driver
+      return driver && id !== builtInClaude
         ? [
             {
-              id,
+              id: settingsId(id),
               driver: instance.driver,
-              label: instance.displayName ?? id,
+              label: instance.displayName ?? (peEngine(id) ? driver.label : id),
               values: projectValues(driver.fields, instance.config),
             },
           ]
@@ -192,7 +203,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
     );
     const configuredGateway =
       gateway?.override === "direct" ? "" : gateway?.override || gateway?.firm;
-    const [providers, gatewayReading, modelUnavailableReasons] = yield* Effect.all(
+    const [providers, gatewayReading] = yield* Effect.all(
       [
         port
           .list()
@@ -200,9 +211,8 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
             Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "read", cause })),
           ),
         configuredGateway ? gatewayModels(configuredGateway) : Effect.succeed(undefined),
-        port.inference?.modelUnavailableReasons?.() ?? Effect.succeed(undefined),
       ],
-      { concurrency: 3 },
+      { concurrency: 2 },
     );
     const rows = new Map(providers.map((row) => [row.instanceId, row.driver]));
     for (const [id, instance] of Object.entries(current.providerInstances))
@@ -212,7 +222,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
         rows.set(specDriver.driver, specDriver.driver);
 
     const projected = yield* Effect.forEach(
-      rows,
+      [...rows].filter(([id]) => id !== builtInClaude),
       ([id, driver]) =>
         Effect.gen(function* () {
           const actual = providers.find((row) => row.instanceId === id);
@@ -226,9 +236,6 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           const nativeCodex = port.nativeCodex === id;
           const codexSetup = id === "codex" ? port.codexSetup?.() : undefined;
           const route = port.inference?.applied(id);
-          const modelUnavailableReason = route?.gateway
-            ? modelUnavailableReasons?.get(id)
-            : undefined;
           const canInstall = codexSetup
             ? codexSetup.source === undefined
             : (nativeClaude && !actual?.installed) || actual?.setup?.canInstall === true;
@@ -274,7 +281,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           const advisory = actual?.versionAdvisory;
           const update = actual?.updateState;
           return {
-            id,
+            id: settingsId(id),
             driver,
             label,
             enabled,
@@ -293,7 +300,6 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
                   inference: {
                     ...route,
                     pending: port.inference?.pending() ?? false,
-                    ...(modelUnavailableReason ? { modelUnavailableReason } : {}),
                   },
                 }
               : {}),
@@ -337,7 +343,14 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           }
         : {}),
       providers: projected,
-      ...(gatewayReading ? { gatewayModels: gatewayReading } : {}),
+      ...(gatewayReading
+        ? {
+            gatewayProbe: {
+              gateway: gatewayReading.gateway,
+              hasModels: gatewayReading.models.length > 0,
+            },
+          }
+        : {}),
     } satisfies AgentSettingsSnapshot;
   });
 
@@ -352,18 +365,12 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
   });
 
   const mutate = Effect.fn("AgentSettingsDoor.mutate")(function* (act: AgentSettingsAct) {
-    if (
-      "instanceId" in act &&
-      act.instanceId === builtInClaude &&
-      (act.kind === "remove-instance" ||
-        act.kind === "create-instance" ||
-        (act.kind === "enable-provider" && act.enabled))
-    )
-      return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
+    const target = act.instanceId;
+    if (target && (peEngine(target) || target === builtInClaude))
+      return yield* new AgentSettingsRefusal({ problem: "missing-instance" });
     if (act.kind === "create-instance") {
-      if (!spec.drivers.some((driver) => driver.driver === act.driver))
+      if (!creatableDrivers.includes(act.driver))
         return yield* new AgentSettingsRefusal({ problem: "unknown-driver" });
-      const homePath = runtime?.()?.codexHome;
       return yield* update({
         patch: {},
         providerInstanceMutation: {
@@ -372,20 +379,19 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           instance: {
             driver: act.driver,
             enabled: true,
-            ...(act.driver === "codex"
-              ? { config: { setupMode: "managed", ...(homePath ? { homePath } : {}) } }
-              : {}),
           },
         },
       });
     }
     if (act.kind === "remove-instance") {
+      if (peEngine(runtimeId(act.instanceId)))
+        return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
       return yield* update({
         patch: {},
         providerInstanceMutation: { operation: "remove", instanceId: act.instanceId },
       });
     }
-    const { instanceId } = act;
+    const instanceId = target === undefined ? undefined : runtimeId(target);
     const { providerInstances } = yield* settings;
     const existing =
       instanceId !== undefined && Object.hasOwn(providerInstances, instanceId)
@@ -415,7 +421,15 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
         patch: {},
         providerInstanceMutation: { operation: "upsert", instanceId, instance },
       });
-    if (act.kind === "enable-provider") return yield* save({ ...current, enabled: act.enabled });
+    if (act.kind === "enable-provider") {
+      if (
+        act.enabled &&
+        ((current.driver === "codex" && instanceId !== "codex") ||
+          (current.driver === builtInClaude && instanceId !== managedClaude))
+      )
+        return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
+      return yield* save({ ...current, enabled: act.enabled });
+    }
     if (act.kind === "name-provider") {
       const { displayName: _previous, ...rest } = current;
       return yield* save(act.name.trim() ? { ...rest, displayName: act.name.trim() } : rest);
@@ -435,7 +449,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
       const environment = (current.environment ?? []).filter((entry) =>
         managedKey ? entry.name.toUpperCase() !== name : entry.name !== name,
       );
-      return yield* save({
+      const updated = yield* save({
         ...current,
         environment:
           act.kind === "set-environment"
@@ -445,14 +459,18 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
               ]
             : environment,
       });
+      if (managedKey) port?.inference?.retry?.(instanceId);
+      return updated;
     }
     if (act.kind !== "field") {
       if (!port) return yield* new AgentSettingsRefusal({ problem: "missing-instance" });
       yield* port
-        .act(act, current.driver)
+        .act({ ...act, instanceId }, current.driver)
         .pipe(
           Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "update", cause })),
         );
+      if (act.kind === "refresh-provider" || act.kind === "install" || act.kind === "sign-in")
+        port.inference?.retry?.(instanceId);
       return project(yield* settings);
     }
     const driver = spec.drivers.find((driver) => driver.driver === current.driver);

@@ -1,52 +1,12 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { Schema } from "effect";
 import type { AgentSettingsAct, AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
-import { AgentModels } from "@pe/agent-contracts/pea-session";
+import type { Lane } from "@pe/agent-contracts/pea-session";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { useEnvironmentReading } from "#/host/environment-state";
+import { LANES_REQUEST } from "#/host/agent-lanes";
 import { peClient } from "#/host/pe-client";
 import { peReadings } from "#/host/resource-stream";
 import { ProviderSettings } from "./provider-settings";
-import {
-  needsAgentSettingsPolling,
-  type OfferedModel,
-  type OfferedModelsState,
-} from "./provider-model";
-
-const decodeModels = Schema.decodeUnknownOption(AgentModels);
-
-export function useOfferedModelsReading(remote: boolean): {
-  readonly state: OfferedModelsState;
-  readonly models: readonly OfferedModel[] | undefined;
-} {
-  const { reading } = useEnvironmentReading(remote ? MODELS_REQUEST : null);
-  if (!remote) return { state: "ready", models: undefined };
-  if (reading.state === "failed") {
-    // Never count a retained model list from before a failed read.
-    return { state: "failed", models: undefined };
-  }
-  if (reading.state === "ready") {
-    const decoded = decodeModels(reading.observation);
-    return decoded._tag === "Some"
-      ? { state: "ready", models: decoded.value.models }
-      : { state: "failed", models: undefined };
-  }
-  if (reading.state === "stale") {
-    const decoded = decodeModels(reading.previous);
-    return decoded._tag === "Some"
-      ? { state: "stale", models: decoded.value.models }
-      : { state: "checking", models: undefined };
-  }
-  if (reading.state === "loading" && reading.previous !== undefined) {
-    const decoded = decodeModels(reading.previous);
-    if (decoded._tag === "Some") return { state: "stale", models: decoded.value.models };
-  }
-  return { state: "checking", models: undefined };
-}
-
-export function useOfferedModels(remote: boolean): readonly OfferedModel[] | undefined {
-  return useOfferedModelsReading(remote).models;
-}
+import { needsAgentSettingsPolling } from "./provider-model";
 
 interface AgentSettingsState {
   readonly snapshot: AgentSettingsSnapshot | null | undefined;
@@ -56,7 +16,6 @@ interface AgentSettingsState {
 }
 
 const POLL_MS = 1500;
-const MODELS_REQUEST = { kind: "agent-models" } as const;
 
 let current: AgentSettingsState = {
   snapshot: undefined,
@@ -70,7 +29,7 @@ let hadConcurrentSaves = false;
 let subscribers = 0;
 let inflight: AbortController | undefined;
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
-let unsubscribeModels: (() => void) | undefined;
+let unsubscribeLanes: (() => void) | undefined;
 let unsubscribeResync: (() => void) | undefined;
 let listeningFocus = false;
 const listeners = new Set<() => void>();
@@ -189,9 +148,9 @@ function onWindowFocus() {
 }
 
 function attachSharedTransport() {
-  if (!unsubscribeModels) {
+  if (!unsubscribeLanes) {
     let seenFirst = false;
-    unsubscribeModels = peReadings.subscribe(MODELS_REQUEST, (frame) => {
+    unsubscribeLanes = peReadings.subscribe(LANES_REQUEST, (frame) => {
       if (
         frame.kind === "failure" ||
         frame.kind === "gap" ||
@@ -233,8 +192,8 @@ function detachSharedTransport() {
   clearTimer();
   inflight?.abort();
   inflight = undefined;
-  unsubscribeModels?.();
-  unsubscribeModels = undefined;
+  unsubscribeLanes?.();
+  unsubscribeLanes = undefined;
   unsubscribeResync?.();
   unsubscribeResync = undefined;
   if (listeningFocus && typeof window !== "undefined") {
@@ -265,7 +224,7 @@ export function resetAgentSettingsStoreForTests() {
 
 /**
  * Shared agent-settings reading across Settings header, Settings body, and Chat setup.
- * Event-driven via the `agent-models` SSE stream plus window focus; polls at 1.5 s only while an
+ * Event-driven via the `agent-lanes` SSE stream plus window focus; polls at 1.5 s only while an
  * install, sign-in, update, or pending route change is in flight.
  */
 export function useAgentSettings(remote: boolean) {
@@ -301,12 +260,12 @@ export function useAgentSettings(remote: boolean) {
 export function MachineAgentSettings({
   stale,
   remote,
-  models,
+  lanes,
   initialProviderId,
 }: {
   stale: boolean;
   remote: boolean;
-  models?: readonly OfferedModel[];
+  lanes?: readonly Lane[];
   initialProviderId?: string;
 }) {
   const { snapshot, error, stale: streamStale, apply } = useAgentSettings(remote);
@@ -323,7 +282,7 @@ export function MachineAgentSettings({
       snapshot={snapshot}
       disabled={stale || error || streamStale}
       staleError={error || streamStale ? "Waiting for current provider status" : undefined}
-      models={models}
+      lanes={lanes}
       initialProviderId={initialProviderId}
       apply={async (act) => {
         await apply(act);

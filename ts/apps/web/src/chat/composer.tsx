@@ -22,13 +22,11 @@ import { assetCount, CaptureStrip, referModel, threadAssets } from "./capture-st
 import { useComposerCommands, type ComposerCommand } from "./composer-commands";
 import { ContextGauge, contextReading, SubagentGauge, subagentWord } from "./composer-gauges";
 import {
-  laneOf,
   PICKER_RUNG,
   ProviderControl,
   traitRungs,
   traitWord,
   useComposerModels,
-  useProviders,
 } from "./composer-provider";
 import { DocumentProposalHead } from "./proposal-head";
 import { useComposerMentions } from "./composer-mentions";
@@ -54,7 +52,6 @@ export function ComposerDrawing({
   messages,
   remote,
   draft: isNew,
-  noEngine = false,
   onOpenSetup,
   prompt,
   openSession,
@@ -65,7 +62,6 @@ export function ComposerDrawing({
   messages?: ChatMessage[];
   remote: boolean;
   draft: boolean;
-  noEngine?: boolean;
   onOpenSetup?: () => void;
   prompt?: string;
   openSession: (ref: SessionRef) => void;
@@ -115,7 +111,19 @@ export function ComposerDrawing({
     });
   };
   const models = useComposerModels(session, isNew);
-  const providers = useProviders(remote, openOf("picker"));
+  const laneState = models.lane?.state;
+  const laneRefusal =
+    laneState?.is === "needs"
+      ? laneState.what
+      : !isNew && session && !session.model.lane
+        ? "This thread uses an unmanaged engine. Start a new thread to use Pea."
+        : isNew
+          ? models.defaultModel
+            ? undefined
+            : "Choose a model before starting a thread."
+          : models.status === "ready" && !models.selected
+            ? "This model is no longer offered."
+            : undefined;
   const children = session?.children ?? [];
   const attachRefusal = !remote
     ? "Fixture: nothing here reaches a host"
@@ -159,7 +167,7 @@ export function ComposerDrawing({
         ? undefined
         : `${models.selected.label} has no ${word} choice`);
   const slash = useComposerCommands({
-    instanceId: remote ? models.current?.instanceId : undefined,
+    lane: remote ? models.current?.lane : undefined,
     text: command ?? draft.text,
     prefilled: command !== undefined,
     area,
@@ -203,7 +211,7 @@ export function ComposerDrawing({
   const submit = () => {
     if (command !== undefined)
       return setSaid("A status word's command is never sent; Escape returns your draft");
-    if (!remote || view.primary !== "send" || view.disabled || noEngine) return;
+    if (!remote || view.primary !== "send" || view.disabled || laneRefusal) return;
     setSaid(undefined);
     const { pathname, search } = window.location;
     const documentKey = documentKeySchema.safeParse(new URLSearchParams(search).get("target")).data;
@@ -231,8 +239,7 @@ export function ComposerDrawing({
     });
   };
 
-  const provider = providers?.find(({ id }) => id === models.current?.instanceId);
-  const lane = laneOf(provider);
+  const lane = models.lane;
   const words: { name: ComposerCommand; word: string; what: string }[] = [
     { name: "context", word: contextReading(session?.usage).word, what: "Context window" },
     { name: "subagents", word: subagentWord(children), what: "Subagents" },
@@ -241,8 +248,8 @@ export function ComposerDrawing({
       ? [
           {
             name: "engine" as const,
-            word: lane.short,
-            what: `${models.selected?.provider ?? "Engine"} lane`,
+            word: lane.label,
+            what: "Inference lane",
           },
         ]
       : []),
@@ -287,9 +294,9 @@ export function ComposerDrawing({
                 documentKey={viewerKey ?? null}
                 subject={viewerTitle ?? "document"}
               />
-              {remote && noEngine ? (
+              {remote && laneRefusal && !isNew ? (
                 <div className="flex items-center justify-between gap-2" role="status">
-                  <span className="t-small text-ink-2">No engine can answer right now.</span>
+                  <span className="t-small text-ink-2">{laneRefusal}</span>
                   {onOpenSetup ? (
                     <Button kind="quiet" label="Open setup" onClick={onOpenSetup}>
                       Open setup
@@ -349,7 +356,6 @@ export function ComposerDrawing({
                 <ProviderControl
                   catalog={models}
                   isNew={isNew}
-                  providers={providers}
                   disabled={!view.canChooseModel}
                   open={openOf("picker")}
                   onOpenChange={toggle("picker")}
@@ -368,9 +374,7 @@ export function ComposerDrawing({
               refusal={
                 remote
                   ? (view.refusal ??
-                    (view.primary === "send" && noEngine
-                      ? "No engine can answer right now. Open setup."
-                      : undefined))
+                    (view.primary === "send" && laneRefusal ? laneRefusal : undefined))
                   : "Fixture: nothing here reaches a host"
               }
               // Stop stops whatever the box holds, a status word's command included.

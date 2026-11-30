@@ -281,6 +281,21 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (!params.input?.some(({ text }) => text?.includes("Keep running")))
         setTimeout(async () => {
           if (activeTurns.get(threadId)?.id !== turn.id) return;
+          if (params.input?.some(({ text }) => text === "fixture-refuse-credit")) {
+            activeTurns.delete(threadId);
+            notify(threadId, "turn/completed", {
+              turn: {
+                ...turn,
+                status: "failed",
+                error: {
+                  message: "Credit balance is too low",
+                  codexErrorInfo: null,
+                  additionalDetails: null,
+                },
+              },
+            });
+            return;
+          }
           const composerProbe = params.input?.some(({ text }) =>
             text?.includes("composer-evidence"),
           );

@@ -2,7 +2,7 @@ import {
   type AgentHandle,
   type AssetPort,
   MessageDraft,
-  type ModelChoice,
+  type LaneChoice,
   SendInput,
   type RunRef,
   type SessionRef,
@@ -26,9 +26,9 @@ type PromisePort<T, K extends keyof T> = {
 };
 type Intent =
   | { kind: "patch"; value: Partial<MessageDraft>; revision: string }
-  | { kind: "chooseModel"; choice: ModelChoice }
+  | { kind: "chooseModel"; choice: LaneChoice }
   | { kind: "stage"; files: readonly File[] }
-  | { kind: "submit"; context?: MessageDraft["context"]; model?: ModelChoice }
+  | { kind: "submit"; context?: MessageDraft["context"]; model?: LaneChoice }
   | { kind: "stop"; run: RunRef };
 
 const editor = (value: MessageDraft = { text: "", attachments: [], context: {} }): Editor => ({

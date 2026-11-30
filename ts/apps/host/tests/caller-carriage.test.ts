@@ -162,7 +162,7 @@ test("administration doors refuse every principal except a human", async () => {
       {
         draftRevision: "fixture",
         text: "hello",
-        model: { instanceId: "codex", model: "fixture" },
+        model: { lane: "fixture-lane", model: "fixture" },
         attachments: [],
         context: {},
       },

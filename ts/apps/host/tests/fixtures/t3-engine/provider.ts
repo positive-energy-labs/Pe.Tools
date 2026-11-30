@@ -1,3 +1,4 @@
+import { laneRoutes, type LaneRoutes } from "../../../src/engine/lanes.ts";
 import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,10 +7,19 @@ import { promisify } from "node:util";
 
 const exec = promisify(execFile);
 const fixture = (name: string) => fileURLToPath(new URL(`./${name}`, import.meta.url));
-export const fixtureModel = { instanceId: "pe-fixture", model: "o4-mini" };
-export async function fixtureProvider(root: string) {
+export const fixtureModel = { instanceId: "codex", model: "o4-mini" };
+export const fixtureRoutes: LaneRoutes = {
+  codex: { gateway: "", credential: "personal-key" },
+  claude: { gateway: "", credential: "subscription" },
+};
+export const fixtureChoice = {
+  lane: laneRoutes(fixtureRoutes)[0]!.lane.id,
+  model: fixtureModel.model,
+};
+
+export async function fixtureProvider(root: string, binary = "fixture-codex") {
   const windows = process.platform === "win32";
-  const binaryPath = join(root, windows ? "fixture-codex.exe" : "fixture-codex");
+  const binaryPath = join(root, windows ? `${binary}.exe` : binary);
   if (windows) {
     const compiler = join(
       process.env.SystemRoot ?? "C:\\Windows",
@@ -47,6 +57,5 @@ export async function fixtureProvider(root: string) {
       PE_TEST_CODEX_SCRIPT: fileURLToPath(new URL("./fixture-codex.mjs", import.meta.url)),
       PE_TEST_CODEX_ROOT: root,
     },
-    model: fixtureModel,
   };
 }

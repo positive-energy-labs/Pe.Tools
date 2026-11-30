@@ -138,12 +138,14 @@ export const ModelOption = Schema.Struct({
   id: Schema.NonEmptyString,
   value: ModelOptionValue,
 });
-export const ModelChoice = Schema.Struct({
-  instanceId: Schema.NonEmptyString,
+export const LaneId = Schema.NonEmptyString.pipe(Schema.brand("LaneId"));
+export type LaneId = typeof LaneId.Type;
+export const LaneChoice = Schema.Struct({
+  lane: LaneId,
   model: Schema.NonEmptyString,
   options: optional(Schema.Array(ModelOption)),
 });
-export type ModelChoice = typeof ModelChoice.Type;
+export type LaneChoice = typeof LaneChoice.Type;
 const optionDescriptor = { id: Schema.NonEmptyString, label: Schema.String };
 export const ModelTrait = Schema.Union([
   Schema.Struct({
@@ -159,20 +161,43 @@ export const ModelTrait = Schema.Union([
   }),
 ]);
 export type ModelTrait = typeof ModelTrait.Type;
-export const AgentModels = Schema.Struct({
-  defaultModel: optional(ModelChoice),
-  models: Schema.Array(
-    Schema.Struct({
-      instanceId: ModelChoice.fields.instanceId,
-      model: ModelChoice.fields.model,
-      provider: Schema.String,
-      label: Schema.String,
-      enabled: Schema.Boolean,
-      traits: optional(Schema.Array(ModelTrait)),
-    }),
-  ),
+export const Model = Schema.Struct({
+  model: Schema.NonEmptyString,
+  label: Schema.String,
+  traits: optional(Schema.Array(ModelTrait)),
 });
-export type AgentModels = typeof AgentModels.Type;
+export type Model = typeof Model.Type;
+export const LaneAct = Schema.Literals([
+  "install",
+  "sign-in",
+  "add-key",
+  "fix-gateway",
+  "retry-gateway",
+  "none",
+]);
+export type LaneAct = typeof LaneAct.Type;
+export const Lane = Schema.Struct({
+  id: LaneId,
+  engine: Schema.Literals(["codex", "claude"]),
+  pays: Schema.Literals(["subscription", "personal-key", "gateway-key", "firm-key"]),
+  via: Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("direct") }),
+    Schema.Struct({ kind: Schema.Literal("gateway"), name: Schema.NonEmptyString }),
+  ]),
+  label: Schema.String,
+  state: Schema.Union([
+    Schema.Struct({ is: Schema.Literal("ready"), models: Schema.NonEmptyArray(Model) }),
+    Schema.Struct({ is: Schema.Literal("needs"), what: Schema.String, act: LaneAct }),
+    Schema.Struct({ is: Schema.Literal("checking") }),
+    Schema.Struct({ is: Schema.Literal("off") }),
+  ]),
+});
+export type Lane = typeof Lane.Type;
+export const Lanes = Schema.Struct({
+  default: optional(LaneChoice),
+  lanes: Schema.Array(Lane),
+});
+export type Lanes = typeof Lanes.Type;
 
 export const ComposerCommands = Schema.Array(
   Schema.Struct({
@@ -201,8 +226,8 @@ export const SessionView = Schema.Struct({
   model: Schema.Struct({
     provider: Schema.String,
     model: Schema.String,
-    instanceId: optional(Schema.NonEmptyString),
-    options: ModelChoice.fields.options,
+    lane: optional(LaneId),
+    options: LaneChoice.fields.options,
   }),
   runs: Schema.Array(
     Schema.Struct({
@@ -249,19 +274,20 @@ const sendFields = {
 };
 export const SendInput = Schema.Union([
   Schema.Struct({ ...sendFields, session: SessionRef, model: optional(Schema.Never) }),
-  Schema.Struct({ ...sendFields, session: optional(Schema.Never), model: ModelChoice }),
+  Schema.Struct({ ...sendFields, session: optional(Schema.Never), model: LaneChoice }),
 ]);
 export const CancelInput = Schema.Struct({ session: SessionRef, run: optional(RunRef) });
 export const ForkInput = Schema.Struct({ session: SessionRef, at: optional(MessageRef) });
 export const SetModelInput = Schema.Union([
   Schema.Struct({
     session: SessionRef,
-    model: ModelChoice.fields.model,
-    options: ModelChoice.fields.options,
+    model: LaneChoice.fields.model,
+    options: LaneChoice.fields.options,
+    lane: optional(Schema.Never),
   }),
-  ModelChoice,
+  Schema.Struct({ ...LaneChoice.fields, session: optional(Schema.Never) }),
 ]);
-export const SetModelOutcome = Outcome(ModelChoice);
+export const SetModelOutcome = Outcome(LaneChoice);
 export const SendOutcome = Outcome(
   Schema.Struct({
     session: SessionRef,
@@ -299,10 +325,10 @@ export const ForkOutcome = Outcome(Schema.Struct({ session: SessionRef }));
 export const AgentSessionReading = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("agent-sessions") }),
   Schema.Struct({ kind: Schema.Literal("agent-session"), session: SessionRef }),
-  Schema.Struct({ kind: Schema.Literal("agent-models") }),
+  Schema.Struct({ kind: Schema.Literal("agent-lanes") }),
   Schema.Struct({
     kind: Schema.Literal("agent-composer-commands"),
-    instanceId: Schema.NonEmptyString,
+    lane: LaneId,
   }),
 ]);
 export const SessionItemUpdate = Schema.Struct({
@@ -315,11 +341,7 @@ export interface AgentHandle {
   send(input: typeof SendInput.Type): Effect.Effect<typeof SendOutcome.Type>;
   cancel(input: typeof CancelInput.Type): Effect.Effect<typeof CancelOutcome.Type>;
   fork(input: typeof ForkInput.Type): Effect.Effect<typeof ForkOutcome.Type>;
-  setModel(
-    input:
-      | (Extract<typeof SetModelInput.Type, { session: SessionRef }> & { instanceId?: never })
-      | (ModelChoice & { session?: never }),
-  ): Effect.Effect<typeof SetModelOutcome.Type>;
+  setModel(input: typeof SetModelInput.Type): Effect.Effect<typeof SetModelOutcome.Type>;
   organize(input: typeof OrganizeInput.Type): Effect.Effect<typeof OrganizeOutcome.Type>;
 }
 

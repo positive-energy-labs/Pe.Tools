@@ -1,7 +1,7 @@
+import type { Lane } from "@pe/agent-contracts/pea-session";
 import { useState, type FormEvent } from "react";
 import type {
   AgentSettingsField,
-  AgentSettingsSnapshot,
   ProviderAct,
   ProviderReading,
   ProviderSignIn,
@@ -18,9 +18,8 @@ import {
   isProviderInstalling,
   isProviderSigningIn,
   isProviderUpdating,
-  providerInferenceDetail,
-  providerStateBadge,
-  type OfferedModel,
+  laneBadge,
+  laneActLabel,
 } from "./provider-model";
 
 export type ApplyProvider = (act: ProviderAct) => Promise<boolean>;
@@ -30,12 +29,6 @@ const lockRefusal = (locked: boolean) =>
 
 const formValue = (event: FormEvent<HTMLFormElement>, name: string) =>
   String(new FormData(event.currentTarget).get(name) ?? "");
-
-function providerStatusText(provider: ProviderReading) {
-  return [provider.status, provider.enabled && provider.account ? provider.account : undefined]
-    .filter(Boolean)
-    .join(" · ");
-}
 
 export function ProviderSetupSection({
   provider,
@@ -466,23 +459,24 @@ export function ProviderEnvironmentSection({
 export function ProviderDetailView({
   provider,
   fields,
-  gatewayModels,
-  models,
+  lane,
   save,
   locked,
   onBack,
+  onFixGateway,
 }: {
   provider: ProviderReading;
   fields: readonly AgentSettingsField[];
-  gatewayModels: AgentSettingsSnapshot["gatewayModels"];
-  models?: readonly OfferedModel[];
+  lane?: Lane;
   save: ApplySetting;
   locked: boolean;
   onBack?: () => void;
+  onFixGateway: () => void;
 }) {
-  const badge = providerStateBadge(provider, models);
-  const statusLine = providerStatusText(provider);
-  const inferenceText = providerInferenceDetail(provider, gatewayModels);
+  const badge = provider.inference ? laneBadge(lane) : { text: "Outside Pea" };
+  const need = lane?.state.is === "needs" ? lane.state : undefined;
+  const keyName = lane?.engine === "codex" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
+  const [keyEntry, setKeyEntry] = useState(false);
   return (
     <div key={provider.id} className="flex min-w-0 flex-col gap-3">
       <div className="hairline-b flex min-w-0 flex-wrap items-center justify-between gap-2 pb-1.5">
@@ -503,7 +497,7 @@ export function ProviderDetailView({
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <FactChip title={statusLine || badge.text} tone={badge.tone}>
+          <FactChip title={need?.what ?? badge.text} tone={badge.tone}>
             {badge.text}
           </FactChip>
           <Switch
@@ -525,7 +519,7 @@ export function ProviderDetailView({
       <Section
         label="Status"
         aside={
-          provider.enabled ? (
+          provider.enabled && !need ? (
             <Button
               label="Refresh status"
               refusal={lockRefusal(locked)}
@@ -537,10 +531,55 @@ export function ProviderDetailView({
         }
       >
         <div className="flex min-w-0 flex-col gap-1 pt-1">
-          {statusLine ? <p className="m-0 t-small">{statusLine}</p> : null}
-          <p className="m-0 t-small text-ink-2">{inferenceText}</p>
-          {provider.enabled && provider.detail ? (
-            <p className="m-0 break-words t-small text-ink-2">{provider.detail}</p>
+          {lane ? <p className="m-0 t-small text-ink-2">{lane.label}</p> : null}
+          {need ? <p className="m-0 t-small">{need.what}</p> : null}
+          {need && need.act !== "none" ? (
+            <Button
+              label={laneActLabel[need.act]}
+              refusal={lockRefusal(locked)}
+              onClick={() => {
+                switch (need.act) {
+                  case "install":
+                  case "sign-in":
+                    void save({ kind: need.act, instanceId: provider.id });
+                    break;
+                  case "fix-gateway":
+                    onFixGateway();
+                    break;
+                  case "retry-gateway":
+                    void save({ kind: "refresh-provider", instanceId: provider.id });
+                    break;
+                  case "add-key":
+                    setKeyEntry(true);
+                }
+              }}
+            >
+              {laneActLabel[need.act]}
+            </Button>
+          ) : null}
+          {need?.act === "add-key" && keyEntry ? (
+            <form
+              className="flex gap-1"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                const value = formValue(event, "key");
+                if (
+                  await save({
+                    kind: "set-environment",
+                    instanceId: provider.id,
+                    name: keyName,
+                    value,
+                    secret: true,
+                  })
+                )
+                  setKeyEntry(false);
+              }}
+            >
+              <Input name="key" type="password" aria-label="API key" required disabled={locked} />
+              <Button label="Save API key" type="submit" refusal={lockRefusal(locked)}>
+                Save
+              </Button>
+            </form>
           ) : null}
         </div>
       </Section>

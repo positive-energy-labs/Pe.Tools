@@ -1,13 +1,10 @@
 ﻿import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { expect, vi } from "vite-plus/test";
-import { catalogModels } from "../src/engine/engine.ts";
 import {
   gatewayModelConfig,
-  gatewayModelRefusal,
+  gatewayModelMatch,
   makeGatewayModelReader,
-  offerGatewayModels,
-  type GatewayModelRoute,
 } from "../src/engine/gateway-models.ts";
 import { effectTest } from "./effect-test.ts";
 
@@ -48,45 +45,6 @@ effectTest("offers exact gateway models on the applied endpoint and credential",
     yield* Effect.addFinalizer(() => Effect.sync(() => request.mockRestore()));
     const read = yield* makeGatewayModelReader();
     const reading = yield* read("https://gateway.test");
-    const models = (slugs: readonly string[]) => slugs.map((slug) => ({ slug, name: slug }));
-    const raw = catalogModels([
-      {
-        instanceId: "codex",
-        enabled: true,
-        models: models([
-          "gpt-5.6-sol",
-          "gpt-6.2-sol",
-          "locked",
-          "unknown-auth",
-          "unknown-endpoint",
-          "malformed-lock",
-          "wrong-endpoint",
-          "gpt-5.6-luna",
-        ]),
-      },
-      {
-        instanceId: "pea-claude",
-        enabled: true,
-        models: models(["claude-opus-5-5", "claude-sonnet-5-5"]),
-      },
-    ]);
-    const routes = (credential: GatewayModelRoute["credential"]) =>
-      new Map<string, GatewayModelRoute>([
-        ["codex", { endpoint: codex, credential }],
-        ["pea-claude", { endpoint: claude, credential }],
-      ]);
-    const names = (offered: typeof raw) =>
-      offered.map(({ instanceId, model }) => [instanceId, model]);
-    expect(names(offerGatewayModels(raw, routes("gateway-key"), reading))).toEqual([
-      ["codex", "gpt-6.2-sol"],
-    ]);
-    for (const credential of ["subscription", "personal-key"] as const) {
-      expect(names(offerGatewayModels(raw, routes(credential), reading))).toEqual([
-        ["codex", "gpt-6.2-sol"],
-        ["pea-claude", "claude-opus-5-5"],
-        ["pea-claude", "claude-sonnet-5-5"],
-      ]);
-    }
     const codexRoute = { endpoint: codex, credential: "gateway-key" } as const;
     const claudeRoute = { endpoint: claude, credential: "gateway-key" } as const;
     const local = { customModels: [{ slug: "local-model", name: "Local" }], binaryPath: "codex" };
@@ -112,10 +70,9 @@ effectTest("offers exact gateway models on the applied endpoint and credential",
       ["malformed-lock", "lock flag is malformed"],
       ["wrong-endpoint", "does not list the model for /v1/responses"],
     ]) {
-      expect(gatewayModelRefusal(codexRoute, reading, new Set([model]))).toContain(reason);
+      expect(gatewayModelMatch(codexRoute, reading, new Set([model]))).toContain(reason);
     }
-    expect(offerGatewayModels(raw, routes("gateway-key"), undefined)).toEqual([]);
-    expect(gatewayModelRefusal(codexRoute, undefined, new Set(["gpt-6.2-sol"]))).toContain(
+    expect(gatewayModelMatch(codexRoute, undefined, new Set(["gpt-6.2-sol"]))).toContain(
       "did not answer",
     );
   }),

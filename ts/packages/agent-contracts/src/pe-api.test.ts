@@ -1,3 +1,5 @@
+import { Schema } from "effect";
+import { Lane, Lanes, SendInput, SetModelInput } from "./pea-session.ts";
 import { runInNewContext } from "node:vm";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -117,12 +119,13 @@ it("the server refuses invalid input before dispatch and invalid output before p
 
 it("the send door requires either a session or a model", async () => {
   const fields = { draftRevision: "draft", text: "hello", attachments: [], context: {} };
-  const model = { instanceId: "codex", model: "fixture" };
+  const model = { lane: "codex-lane", model: "fixture" };
   const handle = async () => Response.json({ ok: true, value: { session: "thread" } });
   for (const [destination, status] of [
     [{}, 400],
     [{ session: "thread", model }, 400],
     [{ model }, 200],
+    [{ model: { instanceId: "codex", model: "fixture" } }, 400],
     [{ session: "thread" }, 200],
   ] as const) {
     const request = new Request("http://host/pe/agent-sessions/send", {
@@ -174,4 +177,54 @@ it("admission metadata: one explicit permission per route, and share stays local
   });
   // ADR 0021: removal from the target set is the only revoke; there is no separate door.
   expect(Object.hasOwn(peRoutes, "scope.revoke")).toBe(false);
+});
+
+it("rejects the retired flat model catalog and rejects models on an unavailable lane", () => {
+  const metadata = {
+    id: "host-lane",
+    engine: "codex",
+    pays: "subscription",
+    via: { kind: "direct" },
+    label: "Codex",
+  };
+  const strict = { onExcessProperty: "error" } as const;
+  const decode = Schema.decodeUnknownSync(Lanes, strict);
+  expect(() =>
+    decode({ models: [], defaultModel: { instanceId: "codex", model: "fixture" } }),
+  ).toThrow();
+  expect(() => decode({ lanes: [], models: [] })).toThrow();
+  expect(() =>
+    Schema.decodeUnknownSync(
+      Lane,
+      strict,
+    )({
+      ...metadata,
+      state: { is: "needs", act: "install", what: "Install Codex.", models: [] },
+    }),
+  ).toThrow();
+  expect(() =>
+    Schema.decodeUnknownSync(
+      Lane,
+      strict,
+    )({
+      ...metadata,
+      state: { is: "ready", models: [{ model: "fixture", label: "Fixture", enabled: true }] },
+    }),
+  ).toThrow();
+  expect(() =>
+    Schema.decodeUnknownSync(SetModelInput)({
+      session: "existing-thread",
+      lane: "host-lane",
+      model: "fixture",
+    }),
+  ).toThrow();
+  expect(() =>
+    Schema.decodeUnknownSync(SendInput)({
+      text: "Hello",
+      draftRevision: "1",
+      context: {},
+      attachments: [],
+      model: { instanceId: "codex", model: "fixture" },
+    }),
+  ).toThrow();
 });

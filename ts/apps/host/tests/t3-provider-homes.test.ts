@@ -101,6 +101,7 @@ effectTest(
         const shellPolicy = codex!.split("[shell_environment_policy]")[1]!.split("\n[")[0]!;
         const excluded: string[] = JSON.parse(shellPolicy.match(/^exclude = (.+)$/m)![1]!);
         expect(excluded.some((glob) => matchesGlob(PE_AGENT_SHELL_VARIABLE, glob))).toBe(false);
+        expect(excluded).toContain("ANTHROPIC_AUTH_TOKEN");
         expect(codex).toContain(
           `env_vars = ["${T3_CONTEXT_SECRET_VARIABLE}","${PE_AGENT_SHELL_VARIABLE}"]`,
         );
@@ -153,6 +154,14 @@ effectTest(
             ...claudeProviderPolicy.env,
             ANTHROPIC_BASE_URL: gateway,
             ...(auth ? { ANTHROPIC_API_KEY: "" } : {}),
+            ...(credential === "gateway-key"
+              ? {
+                  ANTHROPIC_AUTH_TOKEN: "x",
+                  ANTHROPIC_API_KEY: "",
+                  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+                  CLAUDE_ENV_FILE: join(claudeHome, "pea-shell-env.sh"),
+                }
+              : {}),
           });
         }
         expect(yield* registerT3ProviderHomes(options)).toEqual(claude);

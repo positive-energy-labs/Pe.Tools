@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { Effect, Schedule } from "effect";
 import { stateRoot, stateTree } from "../../packages/host-contracts/src/service-identity.ts";
 import { connectT3 } from "../../apps/host/src/engine/rpc.ts";
 import { startSidecar } from "../../apps/host/src/engine/sidecar.ts";
+import { defaultLaneKind } from "../../apps/host/src/engine/production.ts";
+import { writeState } from "../../packages/host-contracts/src/kinds.ts";
 import { ThreadView } from "../../apps/host/src/engine/view.ts";
 import {
+  fixtureChoice,
   fixtureModel,
   fixtureProvider,
 } from "../../apps/host/tests/fixtures/t3-engine/provider.ts";
@@ -15,11 +18,15 @@ export async function seedT3Sessions(
   sessions: readonly { id: string; title: string; prompt?: string }[],
 ) {
   const machine = stateTree(stateRoot("dev", home, home));
-  const provider = await fixtureProvider(home);
+  const provider = await fixtureProvider(home, "codex");
+  const providerEnv = {
+    ...provider.env,
+    PATH: [dirname(provider.binaryPath), process.env.PATH].join(delimiter),
+  };
   const views = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const sidecar = yield* startSidecar(join(machine.state, "t3"), provider.env);
+        const sidecar = yield* startSidecar(join(machine.state, "t3"), providerEnv);
         const rpc = yield* connectT3(sidecar);
         yield* rpc.settings.updateSettings({
           patch: {},
@@ -29,7 +36,8 @@ export async function seedT3Sessions(
             instance: {
               driver: "codex",
               displayName: "Pea journey fixture",
-              config: { binaryPath: provider.binaryPath },
+              config: { binaryPath: provider.binaryPath, setupMode: "existing" },
+              environment: [{ name: "OPENAI_API_KEY", value: "fixture-only", sensitive: true }],
             },
           },
         });
@@ -41,14 +49,9 @@ export async function seedT3Sessions(
           workspaceRoot: machine.agent,
           createWorkspaceRootIfMissing: true,
         });
-        const configured = yield* rpc["projects.mutate"]({
-          type: "project.update",
-          commandId: randomUUID(),
-          projectId: project.id,
-          defaultModelSelection: fixtureModel,
-        });
-        if (configured.defaultModelSelection?.instanceId !== fixtureModel.instanceId)
-          throw new Error("T3 did not save the journey fixture's default model");
+        yield* Effect.sync(() =>
+          writeState(defaultLaneKind.in(machine), JSON.stringify(fixtureChoice)),
+        );
         return yield* Effect.forEach(sessions, ({ id, title, prompt }) =>
           Effect.gen(function* () {
             const launched = yield* rpc["orchestration.launchThread"]({
@@ -80,5 +83,5 @@ export async function seedT3Sessions(
       }),
     ),
   );
-  return { views, providerEnv: provider.env };
+  return { views, providerEnv };
 }

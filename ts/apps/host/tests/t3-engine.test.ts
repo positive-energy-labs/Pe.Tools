@@ -13,11 +13,16 @@ import { bindWork, documentKeySchema, threadExportSchema } from "@pe/agent-contr
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { T3_CONTEXT_SECRET_VARIABLE } from "@pe/runtime/context";
-import { fixtureModel, fixtureProvider } from "./fixtures/t3-engine/provider.ts";
+import {
+  fixtureChoice,
+  fixtureModel,
+  fixtureProvider,
+  fixtureRoutes,
+} from "./fixtures/t3-engine/provider.ts";
 import { detachedBridge, effectTest, sessionView } from "./effect-test.ts";
 import { bootHost } from "./real-server.ts";
 import {
-  AgentModels,
+  Lanes,
   CancelOutcome,
   ComposerCommands,
   OrganizeInput,
@@ -42,6 +47,7 @@ import {
   type EngineOptions,
   type SessionEngine,
 } from "../src/engine/engine.ts";
+import { laneRoutes } from "../src/engine/lanes.ts";
 import * as Engine from "../src/engine/engine.ts";
 import { observeEngine, sessionDoor } from "../src/engine/host.ts";
 import { connectT3 } from "../src/engine/rpc.ts";
@@ -50,60 +56,6 @@ import { startSidecar } from "../src/engine/sidecar.ts";
 import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { sessionRows, ThreadView } from "../src/engine/view.ts";
 import { ShellFrame, ThreadFrame } from "../src/engine/wire.ts";
-
-effectTest("the model catalog omits ultracode and keeps other traits", () =>
-  Effect.sync(() => {
-    const frame = {
-      instanceId: "fixture",
-      displayName: "Fixture",
-      enabled: true,
-      models: [
-        {
-          slug: "fixture-model",
-          name: "Fixture model",
-          capabilities: {
-            optionDescriptors: [
-              { id: "UltraCode", label: "Ultracode", type: "boolean", currentValue: true },
-              { id: "fast", label: "Fast", type: "boolean", currentValue: true },
-            ],
-          },
-        },
-      ],
-    } as const;
-    expect(Engine.catalogModels([frame])).toEqual([
-      {
-        instanceId: "fixture",
-        provider: "Fixture",
-        model: "fixture-model",
-        label: "Fixture model",
-        enabled: true,
-        traits: [{ id: "fast", label: "Fast", kind: "boolean", defaultValue: true }],
-      },
-    ]);
-    expect(Engine.catalogModels([frame], true)[0]?.traits?.[0]).toMatchObject({
-      id: "UltraCode",
-      defaultValue: true,
-    });
-  }),
-);
-
-effectTest("the catalog publishes managed Claude and keeps unrelated drivers", () =>
-  Effect.sync(() => {
-    const models = [{ slug: "test-model", name: "Test model" }];
-    expect(
-      Engine.catalogModels([
-        { instanceId: "claudeAgent", enabled: true, models },
-        { instanceId: "pea-claude", displayName: "Pea Claude", enabled: true, models },
-        { instanceId: "codex", enabled: true, models },
-        { instanceId: "gemini", displayName: "Gemini", enabled: true, models },
-      ]).map(({ instanceId, provider }) => [instanceId, provider]),
-    ).toEqual([
-      ["pea-claude", "Claude"],
-      ["codex", "Codex"],
-      ["gemini", "Gemini"],
-    ]);
-  }),
-);
 
 // The published binary emitted these frames. The fixture model name is normalized.
 const chunk = Schema.Struct({
@@ -302,12 +254,12 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
     ).toEqual({
       ok: false,
       refusal: "refused",
-      detail: "This session uses the retired Claude instance. Start a new thread to use Claude.",
+      detail: "This thread uses an unmanaged engine instance. Start a new thread to use Pea.",
     });
     expect(yield* engine.handle.setModel({ session, model: "opus" })).toEqual({
       ok: false,
       refusal: "refused",
-      detail: "This session uses the retired Claude instance. Start a new thread to use Claude.",
+      detail: "This thread uses an unmanaged engine instance. Start a new thread to use Pea.",
     });
     expect(dispatch).not.toHaveBeenCalled();
   }),
@@ -529,6 +481,7 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
         baseDir: join(root, "t3"),
         workspaceRoot: join(root, "world"),
         ...provider,
+        routes: fixtureRoutes,
         ...options,
       };
       const sidecar = yield* startSidecar(engineOptions.baseDir, engineOptions.env);
@@ -651,7 +604,7 @@ effectTest(
           });
           const sent = yield* act(engine, "agent-session.send", {
             draftRevision: "roster",
-            model: fixtureModel,
+            model: fixtureChoice,
             text: "Summarize the duct sizing work",
             context: {},
             attachments: [],
@@ -770,29 +723,29 @@ effectTest(
             });
             yield* activateFixture(engine, binaryPath);
 
-            const ready = yield* Deferred.make<AgentModels>();
-            const saved = yield* Deferred.make<AgentModels>();
-            const decode = Schema.decodeUnknownSync(AgentModels);
-            const release = observeEngine(engine, { kind: "agent-models" }, (frame) => {
+            const ready = yield* Deferred.make<Lanes>();
+            const saved = yield* Deferred.make<Lanes>();
+            const decode = Schema.decodeUnknownSync(Lanes);
+            const release = observeEngine(engine, { kind: "agent-lanes" }, (frame) => {
               if (frame.kind !== "snapshot") return;
               const catalog = decode(frame.value);
               if (
-                catalog.models.some(
-                  (row) => row.instanceId === fixtureModel.instanceId && row.enabled,
+                catalog.lanes.some(
+                  ({ engine, state }) => engine === "codex" && state.is === "ready",
                 )
               )
                 Deferred.doneUnsafe(ready, Effect.succeed(catalog));
-              if (catalog.defaultModel) Deferred.doneUnsafe(saved, Effect.succeed(catalog));
+              if (catalog.default) Deferred.doneUnsafe(saved, Effect.succeed(catalog));
             });
             yield* Effect.addFinalizer(() => Effect.sync(() => release?.()));
             const catalog = yield* Deferred.await(ready).pipe(Effect.timeout("30 seconds"));
-            expect(catalog.defaultModel).toBeUndefined();
-            expect(catalog.models).toContainEqual(
+            expect(catalog.default).toBeUndefined();
+            const state = catalog.lanes.find(({ engine }) => engine === "codex")?.state;
+            if (state?.is !== "ready") throw Error("Missing ready Codex fixture lane");
+            expect(state.models).toContainEqual(
               expect.objectContaining({
-                ...fixtureModel,
-                provider: "Pea test provider",
+                model: fixtureModel.model,
                 label: "Fixture Mini",
-                enabled: true,
                 traits: [
                   expect.objectContaining({
                     id: "reasoningEffort",
@@ -806,27 +759,25 @@ effectTest(
                 ],
               }),
             );
-            const alternate = { instanceId: fixtureModel.instanceId, model: "fixture-alternate" };
-            expect(catalog.models).toContainEqual({
-              ...alternate,
-              provider: "Pea test provider",
+            const alternate = { lane: fixtureChoice.lane, model: "fixture-alternate" };
+            expect(state.models).toContainEqual({
+              model: alternate.model,
               label: "Fixture Alternate",
-              enabled: true,
             });
             const decodeOutcome = Schema.decodeUnknownSync(SetModelOutcome);
             expect(
-              decodeOutcome(yield* act(engine, "agent-session.set-model", fixtureModel)),
-            ).toEqual({ ok: true, value: fixtureModel });
+              decodeOutcome(yield* act(engine, "agent-session.set-model", fixtureChoice)),
+            ).toEqual({ ok: true, value: fixtureChoice });
             expect(
-              (yield* Deferred.await(saved).pipe(Effect.timeout("10 seconds"))).defaultModel,
-            ).toEqual(fixtureModel);
+              (yield* Deferred.await(saved).pipe(Effect.timeout("10 seconds"))).default,
+            ).toEqual(fixtureChoice);
 
             const commandsReady = yield* Deferred.make<ComposerCommands>();
             const releaseCommands = observeEngine(
               engine,
               {
                 kind: "agent-composer-commands",
-                instanceId: fixtureModel.instanceId,
+                lane: fixtureChoice.lane,
               },
               (frame) => {
                 if (frame.kind !== "snapshot") return;
@@ -850,7 +801,7 @@ effectTest(
             expect(commands.map(({ name }) => name)).not.toContain("disabled-review");
 
             const choice = {
-              ...fixtureModel,
+              ...fixtureChoice,
               options: [
                 { id: "reasoningEffort", value: "high" },
                 { id: "serviceTier", value: "fast" },
@@ -984,15 +935,15 @@ effectTest(
             const first = yield* act(engine, "agent-session.send", {
               ...message,
               draftRevision: "another-draft",
-              model: fixtureModel,
+              model: fixtureChoice,
             });
             const next = Schema.decodeUnknownSync(SendOutcome)(first);
             if (!next.ok) throw Error(JSON.stringify(next));
             expect((yield* engine.readSession(next.value.session)).model).toMatchObject(
-              fixtureModel,
+              fixtureChoice,
             );
           }),
-        { model: undefined },
+        { defaultChoice: undefined },
       ),
     ),
   150_000,
@@ -1010,7 +961,7 @@ const activateFixture = Effect.fn("T3Engine.activateFixture")(function* (
       instance: {
         driver: "codex",
         displayName: "Pea test provider",
-        config: { binaryPath },
+        config: { binaryPath, setupMode: "existing" },
       },
     },
   });
@@ -1038,7 +989,8 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
       const configured = {
         ...options,
         baseDir: join(root, "t3"),
-        model: provider.model,
+        defaultChoice: fixtureChoice,
+        routes: fixtureRoutes,
         env: {
           ...options.env,
           ...provider.env,
@@ -1126,7 +1078,7 @@ const sendFixture = Effect.fn("T3Engine.sendFixture")(function* (
   session?: SessionRef,
 ) {
   const sent = yield* engine.handle.send({
-    ...(session ? { session } : { model: fixtureModel }),
+    ...(session ? { session } : { model: fixtureChoice }),
     draftRevision: text,
     text,
     attachments: [],
@@ -1198,7 +1150,7 @@ effectTest(
               body: JSON.stringify({
                 draftRevision: crypto.randomUUID(),
                 text: `Keep running in ${key}`,
-                ...(session ? { session } : { model: fixtureModel }),
+                ...(session ? { session } : { model: fixtureChoice }),
                 attachments: [],
                 context: { viewer: { path: "/fans", documentKey: key } },
               }),
@@ -1445,8 +1397,15 @@ effectTest(
               ],
               workLinks: ["fixture-work"],
             };
+            const gatewayChoice = {
+              lane: laneRoutes({
+                ...fixtureRoutes,
+                codex: { gateway, credential: "gateway-key" },
+              })[0]!.lane.id,
+              model: fixtureModel.model,
+            };
             const firstDraft = {
-              model: fixtureModel,
+              model: gatewayChoice,
               draftRevision: crypto.randomUUID(),
               text: "Say PEA_FIXTURE",
               attachments: [staged.value],
@@ -1552,6 +1511,7 @@ effectTest(
             );
           }),
         {
+          routes: { ...fixtureRoutes, codex: { gateway, credential: "gateway-key" } },
           gatewayCatalog: {
             routes: new Map([
               [fixtureModel.instanceId, { endpoint: "/v1/responses", credential: "gateway-key" }],
@@ -1621,7 +1581,7 @@ effectTest(
                 );
               const rootSend = yield* engine.handle.send({
                 draftRevision: "root",
-                model: fixtureModel,
+                model: fixtureChoice,
                 text: "Keep running root",
                 attachments: [],
                 context: {},
@@ -1747,4 +1707,59 @@ effectTest(
       }).pipe(Effect.provide(RunRegistry.layer)),
     ),
   240_000,
+);
+
+effectTest(
+  "Codex credit refusal changes the host lane and blocks another turn",
+  () =>
+    TestClock.withLive(
+      isolatedEngine((engine, binaryPath) =>
+        Effect.gen(function* () {
+          yield* activateFixture(engine, binaryPath);
+          const blocked =
+            yield* Deferred.make<
+              Extract<import("@pe/agent-contracts/pea-session").Lane["state"], { is: "needs" }>
+            >();
+          const release = engine.observeLanes((reading) => {
+            if ("error" in reading) return;
+            const state = reading.lanes.find(({ id }) => id === fixtureChoice.lane)?.state;
+            if (state?.is === "needs" && state.act === "none")
+              Deferred.doneUnsafe(blocked, Effect.succeed(state));
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(release));
+          const first = yield* engine.handle.send({
+            draftRevision: "credit-refusal",
+            text: "fixture-refuse-credit",
+            model: fixtureChoice,
+            context: {},
+            attachments: [],
+          });
+          if (!first.ok) throw new Error(first.detail);
+          const view = yield* waitView(
+            engine,
+            first.value.session,
+            (state) => state.runs.at(-1)?.phase === "failed",
+          );
+          expect(view.items).toContainEqual(
+            expect.objectContaining({
+              kind: "notice",
+              text: expect.stringContaining("Credit balance is too low"),
+            }),
+          );
+          const state = yield* Deferred.await(blocked).pipe(Effect.timeout("15 seconds"));
+          expect(state.what).toContain("Credit balance is too low");
+          expect(
+            yield* engine.handle.send({
+              session: first.value.session,
+              draftRevision: "blocked-credit",
+              text: "Try again",
+              context: {},
+              attachments: [],
+            }),
+          ).toEqual({ ok: false, refusal: "refused", detail: state.what });
+          expect((yield* engine.readSession(first.value.session)).runs).toHaveLength(1);
+        }),
+      ),
+    ),
+  90_000,
 );

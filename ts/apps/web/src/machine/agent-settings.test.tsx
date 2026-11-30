@@ -5,6 +5,7 @@ import {
   agentSettingsSpecSchema,
   type AgentSettingsSnapshot,
 } from "@pe/agent-contracts/agent-settings";
+import { LaneId, type Lane } from "@pe/agent-contracts/pea-session";
 import { Schema } from "effect";
 import generated from "../../../host/src/engine/agent-settings.generated.json";
 import { AgentSettingsForm } from "./settings-fields";
@@ -22,73 +23,6 @@ afterEach(() => {
   cleanup();
   resetAgentSettingsStoreForTests();
   vi.restoreAllMocks();
-});
-
-test.each([
-  [[], "Client credential requirements are unknown."],
-  [[{}], "Client credential requirements are unknown."],
-  [[{ requiresClientAuth: true }], "The gateway lists models that require client credentials."],
-  [
-    [{ requiresClientAuth: false }],
-    "The gateway lists models that accept requests without client credentials.",
-  ],
-  [
-    [{ requiresClientAuth: true }, { requiresClientAuth: false }],
-    "Client credential requirements vary by model.",
-  ],
-] as const)("explains the Claude firm gateway model list %j", (models, detail) => {
-  const gateway = "https://gateway.test";
-  const gatewayModels = {
-    gateway,
-    models: models.map((row, index) => ({ ...row, id: String(index) })),
-  };
-  const snapshot: AgentSettingsSnapshot = {
-    spec: Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated),
-    values: {},
-    instances: [],
-    gatewayModels,
-    providers: [
-      {
-        id: "pea-claude",
-        driver: "claudeAgent",
-        label: "Claude",
-        displayName: "Pea Claude",
-        mark: "claude",
-        enabled: true,
-        signedIn: false,
-        canInstall: false,
-        canUpdate: false,
-        canSignIn: true,
-        canSignOut: false,
-        environment: [],
-        values: {},
-        inference: { gateway, credential: "gateway-key", pending: false },
-      },
-    ],
-  };
-  const view = render(
-    <ProviderSettings
-      snapshot={snapshot}
-      apply={async () => {}}
-      disabled={false}
-      initialProviderId="pea-claude"
-    />,
-  );
-  expect(view.getByText(`Gateway key (gateway.test). ${detail}`)).toBeTruthy();
-  view.rerender(
-    <ProviderSettings
-      snapshot={{
-        ...snapshot,
-        gatewayModels: { ...gatewayModels, gateway: "https://next.test" },
-      }}
-      apply={async () => {}}
-      disabled={false}
-      initialProviderId="pea-claude"
-    />,
-  );
-  expect(
-    view.getByText("Gateway key (gateway.test). Client credential requirements are unknown."),
-  ).toBeTruthy();
 });
 
 test("renders the checked-in settings projection and submits a checkbox edit from it", async () => {
@@ -167,7 +101,7 @@ test("compact picker hides raw driver fields at first glance and opens engine de
   );
   // First glance shows compact picker row, never raw driver fields.
   expect(view.getByText("Office")).toBeTruthy();
-  expect(view.getByText("Own environment")).toBeTruthy();
+  expect(view.getByText("Outside Pea")).toBeTruthy();
   expect(view.queryByLabelText("API key")).toBeNull();
   expect(view.queryByText("Binary path")).toBeNull();
 
@@ -199,7 +133,7 @@ test("compact picker hides raw driver fields at first glance and opens engine de
   // Back returns to the compact picker.
   fireEvent.click(view.getByRole("button", { name: "All providers" }));
   expect(view.queryByLabelText("API key")).toBeNull();
-  expect(view.getByText("Own environment")).toBeTruthy();
+  expect(view.getByText("Outside Pea")).toBeTruthy();
 });
 
 test("reusable setup, account, and environment parts work standalone for another surface", async () => {
@@ -354,7 +288,7 @@ test("marks agent settings stale on stream failure/gap and re-reads on reconnect
   expect(view.container.querySelector("[data-stale]")?.getAttribute("data-stale")).toBe("false");
 
   // Stream failure marks snapshot stale without waiting for focus change.
-  modelsListener?.({ kind: "failure", key: "agent-models", error: "stream lost" });
+  modelsListener?.({ kind: "failure", key: "agent-lanes", error: "stream lost" });
   await waitFor(() =>
     expect(view.container.querySelector("[data-stale]")?.getAttribute("data-stale")).toBe("true"),
   );
@@ -369,13 +303,69 @@ test("marks agent settings stale on stream failure/gap and re-reads on reconnect
   });
 
   // Stream gap also marks stale, and the next fresh snapshot re-reads and clears stale.
-  modelsListener?.({ kind: "gap", key: "agent-models", dropped: 1 });
+  modelsListener?.({ kind: "gap", key: "agent-lanes", dropped: 1 });
   await waitFor(() =>
     expect(view.container.querySelector("[data-stale]")?.getAttribute("data-stale")).toBe("true"),
   );
-  modelsListener?.({ kind: "snapshot", key: "agent-models", value: { models: [] } });
+  modelsListener?.({ kind: "snapshot", key: "agent-lanes", value: { lanes: [] } });
   await waitFor(() => {
     expect(getCount).toBeGreaterThanOrEqual(3);
     expect(view.container.querySelector("[data-stale]")?.getAttribute("data-stale")).toBe("false");
   });
+});
+
+test("Settings renders the lane refusal and its fixing action", async () => {
+  const lane: Lane = {
+    id: LaneId.make("fixture-claude"),
+    engine: "claude",
+    label: "Claude · Gateway key",
+    pays: "gateway-key",
+    via: { kind: "gateway", name: "gateway.test" },
+    state: { is: "needs", what: "The gateway did not answer.", act: "retry-gateway" },
+  };
+  const apply = vi.fn(async () => {});
+  const view = render(
+    <ProviderSettings
+      snapshot={{
+        spec: Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated),
+        values: {},
+        instances: [],
+        providers: [
+          {
+            id: "pea-claude",
+            label: "Claude",
+            displayName: "Claude",
+            driver: "claudeAgent",
+            mark: "claude",
+            enabled: true,
+            installed: true,
+            values: {},
+            environment: [],
+            canInstall: false,
+            canUpdate: false,
+            canSignIn: false,
+            canSignOut: false,
+            inference: {
+              credential: "gateway-key",
+              gateway: "https://gateway.test",
+              pending: false,
+            },
+          },
+        ],
+      }}
+      initialProviderId="pea-claude"
+      disabled={false}
+      lanes={[lane]}
+      apply={apply}
+    />,
+  );
+  expect(view.getByText("The gateway did not answer.")).toBeTruthy();
+  expect(view.getByText("check gateway")).toBeTruthy();
+  fireEvent.click(view.getByRole("button", { name: "Retry gateway" }));
+  await waitFor(() =>
+    expect(apply).toHaveBeenCalledExactlyOnceWith({
+      kind: "refresh-provider",
+      instanceId: "pea-claude",
+    }),
+  );
 });

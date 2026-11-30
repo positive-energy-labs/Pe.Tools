@@ -77,6 +77,7 @@ async function pickerJourney() {
     const picker = /^Choose a model/;
     const options = '[data-list-popup] [role="listbox"]';
     const selected = /^Choose a model, current Fixture Alternate$/i;
+    const codexLane = /^Codex · Your API key, direct$/i;
     await p.open(draftUrl);
     await reveal();
     expect(new URL(await p.url()).searchParams.has("thread")).toBe(false);
@@ -85,9 +86,9 @@ async function pickerJourney() {
     await p.dump(dir, "picker-sticky-tools");
     await p.press("Escape");
     await p.click(picker);
-    await p.click(/^Pea journey fixture$/i, options);
+    await p.click(codexLane, options);
     await p.click(/^Fixture Alternate$/i, options);
-    await p.until(() => p.has(selected), "the project publishes the saved choice");
+    await p.until(() => p.has(selected), "the host publishes the saved lane choice");
     if (await p.has("Open Pea settings")) await p.click(picker);
 
     await p.clickAt(message);
@@ -135,7 +136,7 @@ async function pickerJourney() {
         ),
       "the first thread opens directly on its selected model",
     );
-    expect(await p.has(/^Pea journey fixture$/i, options)).toBe(false);
+    expect(await p.has(codexLane, options)).toBe(false);
     await p.dump(dir, "picker-sticky-existing-thread");
     await p.click("Open Pea settings");
     await p.until(

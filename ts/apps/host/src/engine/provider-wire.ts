@@ -121,13 +121,12 @@ export interface ProviderRuntime {
     source: "t3" | "path" | "pe" | undefined;
     installation: ProviderInstallation | undefined;
   };
-  readonly codexHome?: string;
   readonly inference?: {
     readonly gateway: () => Effect.Effect<{ override: string; firm: string }, unknown>;
     readonly setGateway: (value: string) => Effect.Effect<void, unknown>;
     readonly applied: (id: string) => InferenceRoute | undefined;
     readonly pending: () => boolean;
-    readonly modelUnavailableReasons?: () => Effect.Effect<ReadonlyMap<string, string>>;
+    readonly retry?: (id: string) => void;
   };
   list(): Effect.Effect<readonly RuntimeProvider[], unknown>;
   installation(id: string): Effect.Effect<ProviderInstallation | undefined, unknown>;

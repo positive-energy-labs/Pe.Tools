@@ -103,6 +103,7 @@ const header = "# Pea-managed T3 provider home";
 const codexConfigKind = generatedKind(["config.toml"]);
 const claudeConfigKind = generatedKind(["pea-mcp.json"]);
 const claudeSettingsKind = generatedKind(["pea-settings.json"]);
+const claudeShellEnvKind = generatedKind(["pea-shell-env.sh"]);
 const claudePostureKind = generatedKind(["pea-posture.txt"]);
 export type InferenceCredential =
   | "subscription"
@@ -187,6 +188,7 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
   const codexConfig = codexConfigKind.in(input.codexHome);
   const claudeConfig = claudeConfigKind.in(input.claudeHome);
   const claudeSettings = claudeSettingsKind.in(input.claudeHome);
+  const claudeShellEnv = claudeShellEnvKind.in(input.claudeHome);
   const claudePosture = claudePostureKind.in(input.claudeHome);
   const existing = yield* fs
     .readFileString(codexConfig.path)
@@ -205,7 +207,7 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
     ...codexProvider(input.codex),
     "",
     "[shell_environment_policy]",
-    'exclude = ["PE_T3_*", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"]',
+    'exclude = ["PE_T3_*", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]',
     "",
     "[mcp_servers.pea]",
     `command = ${JSON.stringify(pea.command)}`,
@@ -234,11 +236,21 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
       ...(claudeGatewayMcp ? { gateway: { type: "http", url: claudeGatewayMcp } } : {}),
     },
   };
+  const gatewayKey = input.claude.gateway !== "" && input.claude.credential === "gateway-key";
   const claudePolicy = {
     ...claudeProviderPolicy.settings,
     env: {
       ...claudeProviderPolicy.env,
       ...(input.claude.gateway ? { ANTHROPIC_BASE_URL: input.claude.gateway } : {}),
+      // Claude Code uses this as a bearer token for the explicit custom endpoint.
+      ...(gatewayKey
+        ? {
+            ANTHROPIC_AUTH_TOKEN: "x",
+            ANTHROPIC_API_KEY: "",
+            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+            CLAUDE_ENV_FILE: claudeShellEnv.path,
+          }
+        : {}),
       // Claude's explicit settings override its inherited API key, preserving the saved
       // instance secret for the next time the user signs out.
       ...(input.claude.credential === "subscription" ? { ANTHROPIC_API_KEY: "" } : {}),
@@ -248,6 +260,7 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
     try: () => {
       writeGenerated(codexConfig, toml);
       writeGenerated(claudeConfig, JSON.stringify(claudeMcp, null, 2));
+      if (gatewayKey) writeGenerated(claudeShellEnv, 'export ANTHROPIC_AUTH_TOKEN=""\n');
       writeGenerated(claudeSettings, JSON.stringify(claudePolicy, null, 2));
       writeGenerated(claudePosture, peaAgentInstructions);
     },

@@ -11,6 +11,7 @@ import {
   type SessionRef,
   type SessionRow,
   type SessionView,
+  type Lane,
 } from "@pe/agent-contracts/pea-session";
 import * as Wire from "./wire.ts";
 
@@ -235,6 +236,8 @@ export class ThreadView {
   readonly providerTurns: Map<string, typeof Wire.ProviderTurn.Type>;
   readonly requests: Map<string, typeof Wire.RuntimeRequest.Type>;
   readonly itemMessages = new Map<string, string>();
+  private readonly providerCreditErrors = new Map<string, string>();
+  private readonly failures = new Map<string, NonNullable<TurnItem["failure"]>>();
   private readonly items = new Map<string, { order: number; item: Item }>();
   private readonly local = new Map<string, number>();
   private readonly localOffset: number;
@@ -248,6 +251,7 @@ export class ThreadView {
     this.providerTurns = byId(projection.providerTurns);
     this.requests = byId(projection.runtimeRequests);
     for (const item of projection.turnItems) {
+      this.rememberFailure(item);
       if (item.messageId) this.itemMessages.set(item.id, item.messageId);
     }
     this.localOffset =
@@ -319,8 +323,31 @@ export class ThreadView {
     return byRef;
   }
 
+  private rememberFailure(item: TurnItem) {
+    if (!item.runId) return;
+    if (item.type === "error" && item.failure) this.failures.set(item.runId, item.failure);
+    const text = item.text?.trim();
+    if (
+      item.type === "assistant_message" &&
+      text &&
+      /^(?:API Error:.*)?Credit balance is too low\b/i.test(text)
+    ) {
+      this.providerCreditErrors.set(item.runId, text.slice(0, 500));
+    }
+  }
+
+  failureOf(run: string) {
+    const failure = this.failures.get(run);
+    // Claude's terminal result may lose the credit error that its assistant frame already carried.
+    const credit = this.providerCreditErrors.get(run);
+    return failure?.message === "Claude gave up after repeated API errors." && credit
+      ? { ...failure, message: credit }
+      : failure;
+  }
+
   private putItem(item: TurnItem, order: number): ViewChange {
-    const projected = transcriptItem(item);
+    const failure = item.type === "error" && item.runId ? this.failureOf(item.runId) : undefined;
+    const projected = transcriptItem(failure ? { ...item, failure } : item);
     if (!projected) return unchanged;
     this.items.set(item.id, { order, item: projected });
     return { kind: "item", ordinal: order, item: projected };
@@ -335,6 +362,7 @@ export class ThreadView {
     switch (type) {
       case "turn-item.updated": {
         const item = yield* Schema.decodeUnknownEffect(Wire.TurnItem)(payload);
+        this.rememberFailure(item);
         if (item.messageId) this.itemMessages.set(item.id, item.messageId);
         const run = item.runId ? this.runs.get(item.runId) : undefined;
         if (run?.status === "queued" || run?.status === "rolled_back") return unchanged;
@@ -415,7 +443,7 @@ export class ThreadView {
     return this.thread.modelSelection;
   }
 
-  snapshot(parentTitle?: string): SessionView {
+  snapshot(parentTitle?: string, lane?: Pick<Lane, "id" | "engine">): SessionView {
     const { id: ref, title, lineage, modelSelection, forkedFrom } = this.thread;
     const runs = [...this.runs.values()].sort((left, right) => left.ordinal - right.ordinal);
     const items = [...this.items.values()]
@@ -455,8 +483,8 @@ export class ThreadView {
           : {}),
       },
       model: {
-        instanceId: modelSelection.instanceId,
-        provider: this.provider?.driver ?? modelSelection.instanceId,
+        ...(lane ? { lane: lane.id } : {}),
+        provider: lane?.engine ?? this.provider?.driver ?? "Unavailable",
         model: modelSelection.model,
         ...(modelSelection.options ? { options: modelSelection.options } : {}),
       },

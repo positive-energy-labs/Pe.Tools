@@ -1,9 +1,16 @@
-import type { AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
-import type { AgentModels } from "@pe/agent-contracts/pea-session";
 import { Cache, Effect, Option, Schema } from "effect";
 import type { InferenceCredential } from "../t3-provider-homes.ts";
 
-type GatewayReading = NonNullable<AgentSettingsSnapshot["gatewayModels"]>;
+type GatewayReading = {
+  gateway: string;
+  models: readonly {
+    id: string;
+    providerId?: string;
+    requiresClientAuth?: boolean;
+    locked?: boolean | "malformed";
+    endpoints?: readonly string[];
+  }[];
+};
 
 export type GatewayModelRoute = {
   endpoint: "/v1/responses" | "/v1/messages";
@@ -128,7 +135,7 @@ export const makeGatewayModelReader = Effect.fn("GatewayModels.makeReader")(func
 
 export type GatewayModelReader = Effect.Success<ReturnType<typeof makeGatewayModelReader>>;
 
-function gatewayModelMatch(
+export function gatewayModelMatch(
   route: GatewayModelRoute,
   reading: GatewayReading | undefined,
   models?: ReadonlySet<string>,
@@ -160,29 +167,6 @@ function gatewayModelMatch(
   return matching.some((row) => row.locked === "malformed")
     ? "The gateway model's lock flag is malformed."
     : "The gateway has locked the model.";
-}
-
-export function gatewayModelRefusal(
-  route: GatewayModelRoute,
-  reading: GatewayReading | undefined,
-  models: ReadonlySet<string>,
-): string | undefined {
-  const match = gatewayModelMatch(route, reading, models);
-  return typeof match === "string" ? match : undefined;
-}
-
-export function offerGatewayModels(
-  models: AgentModels["models"],
-  routes: AppliedGatewayCatalog["routes"],
-  reading: GatewayReading | undefined,
-): AgentModels["models"] {
-  const matches = new Map(
-    [...routes].map(([instanceId, route]) => [instanceId, gatewayModelMatch(route, reading)]),
-  );
-  return models.filter(({ instanceId, model }) => {
-    const match = matches.get(instanceId);
-    return match === undefined || (typeof match !== "string" && match.has(model));
-  });
 }
 
 // These prefixes identify the engines' own model families. A namespaced gateway id such

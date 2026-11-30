@@ -12,7 +12,10 @@ import { DateTime, Schema } from "effect";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { readingKey, threadSearchDefault } from "@pe/agent-contracts";
 import {
-  AgentModels,
+  LaneId,
+  type Lane,
+  type LaneChoice,
+  type Model,
   ItemRef,
   SessionItemUpdate,
   SessionRef,
@@ -37,6 +40,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const readyLane = (
+  choice: LaneChoice,
+  engine: Lane["engine"],
+  label: string,
+  models: readonly [Model, ...Model[]],
+): Lane => ({
+  id: choice.lane,
+  engine,
+  label,
+  pays: "subscription",
+  via: { kind: "direct" },
+  state: { is: "ready", models },
+});
+
 test("T3 pane picks models, stops busy work, and reopens the parent's draft", async () => {
   vi.stubGlobal(
     "ResizeObserver",
@@ -49,22 +66,17 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
   const parent = SessionRef.make("parent");
   const child = SessionRef.make("child");
   const run = { thread: parent, turn: "first-run" };
-  const original = { instanceId: "instance-one", model: "first-model" };
-  const alternate = { instanceId: "instance-two", model: "other-model" };
-  const models: AgentModels["models"] = [
-    { ...original, provider: "First instance", label: "First model", enabled: true },
+  const original = { lane: LaneId.make("instance-one"), model: "first-model" };
+  const alternate = { lane: LaneId.make("instance-two"), model: "other-model" };
+  const models: [Model, Model, Model] = [
+    { model: original.model, label: "First model" },
     {
-      ...original,
       model: "same-engine",
-      provider: "First instance",
       label: "Same engine model",
-      enabled: true,
     },
     {
-      ...alternate,
-      provider: "Other instance",
+      model: alternate.model,
       label: "Other model",
-      enabled: true,
       traits: [
         {
           kind: "select",
@@ -88,13 +100,10 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
         },
       ],
     },
-    {
-      instanceId: "instance-three",
-      model: "disabled-model",
-      provider: "Unavailable instance",
-      label: "Disabled model",
-      enabled: false,
-    },
+  ];
+  const lanes = [
+    readyLane(original, "codex", "First instance", [models[0], models[1]]),
+    readyLane(alternate, "claude", "Other instance", [models[2]]),
   ];
   let defaultModel = original;
   const children = [
@@ -162,14 +171,14 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
     if (request.kind === "agent-sessions") accept({ key, kind: "snapshot", value: roster });
     if (request.kind === "agent-session")
       accept({ key, kind: "snapshot", value: encode(sessions.get(request.session)!) });
-    if (request.kind === "agent-models")
-      accept({ key, kind: "snapshot", value: { defaultModel, models } });
+    if (request.kind === "agent-lanes")
+      accept({ key, kind: "snapshot", value: { default: defaultModel, lanes } });
     if (request.kind === "agent-composer-commands")
       accept({
         key,
         kind: "snapshot",
         value:
-          request.instanceId === alternate.instanceId
+          request.lane === alternate.lane
             ? [
                 { kind: "skill", name: "fixture-review", description: "Review the fixture" },
                 { kind: "command", name: "compact" },
@@ -197,7 +206,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
         instances: [],
         providers: [
           {
-            id: alternate.instanceId,
+            id: alternate.lane,
             driver: "codex",
             label: "Codex",
             displayName: "Other instance",
@@ -221,16 +230,16 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
       };
     if (id === "agent-session.set-model") {
       const { session, ...selection } = body;
-      const choice = session ? { instanceId: original.instanceId, ...selection } : selection;
+      const choice = session ? { lane: original.lane, ...selection } : selection;
       if (session) {
         expect(session).toBe(parent);
         expect(selection).not.toHaveProperty("instanceId");
         publish({ model: { provider: "fixture", ...choice } });
       } else {
         defaultModel = choice;
-        const catalogKey = readingKey({ kind: "agent-models" });
+        const catalogKey = readingKey({ kind: "agent-lanes" });
         for (const accept of subscribers.get(catalogKey) ?? [])
-          accept({ key: catalogKey, kind: "snapshot", value: { defaultModel, models } });
+          accept({ key: catalogKey, kind: "snapshot", value: { default: defaultModel, lanes } });
       }
       return { ok: true, value: choice };
     }
@@ -321,7 +330,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
     // An existing thread opens directly on its own models.
     fireEvent.click(picker());
     expect(await screen.findByRole("option", { name: "First model", selected: true })).toBeTruthy();
-    expect(screen.getByText("First instance")).toBeTruthy();
+    expect(screen.getAllByText("First instance")[0]).toBeTruthy();
     expect(screen.queryByRole("option", { name: /Other|Unavailable/ })).toBeNull();
     fireEvent.click(screen.getByRole("option", { name: "Same engine model" }));
     expect(door).toHaveBeenCalledWith("agent-session.set-model", {
@@ -435,9 +444,19 @@ test("running thread and pending/failed first send keep composer and Stop when n
   );
   const runningThread = SessionRef.make("running-thread");
   const run = { thread: runningThread, turn: "active-run" };
-  const initialModel = { instanceId: "codex", model: "gpt-5.4" };
-  const offered: AgentModels["models"] = [
-    { ...initialModel, provider: "Codex", label: "GPT-5.4", enabled: true },
+  const initialModel = { lane: LaneId.make("codex"), model: "gpt-5.4" };
+  const offered = [
+    readyLane(initialModel, "codex", "Codex", [{ model: initialModel.model, label: "GPT-5.4" }]),
+  ];
+  const blocked: Lane[] = [
+    {
+      ...offered[0]!,
+      state: {
+        is: "needs",
+        what: "The gateway did not answer the model-list request.",
+        act: "retry-gateway",
+      },
+    },
   ];
   const encode = Schema.encodeSync(SessionView);
   const session: SessionView = {
@@ -454,7 +473,7 @@ test("running thread and pending/failed first send keep composer and Stop when n
 
   type Accept = Parameters<Readings["subscribe"]>[1];
   const subscribers = new Map<string, Set<Accept>>();
-  let currentModels: AgentModels["models"] = offered;
+  let currentModels: Lane[] = offered;
   let gatewayUnreachable = false;
 
   vi.spyOn(peReadings, "subscribe").mockImplementation((request, accept) => {
@@ -465,11 +484,11 @@ test("running thread and pending/failed first send keep composer and Stop when n
     if (request.kind === "agent-session" && request.session === runningThread) {
       accept({ key, kind: "snapshot", value: encode(session) });
     }
-    if (request.kind === "agent-models") {
+    if (request.kind === "agent-lanes") {
       accept({
         key,
         kind: "snapshot",
-        value: { defaultModel: initialModel, models: currentModels },
+        value: { default: initialModel, lanes: currentModels },
       });
     }
     if (request.kind === "agent-composer-commands") {
@@ -480,11 +499,11 @@ test("running thread and pending/failed first send keep composer and Stop when n
     };
   });
 
-  const emitModels = (next: AgentModels["models"]) => {
+  const emitModels = (next: Lane[]) => {
     currentModels = next;
-    const key = readingKey({ kind: "agent-models" });
+    const key = readingKey({ kind: "agent-lanes" });
     for (const accept of subscribers.get(key) ?? []) {
-      accept({ key, kind: "snapshot", value: { defaultModel: initialModel, models: next } });
+      accept({ key, kind: "snapshot", value: { default: initialModel, lanes: next } });
     }
   };
 
@@ -515,9 +534,6 @@ test("running thread and pending/failed first send keep composer and Stop when n
               credential: "gateway-key",
               gateway: gatewayUnreachable ? "https://bad.invalid" : "https://aperture.firm.ts.net",
               pending: false,
-              ...(gatewayUnreachable
-                ? { modelUnavailableReason: "The gateway did not answer the model-list request." }
-                : {}),
             },
           },
         ],
@@ -568,7 +584,7 @@ test("running thread and pending/failed first send keep composer and Stop when n
     // Now the last offered model disappears (e.g., unreachable gateway set in Settings).
     gatewayUnreachable = true;
     await act(async () => {
-      emitModels([]);
+      emitModels(blocked);
     });
 
     // Existing running thread MUST keep its composer and Stop (no Pea setup frame replacing it).
@@ -576,7 +592,7 @@ test("running thread and pending/failed first send keep composer and Stop when n
       expect(screen.queryByRole("group", { name: "Pea setup" })).toBeNull();
       expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
-      expect(screen.getByText(/no engine can answer/i)).toBeTruthy();
+      expect(screen.getByText(/gateway did not answer/i)).toBeTruthy();
       expect(screen.getByRole("button", { name: "Open setup" })).toBeTruthy();
     });
 
@@ -596,7 +612,7 @@ test("running thread and pending/failed first send keep composer and Stop when n
 
     gatewayUnreachable = true;
     await act(async () => {
-      emitModels([]);
+      emitModels(blocked);
     });
     // Still pending -> composer stays, setup frame does NOT replace it.
     expect(screen.queryByRole("group", { name: "Pea setup" })).toBeNull();

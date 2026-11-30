@@ -1,3 +1,4 @@
+import { LaneChoice } from "@pe/agent-contracts/pea-session";
 import { randomBytes } from "node:crypto";
 import { delimiter, join } from "node:path";
 import { Effect, FileSystem, Option, Schema, Semaphore } from "effect";
@@ -63,6 +64,12 @@ const firmGatewayKind = homeKind({
   place: () => "Firm inference gateway",
   segments: () => [productPathNames.homeSettingsDirectoryName, "agent-inference.json"],
 });
+export const defaultLaneKind = stateKind({
+  schema: z.custom<LaneChoice>(Schema.is(LaneChoice)),
+  place: () => "Default inference lane",
+  segments: () => ["agent-default-lane.json"],
+});
+
 class InferencePolicyFailure extends Schema.TaggedError<InferencePolicyFailure>()(
   "InferencePolicyFailure",
   { operation: Schema.Literals(["read", "write"]), cause: Schema.Unknown },
@@ -281,8 +288,20 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         ]),
       }
     : undefined;
+  const defaultLane = defaultLaneKind.in(machine);
+  const savedDefault = yield* Effect.sync(() => read(defaultLane));
+  const defaultChoice = savedDefault.kind === "ok" ? savedDefault.value : undefined;
   const engine = yield* openEngine({
     baseDir,
+    routes: applied,
+    ...(defaultChoice ? { defaultChoice } : {}),
+    saveDefault: (choice) =>
+      Effect.try({
+        try: () => {
+          writeState(defaultLane, JSON.stringify(choice));
+        },
+        catch: (cause) => new InferencePolicyFailure({ operation: "write", cause }),
+      }),
     workspaceRoot: machine.agent,
     ...(gatewayCatalog ? { gatewayCatalog } : {}),
     env: {
@@ -327,15 +346,24 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     Option.getOrUndefined(instanceConfig(instance?.config)) ?? {};
   const { providerInstances } = yield* readSettings();
   const readAppliedModels = gatewayCatalog?.read ?? Effect.succeed(undefined);
-  const builtIn = providerInstances[builtInClaude];
-  // T3 uses enabled instances for driver-based child delegation, independent of Pea's catalog.
-  if (builtIn?.enabled !== false) {
+  // T3 chooses enabled instances for native delegation independently of Pea's lane reading.
+  for (const [id, instance] of Object.entries<Schema.JsonObject>({
+    [builtInClaude]: { driver: builtInClaude },
+    ...providerInstances,
+  })) {
+    if (
+      id === "codex" ||
+      id === managedClaude ||
+      instance.enabled === false ||
+      (instance.driver !== "codex" && instance.driver !== builtInClaude)
+    )
+      continue;
     yield* engine.settings.updateSettings({
       patch: {},
       providerInstanceMutation: {
         operation: "upsert",
-        instanceId: builtInClaude,
-        instance: { ...builtIn, driver: builtInClaude, enabled: false },
+        instanceId: id,
+        instance: { ...instance, driver: instance.driver, enabled: false },
       },
     });
   }
@@ -474,15 +502,12 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     providers: {
       ...providers,
       providerWrites,
-      codexHome,
       inference: {
         ...policy,
         applied: (id: string) =>
           id === "codex" ? applied.codex : id === managedClaude ? applied.claude : undefined,
         pending: () => next !== undefined,
-        ...(engine.gatewayModelReasons
-          ? { modelUnavailableReasons: engine.gatewayModelReasons }
-          : {}),
+        retry: engine.retryLane,
       },
     },
   };

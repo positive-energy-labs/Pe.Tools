@@ -186,7 +186,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
               !composer.view.error
             }
           >
-            {({ noEngine }) => (
+            {() => (
               <ComposerDrawing
                 key={ref ? `session:${ref}` : "local:new"}
                 composer={composer}
@@ -195,7 +195,6 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
                 messages={switching ? undefined : messages}
                 remote={remote}
                 draft={!ref}
-                noEngine={noEngine}
                 onOpenSetup={() => open()}
                 openSession={open}
                 prompt={typeof prompt === "string" ? prompt : undefined}
