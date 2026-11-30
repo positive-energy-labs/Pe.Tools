@@ -197,6 +197,7 @@ export type MemberIssue = Schema.Schema.Type<typeof memberIssueSchema>;
 /** `sourcePath` is the entrypoint identity; canonical keys live on `contributions`. */
 const podEntrypointSchema = Schema.Struct({
   sourcePath: Schema.String,
+  icon: Schema.optional(Schema.String),
   name: Schema.optional(Schema.NullOr(Schema.String)),
   description: Schema.optional(Schema.NullOr(Schema.String)),
   /** Declared, it is every door's default, and `ReadOnly` refuses a write mode (pods map, contract C1). */
@@ -213,6 +214,7 @@ export const podContributionSchema = Schema.Struct({
   key: Schema.String,
   name: Schema.String,
   description: Schema.NullOr(Schema.String),
+  icon: Schema.optional(Schema.String),
 });
 export type PodContribution = Schema.Schema.Type<typeof podContributionSchema>;
 

@@ -1,13 +1,19 @@
 /** The Page projection, with no HTTP: one descriptor per Page the host serves. */
-import { readdir, readFile, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative } from "node:path";
+import { parse, type DefaultTreeAdapterMap } from "parse5";
 import {
   contributionKey,
+  contributionSourcePath,
+  defaultCapabilityIcon,
+  packageMemberPathSchema,
   parseContributionKey,
   pageSlugOf,
   pageOpenUrl,
+  type Capability,
+  type CapabilityIcon,
 } from "@pe/agent-contracts";
-import type { AdmittedPackage } from "./packages.ts";
+import { imageMediaType, isPackageMember, type AdmittedPackage } from "./packages.ts";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { contentHomes, contentRootsReady, ContentHomeUnavailable } from "./content-roots.ts";
 import { sha256Hex as sha } from "./page-artifacts.ts";
@@ -22,6 +28,7 @@ export type PageDescriptor = {
   /** The host's own URL for the Page, never derived from a folder by a consumer; null when it has no key. */
   openUrl: string | null;
   title: string;
+  icon: CapabilityIcon;
   /** The contributing package's manifest id; null for a scratch Page. */
   pod: string | null;
   /** The admitted entry: the package member's bytes and hash, or the scratch file's. */
@@ -34,6 +41,89 @@ export type PageDescriptor = {
 
 const titleOf = (html: string, slug: string) =>
   /<title>([^<]*)<\/title>/i.exec(html)?.[1]?.trim() || slug;
+
+function* iconLinks(node: DefaultTreeAdapterMap["node"]): Generator<string> {
+  if ("tagName" in node && node.tagName === "link") {
+    const rel = node.attrs.find(({ name }) => name === "rel")?.value;
+    const href = node.attrs.find(({ name }) => name === "href")?.value.trim();
+    if (
+      href &&
+      rel
+        ?.toLowerCase()
+        .split(/[\t\n\f\r ]+/)
+        .includes("icon")
+    )
+      yield href;
+  }
+  if ("childNodes" in node) for (const child of node.childNodes) yield* iconLinks(child);
+}
+
+async function pageIcon(
+  html: string,
+  openUrl: string | null,
+  owns: (path: string) => boolean | Promise<boolean>,
+): Promise<CapabilityIcon> {
+  if (openUrl) {
+    const base = new URL(openUrl, "http://page.invalid");
+    for (const href of iconLinks(parse(html))) {
+      if (/^(?:\/\/|[a-z][a-z\d+.-]*:)|[\\\u0000-\u0020\u007f]/i.test(href)) continue;
+      const url = new URL(href, base);
+      if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) continue;
+      const path = url.pathname.slice(base.pathname.length);
+      // The Page file door reads only these literal URL segments.
+      if (
+        path.split("/").every((segment) => /^[a-z0-9_-][a-z0-9_.-]*$/i.test(segment)) &&
+        imageMediaType(path) &&
+        packageMemberPathSchema.safeParse(path).success &&
+        isPackageMember(path) &&
+        (await owns(path))
+      )
+        return { image: url.pathname + url.search };
+    }
+  }
+  return defaultCapabilityIcon("page");
+}
+
+async function scratchOwnsAsset(directory: string, path: string): Promise<boolean> {
+  try {
+    const actual = await realpath(join(directory, path));
+    const within = relative(await realpath(directory), actual);
+    return !within.startsWith("..") && !isAbsolute(within) && (await stat(actual)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+export function pageCapabilityRows(descriptors: readonly PageDescriptor[]): Capability[] {
+  return descriptors.flatMap((page): Capability[] => {
+    const { key } = page;
+    if (!key || !page.openUrl) return [];
+    const ref = parseContributionKey(key);
+    if (!ref) return [];
+    return [
+      {
+        key,
+        kind: "page",
+        icon: page.icon,
+        title: page.title,
+        description: "Page shared state and binding.",
+        needs: "nothing",
+        effect: "query",
+        mutates: false,
+        principal: ["human", "pea", "page", "external-mcp"],
+        input: {},
+        source: page.pod ? "pod.json" : "pages",
+        rank: 1,
+        package: {
+          id: ref.packageId,
+          path: contributionSourcePath(ref),
+          sha256: page.entry.sha256,
+        },
+        projection: { pane: "page" },
+      },
+    ];
+  });
+}
 
 /** Scratch folder names that differ only by case, each group sorted: none of them is a Page. */
 export function pageFolderCollisions(names: readonly string[]): string[][] {
@@ -151,11 +241,14 @@ export async function scratchPageDescriptors(pagesRoots?: PagesRoots): Promise<P
   const pages: PageDescriptor[] = [];
   for (const { directory, folder, modified, named } of await scratchPages(pagesRoots)) {
     const bytes = await readFile(join(directory, "index.html"));
+    const html = bytes.toString("utf8");
+    const openUrl = named.key ? pageOpenUrl(named.key) : null;
     pages.push({
       ...named,
       slug: folder,
-      openUrl: named.key ? pageOpenUrl(named.key) : null,
-      title: titleOf(bytes.toString("utf8"), folder),
+      openUrl,
+      title: titleOf(html, folder),
+      icon: await pageIcon(html, openUrl, (path) => scratchOwnsAsset(directory, path)),
       pod: null,
       entry: { path: "index.html", sha256: sha(bytes), bytes },
       modifiedAt: modified.toISOString(),
@@ -169,34 +262,45 @@ export async function scratchPageDescriptors(pagesRoots?: PagesRoots): Promise<P
 export const pageDescriptors = async (
   packages: readonly AdmittedPackage[],
   pagesRoots?: PagesRoots,
-) => [...(await scratchPageDescriptors(pagesRoots)), ...packagePageDescriptors(packages)];
+) => [...(await scratchPageDescriptors(pagesRoots)), ...(await packagePageDescriptors(packages))];
 
 /**
  * Packaged Pages, pure over one admitted snapshot (`listPackages()`): no read of its own, so every
  * consumer of that snapshot sees the same keys, URLs and hashes. Ordered by key.
  */
-function packagePageDescriptors(packages: readonly AdmittedPackage[]): PageDescriptor[] {
-  return packages
+async function packagePageDescriptors(
+  packages: readonly AdmittedPackage[],
+): Promise<PageDescriptor[]> {
+  const pages = packages
+    .filter((pod) => !pod.discoveryFailure && !pod.diagnostics.some((d) => d.severity === "error"))
     .flatMap((pod) =>
-      pod.contributions.flatMap((row) => {
-        const member = pod.members.find((one) => one.path === row.memberPath);
-        if (row.kind !== "page" || !member) return [];
-        const slug = pageSlugOf(row.key);
-        if (!slug) throw Error(`Invalid Page key '${row.key}'`);
-        return [
-          {
-            key: row.key,
-            reason: null,
-            slug,
-            openUrl: pageOpenUrl(row.key),
-            title: titleOf(Buffer.from(member.bytes).toString("utf8"), slug),
-            pod: pod.id,
-            entry: { path: member.path, sha256: member.sha256, bytes: member.bytes },
-            modifiedAt: null,
-            directory: join(pod.directory, row.path),
-          },
-        ];
-      }),
+      pod.contributions
+        .filter((row) => row.kind === "page")
+        .flatMap((row) => {
+          const member = pod.members.find((one) => one.path === row.memberPath);
+          if (!member) return [];
+          const slug = pageSlugOf(row.key);
+          if (!slug) throw Error(`Invalid Page key '${row.key}'`);
+          const openUrl = pageOpenUrl(row.key);
+          const html = Buffer.from(member.bytes).toString("utf8");
+          return [
+            {
+              key: row.key,
+              reason: null,
+              slug,
+              openUrl,
+              title: titleOf(html, slug),
+              icon: pageIcon(html, openUrl, (path) =>
+                pod.members.some((asset) => asset.path === `${row.path}/${path}`),
+              ),
+              pod: pod.id,
+              entry: { path: member.path, sha256: member.sha256, bytes: member.bytes },
+              modifiedAt: null,
+              directory: join(pod.directory, row.path),
+            },
+          ];
+        }),
     )
     .sort((a, b) => a.key.localeCompare(b.key));
+  return Promise.all(pages.map(async (page) => ({ ...page, icon: await page.icon })));
 }
