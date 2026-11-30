@@ -13,11 +13,14 @@ $result = @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $conditio
     $current = $_.Current
     $point = [Windows.Point]::new()
     $clickable = $_.TryGetClickablePoint([ref] $point)
+    $selection = $null
+    $selectable = $_.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref] $selection)
     [pscustomobject] @{
         kind = $current.ControlType.ProgrammaticName
         pid = $current.ProcessId
         enabled = $current.IsEnabled
         visible = -not $current.IsOffscreen
+        selected = $(if ($selectable) { $selection.Current.IsSelected })
         point = if ($clickable) { @( [int] $point.X, [int] $point.Y ) }
     }
 })

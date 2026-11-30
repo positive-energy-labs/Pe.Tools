@@ -35,4 +35,6 @@ Each browser input is an object such as `{"port": 9247, "target": "http://127[.]
 
 Take the J7 and J8 inputs from the shipped starter Pod. Check the change for feature-specific host, kernel, or native branches separately. Tear down acceptance runs with `tools/acceptance.py teardown <run>`. Keep the per-row evidence and SDK receipts with the campaign.
 
+For J6, seed the focus Page and tier pointer before launch. Leave PE TOOLS unselected and keep the pane closed. The journey assigns the focus shortcut under profile backup, presses it before connecting to the strip, and checks that first focus before replaying Enter and VV on the warm strip.
+
 J1, J3 and J8 renderer controls use a top-level shell selector or an object such as `{"native":"Toolbar settings"}` matched by UI Automation against the Revit process. These controls live outside the authored child Page.
