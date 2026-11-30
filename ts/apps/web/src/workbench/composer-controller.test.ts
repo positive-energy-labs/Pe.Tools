@@ -75,6 +75,41 @@ function fixture(session: Partial<SessionView> = {}, overrides: Partial<Deps["ag
 }
 
 describe("composer controller", () => {
+  it("retries a lost send reply with the exact original payload and revision", async () => {
+    const send = vi
+      .fn<Deps["agent"]["send"]>()
+      .mockRejectedValueOnce(new Error("Reply lost"))
+      .mockResolvedValueOnce(accepted);
+    const { deps, dispatch, patch, read, view } = fixture({}, { send });
+    await patch("Keep working");
+    const targets = [{ request: { kind: "document", key: "model-a" } }] as const;
+    await dispatch({
+      kind: "submit",
+      alternate: true,
+      context: { targets, workLinks: ["/fans/?work=original"] },
+    });
+    expect(view().error).toBe("Reply lost");
+    const first = send.mock.calls[0]?.[0];
+    expect(first).toMatchObject({ context: { targets, workLinks: ["/fans/?work=original"] } });
+
+    read({ delivery: { busy: false } });
+    const remounted = createComposer(deps);
+    await remounted.dispatch({
+      key,
+      intent: {
+        kind: "submit",
+        alternate: false,
+        context: {
+          targets: [{ request: { kind: "document", key: "model-b" } }],
+          workLinks: ["/fans/?work=another"],
+        },
+      },
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1]?.[0]).toEqual(first);
+    expect(remounted.view(key, false).editor.text).toBe("");
+  });
+
   it("names the busy run when steering is blocked", async () => {
     const delivery = { busy: true, steerBlocked: true, run } as const;
     const { agent, dispatch } = fixture({ delivery });

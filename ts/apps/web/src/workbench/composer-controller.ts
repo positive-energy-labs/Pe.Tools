@@ -4,6 +4,7 @@ import {
   MessageDraft,
   ModelChoice,
   QueuedRef,
+  SendInput,
   type QueueDestination,
   type SessionRef,
   type SessionView,
@@ -16,6 +17,7 @@ const Draft = Schema.Struct({
   normal: Editor,
   edit: Schema.optionalKey(Edit),
   model: Schema.optionalKey(ModelChoice),
+  submission: Schema.optionalKey(SendInput),
 });
 type Draft = typeof Draft.Type;
 type Editor = typeof Editor.Type;
@@ -30,7 +32,7 @@ type Intent =
   | { kind: "patch"; value: Partial<MessageDraft>; revision: string }
   | { kind: "chooseModel"; choice: ModelChoice }
   | { kind: "stage"; files: readonly File[] }
-  | { kind: "submit"; alternate: boolean }
+  | { kind: "submit"; alternate: boolean; context?: MessageDraft["context"] }
   | { kind: "stop" | "discardEdit" | "recoverEdit" }
   | { kind: "beginEdit"; id: typeof QueuedRef.Type }
   | { kind: "promote"; id: typeof QueuedRef.Type; to: QueueDestination };
@@ -93,6 +95,10 @@ export function createComposer(deps: {
     return next;
   };
   const write = (key: DraftKey, slot: Slot, draft: Draft) => {
+    if (draft.submission && draft.submission.draftRevision !== draft.normal.revision) {
+      const { submission: _previous, ...edited } = draft;
+      draft = edited;
+    }
     slot.draft = draft;
     try {
       deps.storage?.setItem(keyOf(key), JSON.stringify(draft));
@@ -298,14 +304,24 @@ export function createComposer(deps: {
             write(key, slot, { normal });
             return;
           }
-          const outcome = requireAccepted(
-            await deps.agent.send({
-              ...input,
-              ...(session ? { session: session.ref } : {}),
-              ...(!session && slot.draft.model ? { model: slot.draft.model } : {}),
-              mode: face.primary === "queue" ? "queue" : "auto",
-            }),
-          );
+          const submission: typeof SendInput.Type = slot.draft.submission ?? {
+            ...input,
+            context: { ...context, ...intent.context },
+            ...(session ? { session: session.ref } : {}),
+            ...(!session && slot.draft.model ? { model: slot.draft.model } : {}),
+            mode: face.primary === "queue" ? "queue" : "auto",
+          };
+          if (!slot.draft.submission) write(key, slot, { ...slot.draft, submission });
+          const response = await deps.agent.send(submission);
+          if (
+            !response.ok &&
+            response.refusal !== "unavailable" &&
+            stillCurrent(key, slot, current)
+          ) {
+            const { submission: _declined, ...draft } = slot.draft;
+            write(key, slot, draft);
+          }
+          const outcome = requireAccepted(response);
           if (stillCurrent(key, slot, current)) write(key, slot, { normal: editor() });
           deps.onSent?.(outcome.run);
           if ("local" in key) {

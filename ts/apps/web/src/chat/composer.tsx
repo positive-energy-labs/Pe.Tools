@@ -226,22 +226,15 @@ export function ComposerDrawing({
       return setSaid("A status word's command is never sent; Escape returns your draft");
     if (!remote || view.disabled || (view.primary !== "stop" && noEngine)) return;
     setSaid(undefined);
-    if (view.primary !== "stop" && !view.editing) {
-      const workLink = navigation?.workLink();
-      if (targets || workLink)
-        dispatch({
-          kind: "patch",
-          revision: editor.revision,
-          value: {
-            context: {
-              ...editor.context,
-              ...(targets && { targets }),
-              ...(workLink && { workLinks: [workLink] }),
-            },
-          },
-        });
-    }
-    dispatch({ kind: "submit", alternate });
+    const workLink = view.primary !== "stop" && !view.editing ? navigation?.workLink() : undefined;
+    dispatch({
+      kind: "submit",
+      alternate,
+      context: {
+        ...(targets && { targets }),
+        ...(workLink && { workLinks: [workLink] }),
+      },
+    });
   };
   const prefill = (name: ComposerCommand) => {
     const text = `/${name}`;
