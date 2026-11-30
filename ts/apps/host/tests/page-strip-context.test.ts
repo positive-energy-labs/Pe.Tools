@@ -168,6 +168,9 @@ test("strip and pane bootstrap through Host HTTP with exact openings and read-on
   const paneBoot = await bootstrap(paneUrl, "revit-pane", undefined, second);
   expect(paneBoot.status).toBe(200);
   const { proof: paneProof } = await paneBoot.json();
+  expect((await (await bootstrap(paneUrl, "revit-pane", undefined, second)).json()).proof).not.toBe(
+    paneProof,
+  );
   const pane = await request(
     new Request(paneUrl, {
       headers: {

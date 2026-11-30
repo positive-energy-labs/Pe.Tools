@@ -21,7 +21,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test.each(["revit-strip", "revit-pane"])("scoped Bind hydrates as %s", async (surface) => {
+test("Bind hydrates with the browser shell until the native host confirms the mounted Page", async () => {
   function Shell() {
     return <output>{useSurfaceHost().surface}</output>;
   }
@@ -52,9 +52,10 @@ test.each(["revit-strip", "revit-pane"])("scoped Bind hydrates as %s", async (su
     vi.unstubAllGlobals();
   }
   expect(container.textContent).toBe("web");
-  vi.stubGlobal("__PE_SURFACE__", surface);
   vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: false }));
-  vi.stubGlobal("chrome", { webview: Object.assign(new EventTarget(), { postMessage: vi.fn() }) });
+  const postMessage = vi.fn();
+  const webview = Object.assign(new EventTarget(), { postMessage });
+  vi.stubGlobal("chrome", { webview });
   const recoverable = vi.fn();
   let hydrated: ReturnType<typeof hydrateRoot> | undefined;
   try {
@@ -62,7 +63,49 @@ test.each(["revit-strip", "revit-pane"])("scoped Bind hydrates as %s", async (su
       hydrated = hydrateRoot(container, page, { onRecoverableError: recoverable });
     });
     expect(recoverable).not.toHaveBeenCalled();
-    expect(container.textContent).toBe(surface);
+    const confirm = () =>
+      webview.dispatchEvent(
+        new MessageEvent("message", { data: { kind: "pe.pane-frame", proof: "signed" } }),
+      );
+    await act(async () => confirm());
+    expect(container.textContent).toBe("web");
+    const frame = document.createElement("iframe");
+    frame.dataset.pageViewer = "";
+    frame.src = "/pages/toolbar-journey--mine/?target=project%3Amine&session=session-mine";
+    document.body.append(frame);
+    try {
+      const doc = frame.contentDocument!;
+      doc.open();
+      doc.write(
+        '<head><meta name="pe-native-view" data-surface="revit-pane" content="signed"></head>',
+      );
+      doc.close();
+      await waitFor(() => expect(doc.readyState).toBe("complete"));
+      vi.spyOn(doc, "readyState", "get").mockReturnValueOnce("loading");
+      frame.dispatchEvent(new Event("load"));
+      expect(postMessage).not.toHaveBeenCalledWith({ kind: "pe.pane-frame", proof: "signed" });
+      frame.dispatchEvent(new Event("load"));
+      expect(postMessage).toHaveBeenCalledWith({ kind: "pe.pane-frame", proof: "signed" });
+      await act(async () => confirm());
+      expect(container.textContent).toBe("revit-pane");
+      const focus = (origin: string, source: Window | null, proof = "signed") =>
+        window.dispatchEvent(
+          new MessageEvent("message", { data: { kind: "pe.focus-return", proof }, origin, source }),
+        );
+      postMessage.mockClear();
+      focus("https://elsewhere.example", frame.contentWindow);
+      focus(location.origin, window);
+      focus(location.origin, frame.contentWindow, "stale");
+      expect(postMessage).not.toHaveBeenCalled();
+      focus(location.origin, frame.contentWindow);
+      expect(postMessage).toHaveBeenCalledWith({ kind: "pe.focus-return", proof: "signed" });
+      frame.hidden = true;
+      postMessage.mockClear();
+      focus(location.origin, frame.contentWindow);
+      expect(postMessage).not.toHaveBeenCalled();
+    } finally {
+      frame.remove();
+    }
   } finally {
     await act(async () => hydrated?.unmount());
   }

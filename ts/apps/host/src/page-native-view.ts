@@ -25,11 +25,13 @@ const viewFields = {
   opening: documentActTargetSchema.nullable(),
   pointer: z.string().nullable(),
 };
+const stripView = z.strictObject({ ...strip, ...viewFields });
+const paneView = z.strictObject({ ...pane, ...viewFields });
 const nativeViewSchema = z.discriminatedUnion("surface", [
-  z.strictObject({ ...strip, ...viewFields }),
-  z.strictObject({ ...pane, ...viewFields }),
+  stripView,
+  paneView.extend({ mount: z.string() }),
 ]);
-export type NativePageView = z.infer<typeof nativeViewSchema>;
+export type NativePageView = z.infer<typeof stripView> | z.infer<typeof paneView>;
 
 /** The host mints read context for one native Page source and one exact opening. */
 export function nativeViewProofs() {
@@ -38,7 +40,9 @@ export function nativeViewProofs() {
     createHmac("sha256", secret).update(payload).digest("base64url");
   return {
     issue(view: NativePageView) {
-      const payload = Buffer.from(JSON.stringify(view)).toString("base64url");
+      const stamped =
+        view.surface === "revit-pane" ? { ...view, mount: randomBytes(16).toString("hex") } : view;
+      const payload = Buffer.from(JSON.stringify(stamped)).toString("base64url");
       return `${payload}.${sign(payload)}`;
     },
     read(proof: string) {

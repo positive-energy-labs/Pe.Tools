@@ -44,10 +44,13 @@ internal sealed class StripPageFocus {
     internal void OnWebMessageReceived(
         ToolbarPageView page, nint stripWindow, CoreWebView2WebMessageReceivedEventArgs args
     ) {
-        if (!IsForeground(this._revitWindow) || !page.IsCurrentPage(args.Source) ||
+        if (!page.IsCurrentPage(args.Source) ||
             !page.IsCurrentPage(page.CoreWebView2?.Source) || !IsFocusReturn(args.WebMessageAsJson)) return;
-        var focused = GetFocus();
-        if ((focused == stripWindow || IsChild(stripWindow, focused)) &&
+        this.Restore(stripWindow);
+    }
+
+    internal void Restore(nint webViewWindow) {
+        if (ToolbarFocusRequest.CanRestoreDrawing(IsForeground(this._revitWindow), webViewWindow, GetFocus(), IsChild) &&
             IsChild(this._revitWindow, this._drawingWindow) && IsWindowVisible(this._drawingWindow))
             _ = SetFocus(this._drawingWindow);
     }

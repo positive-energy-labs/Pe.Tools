@@ -1,7 +1,7 @@
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { appRouteMount } from "@pe/agent-contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { fullWindowDestination, nativeNavigationHistory, revitSurface } from "./surface-host";
+import { fullWindowDestination, nativeNavigationHistory } from "./surface-host";
 
 describe("surface host admission", () => {
   it("accepts explicit native history booleans and refuses partial or coerced capabilities", () => {
@@ -35,10 +35,6 @@ describe("surface host admission", () => {
     expect(fullWindowDestination("/api/private", source.origin)).toBeNull();
   });
   it("mounts the Revit pane as the web app and nothing inside the strip", () => {
-    expect(revitSurface("revit-pane")).toBe("revit-pane");
-    expect(revitSurface("revit-strip")).toBe("revit-strip");
-    for (const signal of [undefined, "web", "tray", "revit-palette", 1])
-      expect(revitSurface(signal)).toBeNull();
     expect(appRouteMount("/families", "revit-pane")).toBe(appRouteMount("/families", "web"));
     expect(appRouteMount("/families", "web")).toBe("full");
     expect(appRouteMount("/", "revit-strip")).toBeUndefined();

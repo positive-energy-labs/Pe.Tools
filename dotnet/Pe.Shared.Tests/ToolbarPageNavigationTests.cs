@@ -1,3 +1,4 @@
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using Pe.App.Toolbar;
 
@@ -5,6 +6,23 @@ namespace Pe.Shared.Tests;
 
 public sealed class ToolbarPageNavigationTests {
     private static readonly Uri Destination = new("http://localhost:5180/pages/foo?view=1#top");
+
+    [TestCase(null, null, 2, false)]
+    [TestCase("/pages/other/?target=A&session=S1", "current", 2, false)]
+    [TestCase("/pages/foo?target=A&session=S1", "current", 2, false)]
+    [TestCase("/pages/foo/?target=B&session=S1", "current", 2, false)]
+    [TestCase("/pages/foo/?target=A&session=S2", "current", 2, false)]
+    [TestCase("/pages/foo/?target=A&session=S1", "stale", 2, false)]
+    [TestCase("/pages/foo/?target=A&session=S1", "current", 1, false)]
+    [TestCase("/pages/foo/?target=A&session=S1", "current", 2, true)]
+    public void Pane_needs_the_mounted_Page_from_this_navigation(
+        string? source, string? proof, int observedVersion, bool expected) {
+        var frame = new Uri(Destination, "/pages/foo/?target=A&session=S1");
+        var mounted = source is null ? null :
+            new JObject { ["source"] = new Uri(Destination, source).AbsoluteUri, ["proof"] = proof };
+        Assert.That(ToolbarPageNavigation.IsMountedPaneFrame(frame, "current", 2, (ulong)observedVersion, mounted),
+            Is.EqualTo(expected));
+    }
 
     [TestCase("/pages/Mine.Page/", true)]
     [TestCase("/pages/project-pod--strip/?target=project-one", true)]
@@ -66,6 +84,21 @@ public sealed class ToolbarPageNavigationTests {
         Assert.That(ToolbarPageNavigation.MatchesPane(source, target, target), Is.EqualTo(expected));
     }
 
+    [Test]
+    public void Reopening_after_a_pane_spa_move_requires_the_new_frame() {
+        var target = new Uri(Destination, "/pages/foo/?target=A&session=S1");
+        var page = Uri.EscapeDataString("""{"kind":"ids","ids":["name:[\"foo\"]"]}""");
+        var query = Uri.EscapeDataString("""{"target":"A","session":"S1"}""");
+        var bind = new Uri(target, $"/bind?page={page}&view=true&query={query}&target=A");
+        var old = new JObject { ["source"] = target.AbsoluteUri, ["proof"] = "first" };
+        Assert.That(ToolbarPageNavigation.MatchesPane(bind, target, target), Is.True);
+        Assert.That(ToolbarPageNavigation.IsMountedPaneFrame(target, "first", 1, 1, old), Is.True);
+        Assert.That(ToolbarPageNavigation.MatchesPane(new Uri(target, "/settings"), target, target), Is.False);
+        Assert.That(ToolbarPageNavigation.IsMountedPaneFrame(target, "first", 1, 3, old), Is.False);
+        var reopened = new JObject { ["source"] = target.AbsoluteUri, ["proof"] = "third" };
+        Assert.That(ToolbarPageNavigation.IsMountedPaneFrame(target, "third", 3, 3, reopened), Is.True);
+    }
+
     [TestCase(false, false, false)]
     [TestCase(true, false, true)]
     [TestCase(false, true, true)]
@@ -87,6 +120,14 @@ public sealed class ToolbarPageNavigationTests {
         focus.Observe(Destination, available: true, ready: true);
         Assert.That(await focus.Ready, Is.True);
     }
+
+    [TestCase(false, 2, false)]
+    [TestCase(true, 9, false)]
+    [TestCase(true, 1, true)]
+    [TestCase(true, 2, true)]
+    public void Focus_returns_only_from_the_foreground_webview(bool foreground, int focused, bool expected) =>
+        Assert.That(ToolbarFocusRequest.CanRestoreDrawing(foreground, 1, focused, (parent, child) => parent == 1 && child == 2),
+            Is.EqualTo(expected));
 
     [TestCase("http://localhost:5180/pages/bar?view=1#top", true)]
     [TestCase("http://localhost:5180/pages/foo?view=2#top", true)]

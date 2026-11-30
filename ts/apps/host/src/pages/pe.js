@@ -789,7 +789,7 @@
    * Focus (toolbar contract 8). A click that does not type hands the keyboard back to Revit's drawing, so the
    * next shortcut (VV) reaches the model. A top-level WebView Page tells its native host; a framed Page tells its
    * same-origin parent, which forwards only messages from a frame it hosts. Native checks the sender, that Revit
-   * is foreground and that focus is still in its strip, so another app's window is never touched; in a browser
+   * is foreground and that focus is still in its WebView, so another app's window is never touched; in a browser
    * the message has no listener. A click on a field (or inside `[data-pe-keep-focus]`) keeps focus in the Page;
    * a keyboard flow returns with Escape, or when a `<pe-do>` settles while nothing editable holds focus.
    */
@@ -808,13 +808,18 @@
   /** Hand the keyboard back to the host's drawing window, when one is listening. */
   pe.focusReturn = () => {
     if (window.top === window) window.chrome?.webview?.postMessage({ kind: FOCUS_RETURN });
-    else window.parent.postMessage({ kind: FOCUS_RETURN }, location.origin);
+    else
+      window.parent.postMessage(
+        { kind: FOCUS_RETURN, ...(nativeProof ? { proof: nativeProof } : {}) },
+        location.origin,
+      );
   };
   const focusSettled = () => {
     if (document.hasFocus?.() && !keepsFocus(document.activeElement)) pe.focusReturn();
   };
   if (typeof document !== "undefined" && document.addEventListener) {
     window.addEventListener("message", (event) => {
+      if (nativeView?.getAttribute("data-surface") === "revit-pane") return;
       if (event.origin !== location.origin || event.data?.kind !== FOCUS_RETURN) return;
       if ([...document.querySelectorAll("iframe")].some((f) => f.contentWindow === event.source))
         pe.focusReturn();
