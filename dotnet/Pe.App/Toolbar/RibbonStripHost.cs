@@ -31,6 +31,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     private ToolbarPageView? _page;
     private ToolbarFocusRequest? _focus;
     private StripPopover? _popover;
+    private long _opening; // the Page's popover opening the last extent named (pe.js mints it), answered by generation
     private bool _removed;
 
     internal RibbonStripHost(ToolbarWebViews owner, string title, string tier) {
@@ -200,25 +201,40 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         catch (JsonReaderException) { return; }
         var window = this._tab is { IsActive: true } && this._panel.IsVisible && page.IsVisible ? this._window : null;
         if (message["kind"] is JValue { Value: "pe.strip-extent" }) {
-            // A strip off screen (another ribbon tab) cannot lift, but must still answer: a popover the Page opened
-            // there, say when a search answer lands after the tab switch, would otherwise stay open clipped and unseen.
-            if (window is null) {
-                Collapsed(page);
+            var height = message["height"] is JValue { Type: JTokenType.Integer or JTokenType.Float } reach ? (double)reach : 0;
+            var opening = this._opening =
+                message["generation"] is JValue { Type: JTokenType.Integer } generation ? (long)generation : 0;
+            // The Page closed its own popovers: drop back, nothing to answer.
+            if (height <= 0) {
+                this.Drop(echo: false);
                 return;
             }
-            var height = message["height"] is JValue { Type: JTokenType.Integer or JTokenType.Float } reach ? (double)reach : 0;
+            // A strip off screen (another ribbon tab) cannot show it: refuse, so the Page closes what it opened there.
+            if (window is null) {
+                Reply(page, "pe.strip-collapsed", opening);
+                return;
+            }
             // This handler is async void: nothing may escape it, and a failed lift always ends with the Page in its slot.
             try {
-                this.Lift(page, window.Handle, height);
+                if (!this.Lift(page, window.Handle, height)) {
+                    Reply(page, "pe.strip-collapsed", opening);
+                    return;
+                }
             } catch (Exception error) {
                 Log.Warning(error, "Could not lift the toolbar Page over the canvas");
                 try {
-                    this.Drop();
+                    this.Drop(echo: false);
                 } catch (Exception again) {
                     Log.Warning(again, "Could not return the toolbar Page to its ribbon slot");
                 }
-                Collapsed(page);
+                Reply(page, "pe.strip-collapsed", opening);
+                return;
             }
+            // Shown once WPF has laid the WebView out at its new size, and only if this opening is still the one
+            // placed (a drop in between already answered it collapsed).
+            _ = this._owner.Dispatcher.BeginInvoke(DispatcherPriority.Background, () => {
+                if (this._page == page && this._opening == opening) Reply(page, "pe.strip-shown", opening);
+            });
             return;
         }
         if (window is null) return;
@@ -266,26 +282,24 @@ internal sealed class RibbonStripHost : RibbonHwnd {
 
     // pe.js reports how far the Page's open popovers reach (CSS px = DIPs). While the Page holds the keyboard and that is
     // below the strip, the same WebView is lifted into a taller window over the canvas; otherwise it drops back.
-    private void Lift(ToolbarPageView page, nint stripWindow, double height) {
+    // Whether the Page's popovers are visible after this: in the strip when they fit, else lifted over the canvas.
+    private bool Lift(ToolbarPageView page, nint stripWindow, double height) {
         if (height <= StripHeight) {
-            this.Drop();
-            return;
+            this.Drop(echo: false);
+            return true;
         }
+        // Without the keyboard the popover would cover the canvas with no way to dismiss it: refuse, so it closes.
         if (!StripPageFocus.HoldsKeyboard(page.Handle)) {
-            // Without the keyboard the popover would cover the canvas with no way to dismiss it: refuse, so it closes.
-            if (this._popover is null) Collapsed(page);
-            else this.Drop();
-            return;
+            this.Drop(echo: false);
+            return false;
         }
-        if (this._popover is { } lifted) {
-            lifted.Show(height);
-            return;
-        }
+        if (this._popover is { } lifted) return lifted.Show(height);
         var layout = this._layout!;
         this._popover = StripPopover.Lift(stripWindow, page.Handle, layout, page, layout.Background, height);
         // WPF's WebView2 answers WM_SETFOCUS with a programmatic MoveFocus, which keeps the active element and caret.
         if (!StripPageFocus.HoldsKeyboard(page.Handle)) _ = StripPopover.KeepFocus(page.Handle);
         page.LostFocus += this.OnLiftedPageLostFocus;
+        return true;
     }
 
     // A click on the canvas or ribbon, Alt+Tab, or the focus return after Escape or a run: the keyboard left the Page.
@@ -294,8 +308,9 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             if (this._page is { } page && !StripPageFocus.HoldsKeyboard(page.Handle)) this.Drop();
         });
 
-    // Return the WebView to its ribbon slot (no reload) and tell the Page, which closes its open popovers.
-    private void Drop(bool restore = true) {
+    // Return the WebView to its ribbon slot (no reload). Unless the Page asked for it (`echo: false`), tell the Page,
+    // which closes the opening's popovers; the opening is then over here, so no later "shown" goes out for it.
+    private void Drop(bool restore = true, bool echo = true) {
         if (this._popover is not { } popover) return;
         this._popover = null;
         var page = this._page;
@@ -308,14 +323,16 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             slot.LastChildFill = true;
             if (focused) _ = StripPopover.KeepFocus(page.Handle);
         }
-        Collapsed(page);
+        if (!echo) return;
+        Reply(page, "pe.strip-collapsed", this._opening);
+        this._opening = 0;
     }
 
-    private static void Collapsed(ToolbarPageView page) {
+    private static void Reply(ToolbarPageView page, string kind, long opening) {
         try {
-            page.CoreWebView2?.PostWebMessageAsJson("""{"kind":"pe.strip-collapsed"}""");
+            page.CoreWebView2?.PostWebMessageAsJson(JsonConvert.SerializeObject(new { kind, generation = opening }));
         } catch (Exception error) {
-            Log.Debug(error, "Could not tell the toolbar Page its popovers closed");
+            Log.Debug(error, "Could not answer the toolbar Page's popover");
         }
     }
 

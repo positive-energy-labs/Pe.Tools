@@ -844,63 +844,129 @@
   }
 
   /*
-   * Strip popovers. A strip WebView is a child of Revit's ribbon and clipped at the strip's edge. A strip Page shows a
-   * dropdown with the HTML `popover` attribute and nothing else: while the Page holds the keyboard and an open popover
-   * reaches below the strip, native lifts this same WebView (no reload) into a taller window over the canvas, down to
-   * the lowest open popover (at most 320px). It drops back when none reaches below or the keyboard leaves the Page,
-   * and then closes the Page's open popovers, so a Page's `toggle` handler is its one close path. While lifted, the
-   * root keeps the strip's height, so a Page laid out in % of it (not vh) does not move.
+   * Popover openings. An opening runs from the first open `popover` element to the last one closing, and has a
+   * generation, minted as it starts (`beforetoggle`, which runs before the element shows; `toggle` is queued for
+   * later). `pe.shown(popover)` resolves with that generation once the person can actually see the opening, or 0 if
+   * it ends first, so a Page acts only on what is on screen. In a browser or pane that is one painted frame later.
+   *
+   * On a Revit strip the WebView is a child of Revit's ribbon and clipped at the strip's edge. While the Page holds
+   * the keyboard and an opening reaches below the strip, native lifts this same WebView (no reload) into a taller
+   * window over the canvas, down to the lowest open popover (at most 320px), and drops it back when none reaches
+   * below or the keyboard leaves. Every extent message carries the opening's generation; native answers it with
+   * "pe.strip-shown" once placed or "pe.strip-collapsed" when it refuses or drops, and an answer for any other
+   * generation is ignored, so a late answer never closes or shows a newer opening. A Page's own close tells native
+   * through the extent and needs no answer. While lifted, the root keeps the strip's height, so a Page laid out in %
+   * of it (not vh) does not move.
    */
+  const openPopovers = new Set();
+  const visibility = new Set();
+  let opening = 0;
+  let minted = 0;
+  let visible = 0;
+  const settleVisibility = () => visibility.forEach((check) => check());
+  let strip;
+  document.addEventListener(
+    "beforetoggle",
+    (event) => {
+      const el = event.target;
+      if (!(el instanceof Element) || !el.hasAttribute("popover")) return;
+      if (event.newState === "open") {
+        if (!openPopovers.size) opening = ++minted;
+        openPopovers.add(el);
+        if (strip) strip.opened(el);
+        else {
+          // ponytail: two frames is "painted" in a browser; JSDOM has no animation frames.
+          const frame = window.requestAnimationFrame ?? ((then) => setTimeout(then, 16));
+          const mine = opening;
+          frame(() =>
+            frame(() => {
+              if (opening !== mine) return;
+              visible = mine;
+              settleVisibility();
+            }),
+          );
+        }
+      } else if (openPopovers.delete(el)) {
+        if (strip) strip.closed(el);
+        if (!openPopovers.size) {
+          strip?.ended(opening);
+          opening = visible = 0;
+        }
+      }
+      settleVisibility();
+    },
+    true,
+  );
+  /** Resolves with the opening's generation once `popover` is open and visible to the person (on a Revit strip: once
+   * Revit has placed it over the canvas), or 0 if it closes, Revit refuses it, or a newer opening replaces it. */
+  pe.shown = (popover) =>
+    new Promise((resolve) => {
+      const mine = opening;
+      const check = () => {
+        const done =
+          opening !== mine || !openPopovers.has(popover) ? 0 : visible === mine ? mine : -1;
+        if (done < 0) return;
+        visibility.delete(check);
+        resolve(done);
+      };
+      if (!mine || !openPopovers.has(popover)) return resolve(0);
+      visibility.add(check);
+      check();
+    });
+
   if (
     window.top === window &&
     nativeView?.getAttribute("data-surface") === "revit-strip" &&
     window.chrome?.webview
   ) {
     const native = window.chrome.webview;
-    const open = new Set();
     const root = document.documentElement.style;
     let reach = 0;
-    let strip = innerHeight;
+    let told = 0; // the generation the last extent was sent for
+    let dropped = 0; // an opening native closed, which needs no extent back
+    let height = innerHeight;
     const pin = () => {
-      const lifted = reach > strip && innerHeight > strip;
-      if (!lifted) strip = innerHeight;
+      const lifted = reach > height && innerHeight > height;
+      if (!lifted) height = innerHeight;
       for (const property of ["height", "min-height", "max-height"])
-        if (lifted) root.setProperty(property, `${strip}px`, "important");
+        if (lifted) root.setProperty(property, `${height}px`, "important");
         else root.removeProperty(property);
     };
     const report = () => {
+      if (!opening) return;
       const bottom = Math.ceil(
-        Math.max(0, ...[...open].map((el) => el.getBoundingClientRect().bottom)),
+        Math.max(0, ...[...openPopovers].map((el) => el.getBoundingClientRect().bottom)),
       );
-      if (bottom !== reach)
-        native.postMessage({ kind: "pe.strip-extent", height: (reach = bottom) });
+      if (bottom === reach && told === opening) return;
+      reach = bottom;
+      told = opening;
+      native.postMessage({ kind: "pe.strip-extent", height: bottom, generation: opening });
+    };
+    let sizes; // made at the first opening: a Page that never opens a popover needs none
+    strip = {
+      opened: (el) => (sizes ??= new ResizeObserver(report)).observe(el),
+      closed: (el) => sizes?.unobserve(el),
+      ended: (generation) => {
+        reach = 0;
+        if (generation !== dropped && told === generation)
+          native.postMessage({ kind: "pe.strip-extent", height: 0, generation });
+      },
     };
     addEventListener("resize", () => {
       pin();
       report();
     });
-    let sizes;
-    document.addEventListener(
-      "toggle",
-      (event) => {
-        const el = event.target;
-        if (!(el instanceof Element) || !el.hasAttribute("popover")) return;
-        sizes ??= new ResizeObserver(report);
-        if (event.newState === "open") {
-          open.add(el);
-          sizes.observe(el);
-        } else {
-          open.delete(el);
-          sizes.unobserve(el);
-        }
-        report();
-      },
-      true,
-    );
+    // The element's box exists once it shows, which `toggle` follows.
+    document.addEventListener("toggle", report, true);
     native.addEventListener("message", ({ data }) => {
-      if (data?.kind !== "pe.strip-collapsed") return;
-      reach = 0;
-      for (const el of [...open]) el.hidePopover();
+      if (!opening || data?.generation !== opening) return;
+      if (data.kind === "pe.strip-shown") {
+        visible = opening;
+        settleVisibility();
+      } else if (data.kind === "pe.strip-collapsed") {
+        dropped = opening;
+        for (const el of [...openPopovers]) el.hidePopover();
+      }
     });
   }
 
@@ -947,8 +1013,14 @@
             void this.resolve();
             return;
           }
-          this.button = Object.assign(document.createElement("button"), { type: "button" });
-          this.button.className = "pe-do";
+          // As an option (presentation="option", in a listbox its page drives), the element itself is the one
+          // selectable item, carrying its name, aria-disabled and refusal reason: no nested button.
+          const option = this.getAttribute("presentation") === "option";
+          this.button = option
+            ? this
+            : Object.assign(document.createElement("button"), { type: "button" });
+          if (option) this.setAttribute("role", "option");
+          else this.button.className = "pe-do";
           this.icon = document.createElement("span");
           this.icon.className = "pe-do-icon";
           this.icon.setAttribute("aria-hidden", "true");
@@ -957,16 +1029,20 @@
             className: "pe-do-status",
           });
           this.status.id = `pe-do-${crypto.randomUUID()}`;
-          this.status.setAttribute("role", "status");
+          if (!option) this.status.setAttribute("role", "status");
           this.button.setAttribute("aria-describedby", this.status.id);
-          this.button.append(this.icon, this.label);
-          this.append(this.button, this.status);
+          if (option) this.append(this.icon, this.label, this.status);
+          else {
+            this.button.append(this.icon, this.label);
+            this.append(this.button, this.status);
+          }
           this.button.addEventListener("click", () => void this.press());
           void this.resolve();
         }
         /** A row from a `pe.find` answer: shown at once and in place, with no read of its own, while it answers the
          * current opening. The page hands in each newer answer; a button removed and mounted again reads afresh. */
         set row(row) {
+          if (row === this.#seed) return;
           this.#seed = row;
           if (this.button && this.isConnected) void this.resolve();
         }
@@ -990,7 +1066,7 @@
           const { row, id } = this.#row;
           const busy = pendingPresses.has(id);
           const off = row.availability?.state === "unavailable";
-          this.button.disabled = busy || off;
+          this.#disable(busy || off);
           this.#show(
             busy ? "running" : off ? "refused" : "ready",
             busy ? "Running…" : off ? (row.availability.reason ?? "Unavailable") : "",
@@ -1004,7 +1080,7 @@
           else if (!this.#row || this.#row.id !== pressKey(key, targetOf(catalogReading))) {
             this.#row = null;
             delete this.dataset.receipt;
-            this.button.disabled = true;
+            this.#disable(true);
             this.label.textContent = key;
             this.icon.hidden = true;
             this.#show("resolving", "");
@@ -1032,6 +1108,11 @@
         }
         #render(row, target) {
           const id = pressKey(row.key, target);
+          // The same opening keeps its status (ready, running, or a receipt) unless the row's availability changed.
+          const stands =
+            this.#row?.id === id &&
+            this.#row.row.availability?.state === row.availability?.state &&
+            this.dataset.state !== "resolving";
           if (this.#row?.id === id) Object.assign(this.#row, { row });
           else {
             this.#row = { row, target, id };
@@ -1039,6 +1120,7 @@
           }
           this.label.textContent = row.title;
           this.button.title = row.description;
+          if (this.button === this) this.setAttribute("aria-label", row.title);
           // A newer answer updates the button in place: an unchanged icon is not rebuilt, so it does not flicker.
           if ("image" in row.icon) {
             if (this.icon.firstElementChild?.getAttribute("src") !== row.icon.image)
@@ -1060,19 +1142,21 @@
           }
           this.icon.hidden = !this.icon.firstElementChild;
           this.dataset.kind = row.kind;
-          this.#ready();
+          if (!stands) this.#ready();
         }
         #refuse(message) {
           this.#row = null;
-          this.button.disabled = true;
+          this.#disable(true);
           delete this.dataset.receipt;
           this.#show("refused", message);
         }
+        /** Runs the action; resolves with its outcome (`{ key, state, receipt, error }`, also sent as the `pe-do`
+         * event), or null when it cannot start (not ready, disabled or already running). */
         async press() {
-          if (!this.isConnected || !this.#row || this.button.disabled) return;
+          if (!this.isConnected || !this.#row || this.#disabled()) return null;
           const opening = this.#row;
           const { row, target, id } = opening;
-          if (pendingPresses.has(id)) return;
+          if (pendingPresses.has(id)) return null;
           pendingPresses.set(id, opening);
           notifyPress(id);
           const isCurrent = () =>
@@ -1106,7 +1190,7 @@
           const current = isCurrent();
           pendingPresses.delete(id);
           if (current) {
-            this.button.disabled = false;
+            this.#disable(false);
             this.dataset.receipt = detail.receipt?.id ?? "";
             this.#show(
               detail.state,
@@ -1118,6 +1202,16 @@
           }
           notifyPress(id, current ? opening : undefined);
           this.dispatchEvent(new CustomEvent("pe-do", { bubbles: true, detail }));
+          return detail;
+        }
+        #disable(off) {
+          if (this.button === this) this.setAttribute("aria-disabled", String(off));
+          else this.button.disabled = off;
+        }
+        #disabled() {
+          return this.button === this
+            ? this.getAttribute("aria-disabled") === "true"
+            : this.button.disabled;
         }
       },
     );

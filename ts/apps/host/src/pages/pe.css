@@ -118,6 +118,20 @@ pe-do > button {
   align-items: center;
   gap: 6px;
 }
+/* presentation="option": the row is the item its listbox selects; the page's combobox drives the highlight. */
+pe-do[role="option"] {
+  display: flex;
+  min-width: 0;
+  padding: 2px 6px;
+  border-radius: var(--radius, 4px);
+  cursor: default;
+}
+pe-do[role="option"][aria-selected="true"] {
+  background: var(--pe-recess);
+}
+pe-do[role="option"][aria-disabled="true"] > :not(.pe-do-status) {
+  opacity: 0.55;
+}
 .pe-do-icon {
   width: 16px;
   height: 16px;

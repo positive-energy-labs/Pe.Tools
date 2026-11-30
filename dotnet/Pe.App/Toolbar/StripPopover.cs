@@ -56,7 +56,7 @@ internal sealed class StripPopover {
         StripPopover? popover = null;
         try {
             popover = new StripPopover(stripWindow, inset, background);
-            popover.Show(height);
+            if (!popover.Show(height)) throw new InvalidOperationException("Windows did not place the toolbar popover.");
             popover._root.Child = page;
             return popover;
         } catch {
@@ -80,9 +80,16 @@ internal sealed class StripPopover {
     // Gives `webViewWindow` the keyboard, so a lift or drop keeps the Page's caret. Never takes the OS foreground:
     // SetFocus activates the window's top-level parent, so it runs only while that Revit window is already the
     // foreground app, checked at the last moment (the owner types in other apps while Revit works).
-    internal static bool KeepFocus(nint webViewWindow) {
-        var revit = GetAncestor(webViewWindow, 2 /* GA_ROOT */);
-        return revit != 0 && GetForegroundWindow() == revit && SetFocus(webViewWindow) != 0;
+    internal static bool KeepFocus(nint webViewWindow) =>
+        KeepFocus(webViewWindow, window => GetAncestor(window, 2 /* GA_ROOT */), GetForegroundWindow, SetFocus);
+
+    // The decision with its Win32 calls passed in, so a test can drive it without a real foreground window.
+    internal static bool KeepFocus(nint webViewWindow, Func<nint, nint> root, Func<nint> foreground,
+        Func<nint, nint> setFocus) {
+        var revit = root(webViewWindow);
+        if (revit == 0 || foreground() != revit) return false;
+        _ = setFocus(webViewWindow);
+        return true;
     }
 
     // Re-anchor to the strip slot's current screen origin and width, in the frame's client coordinates.
@@ -91,17 +98,18 @@ internal sealed class StripPopover {
         this._origin = new POINT { X = rect.Left + this._inset, Y = rect.Top };
         _ = ScreenToClient(this._frame, ref this._origin);
         this._width = rect.Right - rect.Left - this._inset;
-        if (this._height > 0) this.Place();
+        if (this._height > 0) _ = this.Place();
     }
 
-    internal void Show(double height) {
+    // Whether Windows placed the window `height` DIPs tall, shown above the ribbon and the canvas.
+    internal bool Show(double height) {
         var scale = GetDpiForWindow(this._window.Handle) / 96.0;
         this._height = (int)Math.Ceiling(Math.Min(height, MaxHeight) * scale);
-        this.Place();
+        return this.Place();
     }
 
-    private void Place() =>
-        _ = SetWindowPos(this._window.Handle, Top, this._origin.X, this._origin.Y, this._width, this._height,
+    private bool Place() =>
+        SetWindowPos(this._window.Handle, Top, this._origin.X, this._origin.Y, this._width, this._height,
             0x0010 | 0x0040); // SWP_NOACTIVATE | SWP_SHOWWINDOW, above the ribbon and the canvas
 
     [StructLayout(LayoutKind.Sequential)]
