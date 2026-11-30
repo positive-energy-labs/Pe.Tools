@@ -1803,13 +1803,13 @@ export namespace Op30request {
 namespace Decoded {
 
 
-const codec = Schema.Struct({ "commandId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "searchText": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "maxMatches": Schema.optionalKey(Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" }))) }).annotate({ "title": "RibbonCommandExecuteRequest", "description": "Request for revit.apply.command.execute. Provide SearchText to discover commands\n(no execution), or CommandId to post a command — the same discovery and PostCommand\nmachinery as the command palette.\n            " });
+const codec = Schema.Struct({ "commandId": Schema.String }).annotate({ "title": "RibbonCommandPostRequest" });
 export const decoder = strictDecoder(codec);
 }
 export const decoder = Decoded.decoder;
 namespace WireTypes {
 
-export type Root = { readonly "commandId"?: null | string, readonly "searchText"?: null | string, readonly "maxMatches"?: number };
+export type Root = { readonly "commandId": string };
 }
 export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
@@ -1818,18 +1818,18 @@ export type Value = typeof decoder.Type;
 export namespace Op30response {
 namespace Decoded {
 
-const RibbonCommandInfo = Schema.Struct({ "id": Schema.String, "name": Schema.String, "paths": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "shortcut": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "canExecute": Schema.Boolean }).annotate({ "identifier": "RibbonCommandInfo" });
-const codec = Schema.Struct({ "posted": Schema.Boolean, "executed": Schema.optionalKey(Schema.Union([Schema.Null, RibbonCommandInfo], { mode: "oneOf" })), "matches": Schema.Array(RibbonCommandInfo), "message": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "title": "RibbonCommandExecuteData" });
+
+const codec = Schema.Struct({ "commandId": Schema.String }).annotate({ "title": "RibbonCommandPostData", "description": "Revit accepted the command into its post queue." });
 export const decoder = strictDecoder(codec);
 export const definitions = {
-  ["RibbonCommandInfo"]: strictDecoder(RibbonCommandInfo),
+
 } as const;
 }
 export const decoder = Decoded.decoder;
 export const definitions = Decoded.definitions;
 namespace WireTypes {
-type RibbonCommandInfo = { readonly "id": string, readonly "name": string, readonly "paths"?: null | string, readonly "shortcut"?: null | string, readonly "canExecute": boolean };
-export type Root = { readonly "posted": boolean, readonly "executed"?: null | RibbonCommandInfo, readonly "matches": ReadonlyArray<RibbonCommandInfo>, readonly "message"?: null | string };
+
+export type Root = { readonly "commandId": string };
 }
 export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
@@ -5735,6 +5735,45 @@ export namespace Op79request {
 namespace Decoded {
 
 
+const codec = Schema.Struct({ "maxRows": Schema.optionalKey(Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" })).check(Schema.isLessThanOrEqualTo(10000).annotate({ "expected": "a value less than or equal to 10000" }))) }).annotate({ "title": "RibbonCommandListRequest" });
+export const decoder = strictDecoder(codec);
+}
+export const decoder = Decoded.decoder;
+namespace WireTypes {
+
+export type Root = { readonly "maxRows"?: number };
+}
+export type Wire = WireTypes.Root;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op79response {
+namespace Decoded {
+
+const RibbonCommandRow = Schema.Struct({ "id": Schema.String, "title": Schema.String, "path": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "shortcut": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "canPost": Schema.Boolean, "iconPngBase64": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "RibbonCommandRow" });
+const RevitDataResultPage = Schema.Struct({ "totalCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "returnedCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "isTruncated": Schema.Boolean }).annotate({ "identifier": "RevitDataResultPage" });
+const codec = Schema.Struct({ "rows": Schema.Array(RibbonCommandRow), "page": RevitDataResultPage }).annotate({ "title": "RibbonCommandListData" });
+export const decoder = strictDecoder(codec);
+export const definitions = {
+  ["RevitDataResultPage"]: strictDecoder(RevitDataResultPage),
+  ["RibbonCommandRow"]: strictDecoder(RibbonCommandRow),
+} as const;
+}
+export const decoder = Decoded.decoder;
+export const definitions = Decoded.definitions;
+namespace WireTypes {
+type RibbonCommandRow = { readonly "id": string, readonly "title": string, readonly "path"?: null | string, readonly "shortcut"?: null | string, readonly "canPost": boolean, readonly "iconPngBase64"?: null | string };
+type RevitDataResultPage = { readonly "totalCount": number, readonly "returnedCount": number, readonly "isTruncated": boolean };
+export type Root = { readonly "rows": ReadonlyArray<RibbonCommandRow>, readonly "page": RevitDataResultPage };
+}
+export type Wire = WireTypes.Root;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op80request {
+namespace Decoded {
+
+
 const codec = Schema.Struct({ "familyId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" })).check(Schema.isLessThanOrEqualTo(9007199254740991).annotate({ "expected": "a value less than or equal to 9007199254740991" })), "familyUniqueId": Schema.String.check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" })).check(Schema.isPattern(new RegExp(".*\\S.*", "u")).annotate({ "expected": "a string matching the RegExp .*\\S.*" })), "maxResults": Schema.Number.annotate({ "default": 500, "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" })).check(Schema.isLessThanOrEqualTo(1000).annotate({ "expected": "a value less than or equal to 1000" })).pipe(Schema.withDecodingDefaultKey(Effect.succeed(500))) }).annotate({ "title": "FamilyInstanceReferencesRequest", "description": "Resolve current placements across every type of one exactly identified loaded family." });
 export const decoder = strictDecoder(codec);
 }
@@ -5747,7 +5786,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op79response {
+export namespace Op80response {
 namespace Decoded {
 
 const ElementContextElementRef = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "elementUniqueId": Schema.String, "className": Schema.String, "categoryName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "name": Schema.String, "familyName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "typeName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "mark": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "ElementContextElementRef" });
@@ -5776,7 +5815,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op80request {
+export namespace Op81request {
 namespace Decoded {
 
 const RevitAgentContextHandleKind = Schema.Literals(["Document", "View", "Sheet", "Element", "Schedule", "Category", "Family"]).annotate({ "description": "", "identifier": "RevitAgentContextHandleKind" });
@@ -5792,7 +5831,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op80response {
+export namespace Op81response {
 namespace Decoded {
 
 const RevitAgentContextHandleKind = Schema.Literals(["Document", "View", "Sheet", "Element", "Schedule", "Category", "Family"]).annotate({ "description": "", "identifier": "RevitAgentContextHandleKind" });
@@ -5830,7 +5869,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op81request {
+export namespace Op82request {
 namespace Decoded {
 
 
@@ -5846,7 +5885,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op81response {
+export namespace Op82response {
 namespace Decoded {
 
 
@@ -5866,7 +5905,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op82request {
+export namespace Op83request {
 namespace Decoded {
 
 const OwnerBlobStatus = Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" });
@@ -5884,7 +5923,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op82response {
+export namespace Op83response {
 namespace Decoded {
 
 
@@ -5904,7 +5943,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op83request {
+export namespace Op84request {
 namespace Decoded {
 
 const OwnerBlobStatus = Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" });
@@ -5922,7 +5961,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op83response {
+export namespace Op84response {
 namespace Decoded {
 
 
@@ -5942,7 +5981,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op84request {
+export namespace Op85request {
 namespace Decoded {
 
 const OwnerBlobStatus = Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" });
@@ -5960,7 +5999,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op84response {
+export namespace Op85response {
 namespace Decoded {
 
 
@@ -5980,7 +6019,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op85request {
+export namespace Op86request {
 namespace Decoded {
 
 
@@ -5991,51 +6030,6 @@ export const decoder = Decoded.decoder;
 namespace WireTypes {
 
 export type Root = { readonly [x: string]: never };
-}
-export type Wire = WireTypes.Root;
-export type Value = typeof decoder.Type;
-}
-
-export namespace Op85response {
-namespace Decoded {
-
-const RoomsPlanView = Schema.Struct({ "uniqueId": Schema.String, "name": Schema.String, "type": Schema.String }).annotate({ "identifier": "RoomsPlanView" });
-const RoomsRegion = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "view": Schema.String, "level": Schema.String, "role": Schema.String, "zone": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "designation": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "name": Schema.String, "type": Schema.String, "ceilingFt": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "people": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "lightingW": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "equipSensible": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "equipLatent": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "ventilationCfm": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "sqft": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "outer": Schema.Array(Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })))), "holes": Schema.Array(Schema.Array(Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))))), "label": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "runId": Schema.String, "reason": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "touched": Schema.Boolean, "locked": Schema.Boolean, "stale": Schema.Boolean, "mergedFrom": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])) }).annotate({ "identifier": "RoomsRegion" });
-const TakeoffUnreadableBlob = Schema.Struct({ "elementId": Schema.optionalKey(Schema.Union([Schema.Number.check(Schema.isInt().annotate({ "expected": "an integer" })), Schema.Null]).annotate({ "format": "int64" })), "parameter": Schema.String, "reason": Schema.String }).annotate({ "description": "A model record the listing cannot read. Document records report a null ElementId.\n            ", "identifier": "TakeoffUnreadableBlob" });
-const RoomsLevel = Schema.Struct({ "name": Schema.String, "elevation": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "views": Schema.Array(RoomsPlanView) }).annotate({ "identifier": "RoomsLevel" });
-const codec = Schema.Struct({ "levels": Schema.Array(RoomsLevel), "regions": Schema.Array(RoomsRegion), "unreadable": Schema.optionalKey(Schema.Union([Schema.Array(TakeoffUnreadableBlob), Schema.Null])), "trackedRegionIds": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])) }).annotate({ "title": "RoomsSnapshotData" });
-export const decoder = strictDecoder(codec);
-export const definitions = {
-  ["RoomsLevel"]: strictDecoder(RoomsLevel),
-  ["RoomsPlanView"]: strictDecoder(RoomsPlanView),
-  ["RoomsRegion"]: strictDecoder(RoomsRegion),
-  ["TakeoffUnreadableBlob"]: strictDecoder(TakeoffUnreadableBlob),
-} as const;
-}
-export const decoder = Decoded.decoder;
-export const definitions = Decoded.definitions;
-namespace WireTypes {
-type RoomsPlanView = { readonly "uniqueId": string, readonly "name": string, readonly "type": string };
-type RoomsRegion = { readonly "elementId": number, readonly "uniqueId": string, readonly "view": string, readonly "level": string, readonly "role": string, readonly "zone"?: null | string, readonly "designation"?: null | string, readonly "name": string, readonly "type": string, readonly "ceilingFt"?: null | number, readonly "people"?: null | number, readonly "lightingW"?: null | number, readonly "equipSensible"?: null | number, readonly "equipLatent"?: null | number, readonly "ventilationCfm"?: null | number, readonly "sqft": number, readonly "outer": ReadonlyArray<ReadonlyArray<number>>, readonly "holes": ReadonlyArray<ReadonlyArray<ReadonlyArray<number>>>, readonly "label": ReadonlyArray<number>, readonly "runId": string, readonly "reason"?: null | string, readonly "touched": boolean, readonly "locked": boolean, readonly "stale": boolean, readonly "mergedFrom"?: ReadonlyArray<string> | null };
-type TakeoffUnreadableBlob = { readonly "elementId"?: number | null, readonly "parameter": string, readonly "reason": string };
-type RoomsLevel = { readonly "name": string, readonly "elevation": number, readonly "views": ReadonlyArray<RoomsPlanView> };
-export type Root = { readonly "levels": ReadonlyArray<RoomsLevel>, readonly "regions": ReadonlyArray<RoomsRegion>, readonly "unreadable"?: ReadonlyArray<TakeoffUnreadableBlob> | null, readonly "trackedRegionIds"?: ReadonlyArray<string> | null };
-}
-export type Wire = WireTypes.Root;
-export type Value = typeof decoder.Type;
-}
-
-export namespace Op86request {
-namespace Decoded {
-
-
-const codec = Schema.Struct({ "view": Schema.String }).annotate({ "title": "RoomsReadRequest" });
-export const decoder = strictDecoder(codec);
-}
-export const decoder = Decoded.decoder;
-namespace WireTypes {
-
-export type Root = { readonly "view": string };
 }
 export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
@@ -6074,6 +6068,51 @@ export namespace Op87request {
 namespace Decoded {
 
 
+const codec = Schema.Struct({ "view": Schema.String }).annotate({ "title": "RoomsReadRequest" });
+export const decoder = strictDecoder(codec);
+}
+export const decoder = Decoded.decoder;
+namespace WireTypes {
+
+export type Root = { readonly "view": string };
+}
+export type Wire = WireTypes.Root;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op87response {
+namespace Decoded {
+
+const RoomsPlanView = Schema.Struct({ "uniqueId": Schema.String, "name": Schema.String, "type": Schema.String }).annotate({ "identifier": "RoomsPlanView" });
+const RoomsRegion = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "view": Schema.String, "level": Schema.String, "role": Schema.String, "zone": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "designation": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "name": Schema.String, "type": Schema.String, "ceilingFt": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "people": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "lightingW": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "equipSensible": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "equipLatent": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "ventilationCfm": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "sqft": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "outer": Schema.Array(Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })))), "holes": Schema.Array(Schema.Array(Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))))), "label": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "runId": Schema.String, "reason": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "touched": Schema.Boolean, "locked": Schema.Boolean, "stale": Schema.Boolean, "mergedFrom": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])) }).annotate({ "identifier": "RoomsRegion" });
+const TakeoffUnreadableBlob = Schema.Struct({ "elementId": Schema.optionalKey(Schema.Union([Schema.Number.check(Schema.isInt().annotate({ "expected": "an integer" })), Schema.Null]).annotate({ "format": "int64" })), "parameter": Schema.String, "reason": Schema.String }).annotate({ "description": "A model record the listing cannot read. Document records report a null ElementId.\n            ", "identifier": "TakeoffUnreadableBlob" });
+const RoomsLevel = Schema.Struct({ "name": Schema.String, "elevation": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "views": Schema.Array(RoomsPlanView) }).annotate({ "identifier": "RoomsLevel" });
+const codec = Schema.Struct({ "levels": Schema.Array(RoomsLevel), "regions": Schema.Array(RoomsRegion), "unreadable": Schema.optionalKey(Schema.Union([Schema.Array(TakeoffUnreadableBlob), Schema.Null])), "trackedRegionIds": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])) }).annotate({ "title": "RoomsSnapshotData" });
+export const decoder = strictDecoder(codec);
+export const definitions = {
+  ["RoomsLevel"]: strictDecoder(RoomsLevel),
+  ["RoomsPlanView"]: strictDecoder(RoomsPlanView),
+  ["RoomsRegion"]: strictDecoder(RoomsRegion),
+  ["TakeoffUnreadableBlob"]: strictDecoder(TakeoffUnreadableBlob),
+} as const;
+}
+export const decoder = Decoded.decoder;
+export const definitions = Decoded.definitions;
+namespace WireTypes {
+type RoomsPlanView = { readonly "uniqueId": string, readonly "name": string, readonly "type": string };
+type RoomsRegion = { readonly "elementId": number, readonly "uniqueId": string, readonly "view": string, readonly "level": string, readonly "role": string, readonly "zone"?: null | string, readonly "designation"?: null | string, readonly "name": string, readonly "type": string, readonly "ceilingFt"?: null | number, readonly "people"?: null | number, readonly "lightingW"?: null | number, readonly "equipSensible"?: null | number, readonly "equipLatent"?: null | number, readonly "ventilationCfm"?: null | number, readonly "sqft": number, readonly "outer": ReadonlyArray<ReadonlyArray<number>>, readonly "holes": ReadonlyArray<ReadonlyArray<ReadonlyArray<number>>>, readonly "label": ReadonlyArray<number>, readonly "runId": string, readonly "reason"?: null | string, readonly "touched": boolean, readonly "locked": boolean, readonly "stale": boolean, readonly "mergedFrom"?: ReadonlyArray<string> | null };
+type TakeoffUnreadableBlob = { readonly "elementId"?: number | null, readonly "parameter": string, readonly "reason": string };
+type RoomsLevel = { readonly "name": string, readonly "elevation": number, readonly "views": ReadonlyArray<RoomsPlanView> };
+export type Root = { readonly "levels": ReadonlyArray<RoomsLevel>, readonly "regions": ReadonlyArray<RoomsRegion>, readonly "unreadable"?: ReadonlyArray<TakeoffUnreadableBlob> | null, readonly "trackedRegionIds"?: ReadonlyArray<string> | null };
+}
+export type Wire = WireTypes.Root;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op88request {
+namespace Decoded {
+
+
 const codec = Schema.Struct({ "view": Schema.String, "runId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "title": "RoomsTraceRequest" });
 export const decoder = strictDecoder(codec);
 }
@@ -6086,7 +6125,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op87response {
+export namespace Op88response {
 namespace Decoded {
 
 const RoomsTraceRail = Schema.Struct({ "a": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "b": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "thicknessFt": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "source": Schema.String, "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "category": Schema.String, "layer": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "RoomsTraceRail" });
@@ -6130,7 +6169,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op88request {
+export namespace Op89request {
 namespace Decoded {
 
 const RoomsWriteRegion = Schema.Struct({ "uniqueId": Schema.String.check(Schema.isPattern(new RegExp("^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}-[0-9a-fA-F]{8}$", "u")).annotate({ "expected": "a string matching the RegExp ^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}-[0-9a-fA-F]{8}$" })), "name": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "type": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "ceilingFt": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "people": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "lightingW": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "equipSensible": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "equipLatent": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "ventilationCfm": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "role": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "RoomsWriteRegion" });
@@ -6150,7 +6189,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op88response {
+export namespace Op89response {
 namespace Decoded {
 
 const RoomField = Schema.Literals(["name", "type", "ceilingFt", "people", "lightingW", "equipSensible", "equipLatent", "ventilationCfm", "role"]).annotate({ "description": "", "identifier": "RoomField" });
@@ -6173,7 +6212,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op89request {
+export namespace Op90request {
 namespace Decoded {
 
 const PodRunOrigin = Schema.Literals(["SavedMember", "SuppliedDraft", "Operation"]).annotate({ "description": "What a run's source was: a saved member's bytes, a supplied draft, or operation input with no member.", "identifier": "PodRunOrigin" });
@@ -6195,7 +6234,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op89response {
+export namespace Op90response {
 namespace Decoded {
 
 
@@ -6215,7 +6254,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op90request {
+export namespace Op91request {
 namespace Decoded {
 
 
@@ -6231,7 +6270,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op90response {
+export namespace Op91response {
 namespace Decoded {
 
 
@@ -6251,7 +6290,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op91request {
+export namespace Op92request {
 namespace Decoded {
 
 const RequestedParameterStorageType = Schema.Literals(["None", "String", "Integer", "Double", "ElementId"]).annotate({ "description": "", "identifier": "RequestedParameterStorageType" });
@@ -6277,7 +6316,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op91response {
+export namespace Op92response {
 namespace Decoded {
 
 const RequestedParameterStorageType = Schema.Literals(["None", "String", "Integer", "Double", "ElementId"]).annotate({ "description": "", "identifier": "RequestedParameterStorageType" });
@@ -6324,7 +6363,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op92request {
+export namespace Op93request {
 namespace Decoded {
 
 const ScriptPermissionMode = Schema.Literals(["ReadOnly", "WriteTransaction", "NoTransaction"]).annotate({ "description": "", "identifier": "ScriptPermissionMode" });
@@ -6348,7 +6387,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op92response {
+export namespace Op93response {
 namespace Decoded {
 
 const ScriptExecutionStatus = Schema.Literals(["Succeeded", "ReferenceResolutionFailed", "CompilationFailed", "RuntimeFailed", "Rejected", "PolicyRejected", "Cancelled", "TimedOut"]).annotate({ "description": "", "identifier": "ScriptExecutionStatus" });
@@ -6407,7 +6446,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op93request {
+export namespace Op94request {
 namespace Decoded {
 
 
@@ -6423,7 +6462,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op93response {
+export namespace Op94response {
 namespace Decoded {
 
 
@@ -6443,7 +6482,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op94request {
+export namespace Op95request {
 namespace Decoded {
 
 
@@ -6459,7 +6498,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op94response {
+export namespace Op95response {
 namespace Decoded {
 
 
@@ -6479,7 +6518,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op95request {
+export namespace Op96request {
 namespace Decoded {
 
 
@@ -6495,7 +6534,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op95response {
+export namespace Op96response {
 namespace Decoded {
 
 const ValidationIssue = Schema.Struct({ "instancePath": Schema.String, "schemaPath": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "code": Schema.String, "severity": Schema.String, "message": Schema.String, "suggestion": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "ValidationIssue" });
@@ -6515,7 +6554,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op96request {
+export namespace Op97request {
 namespace Decoded {
 
 const TakeoffAdoptItem = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "name": Schema.String, "systemTag": Schema.String }).annotate({ "identifier": "TakeoffAdoptItem" });
@@ -6535,7 +6574,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op96response {
+export namespace Op97response {
 namespace Decoded {
 
 const RevitCropCoverage = Schema.Literals(["Inside", "Crossing", "Outside"]).annotate({ "description": "Where a set of model points sits against a view's model crop. Outside means it can never draw under that view's image.", "identifier": "RevitCropCoverage" });
@@ -6558,7 +6597,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op97request {
+export namespace Op98request {
 namespace Decoded {
 
 
@@ -6574,7 +6613,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op97response {
+export namespace Op98response {
 namespace Decoded {
 
 const RevitCropCoverage = Schema.Literals(["Inside", "Crossing", "Outside"]).annotate({ "description": "Where a set of model points sits against a view's model crop. Outside means it can never draw under that view's image.", "identifier": "RevitCropCoverage" });
@@ -6597,7 +6636,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op98request {
+export namespace Op99request {
 namespace Decoded {
 
 const OwnerBlobStatus = Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" });
@@ -6615,7 +6654,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op98response {
+export namespace Op99response {
 namespace Decoded {
 
 const TakeoffPromotionFacts = Schema.Struct({ "accepted": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "held": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "strict": Schema.Boolean }).annotate({ "identifier": "TakeoffPromotionFacts" });
@@ -6659,7 +6698,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op99request {
+export namespace Op100request {
 namespace Decoded {
 
 
@@ -6675,7 +6714,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op99response {
+export namespace Op100response {
 namespace Decoded {
 
 const OwnerBlobStatus = Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" });
@@ -6693,48 +6732,6 @@ namespace WireTypes {
 type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion";
 type OwnerBlobReplacement = { readonly "owner": string, readonly "status": OwnerBlobStatus, readonly "reason": string, readonly "rawUtf8Sha256": string };
 export type Root = { readonly "regions"?: null | OwnerBlobReplacement, readonly "registry"?: null | OwnerBlobReplacement };
-}
-export type Wire = WireTypes.Root;
-export type Value = typeof decoder.Type;
-}
-
-export namespace Op100request {
-namespace Decoded {
-
-const TakeoffRhvacLink = Schema.Struct({ "identifier": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "fileIdentity": Schema.String, "syncedAt": Schema.String, "lastSyncedSqft": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })) }).annotate({ "identifier": "TakeoffRhvacLink" });
-const OwnerBlobStatus = Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" });
-const TakeoffRhvacLinkWrite = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "link": TakeoffRhvacLink }).annotate({ "identifier": "TakeoffRhvacLinkWrite" });
-const OwnerBlobReplacement = Schema.Struct({ "owner": Schema.String, "status": OwnerBlobStatus, "reason": Schema.String, "rawUtf8Sha256": Schema.String }).annotate({ "identifier": "OwnerBlobReplacement" });
-const codec = Schema.Struct({ "writes": Schema.Array(TakeoffRhvacLinkWrite), "replacing": Schema.optionalKey(Schema.Union([Schema.Null, OwnerBlobReplacement], { mode: "oneOf" })) }).annotate({ "title": "TakeoffRhvacLinksRequest" });
-export const decoder = strictDecoder(codec);
-}
-export const decoder = Decoded.decoder;
-namespace WireTypes {
-type TakeoffRhvacLink = { readonly "identifier": number, readonly "fileIdentity": string, readonly "syncedAt": string, readonly "lastSyncedSqft": number };
-type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion";
-type TakeoffRhvacLinkWrite = { readonly "elementId": number, readonly "uniqueId": string, readonly "link": TakeoffRhvacLink };
-type OwnerBlobReplacement = { readonly "owner": string, readonly "status": OwnerBlobStatus, readonly "reason": string, readonly "rawUtf8Sha256": string };
-export type Root = { readonly "writes": ReadonlyArray<TakeoffRhvacLinkWrite>, readonly "replacing"?: null | OwnerBlobReplacement };
-}
-export type Wire = WireTypes.Root;
-export type Value = typeof decoder.Type;
-}
-
-export namespace Op100response {
-namespace Decoded {
-
-const TakeoffWriteResult = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "zoneUniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "bytes": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "blob": Schema.String }).annotate({ "identifier": "TakeoffWriteResult" });
-const codec = Schema.Struct({ "writes": Schema.Array(TakeoffWriteResult) }).annotate({ "title": "TakeoffRhvacLinksData" });
-export const decoder = strictDecoder(codec);
-export const definitions = {
-  ["TakeoffWriteResult"]: strictDecoder(TakeoffWriteResult),
-} as const;
-}
-export const decoder = Decoded.decoder;
-export const definitions = Decoded.definitions;
-namespace WireTypes {
-type TakeoffWriteResult = { readonly "elementId": number, readonly "uniqueId": string, readonly "zoneUniqueId"?: null | string, readonly "bytes": number, readonly "blob": string };
-export type Root = { readonly "writes": ReadonlyArray<TakeoffWriteResult> };
 }
 export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
@@ -6785,6 +6782,48 @@ export type Value = typeof decoder.Type;
 export namespace Op102request {
 namespace Decoded {
 
+const TakeoffRhvacLink = Schema.Struct({ "identifier": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "fileIdentity": Schema.String, "syncedAt": Schema.String, "lastSyncedSqft": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })) }).annotate({ "identifier": "TakeoffRhvacLink" });
+const OwnerBlobStatus = Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" });
+const TakeoffRhvacLinkWrite = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "link": TakeoffRhvacLink }).annotate({ "identifier": "TakeoffRhvacLinkWrite" });
+const OwnerBlobReplacement = Schema.Struct({ "owner": Schema.String, "status": OwnerBlobStatus, "reason": Schema.String, "rawUtf8Sha256": Schema.String }).annotate({ "identifier": "OwnerBlobReplacement" });
+const codec = Schema.Struct({ "writes": Schema.Array(TakeoffRhvacLinkWrite), "replacing": Schema.optionalKey(Schema.Union([Schema.Null, OwnerBlobReplacement], { mode: "oneOf" })) }).annotate({ "title": "TakeoffRhvacLinksRequest" });
+export const decoder = strictDecoder(codec);
+}
+export const decoder = Decoded.decoder;
+namespace WireTypes {
+type TakeoffRhvacLink = { readonly "identifier": number, readonly "fileIdentity": string, readonly "syncedAt": string, readonly "lastSyncedSqft": number };
+type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion";
+type TakeoffRhvacLinkWrite = { readonly "elementId": number, readonly "uniqueId": string, readonly "link": TakeoffRhvacLink };
+type OwnerBlobReplacement = { readonly "owner": string, readonly "status": OwnerBlobStatus, readonly "reason": string, readonly "rawUtf8Sha256": string };
+export type Root = { readonly "writes": ReadonlyArray<TakeoffRhvacLinkWrite>, readonly "replacing"?: null | OwnerBlobReplacement };
+}
+export type Wire = WireTypes.Root;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op102response {
+namespace Decoded {
+
+const TakeoffWriteResult = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "zoneUniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "bytes": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "blob": Schema.String }).annotate({ "identifier": "TakeoffWriteResult" });
+const codec = Schema.Struct({ "writes": Schema.Array(TakeoffWriteResult) }).annotate({ "title": "TakeoffRhvacLinksData" });
+export const decoder = strictDecoder(codec);
+export const definitions = {
+  ["TakeoffWriteResult"]: strictDecoder(TakeoffWriteResult),
+} as const;
+}
+export const decoder = Decoded.decoder;
+export const definitions = Decoded.definitions;
+namespace WireTypes {
+type TakeoffWriteResult = { readonly "elementId": number, readonly "uniqueId": string, readonly "zoneUniqueId"?: null | string, readonly "bytes": number, readonly "blob": string };
+export type Root = { readonly "writes": ReadonlyArray<TakeoffWriteResult> };
+}
+export type Wire = WireTypes.Root;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op103request {
+namespace Decoded {
+
 
 const codec = Schema.Struct({ "views": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])), "zoneUniqueIds": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])) }).annotate({ "title": "TakeoffReadRequest", "description": "Geometry scope. Empty scope reads only the geometry-free roster." });
 export const decoder = strictDecoder(codec);
@@ -6798,7 +6837,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op102response {
+export namespace Op103response {
 namespace Decoded {
 
 const Reading = Schema.Struct({ "at": Schema.String, "version": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "observedAt": Schema.String }).annotate({ "identifier": "Reading" });
@@ -6922,30 +6961,31 @@ export const nativeEffectSchemas = {
 "revit.matrix.parameter-coverage": { request: Op76request.decoder, response: Op76response.decoder },
 "revit.matrix.schedule-coverage": { request: Op77request.decoder, response: Op77response.decoder },
 "revit.matrix.schedule-profiles": { request: Op78request.decoder, response: Op78response.decoder },
-"revit.resolve.family-instances": { request: Op79request.decoder, response: Op79response.decoder },
-"revit.resolve.references": { request: Op80request.decoder, response: Op80response.decoder },
-"revit.resolve.unit-value": { request: Op81request.decoder, response: Op81response.decoder },
-"rooms.draw": { request: Op82request.decoder, response: Op82response.decoder },
-"rooms.merge": { request: Op83request.decoder, response: Op83response.decoder },
-"rooms.partition": { request: Op84request.decoder, response: Op84response.decoder },
-"rooms.roster": { request: Op85request.decoder, response: Op85response.decoder },
-"rooms.snapshot": { request: Op86request.decoder, response: Op86response.decoder },
-"rooms.trace": { request: Op87request.decoder, response: Op87response.decoder },
-"rooms.write": { request: Op88request.decoder, response: Op88response.decoder },
-"schedule.apply": { request: Op89request.decoder, response: Op89response.decoder },
-"schedule.capture": { request: Op90request.decoder, response: Op90response.decoder },
-"schedule.cells.apply": { request: Op91request.decoder, response: Op91response.decoder },
-"scripting.execute": { request: Op92request.decoder, response: Op92response.decoder },
-"scripting.workspace.bootstrap": { request: Op93request.decoder, response: Op93response.decoder },
-"settings.schema": { request: Op94request.decoder, response: Op94response.decoder },
-"settings.validate": { request: Op95request.decoder, response: Op95response.decoder },
-"takeoffs.adopt": { request: Op96request.decoder, response: Op96response.decoder },
-"takeoffs.candidates": { request: Op97request.decoder, response: Op97response.decoder },
-"takeoffs.partition": { request: Op98request.decoder, response: Op98response.decoder },
-"takeoffs.record-replacements": { request: Op99request.decoder, response: Op99response.decoder },
-"takeoffs.rhvac-links": { request: Op100request.decoder, response: Op100response.decoder },
-"takeoffs.rhvac-links.preflight": { request: Op101request.decoder, response: Op101response.decoder },
-"takeoffs.snapshot": { request: Op102request.decoder, response: Op102response.decoder }
+"revit.read.commands.list": { request: Op79request.decoder, response: Op79response.decoder },
+"revit.resolve.family-instances": { request: Op80request.decoder, response: Op80response.decoder },
+"revit.resolve.references": { request: Op81request.decoder, response: Op81response.decoder },
+"revit.resolve.unit-value": { request: Op82request.decoder, response: Op82response.decoder },
+"rooms.draw": { request: Op83request.decoder, response: Op83response.decoder },
+"rooms.merge": { request: Op84request.decoder, response: Op84response.decoder },
+"rooms.partition": { request: Op85request.decoder, response: Op85response.decoder },
+"rooms.roster": { request: Op86request.decoder, response: Op86response.decoder },
+"rooms.snapshot": { request: Op87request.decoder, response: Op87response.decoder },
+"rooms.trace": { request: Op88request.decoder, response: Op88response.decoder },
+"rooms.write": { request: Op89request.decoder, response: Op89response.decoder },
+"schedule.apply": { request: Op90request.decoder, response: Op90response.decoder },
+"schedule.capture": { request: Op91request.decoder, response: Op91response.decoder },
+"schedule.cells.apply": { request: Op92request.decoder, response: Op92response.decoder },
+"scripting.execute": { request: Op93request.decoder, response: Op93response.decoder },
+"scripting.workspace.bootstrap": { request: Op94request.decoder, response: Op94response.decoder },
+"settings.schema": { request: Op95request.decoder, response: Op95response.decoder },
+"settings.validate": { request: Op96request.decoder, response: Op96response.decoder },
+"takeoffs.adopt": { request: Op97request.decoder, response: Op97response.decoder },
+"takeoffs.candidates": { request: Op98request.decoder, response: Op98response.decoder },
+"takeoffs.partition": { request: Op99request.decoder, response: Op99response.decoder },
+"takeoffs.record-replacements": { request: Op100request.decoder, response: Op100response.decoder },
+"takeoffs.rhvac-links": { request: Op101request.decoder, response: Op101response.decoder },
+"takeoffs.rhvac-links.preflight": { request: Op102request.decoder, response: Op102response.decoder },
+"takeoffs.snapshot": { request: Op103request.decoder, response: Op103response.decoder }
 } as const;
 
 export const nativeEffectResponseDefinitions = {
@@ -7028,30 +7068,31 @@ export const nativeEffectResponseDefinitions = {
   ["revit.matrix.parameter-coverage"]: Op76response.definitions,
   ["revit.matrix.schedule-coverage"]: Op77response.definitions,
   ["revit.matrix.schedule-profiles"]: Op78response.definitions,
-  ["revit.resolve.family-instances"]: Op79response.definitions,
-  ["revit.resolve.references"]: Op80response.definitions,
-  ["revit.resolve.unit-value"]: Op81response.definitions,
-  ["rooms.draw"]: Op82response.definitions,
-  ["rooms.merge"]: Op83response.definitions,
-  ["rooms.partition"]: Op84response.definitions,
-  ["rooms.roster"]: Op85response.definitions,
-  ["rooms.snapshot"]: Op86response.definitions,
-  ["rooms.trace"]: Op87response.definitions,
-  ["rooms.write"]: Op88response.definitions,
-  ["schedule.apply"]: Op89response.definitions,
-  ["schedule.capture"]: Op90response.definitions,
-  ["schedule.cells.apply"]: Op91response.definitions,
-  ["scripting.execute"]: Op92response.definitions,
-  ["scripting.workspace.bootstrap"]: Op93response.definitions,
-  ["settings.schema"]: Op94response.definitions,
-  ["settings.validate"]: Op95response.definitions,
-  ["takeoffs.adopt"]: Op96response.definitions,
-  ["takeoffs.candidates"]: Op97response.definitions,
-  ["takeoffs.partition"]: Op98response.definitions,
-  ["takeoffs.record-replacements"]: Op99response.definitions,
-  ["takeoffs.rhvac-links"]: Op100response.definitions,
-  ["takeoffs.rhvac-links.preflight"]: Op101response.definitions,
-  ["takeoffs.snapshot"]: Op102response.definitions,
+  ["revit.read.commands.list"]: Op79response.definitions,
+  ["revit.resolve.family-instances"]: Op80response.definitions,
+  ["revit.resolve.references"]: Op81response.definitions,
+  ["revit.resolve.unit-value"]: Op82response.definitions,
+  ["rooms.draw"]: Op83response.definitions,
+  ["rooms.merge"]: Op84response.definitions,
+  ["rooms.partition"]: Op85response.definitions,
+  ["rooms.roster"]: Op86response.definitions,
+  ["rooms.snapshot"]: Op87response.definitions,
+  ["rooms.trace"]: Op88response.definitions,
+  ["rooms.write"]: Op89response.definitions,
+  ["schedule.apply"]: Op90response.definitions,
+  ["schedule.capture"]: Op91response.definitions,
+  ["schedule.cells.apply"]: Op92response.definitions,
+  ["scripting.execute"]: Op93response.definitions,
+  ["scripting.workspace.bootstrap"]: Op94response.definitions,
+  ["settings.schema"]: Op95response.definitions,
+  ["settings.validate"]: Op96response.definitions,
+  ["takeoffs.adopt"]: Op97response.definitions,
+  ["takeoffs.candidates"]: Op98response.definitions,
+  ["takeoffs.partition"]: Op99response.definitions,
+  ["takeoffs.record-replacements"]: Op100response.definitions,
+  ["takeoffs.rhvac-links"]: Op101response.definitions,
+  ["takeoffs.rhvac-links.preflight"]: Op102response.definitions,
+  ["takeoffs.snapshot"]: Op103response.definitions,
 } as const;
 
 export interface NativeEffectValues {
@@ -7134,30 +7175,31 @@ export interface NativeEffectValues {
 "revit.matrix.parameter-coverage": { request: { wire: Op76request.Wire; value: Op76request.Value }; response: { wire: Op76response.Wire; value: Op76response.Value } };
 "revit.matrix.schedule-coverage": { request: { wire: Op77request.Wire; value: Op77request.Value }; response: { wire: Op77response.Wire; value: Op77response.Value } };
 "revit.matrix.schedule-profiles": { request: { wire: Op78request.Wire; value: Op78request.Value }; response: { wire: Op78response.Wire; value: Op78response.Value } };
-"revit.resolve.family-instances": { request: { wire: Op79request.Wire; value: Op79request.Value }; response: { wire: Op79response.Wire; value: Op79response.Value } };
-"revit.resolve.references": { request: { wire: Op80request.Wire; value: Op80request.Value }; response: { wire: Op80response.Wire; value: Op80response.Value } };
-"revit.resolve.unit-value": { request: { wire: Op81request.Wire; value: Op81request.Value }; response: { wire: Op81response.Wire; value: Op81response.Value } };
-"rooms.draw": { request: { wire: Op82request.Wire; value: Op82request.Value }; response: { wire: Op82response.Wire; value: Op82response.Value } };
-"rooms.merge": { request: { wire: Op83request.Wire; value: Op83request.Value }; response: { wire: Op83response.Wire; value: Op83response.Value } };
-"rooms.partition": { request: { wire: Op84request.Wire; value: Op84request.Value }; response: { wire: Op84response.Wire; value: Op84response.Value } };
-"rooms.roster": { request: { wire: Op85request.Wire; value: Op85request.Value }; response: { wire: Op85response.Wire; value: Op85response.Value } };
-"rooms.snapshot": { request: { wire: Op86request.Wire; value: Op86request.Value }; response: { wire: Op86response.Wire; value: Op86response.Value } };
-"rooms.trace": { request: { wire: Op87request.Wire; value: Op87request.Value }; response: { wire: Op87response.Wire; value: Op87response.Value } };
-"rooms.write": { request: { wire: Op88request.Wire; value: Op88request.Value }; response: { wire: Op88response.Wire; value: Op88response.Value } };
-"schedule.apply": { request: { wire: Op89request.Wire; value: Op89request.Value }; response: { wire: Op89response.Wire; value: Op89response.Value } };
-"schedule.capture": { request: { wire: Op90request.Wire; value: Op90request.Value }; response: { wire: Op90response.Wire; value: Op90response.Value } };
-"schedule.cells.apply": { request: { wire: Op91request.Wire; value: Op91request.Value }; response: { wire: Op91response.Wire; value: Op91response.Value } };
-"scripting.execute": { request: { wire: Op92request.Wire; value: Op92request.Value }; response: { wire: Op92response.Wire; value: Op92response.Value } };
-"scripting.workspace.bootstrap": { request: { wire: Op93request.Wire; value: Op93request.Value }; response: { wire: Op93response.Wire; value: Op93response.Value } };
-"settings.schema": { request: { wire: Op94request.Wire; value: Op94request.Value }; response: { wire: Op94response.Wire; value: Op94response.Value } };
-"settings.validate": { request: { wire: Op95request.Wire; value: Op95request.Value }; response: { wire: Op95response.Wire; value: Op95response.Value } };
-"takeoffs.adopt": { request: { wire: Op96request.Wire; value: Op96request.Value }; response: { wire: Op96response.Wire; value: Op96response.Value } };
-"takeoffs.candidates": { request: { wire: Op97request.Wire; value: Op97request.Value }; response: { wire: Op97response.Wire; value: Op97response.Value } };
-"takeoffs.partition": { request: { wire: Op98request.Wire; value: Op98request.Value }; response: { wire: Op98response.Wire; value: Op98response.Value } };
-"takeoffs.record-replacements": { request: { wire: Op99request.Wire; value: Op99request.Value }; response: { wire: Op99response.Wire; value: Op99response.Value } };
-"takeoffs.rhvac-links": { request: { wire: Op100request.Wire; value: Op100request.Value }; response: { wire: Op100response.Wire; value: Op100response.Value } };
-"takeoffs.rhvac-links.preflight": { request: { wire: Op101request.Wire; value: Op101request.Value }; response: { wire: Op101response.Wire; value: Op101response.Value } };
-"takeoffs.snapshot": { request: { wire: Op102request.Wire; value: Op102request.Value }; response: { wire: Op102response.Wire; value: Op102response.Value } };
+"revit.read.commands.list": { request: { wire: Op79request.Wire; value: Op79request.Value }; response: { wire: Op79response.Wire; value: Op79response.Value } };
+"revit.resolve.family-instances": { request: { wire: Op80request.Wire; value: Op80request.Value }; response: { wire: Op80response.Wire; value: Op80response.Value } };
+"revit.resolve.references": { request: { wire: Op81request.Wire; value: Op81request.Value }; response: { wire: Op81response.Wire; value: Op81response.Value } };
+"revit.resolve.unit-value": { request: { wire: Op82request.Wire; value: Op82request.Value }; response: { wire: Op82response.Wire; value: Op82response.Value } };
+"rooms.draw": { request: { wire: Op83request.Wire; value: Op83request.Value }; response: { wire: Op83response.Wire; value: Op83response.Value } };
+"rooms.merge": { request: { wire: Op84request.Wire; value: Op84request.Value }; response: { wire: Op84response.Wire; value: Op84response.Value } };
+"rooms.partition": { request: { wire: Op85request.Wire; value: Op85request.Value }; response: { wire: Op85response.Wire; value: Op85response.Value } };
+"rooms.roster": { request: { wire: Op86request.Wire; value: Op86request.Value }; response: { wire: Op86response.Wire; value: Op86response.Value } };
+"rooms.snapshot": { request: { wire: Op87request.Wire; value: Op87request.Value }; response: { wire: Op87response.Wire; value: Op87response.Value } };
+"rooms.trace": { request: { wire: Op88request.Wire; value: Op88request.Value }; response: { wire: Op88response.Wire; value: Op88response.Value } };
+"rooms.write": { request: { wire: Op89request.Wire; value: Op89request.Value }; response: { wire: Op89response.Wire; value: Op89response.Value } };
+"schedule.apply": { request: { wire: Op90request.Wire; value: Op90request.Value }; response: { wire: Op90response.Wire; value: Op90response.Value } };
+"schedule.capture": { request: { wire: Op91request.Wire; value: Op91request.Value }; response: { wire: Op91response.Wire; value: Op91response.Value } };
+"schedule.cells.apply": { request: { wire: Op92request.Wire; value: Op92request.Value }; response: { wire: Op92response.Wire; value: Op92response.Value } };
+"scripting.execute": { request: { wire: Op93request.Wire; value: Op93request.Value }; response: { wire: Op93response.Wire; value: Op93response.Value } };
+"scripting.workspace.bootstrap": { request: { wire: Op94request.Wire; value: Op94request.Value }; response: { wire: Op94response.Wire; value: Op94response.Value } };
+"settings.schema": { request: { wire: Op95request.Wire; value: Op95request.Value }; response: { wire: Op95response.Wire; value: Op95response.Value } };
+"settings.validate": { request: { wire: Op96request.Wire; value: Op96request.Value }; response: { wire: Op96response.Wire; value: Op96response.Value } };
+"takeoffs.adopt": { request: { wire: Op97request.Wire; value: Op97request.Value }; response: { wire: Op97response.Wire; value: Op97response.Value } };
+"takeoffs.candidates": { request: { wire: Op98request.Wire; value: Op98request.Value }; response: { wire: Op98response.Wire; value: Op98response.Value } };
+"takeoffs.partition": { request: { wire: Op99request.Wire; value: Op99request.Value }; response: { wire: Op99response.Wire; value: Op99response.Value } };
+"takeoffs.record-replacements": { request: { wire: Op100request.Wire; value: Op100request.Value }; response: { wire: Op100response.Wire; value: Op100response.Value } };
+"takeoffs.rhvac-links": { request: { wire: Op101request.Wire; value: Op101request.Value }; response: { wire: Op101response.Wire; value: Op101response.Value } };
+"takeoffs.rhvac-links.preflight": { request: { wire: Op102request.Wire; value: Op102request.Value }; response: { wire: Op102response.Wire; value: Op102response.Value } };
+"takeoffs.snapshot": { request: { wire: Op103request.Wire; value: Op103request.Value }; response: { wire: Op103response.Wire; value: Op103response.Value } };
 }
 export type NativeKey = keyof NativeEffectValues;
 export type NativeRequestWire<K extends NativeKey> = NativeEffectValues[K]["request"]["wire"];

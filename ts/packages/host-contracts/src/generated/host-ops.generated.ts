@@ -3727,34 +3727,19 @@ export namespace PodMemberCompose {
   }
 }
 
-/** Search Revit ribbon/postable commands by name and execute one by command id — the same discovery and PostCommand machinery as the command palette. Call with searchText to list candidates without executing, then commandId to post. */
+/** Queue one supported built-in ribbon command by exact ID in the active Revit window. A receipt confirms that Revit accepted the post. */
 export namespace RevitApplyCommandExecute {
   export namespace Req {
-    /**
-     * Request for revit.apply.command.execute. Provide SearchText to discover commands
-     * (no execution), or CommandId to post a command — the same discovery and PostCommand
-     * machinery as the command palette.
-     *
-     */
     export interface Request {
-      commandId?: null | string;
-      searchText?: null | string;
-      maxMatches?: number;
+      commandId: string;
     }
   }
   export namespace Res {
+    /**
+     * Revit accepted the command into its post queue.
+     */
     export interface Response {
-      posted: boolean;
-      executed?: null | RibbonCommandInfo;
-      matches: RibbonCommandInfo[];
-      message?: null | string;
-    }
-    export interface RibbonCommandInfo {
-      id: string;
-      name: string;
-      paths?: null | string;
-      shortcut?: null | string;
-      canExecute: boolean;
+      commandId: string;
     }
   }
 }
@@ -11121,6 +11106,34 @@ export namespace RevitMatrixScheduleProfiles {
   }
 }
 
+/** List supported built-in ribbon commands in the active Revit window, with current postability, shortcuts and bounded PNG icons. */
+export namespace RevitReadCommandsList {
+  export namespace Req {
+    export interface Request {
+      maxRows?: number;
+    }
+  }
+  export namespace Res {
+    export interface Response {
+      rows: RibbonCommandRow[];
+      page: RevitDataResultPage;
+    }
+    export interface RibbonCommandRow {
+      id: string;
+      title: string;
+      path?: null | string;
+      shortcut?: null | string;
+      canPost: boolean;
+      iconPngBase64?: null | string;
+    }
+    export interface RevitDataResultPage {
+      totalCount: number;
+      returnedCount: number;
+      isTruncated: boolean;
+    }
+  }
+}
+
 /** Resolve the exact captured familyId and familyUniqueId into current placed FamilyInstance refs across all of that family's types in this project document. Checks the paired family identity with no name or UniqueId fallback. Read-only; no transaction, family editor, active-view filter, or linked traversal. Scans document instances, returns exact total and at most maxResults refs (default 500, range 1..1000) with IDs and UniqueIds. Error issues refuse identity; empty or truncated results must not authorize Select or Selection Box. Does not select a family definition or resolve a type name. Use the captured document lifetime for this read and any later action. */
 export namespace RevitResolveFamilyInstances {
   export namespace Req {
@@ -12666,6 +12679,7 @@ export interface HostOps {
   "revit.matrix.parameter-coverage": { request: RevitMatrixParameterCoverage.Req.Request; response: RevitMatrixParameterCoverage.Res.Response };
   "revit.matrix.schedule-coverage": { request: RevitMatrixScheduleCoverage.Req.Request; response: RevitMatrixScheduleCoverage.Res.Response };
   "revit.matrix.schedule-profiles": { request: RevitMatrixScheduleProfiles.Req.Request; response: RevitMatrixScheduleProfiles.Res.Response };
+  "revit.read.commands.list": { request: RevitReadCommandsList.Req.Request; response: RevitReadCommandsList.Res.Response };
   "revit.resolve.family-instances": { request: RevitResolveFamilyInstances.Req.Request; response: RevitResolveFamilyInstances.Res.Response };
   "revit.resolve.references": { request: RevitResolveReferences.Req.Request; response: RevitResolveReferences.Res.Response };
   "revit.resolve.unit-value": { request: RevitResolveUnitValue.Req.Request; response: RevitResolveUnitValue.Res.Response };
@@ -12773,6 +12787,7 @@ export const hostOpKeys = [
   "revit.matrix.parameter-coverage",
   "revit.matrix.schedule-coverage",
   "revit.matrix.schedule-profiles",
+  "revit.read.commands.list",
   "revit.resolve.family-instances",
   "revit.resolve.references",
   "revit.resolve.unit-value",
@@ -12880,6 +12895,7 @@ export const hostOpSafety = {
   "revit.matrix.parameter-coverage": {"costTier":"Expensive","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.matrix.schedule-coverage": {"costTier":"Expensive","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.matrix.schedule-profiles": {"costTier":"Expensive","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
+  "revit.read.commands.list": {"costTier":"Bounded","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":true},
   "revit.resolve.family-instances": {"costTier":"Bounded","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.resolve.references": {"costTier":"Bounded","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.resolve.unit-value": {"costTier":"Bounded","subject":"None","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
