@@ -140,6 +140,9 @@ type Entry = {
 const ready = { state: "ready" } as const;
 const unknown = (reason: string) => ({ state: "unknown", reason }) as const;
 const emptyContent: CapabilityContent = { packages: [], skills: [], diagnostics: [] };
+const targetRequired = "Select a Revit session and document to discover document capabilities.";
+const hasCatalogTarget = (scope: HostSessionScope) =>
+  Boolean(scope.documentKey && (scope.bridgeSessionId || scope.session));
 const scopeKey = (scope: HostSessionScope) =>
   JSON.stringify([scope.bridgeSessionId, scope.documentKey, scope.documentFence, scope.session]);
 
@@ -192,13 +195,16 @@ export function createCapabilityCatalogSource(options: {
 
   // Re-check project-home admission on every read. A cached project Page must not cross into
   // an ambiguous or departed opening while the slower Page read catches up.
-  const pageScope = (scope: HostSessionScope) => options.pageScope?.(scope).catch(() => undefined);
+  const pageScope = (scope: HostSessionScope) =>
+    hasCatalogTarget(scope) ? options.pageScope?.(scope).catch(() => undefined) : undefined;
 
   const reads = {
-    native: (scope: HostSessionScope) =>
-      fetchOps(base, scope).catch((error) => ({
+    native: async (scope: HostSessionScope) => {
+      if (!hasCatalogTarget(scope)) return { bridgeCatalogError: targetRequired };
+      return fetchOps(base, scope).catch((error) => ({
         bridgeCatalogError: `did not answer: ${message(error)}`,
-      })),
+      }));
+    },
     content: () =>
       Promise.resolve()
         .then(() => options.content?.() ?? emptyContent)
@@ -256,16 +262,25 @@ export function createCapabilityCatalogSource(options: {
     return refresh(part, entry);
   }
 
-  const commands = (scope: HostSessionScope, revalidate = false) =>
-    Promise.resolve()
-      .then(() => options.revitCommands?.(scope, revalidate))
-      .catch((error) => ({ rows: [], status: unknown(message(error)) }));
+  async function commands(
+    scope: HostSessionScope,
+    revalidate = false,
+  ): Promise<ListedRows | undefined> {
+    if (!options.revitCommands) return;
+    if (!hasCatalogTarget(scope)) return { rows: [], status: unknown(targetRequired) };
+    try {
+      return await options.revitCommands(scope, revalidate);
+    } catch (error) {
+      return { rows: [], status: unknown(message(error)) };
+    }
+  }
 
   function readParts(entry: Entry) {
     const cold = (["native", "content", "pages"] as const).flatMap((part) => {
       if (!Object.hasOwn(entry.parts, part)) return [refresh(part, entry)];
       const retry =
-        part === "pages" || (part === "native" && entry.parts.native?.bridgeCatalogError);
+        hasCatalogTarget(entry.scope) &&
+        (part === "pages" || (part === "native" && entry.parts.native?.bridgeCatalogError));
       if (retry && Date.now() - (entry.refreshedAt.get(part) ?? 0) >= HELD_REFRESH_MS)
         void refresh(part, entry);
       return [];
@@ -311,9 +326,11 @@ export function createCapabilityCatalogSource(options: {
           entry.routeRevision = revision;
           notify(entry);
         }
-        if (entry.parts.native?.bridgeCatalogError) void refresh("native", entry);
-        void refresh("pages", entry);
-        void commands(scope);
+        if (hasCatalogTarget(scope)) {
+          if (entry.parts.native?.bridgeCatalogError) void refresh("native", entry);
+          void refresh("pages", entry);
+          void commands(scope);
+        }
       }, HELD_REFRESH_MS);
       entry.timer.unref();
       return () => {
@@ -388,7 +405,13 @@ export function createCapabilityCatalogSource(options: {
           ...(revit ? { "Revit commands": revit.status } : {}),
         },
         diagnostics: content.diagnostics,
-        capabilities: [...entry.projection!.rows, ...podCapabilities(), ...(revit?.rows ?? [])],
+        capabilities: [
+          ...entry.projection!.rows,
+          ...podCapabilities(),
+          ...(revit?.rows ?? []),
+        ].filter(
+          (row) => hasCatalogTarget(scope) || row.needs === "nothing" || row.needs === "session",
+        ),
       };
     },
   };

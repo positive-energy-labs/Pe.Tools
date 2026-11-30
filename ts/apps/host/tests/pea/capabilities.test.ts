@@ -497,7 +497,7 @@ test("a cached catalog still reads the open documents fresh: a closed one is gon
   open = [];
   const again = await source.read();
   expect(documentRows(again)).toEqual([]);
-  expect(opsReads).toBe(1);
+  expect(opsReads).toBe(0);
 });
 
 type ExecutableTool = { execute?: (input: never, context: never) => Promise<unknown> };

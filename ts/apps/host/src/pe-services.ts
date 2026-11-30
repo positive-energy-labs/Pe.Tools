@@ -8,7 +8,7 @@ import {
   observeContentRoots,
 } from "./content-roots.ts";
 import { homeLogLines } from "@pe/host-contracts/product-paths";
-import { targetHomes } from "@pe/host-internal/target-homes";
+import { targetHomeDocument, targetHomes } from "@pe/host-internal/target-homes";
 import { CatalogCommand } from "@pe/host-internal/catalog-command-context";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
@@ -23,7 +23,6 @@ import {
   discoveryMachine,
   documentKeySchema,
   documentActTargetSchema,
-  sameOpenFence,
 } from "@pe/agent-contracts";
 
 import { threadPresenceSchema, type ThreadPresence } from "@pe/host-contracts/pe-api";
@@ -499,8 +498,33 @@ function* hostPeRoutes(
     } satisfies MachineOptions,
   };
   const registrations = hostWork?.registrations ?? registrationsFactory({ hostBaseUrl });
+  const catalogDocument = (scope: HostSessionScope) =>
+    runCallback(
+      targetHomeDocument(
+        {
+          list: (bridge?.list ?? Effect.succeed([])).pipe(
+            Effect.map((sessions) =>
+              sessions.filter((session) => {
+                const sdk = scope.session;
+                return (
+                  !sdk ||
+                  ("id" in sdk
+                    ? sdk.id === session.sdkSessionId
+                    : "pid" in sdk
+                      ? sdk.pid === session.processId
+                      : sdk.session === session.sdkSessionId &&
+                        sdk.processIncarnation.pid === session.processId &&
+                        sdk.processIncarnation.startedAt === session.processStartUtcUnixMs)
+                );
+              }),
+            ),
+          ),
+        },
+        scope,
+      ),
+    );
   const scopedPointer = async (scope: HostSessionScope) =>
-    bridge ? (await runCallback(targetHomes(bridge, scope))).pointer : undefined;
+    (await catalogDocument(scope))?.document.projectHome;
   const scopedPages = async (scope: HostSessionScope, pointer?: string | null, fresh = false) => {
     const pages = await content.pages(pointer, fresh);
     return pointer
@@ -518,39 +542,12 @@ function* hostPeRoutes(
   const revitCommands = async (scope: HostSessionScope, revalidate: boolean) => {
     if (!bridge)
       return { rows: [], status: { state: "unknown" as const, reason: "Revit is disconnected." } };
-    const sessions = await runCallback(bridge.list);
-    const targets = sessions.flatMap((session) => {
-      const id = session.sessionId;
-      if (!session.connected || !id || (scope.bridgeSessionId && scope.bridgeSessionId !== id))
-        return [];
-      const sdk = scope.session;
-      if (
-        sdk &&
-        ("id" in sdk
-          ? sdk.id !== session.sdkSessionId
-          : "pid" in sdk
-            ? sdk.pid !== session.processId
-            : sdk.session !== session.sdkSessionId ||
-              sdk.processIncarnation.pid !== session.processId ||
-              sdk.processIncarnation.startedAt !== session.processStartUtcUnixMs)
-      )
-        return [];
-      return (session.state?.openDocuments ?? []).flatMap((document) => {
-        if (scope.documentKey ? scope.documentKey !== document.key : !document.isActive) return [];
-        if (
-          scope.documentFence &&
-          (!document.fence || !sameOpenFence(scope.documentFence, document.fence))
-        )
-          return [];
-        return [{ document, session: id }];
-      });
-    });
-    const selected = targets.length === 1 ? targets[0] : undefined;
+    const selected = await catalogDocument(scope);
     const document = selected?.document;
     const act = document?.isActive
       ? documentActTargetSchema.safeParse({ key: document.key, fence: document.fence }).data
       : undefined;
-    const target = act && selected ? { ...act, session: selected.session } : null;
+    const target = act && selected ? { ...act, session: selected.sessionId } : null;
     return loadRevitCommandRows(
       commandCache,
       target,

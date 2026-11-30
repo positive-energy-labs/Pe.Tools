@@ -3,6 +3,7 @@ import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { testInputContext } from "./effect-test.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
 import {
   mkdirSync,
@@ -132,7 +133,7 @@ test("the host-owned /pe surface answers without Revit", async () => {
     expect(keys).toContain("op:pod.list");
     expect(keys).toContain("route:pods.open");
     expect(keys).toContain("skill:@product/skills/build-pod");
-    expect(keys).toContain("op:revit.catalog.loaded-families");
+    expect(keys).not.toContain("op:revit.catalog.loaded-families");
 
     const terminal = readFileSync(
       hostContextTokenPath(hostOwnership.rootPath, hostOwnership.serviceName),
@@ -400,11 +401,12 @@ test("a held catalog withdraws a deleted Pod while Page publication is pending, 
     machine: async () => machineFixture(),
     content: content.read,
   });
+  const scope = { bridgeSessionId: "fixture", documentKey: fixtureDocumentKey("withdrawal") };
   const events: Promise<CapabilityCatalog>[] = [];
-  const stop = catalog.observe(() => events.push(catalog.read()));
+  const stop = catalog.observe(() => events.push(catalog.read(scope)), scope);
   try {
     await content.lifecycle.ready;
-    expect((await catalog.read()).capabilities.some((row) => row.key === key)).toBe(true);
+    expect((await catalog.read(scope)).capabilities.some((row) => row.key === key)).toBe(true);
     renameSync(folder, join(home, "removed"));
     await content.lifecycle.refresh();
     await vi.waitFor(async () => {
@@ -416,17 +418,17 @@ test("a held catalog withdraws a deleted Pod while Page publication is pending, 
     gate.reject(Error("Page source offline"));
     await content.settled();
     await vi.waitFor(async () =>
-      expect((await catalog.read()).sources.pages).toEqual({
+      expect((await catalog.read(scope)).sources.pages).toEqual({
         state: "unknown",
         reason: "Page source offline",
       }),
     );
-    expect((await catalog.read()).sources.skills?.state).toBe("ready");
+    expect((await catalog.read(scope)).sources.skills?.state).toBe("ready");
 
     failCensus = true;
     await expect(content.lifecycle.refresh()).rejects.toThrow("Pod census offline");
     await vi.waitFor(async () =>
-      expect((await catalog.read()).sources.packages).toMatchObject({
+      expect((await catalog.read(scope)).sources.packages).toMatchObject({
         state: "unknown",
         reason: expect.stringContaining("Pod census offline"),
       }),
@@ -435,7 +437,7 @@ test("a held catalog withdraws a deleted Pod while Page publication is pending, 
     unreadable = [{ folder: "another", message: "Unable to read folder" }];
     await content.lifecycle.refresh();
     await vi.waitFor(async () =>
-      expect((await catalog.read()).sources.packages).toEqual({
+      expect((await catalog.read(scope)).sources.packages).toEqual({
         state: "unknown",
         reason: "another: Unable to read folder",
       }),
@@ -443,7 +445,7 @@ test("a held catalog withdraws a deleted Pod while Page publication is pending, 
     unreadable = [];
     await content.lifecycle.refresh();
     await vi.waitFor(async () =>
-      expect((await catalog.read()).sources.packages).toEqual({ state: "ready" }),
+      expect((await catalog.read(scope)).sources.packages).toEqual({ state: "ready" }),
     );
   } finally {
     stop();

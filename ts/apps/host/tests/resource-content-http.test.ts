@@ -197,6 +197,7 @@ test("capabilities HTTP version ignores refreshes and embedded-machine samples, 
     live = false,
     mode: "catalog" | "machine" | "content" = "catalog";
   const native = nativeRow();
+  const scope = { bridgeSessionId: "fixture", documentKey: fixtureDocumentKey("catalog") };
   stubOps(() => (live ? [{ key: native.key.slice(3) }] : []));
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl: "http://recorded",
@@ -213,7 +214,7 @@ test("capabilities HTTP version ignores refreshes and embedded-machine samples, 
     async () => {
       const n = ++samples;
       vi.setSystemTime(instant(mode === "machine" ? 0 : n));
-      const value = await catalog.read();
+      const value = await catalog.read(scope);
       observed.push(value);
       // After each odd read, a change signal's refresh lands before the validation read.
       if (n % 2 === 1 && mode !== "machine") {
@@ -265,6 +266,7 @@ test("a landed catalog refresh that changes the list republishes a held capabili
   let live = false,
     reads = 0;
   const native = nativeRow();
+  const scope = { bridgeSessionId: "fixture", documentKey: fixtureDocumentKey("catalog") };
   const landed = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
@@ -290,21 +292,28 @@ test("a landed catalog refresh that changes the list republishes a held capabili
     "http://host",
     async () => {
       reads++;
-      return Response.json(await catalog.read());
+      return Response.json(await catalog.read(scope));
     },
     undefined,
     undefined,
     catalog.observe,
-  )(readingRequestSchema.parse({ kind: "capabilities" }), (frame) => published.push(frame));
+  )(
+    readingRequestSchema.parse({
+      kind: "capabilities",
+      doc: scope.documentKey,
+      session: scope.bridgeSessionId,
+    }),
+    (frame) => published.push(frame),
+  );
   try {
     await vi.waitFor(() => expect(published).toHaveLength(1));
     expect(availabilityOf(published[0]!.value, native.key)).toBe("unavailable");
-    for (let i = 0; i < 10; i++) await catalog.read({ bridgeSessionId: `idle-${i}` });
+    for (let i = 0; i < 10; i++) await catalog.read({ ...scope, bridgeSessionId: `idle-${i}` });
     live = true;
     const refresh = catalog.invalidate();
     await started.promise;
     let served: string | undefined;
-    void catalog.read().then((value) => {
+    void catalog.read(scope).then((value) => {
       served = availabilityOf(value, native.key);
     });
     await vi.waitFor(() => expect(served).toBe("unavailable"));
@@ -350,10 +359,10 @@ test("an evicted cold scope rejoins its original flight and disconnect clears av
     registrations: [],
     machine: async () => machineAt(0),
   });
-  const scope = { bridgeSessionId: "held" };
+  const scope = { bridgeSessionId: "held", documentKey: fixtureDocumentKey("catalog") };
   const cold = catalog.read(scope);
   try {
-    for (let i = 0; i < 9; i++) await catalog.read({ bridgeSessionId: `idle-${i}` });
+    for (let i = 0; i < 9; i++) await catalog.read({ ...scope, bridgeSessionId: `idle-${i}` });
     const joined = catalog.read(scope);
     await Promise.resolve();
     expect(reads).toBe(1);
