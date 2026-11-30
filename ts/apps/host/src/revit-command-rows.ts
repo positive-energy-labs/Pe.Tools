@@ -57,8 +57,9 @@ export function loadRevitCommandRows(
   const sameTarget = previous?.target.key === key && sameOpenFence(previous.target.fence, fence);
   if (!revalidate && sameTarget && previous.expires > Date.now())
     return previous.ready ? previous.catalog : (previous.stale ?? previous.catalog);
-  // A list read costs Revit about a second, so an expired answer for this same opening is served while one
-  // refresh runs (P057); availability may lag one refresh. `revalidate` still waits for a fresh read.
+  // A list read costs Revit about a second, so the last good answer for this same opening is served, however long ago
+  // it expired, while one refresh runs (P057; owner: show optimistic, then update). Its availability is as old as that
+  // answer until the refresh lands. An opening change, disconnect or invalidate drops it; `revalidate` still waits.
   const served = !revalidate && sameTarget && previous.ready ? previous.catalog : undefined;
 
   const entry: Entry = {

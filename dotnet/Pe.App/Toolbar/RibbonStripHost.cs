@@ -65,7 +65,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         this._panel.IsVisible = destination is not null || leadingControl is not null;
     }
 
-    internal void FitWidth() {
+    private void FitWidth() {
         double width = StripWidth;
         if (this._destination is null && this._leadingControl is { } control) {
             control.Measure(new Size(StripWidth, StripHeight));

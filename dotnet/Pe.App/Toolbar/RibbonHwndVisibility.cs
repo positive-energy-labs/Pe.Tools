@@ -20,7 +20,7 @@ internal sealed class RibbonHwndVisibility : IDisposable {
     private RibbonHwndVisibility(HwndHost host) {
         this._host = host;
         Visibility.AddValueChanged(host, this.OnVisibilityChanged);
-        host.LayoutUpdated += this.OnVisibilityChanged;
+        host.LayoutUpdated += this.OnVisibilityChanged; // fires after every layout pass on the dispatcher, not only this host's
         this.OnVisibilityChanged(host, EventArgs.Empty);
     }
 
