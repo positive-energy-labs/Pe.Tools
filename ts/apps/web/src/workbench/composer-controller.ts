@@ -164,7 +164,6 @@ export function createComposer(deps: {
   };
   async function dispatch({ key, intent }: { key: DraftKey; intent: Intent }) {
     const slot = slotOf(key);
-    const session = deps.readSession(key);
     const { normal } = slot.draft;
     switch (intent.kind) {
       case "chooseModel":
