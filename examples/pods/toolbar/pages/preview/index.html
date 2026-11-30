@@ -37,7 +37,10 @@
       ...tiers.filter(({ refusal }) => refusal).map(({ tier, refusal }) =>
         Object.assign(document.createElement("li"), { textContent: `${titles[tier]}: ${refusal}` })),
     );
-  })();
+  })().catch((error) => {
+    // pe.read already shows the host's binding and admission refusals.
+    if (error.name !== "PeRefusal") notes.textContent = error.message;
+  });
 </script>
 </body>
 </html>
