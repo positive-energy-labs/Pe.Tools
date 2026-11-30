@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en" data-pe>
 <meta charset="utf-8">
+<meta name="pe-needs" content="project">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hydronic sizing</title>
 <script src="/pages/pe.js"></script>
@@ -28,7 +29,7 @@ async function act(run) {
 async function read(systemUniqueId) {
   const target = await pe.target();
   const expectedDocument = await pe.documentAct();
-  if (target.key !== expectedDocument.key) throw Error('The binding changed. Read system again.');
+  if (target.key !== expectedDocument.key) throw Error('The document changed. Read system again.');
   const roster = await pe.read('mep.system.members', { domain: 'piping', maxSystems: 1024 }, expectedDocument);
   const system = systemUniqueId || roster.systems[0]?.uniqueId;
   if (!system) throw Error('This document has no piping system');
@@ -36,7 +37,7 @@ async function read(systemUniqueId) {
   const segments = await pe.read('mep.segment.sizes', {}, expectedDocument);
   const current = await pe.documentAct();
   if (!pe.sameDocumentAct(current, expectedDocument)) {
-    const error = Error('The binding changed during the reading. Read system again.');
+    const error = Error('The document changed during the reading. Read system again.');
     pe.refuse(error.message);
     throw error;
   }
@@ -52,7 +53,7 @@ function Worksheet({ state }) {
     h(Button, { disabled: busy, onClick: () => act(() => read(reading?.system)) }, 'Read system'),
     reading && h('select', { 'aria-label': 'Piping system', value: reading.system, disabled: busy, onChange: e => act(() => read(e.target.value)) }, reading.systems.map(s => h('option', { key: s.uniqueId, value: s.uniqueId }, s.name))),
     ...Object.entries(state.limits).map(([key, value]) => h('label', { key }, key === 'maxVelocity' ? 'Max velocity (m/s)' : 'Max friction (Pa/m)', h(Input, { type: 'number', min: 0.01, value, disabled: busy, onChange: e => { const n = Number(e.target.value); if (n > 0 && Number.isFinite(n)) fire({ type: 'limits', ...state.limits, [key]: n }); } }))),
-    h('p', { role: 'status' }, message || (busy ? 'Working…' : reading ? 'Read at ' + reading.at : 'No reading. Bind a document, then read its piping system.')),
+    h('p', { role: 'status' }, message || (busy ? 'Working…' : reading ? 'Read at ' + reading.at : 'No reading. Open this Page on a project, then read its piping system.')),
     result && h(React.Fragment, null,
       h('p', null, result.unresolved.length + ' unresolved. Pump head: ' + (result.pumpHead.pa === null ? 'Unavailable' : result.pumpHead.pa.toFixed(0) + ' Pa')),
       h('table', null, h('thead', null, h('tr', null, ...['Pipe', 'Flow L/s', 'Current mm', 'Candidate mm', 'Status', 'Chosen mm'].map(t => h('th', { key: t }, t)))),
@@ -61,7 +62,7 @@ function Worksheet({ state }) {
           h('td', null, h('select', { 'aria-label': 'Diameter for ' + row.label, disabled: busy, value: state.chosen[row.uniqueId] ?? '', onChange: e => fire({ type: 'choose', uniqueId: row.uniqueId, diameter: e.target.value ? Number(e.target.value) : null }) }, h('option', { value: '' }, 'Keep current'), (reading.catalogs[row.segment] || []).map(s => h('option', { key: s.nominal, value: s.nominal }, s.nominal)))))))),
       h(Button, { disabled: busy || !Object.values(state.chosen).some(Boolean), onClick: () => act(async () => {
         const current = await pe.documentAct();
-        if (!pe.sameDocumentAct(current, reading.act)) throw Error('Binding changed. Read again before applying.');
+        if (!pe.sameDocumentAct(current, reading.act)) throw Error('The document changed. Read again before applying.');
         const edits = result.rows.filter(r => state.chosen[r.uniqueId]).map(r => ({ uniqueId: r.uniqueId, expected: r.diameter, diameter: state.chosen[r.uniqueId] }));
         const receipt = await pe.diff({ script: '/pages/sizing/Heal.cs', input: { edits }, expectedDocument: reading.act }, ['Diameter']);
         await k.fire({ type: 'receipt', receipt });

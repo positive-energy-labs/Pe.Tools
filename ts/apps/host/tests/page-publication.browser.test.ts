@@ -31,7 +31,7 @@ async function fixture(caller: Caller = human) {
   const root = join(home, "Pages");
   await mkdir(join(root, "flow", ".state"), { recursive: true });
   await writeFile(join(root, "flow", "index.html"), "old");
-  await writeFile(join(root, "flow", ".state", "binding.json"), "binding retained");
+  await writeFile(join(root, "flow", ".state", "events.jsonl"), "log retained");
   const captures = pictureCaptures(join(home, "captures"));
   const journal = journalAt(join(home, "actions.json"), Date.now);
   const executor = pagePublicationExecutor(root, "http://fixture", pageLibrary, captures);
@@ -139,9 +139,7 @@ it("captures through real Edge, publishes only on success, and preserves authore
     JSON.stringify({ ...result, capture: { ...result.capture, data: undefined } }, null, 2),
   );
   expect(await readFile(join(root, "flow", "index.html"), "utf8")).toContain("<h1>Flow</h1>");
-  expect(await readFile(join(root, "flow", ".state", "binding.json"), "utf8")).toBe(
-    "binding retained",
-  );
+  expect(await readFile(join(root, "flow", ".state", "events.jsonl"), "utf8")).toBe("log retained");
   const failure = await publish({
     ...page,
     html: "<!doctype html><title>Bad</title><script>throw Error('capture refused')</script>",

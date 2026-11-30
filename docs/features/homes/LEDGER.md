@@ -76,7 +76,7 @@ All under `<install folder>\state\` for the installed product, and `<checkout>\.
 | `host\<service>\` | The action journal (`partition-operations.json`), per-action outputs, the host log, saved feedback | /ops, the Timeline and History on every route, Pea | every plan and apply from any route or from Pea |
 | `recordings\...\history` | Recorded reads that History replays | History on every route | every live read |
 | `Runs\<pod>\<run>\` | A Pod run's inputs, outputs and receipt | /pods, /family, /families, /schedules | the same, and the script runner inside Revit |
-| `Pages\<slug>\` | A Page's binding, text, event log and exports | Pages, /bind | Pages, /bind |
+| `Pages\<slug>\` | A Page's text, event log and exports | Pages, /page | Pages, /page |
 | `Blobs\sha256\` and `home-writes.jsonl` | The bytes each home write replaced, and the list of home writes (this is what settings undo uses) | /settings, /fans, /duct-systems (undo of a save) | every write into a home |
 | `Derived\` | Document parses for a source that sits in no project | Pea's document reader, /family | the same |
 | `t3\`, `t3-provider-homes\`, `Agent\` | T3 conversations and settings, Pea-managed provider configuration, and Pea's working folder and skills | /chat, /settings | /chat, /settings |

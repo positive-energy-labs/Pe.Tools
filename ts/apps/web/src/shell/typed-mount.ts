@@ -912,7 +912,7 @@ export function mountTypedRoute(
       return valueAfterWork();
     };
     // The binding lookup: `hostActions` holds the semantic commands and the direct reads, receipt controls,
-    // `ops.read` and `page.bind` beside them.
+    // and `ops.read` beside them.
     const declared = (key: string): Command | undefined =>
       hostActions[key as keyof typeof hostActions];
     /** A command that carries the route's Work handle cannot run before that Work exists (a raw

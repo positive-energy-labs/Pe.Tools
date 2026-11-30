@@ -112,8 +112,6 @@ test.each(["do", "script", "diff"])(
             headers: { "x-pe-page-act": encodeURIComponent(JSON.stringify(newer)) },
           },
         );
-      if (key === "page.target")
-        return Response.json({ resolution: { target: { kind: "document", ...newer } } });
       return Response.json({ state: "refused", message: "expectedDocument is required" });
     });
     const input = { savedElement: 42 };
@@ -124,7 +122,6 @@ test.each(["do", "script", "diff"])(
           ? pe.script("Result(42);", { input })
           : pe.diff({ script: "Result(42);", input }, []);
     await expect(result).rejects.toThrow();
-    expect(calls.some(({ key }) => key === "page.target")).toBe(false);
     expect(
       calls.find(({ key }) => key === "page.act")?.input?.body?.expectedDocument,
     ).toBeUndefined();

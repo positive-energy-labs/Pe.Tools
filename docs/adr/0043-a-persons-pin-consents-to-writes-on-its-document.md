@@ -1,6 +1,6 @@
 # 0043: A person's pin consents to writes on its document
 
-Date: 2026-11-14. Status: accepted, implementor default, re-openable. Supersedes [ADR 0017](0017-caller-identity-and-the-head-grant.md) rule 8 in part. Applies [ADR 0038](0038-consent-is-a-notice-three-guards-on-project-documents.md) rule 1.
+Date: 2026-11-14. Status: superseded by [ADR 0062](0062-a-page-is-a-tool-its-document-is-in-its-address.md) (a Page names its document in its address; there is no pin). Supersedes [ADR 0017](0017-caller-identity-and-the-head-grant.md) rule 8 in part. Applies [ADR 0038](0038-consent-is-a-notice-three-guards-on-project-documents.md) rule 1.
 
 ## Context
 

@@ -1,0 +1,28 @@
+# 0062: A Page is a tool; its document is in its address
+
+Date: 2026-11-30. Status: accepted. Supersedes [ADR 0043](0043-a-persons-pin-consents-to-writes-on-its-document.md), rule 8 of [ADR 0017](0017-caller-identity-and-the-head-grant.md), and the pinned-Page sentence of [ADR 0044](0044-a-script-run-is-fenced-to-its-target-document.md). Source: the owner's rulings of 2026-11-29 and 2026-11-30 on the muse spike `muse/pages-as-tools` (`3c89b09d`).
+
+## Context
+
+A Page's document was host state, not part of the Page. It came from a `binding.json`: either a thread, which followed that thread's head, or a person's pin from the bind chip, which consented to writes (ADR 0043). So a Page could change documents while it ran, and two Places of one Page could not show two documents. A Page also needed its own consent machinery: the person-pin basis, the thread-slot grant, the agent-pin acquisition, the `human-or-page` principal and the `page.unbound` refusal. Every other tool already carried its document in its address (ADR 0060).
+
+The muse spike also found that Pages were served on the app's own origin. A Page fetch sent with `referrer: "/"` carried the person's cookie and was minted `human`. With held acts as the only remaining gate, a Page could then release one.
+
+## Decision
+
+1. **A Page is a tool.** Its Place is `/page?page=<slug>&target=<DocumentKey>`. It frames `/pages/<slug>/?target=…` and starts on the document it opens on. It never follows a thread. A new target reloads the frame. Two Places of one Page with different targets are two tools.
+2. **Every request names its document.** `pe.js` sends the address's `target` on every door. An act also carries `expectedDocument`, the fence it read (ADR 0060), or it is refused `stale-fence`. With no target, the request goes to the host.
+3. **A Page is admitted as Pea is.** Its scope is the permission. Only the held acts of ADR 0038/0052 stay held. `page.use-page-door` stays, so a `page` principal is minted only from a Page's own path, which keeps provenance. Deleted: `binding.json`, the bind chip and `/bind`, person-pin consent, the thread-slot grant, agent-pin acquisition, `human-or-page`, `page.unbound`, `page.binding-not-yours`, `page.target` and `page.bind`.
+4. **A Page declares its need.** `<meta name="pe-needs" content="none|document|project|family">`. A Page that declares nothing needs nothing. An unknown value reads as `document`. The need rides the Page's `pe_find` row as `pageNeeds`.
+5. **The opener fills the document.** Whoever opens a Page with no target records the sole open document into its Place. The host keeps no sole-document record.
+6. **One log per Page, stamped per document.** Each event row carries `document`: the Place's target, or null.
+7. **A Page is never the person.** Every Page document is served with CSP `sandbox` and without `allow-same-origin`, so it has an opaque origin and sends no cookie. The host never mints `human` from `Origin: null`. It admits `Origin: null` only with a Referer on one of its own `/pages/<slug>/` paths. A framed Page reports a refusal to its frame with `postMessage({pe: "page", kind: "refusal", …})`, and the app shows it.
+8. **`view.open` takes a target and a subject.** For a builtin, the subject is its lease patch, so the open link lands on both in one step.
+
+## Consequences
+
+- Old person-pin receipts and `binding.json` files are dropped. There is no migration.
+- A Page cannot share the app's storage or cookies. Its state lives behind its host doors.
+- Paired MCP devices name their target on every call. Main already admits them read-only, which is stricter than this ADR. That stays as it is.
+- Moving a Page Place from one document to another is the generic tool move, not a Page feature.
+- Proof is in `page-target.test.ts`, `page-person.test.ts` (run red before the fix), `route-view-store.test.ts` and `page/mount.test.tsx`. A real Revit write through a Page is recorded in the pages ledger.

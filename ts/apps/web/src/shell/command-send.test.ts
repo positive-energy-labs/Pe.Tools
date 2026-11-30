@@ -119,7 +119,7 @@ test("a different handle or a native mutation never reaches the read route", asy
       handle("ops.read"),
       {
         id: "request-a",
-        key: "page.bind",
+        key: "work.start",
         target,
         input: {},
       },

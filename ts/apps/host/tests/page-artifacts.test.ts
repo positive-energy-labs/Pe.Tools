@@ -50,14 +50,14 @@ test("redirected export directories and existing artifact links cannot cross the
 test("replacement retains adjacent state; publication validation stays strict while transport admits valid fragments", async () => {
   const root = await fixture();
   await mkdir(join(root, "page", ".state"), { recursive: true });
-  await writeFile(join(root, "page", ".state", "binding.json"), "retained");
+  await writeFile(join(root, "page", ".state", "events.jsonl"), "retained");
   await writeArtifact(
     root,
     artifactFixture(join(root, "page", "index.html")),
     "exact authored bytes",
   );
   expect(await readFile(join(root, "page", "index.html"), "utf8")).toBe("exact authored bytes");
-  expect(await readFile(join(root, "page", ".state", "binding.json"), "utf8")).toBe("retained");
+  expect(await readFile(join(root, "page", ".state", "events.jsonl"), "utf8")).toBe("retained");
   expect(() => validatePageHtml("<title>fragment</title>")).toThrow("HTML");
   expect(() =>
     validatePageHtml(

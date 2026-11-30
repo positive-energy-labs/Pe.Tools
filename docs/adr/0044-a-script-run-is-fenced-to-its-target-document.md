@@ -1,6 +1,6 @@
 # 0044: A script run is fenced to its target document
 
-Date: 2026-11-14. Status: accepted, implementor default, re-openable. Supersedes [ADR 0017](0017-caller-identity-and-the-head-grant.md) rule 7 in part and one sentence of [ADR 0043](0043-a-persons-pin-consents-to-writes-on-its-document.md). Source: defect D14 of the pod-pages run; the implementor's rulings of 2026-11-14.
+Date: 2026-11-14. Status: accepted, implementor default, re-openable. The pinned Page of its Consequences is now a Page on its address's document ([ADR 0062](0062-a-page-is-a-tool-its-document-is-in-its-address.md)). Supersedes [ADR 0017](0017-caller-identity-and-the-head-grant.md) rule 7 in part and one sentence of [ADR 0043](0043-a-persons-pin-consents-to-writes-on-its-document.md). Source: defect D14 of the pod-pages run; the implementor's rulings of 2026-11-14.
 
 ## Context
 

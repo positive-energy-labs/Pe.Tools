@@ -37,7 +37,7 @@ A value out of bounds throws with the bounds in the message. Rows are capped at 
 
 ## Procedure
 
-1. **Bind.** Confirm the thread names one document. If it does not, say so and stop; never pick one.
+1. **Target.** Confirm the Page is open on one document, the target in its address. If it is not, say so and stop; never pick one.
 2. **Read.** Run `MechanicalPlanCensus.cs` or `Profile.cs` with `pe_read`. Run `ReadCostCensus.cs` with `pe_do` only when the question is what reading this model costs; it starts no transaction and stops if the document changes.
 3. **Report what the rows say and no more.** A count is inventory, not cost. `null` in a row means unknown, not no. An unsheeted parent plan can have sheeted dependents, so `directlyUnsheeted` alone never means unused; `noRelatedPlacements` is the stronger reading. Name the document title and the time with every number.
 4. **Record.** Append what you ran to the Page so the person sees it there marked as yours (next section).
