@@ -5,7 +5,7 @@ import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } fr
 import { HOST_RPC_BRIDGE_SESSION_HEADER } from "@pe/host-contracts/operation-types";
 import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "@pe/mcps/product-operations";
 import { RevitBridge } from "@pe/host-internal/bridge";
-import { NoRevitSession } from "@pe/host-internal/dispatch";
+import { BridgeError, NoRevitSession } from "@pe/host-internal/dispatch";
 import { HostNativeRead } from "@pe/host-internal/native-read";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 // A selected bridge supplies its current catalog. Without one, C#-generated metadata keeps the
@@ -34,14 +34,18 @@ export const opsCatalogRoute = (spa: SpaFallback) =>
           const scope = yield* Effect.try(() => readSessionScope(req.headers));
           // ADR 0029 rule 16 exception: bridge.list preserves the no-attachment metadata fallback.
           // Native content dispatch uses HostNativeRead; this observation never launches an op.
-          if (
-            !scope.session &&
-            !scope.bridgeSessionId &&
-            !scope.documentKey &&
-            !sessionParam &&
-            (yield* (yield* RevitBridge).list).length === 0
-          )
-            return yield* Effect.fail(new NoRevitSession());
+          if (!scope.session && !scope.bridgeSessionId && !scope.documentKey && !sessionParam) {
+            const connected = (yield* (yield* RevitBridge).list).filter((s) => s.connected);
+            if (connected.length === 0) return yield* Effect.fail(new NoRevitSession());
+            if (connected.length > 1)
+              return yield* Effect.fail(
+                new BridgeError(
+                  "Multiple Revit sessions are attached; specify session to query a live catalog.",
+                  409,
+                  { notDispatched: true },
+                ),
+              );
+          }
           const selected = { ...scope, bridgeSessionId: sessionHeader ?? sessionParam };
           const session = yield* (yield* SdkSession).resolve(selected);
           const result = yield* (yield* HostNativeRead).read({
