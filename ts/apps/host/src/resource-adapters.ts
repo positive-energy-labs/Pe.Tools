@@ -328,17 +328,22 @@ export function hostResourceObserver(
             accept,
             (notify) => (bridge ? bridge.subscribe(() => notify()) : () => {}),
           );
-        case "capabilities":
+        case "capabilities": {
+          const scope = { bridgeSessionId: request.session, documentKey: request.doc };
+          if (request.changesOnly) {
+            let revision = 0;
+            const changed = () => accept({ value: ++revision });
+            const release = catalogChanged(changed, scope);
+            changed();
+            return release;
+          }
           return observeHttp(
             HTTP_READ.capabilities!(request as never),
             undefined,
             undefined,
-            (notify) =>
-              catalogChanged(notify, {
-                bridgeSessionId: request.session,
-                documentKey: request.doc,
-              }),
+            (notify) => catalogChanged(notify, scope),
           );
+        }
         case "host-status":
         case "ops-catalog":
         case "schedule-reading":

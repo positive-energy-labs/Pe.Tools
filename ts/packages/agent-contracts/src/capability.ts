@@ -230,6 +230,14 @@ export const capabilityCatalogSchema = z.object({
 });
 export type CapabilityCatalog = z.infer<typeof capabilityCatalogSchema>;
 
+export const capabilitySearchSchema = capabilityCatalogSchema.pick({
+  bridgeSessionId: true,
+  capabilities: true,
+  sources: true,
+  diagnostics: true,
+});
+export type CapabilitySearch = z.infer<typeof capabilitySearchSchema>;
+
 /** `route:families.edit` → `{ route: "families", member: "edit" }`; `route:families` → member undefined. */
 export function parseRouteKey(key: string): { route: string; member?: string } | null {
   if (!key.startsWith("route:")) return null;

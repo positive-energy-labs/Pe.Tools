@@ -41,6 +41,7 @@ const unavailable = (reason: string): Catalog => ({
   rows: [],
   status: { state: "unknown", reason },
 });
+const pending = Promise.resolve(unavailable("Reading Revit commands."));
 
 /** Own one cache per host. Invalidate on disconnect, reconnect, or active-window change. */
 export function createRevitCommandCache(changed: (session: string) => void = () => {}) {
@@ -54,13 +55,16 @@ export function loadRevitCommandRows(
   target: RevitCommandTarget | null,
   read: NativeCall<"revit.read.commands.list">,
   revalidate = false,
+  waitForFirst = true,
 ): Promise<Catalog> {
   if (!target) return Promise.resolve(unavailable("No active Revit document is available."));
   const { session, key, fence } = target;
   const previous = cache.entries.get(session);
   const sameTarget = previous?.target.key === key && sameOpenFence(previous.target.fence, fence);
   if (!revalidate && sameTarget && previous.expires > Date.now())
-    return previous.value ? previous.catalog : (previous.stale ?? previous.catalog);
+    return previous.value
+      ? previous.catalog
+      : (previous.stale ?? (waitForFirst ? previous.catalog : pending));
   // A list read costs Revit about a second, so the last good answer for this same opening is served, however long ago
   // it expired, while one refresh runs (P057; owner: show optimistic, then update). Its availability is as old as that
   // answer until the refresh lands. An opening change, disconnect or invalidate drops it; `revalidate` still waits.
@@ -99,9 +103,9 @@ export function loadRevitCommandRows(
         entry.value = catalog;
         if (
           cache.entries.get(session) === entry &&
-          sameTarget &&
-          previous.value &&
-          JSON.stringify(previous.value) !== JSON.stringify(catalog)
+          (!sameTarget ||
+            !previous.value ||
+            JSON.stringify(previous.value) !== JSON.stringify(catalog))
         )
           cache.changed(session);
         return catalog;
@@ -113,7 +117,7 @@ export function loadRevitCommandRows(
     if (cache.entries.size <= MAX_SESSIONS) break;
     cache.entries.delete(oldest);
   }
-  return served ?? entry.catalog;
+  return served ?? (waitForFirst ? entry.catalog : pending);
 }
 
 function projectRows(data: List["response"], session: string, icons: Entry["icons"]): Catalog {

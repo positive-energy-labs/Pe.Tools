@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { createCapabilityCatalogSource } from "@pe/mcps";
+import { memoryLanding } from "@pe/runtime";
+import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { createRevitCommandCache, loadRevitCommandRows } from "../src/revit-command-rows.ts";
+import { createPeRoutes } from "../src/pe-routes.ts";
 import { pageLibrary } from "../src/pages-route.ts";
 
 type Answer = (url: URL, init: RequestInit) => Response | undefined | Promise<Response | undefined>;
@@ -336,7 +342,7 @@ describe("<pe-do>", () => {
     const queries = sent
       .filter(({ url }) => url.startsWith("/pe/capabilities?"))
       .map(({ url }) => Object.fromEntries(new URL(url, "http://h").searchParams));
-    expect(queries).toEqual([{ query: "report" }, { key: "op:report" }]);
+    expect(queries).toEqual([{ query: "report" }, { key: "op:report", actions: "true" }]);
   });
 });
 
@@ -443,5 +449,137 @@ it("refreshes the existing quick-command rows in place and reports an unknown so
     expect(note).toContain("Ribbon read offline");
   } finally {
     window.close();
+  }
+});
+
+it("cached Revit matches and their buttons render within the final keystroke budget while one ops read is pending", async () => {
+  vi.useFakeTimers();
+  const body = readFileSync(
+    new URL(
+      "../../../../examples/pods/starter-toolbar/pages/quick-command/index.html",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const key = fixtureDocumentKey("fixture/wall");
+  const target = {
+    key,
+    session: "fixture",
+    fence: { incarnationId: "i", openId: "a", keyEpoch: 0 },
+  };
+  const cache = createRevitCommandCache();
+  const read = vi.fn(async () => ({
+    rows: [{ id: "ID_WALL", title: "Wall", canPost: true }],
+    page: { totalCount: 1, returnedCount: 1, isTruncated: false },
+  }));
+  await loadRevitCommandRows(cache, target, read);
+  const ops = vi.fn(async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
+    return Response.json({ operations: [] });
+  });
+  const transport = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.pathname === "/ops") return ops();
+    return Response.json({ result: { recents: [] } });
+  });
+  vi.stubGlobal("fetch", transport);
+  const machine = vi.fn(async () => machineFixture());
+  const source = createCapabilityCatalogSource({
+    hostBaseUrl: "http://catalog.test",
+    registrations: [],
+    machine,
+    revitCommands: (_scope, revalidate, wait) =>
+      loadRevitCommandRows(cache, target, read, revalidate, wait),
+  });
+  const routes = createPeRoutes({
+    registrations: [],
+    store: {
+      getState: async () => null,
+      ...memoryLanding(),
+      moveState: async () => false,
+      setState: async () => {},
+    },
+    capabilityCatalog: source,
+  });
+  const { window, document, sent } = page(
+    (url) => {
+      if (url.pathname === "/pages/todo/target") {
+        return Response.json({
+          resolution: { kind: "resolved", target: { kind: "document", ...target } },
+        });
+      }
+      if (url.pathname === "/pe/capabilities") return routes.fetch(new Request(url));
+    },
+    { html: body },
+  );
+  try {
+    // An all-actions request starts the slow catalog read on the same scope. The popover
+    // drives the Page's search in Revit-only mode while that independent read is pending.
+    const url = new URL("http://catalog.test/pe/capabilities");
+    url.search = new URLSearchParams({
+      target: key,
+      session: target.session,
+      actions: "true",
+      limit: "500",
+    }).toString();
+    let broad: unknown;
+    void routes
+      .fetch(new Request(url))
+      .then((reply) => reply.json())
+      .then((value) => (broad = value));
+    window.eval(`{
+      const find = pe.find;
+      pe.find = (words, filters) => find(words, { ...filters, kind: "revit" });
+    }`);
+    window.eval(document.querySelector("script:not([src])")!.textContent!);
+    const input = document.querySelector<HTMLInputElement>("#cmd")!;
+    for (const query of ["wa", "wal", "wall"]) {
+      const askedAt = Date.now();
+      input.value = query;
+      input.dispatchEvent(new window.Event("input"));
+      await vi.advanceTimersByTimeAsync(0);
+      const button = document.querySelector<HTMLButtonElement>('pe-do[key="revit:ID_WALL"] button');
+      expect(
+        button?.disabled,
+        JSON.stringify({
+          query,
+          note: document.querySelector("#why")?.textContent,
+          keys: [...document.querySelectorAll("pe-do")].map((row) => row.getAttribute("key")),
+          sent: sent.map(({ url }) => url),
+          ops: ops.mock.calls.length,
+        }),
+      ).toBe(false);
+      expect(button?.textContent).toBe("Wall");
+      expect(Date.now() - askedAt).toBeLessThanOrEqual(150);
+      await vi.advanceTimersByTimeAsync(250);
+    }
+    let filtered: unknown;
+    void Promise.resolve(window.eval('pe.find("wall", { kind: "revit" })')).then(
+      (value) => (filtered = value),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(filtered).toMatchObject({
+      capabilities: [
+        expect.objectContaining({ key: "revit:ID_WALL", availability: { state: "available" } }),
+      ],
+      sources: { "Revit commands": { state: "ready" } },
+    });
+    expect(broad).toMatchObject({
+      sources: { catalog: { state: "unknown", reason: "Reading native operations." } },
+      capabilities: expect.arrayContaining([expect.objectContaining({ key: "revit:ID_WALL" })]),
+    });
+    expect(ops).toHaveBeenCalledTimes(1);
+    expect(machine).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(250);
+    const done = await source.search(
+      { documentKey: key, bridgeSessionId: target.session },
+      "actions",
+    );
+    expect(done.sources.catalog).toEqual({ state: "ready" });
+  } finally {
+    window.close();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   }
 });

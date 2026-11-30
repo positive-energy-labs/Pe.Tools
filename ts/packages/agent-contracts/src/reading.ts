@@ -213,6 +213,7 @@ const legacyReadingRequest = z.discriminatedUnion("kind", [
     kind: z.literal("capabilities"),
     doc: z.string().min(1).optional(),
     session: z.string().min(1).optional(),
+    changesOnly: z.literal(true).optional(),
   }),
   /** The generated operation catalogue, optionally for one bridge session or the session that holds one document. */
   z.strictObject({

@@ -149,6 +149,8 @@ test("a failed warm command refresh notifies the observer and serves unknown unt
       .mockResolvedValueOnce(list({ ...wall, title: "Updated wall" }));
     const opening = target("a");
     const first = await loadRevitCommandRows(cache, opening, read);
+    expect(changed).toHaveBeenCalledExactlyOnceWith("a");
+    changed.mockClear();
     vi.advanceTimersByTime(5001);
     expect(await loadRevitCommandRows(cache, opening, read)).toBe(first);
     gate.reject(Error("Command source unreachable"));
@@ -167,4 +169,24 @@ test("a failed warm command refresh notifies the observer and serves unknown unt
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("a cold ribbon search reports pending, shares its read and signals the first landed answer", async () => {
+  const gate = Promise.withResolvers<ListData>();
+  const changed = vi.fn();
+  const cache = createRevitCommandCache(changed);
+  const read = vi.fn(() => gate.promise);
+  const opening = target("a");
+  const pending = loadRevitCommandRows(cache, opening, read, false, false);
+  expect(loadRevitCommandRows(cache, opening, read, false, false)).toBe(pending);
+  expect(await pending).toMatchObject({
+    rows: [],
+    status: { state: "unknown", reason: "Reading Revit commands." },
+  });
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(changed).not.toHaveBeenCalled();
+  gate.resolve(list(wall));
+  const live = await loadRevitCommandRows(cache, opening, read, false, true);
+  expect(live.rows[0]?.title).toBe("Wall");
+  expect(changed).toHaveBeenCalledExactlyOnceWith("a");
 });

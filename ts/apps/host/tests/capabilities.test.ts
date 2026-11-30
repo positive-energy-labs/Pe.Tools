@@ -227,7 +227,10 @@ test("one admitted content snapshot publishes exact skill bytes and retains froz
         moveState: async () => false,
         setState: async () => {},
       },
-      capabilityCatalog: { read: async () => catalog },
+      capabilityCatalog: {
+        read: async () => catalog,
+        search: async () => ({ capabilities: [], sources: {}, diagnostics: [] }),
+      },
       contributionRead: content.member,
     });
     const script = catalog.capabilities.find((c) => c.key === "script:@shelf-test/src/Census.cs")!;

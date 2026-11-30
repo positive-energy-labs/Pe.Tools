@@ -539,7 +539,11 @@ function* hostPeRoutes(
       : pages;
   };
   const commandCache = createRevitCommandCache((session) => catalog.commandsChanged(session));
-  const revitCommands = async (scope: HostSessionScope, revalidate: boolean) => {
+  const revitCommands = async (
+    scope: HostSessionScope,
+    revalidate: boolean,
+    waitForFirst: boolean,
+  ) => {
     if (!bridge)
       return { rows: [], status: { state: "unknown" as const, reason: "Revit is disconnected." } };
     const selected = await catalogDocument(scope);
@@ -559,6 +563,7 @@ function* hostPeRoutes(
           ),
         ),
       revalidate,
+      waitForFirst,
     );
   };
   const catalog = createCapabilityCatalogSource({

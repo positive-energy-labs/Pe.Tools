@@ -10,6 +10,7 @@ import {
   type CapabilityIcon,
   type CapabilityCatalog,
   type CapabilityRecent,
+  type CapabilitySearch,
   type CapabilitySourceStatus,
   type RouteStateSpec,
   type AdmittedView,
@@ -104,6 +105,11 @@ const HELD_REFRESH_MS = 5_000;
 
 export interface CapabilityCatalogSource {
   read(scope?: HostSessionScope, revalidateRevit?: boolean): Promise<CapabilityCatalog>;
+  search(
+    scope: HostSessionScope,
+    mode: "revit" | "actions",
+    revalidate?: boolean,
+  ): Promise<CapabilitySearch>;
   invalidate(part?: "content" | "native", departed?: string): Promise<void>;
   observe(listener: () => void, scope?: HostSessionScope): () => void;
   commandsChanged(session: string): void;
@@ -129,6 +135,7 @@ type Part = keyof Parts;
 type Entry = {
   projection?: { parts: Partial<Parts>; routes: string; rows: Capability[] };
   routeRevision?: string;
+  searchServed?: true;
   scope: HostSessionScope;
   parts: Partial<Parts>;
   readers: Set<() => void>;
@@ -154,7 +161,11 @@ export function createCapabilityCatalogSource(options: {
   content?: () => Promise<CapabilityContent>;
   pageScope?: (scope: HostSessionScope) => Promise<string | null | undefined>;
   pages?: (scope: HostSessionScope, pointer: string) => Promise<ListedRows>;
-  revitCommands?: (scope: HostSessionScope, revalidate: boolean) => Promise<ListedRows>;
+  revitCommands?: (
+    scope: HostSessionScope,
+    revalidate: boolean,
+    waitForFirst: boolean,
+  ) => Promise<ListedRows>;
   admittedRoutes?: CapabilitySources["admittedRoutes"];
 }): CapabilityCatalogSource {
   const base = options.hostBaseUrl.replace(/\/$/, "");
@@ -243,7 +254,7 @@ export function createCapabilityCatalogSource(options: {
           ) {
             const hadAnswer = Object.hasOwn(entry.parts, part);
             entry.parts[part] = next;
-            if (hadAnswer) notify(entry);
+            if (hadAnswer || entry.searchServed) notify(entry);
           }
         } while (entry.dirty.has(part));
       })
@@ -265,11 +276,12 @@ export function createCapabilityCatalogSource(options: {
   async function commands(
     scope: HostSessionScope,
     revalidate = false,
+    waitForFirst = true,
   ): Promise<ListedRows | undefined> {
     if (!options.revitCommands) return;
     if (!hasCatalogTarget(scope)) return { rows: [], status: unknown(targetRequired) };
     try {
-      return await options.revitCommands(scope, revalidate);
+      return await options.revitCommands(scope, revalidate, waitForFirst);
     } catch (error) {
       return { rows: [], status: unknown(message(error)) };
     }
@@ -286,6 +298,67 @@ export function createCapabilityCatalogSource(options: {
       return [];
     });
     return cold.length ? Promise.all(cold) : undefined;
+  }
+
+  function scopedRows(entry: Entry, pointer: string | null | undefined, revit?: ListedRows) {
+    const { scope } = entry;
+    const { native, content = emptyContent } = entry.parts;
+    const contentStatus = entry.parts.content ? ready : unknown("Reading contributions.");
+    const pages = pointer && entry.parts.pages?.pointer === pointer ? entry.parts.pages : undefined;
+    if (pointer && !pages) void refresh("pages", entry);
+    const availabilityKnown = native !== undefined && !native.bridgeCatalogError;
+    const admitted = options.admittedRoutes?.() ?? [];
+    const routeKey = routeRevision(admitted);
+    entry.routeRevision = routeKey;
+    const previous = entry.projection;
+    if (
+      !previous ||
+      previous.parts.native !== native ||
+      previous.parts.content !== content ||
+      previous.parts.pages !== pages ||
+      previous.routes !== routeKey
+    ) {
+      entry.projection = {
+        parts: { native, content, pages },
+        routes: routeKey,
+        rows: buildCapabilities({
+          ...content,
+          pages: pages?.rows ?? content.pages,
+          ops: availabilityKnown ? (native.operations ?? []) : [],
+          availabilityKnown,
+          routes,
+          admittedRoutes: () => admitted,
+        }),
+      };
+    }
+    return {
+      bridgeSessionId: native?.bridgeSessionId,
+      sources: {
+        "route registry": ready,
+        catalog: availabilityKnown
+          ? ready
+          : unknown(
+              native?.bridgeCatalogError ??
+                (hasCatalogTarget(scope) ? "Reading native operations." : targetRequired),
+            ),
+        packages: content.sources?.packages ?? contentStatus,
+        skills: content.sources?.skills ?? contentStatus,
+        pages:
+          pages?.status ??
+          (pointer
+            ? unknown("Reading Pages for this project.")
+            : (content.sources?.pages ?? contentStatus)),
+        ...(revit ? { "Revit commands": revit.status } : {}),
+      },
+      diagnostics: content.diagnostics,
+      capabilities: [
+        ...entry.projection!.rows,
+        ...podCapabilities(),
+        ...(revit?.rows ?? []),
+      ].filter(
+        (row) => hasCatalogTarget(scope) || row.needs === "nothing" || row.needs === "session",
+      ),
+    };
   }
 
   return {
@@ -319,6 +392,7 @@ export function createCapabilityCatalogSource(options: {
       idle.delete(key);
       held.set(key, entry);
       entry.readers.add(listener);
+      if (entry.readers.size === 1) void commands(scope, false, false);
       // A held scope can recover without a new HTTP request or a bridge reconnect event.
       entry.timer ??= setInterval(() => {
         const revision = routeRevision();
@@ -342,6 +416,23 @@ export function createCapabilityCatalogSource(options: {
         remember(key, entry);
       };
     },
+    search: async (scope, mode, revalidate = false) => {
+      if (mode === "revit") {
+        const revit = await commands(scope, revalidate, revalidate);
+        return {
+          capabilities: [...(revit?.rows ?? [])],
+          sources: {
+            "Revit commands": revit?.status ?? unknown("The Revit command source is unavailable."),
+          },
+          diagnostics: [],
+        };
+      }
+      const entry = entryFor(scope);
+      void readParts(entry);
+      const [pointer, revit] = await Promise.all([pageScope(scope), commands(scope, false, false)]);
+      entry.searchServed = true;
+      return scopedRows(entry, pointer, revit);
+    },
     commandsChanged: (session) => {
       for (const entry of held.values())
         if (!entry.scope.bridgeSessionId || entry.scope.bridgeSessionId === session) notify(entry);
@@ -355,63 +446,13 @@ export function createCapabilityCatalogSource(options: {
         pageScope(scope),
         readParts(entry),
       ]);
-      const { native, content = emptyContent } = entry.parts;
-      const pages =
-        pointer && entry.parts.pages?.pointer === pointer ? entry.parts.pages : undefined;
-      if (pointer && !pages) void refresh("pages", entry);
-      const availabilityKnown = native !== undefined && !native.bridgeCatalogError;
-      const admitted = options.admittedRoutes?.() ?? [];
-      const routeKey = routeRevision(admitted);
-      entry.routeRevision = routeKey;
-      const previous = entry.projection;
-      if (
-        !previous ||
-        previous.parts.native !== native ||
-        previous.parts.content !== content ||
-        previous.parts.pages !== pages ||
-        previous.routes !== routeKey
-      ) {
-        entry.projection = {
-          parts: { native, content, pages },
-          routes: routeKey,
-          rows: buildCapabilities({
-            ...content,
-            pages: pages?.rows ?? content.pages,
-            ops: availabilityKnown ? (native.operations ?? []) : [],
-            availabilityKnown,
-            routes,
-            admittedRoutes: () => admitted,
-          }),
-        };
-      }
+      const scoped = scopedRows(entry, pointer, revit);
       return {
+        ...scoped,
         at: new Date().toISOString(),
-        bridgeSessionId: native?.bridgeSessionId,
         machine: discoveryMachine(machine),
         recents: recent.recents,
-        sources: {
-          "route registry": ready,
-          catalog: availabilityKnown
-            ? ready
-            : unknown(native?.bridgeCatalogError ?? "Waiting for Revit."),
-          packages: content.sources?.packages ?? ready,
-          skills: content.sources?.skills ?? ready,
-          pages:
-            pages?.status ??
-            (pointer
-              ? unknown("Reading Pages for this project.")
-              : (content.sources?.pages ?? ready)),
-          recents: recent.status,
-          ...(revit ? { "Revit commands": revit.status } : {}),
-        },
-        diagnostics: content.diagnostics,
-        capabilities: [
-          ...entry.projection!.rows,
-          ...podCapabilities(),
-          ...(revit?.rows ?? []),
-        ].filter(
-          (row) => hasCatalogTarget(scope) || row.needs === "nothing" || row.needs === "session",
-        ),
+        sources: { ...scoped.sources, recents: recent.status },
       };
     },
   };

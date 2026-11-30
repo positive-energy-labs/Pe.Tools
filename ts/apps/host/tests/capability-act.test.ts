@@ -142,7 +142,10 @@ function host(
       postRevit: postPort ?? postRevit,
       script: async () => ({ sourceBundle: scriptSource, mode: scriptMode ?? undefined }),
     },
-    capabilityCatalog: { read },
+    capabilityCatalog: {
+      read,
+      search: async () => ({ capabilities: [], sources: {}, diagnostics: [] }),
+    },
   });
   dispatch.mockImplementation(async (operation, input) => ({ operation, input }));
   const post = (body: unknown, caller: Parameters<typeof actAs>[0] = human, path = "/pe/do") =>

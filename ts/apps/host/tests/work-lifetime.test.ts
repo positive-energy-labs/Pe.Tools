@@ -558,7 +558,10 @@ test("HTTP authored writes enforce short local revision checks", async () => {
         },
       };
     })(),
-    capabilityCatalog: { read: catalogRead },
+    capabilityCatalog: {
+      read: catalogRead,
+      search: async () => ({ capabilities: [], sources: {}, diagnostics: [] }),
+    },
     navigation: {
       documents: async () => [
         {

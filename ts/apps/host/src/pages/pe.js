@@ -370,6 +370,7 @@
   const watchCapabilities = (target) => {
     const key = JSON.stringify({
       kind: "capabilities",
+      changesOnly: true,
       doc: target?.kind === "document" ? target.key : undefined,
       session: target?.session,
     });
@@ -985,19 +986,30 @@
             this.icon.hidden = true;
             this.#show("resolving", "");
           }
-          let rows, target;
+          let catalog, target;
           try {
             target = await currentCatalogTarget();
-            ({ capabilities: rows } = await readCatalog({ key }, target));
+            catalog = await readCatalog({ key, actions: "true" }, target);
           } catch (error) {
             if (seen === this.#seen) this.#refuse(error.message);
             return;
           }
           if (seen !== this.#seen) return;
-          const row = rows.find((r) => r.key === key);
+          const row = catalog.capabilities.find((r) => r.key === key);
+          const sourceName = {
+            revit: "Revit commands",
+            script: "packages",
+            page: "pages",
+            op: "catalog",
+          }[key.split(":")[0]];
+          const source = catalog.sources?.[sourceName];
           if (!row || !DO_KINDS.includes(row.kind))
             return this.#refuse(
-              row ? `${key} is not an action` : `Nothing in the catalog is named ${key}`,
+              row
+                ? `${key} is not an action`
+                : source?.state === "unknown"
+                  ? source.reason
+                  : `Nothing in the catalog is named ${key}`,
             );
           const id = pressKey(key, target);
           this.#problem = undefined;

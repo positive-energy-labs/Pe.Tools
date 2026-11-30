@@ -15,6 +15,7 @@ import {
   documentKeySchema,
   bindWork,
   documentRows,
+  doCapabilityKindOf,
   routeViewAckSchema,
   routeViewOpenSchema,
   routeViewSetSchema,
@@ -156,7 +157,7 @@ export interface PeRoutesOptions {
   store?: RouteDocumentStore;
   navigation?: NavigationSources;
   turnElementNames?: (request: TurnElementNamesRequest) => Promise<TurnElementNamesObservation>;
-  capabilityCatalog?: Pick<CapabilityCatalogSource, "read">;
+  capabilityCatalog?: Pick<CapabilityCatalogSource, "read" | "search">;
   capabilityAct?: Pick<CapabilityActPorts, "hostBaseUrl" | "script" | "pages" | "postRevit">;
   podIconPackages?: (scope: HostSessionScope) => Promise<readonly AdmittedPackage[]>;
   revitCommandIcon?: (hash: string) => Buffer | null;
@@ -627,19 +628,31 @@ export function createPeRoutes(options: PeRoutesOptions) {
         if (!parsed.success)
           return json({ error: "Invalid catalog filters", diagnostics: parsed.error.issues }, 400);
         const { session, target, sdk, ...filters } = parsed.data;
-        const catalog = await options.capabilityCatalog.read(
-          {
-            bridgeSessionId: session,
-            documentKey: target,
-            session:
-              sdk === undefined ? undefined : sdkSessionSelectionSchema.parse(JSON.parse(sdk)),
-          },
-          Boolean(
-            session &&
-            target &&
-            /(?:^|,)\s*no-cache\s*(?:,|$)/i.test(request.headers.get("cache-control") ?? ""),
-          ),
+        const selected = {
+          bridgeSessionId: session,
+          documentKey: target,
+          session: sdk === undefined ? undefined : sdkSessionSelectionSchema.parse(JSON.parse(sdk)),
+        };
+        const revalidate = Boolean(
+          session &&
+          target &&
+          /(?:^|,)\s*no-cache\s*(?:,|$)/i.test(request.headers.get("cache-control") ?? ""),
         );
+        const ribbon =
+          filters.kind === "revit" ||
+          (!filters.kind && doCapabilityKindOf(filters.key ?? "") === "revit");
+        if (ribbon || filters.actions) {
+          const matching = await options.capabilityCatalog.search(
+            selected,
+            ribbon ? "revit" : "actions",
+            revalidate,
+          );
+          return json({
+            ...matching,
+            capabilities: findCapabilities(matching.capabilities, filters),
+          });
+        }
+        const catalog = await options.capabilityCatalog.read(selected, revalidate);
         // Open and recent documents are rows too, so every door's one search finds them to mention.
         const capabilities = [
           ...catalog.capabilities,
