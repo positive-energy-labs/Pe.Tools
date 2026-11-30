@@ -256,7 +256,15 @@ export function callerOf(
   const anonymous = { caller: { kind: "anonymous" } } as const;
   if (headers.origin === OPAQUE_ORIGIN) {
     const load = pageLoadOf(headers[PAGE_LOAD_HEADER]);
-    return load ? { caller: { kind: "page", page: load.page } } : anonymous;
+    return load
+      ? {
+          caller: {
+            kind: "page",
+            page: load.page,
+            load: { document: load.target, expiresAt: load.issuedAt + load.lifetimeMs },
+          },
+        }
+      : anonymous;
   }
   if (!browser || headers[HOST_RUNTIME_SERVICE_HEADER] === undefined || !headers.referer)
     return anonymous;

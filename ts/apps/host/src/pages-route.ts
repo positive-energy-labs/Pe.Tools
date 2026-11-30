@@ -642,7 +642,7 @@ export function createPagesHandler(
     }
   }
 
-  function sse(request: Request, state: PageState, after: number) {
+  function sse(request: Request, state: PageState, after: number, endsAt?: number) {
     const encoder = new TextEncoder();
     const frame = (row: PageEventRow) =>
       encoder.encode(`id: ${row.seq}\ndata: ${JSON.stringify(row)}\n\n`);
@@ -670,10 +670,14 @@ export function createPagesHandler(
           () => controller.enqueue(encoder.encode("event: ping\ndata: {}\n\n")),
           HEARTBEAT_MS,
         );
+        // A Page's stream lives no longer than its load; the Page must reload for a new one.
+        const ended =
+          endsAt === undefined ? undefined : setTimeout(() => stop(), endsAt - Date.now());
         stop = () => {
           last = Infinity;
           request.signal.removeEventListener("abort", stop);
           clearInterval(beat);
+          clearTimeout(ended);
           unfollow();
           unhear();
           try {
@@ -731,10 +735,41 @@ export function createPagesHandler(
     });
 
   /**
-   * A Page door (ADR 0062). The principal is the Page, minted from the path (ADR 0017 D11); the
-   * document is the key the request names, which is not authority. A person, the Page's own
-   * browser, Pea and a paired MCP device may drive it, each naming its document per call
-   * (owner ruling 4); the forwarded principal is the Page either way.
+   * The document a Page request works on (ADR 0062 rule 7). A Page's own request works on the
+   * document its load names and nothing else: a retarget reloads the frame, which mints a new load.
+   * Anyone else (a person, Pea, a paired MCP device) names it per call, in `?target=`.
+   */
+  function documentOf(
+    caller: Caller,
+    named: string | null,
+    at: string,
+  ): { key: DocumentKey | undefined } | Response {
+    if (caller.kind === "page") {
+      if (!caller.load)
+        return refused({
+          code: "grant.context-cannot-hold",
+          door: at,
+          reason: `Refused at ${at}: a Page reaches its doors only from a document the host served.`,
+        });
+      const loaded = caller.load.document ?? undefined;
+      if (named !== null && named !== loaded)
+        return refused({
+          code: "page.other-document",
+          door: at,
+          reason: `This Page was opened on ${loaded ?? "no document"}. Open it on ${named} to work there.`,
+        });
+      return { key: loaded };
+    }
+    if (named === null) return { key: undefined };
+    const parsed = documentKeySchema.safeParse(named);
+    return parsed.success ? { key: parsed.data } : problem(400, "target is a document key");
+  }
+
+  /**
+   * A Page door (ADR 0062). The principal is the Page, minted from the path (ADR 0017 D11). The
+   * document is `documentOf`'s: the load's for the Page itself; for a person, Pea or a paired MCP
+   * device, the key it names per call (owner ruling 4), which is not authority. The forwarded
+   * principal is the Page either way.
    */
   async function door(
     verb: "call" | "act",
@@ -744,6 +779,7 @@ export function createPagesHandler(
     caller: Caller,
   ) {
     const at = `/pages/${slug}/${verb}`;
+    const named = new URL(request.url).searchParams.get("target");
     if (
       caller.kind === "anonymous" ||
       caller.kind === "service" ||
@@ -765,9 +801,12 @@ export function createPagesHandler(
     try {
       if (verb === "call") {
         const body = callBodySchema.safeParse(raw);
-        if (!body.success) return problem(400, "a page call is { key, request?, target? }");
+        if (!body.success)
+          return problem(400, "a page call is { key, request?, expectedDocument? }");
         const expected = body.data.expectedDocument;
-        const key = body.data.target ?? expected?.key;
+        const chosen = documentOf(caller, named ?? expected?.key ?? null, at);
+        if (chosen instanceof Response) return chosen;
+        const key = chosen.key;
         if (expected && key !== expected.key)
           return problem(400, "expectedDocument names another document than target");
         const resolution = resolvePageTarget(key, await live.sessions());
@@ -805,9 +844,11 @@ export function createPagesHandler(
         return response;
       }
       const body = actBodySchema.safeParse(raw);
-      if (!body.success) return problem(400, "a page act is { key, input?, target? }");
+      if (!body.success) return problem(400, "a page act is { key, input?, expectedDocument? }");
       const expected = body.data.expectedDocument;
-      const key = body.data.target ?? expected?.key;
+      const chosen = documentOf(caller, named ?? expected?.key ?? null, at);
+      if (chosen instanceof Response) return chosen;
+      const key = chosen.key;
       if (expected && key !== expected.key)
         return problem(400, "expectedDocument names another document than target");
       const sessions = await live.sessions();
@@ -1007,7 +1048,9 @@ export function createPagesHandler(
       const parsed = peRoutes["page.export"].body.safeParse(sent);
       if (!parsed.success)
         return problem(400, "a Page export is { target? }; destination paths are host-owned");
-      const exported = parsed.data.target;
+      const chosen = documentOf(caller, parsed.data.target ?? null, url.pathname);
+      if (chosen instanceof Response) return chosen;
+      const exported = chosen.key;
       try {
         const result = await exportPage({
           directory: where.dir,
@@ -1097,10 +1140,9 @@ export function createPagesHandler(
           );
       }
       // Two Places of one Page share this log; each row names the document of the Place that wrote it.
-      const document = url.searchParams.get("target");
-      const stamped = document === null ? null : documentKeySchema.safeParse(document);
-      if (stamped && !stamped.success) return problem(400, "target is a document key");
-      return json(await state.append(event, originOf(caller), stamped?.data ?? null), 201);
+      const stamped = documentOf(caller, url.searchParams.get("target"), url.pathname);
+      if (stamped instanceof Response) return stamped;
+      return json(await state.append(event, originOf(caller), stamped.key ?? null), 201);
     }
     if ((verb === "call" || verb === "act") && request.method === "POST")
       return door(verb, slug, where.key, request, caller);
@@ -1108,7 +1150,12 @@ export function createPagesHandler(
       const after = Number(
         url.searchParams.get("after") ?? request.headers.get("last-event-id") ?? 0,
       );
-      return sse(request, state, Number.isFinite(after) ? after : 0);
+      return sse(
+        request,
+        state,
+        Number.isFinite(after) ? after : 0,
+        caller.kind === "page" ? caller.load?.expiresAt : undefined,
+      );
     }
     if (request.method !== "GET")
       return problem(405, `${request.method} has no meaning on a page file`);

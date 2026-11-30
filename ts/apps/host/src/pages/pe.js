@@ -132,15 +132,15 @@
     /** The whole record of the last script run: `{ status, diagnostics, output, artifacts, data, … }`. */
     lastRun: null,
   };
-  /** The document key of this Page's address (the target in its URL), or null for a Page opened on no document; every door request sends it. */
+  /** The document key of this Page's address (the target in its URL), or null for a Page opened on no document; the host takes every door's document from this document's load, never from a request. */
   const target = new URLSearchParams(location.search).get("target");
   Object.defineProperty(pe, "doc", { value: target, enumerable: true });
   const pageInput = (body) => ({
     params: { slug: pe.slug },
     ...(body === undefined ? {} : { body }),
   });
-  /** A door request names the address's document, as Pea's tool calls name theirs. */
-  const doorInput = (body) => pageInput(target === null ? body : { ...body, target });
+  /** A door request names no document: the host takes it from this document's load (ADR 0062 rule 7). */
+  const doorInput = pageInput;
   /**
    * This document's load, which the host minted when it served it (ADR 0062 rule 7). A sandboxed Page sends no
    * Referer and no cookie, so the load is how the host knows the request is this Page's; every request carries it.
@@ -721,14 +721,8 @@
       whenDiscovered(() =>
         client.response("page.state", { ...pageInput(), query: { after } }),
       ).then(json),
-    // The host stamps each row with this Place's document: two Places of one Page share the log.
-    append: (event) =>
-      sendAct(() =>
-        client.response("page.append", {
-          ...pageInput(event),
-          query: target === null ? {} : { target },
-        }),
-      ).then(json),
+    // The host stamps each row with the document of this Page's load: two Places of one Page share the log.
+    append: (event) => sendAct(() => client.response("page.append", pageInput(event))).then(json),
     publish: async (projection) => {
       const r = await whenDiscovered(() => client.response("page.text", pageInput(projection)));
       if (r.status === 409) return; // Another tab published a newer prefix; its text wins.

@@ -28,10 +28,17 @@ import { createPagesHandler, type LiveSession, type PageLive } from "../src/page
 import { asCaller } from "./callers.ts";
 
 /*
- * ADR 0062: a Page is a tool, and its document is in its address. One Page names a document per
- * request, is admitted as Pea is, and keeps only the held acts of ADR 0038/0052.
+ * ADR 0062: a Page is a tool, and its document is in its address. A Page's own request works on
+ * the document its load names; a person, Pea or a paired device names one per call. Each is
+ * admitted as Pea is, and keeps only the held acts of ADR 0038/0052.
  */
+/** The principal the door forwards: the Page, with no load (it never reaches a door itself). */
 const page = { kind: "page", page: "page:@pages/probe" } as const;
+/** The Page's own browser request, carrying the load the host minted for one served address. */
+const loadedOn = (doc: { key: DocumentKey } | null, expiresAt = Date.now() + 60_000): Caller => ({
+  ...page,
+  load: { document: doc?.key ?? null, expiresAt },
+});
 type Open = { session: string; openId: string; key: DocumentKey };
 const open = (session: string, openId: string): Open => ({
   session,
@@ -54,11 +61,8 @@ const inventory = (doc: Open, key = doc.key): LiveSession => ({
     },
   ],
 });
-/** What pe.js sends for an act: the address's key and the opening it read (pe.documentAct). */
-const actOn = (doc: Open) => ({
-  target: doc.key,
-  expectedDocument: { key: doc.key, fence: fenceOf(doc) },
-});
+/** What pe.js sends for an act: the opening it read (pe.documentAct), never a target. */
+const actOn = (doc: Open) => ({ expectedDocument: { key: doc.key, fence: fenceOf(doc) } });
 
 async function fixture(sessions = [inventory(first), inventory(second)]) {
   const root = await mkdtemp(join(tmpdir(), "pe-page-target-"));
@@ -110,9 +114,9 @@ async function fixture(sessions = [inventory(first), inventory(second)]) {
       caller,
       handle,
     )(new Request(`http://host${path}`, { method: "POST", body: JSON.stringify(body) }));
-  const send = (verb: "call" | "act", body: unknown, caller: Caller = page) =>
+  const send = (verb: "call" | "act", body: unknown, caller: Caller = loadedOn(first)) =>
     request(caller, `/pages/probe/${verb}`, body);
-  return { send, request, forwarded, state };
+  return { send, request, forwarded, state, handle };
 }
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -120,10 +124,14 @@ afterEach(async () => {
   while (cleanup.length) await cleanup.pop()!();
 });
 
-test("one Page writes two documents with no grant, pin, acquisition or binding file", async () => {
+test("one Page writes two documents, one per load, with no grant, pin, acquisition or binding file", async () => {
   const f = await fixture();
   for (const doc of [first, second]) {
-    const response = await f.send("act", { key: "revit.context.lens", ...actOn(doc) });
+    const response = await f.send(
+      "act",
+      { key: "revit.context.lens", ...actOn(doc) },
+      loadedOn(doc),
+    );
     expect(response.status, await response.clone().text()).toBe(200);
     expect(await response.json()).toEqual({
       caller: page,
@@ -137,12 +145,11 @@ test("one Page writes two documents with no grant, pin, acquisition or binding f
 
 test("a document act that names no opening it read is refused stale, and nothing crosses", async () => {
   const f = await fixture();
-  const response = await f.send("act", { key: "revit.context.lens", target: first.key });
+  const response = await f.send("act", { key: "revit.context.lens" });
   expect(response.status).toBe(403);
   expect(await response.json()).toMatchObject({ refusal: { code: "stale-fence" } });
   const reopened = await f.send("act", {
     key: "revit.context.lens",
-    target: first.key,
     expectedDocument: { key: first.key, fence: fixtureFence({ openId: "earlier" }) },
   });
   expect(await reopened.json()).toMatchObject({ refusal: { code: "stale-fence" } });
@@ -162,13 +169,13 @@ test("a targeted Page ReadOnly script has no write footprint", async () => {
   });
 });
 
-test("no target forwards no document header and uses a host action target", async () => {
+test("a Page opened on no document forwards no document header and uses a host action target", async () => {
   const f = await fixture();
-  const call = await f.send("call", { key: "bridge.sessions.list" });
+  const call = await f.send("call", { key: "bridge.sessions.list" }, loadedOn(null));
   expect(await call.json()).toEqual({ caller: page });
   expect(f.forwarded[0]).toMatchObject({ path: "/call", body: { key: "bridge.sessions.list" } });
   expect(f.forwarded[0]!.headers[HOST_RPC_DOCUMENT_KEY_HEADER]).toBeUndefined();
-  const act = await f.send("act", { key: "test.host" });
+  const act = await f.send("act", { key: "test.host" }, loadedOn(null));
   expect(await act.json()).toMatchObject({ caller: page, target: { kind: "host" }, basis: null });
 });
 
@@ -232,8 +239,14 @@ test.each(["self", "central"] as const)(
 
 test("malformed, closed and ambiguous target keys never forward", async () => {
   const f = await fixture([inventory(first), inventory(second, first.key)]);
-  const call = (target: string) => f.send("call", { key: "revit.context.summary", target });
-  expect((await call("")).status).toBe(400);
+  const device: Caller = { kind: "external-mcp", context: "c", label: "Laptop", device: "d" };
+  const named = (target: string) =>
+    f.request(device, `/pages/probe/call?target=${encodeURIComponent(target)}`, {
+      key: "revit.context.summary",
+    });
+  expect((await named("")).status).toBe(400);
+  const call = (target: DocumentKey) =>
+    f.send("call", { key: "revit.context.summary" }, loadedOn({ key: target }));
   const closed = await call(fixtureDocumentKey("c/closed"));
   expect(closed.status).toBe(409);
   expect(await closed.json()).toMatchObject({ resolution: { reason: "document-closed" } });
@@ -243,19 +256,15 @@ test("malformed, closed and ambiguous target keys never forward", async () => {
   expect(f.forwarded).toEqual([]);
 });
 
-test("two Places of one Page share one log, each row stamped with its Place's document", async () => {
+test("two Places of one Page share one log, each row stamped with its load's document", async () => {
   const f = await fixture();
-  const append = (target: string | null, event: object) =>
-    f.request(
-      page,
-      `/pages/probe/events${target ? `?target=${encodeURIComponent(target)}` : ""}`,
-      event,
-    );
-  expect(await (await append(first.key, { type: "note", n: 1 })).json()).toMatchObject({
+  const append = (doc: Open | null, event: object) =>
+    f.request(loadedOn(doc), "/pages/probe/events", event);
+  expect(await (await append(first, { type: "note", n: 1 })).json()).toMatchObject({
     seq: 1,
     document: first.key,
   });
-  expect(await (await append(second.key, { type: "note", n: 2 })).json()).toMatchObject({
+  expect(await (await append(second, { type: "note", n: 2 })).json()).toMatchObject({
     seq: 2,
     document: second.key,
   });
@@ -263,6 +272,42 @@ test("two Places of one Page share one log, each row stamped with its Place's do
     seq: 3,
     document: null,
   });
+});
+
+test("a Page loaded on one document is refused at another, by query, opening or stamp", async () => {
+  const f = await fixture();
+  const onFirst = loadedOn(first);
+  const asks = [
+    f.request(onFirst, `/pages/probe/call?target=${encodeURIComponent(second.key)}`, {
+      key: "revit.context.summary",
+    }),
+    f.send("act", { key: "revit.context.lens", ...actOn(second) }, onFirst),
+    f.request(onFirst, `/pages/probe/events?target=${encodeURIComponent(second.key)}`, {
+      type: "note",
+    }),
+  ];
+  for (const response of await Promise.all(asks)) {
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ refusal: { code: "page.other-document" } });
+  }
+  // A Page with no load (only a forwarded crossing has one) never reaches its own doors.
+  const bare = await f.send("act", { key: "revit.context.lens", ...actOn(first) }, page);
+  expect(await bare.json()).toMatchObject({ refusal: { code: "grant.context-cannot-hold" } });
+  expect(f.forwarded).toEqual([]);
+});
+
+test("a Page's event stream closes when its load expires", async () => {
+  const f = await fixture();
+  const handle = asCaller(loadedOn(first, Date.now() + 300), f.handle);
+  const stream = await handle(new Request("http://host/pages/probe/events"));
+  expect(stream.headers.get("content-type")).toBe("text/event-stream");
+  const reader = stream.body!.getReader();
+  const ended = (async () => {
+    while (!(await reader.read()).done);
+    return "closed";
+  })();
+  const late = new Promise((resolve) => setTimeout(() => resolve("still open"), 3_000));
+  expect(await Promise.race([ended, late])).toBe("closed");
 });
 
 test("a Page declares what it needs; none declared needs nothing, a misspelt need asks for a document", async () => {

@@ -758,7 +758,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       z.strictObject({
         key: z.string().min(1),
         request: z.unknown().optional(),
-        target: documentKeySchema.optional(),
         expectedDocument: (
           schemas.documentActTargetSchema as S["documentActTargetSchema"]
         ).optional(),
@@ -774,7 +773,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       z.strictObject({
         key: z.string().min(1),
         input: z.unknown().optional(),
-        target: documentKeySchema.optional(),
         expectedDocument: (
           schemas.documentActTargetSchema as S["documentActTargetSchema"]
         ).optional(),

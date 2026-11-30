@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,7 +60,16 @@ test("a request from an opaque origin is a Page by its load, or no one, never th
   const load = mintPageLoad("page:@pages/probe", null);
   const loaded = { ...sandboxed(), [PAGE_LOAD_HEADER]: load };
   expect(callerOf({ kind: "local" }, loaded)).toEqual({
-    caller: { kind: "page", page: "page:@pages/probe" },
+    caller: {
+      kind: "page",
+      page: "page:@pages/probe",
+      load: { document: null, expiresAt: expect.any(Number) },
+    },
+  });
+  // The load carries the document of the address it was served at, and that is the Page's document.
+  const onA = mintPageLoad("page:@pages/probe", fixtureDocumentKey("a"));
+  expect(callerOf({ kind: "local" }, { ...sandboxed(), [PAGE_LOAD_HEADER]: onA })).toMatchObject({
+    caller: { load: { document: fixtureDocumentKey("a") } },
   });
   expect(await readRequestIdentity(loaded, "/pages/probe/state", options)).toMatchObject({
     caller: { kind: "page", page: "page:@pages/probe" },

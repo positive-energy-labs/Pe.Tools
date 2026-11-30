@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { documentActTargetSchema } from "./document-key.ts";
+import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
 import { pageKeySchema } from "./contribution.ts";
 
@@ -36,7 +36,18 @@ export const callerSchema = z.discriminatedUnion("kind", [
     label: z.string(),
     device: z.string().optional(),
   }),
-  z.strictObject({ kind: z.literal("page"), page: pageKeySchema }),
+  z.strictObject({
+    kind: z.literal("page"),
+    page: pageKeySchema,
+    /**
+     * Present only on a Page's own browser request: the load the host minted when it served that
+     * document (ADR 0062 rule 7). Its document is the one in the served address, and the Page's
+     * doors work on it alone; the load ends at `expiresAt` (epoch ms).
+     */
+    load: z
+      .strictObject({ document: documentKeySchema.nullable(), expiresAt: z.number() })
+      .optional(),
+  }),
   // SDK claim token, scoped to its own shutdown/window doors.
   z.strictObject({ kind: z.literal("service"), service: z.string() }),
   // Reads only (D2).
@@ -107,6 +118,7 @@ export const refusalCodes = [
   "script.ungranted-documents",
   "stale-fence",
   "page.use-page-door",
+  "page.other-document",
   "wrong-model",
 ] as const;
 export type RefusalCode = (typeof refusalCodes)[number];

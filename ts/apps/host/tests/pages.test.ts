@@ -15,6 +15,7 @@ import {
   routeAddress,
   basisSchema,
   type Caller,
+  type DocumentKey,
   type DocumentActTarget,
 } from "@pe/agent-contracts";
 import {
@@ -280,14 +281,16 @@ describe("pages", () => {
     const { root, fetch } = await pagesRoot();
     await mkdir(join(root, "fresh"));
     await writeFile(join(root, "fresh", "index.html"), "<p>Fresh Page</p>");
-    const first = await asCaller({ kind: "page", page: "page:@pages/todo" }, fetch)(
-      "/pages/todo/events",
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ type: "add", id: "e1", text: "milk" }),
-      },
-    );
+    const todo: Caller = {
+      kind: "page",
+      page: "page:@pages/todo",
+      load: { document: null, expiresAt: Date.now() + 60_000 },
+    };
+    const first = await asCaller(todo, fetch)("/pages/todo/events", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "add", id: "e1", text: "milk" }),
+    });
     expect(first.status).toBe(201);
     expect(await first.json()).toMatchObject({
       seq: 1,
@@ -638,26 +641,48 @@ describe("pages", () => {
         },
       };
       const root = await pagesRoot(live);
-      const as = (caller: Caller) => ({
-        get: (path: string) => asCaller(caller, root.fetch)(path),
-        /** An act names the exact opening it read first, as pe.js does with pe.documentAct(). */
-        post: (path: string, body: unknown, headers: Record<string, string> = {}) => {
-          const named = (body ?? {}) as { target?: string; expectedDocument?: unknown };
-          const fence =
-            path.endsWith("/act") && named.target && !named.expectedDocument
-              ? sessions
-                  .flatMap((one) => one.documents ?? [])
-                  .find((doc) => doc.key === named.target)?.fence
-              : undefined;
-          return asCaller(caller, root.fetch)(path, {
-            method: "POST",
-            headers: { "content-type": "application/json", ...headers },
-            body: JSON.stringify(
-              fence ? { ...named, expectedDocument: { key: named.target, fence } } : body,
-            ),
-          });
-        },
-      });
+      /**
+       * `target` here is the case's document: a Page's own request carries the load of the address
+       * it was served at (ADR 0062 rule 7); anyone else names the document in `?target=`.
+       */
+      const as = (caller: Caller) => {
+        const sent = (target?: string): Caller =>
+          caller.kind === "page"
+            ? {
+                ...caller,
+                load: {
+                  document: (target ?? null) as DocumentKey | null,
+                  expiresAt: Date.now() + 60_000,
+                },
+              }
+            : caller;
+        return {
+          get: (path: string) => asCaller(sent(), root.fetch)(path),
+          /** An act names the exact opening it read first, as pe.js does with pe.documentAct(). */
+          post: (path: string, body: unknown, headers: Record<string, string> = {}) => {
+            const { target, ...rest } = (body ?? {}) as {
+              target?: string;
+              expectedDocument?: unknown;
+            };
+            const fence =
+              path.endsWith("/act") && target && !rest.expectedDocument
+                ? sessions.flatMap((one) => one.documents ?? []).find((doc) => doc.key === target)
+                    ?.fence
+                : undefined;
+            const url =
+              caller.kind === "page" || !target
+                ? path
+                : `${path}?target=${encodeURIComponent(target)}`;
+            return asCaller(sent(target), root.fetch)(url, {
+              method: "POST",
+              headers: { "content-type": "application/json", ...headers },
+              body: JSON.stringify(
+                fence ? { ...rest, expectedDocument: { key: target, fence } } : rest,
+              ),
+            });
+          },
+        };
+      };
       return { ...root, forwarded, as, page: as({ kind: "page", page: "page:@pages/todo" }) };
     }
     it("mints the D12 page key into index.html and stamps it, never a header", async () => {
@@ -819,7 +844,13 @@ describe("pages", () => {
           [PAGE_LOAD_HEADER]: mintPageLoad("page:@ductkit/pages/tour", null),
         },
       );
-      expect(fromPage).toEqual({ caller: { kind: "page", page: "page:@ductkit/pages/tour" } });
+      expect(fromPage).toEqual({
+        caller: {
+          kind: "page",
+          page: "page:@ductkit/pages/tour",
+          load: { document: null, expiresAt: expect.any(Number) },
+        },
+      });
       let refusal: Refused | null = null;
       try {
         admitCrossing(
@@ -1411,7 +1442,7 @@ describe("pages", () => {
       }
     });
 
-    it("reads the URL key once and carries it on both the read and act doors", async () => {
+    it("reads the URL key once, as pe.doc, and sends it on no door", async () => {
       const key = fixtureDocumentKey("C:/fixture.rvt");
       const { pe, sent } = await page(
         async (url, init) => {
@@ -1433,9 +1464,10 @@ describe("pages", () => {
       expect(
         sent.filter(({ method }) => method === "POST").map(({ url, body }) => [url, body]),
       ).toEqual([
-        ["/pages/todo/call", { key: "revit.context.summary", request: {}, target: key }],
-        ["/pages/todo/call", { key: "write", request: {}, target: key }],
-        ["/pages/todo/act", { key: "write", input: {}, target: key }],
+        // No door body names a document: the host takes it from the load (ADR 0062 rule 7).
+        ["/pages/todo/call", { key: "revit.context.summary", request: {} }],
+        ["/pages/todo/call", { key: "write", request: {} }],
+        ["/pages/todo/act", { key: "write", input: {} }],
       ]);
       const noTarget = await page();
       expect(noTarget.pe.doc).toBeNull();
