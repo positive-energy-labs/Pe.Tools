@@ -34,6 +34,7 @@ catalog:
   pngjs: 7.0.0
   "@types/pngjs": 6.0.5
   fast-check: 4.11.0
+  "@lucide/icons": 1.21.0
 overrides:
   vite: "catalog:"
   "@smithy/core": 3.33.3
