@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 2,
+  "id": "starter-toolbar",
+  "name": "Starter toolbar",
+  "version": "0.1.0",
+  "description": "Toolbar Pages to point a Firm, Project or Mine ribbon panel at. Nothing is assigned until you choose one from that panel's gear."
+}
