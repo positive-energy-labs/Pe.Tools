@@ -112,6 +112,39 @@ test("skill reads exact admitted bytes, members refuse execution, and old keys r
   });
 });
 
+// Owner ruling 2: Pea targets a Page wherever it wants. Mutant, run red once (review 2952551f): the
+// target gate refused documentKey on a Page row, and the append sent no target.
+test("Pea stamps a Page event with the document it names", async () => {
+  fakeRuntimeHost("http://127.0.0.1:9");
+  vi.stubEnv("PE_CONTEXT", "");
+  const appended: string[] = [];
+  vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(String(input), init);
+    const url = new URL(request.url);
+    if (url.pathname === "/pe/capabilities") return Response.json(catalog());
+    expect(url.pathname).toBe("/pages/host-projected/events");
+    appended.push(url.search);
+    return Response.json({ seq: 1, document: url.searchParams.get("target") }, { status: 201 });
+  });
+  const documentKey = fixtureDocumentKey("C:/Chadds.rvt");
+  const page = pod.contributions[1]!.key;
+  const stamped = await peDo.execute(
+    { key: page, documentKey, input: { event: { type: "note" } }, timeoutSeconds: 30 },
+    undefined,
+  );
+  expect(stamped).toMatchObject({ ok: true, target: { documentKey } });
+  expect(appended).toEqual([`?target=${encodeURIComponent(documentKey)}`]);
+  // Without documentKey the row names no document; a state read never takes one.
+  await peDo.execute(
+    { key: page, input: { event: { type: "note" } }, timeoutSeconds: 30 },
+    undefined,
+  );
+  expect(appended[1]).toBe("");
+  expect(
+    await peRead.execute({ key: page, documentKey, timeoutSeconds: 30 }, undefined),
+  ).toMatchObject({ ok: false, content: expect.stringMatching(/one log for every document/) });
+});
+
 // Contract C1, Pea's script door. Mutants, each run red once: restore `effect: "command"` for every
 // script row in `packageRows` (pe_read refuses the check); drop the ReadOnly refusal in
 // `declaredScriptRun` (the write is sent); spread the whole payload there (scriptContent crosses);

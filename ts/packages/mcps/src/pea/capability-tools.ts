@@ -288,7 +288,7 @@ export const peRead = createTool({
 export const peDo = createTool({
   id: "pe_do",
   description:
-    "Publish a Page with {kind: 'page', slug, title, html, width?}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Commands run without asking the user. A result that says held means the act is the person's (synchronize with central, or save over or discard a project document's state): nothing was done and nobody declined, so say what is waiting on them and continue. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. Pages act as Pea does on the document their request names. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
+    "Publish a Page with {kind: 'page', slug, title, html, width?}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Commands run without asking the user. A result that says held means the act is the person's (synchronize with central, or save over or discard a project document's state): nothing was done and nobody declined, so say what is waiting on them and continue. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address; pass documentKey with a Page event to stamp the row with the document you worked on. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
   inputSchema: peDoInputSchema,
   toModelOutput: (output) => {
     const parsed = pagePublicationResultSchema.safeParse(output);
@@ -556,12 +556,14 @@ async function executeTool(
     input.target !== undefined &&
     row.kind !== "op" &&
     row.kind !== "script" &&
+    // Pea targets a Page wherever it wants (owner ruling 2): its documentKey stamps the event it appends.
+    row.kind !== "page" &&
     !(row.kind === "route-doc" && row.needs === "document") &&
     !row.key.endsWith(".set-view")
   )
     return refuse(
       row.key,
-      "Target overrides are supported by op: capabilities and document-owned route Work only.",
+      "Target overrides are supported by op: capabilities, Pages and document-owned route Work only.",
     );
   try {
     requireDocumentKey(row.needs, documentTarget(input.target)?.key);
@@ -640,7 +642,8 @@ async function dispatch(
       return { ok: true, target: scopeTarget, result: mentionOf(row, catalog) };
     }
     case "page": {
-      if (input.target) throw Error("A Page shelf takes no Revit target override.");
+      const document = documentTarget(input.target);
+      if (input.target && !document) throw Error("A Page names a document, never a session.");
       if (!row.projection?.openUrl)
         throw Error("Page open URL unavailable from its host descriptor.");
       const open = new URL(row.projection.openUrl, base());
@@ -656,9 +659,21 @@ async function dispatch(
         const { event } = z
           .strictObject({ event: z.record(z.string(), z.unknown()) })
           .parse(payload);
-        const answer = await read(await client.response("page.append", { params, body: event }));
-        return { ...answer, target: { session: null } };
+        // The row names the document Pea worked on, as a Page's own row names its load's (ADR 0062).
+        const answer = await read(
+          await client.response("page.append", {
+            params,
+            body: event,
+            ...(document ? { query: { target: document.key } } : {}),
+          }),
+        );
+        return {
+          ...answer,
+          target: document ? { session: null, documentKey: document.key } : { session: null },
+        };
       }
+      if (document)
+        throw Error("A Page's state is one log for every document; documentKey stamps an event.");
       // Without an event this is pe_read: the Page's shared state.
       const cursor = z
         .strictObject({ after: z.number().int().nonnegative().optional() })
