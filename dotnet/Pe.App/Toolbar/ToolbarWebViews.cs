@@ -115,18 +115,25 @@ internal sealed class ToolbarPageView : WebView2 {
         this.Loaded += this.Initialize;
     }
 
+    private bool IsStrip => this._surface == "revit-strip";
+
     internal void Navigate(Uri destination) {
         this.Dispatcher.VerifyAccess();
         if (!destination.IsAbsoluteUri || destination.Scheme is not ("http" or "https"))
             throw new ArgumentException("Expected an absolute HTTP or HTTPS URL.", nameof(destination));
+        if (this.IsStrip && !ToolbarPageNavigation.IsCanonicalPage(destination))
+            throw new ArgumentException("Expected a canonical hosted Page URL.", nameof(destination));
         if (ToolbarPageNavigation.ShouldSkipNavigation(destination, this._destination, this._ready, this._navigating)) return;
         this._destination = destination;
         this.NavigateToDestination(destination);
     }
 
     internal bool IsCurrentPage(string? source) =>
-        this._ready && Uri.TryCreate(source, UriKind.Absolute, out var uri) &&
-        ToolbarPageNavigation.MatchesHostedPage(uri, this._destination);
+        this._ready && Uri.TryCreate(source, UriKind.Absolute, out var uri) && this.MatchesCurrentPage(uri);
+
+    private bool MatchesCurrentPage(Uri? source) =>
+        ToolbarPageNavigation.MatchesHostedPage(source, this._destination) &&
+        (!this.IsStrip || source?.Query == this._destination?.Query);
 
     internal event Action<bool>? NavigationSettled;
 
@@ -138,7 +145,13 @@ internal sealed class ToolbarPageView : WebView2 {
         this._ready = false;
         this._navigating = true;
         try {
-            if (this._configured) this.CoreWebView2.Navigate(destination.AbsoluteUri);
+            if (!this._configured) return;
+            var core = this.CoreWebView2;
+            if (this.IsStrip)
+                core.NavigateWithWebResourceRequest(core.Environment.CreateWebResourceRequest(
+                    destination.AbsoluteUri, "GET", null, $"X-Pe-Surface: {this._surface}"));
+            else
+                core.Navigate(destination.AbsoluteUri);
         } catch {
             this._navigating = false;
             this.NavigationSettled?.Invoke(false);
@@ -180,7 +193,8 @@ internal sealed class ToolbarPageView : WebView2 {
         if (args.NavigationId != this._navigationId) return;
         this._navigationId = null;
         this._navigating = false;
-        this._ready = args.IsSuccess && ToolbarPageNavigation.MatchesHostedPage(this.Source, this._destination);
+        this._ready = args.IsSuccess && (!this.IsStrip || args.HttpStatusCode < 400) &&
+            this.MatchesCurrentPage(this.Source);
         this.NavigationSettled?.Invoke(this._ready);
     }
 
