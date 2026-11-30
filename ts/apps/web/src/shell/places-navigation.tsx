@@ -5,6 +5,7 @@ import {
   routeAt,
   routeOf,
   routeViewOpenedSchema,
+  documentKeySchema,
   pageOpenUrl,
   pageSlugOf,
   oneName,
@@ -545,7 +546,7 @@ function useNavigationInput() {
       )
         return;
       if (event.thread !== router.state.location.search.thread) return;
-      const acknowledge = async (move: ReturnType<typeof navigate>, pageKey?: string) => {
+      const acknowledge = async (move: ReturnType<typeof navigate>, pageDrawn?: () => boolean) => {
         const landing = await move.landing;
         if (!event.acknowledge || (landing.kind === "stayed" && landing.reason !== "unchanged"))
           return;
@@ -557,17 +558,11 @@ function useNavigationInput() {
             historyOf(at.state).__peViewOpenCommandId === event.commandId
           );
         };
-        if (pageKey) {
+        if (pageDrawn) {
           const until = Date.now() + 5000;
-          const drawn = () =>
-            Array.from(document.querySelectorAll("iframe")).some(
-              ({ contentDocument: doc }) =>
-                doc?.readyState === "complete" &&
-                doc.querySelector('meta[name="pe-page"]')?.getAttribute("content") === pageKey,
-            );
-          while (current() && Date.now() < until && !drawn())
+          while (current() && Date.now() < until && !pageDrawn())
             await new Promise((resolve) => setTimeout(resolve, 50));
-          if (!drawn()) return;
+          if (!pageDrawn()) return;
         }
         if (!current()) return;
         await peClient.call("capabilities.opened", {
@@ -576,14 +571,45 @@ function useNavigationInput() {
       };
       const page = pageOpenUrl(event.route);
       if (page) {
-        if (page !== event.link) return;
-        const link = routeAddress("bind").link({
+        if (page !== event.link && !event.link.startsWith(`${page}?`)) return;
+        const expected = new URL(event.link, window.location.origin);
+        const query = Object.fromEntries(expected.searchParams);
+        if (
+          event.link.includes("#") ||
+          expected.searchParams.size !== Object.keys(query).length ||
+          (event.link !== page &&
+            (!documentKeySchema.safeParse(query.target).success ||
+              query.session === "" ||
+              Object.keys(query).some((key) => key !== "target" && key !== "session")))
+        )
+          return;
+        const bind = routeAddress("bind");
+        const link = bind.link({
           page: oneName(pageSlugOf(event.route)!),
           view: true,
+          query,
         });
-        void acknowledge(navigate(link, null, { command: event.commandId }), event.route).catch(
-          fail,
-        );
+        const matches = (href: string) => {
+          const actual = URL.parse(href);
+          if (!actual) return false;
+          actual.searchParams.sort();
+          return actual.href === expected.href;
+        };
+        expected.searchParams.sort();
+        const drawn = () =>
+          router.state.location.pathname === bind.path &&
+          Array.from(document.querySelectorAll<HTMLIFrameElement>("iframe[data-page-viewer]")).some(
+            (frame) => {
+              if (frame.closest("[hidden], [inert]") || !matches(frame.src)) return false;
+              const doc = frame.contentDocument;
+              return (
+                doc?.readyState === "complete" &&
+                matches(doc.URL) &&
+                doc.querySelector('meta[name="pe-page"]')?.getAttribute("content") === event.route
+              );
+            },
+          );
+        void acknowledge(navigate(link, null, { command: event.commandId }), drawn).catch(fail);
         return;
       }
       const checked = canonical(event.route, event.link);

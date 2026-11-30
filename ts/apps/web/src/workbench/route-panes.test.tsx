@@ -12,6 +12,9 @@ import { inertOpenOwner } from "#/machine/open-owner.test-support";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { route as declareRoute, scrollBody } from "@pe/web-kernel/route/typed-route";
 import { module as familiesDeclaration } from "../families/route";
+import { routeRegistry } from "#/route/registry";
+import { peReadings } from "#/host/resource-stream";
+import * as catalogClient from "#/host/catalog-client";
 import { workFingerprintSchema } from "@pe/agent-contracts";
 import { systemCode } from "@pe/ducts-web/identity";
 import { namesOf } from "@pe/web-kernel/route/typed-route";
@@ -23,7 +26,7 @@ import { StrictMode, useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import type { BridgeSessionsListData } from "@pe/host-contracts/operation-types";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import {
   createRootRoute,
   createRoute,
@@ -31,7 +34,13 @@ import {
   RouterProvider,
   useRouterState,
 } from "@tanstack/react-router";
-import { address, routeAddress, type ThreadTab, type WorkKey } from "@pe/agent-contracts";
+import {
+  address,
+  readingKey,
+  routeAddress,
+  type ThreadTab,
+  type WorkKey,
+} from "@pe/agent-contracts";
 import { RegistryContext } from "@effect/atom-react";
 import { appAtomRegistry, routeSearch } from "#/shell/owner";
 import { R4Frame } from "#/frame/r4";
@@ -243,6 +252,14 @@ async function mount(entry = "/pea?thread=T", strict = false, restore = false, v
     createRoute({ getParentRoute: () => root, path: "/duct-systems", component: DuctsProbe }),
     createRoute({ getParentRoute: () => root, path: "/families", component: FamiliesProbe }),
     createRoute({ getParentRoute: () => root, path: "/fans", component: FansProbe }),
+    createRoute({
+      getParentRoute: () => root,
+      path: "/bind",
+      component: () => {
+        const { module, fingerprint } = routeRegistry.bind!;
+        return <TypedShell module={module} fingerprint={fingerprint} />;
+      },
+    }),
   ];
   const router = createRouter({
     routeTree: root.addChildren(routes),
@@ -686,6 +703,77 @@ test("route-view-open: same binding keeps the Page and tags the command; another
   expect(
     (router.state.location.state as { __peViewOpenCommandId?: string }).__peViewOpenCommandId,
   ).toBeUndefined();
+});
+
+test("a Pea Page open acknowledges only the active Bind iframe with the requested scope", async () => {
+  const reading = vi.spyOn(peReadings, "subscribe").mockImplementation((request, deliver) => {
+    if (request.kind === "publication")
+      deliver({
+        kind: "snapshot",
+        key: readingKey(request),
+        value: { generation: request.generation, version: 0, state: "absent" },
+      });
+    return () => {};
+  });
+  const compose = vi.spyOn(catalogClient, "callCompose").mockResolvedValue({
+    key: "bind.picker",
+    generation: 0,
+    version: 1,
+    state: "current",
+    value: {
+      data: { inventory: { sessions: [] }, pages: [] },
+      evaluation: "bind-fixture",
+      inputs: "bind-fixture",
+      works: [],
+      trace: [],
+      coverage: { requested: [], covered: [], unknown: [], refused: [] },
+      origin: null,
+      freshness: "current",
+    },
+  });
+  onTestFinished(() => {
+    reading.mockRestore();
+    compose.mockRestore();
+  });
+  const router = await mount("/pea?thread=T", false, false, true);
+  await settle();
+  const route = "page:@project-pod/pages/report";
+  const path = "/pages/project-pod--report/";
+  const link =
+    path + "?" + new URLSearchParams({ target: fixtureDocumentKey(DOC_A), session: "S1" });
+  const commandId = "11111111-1111-4111-8111-111111111111";
+  const event = { type: "route-view-open", route, link, commandId, acknowledge: true };
+  const opened = () => call.mock.calls.filter(([door]) => door === "capabilities.opened");
+  act(() => hostEvents.emit({ ...event, thread: "U" }));
+  act(() => hostEvents.emit({ ...event, thread: "T", link: link + "&other=1" }));
+  await settle();
+  expect(router.state.location.pathname).toBe("/pea");
+
+  act(() => hostEvents.emit({ ...event, thread: "T" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/bind"));
+  const frame = await screen.findByTitle<HTMLIFrameElement>("Page project-pod--report");
+  const src = new URL(frame.src);
+  expect(src.pathname).toBe(path);
+  expect(Object.fromEntries(src.searchParams)).toEqual({
+    target: fixtureDocumentKey(DOC_A),
+    session: "S1",
+  });
+  const loaded = new DOMParser().parseFromString(
+    `<meta name="pe-page" content="${route}">`,
+    "text/html",
+  );
+  Object.defineProperty(frame, "contentDocument", { value: loaded });
+  Object.defineProperty(loaded, "readyState", { value: "complete" });
+  Object.defineProperty(loaded, "URL", {
+    configurable: true,
+    value: new URL(link.replace("session=S1", "session=S2"), window.location.href).href,
+  });
+  await settle();
+  expect(opened()).toEqual([]);
+  Object.defineProperty(loaded, "URL", { value: new URL(link, window.location.href).href });
+  await waitFor(() =>
+    expect(opened()).toEqual([["capabilities.opened", { body: { commandId, thread: "T" } }]]),
+  );
 });
 
 test("route-view-open on a face unfolds the tools, shows the Tutorial in front, and the Place's link keeps no face", async () => {

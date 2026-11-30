@@ -1,7 +1,12 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { randomUUID } from "node:crypto";
+import { Effect, Layer } from "effect";
+import { afterEach, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { BridgeError } from "@pe/host-internal/bridge";
+import { CatalogCommand } from "@pe/host-internal/catalog-command-context";
 import {
   actionReceiptSchema,
   defaultCapabilityIcon,
@@ -22,7 +27,18 @@ import { createPeRoutes } from "../src/pe-routes.ts";
 import type { CapabilityActPorts } from "../src/capability-act.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
 import { callerOf } from "../src/control.ts";
+import { hostOwnership } from "../src/host-ownership.ts";
+import { SdkDriver } from "../src/sdk-session.ts";
 import { actAs, human, pea } from "./callers.ts";
+import {
+  callRouteOver,
+  detachedBridge,
+  journalAt,
+  sessionView,
+  testHostInputs,
+} from "./effect-test.ts";
+import { sdkSessions } from "./native-receipt-fixture.ts";
+import { serveRoutes } from "./real-server.ts";
 
 const dispatch = vi.hoisted(() => vi.fn());
 vi.mock("../../../packages/mcps/src/shared/admission.ts", async (original) => ({
@@ -74,7 +90,10 @@ const catalogRow = (kind: "page" | "revit"): Capability => ({
   availability: { state: "available" },
 });
 
-function host(scriptMode: ScriptMode | null = "ReadOnly") {
+function host(
+  scriptMode: ScriptMode | null = "ReadOnly",
+  postPort?: CapabilityActPorts["postRevit"],
+) {
   const postRevit = vi.fn<CapabilityActPorts["postRevit"]>(async (id, exact, commandId) =>
     actionReceiptSchema.parse({
       key: "revit.apply.command.execute",
@@ -116,7 +135,7 @@ function host(scriptMode: ScriptMode | null = "ReadOnly") {
         catalogRow("page"),
         ...(scope.documentKey === key ? [{ ...catalogRow("page"), key: keys.projectPage }] : []),
       ],
-      postRevit,
+      postRevit: postPort ?? postRevit,
       script: async () => ({ sourceBundle: scriptSource, mode: scriptMode ?? undefined }),
     },
     capabilityCatalog: { read },
@@ -215,6 +234,108 @@ test("a canonical Revit key dispatches with a cold or stale catalog and reports 
   expect(read).toHaveBeenCalledTimes(1);
 });
 
+test("only the Do route can journal a ribbon leaf and only its matching acknowledgement posts", async () => {
+  const leaf = "revit.apply.command.execute";
+  const root = await mkdtemp(join(tmpdir(), "toolbar-post-"));
+  const journal = journalAt(join(root, "journal.jsonl"), Date.now);
+  const session = sessionView({
+    ...hostOwnership,
+    connected: true,
+    sessionId: "S1",
+    processId: 42,
+    processStartUtcUnixMs: 1000,
+    state: { openDocuments: [{ key, fence, openId: fence.openId }] },
+  });
+  let attached = true;
+  let answer = "ID_LINE";
+  const sent = vi.fn();
+  const bridge = detachedBridge({
+    list: Effect.sync(() => (attached ? [session] : [])),
+    invoke: (operation, input, act, attachment, _hint, requestId) =>
+      Effect.gen(function* () {
+        const ran = { session: "S1", document: fence.openId };
+        if (operation === "host.ops.catalog")
+          return {
+            value: { operations: hostOpCatalog.filter((op) => op.key === leaf) },
+            target: ran,
+          };
+        sent(operation, input, act, attachment, yield* CatalogCommand, requestId);
+        if (answer === "lost") return yield* Effect.fail(new BridgeError("Reply lost", 503));
+        return { value: { commandId: answer }, target: ran };
+      }),
+  });
+  const server = await serveRoutes(
+    callRouteOver(journal, undefined, { sdk: sdkSessions }).pipe(Layer.provide(testHostInputs)),
+    bridge,
+    Layer.succeed(SdkDriver, (args) => Effect.promise(() => sdkSessions(args))),
+    human,
+  );
+  onTestFinished(async () => {
+    await server.close();
+    await journal.close();
+  });
+  const { post } = host("ReadOnly", async (id, exact, commandId, caller, parent) => {
+    const row = await journal.invoke(
+      { id, key: leaf, target: exact, input: { commandId } },
+      { caller, parent, basis: null },
+    );
+    return row.state === "running" ? journal.wait(id) : row;
+  });
+  const act = async (id: string, requested = target) =>
+    (await post({ id, key: keys.revit, target: requested })).json();
+  const admission = (id: string) => ({ id, key: leaf, target, input: { commandId: "ID_LINE" } });
+  const id = randomUUID();
+  expect(await act(id)).toEqual({ kind: "posted", commandId: "ID_LINE" });
+  const receipt = await journal.wait(id);
+  expect(receipt).toMatchObject({
+    ...admission(id),
+    caller: human,
+    state: "succeeded",
+    result: { commandId: "ID_LINE" },
+    steps: [{ key: leaf, state: "succeeded", result: { commandId: "ID_LINE" } }],
+  });
+  expect(await act(id)).toEqual({ kind: "posted", commandId: "ID_LINE" });
+  expect(sent).toHaveBeenCalledExactlyOnceWith(
+    leaf,
+    { commandId: "ID_LINE" },
+    { key, fence },
+    "S1",
+    "route:capabilities.act",
+    receipt.steps[0]!.id,
+  );
+  for (const directId of [id, randomUUID()]) {
+    const denied = await fetch(server.base + "/actions", {
+      method: "POST",
+      body: JSON.stringify(admission(directId)),
+    });
+    expect(denied.status).toBe(409);
+    expect(await denied.json()).toMatchObject({
+      code: "capability.not-actionable",
+      notDispatched: true,
+    });
+  }
+  const unowned = await journal.invoke(admission(randomUUID()), { caller: human, basis: null });
+  expect(await journal.wait(unowned.id)).toMatchObject({ state: "failed", steps: [] });
+  expect(sent).toHaveBeenCalledTimes(1);
+
+  for (const [reply, state] of [
+    ["ID_OTHER", "succeeded"],
+    ["lost", "unknown"],
+  ] as const) {
+    answer = reply;
+    const id = randomUUID();
+    expect(await act(id)).toMatchObject({ kind: "refused", code: "capability.post-unconfirmed" });
+    expect(await journal.wait(id)).toMatchObject({ state, steps: [{ key: leaf, state }] });
+  }
+  expect(sent).toHaveBeenCalledTimes(3);
+  expect(await act(randomUUID(), { ...target, session: "elsewhere" })).toMatchObject({
+    kind: "refused",
+  });
+  attached = false;
+  expect(await act(randomUUID())).toMatchObject({ kind: "refused" });
+  expect(sent).toHaveBeenCalledTimes(3);
+});
+
 test.each([
   [null, "full", "WriteTransaction"],
   ["NoTransaction", "full", "NoTransaction"],
@@ -241,9 +362,10 @@ test("Pea sends the same five keys and its opens settle only on the matching con
         commandId: string;
         thread: string;
         route: string;
+        link: string;
       };
       if (event.type !== "route-view-open") return;
-      opened.push(event.route);
+      opened.push(event.link);
       void (async () => {
         expect(
           await (
@@ -260,8 +382,8 @@ test("Pea sends the same five keys and its opens settle only on the matching con
     actAs(caller, () => routes.fetch(new Request(input, init))),
   );
   try {
-    for (const [kind, actKey] of Object.entries(keys).filter(([kind]) => kind !== "projectPage")) {
-      const needsDocument = kind === "op" || kind === "script" || kind === "revit";
+    for (const [kind, actKey] of Object.entries(keys)) {
+      const needsDocument = ["op", "script", "revit", "projectPage"].includes(kind);
       expect(
         await actAs(caller, () =>
           peDo.execute(
@@ -274,7 +396,11 @@ test("Pea sends the same five keys and its opens settle only on the matching con
         ),
       ).toMatchObject({ ok: true, key: actKey });
     }
-    expect(opened).toEqual([keys.page, "fans"]);
+    expect(opened).toEqual([
+      "/pages/todo/",
+      `/pages/project-pod--report/?${new URLSearchParams({ target: key, session: "S1" })}`,
+      "/fans",
+    ]);
   } finally {
     stop();
   }

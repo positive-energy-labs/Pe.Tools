@@ -54,6 +54,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
 import { ActionJournal } from "./action-journal.ts";
+import { commandLeafRefusal } from "./bridge.ts";
 import { apsAuthLogin, apsAuthLogout, apsAuthStatus, apsAuthToken } from "./aps-auth.ts";
 import { RevitBridge, BridgeError, NoRevitSession } from "@pe/host-internal/bridge";
 import { PictureCaptureStore, PictureStoreFull } from "./captures-route.ts";
@@ -769,11 +770,12 @@ function callRoutes(
       const row = yield* Effect.tryPromise({
         try: () => {
           const input = actionAdmissionSchema.parse(body);
-          if (input.key === "revit.apply.command.execute")
+          const refusal = commandLeafRefusal(input.key, undefined);
+          if (refusal)
             throw new CommandRejected({
               kind: "domain",
               code: "capability.not-actionable",
-              message: "Use the Revit command's key at /pe/do.",
+              message: refusal,
             });
           return owner().invoke(
             input,

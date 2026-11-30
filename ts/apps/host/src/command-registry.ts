@@ -40,7 +40,7 @@ import { productPagesRoots } from "./page-libraries.ts";
 import { readNativeReceipt } from "./native-receipts.ts";
 import { Effect } from "effect";
 import type { HttpRouter } from "effect/http";
-import { CANCEL_OPERATION_KEY } from "./bridge.ts";
+import { CANCEL_OPERATION_KEY, commandLeafRefusal } from "./bridge.ts";
 import { commandCatalogAxes } from "../../../packages/agent-contracts/src/command-axes.ts";
 import { catalogWorkSpecs, type WriteBoundaryBinding } from "@pe/agent-contracts";
 import { commands } from "@pe/mcps/product-actions";
@@ -406,10 +406,23 @@ export function commandRegistry(
     const declared = Object.hasOwn(implementations, key) ? implementations[key] : undefined;
     if (declared) return declared;
     if (!isAnyOperationKey(key)) throw Error(`Undeclared host command '${key}'`);
-    return (implementations[key] = complete(
-      gatewayExecutor(key, bridge, local, deps.pictures!, deps.sdk),
-      key === "revit.apply.command.execute" ? "route:capabilities.act" : key,
-    ));
+    const executor = gatewayExecutor(key, bridge, local, deps.pictures!, deps.sdk);
+    if (!linkedCatalog().entries.get(key)?.internal)
+      return (implementations[key] = complete(executor, key));
+    // A private leaf borrows only the catalog owner that actually submitted this admission.
+    const provenance = catalogCommandContext.getStore();
+    const refusal = commandLeafRefusal(key, provenance);
+    return complete(
+      refusal
+        ? {
+            ...executor,
+            definition: () => {
+              throw refused(refusal, "capability.not-actionable");
+            },
+          }
+        : executor,
+      provenance,
+    );
   };
 }
 
