@@ -612,16 +612,16 @@ function settle(
     };
   const failedStep = [...steps].reverse().find((step) => step.state === "failed");
   const why = reason ?? (failedStep?.state === "failed" ? failedStep : undefined);
-  if (steps.some(effected)) {
+  const partial =
+    cause.kind === "threw" && cause.error instanceof ActionIncomplete ? cause.error : undefined;
+  // A successful idempotent step can establish part of the outcome without changing any bytes.
+  if (steps.some(effected) || (partial && steps.some((step) => step.state === "succeeded"))) {
     if (!why) return null;
     return {
       state: "incomplete",
       error: why.error,
       status: why.status,
-      result:
-        cause.kind === "threw" && cause.error instanceof ActionIncomplete
-          ? cause.error.result
-          : null,
+      result: partial?.result ?? null,
     };
   }
   if (!why) return null;

@@ -31,6 +31,7 @@ import { scratchPageDirectory } from "./page-libraries.ts";
 import { refreshProjectContent } from "./content-roots.ts";
 import {
   bindProjectFolder,
+  checkProjectMarker,
   ensureProjectMarker,
   projectFolderSchema,
   projectHomeOperation,
@@ -63,7 +64,7 @@ import { scriptCallerEvidence } from "./guards.ts";
 import { productLocal } from "./product-executors.generated.ts";
 import { type HostSessionScope } from "@pe/host-contracts/operation-types";
 import { isTsOnlyOperationKey, tsOnlyOperationSchemas } from "@pe/mcps/product-operations";
-import { checkFailure } from "./action-journal.ts";
+import { ActionIncomplete, checkFailure } from "./action-journal.ts";
 import { type ActionExecution, type AttemptHost } from "@pe/host-internal/action-execution";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { gatewayTarget, operationDefinition, requireEligibleCaller } from "./gateway-catalog.ts";
@@ -233,17 +234,8 @@ export function gatewayExecutor(
           session.processStartUtcUnixMs ?? NaN,
           sdk,
         );
-        consumes.push({
-          kind: "incarnation",
-          probe: {
-            target: session.document
-              ? { kind: "document", ...session.document, session: session.sessionId }
-              : admission.target,
-            process,
-          },
-          expected: true,
-        });
         if (key === projectHomeOperation) {
+          // The native fence owns the pointer write. The marker can finish after the model closes.
           ctx.act();
           try {
             projectFolder = await bindProjectFolder(z.string().parse(admission.input.path));
@@ -251,6 +243,17 @@ export function gatewayExecutor(
             throw refused(error instanceof Error ? error.message : String(error));
           }
           effects.push({ kind: "file", path: projectMarkerPath(projectFolder) });
+        } else {
+          consumes.push({
+            kind: "incarnation",
+            probe: {
+              target: session.document
+                ? { kind: "document", ...session.document, session: session.sessionId }
+                : admission.target,
+              process,
+            },
+            expected: true,
+          });
         }
         if (key === "scripting.execute") {
           script = await freezeScript(admission.input);
@@ -588,6 +591,17 @@ export function gatewayExecutor(
           );
         if (!projectFolder) return step;
         return Effect.gen(function* () {
+          yield* io(() => checkProjectMarker(projectFolder)).pipe(
+            Effect.mapError(
+              (error) =>
+                new StepFailure(
+                  error instanceof Error ? error.message : String(error),
+                  409,
+                  "refused",
+                ),
+            ),
+          );
+          const result = yield* step;
           yield* execution.step(
             "file",
             projectMarkerStep,
@@ -596,15 +610,13 @@ export function gatewayExecutor(
               io(() => ensureProjectMarker(projectFolder)).pipe(
                 Effect.mapError(
                   (error) =>
-                    new StepFailure(
+                    new ActionIncomplete(
                       error instanceof Error ? error.message : String(error),
-                      409,
-                      "refused",
+                      result,
                     ),
                 ),
               ),
           );
-          const result = yield* step;
           yield* io(() => refreshProjectContent(projectFolder.pointer));
           return result;
         });
