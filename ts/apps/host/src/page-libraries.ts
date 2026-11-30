@@ -1,6 +1,7 @@
 /** The Page projection, with no HTTP: one descriptor per Page the host serves. */
 import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { parse, type DefaultTreeAdapterMap } from "parse5";
 import {
   contributionKey,
   parseContributionKey,
@@ -42,11 +43,26 @@ const titleOf = (html: string, slug: string) =>
  * A Page's declared need. None declared is `none` (owner ruling 2026-11-29). A value outside the four
  * reads as `document`: a misspelt need asks for a document rather than opening a model Page on none.
  */
+function declaredNeed(node: DefaultTreeAdapterMap["node"]): string | undefined {
+  if (
+    "tagName" in node &&
+    node.tagName === "meta" &&
+    node.attrs.some(({ name, value }) => name === "name" && value.toLowerCase() === "pe-needs")
+  )
+    return node.attrs.find(({ name }) => name === "content")?.value ?? "";
+  if ("childNodes" in node) {
+    for (const child of node.childNodes) {
+      const declared = declaredNeed(child);
+      if (declared !== undefined) return declared;
+    }
+  }
+}
+
 const needsOf = (html: string): PageNeeds => {
-  const declared = /<meta\s+name=["']pe-needs["']\s+content=["']([^"']*)["']/i.exec(html)?.[1];
+  const declared = declaredNeed(parse(html));
   return declared === undefined
     ? "none"
-    : (pageNeedsSchema.safeParse(declared.trim()).data ?? "document");
+    : (pageNeedsSchema.safeParse(declared.trim().toLowerCase()).data ?? "document");
 };
 
 /** Scratch folder names that differ only by case, each group sorted: none of them is a Page. */

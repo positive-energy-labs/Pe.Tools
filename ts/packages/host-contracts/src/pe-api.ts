@@ -1306,7 +1306,7 @@ export const builtinLocalCatalog: readonly HostLocalCatalogEntry[] = [
     origin: "host-local",
     displayName: "Import Pod",
     description:
-      "Import a pod .zip archive into a new folder under Pods in the content home (default: the manifest id), without Revit. Bounded, all-or-nothing: refuses an installed id, an existing folder, host state, traversal, links, case twins or oversized entries. Bytes land unchanged; the import record (archive sha256, archive name, date) is this machine's state, not a file in the pod; Pages start unbound; carried captures join this host's store by hash.",
+      "Import a pod .zip archive into a new folder under Pods in the content home (default: the manifest id), without Revit. Bounded, all-or-nothing: refuses an installed id, an existing folder, host state, traversal, links, case twins or oversized entries. Bytes land unchanged; the import record (archive sha256, archive name, date) is this machine's state, not a file in the pod; carried captures join this host's store by hash.",
     visibility: "DefaultVisible",
     costTier: "Mutation",
     needs: "nothing",
