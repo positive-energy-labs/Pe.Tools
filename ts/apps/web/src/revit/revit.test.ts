@@ -22,6 +22,16 @@ test("a frame panel renders one escaped iframe beside button panels", () => {
   expect(html).toContain(`<div class="rv-panel-items"><span class="rv-rbtn">`);
 });
 
+test("a panel draws its leading buttons before its frame, over one title", () => {
+  const html = render({
+    ...spec,
+    panels: [{ text: "Mine", items: [{ label: "", glyph: "⚙" }], frame: { src: "/pages/m/" } }],
+  });
+  expect(html).toContain(
+    `<div class="rv-panel"><div class="rv-panel-items"><span class="rv-rbtn"><span class="rv-glyph">⚙</span><span class="rv-rbtn-label"></span></span></div><div class="rv-panel-frame"><iframe src="/pages/m/" title="Mine"></iframe></div><div class="rv-panel-title">Mine</div></div>`,
+  );
+});
+
 test("revit.js still loads as the /pages/revit.js classic script", () => {
   // Mirrors classicRevit() in ts/apps/host/src/pages-route.ts.
   const source = readFileSync(new URL("./revit.js", import.meta.url), "utf8");

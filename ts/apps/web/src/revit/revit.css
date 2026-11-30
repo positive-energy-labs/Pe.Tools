@@ -856,10 +856,16 @@
   padding: 2px 0 0;
   overflow: hidden;
 }
+/* Body pieces (buttons, then a frame) sit side by side in row 1; the title spans row 2. */
 .rv-panel {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  grid-auto-flow: column;
   border-right: 1px solid var(--rv-line-soft);
+}
+.rv-panel-items,
+.rv-panel-frame {
+  grid-row: 1;
 }
 .rv-panel-items {
   display: flex;
@@ -881,6 +887,8 @@
   background: transparent;
 }
 .rv-panel-title {
+  grid-row: 2;
+  grid-column: 1 / -1;
   text-align: center;
   padding: 3px 8px;
   color: var(--rv-ink-2);

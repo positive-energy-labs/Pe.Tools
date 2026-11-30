@@ -399,7 +399,13 @@ const ribbonFrame: Ribbon = {
   selected: "Add-Ins",
   panels: [
     { text: "External", items: [{ label: "External\nTools", glyph: "ET" }] },
-    { text: "Firm", frame: { src: framePage, title: "Firm toolbar" } },
+    // A leading gear, then the live Page; an unset tier keeps only its gear.
+    {
+      text: "Firm",
+      items: [{ label: "", glyph: "⚙" }],
+      frame: { src: framePage, title: "Firm toolbar" },
+    },
+    { text: "Mine", items: [{ label: "", glyph: "⚙" }] },
   ],
 };
 
