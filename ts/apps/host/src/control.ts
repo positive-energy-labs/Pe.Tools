@@ -13,7 +13,7 @@ import type { T3ContextRequest } from "@pe/mcps/server";
 import { Effect, Schema } from "effect";
 import type { RunRegistry } from "./run-registry.ts";
 import { hostOwnership } from "./host-ownership.ts";
-import { pageKeyOf, parseContributionKey, shellTimelineActor } from "@pe/agent-contracts";
+import { parseContributionKey, shellTimelineActor } from "@pe/agent-contracts";
 import type {
   Basis,
   Caller,
@@ -209,7 +209,7 @@ export function pageLoadOf(token: string | undefined, now = Date.now()): PageLoa
   return load && now - load.issuedAt <= load.lifetimeMs ? load : null;
 }
 
-/** The write door of a page key: the inverse of `pageKeyOf`. */
+/** The write door of a page key (`page:@pages/<slug>` or `page:@<pod>/pages/<page>`). */
 const pageActDoor = (page: string) => {
   const ref = parseContributionKey(page);
   if (ref?.kind !== "page") throw Error(`'${page}' is not a Page key`);
