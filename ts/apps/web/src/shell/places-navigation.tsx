@@ -571,6 +571,8 @@ function useNavigationInput() {
       };
       const page = pageOpenUrl(event.route);
       if (page) {
+        const slug = pageSlugOf(event.route);
+        if (slug === null) return;
         if (page !== event.link && !event.link.startsWith(`${page}?`)) return;
         const expected = new URL(event.link, window.location.origin);
         const query = Object.fromEntries(expected.searchParams);
@@ -585,7 +587,7 @@ function useNavigationInput() {
           return;
         const bind = routeAddress("bind");
         const link = bind.link({
-          page: oneName(pageSlugOf(event.route)!),
+          page: oneName(slug),
           view: true,
           query,
         });

@@ -1,6 +1,7 @@
 using Autodesk.Windows;
 using Pe.Revit.Global.Lib;
 using Pe.Shared.RevitData;
+using System.Collections;
 using System.ComponentModel;
 using System.IO;
 using System.Windows.Media;
@@ -130,7 +131,14 @@ public class Ribbon {
         if (!item.IsVisible || (!includeDisabled && !enabled)) return;
 
         var itemType = item.GetType().Name;
-        if (ContainerTypes.Contains(itemType) && ((dynamic)item).Items is System.Collections.IEnumerable children) {
+        IEnumerable? children = ContainerTypes.Contains(itemType) ? item switch {
+            RibbonRowPanel row => row.Items,
+            RibbonListButton button => button.Items,
+            RibbonList list => list.Items,
+            RibbonMenuItem menu => menu.Items,
+            _ => null
+        } : null;
+        if (children is not null) {
             var hasChildren = false;
             foreach (var child in children.OfType<RibbonItem>()) {
                 hasChildren = true;
