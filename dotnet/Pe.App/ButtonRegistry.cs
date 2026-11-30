@@ -152,24 +152,6 @@ public sealed class ButtonRegistry {
             ToolTip = "Select and zoom to elements in the current document: family elements in family docs, placed instances in projects.",
             Container = new ButtonContainer.PullDown("Native Family Foundry", "Family Foundry")
         }),
-        Register(new ButtonRegistration<CmdPltTasks> {
-            Text = "Task Palette",
-            SmallImage = "Red_16.png",
-            LargeImage = "Red_32.png",
-            ToolTip = "Execute custom code snippets and tasks for prototyping and testing.",
-            LongDescription = """
-                              Task Palette provides quick access to executable code snippets and utilities.
-
-                              Perfect for:
-                              - Rapid prototyping of new features
-                              - Testing Revit API behavior
-                              - Running one-off cleanup or export operations
-                              - Debugging and inspection tasks
-
-                              Tasks are organized by category and tracked by usage frequency.
-                              """,
-            Container = new ButtonContainer.PullDown("Preview / Admin", "Setup")
-        }),
         Register(new ButtonRegistration<CmdTapMaker> {
             Text = "Tap Maker",
             SmallImage = "Red_16.png",

@@ -2,12 +2,12 @@
 
 ## Scope
 
-Owns the Revit add-in entrypoint, ribbon/command exposure, task palette commands, and the Revit-side bootstrap for host
+Owns the Revit add-in entrypoint, ribbon/command exposure, command palettes, and the Revit-side bootstrap for host
 bridge/runtime services.
 
 ## Purpose
 
-`Pe.App` is the user-facing runtime shell inside Revit. It wires startup/shutdown, ribbon registration, tasks, and
+`Pe.App` is the user-facing runtime shell inside Revit. It wires startup/shutdown, ribbon registration, and
 command entrypoints, while delegating domain logic to shared/runtime packages instead of owning deep business rules
 itself.
 
@@ -17,7 +17,6 @@ itself.
 - `ButtonRegistry.cs` - single source of truth for ribbon buttons and top-level command visibility.
 - `Commands/FamilyFoundry/` - Family Foundry, migrator, and schedule-manager command entrypoints.
 - `Commands/PeTools/` - Revit-side host bridge/connect UX and browser launch into the external Pe Tools frontend.
-- `Tasks/TaskInitializer.cs` - task palette registration.
 - `Services/` - add-in-local services such as AutoTag and explorer helpers.
 
 ## Shared Language
@@ -25,7 +24,6 @@ itself.
 | Term               | Meaning                                              | Prefer / Avoid                                                                                |
 | ------------------ | ---------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | **runtime add-in** | The deployed Revit add-in assemblies loaded by Revit | Avoid confusing this with the `.Tests` configuration, Design Automation, TS code, or the host |
-| **task**           | A Task Palette action under `Tasks/`                 | Avoid using it as a synonym for background/async work                                         |
 
 ## Living Memory
 
