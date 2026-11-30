@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Effect, Layer } from "effect";
 import { HttpServer } from "effect/http";
 import { NetAddress } from "effect/net";
-import { documentKeyCodec, pageKeyOf, readingKey } from "@pe/agent-contracts";
+import { documentKeyCodec, pageKeyOf, readingKey, type ReadingRequest } from "@pe/agent-contracts";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { expect, test } from "vite-plus/test";
 import { projectFixture } from "./project-home-fixture.ts";
@@ -122,12 +122,12 @@ test("Project Page target Readings use the scope of each subscription", async ()
   }
 
   const connection = "before-spa-navigation";
-  const subscribe = async (referer: string, remove: string[] = []) => {
+  const subscribe = async (referer: string, remove: string[] = [], add: ReadingRequest = key) => {
     const added = await f.request(
       new Request(`http://fixture/pe/resource-subscriptions?connection=${connection}`, {
         method: "POST",
         headers: { referer, "content-type": "application/json" },
-        body: JSON.stringify({ add: [key], remove }),
+        body: JSON.stringify({ add: [add], remove }),
       }),
     );
     expect(added.status, await added.text()).toBe(200);
@@ -145,6 +145,16 @@ test("Project Page target Readings use the scope of each subscription", async ()
     foreign.hostname = "foreign";
     await subscribe(foreign.href, [readingKey(key)]);
     expect(await frameFrom(reader)).toMatchObject({ kind: "failure" });
+    const old = { ...key, opening: { target: f.target.key, session: f.session } };
+    const scoped = { ...key, opening: { target: other.key, session: f.session } };
+    await subscribe(fromB, [readingKey(key)], old);
+    expect(await frameFrom(reader)).toMatchObject({
+      kind: "failure",
+      key: readingKey(old),
+      error: "The Page subscription does not match the current Bind opening.",
+    });
+    await subscribe(fromB, [readingKey(old)], scoped);
+    expect(await frameFrom(reader)).toMatchObject({ ...unbound, key: readingKey(scoped) });
   } finally {
     await reader.cancel();
   }

@@ -156,7 +156,14 @@ const legacyReadingRequest = z.discriminatedUnion("kind", [
     generation: z.number().int().nonnegative(),
   }),
   /** One Page's target (`page.target`), served again when a thread head or its binding moves. */
-  z.strictObject({ kind: z.literal("page-target"), slug: z.string().min(1).max(200) }),
+  z.strictObject({
+    kind: z.literal("page-target"),
+    slug: z.string().min(1).max(200),
+    // Bind's resource identity. The Host still admits the opening from the request context.
+    opening: z
+      .strictObject({ target: z.string().nullable(), session: z.string().nullable() })
+      .optional(),
+  }),
   z.strictObject({ kind: z.literal("families-reading"), work: workKeySchema }),
   /**
    * The families matrix of one document over one filter, by ENVELOPE only

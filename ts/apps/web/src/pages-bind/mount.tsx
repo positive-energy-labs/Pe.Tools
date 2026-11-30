@@ -1,5 +1,9 @@
-import { documentKeySchema } from "@pe/agent-contracts";
-import { pageTargetReadingSchema, routeAddress } from "@pe/agent-contracts";
+import {
+  documentKeySchema,
+  pageTargetReadingSchema,
+  readingKey,
+  routeAddress,
+} from "@pe/agent-contracts";
 import { useEffect, useState } from "react";
 import type { PageTargetReading, PageChoice } from "@pe/agent-contracts";
 import { inventoryOf } from "../host/resource-state";
@@ -14,33 +18,52 @@ export function BindBody({ ctx }: { ctx: BindContext }) {
     slug = nameOf(page.page),
     data = ctx.value.value;
   const { carry } = routeAddress("bind").read(useRouteSearch());
-  // The host names a Page by its key (`page:@<pod>/pages/<page>`), the route by its slug; a reading
-  // is kept with the slug it was read for, so one identity is compared in one form.
-  const [reading, setReading] = useState<{ slug: string; value: PageTargetReading } | null>(null),
-    [outcome, setOutcome] = useState<{ ok: boolean; message: string } | null>(null),
+  const target = page.query.target ?? null;
+  const session = target === null ? null : (page.query.session ?? null);
+  const key = readingKey({ kind: "page-target", slug, opening: { target, session } });
+  const [observed, setObserved] = useState<{
+      key: string;
+      value?: PageTargetReading;
+      refusal?: string;
+    } | null>(null),
+    [outcome, setOutcome] = useState<{ key: string; ok: boolean; message: string } | null>(null),
     // D40: the bind in flight. The host lists the Pods before it answers (seconds), and until then
     // the form says so and takes no second press.
     [binding, setBinding] = useState(false);
-  // The Page's target is a Reading on the tab's one stream, as the Page chip reads it: the host serves
-  // it on arrival and again when the binding moves, so nothing here asks twice.
+  // Both views share one observation. Its key also fences retained frames on the tab's stream.
   useEffect(() => {
-    if (!slug || page.view) return;
-    return peReadings.subscribe({ kind: "page-target", slug }, (frame) => {
-      if (frame.kind === "failure") return setOutcome({ ok: false, message: frame.error });
-      if (frame.kind !== "snapshot") return;
-      const next = pageTargetReadingSchema.safeParse(frame.value);
-      if (next.success) setReading({ slug, value: next.data });
-      else setOutcome({ ok: false, message: next.error.message });
-    });
-  }, [slug, page.view]);
+    if (!slug) return;
+    let current = true;
+    const stop = peReadings.subscribe(
+      { kind: "page-target", slug, opening: { target, session } },
+      (frame) => {
+        if (!current) return;
+        if (frame.kind === "stale") return setObserved(null);
+        if (frame.stale) return;
+        if (frame.kind === "failure") return setObserved({ key, refusal: frame.error });
+        if (frame.kind !== "snapshot") return;
+        const next = pageTargetReadingSchema.safeParse(frame.value);
+        setObserved(
+          next.success ? { key, value: next.data } : { key, refusal: next.error.message },
+        );
+      },
+    );
+    return () => {
+      current = false;
+      stop();
+    };
+  }, [key, slug, target, session]);
+  const scoped = observed?.key === key ? observed : null;
+  const reading = scoped?.value ?? null;
+  const refusal = scoped?.refusal;
   const bind = async (choice: PageChoice) => {
     setOutcome(null);
     setBinding(true);
     try {
       await ctx.verb("bind").run(choice);
-      setOutcome({ ok: true, message: "Bound. The Page chip follows within 5 s." });
+      setOutcome({ key, ok: true, message: "Bound. The Page chip follows within 5 s." });
     } catch (error) {
-      setOutcome({ ok: false, message: String(error) });
+      setOutcome({ key, ok: false, message: String(error) });
     } finally {
       setBinding(false);
     }
@@ -52,6 +75,8 @@ export function BindBody({ ctx }: { ctx: BindContext }) {
             "Bind it from the chip". */}
         <PageBindingChip
           slug={slug}
+          reading={reading}
+          refusal={refusal}
           query={page.query}
           fragment={page.fragment}
           onBind={() => ctx.page.pose({ view: false }, "named")}
@@ -74,7 +99,7 @@ export function BindBody({ ctx }: { ctx: BindContext }) {
           { page: oneName(slug), view: true, query: page.query, fragment: page.fragment },
           carry,
         )}
-        reading={reading?.slug === slug ? reading.value : null}
+        reading={reading}
         documents={
           data
             ? inventoryOf(data.inventory.sessions).flatMap((session) =>
@@ -94,7 +119,7 @@ export function BindBody({ ctx }: { ctx: BindContext }) {
               )
             : null
         }
-        outcome={outcome}
+        outcome={refusal ? { ok: false, message: refusal } : outcome?.key === key ? outcome : null}
         binding={binding}
         // D40: a followed href reloads the document and aborts a bind in flight; the pose keeps it.
         onBack={() => ctx.page.pose({ view: true }, "named")}

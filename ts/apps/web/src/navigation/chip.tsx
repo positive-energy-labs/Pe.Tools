@@ -1,8 +1,6 @@
-import { useEffect, useState } from "react";
-import { pageTargetReadingSchema, routeAddress, type PageTargetReading } from "@pe/agent-contracts";
+import { routeAddress, type PageTargetReading } from "@pe/agent-contracts";
 import { useRouteSearch } from "@pe/web-kernel/route/activity";
 import { oneName } from "@pe/web-kernel/route/typed-route";
-import { peReadings } from "../host/resource-stream";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 
 /**
@@ -29,11 +27,15 @@ function writeConsent(write: PageTargetReading["write"]): { hint: string; unname
 /** SPA chrome owns consent. Page code never draws or answers this control. */
 export function PageBindingChip({
   slug,
+  reading,
+  refusal,
   query,
   fragment,
   onBind,
 }: {
   slug: string;
+  reading: PageTargetReading | null;
+  refusal?: string;
   /** The viewed Page's own query and fragment: the bind choice holds them for the way back. */
   query?: Record<string, string>;
   fragment?: string;
@@ -45,23 +47,6 @@ export function PageBindingChip({
   onBind?: () => void;
 }) {
   const { carry } = routeAddress("bind").read(useRouteSearch());
-  const [reading, setReading] = useState<PageTargetReading | null>(null);
-  const [refusal, setRefusal] = useState<string | null>(null);
-  useEffect(() => {
-    setReading(null);
-    // The Page's target is a Reading on the tab's one stream; the host serves it again when a
-    // thread head or the binding moves. A fenced or lost stream stops naming the document at once.
-    return peReadings.subscribe({ kind: "page-target", slug }, (frame) => {
-      const next =
-        frame.kind === "snapshot" && !frame.stale
-          ? pageTargetReadingSchema.safeParse(frame.value)
-          : null;
-      setReading(next?.success ? next.data : null);
-      if (next?.success) setRefusal(null);
-      else if (frame.kind === "failure") setRefusal(frame.error);
-      else if (next) setRefusal(next.error.message);
-    });
-  }, [slug]);
   const consent = writeConsent(reading?.write ?? null);
   return (
     <div className="flex min-w-0 items-center gap-2" aria-label="Page binding">
@@ -73,9 +58,7 @@ export function PageBindingChip({
         </TooltipHint>
       ) : (
         <TooltipHint
-          content={
-            reading?.write?.kind === "read" ? reading.write.refusal.reason : (refusal ?? undefined)
-          }
+          content={reading?.write?.kind === "read" ? reading.write.refusal.reason : refusal}
         >
           <span className="face-mono">{reading?.write?.kind ?? "unverified"}</span>
         </TooltipHint>

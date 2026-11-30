@@ -9,6 +9,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import type { PageTargetReading } from "@pe/agent-contracts";
+import { oneName } from "@pe/web-kernel/route/typed-route";
 type Frame = { kind: string; key: string; value?: unknown; error?: string };
 /** The tab's one stream, stood in: the chip holds one `page-target` key on it. */
 const stream = vi.hoisted(() => ({
@@ -24,7 +25,7 @@ vi.mock("#/host/resource-stream", () => ({
     },
   },
 }));
-import { PageBindingChip } from "../navigation/chip";
+import { BindBody } from "./mount";
 
 const writes: PageTargetReading = {
   page: "page:@pages/todo",
@@ -39,8 +40,12 @@ const writes: PageTargetReading = {
 };
 async function renderChip(entry = "/") {
   vi.stubGlobal("scrollTo", vi.fn());
+  const ctx = {
+    page: { read: () => ({ page: oneName("todo"), view: true, query: {}, fragment: "" }) },
+    value: {},
+  };
   const router = createRouter({
-    routeTree: createRootRoute({ component: () => <PageBindingChip slug="todo" /> }),
+    routeTree: createRootRoute({ component: () => <BindBody ctx={ctx as never} /> }),
     history: createMemoryHistory({ initialEntries: [entry] }),
   });
   await router.load();
@@ -55,7 +60,9 @@ afterEach(() => {
 const PAGE = "%7B%22kind%22%3A%22ids%22%2C%22ids%22%3A%5B%22name%3A%5B%5C%22todo%5C%22%5D%22%5D%7D";
 test("a Page pin names its document and preserves the viewer URL in its Bind link", async () => {
   await renderChip("/?target=project%3Aclinic&work=work-a");
-  expect(stream.requests).toEqual([{ kind: "page-target", slug: "todo" }]);
+  expect(stream.requests).toEqual([
+    { kind: "page-target", slug: "todo", opening: { target: null, session: null } },
+  ]);
   act(() => stream.send({ kind: "snapshot", key: "k", value: writes }));
   expect(await screen.findByText("MEP")).toBeTruthy();
   expect(screen.queryByRole("button")).toBeNull();
