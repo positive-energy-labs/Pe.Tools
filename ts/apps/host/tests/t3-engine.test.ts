@@ -283,15 +283,14 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
     );
 
     dispatch.mockClear();
-    get.mockReturnValueOnce(
-      Effect.succeed({
-        ...idle,
-        thread: {
-          ...idle.thread,
-          modelSelection: { instanceId: "claudeAgent", model: "sonnet" },
-        },
-      }),
-    );
+    const retired = Effect.succeed({
+      ...idle,
+      thread: {
+        ...idle.thread,
+        modelSelection: { instanceId: "claudeAgent", model: "sonnet" },
+      },
+    });
+    get.mockReturnValueOnce(retired).mockReturnValueOnce(retired);
     expect(
       yield* engine.handle.send({
         session,
@@ -303,8 +302,12 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
     ).toEqual({
       ok: false,
       refusal: "refused",
-      detail:
-        "This session uses the retired Claude instance. Choose Claude in the model picker to continue.",
+      detail: "This session uses the retired Claude instance. Start a new thread to use Claude.",
+    });
+    expect(yield* engine.handle.setModel({ session, model: "opus" })).toEqual({
+      ok: false,
+      refusal: "refused",
+      detail: "This session uses the retired Claude instance. Start a new thread to use Claude.",
     });
     expect(dispatch).not.toHaveBeenCalled();
   }),
@@ -648,6 +651,7 @@ effectTest(
           });
           const sent = yield* act(engine, "agent-session.send", {
             draftRevision: "roster",
+            model: fixtureModel,
             text: "Summarize the duct sizing work",
             context: {},
             attachments: [],
@@ -761,14 +765,8 @@ effectTest(
               context: {},
               attachments: [],
             };
-            const send = () =>
-              act(engine, "agent-session.send", message).pipe(
-                Effect.map(Schema.decodeUnknownSync(SendOutcome)),
-              );
-            expect(yield* send()).toEqual({
-              ok: false,
-              refusal: "refused",
-              detail: "Choose a model in the composer before starting a session.",
+            expect(yield* Effect.flip(act(engine, "agent-session.send", message))).toMatchObject({
+              status: 400,
             });
             yield* activateFixture(engine, binaryPath);
 
@@ -950,9 +948,22 @@ effectTest(
                 { id: "serviceTier", value: "fast" },
               ],
             };
+            const engineChange = yield* Effect.flip(
+              act(engine, "agent-session.set-model", {
+                session,
+                instanceId: "another-instance",
+                model: threadChoice.model,
+              }),
+            );
+            expect(engineChange).toMatchObject({ status: 400 });
+            expect((yield* engine.readSession(session)).model).toMatchObject(choice);
             expect(
               decodeOutcome(
-                yield* act(engine, "agent-session.set-model", { session, ...threadChoice }),
+                yield* act(engine, "agent-session.set-model", {
+                  session,
+                  model: threadChoice.model,
+                  options: threadChoice.options,
+                }),
               ),
             ).toEqual({ ok: true, value: threadChoice });
             yield* waitView(
@@ -965,7 +976,7 @@ effectTest(
             );
             expect(
               decodeOutcome(
-                yield* act(engine, "agent-session.set-model", { session, ...alternate }),
+                yield* act(engine, "agent-session.set-model", { session, model: alternate.model }),
               ),
             ).toEqual({ ok: true, value: alternate });
             yield* waitView(engine, session, (view) => view.model.model === alternate.model);
@@ -973,6 +984,7 @@ effectTest(
             const first = yield* act(engine, "agent-session.send", {
               ...message,
               draftRevision: "another-draft",
+              model: fixtureModel,
             });
             const next = Schema.decodeUnknownSync(SendOutcome)(first);
             if (!next.ok) throw Error(JSON.stringify(next));
@@ -1114,7 +1126,7 @@ const sendFixture = Effect.fn("T3Engine.sendFixture")(function* (
   session?: SessionRef,
 ) {
   const sent = yield* engine.handle.send({
-    session,
+    ...(session ? { session } : { model: fixtureModel }),
     draftRevision: text,
     text,
     attachments: [],
@@ -1186,7 +1198,7 @@ effectTest(
               body: JSON.stringify({
                 draftRevision: crypto.randomUUID(),
                 text: `Keep running in ${key}`,
-                session,
+                ...(session ? { session } : { model: fixtureModel }),
                 attachments: [],
                 context: { viewer: { path: "/fans", documentKey: key } },
               }),
@@ -1434,6 +1446,7 @@ effectTest(
               workLinks: ["fixture-work"],
             };
             const firstDraft = {
+              model: fixtureModel,
               draftRevision: crypto.randomUUID(),
               text: "Say PEA_FIXTURE",
               attachments: [staged.value],
@@ -1608,6 +1621,7 @@ effectTest(
                 );
               const rootSend = yield* engine.handle.send({
                 draftRevision: "root",
+                model: fixtureModel,
                 text: "Keep running root",
                 attachments: [],
                 context: {},

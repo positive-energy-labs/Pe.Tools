@@ -2,7 +2,7 @@ import {
   type AgentHandle,
   type AssetPort,
   MessageDraft,
-  ModelChoice,
+  type ModelChoice,
   SendInput,
   type RunRef,
   type SessionRef,
@@ -13,7 +13,6 @@ import { Schema, type Effect } from "effect";
 const Editor = Schema.Struct({ ...MessageDraft.fields, revision: Schema.String });
 const Draft = Schema.Struct({
   normal: Editor,
-  model: Schema.optionalKey(ModelChoice),
   submission: Schema.optionalKey(SendInput),
 });
 type Draft = typeof Draft.Type;
@@ -29,7 +28,7 @@ type Intent =
   | { kind: "patch"; value: Partial<MessageDraft>; revision: string }
   | { kind: "chooseModel"; choice: ModelChoice }
   | { kind: "stage"; files: readonly File[] }
-  | { kind: "submit"; context?: MessageDraft["context"] }
+  | { kind: "submit"; context?: MessageDraft["context"]; model?: ModelChoice }
   | { kind: "stop"; run: RunRef };
 
 const editor = (value: MessageDraft = { text: "", attachments: [], context: {} }): Editor => ({
@@ -121,7 +120,6 @@ export function createComposer(deps: {
                 : undefined;
     return {
       editor: normal,
-      model: slot.draft.model,
       primary,
       stopRun: session?.delivery.busy && !slot.stopping ? session.delivery.run : undefined,
       disabled: refusal !== undefined,
@@ -166,18 +164,19 @@ export function createComposer(deps: {
   };
   async function dispatch({ key, intent }: { key: DraftKey; intent: Intent }) {
     const slot = slotOf(key);
-    const session = deps.readSession(key);
     const { normal } = slot.draft;
     switch (intent.kind) {
       case "chooseModel":
         if (!view(key).canChooseModel) return;
-        if ("local" in key) {
-          slot.error = undefined;
-          write(key, slot, { normal: editor(normal), model: intent.choice });
-          return;
-        }
         return run(slot, "pending", async () => {
-          requireAccepted(await deps.agent.setModel({ ...intent.choice, session: key.session }));
+          const { model, options } = intent.choice;
+          requireAccepted(
+            await deps.agent.setModel(
+              "session" in key
+                ? { session: key.session, model, ...(options === undefined ? {} : { options }) }
+                : intent.choice,
+            ),
+          );
         });
       case "patch":
         if (normal.revision === intent.revision) patch(key, slot, intent.value);
@@ -211,12 +210,15 @@ export function createComposer(deps: {
         const { text, attachments, context, revision: draftRevision } = normal;
         const input = { text: text.trim(), attachments, context, draftRevision };
         return run(slot, "pending", async () => {
-          const submission: typeof SendInput.Type = slot.draft.submission ?? {
-            ...input,
-            context: { ...context, ...intent.context },
-            ...(session ? { session: session.ref } : {}),
-            ...(!session && slot.draft.model ? { model: slot.draft.model } : {}),
-          };
+          const fields = { ...input, context: { ...context, ...intent.context } };
+          const submission: typeof SendInput.Type | undefined =
+            slot.draft.submission ??
+            ("session" in key
+              ? { ...fields, session: key.session }
+              : intent.model
+                ? { ...fields, model: intent.model }
+                : undefined);
+          if (!submission) throw Error("Choose a model before starting a thread.");
           if (!slot.draft.submission) write(key, slot, { ...slot.draft, submission });
           const response = await deps.agent.send(submission);
           if (

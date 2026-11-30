@@ -55,6 +55,8 @@ function mount({
   catalog = CATALOG,
   engine = [],
   providers = [],
+  isNew = false,
+  localKeys = ["new"],
   model = instance as {
     instanceId: string;
     model: string;
@@ -66,6 +68,8 @@ function mount({
   catalog?: AgentModels;
   engine?: ComposerCommands;
   providers?: unknown[];
+  isNew?: boolean;
+  localKeys?: string[];
   model?: { instanceId: string; model: string; options?: { id: string; value: string }[] };
 } = {}) {
   vi.stubGlobal(
@@ -76,7 +80,9 @@ function mount({
       unobserve() {}
     },
   );
-  const catalogs = new Set<(frame: { kind: "stale"; key: string }) => void>();
+  const catalogs = new Set<
+    (frame: Parameters<Parameters<typeof peReadings.subscribe>[1]>[0]) => void
+  >();
   vi.spyOn(peReadings, "subscribe").mockImplementation((request, accept) => {
     const at = readingKey(request);
     if (request.kind === "agent-models") {
@@ -109,22 +115,22 @@ function mount({
   };
   const stored = JSON.stringify({ normal: { ...draft, revision: "seed" } });
   const controller = createComposer({
-    readSession: () => session,
+    readSession: () => (isNew ? undefined : session),
     agent,
     assets: { stage: async () => ({ ok: true, value: AssetRef.make("staged") }) },
     storage: { getItem: () => stored, setItem() {} },
     onCreated() {},
   });
   const handle = { value: { state: "ready" as const, value: CHAT_SEEDS.attach.readings } };
-  function Box() {
+  function Box({ local }: { local: string }) {
     return (
       <ComposerDrawing
-        composer={useComposer(controller, key)}
+        composer={useComposer(controller, isNew ? { local } : key)}
         handle={handle}
-        session={session}
+        {...(isNew ? {} : { session })}
         messages={[]}
         remote
-        draft={false}
+        draft={isNew}
         openSession={() => {}}
       />
     );
@@ -132,16 +138,68 @@ function mount({
   const registry = AtomRegistry.make();
   render(
     <RegistryContext.Provider value={registry}>
-      <Box />
+      {localKeys.map((local) => (
+        <Box key={local} local={local} />
+      ))}
     </RegistryContext.Provider>,
   );
-  const message = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+  const messages = screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  const message = messages[0]!;
   const staleCatalog = () => {
     const at = readingKey({ kind: "agent-models" });
     act(() => catalogs.forEach((accept) => accept({ kind: "stale", key: at })));
   };
-  return { agent, message, staleCatalog, editor: () => controller.view(key).editor };
+  const publishDefault = (defaultModel: AgentModels["defaultModel"]) =>
+    act(() =>
+      catalogs.forEach((accept) =>
+        accept({
+          kind: "snapshot",
+          key: readingKey({ kind: "agent-models" }),
+          value: { ...catalog, defaultModel },
+        }),
+      ),
+    );
+  return {
+    agent,
+    message,
+    messages,
+    publishDefault,
+    staleCatalog,
+    editor: () => controller.view(key).editor,
+  };
 }
+
+test("two open unsent drafts show and send the same newly saved default", async () => {
+  const saved = { ...instance, model: "second-model" };
+  const { agent, messages, publishDefault } = mount({
+    isNew: true,
+    localKeys: ["one", "two"],
+    catalog: {
+      ...CATALOG,
+      models: [
+        ...CATALOG.models,
+        { ...saved, provider: "First", label: "Second model", enabled: true },
+      ],
+    },
+  });
+  expect(await screen.findAllByRole("button", { name: /current First model/ })).toHaveLength(2);
+  publishDefault(saved);
+  expect(await screen.findAllByRole("button", { name: /current Second model/ })).toHaveLength(2);
+  for (const [i, message] of messages.entries()) {
+    fireEvent.change(message, { target: { value: `Draft ${i}` } });
+    fireEvent.keyDown(message, { key: "Enter" });
+  }
+  await waitFor(() => expect(agent.send).toHaveBeenCalledTimes(2));
+  expect(agent.send).toHaveBeenNthCalledWith(
+    1,
+    expect.objectContaining({ text: "Draft 0", model: saved }),
+  );
+  expect(agent.send).toHaveBeenNthCalledWith(
+    2,
+    expect.objectContaining({ text: "Draft 1", model: saved }),
+  );
+  for (const [input] of agent.send.mock.calls) expect(input).not.toHaveProperty("session");
+});
 
 test("a status prefill never costs the draft: only composer commands are offered over it", async () => {
   const draft = {
@@ -169,8 +227,9 @@ test("two instances that share a name stay two engines, told apart, each with it
   const sonnet = { provider: "Claude", model: "sonnet", label: "Claude Sonnet" };
   const lane = (credential: string) => ({ credential, gateway: "", pending: false });
   const { agent } = mount({
+    isNew: true,
     catalog: {
-      defaultModel: instance,
+      defaultModel: { instanceId: "claude-a", model: "sonnet" },
       models: [
         { ...sonnet, instanceId: "claude-a", enabled: false },
         { ...sonnet, instanceId: "claude-b", enabled: true },
@@ -184,11 +243,9 @@ test("two instances that share a name stay two engines, told apart, each with it
     ],
   });
   fireEvent.click(await screen.findByRole("button", { name: /^Choose a model/ }));
-  // The unavailable current instance no longer hides the enabled one.
-  expect(
-    await screen.findByRole("option", { name: "Claude, firm key, direct", selected: true }),
-  ).toBeTruthy();
-  const other = screen.getByRole("option", { name: "Claude, your key, direct" });
+  // The saved unavailable model is not shown as chosen.
+  expect(screen.getByRole("button", { name: "Choose a model" })).toBeTruthy();
+  const other = await screen.findByRole("option", { name: "Claude, your key, direct" });
   expect(other.querySelector("[data-provider]")?.getAttribute("data-provider")).toBe("codex");
   fireEvent.click(other);
   const model = await screen.findByRole("option", { name: /Claude Sonnet/ });
@@ -283,9 +340,11 @@ test("a trait is picked on a ready catalog only, drops options the model no long
   fireEvent.click(await screen.findByRole("option", { name: /^\/reasoning/ }));
   fireEvent.click(await screen.findByRole("option", { name: "Low" }));
   await waitFor(() =>
-    expect(agent.setModel).toHaveBeenLastCalledWith(
-      expect.objectContaining({ ...instance, options: [{ id: "effort", value: "low" }] }),
-    ),
+    expect(agent.setModel).toHaveBeenLastCalledWith({
+      session: ref,
+      model: instance.model,
+      options: [{ id: "effort", value: "low" }],
+    }),
   );
   fireEvent.click(await screen.findByRole("button", { name: "Use the model's defaults" }));
   await waitFor(() =>
@@ -334,6 +393,14 @@ test("/model sonnet opens the model rung searching sonnet; a row is offered as i
   expect(reasoning.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(reasoning);
   expect(message.value).toBe("/rea");
+});
+
+test("/engine in an existing thread opens its Model level without an engine filter", async () => {
+  const { message } = mount();
+  fireEvent.change(message, { target: { value: "/engine other" } });
+  fireEvent.keyDown(message, { key: "Enter" });
+  expect(await screen.findByRole("option", { name: "First model", selected: true })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Open Pea settings" })).toBeTruthy();
 });
 
 test("the strip's list filters by kind, and a model mention's source turn is its own action", async () => {

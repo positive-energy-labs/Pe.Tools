@@ -5,7 +5,7 @@ import {
   type ReadingFrame,
   type ReadingRequest,
 } from "@pe/agent-contracts";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, type SchemaAST } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import {
@@ -119,8 +119,11 @@ export function observeEngine(
   });
 }
 
-const decodeBody = <A>(codec: Schema.ConstraintDecoder<A, never>) =>
-  HttpServerRequest.schemaBodyJson(codec).pipe(
+const decodeBody = <A>(
+  codec: Schema.ConstraintDecoder<A, never>,
+  options?: SchemaAST.ParseOptions,
+) =>
+  HttpServerRequest.schemaBodyJson(codec, options).pipe(
     Effect.mapError(
       () =>
         new InvalidRead({
@@ -143,7 +146,7 @@ export const sessionDoor = Effect.fn("T3Engine.sessionDoor")(function* (
     });
   switch (id) {
     case "agent-session.send": {
-      const input = yield* decodeBody(SendInput);
+      const input = yield* decodeBody(SendInput, { onExcessProperty: "error" });
       const outcome = yield* engine.handle.send(input);
       return HttpServerResponse.jsonUnsafe(
         yield* Schema.encodeEffect(SendOutcome)(outcome).pipe(Effect.orDie),
@@ -164,7 +167,7 @@ export const sessionDoor = Effect.fn("T3Engine.sessionDoor")(function* (
       );
     }
     case "agent-session.set-model": {
-      const input = yield* decodeBody(SetModelInput);
+      const input = yield* decodeBody(SetModelInput, { onExcessProperty: "error" });
       const outcome = yield* engine.handle.setModel(input);
       return HttpServerResponse.jsonUnsafe(
         yield* Schema.encodeEffect(SetModelOutcome)(outcome).pipe(Effect.orDie),

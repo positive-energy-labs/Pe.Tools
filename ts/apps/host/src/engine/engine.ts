@@ -62,6 +62,8 @@ const samePath = (left: string, right: string) => {
 const stableId = (...parts: string[]) =>
   createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 const wireJson = Schema.decodeUnknownEffect(Schema.Json);
+const retiredClaude =
+  "This session uses the retired Claude instance. Start a new thread to use Claude.";
 const waitBeforeRetry = Effect.sleep("750 millis");
 const creation = { createdBy: "user", creationSource: "web" } as const;
 const imageMimeTypes = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"]);
@@ -686,21 +688,15 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     models: AgentModels["models"],
     selection: typeof Wire.ModelSelection.Type | undefined,
   ) => {
-    if (selection && !gateway?.routes.has(selection.instanceId))
-      return selection.instanceId === builtInClaude ? undefined : selection;
-    if (!gateway) return undefined;
-    if (
-      selection &&
-      models.some(
+    if (selection)
+      return models.some(
         ({ instanceId, model, enabled }) =>
           enabled && instanceId === selection.instanceId && model === selection.model,
       )
-    )
-      return selection;
+        ? selection
+        : undefined;
     const first = models.find(
-      ({ instanceId, enabled }) =>
-        enabled &&
-        (selection ? instanceId === selection.instanceId : gateway.routes.has(instanceId)),
+      ({ instanceId, enabled }) => enabled && gateway?.routes.has(instanceId),
     );
     return first ? { instanceId: first.instanceId, model: first.model } : undefined;
   };
@@ -855,12 +851,22 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     return project;
   });
 
-  const setModel = Effect.fn("T3Engine.setModel")(function* ({
-    session,
-    ...choice
-  }: Parameters<AgentHandle["setModel"]>[0]) {
-    if (session && (yield* view(session)).archived)
-      return refuse("closed", "The session is archived");
+  const setModel = Effect.fn("T3Engine.setModel")(function* (
+    input: Parameters<AgentHandle["setModel"]>[0],
+  ) {
+    const { session } = input;
+    let choice: ModelChoice;
+    if (session !== undefined) {
+      const thread = yield* view(session);
+      if (thread.archived) return refuse("closed", "The session is archived");
+      if (thread.modelSelection.instanceId === builtInClaude)
+        return refuse("refused", retiredClaude);
+      choice = {
+        instanceId: thread.modelSelection.instanceId,
+        model: input.model,
+        ...(input.options === undefined ? {} : { options: input.options }),
+      };
+    } else choice = input;
     const problem = checkModel(yield* readCatalog(), choice, "This model is no longer offered");
     if (problem) return refuse("refused", problem);
     if (session) {
@@ -932,10 +938,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       return refuse("refused", "Pea is still running. Stop or wait before sending.");
     if (!admitted) return refuse("unavailable", "A send is already settling. Try again shortly.");
     if (current?.modelSelection.instanceId === builtInClaude)
-      return refuse(
-        "refused",
-        "This session uses the retired Claude instance. Choose Claude in the model picker to continue.",
-      );
+      return refuse("refused", retiredClaude);
     if (current && gateway?.routes.has(current.modelSelection.instanceId)) {
       const catalog = yield* readCatalog();
       if (!offeredModel(catalog, current.modelSelection))
@@ -945,40 +948,20 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         );
     }
     const message = { messageId, ...(yield* prepareMessage(input, messageId, current)) };
-    if (!input.session) {
-      const project = yield* ensureProject();
-      const saved = project.defaultModelSelection ?? options.model;
-      const useGatewayDefault =
-        !input.model && gateway && (!saved || gateway.routes.has(saved.instanceId));
-      const current =
-        useGatewayDefault || (input.model && input.model.instanceId !== builtInClaude)
-          ? yield* readCatalog()
-          : undefined;
-      const modelSelection =
-        input.model ??
-        (useGatewayDefault && current ? selectDefault(current.models, saved) : saved);
-      if (!modelSelection)
-        return refuse(
-          "refused",
-          useGatewayDefault && current
-            ? current.reading
-              ? "The gateway has no available model for the applied credential."
-              : "The gateway did not answer the model-list request."
-            : "Choose a model in the composer before starting a session.",
-        );
+    if (input.session === undefined) {
+      const modelSelection = input.model;
       if (modelSelection.instanceId === builtInClaude)
         return refuse(
           "refused",
-          "The default Claude instance has been retired. Choose Claude in the model picker.",
+          "The built-in Claude instance has been retired. Choose Claude in the model picker.",
         );
-      if (input.model && current) {
-        const problem = checkModel(
-          current,
-          input.model,
-          "This model or its options are no longer offered",
-        );
-        if (problem) return refuse("refused", problem);
-      }
+      const problem = checkModel(
+        yield* readCatalog(),
+        modelSelection,
+        "This model or its options are no longer offered",
+      );
+      if (problem) return refuse("refused", problem);
+      const project = yield* ensureProject();
       const initialMessage = yield* wireJson(message);
       const launched = yield* rpc["orchestration.launchThread"]({
         commandId,

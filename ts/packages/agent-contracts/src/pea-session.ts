@@ -241,20 +241,26 @@ export type Outcome<A> =
   | { readonly ok: true; readonly value: A }
   | { readonly ok: false; readonly refusal: typeof Refusal.Type; readonly detail: string };
 
-export const SendInput = Schema.Struct({
-  session: optional(SessionRef),
-  model: optional(ModelChoice),
+const sendFields = {
   draftRevision: Schema.String,
   text: Schema.String,
   attachments: Schema.Array(AssetRef),
   context: PeContext,
-});
+};
+export const SendInput = Schema.Union([
+  Schema.Struct({ ...sendFields, session: SessionRef, model: optional(Schema.Never) }),
+  Schema.Struct({ ...sendFields, session: optional(Schema.Never), model: ModelChoice }),
+]);
 export const CancelInput = Schema.Struct({ session: SessionRef, run: optional(RunRef) });
 export const ForkInput = Schema.Struct({ session: SessionRef, at: optional(MessageRef) });
-export const SetModelInput = Schema.Struct({
-  session: optional(SessionRef),
-  ...ModelChoice.fields,
-});
+export const SetModelInput = Schema.Union([
+  Schema.Struct({
+    session: SessionRef,
+    model: ModelChoice.fields.model,
+    options: ModelChoice.fields.options,
+  }),
+  ModelChoice,
+]);
 export const SetModelOutcome = Outcome(ModelChoice);
 export const SendOutcome = Outcome(
   Schema.Struct({
@@ -309,7 +315,11 @@ export interface AgentHandle {
   send(input: typeof SendInput.Type): Effect.Effect<typeof SendOutcome.Type>;
   cancel(input: typeof CancelInput.Type): Effect.Effect<typeof CancelOutcome.Type>;
   fork(input: typeof ForkInput.Type): Effect.Effect<typeof ForkOutcome.Type>;
-  setModel(input: typeof SetModelInput.Type): Effect.Effect<typeof SetModelOutcome.Type>;
+  setModel(
+    input:
+      | (Extract<typeof SetModelInput.Type, { session: SessionRef }> & { instanceId?: never })
+      | (ModelChoice & { session?: never }),
+  ): Effect.Effect<typeof SetModelOutcome.Type>;
   organize(input: typeof OrganizeInput.Type): Effect.Effect<typeof OrganizeOutcome.Type>;
 }
 

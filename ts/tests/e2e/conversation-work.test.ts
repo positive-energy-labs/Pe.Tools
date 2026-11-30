@@ -39,6 +39,128 @@ type Network = {
   at: number;
 };
 
+async function pickerJourney() {
+  const {
+    CONVERSATION_WORK_ARTIFACT_DIR: dir,
+    WEB_BASE_URL: base,
+    CDP_PORT,
+    CDP_TARGET,
+  } = process.env;
+  if (!dir || !base || !CDP_PORT || !CDP_TARGET)
+    throw Error("PRECONDITION: use the owned conversation-work launcher");
+  const custody = JSON.parse(await readFile(join(dir, "custody.json"), "utf8"));
+  expect(custody.mode).toBe("owned-source-no-revit-no-tray");
+  expect(custody.inference).toBe("substituted-t3-provider");
+  expect(custody.hostSource).toMatchObject({ commit: git("rev-parse", "HEAD"), productDirty: "" });
+  const seed = JSON.parse(await readFile(join(dir, "seed.json"), "utf8"));
+  const draftUrl = new URL(seed.workUrl, base).href;
+  const p = await connect(Number(CDP_PORT), CDP_TARGET);
+  try {
+    const message = 'textarea[aria-label="Message"],input[aria-label="Message"]';
+    const composerVisible = () =>
+      p.read<boolean>(
+        `[...document.querySelectorAll(${JSON.stringify(message)})].some(${visible})`,
+      );
+    const reveal = async () => {
+      await p.until(
+        async () =>
+          (await composerVisible()) ||
+          (await p.has(/^Expand chat$/i)) ||
+          (await p.has(/^Expand pea$/i)),
+        "the browser finishes loading the Pea controls",
+        60_000,
+      );
+      if (!(await composerVisible()) && (await p.has(/^Expand pea$/i)))
+        await p.click(/^Expand pea$/i);
+      await p.click(/^Expand chat$/i, undefined, composerVisible);
+    };
+    const picker = /^Choose a model/;
+    const options = '[data-list-popup] [role="listbox"]';
+    const selected = /^Choose a model, current Fixture Alternate$/i;
+    await p.open(draftUrl);
+    await reveal();
+    expect(new URL(await p.url()).searchParams.has("thread")).toBe(false);
+    await p.click(/^Tool: .*choose a Place$/i);
+    await p.until(() => p.has(/^Settings$/i, options), "Settings appears in the tool picker");
+    await p.dump(dir, "picker-sticky-tools");
+    await p.press("Escape");
+    await p.click(picker);
+    await p.click(/^Pea journey fixture$/i, options);
+    await p.click(/^Fixture Alternate$/i, options);
+    await p.until(() => p.has(selected), "the project publishes the saved choice");
+    if (await p.has("Open Pea settings")) await p.click(picker);
+
+    await p.clickAt(message);
+    const prompt = "Check picker persistence";
+    await p.type(prompt);
+    await p.click(/^send$/i);
+    const firstThread = await p.until(async () => {
+      const address = new URL(await p.url());
+      return address.searchParams.has("thread") ? address.href : undefined;
+    }, "Send creates a thread");
+    await p.until(
+      () =>
+        p.evaluate((text) => {
+          const transcript = document.querySelector("[data-chat-transcript]")?.textContent;
+          return transcript?.includes(text) && transcript.includes("PEA_FIXTURE");
+        }, prompt),
+      "the fixture answers the first thread",
+    );
+
+    await p.open(draftUrl);
+    await reveal();
+    expect(new URL(await p.url()).searchParams.has("thread")).toBe(false);
+    await p.until(() => p.has(selected), "the next draft starts with the saved choice");
+    await p.until(
+      () =>
+        p.evaluate(() =>
+          Boolean(
+            document.querySelector('button[aria-label^="Choose a model"] [data-provider="codex"]'),
+          ),
+        ),
+      "the new draft shows the selected engine's mark",
+    );
+    await p.dump(dir, "picker-sticky-new-thread");
+
+    await p.open(firstThread);
+    await reveal();
+    await p.click(picker);
+    await p.until(
+      () =>
+        p.evaluate(
+          () =>
+            document
+              .querySelector('[data-list-popup] [role="option"][aria-selected="true"]')
+              ?.textContent?.includes("Fixture Alternate") === true,
+        ),
+      "the first thread opens directly on its selected model",
+    );
+    expect(await p.has(/^Pea journey fixture$/i, options)).toBe(false);
+    await p.dump(dir, "picker-sticky-existing-thread");
+    await p.click("Open Pea settings");
+    await p.until(
+      () =>
+        p.evaluate(() =>
+          Boolean(
+            document.querySelector('[aria-label="Pea providers"] button[aria-expanded="true"]'),
+          ),
+        ),
+      "the picker opens the Pea providers section",
+    );
+    const address = new URL(await p.url());
+    await writeFile(join(dir, "picker-sticky-settings-url.txt"), address.href);
+    expect(address.pathname).toBe("/settings");
+    // Settings writes its typed section as JSON text in the query.
+    expect(address.searchParams.get("section")).toBe(JSON.stringify("pea"));
+    await p.dump(dir, "picker-sticky-settings");
+  } catch (error) {
+    await p.dump(dir, "picker-sticky-failure").catch(() => {});
+    throw error;
+  } finally {
+    await p.close();
+  }
+}
+
 test("real conversation Work cutover retains authored cells, draft, Places and one quiet shared Reading", async () => {
   const dir = process.env.CONVERSATION_WORK_ARTIFACT_DIR;
   if (!dir) throw Error("PRECONDITION: CONVERSATION_WORK_ARTIFACT_DIR is required");
@@ -1406,3 +1528,5 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
     await page.close();
   }
 });
+
+test("picker remembers the new-thread choice and locks the existing engine", pickerJourney);

@@ -115,6 +115,24 @@ it("the server refuses invalid input before dispatch and invalid output before p
   expect(await output.json()).toMatchObject({ error: { code: "route.output" } });
 });
 
+it("the send door requires either a session or a model", async () => {
+  const fields = { draftRevision: "draft", text: "hello", attachments: [], context: {} };
+  const model = { instanceId: "codex", model: "fixture" };
+  const handle = async () => Response.json({ ok: true, value: { session: "thread" } });
+  for (const [destination, status] of [
+    [{}, 400],
+    [{ session: "thread", model }, 400],
+    [{ model }, 200],
+    [{ session: "thread" }, 200],
+  ] as const) {
+    const request = new Request("http://host/pe/agent-sessions/send", {
+      method: "POST",
+      body: JSON.stringify({ ...fields, ...destination }),
+    });
+    expect((await servePeRoute(request, handle)).status).toBe(status);
+  }
+});
+
 it("every action control is in the HTTP contract", async () => {
   const { actionControls } = await import("./semantic-actions.ts");
   for (const key of Object.keys(actionControls).filter((key) => key !== "action.read"))
