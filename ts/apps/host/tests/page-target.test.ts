@@ -23,6 +23,7 @@ import {
   retireContext,
 } from "../src/control.ts";
 import { guardSave } from "../src/guards.ts";
+import { scratchPageDescriptors } from "../src/page-libraries.ts";
 import { createPagesHandler, type LiveSession, type PageLive } from "../src/pages-route.ts";
 import { asCaller } from "./callers.ts";
 
@@ -258,5 +259,33 @@ test("two Places of one Page share one log, each row stamped with its Place's do
   expect(await (await append(null, { type: "note", n: 3 })).json()).toMatchObject({
     seq: 3,
     document: null,
+  });
+});
+
+test("a Page declares what it needs; none declared needs nothing, a misspelt need asks for a document", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pe-page-needs-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const declared: Record<string, string> = {
+    plain: "<title>Plain</title>",
+    doc: '<meta name="pe-needs" content="document">',
+    proj: "<meta name='pe-needs' content=' project '>",
+    fam: '<META NAME="pe-needs" CONTENT="family">',
+    none: '<meta name="pe-needs" content="none">',
+    typo: '<meta name="pe-needs" content="famly">',
+  };
+  for (const [slug, html] of Object.entries(declared)) {
+    await mkdir(join(root, slug), { recursive: true });
+    await writeFile(join(root, slug, "index.html"), html);
+  }
+  const needs = Object.fromEntries(
+    (await scratchPageDescriptors(root)).map((page) => [page.slug, page.needs]),
+  );
+  expect(needs).toEqual({
+    plain: "none",
+    doc: "document",
+    proj: "project",
+    fam: "family",
+    none: "none",
+    typo: "document",
   });
 });

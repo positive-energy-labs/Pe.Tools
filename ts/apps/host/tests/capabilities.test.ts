@@ -180,7 +180,7 @@ test("one admitted content snapshot publishes exact skill bytes and retains froz
       entrypoints: [{ sourcePath: "src/Census.cs" }],
     }),
     "src/Census.cs": "original script\r\n",
-    "pages/tour/index.html": "<title>Tour</title>",
+    "pages/tour/index.html": '<meta name="pe-needs" content="family"><title>Tour</title>',
     "skills/check/SKILL.md": "---\nname: check\ndescription: Check things.\n---\nexact\r\n",
     "skills/check/support.txt": "support\r\n",
     "settings/checks.json": "{}\r\n",
@@ -222,7 +222,12 @@ test("one admitted content snapshot publishes exact skill bytes and retains froz
     });
     const script = catalog.capabilities.find((c) => c.key === "script:@shelf-test/src/Census.cs")!;
     const page = catalog.capabilities.find((c) => c.key === "page:@shelf-test/pages/tour")!;
-    expect(page.projection).toEqual({ openUrl: "/pages/shelf-test--tour/", pane: "page" });
+    // The Page's declared need rides its pe_find row (ADR 0062): the plus and Pea read it there.
+    expect(page.projection).toEqual({
+      openUrl: "/pages/shelf-test--tour/",
+      pane: "page",
+      pageNeeds: "family",
+    });
     expect(catalog.diagnostics).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
