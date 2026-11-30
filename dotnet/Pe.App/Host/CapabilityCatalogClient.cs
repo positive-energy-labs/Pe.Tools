@@ -113,10 +113,10 @@ internal static class CapabilityCatalogClient {
             ? uri
             : null;
 
-    private static async Task<Uri> ResolveHostAsync(CancellationToken ct) =>
+    internal static async Task<Uri> ResolveHostAsync(CancellationToken ct) =>
         new(await Task.Run(() => HostEndpoint.ResolveHostBaseUrl(), ct).WaitAsync(ct).ConfigureAwait(false));
 
-    private static HttpRequestMessage Request(HttpMethod method, Uri uri, CapabilityTarget target) {
+    internal static HttpRequestMessage Request(HttpMethod method, Uri uri, CapabilityTarget target) {
         var service = HostEndpoint.RuntimeServiceName;
         // Mirror hostContextTokenPath. The host mints this local operator credential beside its service receipt.
         var credential = Path.Combine(ProductRuntimeLayout.Current.State.RootPath, "service", $"{service}.context");
@@ -135,10 +135,13 @@ internal static class CapabilityCatalogClient {
         return request;
     }
 
-    private static async Task<JObject> SendAsync(HttpRequestMessage request, CancellationToken ct) {
+    internal static async Task<JObject> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+        (JObject)await SendJsonAsync(request, ct).ConfigureAwait(false);
+
+    internal static async Task<JToken> SendJsonAsync(HttpRequestMessage request, CancellationToken ct) {
         using var response = await Http.SendAsync(request, ct).ConfigureAwait(false);
         var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        if (response.IsSuccessStatusCode) return JObject.Parse(body);
+        if (response.IsSuccessStatusCode) return JToken.Parse(body);
         throw TsHostCallException.FromProblemJson(request.RequestUri!.AbsolutePath, (int)response.StatusCode, body);
     }
 }

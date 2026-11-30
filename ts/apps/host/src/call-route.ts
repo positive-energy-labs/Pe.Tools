@@ -89,7 +89,7 @@ import {
   gatewayTarget,
   requireEligibleCaller,
 } from "./gateway-catalog.ts";
-import { resolveRibbonPage } from "./ribbon-settings.ts";
+import { readRibbon, resolveRibbonPage } from "./ribbon-settings.ts";
 import { httpProblems, isDoorFailure } from "./http-problems.ts";
 import { HostInputContext } from "./input-context.ts";
 import type { InstancesActionDependencies } from "./instances-actions.ts";
@@ -1265,6 +1265,10 @@ const localEntries = {
   "settings.tiers.read": Effect.fnUntraced(function* ({ request, scope, bridge }: LocalCall) {
     const { owner } = yield* decodeRequest("settings.tiers.read", request);
     return { tiers: readSettingTiers(owner, (yield* targetHomes(bridge, scope)).pointer) };
+  }),
+  "toolbar.ribbon.read": Effect.fnUntraced(function* ({ request, scope, bridge }: LocalCall) {
+    const key = "toolbar.ribbon.read";
+    return yield* readRibbon(yield* decodeRequest(key, request), scope, bridge);
   }),
   "settings.tiers.write": Effect.fnUntraced(function* ({
     request,

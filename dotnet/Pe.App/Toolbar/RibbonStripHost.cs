@@ -1,10 +1,12 @@
 using Autodesk.Windows;
 using Microsoft.Web.WebView2.Core;
+using Pe.App.Host;
+using Pe.Revit.Ui.Core;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
-using System.Windows.Threading;
+using UIApplication = Autodesk.Revit.UI.UIApplication;
 
 namespace Pe.App.Toolbar;
 
@@ -21,6 +23,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     private FrameworkElement? _leadingControl;
     private Uri? _destination;
     private ToolbarPageView? _page;
+    private ToolbarFocusRequest? _focus;
     private bool _removed;
 
     internal RibbonStripHost(ToolbarWebViews owner, string title) {
@@ -47,22 +50,66 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             AddLeadingControl(layout, leadingControl);
         }
         this._leadingControl = leadingControl;
+        if (!ToolbarPageNavigation.MatchesDestination(destination, this._destination))
+            this._focus?.Cancel();
         this._destination = destination;
         this.UpdatePage();
         this._panel.IsVisible = destination is not null || leadingControl is not null;
     }
 
-    internal async Task<bool> FocusPageAsync(nint revitWindow) {
+    internal Task<bool> FocusPageAsync(UIApplication app, CapabilityTarget target, nint revitWindow) {
         this._owner.Dispatcher.VerifyAccess();
-        if (this._tab is null || this._destination is null || !this._panel.IsVisible ||
-            !StripPageFocus.IsForeground(revitWindow)) return false;
-        this._tab.IsActive = true;
-        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-        if (!StripPageFocus.IsForeground(revitWindow) ||
-            this._tab is not { IsActive: true } || !this._panel.IsVisible ||
-            this._page is not { IsVisible: true } page || this._window is not { } window) return false;
-        return await StripPageFocus.FocusPageAsync(page, window.Handle);
+        var ct = this._owner.BeginFocus();
+        if (this._destination is not { } destination || !StripPageFocus.IsForeground(revitWindow))
+            return Task.FromResult(false);
+        var origin = StripPageFocus.CaptureOrigin();
+        return this._owner.Dispatcher.InvokeAsync<Task<bool>>(
+            () => this.FocusWhenReadyAsync(app, target, destination, revitWindow, origin, ct)).Task.Unwrap();
     }
+
+    private async Task<bool> FocusWhenReadyAsync(UIApplication app, CapabilityTarget target, Uri destination,
+        nint revitWindow, nint origin, CancellationToken ct) {
+        if (!this._owner.IsContentTarget(target) || this._tab is not { } tab ||
+            !ToolbarPageNavigation.MatchesDestination(this._destination, destination) || !this._panel.IsVisible ||
+            ct.IsCancellationRequested || !StripPageFocus.IsForeground(revitWindow) ||
+            origin != StripPageFocus.CaptureOrigin()) return false;
+        var focus = this._focus = new ToolbarFocusRequest(destination);
+        try {
+            tab.IsActive = true;
+            origin = StripPageFocus.CaptureOrigin();
+            this.UpdatePage();
+            this.ObserveFocusReadiness();
+            if (!await focus.Ready.WaitAsync(ct)) return false;
+            var current = await PaletteThreading.RunRevitAsync(() => CapabilityTarget.Capture(app), ct);
+            if (ct.IsCancellationRequested || current != target || !this._owner.IsContentTarget(target) ||
+                !StripPageFocus.IsForeground(revitWindow) || origin != StripPageFocus.CaptureOrigin() ||
+                this._tab is not { IsActive: true } || !this._panel.IsVisible ||
+                !ToolbarPageNavigation.MatchesDestination(this._destination, destination) ||
+                this._page is not { IsVisible: true } page || !page.IsReadyFor(destination) ||
+                this._window is not { } window) return false;
+            return await StripPageFocus.FocusPageAsync(page, window.Handle);
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+            return false;
+        } finally {
+            if (this._focus == focus) this._focus = null;
+        }
+    }
+
+    private void ObserveFocusReadiness() {
+        if (this._focus is not { } focus) return;
+        focus.Observe(this._destination, this._panel.IsVisible,
+            this._page is { IsVisible: true } page && page.IsReadyFor(focus.Destination));
+    }
+
+    private void OnNavigationSettled(bool ready) {
+        if (ready && this._focus is { } focus && this._page?.IsReadyFor(focus.Destination) == true)
+            this.ObserveFocusReadiness();
+        else
+            this._focus?.Cancel();
+    }
+
+    private void OnPageVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args) =>
+        this.ObserveFocusReadiness();
 
     protected override HandleRef BuildWindowCore(HandleRef parent) {
         ObjectDisposedException.ThrowIf(this._removed, this);
@@ -95,6 +142,8 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         if (this._page is null) {
             this._page = new ToolbarPageView(this._owner, "revit-strip");
             this._page.WebMessageReceived += this.OnWebMessageReceived;
+            this._page.NavigationSettled += this.OnNavigationSettled;
+            this._page.IsVisibleChanged += this.OnPageVisibilityChanged;
             layout.Children.Add(this._page);
         }
         layout.LastChildFill = true;
@@ -111,6 +160,8 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         if (this._page is not { } page) return;
         this._page = null;
         page.WebMessageReceived -= this.OnWebMessageReceived;
+        page.NavigationSettled -= this.OnNavigationSettled;
+        page.IsVisibleChanged -= this.OnPageVisibilityChanged;
         this._layout!.Children.Remove(page);
         this._layout.LastChildFill = false;
         page.Dispose();
@@ -132,6 +183,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     internal void Remove() {
         this._owner.Dispatcher.VerifyAccess();
         this._removed = true;
+        this._focus?.Cancel();
         this._tab?.Panels.Remove(this._panel);
         this._tab = null;
         this.ReleaseWindow(); // Revit may defer DestroyWindowCore until the tab's visual unloads.

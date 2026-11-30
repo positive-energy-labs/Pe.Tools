@@ -39,6 +39,8 @@ internal sealed class StripPageFocus {
     internal static bool IsForeground(nint revitWindow) =>
         revitWindow != 0 && GetForegroundWindow() == revitWindow;
 
+    internal static nint CaptureOrigin() => GetFocus();
+
     internal void OnWebMessageReceived(
         ToolbarPageView page, nint stripWindow, CoreWebView2WebMessageReceivedEventArgs args
     ) {
@@ -59,6 +61,7 @@ internal sealed class StripPageFocus {
                 return false;
             var focused = await core.ExecuteScriptAsync("""
                 (() => {
+                    if (!document.hasFocus()) return false;
                     const target = document.querySelector('[data-pe-focus]') ?? document.body;
                     if (!target) return false;
                     if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.tabIndex = -1;

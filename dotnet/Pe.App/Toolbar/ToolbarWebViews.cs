@@ -4,6 +4,7 @@ using Autodesk.Windows;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using Newtonsoft.Json;
+using Pe.App.Host;
 using Pe.Shared.Product;
 using Serilog;
 using System.IO;
@@ -17,6 +18,8 @@ internal sealed class ToolbarWebViews : IDisposable {
     private readonly string _tabName;
     private readonly Lazy<Task<CoreWebView2Environment>> _environment;
     private readonly Dictionary<HomeTier, RibbonStripHost> _strips;
+    private readonly ToolbarContent _content;
+    private CancellationTokenSource? _focus;
     private bool _disposed;
 
     internal ToolbarWebViews(UIControlledApplication application, string tabName) {
@@ -32,6 +35,7 @@ internal sealed class ToolbarWebViews : IDisposable {
             [HomeTier.Project] = new(this, "Project"),
             [HomeTier.User] = new(this, "Mine")
         };
+        this._content = new(this);
 
         application.RegisterDockablePane(WebViewPaneHost.PaneId, "PE Tools", this.Pane);
         application.Idling += this.AttachStrips;
@@ -42,6 +46,19 @@ internal sealed class ToolbarWebViews : IDisposable {
     internal StripPageFocus Focus { get; }
     internal Dispatcher Dispatcher { get; } = Dispatcher.CurrentDispatcher;
     internal RibbonStripHost Strip(HomeTier tier) => this._strips[tier];
+    internal bool IsContentTarget(CapabilityTarget target) => this._content.IsTarget(target);
+
+    internal CancellationToken BeginFocus() {
+        this.CancelFocus();
+        this._focus = new();
+        return this._focus.Token;
+    }
+
+    private void CancelFocus() {
+        this._focus?.Cancel();
+        this._focus?.Dispose();
+        this._focus = null;
+    }
 
     internal Task<CoreWebView2Environment> GetEnvironmentAsync() {
         this.Dispatcher.VerifyAccess();
@@ -62,7 +79,10 @@ internal sealed class ToolbarWebViews : IDisposable {
     }
 
     private void ObserveDrawingFocus(object? sender, IdlingEventArgs args) {
-        if (sender is UIApplication app) this.Focus.ObserveDrawingWindow(app);
+        if (sender is UIApplication app) {
+            this.Focus.ObserveDrawingWindow(app);
+            this._content.Observe(app);
+        }
     }
 
     public void Dispose() {
@@ -70,6 +90,8 @@ internal sealed class ToolbarWebViews : IDisposable {
         this._disposed = true;
         this._application.Idling -= this.AttachStrips;
         this._application.Idling -= this.ObserveDrawingFocus;
+        this.CancelFocus();
+        this._content.Dispose();
         foreach (var strip in this._strips.Values) strip.Remove();
         this.Pane.Dispose();
     }
@@ -106,6 +128,11 @@ internal sealed class ToolbarPageView : WebView2 {
         this._ready && Uri.TryCreate(source, UriKind.Absolute, out var uri) &&
         ToolbarPageNavigation.MatchesHostedPage(uri, this._destination);
 
+    internal event Action<bool>? NavigationSettled;
+
+    internal bool IsReadyFor(Uri destination) =>
+        this._ready && ToolbarPageNavigation.MatchesDestination(this.Source, destination);
+
     private void NavigateToDestination(Uri destination) {
         this._navigationId = null;
         this._ready = false;
@@ -114,6 +141,7 @@ internal sealed class ToolbarPageView : WebView2 {
             if (this._configured) this.CoreWebView2.Navigate(destination.AbsoluteUri);
         } catch {
             this._navigating = false;
+            this.NavigationSettled?.Invoke(false);
             throw;
         }
     }
@@ -137,6 +165,7 @@ internal sealed class ToolbarPageView : WebView2 {
             if (this._destination is { } destination) this.NavigateToDestination(destination);
         } catch (Exception error) {
             this._navigating = false;
+            this.NavigationSettled?.Invoke(false);
             if (!this._disposed) Log.Error(error, "Could not initialize the Revit toolbar WebView");
         }
     }
@@ -152,6 +181,7 @@ internal sealed class ToolbarPageView : WebView2 {
         this._navigationId = null;
         this._navigating = false;
         this._ready = args.IsSuccess && ToolbarPageNavigation.MatchesHostedPage(this.Source, this._destination);
+        this.NavigationSettled?.Invoke(this._ready);
     }
 
     protected override void Dispose(bool disposing) {
