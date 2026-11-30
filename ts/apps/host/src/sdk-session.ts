@@ -93,11 +93,12 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
   if (documentKey !== undefined) {
     const key = documentKeySchema.safeParse(documentKey).data;
     if (!key) return yield* refuse("document-closed");
-    const roster = socketsAtAdmission.flatMap((socket) =>
-      socket.connected && socket.sessionId && !runtimeOwnerRejection(hostOwnership, socket)
-        ? (socket.state?.openDocuments ?? []).map((doc) => ({ ...doc, session: socket.sessionId! }))
-        : [],
-    );
+    const roster = socketsAtAdmission.flatMap((socket) => {
+      const { sessionId } = socket;
+      return socket.connected && sessionId && !runtimeOwnerRejection(hostOwnership, socket)
+        ? (socket.state?.openDocuments ?? []).map((doc) => ({ ...doc, session: sessionId }))
+        : [];
+    });
     const session = scope.bridgeSessionId;
     const resolved = scope.documentFence
       ? resolveDocumentAct({ key, fence: scope.documentFence, session }, roster)

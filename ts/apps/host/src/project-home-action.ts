@@ -92,7 +92,7 @@ export async function ensureProjectMarker(folder: ProjectFolder) {
   try {
     mkdirSync(home);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
   }
   if (!existingProjectHomeDirectory(home))
     throw Error(`The project Pe.Tools folder '${home}' disappeared.`);
