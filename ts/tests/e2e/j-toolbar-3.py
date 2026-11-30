@@ -2,7 +2,7 @@
 
 import json
 from pathlib import Path
-from toolbar_journey import accept, main, require, until
+from toolbar_journey import accept, main, press_renderer, renderer_controls, require, until
 
 
 def fixture(j):
@@ -23,7 +23,7 @@ def read_pointer(page):
 def live(j):
     import psutil
 
-    j.native()
+    native = j.native()
     fixture_root = accept.run_dir(j.run).resolve()
     folders = [Path(path).resolve() for path in j.config["folders"]]
     require(len(set(folders)) == 2 and all(p.is_dir() and p.is_relative_to(fixture_root) for p in folders),
@@ -45,13 +45,12 @@ def live(j):
     for i, folder in enumerate(folders):
         page = j.browser("project")
         if i:
-            page.click(gear)
-        until(lambda: len(page.dom(chooser, "el => el.tagName")) == 1, "renderer-owned folder chooser")
-        page.click(chooser)
+            press_renderer(native, page, gear)
+        press_renderer(native, page, chooser)
         # Folder choice is an enabled visible control. Folder locations are seeded before setup.
-        page.click(j.config["folderChoices"][i])
-        until(lambda: page.dom(gear, "el => el.tagName")
-              and not page.dom(chooser, "el => el.tagName"), "chooser to collapse to the gear")
+        press_renderer(native, page, j.config["folderChoices"][i])
+        until(lambda: renderer_controls(native, page, gear)
+              and not renderer_controls(native, page, chooser), "chooser to collapse to the gear")
         marker = json.loads((folder / "Pe.Tools" / "pe-home.json").read_text(encoding="utf-8-sig"))
         assert marker == {"tier": "project"}, marker
         pointer = read_pointer(probe)

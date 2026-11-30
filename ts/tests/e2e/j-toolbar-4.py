@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 from toolbar_journey import main, until
 
 
-def catalog(j, page):
+def catalog(j, page, *, bound=True):
     page.click("#find")
     rows = until(lambda: page.dom("#catalog[data-settled] li[data-kind]", """el => ({
       key: el.dataset.key, title: el.querySelector("button").innerText, kind: el.dataset.kind,
@@ -15,31 +15,38 @@ def catalog(j, page):
     assert len(keys) == len(set(keys)), keys
     wanted = j.config["keys"]
     assert set(wanted) == {"revit", "route", "page"}
+    assert page.dom("#catalog", "el => el.dataset.binding") == ["document" if bound else "none"]
+    if not bound:
+        wanted = {kind: wanted[kind] for kind in ("route", "page")}
     matches = {row["kind"]: row for row in rows if row["key"] in wanted.values()}
     assert set(matches) == set(wanted), {"observed": keys, "wanted": wanted}
-    icon = matches["revit"]
-    assert icon["image"] and urlsplit(icon["image"]).netloc == urlsplit(page.read("location.href")).netloc
-    until(lambda: page.dom(f'#catalog li[data-key="{icon["key"]}"] img',
-                           "img => img.naturalWidth > 0") == [True], "ribbon image decodes")
-    return j.save("catalog", matches)
+    if bound:
+        icon = matches["revit"]
+        assert icon["image"] and urlsplit(icon["image"]).netloc == urlsplit(page.read("location.href")).netloc
+        until(lambda: page.dom(f'#catalog li[data-key="{icon["key"]}"] img',
+                               "img => img.naturalWidth > 0") == [True], "ribbon image decodes")
+    return j.save("catalog-bound" if bound else "catalog-unbound", matches)
 
 
-def open_destinations(j, page, matches):
+def open_destinations(j, matches):
+    source = j.browser("unboundCatalog")
+    address = source.read("location.href")
     for kind in ("route", "page"):
-        source = j.browser("catalog") if kind == "page" else page
-        if kind == "page":
-            catalog(j, source)
-        source.click(f'#catalog li[data-key="{matches[kind]["key"]}"] button')
+        unbound = catalog(j, source, bound=False)
+        assert unbound[kind]["key"] == matches[kind]["key"]
+        source.click(f'#catalog li[data-key="{unbound[kind]["key"]}"] button')
         destination = j.browser(kind)
         marker = j.config["destinationMarkers"][kind]
         text = until(lambda: destination.text(marker), f"{kind} destination UI")
         j.save(kind, text)
+        if kind == "route" and source.read("location.href") != address:
+            source.open(address)
 
 
 def fixture(j):
     page = j.browser("catalog")
     matches = catalog(j, page)
-    open_destinations(j, page, matches)
+    open_destinations(j, matches)
 
 
 def live(j):
@@ -63,7 +70,7 @@ def live(j):
         assert native.owned() == dialog
         j.save("revit", native.title(dialog))
         native.keys(["Escape"])
-    open_destinations(j, page, matches)
+    open_destinations(j, matches)
 
 
 if __name__ == "__main__":

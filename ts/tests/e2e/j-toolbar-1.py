@@ -1,6 +1,6 @@
 """J1: three distinct tier Pages on the Pe tab, then omit one tier."""
 
-from toolbar_journey import main, until
+from toolbar_journey import main, press_renderer, until
 
 TIERS = ("Firm", "Project", "Mine")
 
@@ -45,7 +45,7 @@ def live(j):
     }
     page = j.browser(removed)
     for control in unset["controls"]:
-        page.click(control)
+        press_renderer(native, page, control)
     until(lambda: not native.controls(removed), f"{removed} Revit panel to disappear")
     for tier, marker in unset["markers"].items():
         assert native.controls(tier), tier

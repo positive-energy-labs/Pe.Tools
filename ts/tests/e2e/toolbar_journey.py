@@ -81,7 +81,7 @@ class Page:
         result = self.send("Page.navigate", url=url)
         assert not result.get("errorText"), result
 
-    def dom(self, selector, body):
+    def dom(self, selector, body, *, frames=True):
         # Same-origin frames and open shadow roots remain part of the visible surface.
         return self.read("""(() => {
           const results = [];
@@ -91,18 +91,18 @@ class Page:
             }
             for (const el of root.querySelectorAll("*")) {
               if (el.shadowRoot) visit(el.shadowRoot);
-              if (el.contentDocument && el.getClientRects().length && el.checkVisibility())
+              if (%s && el.contentDocument && el.getClientRects().length && el.checkVisibility())
                 visit(el.contentDocument);
             }
           }
           visit(document);
           return results;
-        })()""" % (json.dumps(selector), body))
+        })()""" % (json.dumps(selector), body, json.dumps(frames)))
 
     def text(self, selector):
         return self.dom(selector, "el => el.innerText ?? el.textContent")
 
-    def click(self, selector):
+    def click(self, selector, *, frames=True):
         def point():
             rows = self.dom(selector, """el => {
               if (el.matches(":disabled") || el.closest('[aria-disabled="true"], [inert]')) return null;
@@ -123,7 +123,7 @@ class Page:
                 y += fr.y + frame.clientTop;
                 node = frame;
               }
-            }""")
+            }""", frames=frames)
             assert len(rows) <= 1, f"Ambiguous browser selector: {selector}"
             return rows and rows[0]
 
@@ -398,6 +398,23 @@ def shortcut_rows(raw, ignored=()):
     assert root.tag == "Shortcuts", root.tag
     return Counter((item.tag, tuple(sorted(item.attrib.items())), item.text)
                    for item in root if item.get("CommandId") not in ignored)
+
+
+def renderer_controls(native, page, control):
+    # A control in the authored child Page cannot stand in for renderer chrome.
+    if isinstance(control, dict):
+        return [row for row in native.controls(control["native"]) if row["pid"] == native.pid]
+    assert not page.dom("[data-toolbar-witness]", "el => el.tagName", frames=False), "Expected strip shell"
+    return page.dom(control, "el => el.tagName", frames=False)
+
+
+def press_renderer(native, page, control):
+    until(lambda: len(renderer_controls(native, page, control)) == 1, f"renderer control {control}")
+    if isinstance(control, dict):
+        with native.foreground():
+            native.press(control["native"])
+    else:
+        page.click(control, frames=False)
 
 
 @contextmanager

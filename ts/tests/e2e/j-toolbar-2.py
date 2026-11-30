@@ -52,7 +52,11 @@ def live(j):
     button, receipt = prepare(j, page)
     with native.foreground():
         drawing = native.canvas()
-        page.click(button)
+        native.press(j.config["nativeFocusInput"])
+        until(lambda: native.focus() != drawing, "keyboard focus in WebView2", 3)
+        assert page.dom("[data-toolbar-focus-probe]",
+                        "el => el.getRootNode().activeElement === el && el.ownerDocument.hasFocus()") == [True]
+        native.press(j.config["nativeButton"], kind="ControlType.Button")
         until(lambda: native.focus() == drawing, "drawing focus after pe-do", 3)
         native.visibility()
     check(j, page, receipt)

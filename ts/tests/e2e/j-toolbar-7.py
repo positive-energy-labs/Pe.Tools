@@ -1,7 +1,8 @@
 """J7: use the shipped starter Page to filter and post by physical Revit shortcut and Enter."""
 
 import re
-import time
+import json
+from statistics import median
 from toolbar_journey import main, protected_shortcuts, until
 from importlib import import_module
 
@@ -20,12 +21,50 @@ def fixture(j):
     j.save("fixture-filter", until(lambda: matching(j, page), "command match from fixture catalog"))
 
 
+def measure(page, query, matches, title):
+    installed = page.dom("[data-pe-focus]", """el => {
+      const [query, selector, title] = %s;
+      const doc = el.ownerDocument;
+      const win = doc.defaultView;
+      let started;
+      window.__toolbarFilter = [];
+      el.addEventListener("input", event => {
+        started = event.isTrusted && el.value === query ? win.performance.now() : undefined;
+      }, true);
+      new win.MutationObserver(() => {
+        if (started === undefined) return;
+        const rows = [...doc.querySelectorAll(selector)].filter(row => row.getClientRects().length);
+        if (rows[0]?.innerText.trim() !== title) return;
+        window.__toolbarFilter.push(win.performance.now() - started);
+        started = undefined;
+      }).observe(doc.body, {subtree:true, childList:true, attributes:true, characterData:true});
+      return true;
+    }""" % json.dumps([query, matches, title]))
+    assert installed == [True], installed
+
+
+def geometry(page, selector, matches):
+    rows = page.dom(f"{selector}, {matches}", """el => {
+      const doc = el.ownerDocument;
+      const r = el.getBoundingClientRect();
+      const root = doc.documentElement;
+      return {top:r.top, bottom:r.bottom, left:r.left, right:r.right,
+        height:root.clientHeight, width:root.clientWidth,
+        scroll:Math.max(root.scrollHeight, doc.body.scrollHeight)};
+    }""")
+    assert len(rows) > 1 and all(0 < r["height"] <= 70 and r["scroll"] <= r["height"]
+                                and 0 <= r["top"] < r["bottom"] <= r["height"]
+                                and 0 <= r["left"] < r["right"] <= r["width"] for r in rows), rows
+    return rows
+
+
 def live(j):
     native = j.native()
     page = j.browser("starter")
     selector = "[data-pe-focus]"
     query = j.config["query"]
     assert re.fullmatch("[a-zA-Z0-9]{2,}", query)
+    measure(page, query, j.config["matches"], j.config["commandTitle"])
     with protected_shortcuts(j) as (_, original):
         focus.assert_free(j, original)
         focus.assign_focus_shortcut(j, native)
@@ -33,15 +72,27 @@ def live(j):
             native.canvas()
             native.keys(j.config["focusShortcut"]["keys"])
             until(lambda: focus.focused(page, selector), "starter command input focus", 3)
+            native.keys(["Escape"])
+            until(lambda: native.focus() == drawing, "Escape restores drawing focus", 3)
+            native.visibility()
+            native.keys(j.config["focusShortcut"]["keys"])
+            until(lambda: focus.focused(page, selector), "starter focus after Escape", 3)
             before = page.text(j.config["matches"])
             assert page.dom(selector, "el => el.value") == [""]
-            started = time.monotonic()
-            native.keys(query)
-            after = until(lambda: matching(j, page) and page.text(j.config["matches"]) != before
-                          and page.text(j.config["matches"]), "filtered command list", 3)
+            for trial in range(1, 6):
+                native.keys(query)
+                samples = until(lambda: page.read("window.__toolbarFilter.length") == trial
+                                and page.read("window.__toolbarFilter"), "rendered filter update", 3)
+                if trial < 5:
+                    native.keys(["Backspace"] * len(query))
+                    until(lambda: page.text(j.config["matches"]) == before, "clear filter", 3)
+            after = page.text(j.config["matches"])
+            assert after != before, after
             assert after.count(j.config["commandTitle"]) == 1
             assert after[0] == j.config["commandTitle"], after
-            j.save("filter", {"before": before, "after": after, "elapsedMs": (time.monotonic() - started) * 1000})
+            j.save("filter", {"before": before, "after": after, "elapsedMs": samples,
+                              "medianMs": median(samples), "geometry": geometry(page, selector, j.config["matches"])})
+            assert median(samples) <= 150, samples
             assert not native.window(j.config["postedDialog"]), "Command opened before Enter"
             native.keys(["Enter"])
             dialog = until(lambda: native.window(j.config["postedDialog"]), "command posted by Enter", 3)
