@@ -539,20 +539,30 @@ function* hostPeRoutes(
   const revitCommands = async (scope: HostSessionScope) => {
     if (!bridge) throw Error("Revit is disconnected.");
     const selected = await catalogDocument(scope);
-    const document = selected?.document;
-    const act = document?.isActive
+    if (!selected) throw Error("No active Revit document is available.");
+    const { document, sessionId } = selected;
+    const unavailable = (reason: string) => ({
+      bridgeSessionId: sessionId,
+      rows: [],
+      status: { state: "unknown" as const, reason },
+    });
+    const act = document.isActive
       ? documentActTargetSchema.safeParse({ key: document.key, fence: document.fence }).data
       : undefined;
-    if (!act || !selected) throw Error("No active Revit document is available.");
-    const opening = { ...act, session: selected.sessionId };
+    if (!act) return unavailable("No active Revit document is available.");
+    const opening = { ...act, session: sessionId };
     const operation = "revit.read.commands.list";
-    const data = await runCallback(
-      readBridge(bridge, opening, operation, {}).pipe(
-        Effect.provideService(CatalogCommand, "route:capabilities.find"),
-        Effect.map((value) => nativeResponseSchema(operation).parse(value)),
-      ),
-    );
-    return projectRevitCommandRows(data, opening.session);
+    try {
+      const data = await runCallback(
+        readBridge(bridge, opening, operation, {}).pipe(
+          Effect.provideService(CatalogCommand, "route:capabilities.find"),
+          Effect.map((value) => nativeResponseSchema(operation).parse(value)),
+        ),
+      );
+      return projectRevitCommandRows(data, sessionId);
+    } catch (error) {
+      return unavailable(error instanceof Error ? error.message : String(error));
+    }
   };
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl,

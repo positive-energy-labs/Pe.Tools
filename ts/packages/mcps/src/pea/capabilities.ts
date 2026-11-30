@@ -124,7 +124,10 @@ export type CapabilityContent = Pick<
 };
 
 type ListedRows = { rows: readonly Capability[]; status: CapabilitySourceStatus };
-type RevitCommandListing = ListedRows & { icons?: ReadonlyMap<string, Buffer> };
+type RevitCommandListing = ListedRows & {
+  bridgeSessionId?: string;
+  icons?: ReadonlyMap<string, Buffer>;
+};
 type NativeRows = {
   operations?: OpsCatalogEntry[];
   bridgeSessionId?: string;
@@ -155,6 +158,7 @@ type Entry = {
     native: NativeRows | undefined;
     content: CapabilityContent;
     pages: readonly Capability[] | undefined;
+    checkingPages: boolean;
     routes: string;
     rows: Capability[];
   };
@@ -190,7 +194,15 @@ export function createCapabilityCatalogSource(options: {
   const routeRevision = (admitted = options.admittedRoutes?.() ?? []) =>
     JSON.stringify(admitted.map(({ work: _work, ...view }) => view));
 
+  let trimScheduled = false;
+  function scheduleTrim() {
+    if (trimScheduled) return;
+    trimScheduled = true;
+    queueMicrotask(trim);
+  }
+
   function trim() {
+    trimScheduled = false;
     const idle = [...entries].filter(
       ([, entry]) =>
         !entry.uses &&
@@ -226,7 +238,7 @@ export function createCapabilityCatalogSource(options: {
       return await read(entry);
     } finally {
       entry.uses--;
-      trim();
+      scheduleTrim();
     }
   }
 
@@ -303,7 +315,7 @@ export function createCapabilityCatalogSource(options: {
         // observer can invalidate here. A later observer must see an empty flight.
         if (part.settled !== part.wanted) continue;
         part.flight = undefined;
-        trim();
+        scheduleTrim();
         return;
       }
     }));
@@ -317,9 +329,23 @@ export function createCapabilityCatalogSource(options: {
   ) {
     part.wanted++;
     if (withdraw !== undefined) part.sample = { value: withdraw, at: Date.now() };
-    const task = refresh(entry, part, read);
-    if (withdraw !== undefined) notify(entry);
-    return task;
+    return refresh(entry, part, read);
+  }
+
+  function invalidateAttachment<T extends { bridgeSessionId?: string }>(
+    entry: Entry,
+    part: Source<T>,
+    read: (scope: HostSessionScope) => Promise<T>,
+    session: string | undefined,
+    withdraw: T,
+  ) {
+    if (!seen(part)) return;
+    if (!session) return invalidateSource(entry, part, read);
+    const explicit = entry.scope.bridgeSessionId;
+    if (explicit === session || part.sample?.value.bridgeSessionId === session)
+      return invalidateSource(entry, part, read, withdraw);
+    // An SDK-selected flight can resolve to a different attachment than its last sample.
+    if (!explicit && part.flight) return invalidateSource(entry, part, read);
   }
 
   const due = <T>(part: Source<T>) =>
@@ -329,7 +355,7 @@ export function createCapabilityCatalogSource(options: {
   async function commands(entry: Entry, revalidate = false, waitForFirst = true) {
     if (!options.revitCommands || !hasCatalogTarget(entry.scope)) return;
     const part = entry.parts.revit;
-    if (revalidate) await invalidateSource(entry, part, reads.revit);
+    if (revalidate) await refresh(entry, part, reads.revit);
     else if (due(part)) {
       const task = refresh(entry, part, reads.revit);
       if (!part.sample && waitForFirst) await task;
@@ -365,6 +391,10 @@ export function createCapabilityCatalogSource(options: {
     const pages = pointer && previousPages?.pointer === pointer ? previousPages : undefined;
     if (pointer && !pages && options.pages) void refresh(entry, entry.parts.pages, reads.pages);
     const pageRows = pointer === null ? content.pages : pages?.rows;
+    const pageSource =
+      pointer === null ? entry.parts.content : pages ? entry.parts.pages : undefined;
+    const checkingPages = !!pageSource?.sample && pageSource.settled !== pageSource.wanted;
+    const checkingStatus = unknown("Checking this Page again.");
     const availabilityKnown = native !== undefined && !native.bridgeCatalogError;
     const admitted = options.admittedRoutes?.() ?? [];
     const routeKey = routeRevision(admitted);
@@ -375,16 +405,20 @@ export function createCapabilityCatalogSource(options: {
       previous.native !== native ||
       previous.content !== content ||
       previous.pages !== pageRows ||
+      previous.checkingPages !== checkingPages ||
       previous.routes !== routeKey
     ) {
       entry.projection = {
         native,
         content,
         pages: pageRows,
+        checkingPages,
         routes: routeKey,
         rows: buildCapabilities({
           ...content,
-          pages: pageRows,
+          pages: checkingPages
+            ? pageRows?.map((page) => ({ ...page, availability: checkingStatus }))
+            : pageRows,
           ops: availabilityKnown ? (native.operations ?? []) : [],
           availabilityKnown,
           routes,
@@ -404,13 +438,14 @@ export function createCapabilityCatalogSource(options: {
             ),
         packages: content.sources?.packages ?? contentStatus,
         skills: content.sources?.skills ?? contentStatus,
-        pages:
-          pages?.status ??
-          (pointer === null
-            ? (content.sources?.pages ?? contentStatus)
-            : pointer
-              ? unknown("Reading Pages for this project.")
-              : unknown("The Page target is unavailable.")),
+        pages: checkingPages
+          ? checkingStatus
+          : (pages?.status ??
+            (pointer === null
+              ? (content.sources?.pages ?? contentStatus)
+              : pointer
+                ? unknown("Reading Pages for this project.")
+                : unknown("The Page target is unavailable."))),
         ...(revit ? { "Revit commands": revit.status } : {}),
       },
       diagnostics: content.diagnostics,
@@ -427,44 +462,33 @@ export function createCapabilityCatalogSource(options: {
   return {
     invalidate: async (part, session) => {
       const tasks: Promise<void>[] = [];
-      for (const entry of [...entries.values()]) {
+      const affected: Entry[] = [];
+      for (const entry of entries.values()) {
+        const before = tasks.length;
         const { native, content, pages, revit } = entry.parts;
-        const attached = entry.scope.bridgeSessionId;
-        if ((!part || part === "native") && seen(native)) {
-          const departed =
-            session && (attached === session || native.sample?.value.bridgeSessionId === session);
-          tasks.push(
-            invalidateSource(
-              entry,
-              native,
-              reads.native,
-              departed
-                ? { bridgeCatalogError: "The Revit bridge attachment disconnected." }
-                : undefined,
-            ),
-          );
+        if (!part || part === "native") {
+          const task = invalidateAttachment(entry, native, reads.native, session, {
+            bridgeCatalogError: "The Revit bridge attachment disconnected.",
+          });
+          if (task) tasks.push(task);
         }
         if (!part || part === "content") {
           if (seen(content)) tasks.push(invalidateSource(entry, content, reads.content));
           if (seen(pages)) tasks.push(invalidateSource(entry, pages, reads.pages));
         }
-        if (
-          (!part || part === "revit") &&
-          seen(revit) &&
-          (!session || !attached || attached === session)
-        ) {
-          tasks.push(
-            invalidateSource(
-              entry,
-              revit,
-              reads.revit,
-              session
-                ? noRibbon("The active Revit target changed while reading ribbon commands.")
-                : undefined,
-            ),
+        if (!part || part === "revit") {
+          const task = invalidateAttachment(
+            entry,
+            revit,
+            reads.revit,
+            session,
+            noRibbon("The active Revit target changed while reading ribbon commands."),
           );
+          if (task) tasks.push(task);
         }
+        if (tasks.length !== before) affected.push(entry);
       }
+      for (const entry of affected) notify(entry);
       await Promise.all(tasks);
     },
     observe: (listener, scope = {}) => {
@@ -494,7 +518,7 @@ export function createCapabilityCatalogSource(options: {
         if (!entry.readers.delete(token) || entry.readers.size) return;
         clearInterval(entry.timer);
         entry.timer = undefined;
-        trim();
+        scheduleTrim();
       };
     },
     search: (scope, mode, revalidate = false) =>

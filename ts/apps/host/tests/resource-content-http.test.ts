@@ -267,8 +267,8 @@ test("a held capabilities Reading republishes after each settled catalog refresh
     reads = 0;
   const native = nativeRow();
   const scope = { bridgeSessionId: "fixture", documentKey: fixtureDocumentKey("catalog") };
-  const landed = Promise.withResolvers<void>();
-  const started = Promise.withResolvers<void>();
+  let landed = Promise.withResolvers<void>();
+  let started = Promise.withResolvers<void>();
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     const url = String(input instanceof Request ? input.url : input);
     if (!url.endsWith("/ops")) return Response.json({ result: { recents: [] } });
@@ -317,17 +317,25 @@ test("a held capabilities Reading republishes after each settled catalog refresh
       served = availabilityOf(value, native.key);
     });
     await vi.waitFor(() => expect(served).toBe("unavailable"));
-    expect(published).toHaveLength(1);
+    await vi.waitFor(() => expect(published).toHaveLength(2));
+    expect(availabilityOf(published[1]!.value, native.key)).toBe("unavailable");
     landed.resolve();
     await refresh;
-    await vi.waitFor(() => expect(published).toHaveLength(2));
-    expect(published[1]).toMatchObject({ kind: "snapshot" });
-    expect(availabilityOf(published[1]!.value, native.key)).toBe("available");
-    const readsBeforeRepeat = reads;
-    await catalog.invalidate("native");
     await vi.waitFor(() => expect(published).toHaveLength(3));
-    expect(reads).toBe(readsBeforeRepeat + 1);
+    expect(published[2]).toMatchObject({ kind: "snapshot" });
     expect(availabilityOf(published[2]!.value, native.key)).toBe("available");
+
+    landed = Promise.withResolvers<void>();
+    started = Promise.withResolvers<void>();
+    const readsBeforeRepeat = reads;
+    const repeated = catalog.invalidate("native");
+    await started.promise;
+    await vi.waitFor(() => expect(published).toHaveLength(4));
+    landed.resolve();
+    await repeated;
+    await vi.waitFor(() => expect(published).toHaveLength(5));
+    expect(reads).toBe(readsBeforeRepeat + 2);
+    expect(availabilityOf(published[4]!.value, native.key)).toBe("available");
   } finally {
     landed.resolve();
     stop();

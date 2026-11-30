@@ -54,6 +54,7 @@ export function projectRevitCommandRows(
   }
   return {
     rows: [...rows.values()],
+    bridgeSessionId: session,
     icons,
     status: {
       state: "ready" as const,

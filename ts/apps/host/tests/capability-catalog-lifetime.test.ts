@@ -11,12 +11,14 @@ test.each(["during read", "synchronously on publication", "after publication"] a
   async (when) => {
     vi.stubGlobal("fetch", async () => Response.json({ result: { recents: [] } }));
     let generation = 0;
+    let sampled = false;
     const started = Promise.withResolvers<void>();
     const gate = Promise.withResolvers<void>();
     let latest: Promise<void> | undefined;
     const content = vi.fn(async () => {
       const sample = generation;
       if (sample === 1) {
+        sampled = true;
         started.resolve();
         if (when === "during read") await gate.promise;
       }
@@ -40,6 +42,7 @@ test.each(["during read", "synchronously on publication", "after publication"] a
       latest = catalog.invalidate("content");
     };
     const stop = catalog.observe(() => {
+      if (!sampled) return;
       if (when === "synchronously on publication") invalidateAgain();
       if (when === "after publication") queueMicrotask(invalidateAgain);
     });
