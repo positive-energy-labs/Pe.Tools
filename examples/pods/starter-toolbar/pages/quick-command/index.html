@@ -12,8 +12,10 @@
   #matches { display: flex; gap: 4px; min-width: 0; margin: 0; padding: 0; list-style: none; }
   #matches > li { display: flex; min-width: 0; }
   #matches pe-do, #matches pe-do > button { min-width: 0; }
+  #matches pe-do > button { flex: 0 0 auto; max-width: 100%; }
   #matches pe-do > button > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #matches > li[aria-selected="true"] pe-do > button { background: var(--pe-recess); }
+  #matches .pe-do-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #matches .pe-do-status:empty { display: none; }
   #why { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #why:empty { display: none; }
@@ -57,7 +59,7 @@
     if (words.length < 2) return; // the catalog ignores one-letter words
     try {
       const rows = await pe.find(words, { kind: "revit" });
-      if (mine === asked) show(rows.slice(0, 4), rows.length ? "" : `No Revit command matches “${words}”`);
+      if (mine === asked) show(rows.slice(0, 2), rows.length ? "" : `No Revit command matches “${words}”`);
     } catch (error) {
       if (mine === asked) show([], error.message);
     }
@@ -69,7 +71,7 @@
       select(selected + (event.key === "ArrowDown" ? 1 : -1));
     } else if (event.key === "Enter") {
       const command = list.children[selected]?.querySelector("pe-do");
-      if (!command) return;
+      if (command?.dataset.state !== "ready") return;
       event.preventDefault();
       // With nothing editable focused, <pe-do> hands the keyboard back to the drawing when the act settles.
       input.blur();
@@ -80,5 +82,14 @@
       input.value = "";
       show([]);
     }
+  });
+
+  list.addEventListener("pe-do", ({ target, detail }) => {
+    const settled = target.closest("li");
+    for (const option of [...list.children]) {
+      if (option !== settled) option.remove();
+    }
+    target.title = detail.error ?? "";
+    select(0);
   });
 </script>
