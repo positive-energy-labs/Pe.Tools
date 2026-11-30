@@ -9,7 +9,10 @@ test.each([
   ["route:settings.open", "tool", "/settings?target=A", "stale"],
 ] as const)("strip Do sends %s to the pane (%s, %s, %s)", async (key, kind, href, opened) => {
   const stripUrl = "http://127.0.0.1:5180/pages/toolbar/?target=A&session=S1";
-  const { window } = new JSDOM("", { url: stripUrl, runScripts: "outside-only" });
+  const { window } = new JSDOM(
+    '<meta name="pe-native-view" content="admitted" data-surface="revit-strip">',
+    { url: stripUrl, runScripts: "outside-only" },
+  );
   try {
     const pending = Promise.withResolvers<Response>();
     const native = Object.assign(new window.EventTarget(), { postMessage: vi.fn() });
@@ -29,7 +32,6 @@ test.each([
       Request,
       fetch,
       open: popup,
-      __PE_SURFACE__: "revit-strip",
       chrome: { webview: native },
     });
     Object.defineProperty(window, "crypto", { value: globalThis.crypto });

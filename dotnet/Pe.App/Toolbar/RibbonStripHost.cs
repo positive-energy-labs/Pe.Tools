@@ -19,6 +19,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     private const int ChildVisibleWindow = 0x50000000; // WS_CHILD | WS_VISIBLE
 
     private readonly ToolbarWebViews _owner;
+    private readonly string _tier;
     private readonly RibbonPanel _panel;
     private RibbonTab? _tab;
     private HwndSource? _window;
@@ -29,8 +30,9 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     private ToolbarFocusRequest? _focus;
     private bool _removed;
 
-    internal RibbonStripHost(ToolbarWebViews owner, string title) {
+    internal RibbonStripHost(ToolbarWebViews owner, string title, string tier) {
         this._owner = owner;
+        this._tier = tier;
         this.Id = $"Pe.Tools.Toolbar.{title}.Browser";
         this.Width = StripWidth;
         var source = new RibbonPanelSource { Id = $"Pe.Tools.Toolbar.{title}", Title = title };
@@ -153,7 +155,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             return;
         }
         if (this._page is null) {
-            this._page = new ToolbarPageView(this._owner, "revit-strip");
+            this._page = new ToolbarPageView(this._owner, this._tier);
             this._page.WebMessageReceived += this.OnWebMessageReceived;
             this._page.NavigationSettled += this.OnNavigationSettled;
             this._page.IsVisibleChanged += this.OnPageVisibilityChanged;

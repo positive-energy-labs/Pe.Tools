@@ -8,6 +8,7 @@ using Pe.App.Host;
 using Pe.Shared.Product;
 using Serilog;
 using System.IO;
+using System.Net.Http;
 using System.Windows;
 using System.Windows.Threading;
 
@@ -32,9 +33,9 @@ internal sealed class ToolbarWebViews : IDisposable {
         this.Focus = new();
         this.Pane = new(this);
         this._strips = new() {
-            [HomeTier.Firm] = new(this, "Firm"),
-            [HomeTier.Project] = new(this, "Project"),
-            [HomeTier.User] = new(this, "Mine")
+            [HomeTier.Firm] = new(this, "Firm", "firm"),
+            [HomeTier.Project] = new(this, "Project", "project"),
+            [HomeTier.User] = new(this, "Mine", "user")
         };
         this._content = new(this);
 
@@ -104,8 +105,10 @@ internal sealed class ToolbarWebViews : IDisposable {
 // Shared controller setup. Setting WebView2.Source before initialization would start its default
 // environment instead of using the one owned by ToolbarWebViews.
 internal sealed class ToolbarPageView : WebView2 {
+    private const string NativeViewHeader = "X-Pe-Native-View";
     private readonly ToolbarWebViews _owner;
     private readonly string _surface;
+    private readonly string? _tier;
     private Uri? _destination;
     private Uri? _navigationStart;
     private ulong? _navigationId;
@@ -115,13 +118,14 @@ internal sealed class ToolbarPageView : WebView2 {
     private bool _redirected;
     private bool _disposed;
 
-    internal ToolbarPageView(ToolbarWebViews owner, string surface) {
+    internal ToolbarPageView(ToolbarWebViews owner, string? tier = null) {
         this._owner = owner;
-        this._surface = surface;
+        this._tier = tier;
+        this._surface = tier is null ? "revit-pane" : "revit-strip";
         this.Loaded += this.Initialize;
     }
 
-    private bool IsStrip => this._surface == "revit-strip";
+    private bool IsStrip => this._tier is not null;
     internal ulong NavigationVersion { get; private set; }
 
     internal void Navigate(Uri destination) {
@@ -162,12 +166,7 @@ internal sealed class ToolbarPageView : WebView2 {
         this._navigating = true;
         try {
             if (!this._configured) return;
-            var core = this.CoreWebView2;
-            if (this.IsStrip)
-                core.NavigateWithWebResourceRequest(core.Environment.CreateWebResourceRequest(
-                    destination.AbsoluteUri, "GET", null, $"X-Pe-Surface: {this._surface}"));
-            else
-                core.Navigate(destination.AbsoluteUri);
+            this.CoreWebView2.Navigate(destination.AbsoluteUri);
         } catch {
             this._navigating = false;
             this.NavigationSettled?.Invoke(false);
@@ -186,8 +185,12 @@ internal sealed class ToolbarPageView : WebView2 {
             await this.EnsureCoreWebView2Async(environment);
             if (this._disposed) return;
             var core = this.CoreWebView2;
-            await core.AddScriptToExecuteOnDocumentCreatedAsync($"window.__PE_SURFACE__ = {JsonConvert.SerializeObject(this._surface)};");
+            // The SPA uses this for shell presentation. Page operations use the Host's admitted view.
+            if (!this.IsStrip)
+                await core.AddScriptToExecuteOnDocumentCreatedAsync($"if (top === window) window.__PE_SURFACE__ = {JsonConvert.SerializeObject(this._surface)};");
             if (this._disposed) return;
+            core.AddWebResourceRequestedFilter("*/pages/*", CoreWebView2WebResourceContext.Document);
+            core.WebResourceRequested += this.BootstrapPage;
             core.NavigationStarting += this.OnNavigationStarting;
             core.NavigationCompleted += this.OnNavigationCompleted;
             this._configured = true;
@@ -197,6 +200,41 @@ internal sealed class ToolbarPageView : WebView2 {
             this.NavigationSettled?.Invoke(false);
             if (!this._disposed) Log.Error(error, "Could not initialize the Revit toolbar WebView");
         }
+    }
+
+    private async void BootstrapPage(object? sender, CoreWebView2WebResourceRequestedEventArgs args) {
+        if (sender is not CoreWebView2 core || this._destination is not { } destination ||
+            args.Request.Method != "GET" ||
+            !Uri.TryCreate(args.Request.Uri, UriKind.Absolute, out var source) ||
+            !ToolbarPageNavigation.IsCanonicalPage(source) ||
+            (this.IsStrip ? !this.MatchesCurrentPage(source) :
+                !args.Request.Headers.Contains("Sec-Fetch-Dest") ||
+                args.Request.Headers.GetHeader("Sec-Fetch-Dest") != "iframe")) return;
+        using var deferral = args.GetDeferral();
+        var version = this.NavigationVersion;
+        try {
+            var target = this._owner.Opening?.Target ?? throw new InvalidOperationException("No Revit opening.");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            using var request = CapabilityCatalogClient.Request(HttpMethod.Get, new(destination, source.PathAndQuery), target);
+            var claim = new Newtonsoft.Json.Linq.JObject {
+                ["surface"] = this._surface, ["origin"] = source.GetLeftPart(UriPartial.Authority)
+            };
+            if (this._tier is not null) claim["tier"] = this._tier;
+            request.Headers.Add(NativeViewHeader, claim.ToString(Formatting.None));
+            if (target.Fence is { } fence)
+                request.Headers.Add("x-pe-document-fence", Uri.EscapeDataString(
+                    JsonConvert.SerializeObject(new { incarnationId = fence.IncarnationId, openId = fence.OpenId, keyEpoch = fence.KeyEpoch })));
+            var answer = await CapabilityCatalogClient.SendAsync(request, timeout.Token);
+            if (!this._disposed && this.NavigationVersion == version && this._owner.IsContentTarget(target) &&
+                (string?)answer["proof"] is { Length: > 0 } proof) {
+                args.Request.Headers.SetHeader(NativeViewHeader, proof);
+                return;
+            }
+        } catch (Exception error) {
+            Log.Debug(error, "Could not admit the Revit Page");
+        }
+        if (!this._disposed)
+            args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Native Page unavailable", "");
     }
 
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args) {
@@ -229,6 +267,7 @@ internal sealed class ToolbarPageView : WebView2 {
         this._navigating = false;
         this.Loaded -= this.Initialize;
         if (this.CoreWebView2 is { } core) {
+            core.WebResourceRequested -= this.BootstrapPage;
             core.NavigationStarting -= this.OnNavigationStarting;
             core.NavigationCompleted -= this.OnNavigationCompleted;
         }
