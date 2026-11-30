@@ -227,6 +227,7 @@ export function gatewayExecutor(
       }
       validateInput(admission.input, metadata);
       if (session) {
+        if (target && !session.document) throw refused("The document has no exact opening fence");
         process = await readOriginalProcess(
           session.processId,
           session.processStartUtcUnixMs ?? NaN,
@@ -234,7 +235,12 @@ export function gatewayExecutor(
         );
         consumes.push({
           kind: "incarnation",
-          probe: { target: admission.target, process },
+          probe: {
+            target: session.document
+              ? { kind: "document", ...session.document, session: session.sessionId }
+              : admission.target,
+            process,
+          },
           expected: true,
         });
         if (key === projectHomeOperation) {

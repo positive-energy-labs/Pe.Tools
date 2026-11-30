@@ -2,6 +2,9 @@ import type { DoorFailure, ResolvedSdkSession } from "@pe/host-internal/request-
 import { RequestIdentity } from "@pe/host-internal/request-identity";
 import {
   documentActTargetSchema,
+  documentKeySchema,
+  resolveDocumentAct,
+  resolveDocumentKey,
   sameOpenFence,
   sdkSessionTargetSchema,
 } from "@pe/agent-contracts";
@@ -84,28 +87,27 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
   const matchesDocument = (doc: NonNullable<BridgeSessionView["state"]>["openDocuments"][number]) =>
     doc.key === documentKey;
   const socketsAtAdmission = yield* bridge.list;
-  const keyed =
-    documentKey === undefined
-      ? []
-      : socketsAtAdmission.flatMap((socket) =>
-          socket.connected &&
-          socket.sessionId &&
-          (scope.bridgeSessionId === undefined || socket.sessionId === scope.bridgeSessionId) &&
-          !runtimeOwnerRejection(hostOwnership, socket)
-            ? (socket.state?.openDocuments ?? [])
-                .filter(matchesDocument)
-                .map((doc) => ({ sessionId: socket.sessionId, doc }))
-            : [],
-        );
-  const [match] = keyed;
-  if (keyed.length > 1) return yield* refuse("ambiguous");
-  if (documentKey !== undefined && !match) return yield* refuse("document-closed");
-  if (
-    scope.documentFence &&
-    (!match?.doc.fence || !sameOpenFence(match.doc.fence, scope.documentFence))
-  )
+  if (documentKey === undefined && scope.documentFence)
     return yield* refuse("stale-fence: the document opening changed before admission");
-  const bridgeSessionId = match?.sessionId ?? scope.bridgeSessionId;
+  let match;
+  if (documentKey !== undefined) {
+    const key = documentKeySchema.safeParse(documentKey).data;
+    if (!key) return yield* refuse("document-closed");
+    const roster = socketsAtAdmission.flatMap((socket) =>
+      socket.connected && socket.sessionId && !runtimeOwnerRejection(hostOwnership, socket)
+        ? (socket.state?.openDocuments ?? []).map((doc) => ({ ...doc, session: socket.sessionId! }))
+        : [],
+    );
+    const session = scope.bridgeSessionId;
+    const resolved = scope.documentFence
+      ? resolveDocumentAct({ key, fence: scope.documentFence, session }, roster)
+      : resolveDocumentKey(key, roster, session);
+    if (resolved.kind === "stale-fence")
+      return yield* refuse("stale-fence: the document opening changed before admission");
+    if (resolved.kind !== "resolved") return yield* refuse(resolved.kind);
+    match = resolved.document;
+  }
+  const bridgeSessionId = match?.session ?? scope.bridgeSessionId;
   const target =
     scope.session === undefined ? undefined : sdkSessionTargetSchema.parse(scope.session);
   const exact = target && "session" in target ? target : undefined;
@@ -241,8 +243,8 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
   if (
     match &&
     (open?.length !== 1 ||
-      open[0]!.openId !== match.doc.openId ||
-      (match.doc.fence && (!open[0]!.fence || !sameOpenFence(match.doc.fence, open[0]!.fence))))
+      open[0]!.openId !== match.openId ||
+      (match.fence && (!open[0]!.fence || !sameOpenFence(match.fence, open[0]!.fence))))
   )
     return yield* refuse("The exact product document lifetime is no longer open", envelope);
   cache.set(key, { resolved, sessionId: socket.sessionId! });
