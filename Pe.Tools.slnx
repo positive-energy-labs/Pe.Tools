@@ -31,7 +31,16 @@
              year straight from Debug.R##.Tests, so the remap only produced net48/net8 conflicts. -->
         <Project Path="dotnet/Pe.Revit.DocumentData/Pe.Revit.DocumentData.csproj" />
     </Folder>
-    <Project Path="dotnet/Pe.App/Pe.App.csproj" />
+    <Project Path="dotnet/Pe.App/Pe.App.csproj">
+        <Build Solution="Debug.R23|*" Project="false" />
+        <Build Solution="Debug.R24|*" Project="false" />
+        <Build Solution="Debug.R23.Tests|*" Project="false" />
+        <Build Solution="Debug.R24.Tests|*" Project="false" />
+        <Build Solution="Release.R23|*" Project="false" />
+        <Build Solution="Release.R24|*" Project="false" />
+        <Build Solution="Release.R23.Tests|*" Project="false" />
+        <Build Solution="Release.R24.Tests|*" Project="false" />
+    </Project>
     <Project Path="dotnet/Pe.Aps/Pe.Aps.csproj" />
     <!-- Design Automation supports 2024+ only (no Forge DA package for R23), so the DA projects
          simply do NOT build in R23 lanes. Never fix this with a config remap (the old

@@ -32,7 +32,7 @@
       "app/bin/pea/pdfium.dll"
     ]
   },
-  "years": ["2023", "2024", "2025", "2026"],
+  "years": ["2025", "2026"],
   "msiUpgradeCode": "DA2F1078-D093-4D58-B1DE-85A4402E49FF",
   "legacy": [
     "app:bin/host",

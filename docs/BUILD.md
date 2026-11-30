@@ -350,9 +350,9 @@ started from the login Run value or the Start Menu shortcut would otherwise own 
 whose close kills the host and its tray. Node black-holes stdout without a console; the installed
 lane tees its console to `logs/host.log.txt` under the product root (`host-main.ts`, name from `productPathNames.hostLogFileName`).
 
-Installer packaging is deliberately complete-family: it rejects `--configuration`, requires every
-`Directory.Build.props` Revit year publish root, and requires the manifest `years` transport contract
-to match that matrix exactly. The SDK clears the shared Revit staging root once before parallel year
+Installer packaging rejects `--configuration` and requires a publish root for every desktop Revit
+year declared in `product.payloads.json`. Those years must come from the repo matrix in
+`Directory.Build.props`. The SDK clears the shared Revit staging root once before parallel year
 builds so stale payloads cannot survive while concurrent outputs remain isolated by year. Other pack
 targets may still use `--configuration` for a narrow artifact.
 
