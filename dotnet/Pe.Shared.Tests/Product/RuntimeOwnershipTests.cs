@@ -80,20 +80,28 @@ namespace Pe.Revit.Tests {
             string[] Texts(JsonElement list) => list.EnumerateArray().Select(item => item.GetString()!.Replace("%DOCUMENTS%", documents)).ToArray();
             var existing = Texts(row.GetProperty("existing"));
             var files = Texts(row.GetProperty("files"));
-            var links = row.GetProperty("links").EnumerateObject().Select(link => link.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var linkTargets = row.GetProperty("links").EnumerateObject().ToDictionary(link => link.Name, link => link.Value.GetString()!);
+            var links = linkTargets.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
             // The TS twin (factsOf) reads the same columns the same way: a folder above a listed one exists too.
             HomeEntry EntryOf(string path) =>
                 links.Contains(path) ? HomeEntry.Link
                 : files.Contains(path) ? HomeEntry.File
                 : existing.Any(folder => folder == path || folder.StartsWith(path + "\\", StringComparison.Ordinal)) ? HomeEntry.Directory
                 : HomeEntry.Missing;
+            // A real path replaces a link prefix with its target, and exists only when that target does.
+            string? RealOf(string folder) {
+                var link = linkTargets.Keys.FirstOrDefault(path => folder == path || folder.StartsWith(path + "\\", StringComparison.Ordinal));
+                var at = link is null ? folder : linkTargets[link] + folder.Substring(link.Length);
+                return EntryOf(at) == HomeEntry.Directory ? at : null;
+            }
 
             var homes = ProductPathing.Homes(
                 row.GetProperty("productHome").GetString(), row.GetProperty("sharedRoot").GetString(),
                 directory => existing.Contains(directory),
                 EntryOf,
+                RealOf,
                 row.GetProperty("pointer").GetString());
-            var refusal = ProductPathing.AcceptProjectHome(row.GetProperty("pointer").GetString(), homes.Firm, EntryOf).Refusal;
+            var refusal = ProductPathing.AcceptProjectHome(row.GetProperty("pointer").GetString(), homes.Firm, EntryOf, RealOf).Refusal;
 
             Assert.Multiple(() => {
                 Assert.That(homes.User, Is.EqualTo(Text("user")), "user");
@@ -106,6 +114,30 @@ namespace Pe.Revit.Tests {
                 Assert.That(homes.FirmPreferencesPath, Is.EqualTo(Text("firmPreferences")), "firmPreferences");
                 Assert.That(homes.FirmKeysPath, Is.EqualTo(Text("firmKeys")), "firmKeys");
             });
+        }
+
+        // D10 on a real disk: the configured firm path is a junction to the project's Pe.Tools folder. Spelling differs,
+        // identity does not, so the project tier is refused and the firm keeps its home.
+        [Test]
+        public void A_firm_junction_to_a_project_home_is_not_also_the_project_home() {
+            if (!OperatingSystem.IsWindows()) Assert.Ignore("Windows junctions");
+            var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "pe-firm-alias-" + Guid.NewGuid().ToString("N"))).FullName;
+            var child = Directory.CreateDirectory(Path.Combine(root, "Projects", "Mixed Case", ProductName)).FullName;
+            var firm = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "Standards")).FullName, ProductName);
+            TestJunctions.Create(firm, child);
+            try {
+                var homes = ProductPathing.Homes(Path.Combine(root, "User"), firm, Directory.Exists,
+                    ProductPathing.EntryAt, ProductPathing.RealDirectory, "Projects/Mixed Case");
+                var accepted = ProductPathing.AcceptProjectHome("Projects/Mixed Case", firm, ProductPathing.EntryAt, ProductPathing.RealDirectory);
+                Assert.Multiple(() => {
+                    Assert.That(homes.Firm, Is.EqualTo(firm));
+                    Assert.That(homes.Project, Is.Null);
+                    Assert.That(accepted.Refusal, Is.EqualTo(ProjectHomeRefusal.FirmAlias));
+                });
+            } finally {
+                Directory.Delete(firm);
+                Directory.Delete(root, true);
+            }
         }
 
         private static string? Kebab(ProjectHomeRefusal? refusal) =>

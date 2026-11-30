@@ -9,10 +9,10 @@ A project home needed two facts to agree: the model's `_PE_ProjectHome` pointer 
 ## Decision
 
 1. **The document's pointer is the only source of truth, judged by one rule.** The project home is `<shared drive root>\<pointer>\Pe.Tools`. One function decides it, `acceptProjectHome` in `ts/packages/host-contracts/src/product-paths.ts`, mirrored by `ProductPathing.AcceptProjectHome` in C# and asserted by both from `runtime-ownership.fixture.json`. It binds when:
-   - the pointer is a relative path of stable segments;
+   - the pointer is a relative path of stable segments, by one strict syntax that the C# model blob (`ProjectHomePointer.Create`) also uses (`ProductPathing.IsProjectPointer`, TS `stableProjectSegment`): no control, format (such as a byte order mark or a zero-width space), surrogate, line or paragraph separator character; none of `\ / : * ? " < > |`; no space separator at either end; no trailing dot; and no trimming;
    - every folder from the shared drive root down to the project folder exists and is a directory, not a junction or symlink;
    - `Pe.Tools` is absent (the first write into the home creates it) or a directory, never a file, a link (dangling or not) or an unreadable entry;
-   - and `Pe.Tools` is not the firm home.
+   - and `Pe.Tools` is not the firm home, compared by resolved directory identity (TS native real path; C# the final path of an open directory handle, `FinalPaths`), so a firm path that is a junction to the project's `Pe.Tools`, or a short (8.3) spelling of it, is refused too.
 
    Otherwise it returns a named refusal (`no-pointer`, `no-firm-home`, `invalid-pointer`, `project-missing`, `outside-shared-root`, `child-file`, `child-link`, `child-unreadable`, `firm-alias`), and `projectHomeRefusalText` gives its words. The picker runs it before the native pointer write, so a selection the readers would refuse is never written. Every read resolver, the settings write door and the project settings identity use it too. No file in the folder is read to decide.
 2. **No home has a marker.** `homeMarkerFileName`, `markerTier` and `HomeFacts.marker` are deleted in TS, and `HomeMarkerFileName` and `MarkerTier` in C#. The shared fixture (`runtime-ownership.fixture.json`) loses its `markers` table.

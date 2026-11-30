@@ -173,6 +173,10 @@ public sealed class OwnerBlobTests {
     [TestCase("Projects/ Chadds")]
     [TestCase("Projects/Chadds.")]
     [TestCase("Projects/Cha?dds")]
+    [TestCase("Projects/\uFEFFChadds", Description = "a byte order mark: the resolvers refuse it, so the blob does too")]
+    [TestCase("Projects/Chadds\u007F", Description = "a delete character")]
+    [TestCase("Projects/\u00A0Chadds", Description = "a no-break space at the start")]
+    [TestCase("Projects/Cha\u200Bdds", Description = "a zero-width space")]
     public void The_project_pointer_refuses_a_path_that_is_not_relative_forward_slash(string? path) {
         var (pointer, error) = ProjectHomePointer.Create(path);
 

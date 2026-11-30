@@ -21,7 +21,7 @@ public sealed class FirmPreferencesTests {
         var firm = Path.Combine(drive, "Shared drives", "PE Team Folder", "04 PE Software Files", "Pe.Tools");
         Directory.CreateDirectory(user);
         // The selected folder exists or the resolver returns no firm home.
-        ProductHomes Homes() => ProductPathing.Homes(user, firm, Directory.Exists, _ => HomeEntry.Missing, null);
+        ProductHomes Homes() => ProductPathing.Homes(user, firm, Directory.Exists, _ => HomeEntry.Missing, _ => null, null);
         string Account() => ProductPreferences.FirmId(p => p.Bim360AccountId, nameof(ProductPreferences.Bim360AccountId), Homes());
         try {
             Assert.That(Account, Throws.InvalidOperationException.With.Message.Contains("Set your firm home in Settings"));

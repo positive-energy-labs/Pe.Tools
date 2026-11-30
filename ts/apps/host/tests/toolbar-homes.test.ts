@@ -566,3 +566,41 @@ test("a clean project selection reaches a ready ribbon and saves its first Page"
     detachedBridge({ list: Effect.sync(() => [session]), invoke }),
   );
 });
+
+// D10: the configured firm path is a junction to this project's Pe.Tools folder. The spellings
+// differ and the folder is one, so every read refuses the project tier and the picker never writes.
+test("a firm path that is a junction to the project's Pe.Tools folder is never also the project home", async () => {
+  const f = await fixture();
+  const child = join(f.project, "Pe.Tools");
+  await mkdir(child);
+  await rm(f.firm, { recursive: true });
+  await symlink(child, f.firm, "junction");
+  const paths = await import("@pe/host-contracts/product-paths");
+  const { projectSettingsHomeId } = await import("@pe/host-internal/settings-files");
+  expect(paths.firmHome().root).toBe(f.firm);
+  expect(paths.projectHome(f.pointer)).toBeNull();
+  expect(await paths.resolveProjectHome(f.pointer, f.firm)).toBeNull();
+  expect(
+    (await paths.resolveHomes([f.pointer])).get(f.pointer)!.some((home) => home.tier === "project"),
+  ).toBe(false);
+  expect(projectSettingsHomeId(f.pointer)).toBeNull();
+  await expect(bindProjectFolder(f.project)).rejects.toThrow("is the firm home");
+  const { session, target } = projectTarget();
+  const invoke = vi.fn((op: string) =>
+    Effect.succeed({
+      value: op === "host.ops.catalog" ? projectCatalog : null,
+      target: { session: "toolbar", document: null },
+    }),
+  );
+  await withActions(
+    f.root,
+    async (act) => {
+      expect(await act("project.home.set", { path: f.project }, target)).toMatchObject({
+        state: "failed",
+        error: expect.stringContaining("is the firm home"),
+      });
+    },
+    detachedBridge({ list: Effect.succeed([session]), invoke }),
+  );
+  expect(invoke.mock.calls.map(([op]) => op)).not.toContain("project.home.set");
+});

@@ -102,11 +102,15 @@ const factsOf = (row: (typeof fixture.homes)[number]): HomeFacts => {
         : row.existing.some((folder) => folder === path || folder.startsWith(`${path}\\`))
           ? "directory"
           : "missing";
-  return {
-    exists: (folder) => row.existing.includes(folder),
-    entry,
-    real: (folder) => (entry(folder) === "directory" ? folder : null),
+  // A real path replaces a link prefix with its target, and exists only when that target does.
+  const real = (folder: string) => {
+    const link = Object.keys(row.links).find(
+      (path) => folder === path || folder.startsWith(`${path}\\`),
+    );
+    const at = link ? row.links[link] + folder.slice(link.length) : folder;
+    return entry(at) === "directory" ? at : null;
   };
+  return { exists: (folder) => row.existing.includes(folder), entry, real };
 };
 
 test.each(fixture.homes)("homes: $name", (row) => {

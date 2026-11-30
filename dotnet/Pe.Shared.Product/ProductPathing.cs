@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace Pe.Shared.Product;
@@ -109,19 +110,19 @@ public static class ProductPathing {
     public static ProductHomes Homes(string? pointer = null) => Homes(
         ToldHome(ProductPathNames.ProductHomeVariable, ChosenHomes().User),
         ToldHome(ProductPathNames.SharedRootVariable, ChosenHomes().Firm),
-        Directory.Exists, EntryAt, pointer);
+        Directory.Exists, EntryAt, RealDirectory, pointer);
 
     /// <summary>
     ///     Settings, else the literal default when present. The project home is whatever
     ///     <see cref="AcceptProjectHome" /> binds; no file in it is read.
     /// </summary>
     public static ProductHomes Homes(string? productHome, string? sharedRoot,
-        Func<string, bool> exists, Func<string, HomeEntry> entry, string? pointer) {
+        Func<string, bool> exists, Func<string, HomeEntry> entry, Func<string, string?> real, string? pointer) {
         var user = string.IsNullOrWhiteSpace(productHome) ? DocumentsUserRoot : Path.GetFullPath(productHome!.Trim());
         var candidate = string.IsNullOrWhiteSpace(sharedRoot) ? ProductPathNames.DefaultFirmHome : Path.GetFullPath(sharedRoot!.Trim());
         if (!exists(candidate)) return new ProductHomes(user, null, null, null);
         var sharedDriveRoot = Path.GetDirectoryName(Path.GetDirectoryName(candidate) ?? string.Empty);
-        return new ProductHomes(user, AcceptProjectHome(pointer, candidate, entry).Root, candidate, sharedDriveRoot);
+        return new ProductHomes(user, AcceptProjectHome(pointer, candidate, entry, real).Root, candidate, sharedDriveRoot);
     }
 
     /// <summary>
@@ -129,17 +130,17 @@ public static class ProductPathing {
     ///     rows: the pointer is stable segments under the shared drive root (the firm home's grandparent); every
     ///     folder from there down to the project folder is a directory and no link; <c>Pe.Tools</c> is absent (the
     ///     first write creates it) or a directory, never a file, a link (dangling or not) or unreadable; and it is not
-    ///     the firm home. Checks run in that order, so both twins name the same refusal.
+    ///     the firm home, compared by resolved identity (<paramref name="real" />: every link and short name resolved),
+    ///     so a firm path that is a link to this <c>Pe.Tools</c>, or another spelling of it, is refused too. Checks run
+    ///     in that order, so both twins name the same refusal.
     /// </summary>
-    public static ProjectHomeAcceptance AcceptProjectHome(string? pointer, string? firm, Func<string, HomeEntry> entry) {
+    public static ProjectHomeAcceptance AcceptProjectHome(string? pointer, string? firm,
+        Func<string, HomeEntry> entry, Func<string, string?> real) {
         if (string.IsNullOrEmpty(pointer)) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.NoPointer);
         var sharedDriveRoot = string.IsNullOrEmpty(firm) ? null : Path.GetDirectoryName(Path.GetDirectoryName(firm) ?? string.Empty);
         if (string.IsNullOrEmpty(sharedDriveRoot)) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.NoFirmHome);
+        if (!IsProjectPointer(pointer)) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.InvalidPointer);
         var segments = pointer!.Split('/');
-        // The TS twin's rule (stableProjectSegment): no blank, padded or dot-ended segment, no invalid name character.
-        if (segments.Any(segment => segment.Length == 0 || segment != segment.Trim() || segment.EndsWith(".")
-                || segment.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
-            return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.InvalidPointer);
         foreach (var depth in Enumerable.Range(1, segments.Length)) {
             var folder = entry(Path.Combine(new[] { sharedDriveRoot! }.Concat(segments.Take(depth)).ToArray()));
             if (folder == HomeEntry.Link) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.OutsideSharedRoot);
@@ -153,13 +154,53 @@ public static class ProductPathing {
                 HomeEntry.Link => ProjectHomeRefusal.ChildLink,
                 _ => ProjectHomeRefusal.ChildUnreadable,
             });
-        return string.Equals(Path.GetFullPath(root), Path.GetFullPath(firm!), StringComparison.OrdinalIgnoreCase)
-            ? ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.FirmAlias)
-            : new ProjectHomeAcceptance(root, null);
+        if (child == HomeEntry.Directory) {
+            if (real(root) is not { } at) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.ChildUnreadable);
+            if (SamePath(at, real(firm!) ?? firm!)) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.FirmAlias);
+        } else if (SamePath(root, firm!)) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.FirmAlias);
+        return new ProjectHomeAcceptance(root, null);
+    }
+
+    private static bool SamePath(string a, string b) =>
+        string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
+
+    private static readonly UnicodeCategory[] UnstableCategories = {
+        UnicodeCategory.Control, UnicodeCategory.Format, UnicodeCategory.Surrogate,
+        UnicodeCategory.LineSeparator, UnicodeCategory.ParagraphSeparator,
+    };
+
+    /// <summary>
+    ///     The stored project pointer's syntax (homes freeze shape 4), one predicate for the model blob
+    ///     (<c>ProjectHomePointer.Create</c>) and <see cref="AcceptProjectHome" />; TS <c>stableProjectSegment</c> is the
+    ///     twin. A forward-slash path whose every segment is strict, with no trimming: not empty; no control, format,
+    ///     surrogate, line or paragraph separator character anywhere (by code point, so a surrogate pair is one
+    ///     character); none of <c>\ / : * ? " &lt; &gt; |</c>; no space separator at either end; no trailing dot.
+    /// </summary>
+    public static bool IsProjectPointer(string? pointer) =>
+        !string.IsNullOrEmpty(pointer) && pointer!.Split('/').All(IsStableSegment);
+
+    private static bool IsStableSegment(string segment) {
+        if (segment.Length == 0 || segment.EndsWith(".", StringComparison.Ordinal)) return false;
+        if (char.GetUnicodeCategory(segment[0]) == UnicodeCategory.SpaceSeparator
+            || char.GetUnicodeCategory(segment[segment.Length - 1]) == UnicodeCategory.SpaceSeparator)
+            return false;
+        for (var index = 0; index < segment.Length; index += char.IsSurrogatePair(segment, index) ? 2 : 1) {
+            if ("\\/:*?\"<>|".IndexOf(segment[index]) >= 0
+                || UnstableCategories.Contains(CharUnicodeInfo.GetUnicodeCategory(segment, index)))
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>A directory's final path (links and short names resolved), or null when it cannot be opened.</summary>
+    internal static string? RealDirectory(string path) {
+        try { return FinalPaths.FinalDirectory(path); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                                              or System.ComponentModel.Win32Exception) { return null; }
     }
 
     /// <summary>The entry at a path itself, a link never followed; only a missing entry reads as missing.</summary>
-    private static HomeEntry EntryAt(string path) {
+    internal static HomeEntry EntryAt(string path) {
         try {
             var attributes = File.GetAttributes(path);
             return (attributes & FileAttributes.ReparsePoint) != 0 ? HomeEntry.Link

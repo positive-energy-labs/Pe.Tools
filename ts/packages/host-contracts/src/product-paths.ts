@@ -207,12 +207,17 @@ export function portableProjectPath(root: string, project: string): string | nul
   return segments.join("/");
 }
 
+/**
+ * One segment of a stored project pointer (homes freeze shape 4), the twin of C#
+ * `ProductPathing.IsProjectPointer`, which the model blob also uses. Strict, with no trimming:
+ * not empty; no control, format, surrogate, line or paragraph separator character anywhere; none
+ * of `\ / : * ? " < > |`; no space separator at either end; no trailing dot (so not `.` or `..`).
+ */
 const stableProjectSegment = (segment: string) =>
-  !!segment &&
-  segment !== "." &&
-  segment === segment.trim() &&
-  !segment.endsWith(".") &&
-  !/[\\:<>"|?*\p{Cc}]/u.test(segment);
+  segment !== "" &&
+  !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\\\/:*?"<>|]/u.test(segment) &&
+  !/^\p{Zs}|\p{Zs}$/u.test(segment) &&
+  !segment.endsWith(".");
 
 /** Why a pointer names no project home. The C# twin (`ProductPathing.ProjectHomeRefusal`) names the same set. */
 export type ProjectHomeRefusal =
@@ -242,7 +247,7 @@ const refused = (reason: ProjectHomeRefusal): ProjectHomeAcceptance => ({
 const samePath = (a: string, b: string) =>
   process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 
-/** Every path {@link acceptProjectHome} reads, so an async reader can gather them first. */
+/** The folders from the shared drive root down to the project folder, then `Pe.Tools`. */
 function projectHomePaths(pointer: string, firm: string): string[] {
   const base = sharedDriveRootOf(firm)!;
   const segments = pointer.split("/");
@@ -258,7 +263,8 @@ function projectHomePaths(pointer: string, firm: string): string[] {
  * - every folder from the root down to the project folder is a real directory, not a link;
  * - `Pe.Tools` is absent (the first write creates it) or a real directory, never a file, a link
  *   (dangling or not) or an unreadable entry;
- * - it is not the firm home.
+ * - it is not the firm home, compared by resolved identity (real path), so a firm path that is a
+ *   link to this `Pe.Tools`, or another spelling of it, is refused too.
  * Never throws: every failure is a named refusal.
  */
 export function acceptProjectHome(
@@ -279,7 +285,11 @@ export function acceptProjectHome(
   }
   const child = facts.entry(root);
   if (child !== "missing" && child !== "directory") return refused(`child-${child}` as const);
-  if (samePath(root, firm)) return refused("firm-alias");
+  if (child === "directory") {
+    const at = facts.real(root);
+    if (!at) return refused("child-unreadable");
+    if (samePath(at, facts.real(firm) ?? firm)) return refused("firm-alias");
+  } else if (samePath(root, firm)) return refused("firm-alias");
   const folder = facts.real(dirname(root));
   if (!folder) return refused("project-missing");
   return { kind: "bound", root, identity: join(folder, productIdentity.productName) };
@@ -318,21 +328,29 @@ export const projectHomeAcceptance = (
 ): ProjectHomeAcceptance =>
   acceptProjectHome(pointer, firmHome(facts).root, facts ?? machineFacts());
 
-/** {@link acceptProjectHome} with its facts read asynchronously first; any read failure is a refusal. */
+/**
+ * {@link acceptProjectHome} with the same facts as {@link machineFacts} (`lstat` for an entry, the
+ * native real path for a folder), read asynchronously first for every path the rule may ask about.
+ */
 export async function acceptProjectHomeAsync(
   pointer: string | null | undefined,
   firm: string | null,
 ): Promise<ProjectHomeAcceptance> {
   const paths =
     pointer && firm && sharedDriveRootOf(firm) && pointer.split("/").every(stableProjectSegment)
-      ? projectHomePaths(pointer, firm)
+      ? [...projectHomePaths(pointer, firm), firm]
       : [];
   const read = await Promise.all(
-    paths.map(async (path) => {
-      const entry = await lstat(path).then(entryOf, failedEntry);
-      const real = entry === "directory" ? await realpath(path).catch(() => null) : null;
-      return [path, { entry, real }] as const;
-    }),
+    paths.map(
+      async (path) =>
+        [
+          path,
+          {
+            entry: await lstat(path).then(entryOf, failedEntry),
+            real: await realpath(path).catch(() => null),
+          },
+        ] as const,
+    ),
   );
   const known = new Map(read);
   return acceptProjectHome(pointer, firm, {

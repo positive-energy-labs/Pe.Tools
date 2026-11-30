@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Pe.Shared.Product;
 using Pe.Shared.StorageRuntime;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -167,25 +168,21 @@ public sealed record ProjectHomePointer {
         new Guid("3c1f6f0e-7d0b-4a53-9a55-6f2f0f1c7a11"), "_PE_ProjectHome", "Pe.Tools project home pointer.",
         static read => Read(read).Refusal);
 
-    private static readonly char[] Forbidden = ['\\', ':', '<', '>', '"', '|', '?', '*'];
-
     private ProjectHomePointer(string path) => this.Path = path;
 
     public string Path { get; }
 
     public JObject ToData() => new() { ["path"] = this.Path };
 
-    /// <summary>Null with the reason when the path is not a relative forward-slash path.</summary>
+    /// <summary>
+    ///     Null with the reason when the path is not a pointer the project-home rule accepts
+    ///     (<see cref="ProductPathing.IsProjectPointer" />, the one syntax the resolvers and TS share).
+    /// </summary>
     public static (ProjectHomePointer? Pointer, string? Error) Create(string? path) {
         if (string.IsNullOrEmpty(path)) return (null, "the project home path is empty");
-        if (path!.IndexOfAny(Forbidden) >= 0 || path.Any(char.IsControl))
-            return (null, $"the project home path '{path}' holds a drive letter, a backslash or a character a folder name cannot hold");
-        foreach (var segment in path.Split('/')) {
-            if (segment.Length == 0) return (null, $"the project home path '{path}' is rooted or has an empty folder name");
-            if (segment is "." or ".." || segment != segment.Trim() || segment.EndsWith(".", StringComparison.Ordinal))
-                return (null, $"the project home path '{path}' has the folder name '{segment}', which is relative or not a stable name");
-        }
-        return (new ProjectHomePointer(path), null);
+        return ProductPathing.IsProjectPointer(path)
+            ? (new ProjectHomePointer(path!), null)
+            : (null, $"the project home path '{path}' is not a relative forward-slash path of stable folder names: no drive letter, backslash, empty, padded or dot-ended name, and no control or invisible formatting character");
     }
 
     public static OwnerValue<ProjectHomePointer> Read(OwnerBlobRead read) =>
