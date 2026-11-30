@@ -9,23 +9,6 @@ export const reads = {
     const catalog = (await ctx.read(resources.capabilities, {
       kind: "capabilities",
     })) as CapabilityCatalog;
-    return {
-      // A Page row's open URL is `/pages/<slug>/`; the slug is what the `page` subject names.
-      pages: catalog.capabilities.flatMap((row) => {
-        const slug =
-          row.kind === "page"
-            ? /^\/pages\/([^/]+)\//.exec(row.projection?.openUrl ?? "")?.[1]
-            : undefined;
-        return slug
-          ? [
-              {
-                slug: decodeURIComponent(slug),
-                title: row.title,
-                needs: row.projection?.pageNeeds ?? ("none" as const),
-              },
-            ]
-          : [];
-      }),
-    };
+    return { pages: contracts.pagesOf(catalog) };
   }),
 };
