@@ -30,6 +30,8 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     private Uri? _destination;
     private ToolbarPageView? _page;
     private ToolbarFocusRequest? _focus;
+    private StripPopover? _popover;
+    private bool _lifting;
     private bool _removed;
 
     internal RibbonStripHost(ToolbarWebViews owner, string title, string tier) {
@@ -144,6 +146,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             Width = (int)this.Width, Height = StripHeight
         };
         var window = this._window = new HwndSource(parameters);
+        window.AddHook(this.FollowStrip);
         var layout = this._layout = new DockPanel { Height = StripHeight, Background = SystemColors.ControlBrush };
         window.RootVisual = layout;
         AddLeadingControl(layout, this._leadingControl);
@@ -152,9 +155,16 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         this._owner.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => {
             if (this._window != window || this._visibility is not null || ComponentManager.Ribbon is not { } ribbon) return;
             this._visibility = RibbonHwndVisibility.Adopt(ribbon, window.Handle);
-            if (this._visibility?.PanelBackground() is { } background) layout.Background = background;
+            this.ApplyTheme();
         });
         return new HandleRef(this, window.Handle);
+    }
+
+    // Revit's ribbon panel brush follows its theme; re-read it after a theme change.
+    internal void ApplyTheme() {
+        if (this._visibility?.PanelBackground() is not { } background || this._layout is not { } layout) return;
+        layout.Background = background;
+        if (this._popover is { } popover) popover.Background = background;
     }
 
     private static void AddLeadingControl(DockPanel layout, FrameworkElement? control) {
@@ -189,6 +199,11 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         JObject message;
         try { message = JObject.Parse(args.WebMessageAsJson); }
         catch (JsonReaderException) { return; }
+        if (message["kind"] is JValue { Value: "pe.strip-extent" }) {
+            this.Lift(page, window.Handle, message["height"] is JValue { Type: JTokenType.Integer or JTokenType.Float } height
+                ? (double)height : 0);
+            return;
+        }
         if (message["kind"] is JValue { Value: "pe.focus-return" }) {
             this._owner.Focus.OnWebMessageReceived(page, window.Handle, args);
             return;
@@ -230,7 +245,90 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         }
     }
 
+    // pe.js reports how far the Page's open popovers reach (CSS px = DIPs). While the Page holds the keyboard and that is
+    // below the strip, the same WebView is lifted into a taller window over the canvas; otherwise it drops back.
+    private void Lift(ToolbarPageView page, nint stripWindow, double height) {
+        if (height <= StripHeight) {
+            this.Drop();
+            return;
+        }
+        if (!StripPageFocus.HoldsKeyboard(page.Handle)) {
+            // Without the keyboard the popover would cover the canvas with no way to dismiss it: refuse, so it closes.
+            if (this._popover is null) Collapsed(page);
+            else this.Drop();
+            return;
+        }
+        if (this._popover is { } lifted) {
+            lifted.Show(height);
+            return;
+        }
+        var popover = this._popover = new StripPopover(stripWindow, page.Handle, this._layout!.Background);
+        popover.Show(height);
+        this._lifting = true;
+        try {
+            this._layout.Children.Remove(page);
+            popover.Host(page);
+        } finally {
+            this._lifting = false;
+        }
+        if (!StripPageFocus.HoldsKeyboard(page.Handle)) StripPageFocus.Keep(page.Handle);
+        page.LostFocus += this.OnLiftedPageLostFocus;
+    }
+
+    // A click on the canvas or ribbon, Alt+Tab, or the focus return after Escape or a run: the keyboard left the Page.
+    private void OnLiftedPageLostFocus(object sender, RoutedEventArgs args) {
+        if (this._lifting) return;
+        _ = this._owner.Dispatcher.BeginInvoke(DispatcherPriority.Input, () => {
+            if (this._page is { } page && !StripPageFocus.HoldsKeyboard(page.Handle)) this.Drop();
+        });
+    }
+
+    // Return the WebView to its ribbon slot (no reload) and tell the Page, which closes its open popovers.
+    private void Drop(bool restore = true) {
+        if (this._popover is not { } popover) return;
+        this._popover = null;
+        popover.Release();
+        if (this._page is { } page) {
+            page.LostFocus -= this.OnLiftedPageLostFocus;
+            var focused = StripPageFocus.HoldsKeyboard(page.Handle);
+            if (restore && this._layout is { } layout) {
+                layout.Children.Add(page);
+                layout.LastChildFill = true;
+                if (focused) StripPageFocus.Keep(page.Handle);
+            }
+            Collapsed(page);
+        }
+        popover.Dispose();
+    }
+
+    private static void Collapsed(ToolbarPageView page) {
+        try {
+            page.CoreWebView2?.PostWebMessageAsJson("""{"kind":"pe.strip-collapsed"}""");
+        } catch (Exception error) {
+            Log.Debug(error, "Could not tell the toolbar Page its popovers closed");
+        }
+    }
+
+    // The ribbon moves the strip on a panel scroll or resize and hides it with its tab; the lifted Page follows.
+    private nint FollowStrip(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled) {
+        const int WindowPosChanged = 0x0047, HideWindow = 0x0080;
+        if (msg != WindowPosChanged || this._popover is not { } popover) return 0;
+        if ((Marshal.PtrToStructure<WindowPos>(lParam).Flags & HideWindow) != 0)
+            _ = this._owner.Dispatcher.BeginInvoke(() => this.Drop());
+        else
+            popover.Follow();
+        return 0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowPos {
+        public nint Window, InsertAfter;
+        public int X, Y, Width, Height;
+        public uint Flags;
+    }
+
     private void ReleasePage() {
+        this.Drop(restore: false);
         if (this._page is not { } page) return;
         this._page = null;
         page.WebMessageReceived -= this.OnWebMessageReceived;

@@ -2,33 +2,39 @@
 <html lang="en" data-pe>
 <meta charset="utf-8">
 <title>Quick command</title>
+<meta name="description" content="Type a few letters of a Revit command; matches drop down as you type. Arrow keys pick one, Enter runs it, Escape goes back to the drawing. Fits a toolbar strip.">
 <link rel="stylesheet" href="/pages/pe.css">
 <script src="/pages/pe.js"></script>
 <style>
-  /* The input and results both fit inside the 68px WebView. */
+  /* The input fits the 68px strip; the matches are a native popover below it, which Revit shows over the canvas. */
   html, body { height: 100%; max-height: 68px; overflow: hidden; }
   body { display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; gap: 2px; padding: 0 6px; box-sizing: border-box; }
-  #matches, #why { grid-area: 2 / 1; }
-  #matches { display: flex; gap: 4px; min-width: 0; margin: 0; padding: 0; list-style: none; }
-  #matches > li { display: flex; min-width: 0; }
-  #matches pe-do, #matches pe-do > button { min-width: 0; }
-  #matches pe-do > button { flex: 0 0 auto; max-width: 100%; }
+  #cmd { anchor-name: --cmd; }
+  #matches {
+    position-anchor: --cmd; inset: auto; top: anchor(bottom); left: anchor(left); width: anchor-size(width);
+    box-sizing: border-box; margin: 2px 0 0; padding: 2px; list-style: none;
+    background: var(--pe-page); color: var(--pe-ink); border: 1px solid var(--pe-line); border-radius: var(--radius, 4px);
+  }
+  #matches:popover-open { display: grid; gap: 1px; }
+  #matches > li, #matches pe-do { display: flex; min-width: 0; }
+  #matches pe-do > button { flex: 1 1 auto; min-width: 0; justify-content: flex-start; border-color: transparent; background: none; }
   #matches pe-do > button > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #matches > li[aria-selected="true"] pe-do > button { background: var(--pe-recess); }
-  #matches .pe-do-status { min-width: 0; max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #matches .pe-do-status { flex: 0 1 auto; min-width: 0; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; align-self: center; }
   #matches .pe-do-status:empty { display: none; }
   #why { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #why:empty { display: none; }
 </style>
 <input id="cmd" data-pe-focus type="search" role="combobox" aria-label="Revit command" aria-controls="matches"
   aria-expanded="false" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Command">
-<ul id="matches" role="listbox" aria-label="Matching Revit commands"></ul>
+<ul id="matches" popover="manual" role="listbox" aria-label="Matching Revit commands"></ul>
 <output id="why" class="mute" aria-live="polite"></output>
 <script>
   const input = document.getElementById("cmd");
   const list = document.getElementById("matches");
   const why = document.getElementById("why");
   let asked = 0;
+  let shown = 0; // which input the matches answer; Enter waits for the current one
   let selected = 0;
 
   const select = (index) => {
@@ -47,22 +53,25 @@
       option.append(button);
       return option;
     }));
-    input.setAttribute("aria-expanded", String(rows.length > 0));
+    list.togglePopover(rows.length > 0);
     why.value = note;
+    shown = asked;
     select(0);
   };
+  // Revit closes the dropdown when the keyboard leaves the strip; that is the same close.
+  list.addEventListener("toggle", (event) => input.setAttribute("aria-expanded", String(event.newState === "open")));
 
   input.addEventListener("input", async () => {
     const words = input.value.trim();
     const mine = ++asked;
-    show([]);
-    if (words.length < 2) return; // the catalog ignores one-letter words
-    try {
-      const rows = await pe.find(words, { kind: "revit" });
-      if (mine === asked) show(rows.slice(0, 2), rows.length ? "" : `No Revit command matches “${words}”`);
-    } catch (error) {
-      if (mine === asked) show([], error.message);
-    }
+    if (words.length < 2) return show([]); // the catalog ignores one-letter words
+    // A refusal (Revit not connected, or the host's own words) is pe.js's page line, cleared by the next key;
+    // any other failure is said here. The previous matches stay until the answer, so typing does not flicker.
+    const rows = await pe.find(words, { kind: "revit" }).catch((error) => {
+      if (mine === asked) show([], error.name === "PeRefusal" ? "" : error.message);
+      return null;
+    });
+    if (mine === asked && rows) show(rows.slice(0, 8), rows.length ? "" : `No Revit command matches “${words}”`);
   });
 
   input.addEventListener("keydown", (event) => {
@@ -71,10 +80,8 @@
       select(selected + (event.key === "ArrowDown" ? 1 : -1));
     } else if (event.key === "Enter") {
       const command = list.children[selected]?.querySelector("pe-do");
-      if (command?.dataset.state !== "ready") return;
+      if (shown !== asked || command?.dataset.state !== "ready") return;
       event.preventDefault();
-      // With nothing editable focused, <pe-do> hands the keyboard back to the drawing when the act settles.
-      input.blur();
       void command.press();
     } else if (event.key === "Escape") {
       // Not prevented: pe.js returns the keyboard to the drawing on Escape.
@@ -84,7 +91,12 @@
     }
   });
 
-  list.addEventListener("pe-do", ({ target, detail }) => {
-    target.title = detail.error ?? "";
+  // A run that succeeded clears the strip and hands the keyboard to the drawing; a refusal stays on its row.
+  list.addEventListener("pe-do", (event) => {
+    if (event.detail.state !== "succeeded") return;
+    ++asked;
+    input.value = "";
+    show([]);
+    pe.focusReturn();
   });
 </script>

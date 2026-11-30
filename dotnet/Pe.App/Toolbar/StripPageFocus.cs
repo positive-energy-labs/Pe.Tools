@@ -41,6 +41,17 @@ internal sealed class StripPageFocus {
 
     internal static nint CaptureOrigin() => GetFocus();
 
+    // Whether the foreground thread's keyboard focus is inside `webViewWindow`. The WebView's focused window belongs to
+    // the browser process, so ask the foreground thread rather than this one.
+    internal static bool HoldsKeyboard(nint webViewWindow) {
+        var info = new GuiThreadInfo { Size = Marshal.SizeOf<GuiThreadInfo>() };
+        return webViewWindow != 0 && GetGUIThreadInfo(0, ref info) &&
+            (info.Focus == webViewWindow || IsChild(webViewWindow, info.Focus));
+    }
+
+    // WPF's WebView2 answers WM_SETFOCUS with a programmatic MoveFocus, which keeps the Page's active element and caret.
+    internal static void Keep(nint webViewWindow) => _ = SetFocus(webViewWindow);
+
     internal void OnWebMessageReceived(
         ToolbarPageView page, nint stripWindow, CoreWebView2WebMessageReceivedEventArgs args
     ) {
@@ -87,6 +98,17 @@ internal sealed class StripPageFocus {
             return false;
         }
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo {
+        public int Size, Flags;
+        public nint Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public int CaretLeft, CaretTop, CaretRight, CaretBottom;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
 
     [DllImport("user32.dll")]
     private static extern nint GetFocus();

@@ -839,6 +839,53 @@
     });
   }
 
+  /*
+   * Strip popovers. A strip WebView is a child of Revit's ribbon and clipped at the strip's edge. A strip Page shows a
+   * dropdown with the HTML `popover` attribute and nothing else: while the Page holds the keyboard and an open popover
+   * reaches below the strip, native lifts this same WebView (no reload) into a taller window over the canvas, down to
+   * the lowest open popover (at most 320px). It drops back when none reaches below or the keyboard leaves the Page,
+   * and then closes the Page's open popovers, so a Page's `toggle` handler is its one close path.
+   */
+  if (
+    window.top === window &&
+    nativeView?.getAttribute("data-surface") === "revit-strip" &&
+    window.chrome?.webview
+  ) {
+    const native = window.chrome.webview;
+    const open = new Set();
+    let reach = 0;
+    const report = () => {
+      const bottom = Math.ceil(
+        Math.max(0, ...[...open].map((el) => el.getBoundingClientRect().bottom)),
+      );
+      if (bottom !== reach)
+        native.postMessage({ kind: "pe.strip-extent", height: (reach = bottom) });
+    };
+    let sizes;
+    document.addEventListener(
+      "toggle",
+      (event) => {
+        const el = event.target;
+        if (!(el instanceof Element) || !el.hasAttribute("popover")) return;
+        sizes ??= new ResizeObserver(report);
+        if (event.newState === "open") {
+          open.add(el);
+          sizes.observe(el);
+        } else {
+          open.delete(el);
+          sizes.unobserve(el);
+        }
+        report();
+      },
+      true,
+    );
+    native.addEventListener("message", ({ data }) => {
+      if (data?.kind !== "pe.strip-collapsed") return;
+      reach = 0;
+      for (const el of [...open]) el.hidePopover();
+    });
+  }
+
   const DO_KINDS = ["op", "script", "page", "tool", "revit"];
   const pressKey = (key, target) =>
     JSON.stringify([

@@ -68,6 +68,20 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
   Object.assign(window, { chrome: { webview: { postMessage: (m: unknown) => native.push(m) } } });
   // Chromium keeps document focus when a field blurs; JSDOM reports none, so model the browser.
   document.hasFocus = () => true;
+  // JSDOM has no popover API; model togglePopover(force) and its toggle event.
+  const shownPopovers = new Set<Element>();
+  window.HTMLElement.prototype.togglePopover = function (this: HTMLElement, force?: boolean) {
+    const open = force ?? !shownPopovers.has(this);
+    if (open !== shownPopovers.has(this)) {
+      if (open) shownPopovers.add(this);
+      else shownPopovers.delete(this);
+      this.dispatchEvent(
+        Object.assign(new window.Event("toggle"), { newState: open ? "open" : "closed" }),
+      );
+    }
+    return open;
+  };
+  const dropdown = () => shownPopovers.has(document.querySelector("#matches")!);
   window.eval(pageLibrary("/pages/pe.js")!);
   window.eval(source.slice(source.lastIndexOf("<script>") + 8, source.lastIndexOf("</script>")));
 
@@ -84,6 +98,7 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
   type("wa");
   type("win");
   await until(() => document.querySelectorAll('#matches pe-do[data-state="ready"]').length === 2);
+  expect([dropdown(), input.getAttribute("aria-expanded")]).toEqual([true, "true"]);
   const shown = document.querySelector("#matches pe-do");
   slow.resolve();
   await new Promise((ok) => setTimeout(ok, 20));
@@ -95,8 +110,9 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
 
   pauseExactLookup = true;
   type("wal");
+  // The last matches stay while the new words are asked (no dropdown flicker), but Enter waits for their answer.
   key("Enter");
-  expect(titles()).toEqual([]);
+  expect([titles(), dropdown()]).toEqual([["Wall", "Window"], true]);
   expect(acts).toEqual([]);
   await until(() => !!document.querySelector('#match-0 pe-do[data-state="resolving"]'));
   key("Enter");
@@ -123,11 +139,11 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
     state: "succeeded",
     receipt: { result: { kind: "posted", commandId: "ID_WINDOW" } },
   });
-  expect(document.querySelector("#match-1 pe-do")).toBe(chosen);
-  expect(document.querySelector("#match-0 pe-do")).toBe(first);
+  expect(first).not.toBe(chosen);
   expect(click).not.toHaveBeenCalled();
   expect(chosen.querySelector('[role="status"]')?.textContent).toBe("Done");
-  expect(input.value).toBe("wal");
+  // A run that succeeded clears the line, closes the dropdown and hands the keyboard to the drawing.
+  expect([input.value, titles(), dropdown()]).toEqual(["", [], false]);
   expect(acts).toMatchObject([
     { key: "revit:ID_WINDOW", expectedDocument: { key: target.key, fence: target.fence } },
   ]);
@@ -137,7 +153,7 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
   type("wa");
   await until(() => titles().length === 2);
   key("Escape");
-  expect([input.value, titles()]).toEqual(["", []]);
+  expect([input.value, titles(), dropdown()]).toEqual(["", [], false]);
   expect(native).toEqual([{ kind: "pe.focus-return" }, { kind: "pe.focus-return" }]);
   expect(acts).toHaveLength(1);
 });

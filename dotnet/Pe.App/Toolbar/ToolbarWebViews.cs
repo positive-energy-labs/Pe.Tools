@@ -23,6 +23,7 @@ internal sealed class ToolbarWebViews : IDisposable {
     private readonly ToolbarContent _content;
     private UIApplication? _app;
     private CancellationTokenSource? _focus;
+    private CoreWebView2Profile? _profile;
     private bool _disposed;
 
     internal ToolbarWebViews(UIControlledApplication application, string tabName) {
@@ -43,6 +44,7 @@ internal sealed class ToolbarWebViews : IDisposable {
         application.RegisterDockablePane(WebViewPaneHost.PaneId, "PE Tools", this.Pane);
         application.Idling += this.AttachStrips;
         application.Idling += this.ObserveDrawingFocus;
+        application.ThemeChanged += this.OnThemeChanged;
     }
 
     internal WebViewPaneHost Pane { get; }
@@ -71,6 +73,29 @@ internal sealed class ToolbarWebViews : IDisposable {
         return this._environment.Value;
     }
 
+    // Every Pe WebView shares one profile, so its preferred color scheme carries Revit's theme (not Windows') to each
+    // Page that follows prefers-color-scheme, strip and pane alike.
+    internal void UseProfile(CoreWebView2Profile profile) {
+        this._profile = profile;
+        profile.PreferredColorScheme = UIThemeManager.CurrentTheme == UITheme.Dark
+            ? CoreWebView2PreferredColorScheme.Dark
+            : CoreWebView2PreferredColorScheme.Light;
+    }
+
+    private void OnThemeChanged(object? sender, ThemeChangedEventArgs args) {
+        if (args.ThemeChangedType != ThemeType.UITheme) return;
+        try {
+            if (this._profile is { } profile) this.UseProfile(profile);
+        } catch (Exception error) {
+            this._profile = null; // every view using it closed; the next view registers it again
+            Log.Debug(error, "Could not apply Revit's theme to the toolbar WebViews");
+        }
+        // Revit swaps its ribbon brushes after this event; read them once that settles.
+        _ = this.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () => {
+            foreach (var strip in this._strips.Values) strip.ApplyTheme();
+        });
+    }
+
     private void AttachStrips(object? sender, IdlingEventArgs args) {
         if (ComponentManager.Ribbon is not { } ribbon) return;
         ribbon.Dispatcher.VerifyAccess();
@@ -96,6 +121,7 @@ internal sealed class ToolbarWebViews : IDisposable {
         this._disposed = true;
         this._application.Idling -= this.AttachStrips;
         this._application.Idling -= this.ObserveDrawingFocus;
+        this._application.ThemeChanged -= this.OnThemeChanged;
         this.CancelFocus();
         this._content.Dispose();
         foreach (var strip in this._strips.Values) strip.Remove();
@@ -229,6 +255,7 @@ internal sealed class ToolbarPageView : WebView2 {
             await this.EnsureCoreWebView2Async(environment);
             if (this._disposed) return;
             var core = this.CoreWebView2;
+            this._owner.UseProfile(core.Profile);
             if (!this.IsStrip) {
                 core.SourceChanged += this.OnPaneSourceChanged;
                 core.WebMessageReceived += this.OnPaneMessage;
