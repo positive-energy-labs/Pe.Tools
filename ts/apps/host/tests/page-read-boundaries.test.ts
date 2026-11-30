@@ -19,6 +19,7 @@ async function page(send: (key: string, input: any) => Promise<Response>) {
     URL,
     URLSearchParams,
     Response,
+    crypto,
     document: {
       querySelector: () => null,
       body: { prepend: (n: any) => nodes.unshift(n) },
@@ -75,7 +76,13 @@ test("pe.do consumes its notDispatched409 probe without a refusal banner", async
     calls.push(key);
     return key === "page.call"
       ? Response.json({ notDispatched: true }, { status: 409 })
-      : Response.json({ id: "a", state: "succeeded", result: { ok: true } });
+      : Response.json({
+          kind: "executed",
+          result: {
+            kind: "receipt",
+            receipt: { id: "a", state: "succeeded", result: { ok: true } },
+          },
+        });
   });
   expect(await pe.do("mutate")).toEqual({ ok: true });
   expect(calls).toEqual(["page.call", "page.act"]);

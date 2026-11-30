@@ -208,6 +208,9 @@ importers:
       gunshi:
         specifier: ^0.29.5
         version: 0.29.5
+      jsdom:
+        specifier: ^28.1.0
+        version: 28.1.0
       playwright-core:
         specifier: 1.60.0
         version: 1.60.0

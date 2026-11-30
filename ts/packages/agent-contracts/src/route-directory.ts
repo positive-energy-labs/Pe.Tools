@@ -20,11 +20,14 @@ export const APP_TASKS = [
 ] as const;
 export type AppTask = (typeof APP_TASKS)[number];
 export type AppExposure = "Main" | "Preview" | "Archive";
-export type AppSurface = "web" | "pwa" | "tray";
+/** The surfaces a route declares its own mount for. */
+export type RouteSurface = "web" | "pwa" | "tray";
+/** Revit's ribbon strip and dockable pane host the same app without a per-route column of their own. */
+export type AppSurface = RouteSurface | "revit-strip" | "revit-pane";
 export type AppRouteMount = "full" | "compact";
 export interface AppRoute {
   key: string;
-  surfaces: Readonly<Record<AppSurface, AppRouteMount | false>>;
+  surfaces: Readonly<Record<RouteSurface, AppRouteMount | false>>;
   path: string;
   title: string;
   label: string;
@@ -72,6 +75,8 @@ export function routeKey(path: string): string {
 export interface SurfaceShell {
   /** How a route mounts here. */
   mount: AppRouteMount;
+  /** Whose per-route declaration mounts a route here; null mounts none, so every route opens a window. */
+  declared: RouteSurface | null;
   /** Route keys mounted locally; every other registered route opens a full window. */
   routes: "all" | readonly string[];
   home: { path: string; label: string };
@@ -102,10 +107,24 @@ const fullShell = {
 } as const;
 
 export const SURFACE_SHELLS: Readonly<Record<AppSurface, SurfaceShell>> = {
-  web: { ...fullShell, history: "browser" },
-  pwa: { ...fullShell, history: "window" },
+  web: { ...fullShell, declared: "web", history: "browser" },
+  pwa: { ...fullShell, declared: "pwa", history: "window" },
+  // The pane is a native window with no browser history, so it mounts as the web app does and draws Back/Forward.
+  "revit-pane": { ...fullShell, declared: "web", history: "window" },
+  // The strip draws one Page per tier panel and no app bar; every route opens outside it.
+  "revit-strip": {
+    mount: "compact",
+    declared: null,
+    routes: [],
+    home: { path: "/", label: "Home / tool directory" },
+    icons: [],
+    field: "page",
+    settings: "route",
+    history: "window",
+  },
   tray: {
     mount: "compact",
+    declared: "tray",
     routes: ["home", "chat", "settings"],
     home: { path: "/", label: "Register desk" },
     icons: [
@@ -119,6 +138,6 @@ export const SURFACE_SHELLS: Readonly<Record<AppSurface, SurfaceShell>> = {
 };
 
 export function appRouteMount(path: string, surface: AppSurface): AppRouteMount | undefined {
-  const route = appRouteByPath(path);
-  return route?.surfaces[surface] || undefined;
+  const declared = SURFACE_SHELLS[surface].declared;
+  return (declared && appRouteByPath(path)?.surfaces[declared]) || undefined;
 }

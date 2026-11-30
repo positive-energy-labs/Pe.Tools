@@ -409,6 +409,24 @@
     return row;
   };
 
+  /**
+   * An op asks the read door first: `/call` never dispatches a mutation, so a discovery 503 there is asked again.
+   * Only its typed "this is a mutation" refusal sends the one act. Other keys are acts and go straight to `act`.
+   */
+  const opAct = async (key, input, expectedDocument) => {
+    if (key.includes(":") && !key.startsWith("op:")) return act(key, input, expectedDocument);
+    const r = await whenDiscovered(() =>
+      client.response("page.call", pageInput({ key, request: input, expectedDocument })),
+    );
+    if (r.ok) return { state: "succeeded", result: await json(r) };
+    const wire = await r.json().catch(() => null);
+    const answer = wire?.error?.details ?? wire;
+    // A binding that names no one document stops here; it is not a mutation.
+    if (!(r.status === 409 && answer?.notDispatched && !answer.resolution))
+      return fail(r, answer ?? "");
+    return act(key, input, expectedDocument);
+  };
+
   /** Run a catalog act as this Page. A document act carries the opening captured by pe.documentAct(). */
   pe.do = async (key, input = {}, expectedDocument) => {
     if (key.startsWith("script:"))
@@ -416,7 +434,7 @@
         ...input,
         expectedDocument: expectedDocument ?? input.expectedDocument,
       });
-    const row = await act(key, input, expectedDocument);
+    const row = await opAct(key, input, expectedDocument);
     if (row.state !== "succeeded")
       throw new Error(`${key} ${row.state}: ${row.message || row.error || ""}`.trim());
     return row.result;
@@ -635,7 +653,13 @@
     const before = await read([
       ...new Set([...ids(dry.changes, "modified", "deleted"), ...expect]),
     ]);
-    const data = await pe.script(script, { input, mode, timeoutSeconds, expectedDocument });
+    // The real run keeps its changes: no mode is the declared one (full), never the safe default.
+    const data = await pe.script(script, {
+      input,
+      mode: mode ?? "full",
+      timeoutSeconds,
+      expectedDocument,
+    });
     const changes = pe.lastRun?.changes ?? null;
     const after = await read(ids(changes, "added", "modified"));
     const elements = [];
@@ -683,6 +707,175 @@
       truncated: total(changes) > elements.length || elements.length > cap,
     };
   };
+
+  /*
+   * Focus (toolbar contract 8). A click that does not type hands the keyboard back to Revit's drawing, so the
+   * next shortcut (VV) reaches the model. A top-level WebView Page tells its native host; a framed Page tells its
+   * same-origin parent, which forwards only messages from a frame it hosts. Native checks the sender, that Revit
+   * is foreground and that focus is still in its strip, so another app's window is never touched; in a browser
+   * the message has no listener. A click on a field (or inside `[data-pe-keep-focus]`) keeps focus in the Page;
+   * a keyboard flow returns with Escape, or when a `<pe-do>` settles while nothing editable holds focus.
+   */
+  const FOCUS_RETURN = "pe.focus-return";
+  const TYPED =
+    /^(?:text|search|email|url|tel|password|number|date|datetime-local|month|week|time)$/;
+  const keepsFocus = (node) => {
+    const el = node?.closest?.(
+      "input,textarea,select,label,[contenteditable],[data-pe-keep-focus]",
+    );
+    if (!el) return false;
+    if (el.tagName === "LABEL") return keepsFocus(el.control);
+    if (el.tagName === "INPUT") return TYPED.test(el.type);
+    return el.hasAttribute("contenteditable") ? el.isContentEditable : true;
+  };
+  /** Hand the keyboard back to the host's drawing window, when one is listening. */
+  pe.focusReturn = () => {
+    if (window.top === window) window.chrome?.webview?.postMessage({ kind: FOCUS_RETURN });
+    else window.parent.postMessage({ kind: FOCUS_RETURN }, location.origin);
+  };
+  const focusSettled = () => {
+    if (document.hasFocus?.() && !keepsFocus(document.activeElement)) pe.focusReturn();
+  };
+  if (typeof document !== "undefined" && document.addEventListener) {
+    window.addEventListener("message", (event) => {
+      if (event.origin !== location.origin || event.data?.kind !== FOCUS_RETURN) return;
+      if ([...document.querySelectorAll("iframe")].some((f) => f.contentWindow === event.source))
+        pe.focusReturn();
+    });
+    document.addEventListener("click", (event) => {
+      if (!event.isTrusted || keepsFocus(event.target)) return;
+      // After the Page's own handlers: one that moved focus into a field keeps it there. Enter in a field
+      // submits through a click on its button and leaves focus where it was, so that returns.
+      const before = document.activeElement;
+      setTimeout(() => {
+        const now = document.activeElement;
+        if (now === before || !keepsFocus(now)) pe.focusReturn();
+      });
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) pe.focusReturn();
+    });
+  }
+
+  const DO_KINDS = ["op", "script", "page", "tool", "revit"];
+  /**
+   * `<pe-do key="op:…" mode="safe|full" input='{"…":…}'>` — one catalog act as a button, by exact key: the row's
+   * icon, title and description, its refusal, busy while it runs, and that act's own settled receipt. `mode` is
+   * for scripts (safe = ReadOnly; full = the declared mode, or WriteTransaction). A document act captures the
+   * binding's opening when pressed. Set `element.input` for input built in code. Every press fires a bubbling
+   * `pe-do` event whose `detail` is `{ key, state, receipt, error }` once it settles.
+   */
+  if (typeof customElements !== "undefined" && !customElements.get("pe-do"))
+    customElements.define(
+      "pe-do",
+      class PeDo extends HTMLElement {
+        static observedAttributes = ["key"];
+        #row = null;
+        #busy = false;
+        #seen = 0;
+        connectedCallback() {
+          if (this.button) return;
+          this.button = Object.assign(document.createElement("button"), { type: "button" });
+          this.button.className = "pe-do";
+          this.icon = document.createElement("img");
+          this.icon.className = "pe-do-icon";
+          this.icon.alt = "";
+          this.label = document.createElement("span");
+          this.status = Object.assign(document.createElement("span"), {
+            className: "pe-do-status",
+          });
+          this.status.id = `pe-do-${crypto.randomUUID()}`;
+          this.status.setAttribute("role", "status");
+          this.button.setAttribute("aria-describedby", this.status.id);
+          this.button.append(this.icon, this.label);
+          this.append(this.button, this.status);
+          this.button.addEventListener("click", () => void this.press());
+          void this.resolve();
+        }
+        attributeChangedCallback() {
+          if (this.button) void this.resolve();
+        }
+        #show(state, text) {
+          this.dataset.state = state;
+          this.status.textContent = text;
+        }
+        async resolve() {
+          const key = this.getAttribute("key") ?? "";
+          const seen = ++this.#seen;
+          this.#row = null;
+          this.button.disabled = true;
+          this.label.textContent = key;
+          this.icon.hidden = true;
+          this.#show("resolving", "");
+          let rows;
+          try {
+            const query = { key, ...(pe.doc ? { target: pe.doc.key } : {}) };
+            ({ capabilities: rows } = await json(
+              await whenDiscovered(() => client.response("capabilities.find", { query })),
+            ));
+          } catch (error) {
+            if (seen === this.#seen) this.#show("refused", error.message);
+            return;
+          }
+          if (seen !== this.#seen) return;
+          const row = rows.find((r) => r.key === key);
+          if (!row || !DO_KINDS.includes(row.kind))
+            return this.#show(
+              "refused",
+              row ? `${key} is not an action` : `Nothing in the catalog is named ${key}`,
+            );
+          this.#row = row;
+          this.label.textContent = row.title;
+          this.button.title = row.description;
+          // A glyph names a Lucide icon the Page has no renderer for; the kind shows through data-kind instead.
+          this.icon.hidden = !("image" in row.icon);
+          if ("image" in row.icon) this.icon.src = row.icon.image;
+          this.dataset.kind = row.kind;
+          const off = row.availability?.state === "unavailable";
+          this.button.disabled = off;
+          this.#show(
+            off ? "refused" : "ready",
+            off ? (row.availability.reason ?? "Unavailable") : "",
+          );
+        }
+        async press() {
+          const row = this.#row;
+          if (!row || this.#busy) return;
+          this.#busy = true;
+          this.button.disabled = true;
+          this.setAttribute("aria-busy", "true");
+          this.#show("running", "Running…");
+          const mode = row.kind === "script" ? (this.getAttribute("mode") ?? undefined) : undefined;
+          let detail;
+          try {
+            const input = this.input ?? JSON.parse(this.getAttribute("input") ?? "{}");
+            const expectedDocument = row.needs === "nothing" ? undefined : await pe.documentAct();
+            const receipt =
+              row.kind === "script"
+                ? await act(row.key, input, expectedDocument, mode)
+                : await opAct(row.key, input, expectedDocument);
+            const run = row.kind === "script" ? (receipt.result ?? receipt.evidence?.result) : null;
+            const state = run && run.status !== "Succeeded" ? "failed" : receipt.state;
+            const why = run?.diagnostics
+              ?.find((d) => d.severity === "Error")
+              ?.message.split("\n")[0];
+            detail = { key: row.key, state, receipt, error: why ?? receipt.error ?? null };
+          } catch (error) {
+            detail = { key: row.key, state: "refused", receipt: null, error: error.message };
+          }
+          this.#busy = false;
+          this.removeAttribute("aria-busy");
+          this.button.disabled = false;
+          this.dataset.receipt = detail.receipt?.id ?? "";
+          this.#show(
+            detail.state,
+            detail.state === "succeeded" ? "Done" : `${detail.state}: ${detail.error ?? ""}`.trim(),
+          );
+          this.dispatchEvent(new CustomEvent("pe-do", { bubbles: true, detail }));
+          focusSettled();
+        }
+      },
+    );
 
   let streamSeq = 0;
   let rowListener = null;
