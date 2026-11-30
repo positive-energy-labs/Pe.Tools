@@ -104,7 +104,7 @@
     "codegen:sdk-wire": "node scripts/sdk-wire.ts",
     "codegen": "node scripts/sdk-wire.ts && dotnet run --disable-build-servers --project ../../../dotnet/Pe.Dev.Cli -- ops-catalog --out .cache/ops-catalog.json && vpx node --import jiti/register scripts/host-typegen.ts --catalog .cache/ops-catalog.json && node scripts/ops-catalog-hash.ts --write",
     "codegen:check": "node scripts/sdk-wire.ts --check && dotnet run --disable-build-servers --project ../../../dotnet/Pe.Dev.Cli -- ops-catalog --out .cache/ops-catalog.json && vpx node --import jiti/register scripts/host-typegen.ts --catalog .cache/ops-catalog.json --check && node scripts/ops-catalog-hash.ts",
-    "codegen:verify-live": "vpx node --import jiti/register scripts/host-typegen.ts --check"
+    "codegen:verify-live": "node --import jiti/register scripts/verify-live.ts"
   },
   "dependencies": {
     "effect": "4.0.2",

@@ -2,31 +2,19 @@
  * Typegen: emit browser-safe operation contracts and a separate host-only runtime catalog.
  * Both generated files are checked in like lockfiles.
  *
- * Two catalog sources (VerbCatalog pattern — offline single source of truth,
- * live host as a verification pass):
- *   --catalog <file>   OFFLINE projection from `pe-dev ops-catalog` (default
- *                      generation + drift-gate lane; deterministic, no host).
- *   (no --catalog)     LIVE key check against GET /ops of a running host,
- *                      session-targeted — the verify lane (codegen:verify-live):
- *                      proves a real session binds exactly the operations the
- *                      checked-in catalog lists. A session reports keys only
- *                      (HostProtocol 58); every schema is the offline catalog's,
- *                      so the live lane writes nothing.
+ * The offline catalog from pe-dev ops-catalog owns every emitted schema and row.
+ * A separate verifier checks live bindings without generating files.
  *
- * Run (from packages/host-contracts):
- *   pnpm codegen                                # offline regenerate
- *   pnpm codegen:check                          # offline drift gate: exit 1 if stale
- *   pnpm codegen:verify-live -- --session <id>  # live parity check
- *   [--host http://127.0.0.1:5180] [--session <bridgeSessionId>] [--out <path>]
- *   For a local Host that requires operator context, pass --context-file <service.context>.
+ * Run from packages/host-contracts:
+ *   pnpm codegen        # offline regenerate
+ *   pnpm codegen:check  # offline drift gate
+ *   [--catalog <file>] [--out <path>]
  */
 import { compile } from "json-schema-to-typescript";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HOST_RPC_BRIDGE_SESSION_HEADER } from "../src/contracts/bridge-protocol.ts";
-import { HOST_CONTEXT_HEADER } from "../src/contracts/product.ts";
 import { generateNativeEffect } from "./native-effect-generator.ts";
 
 const regenerateCommandTable = (check: boolean) =>
@@ -52,9 +40,6 @@ type CatalogEntry = {
   requestSchemaJson: string;
   responseSchemaJson: string;
   artifactSchemaJson?: string;
-  // Host-local (TS-only) ops are listed in /ops for discovery but carry no schema JSON — their
-  // types are hand-authored in operation-types.ts. Skip them here; the bridge is the type source.
-  origin?: string;
 };
 
 function argValue(flag: string, fallback: string): string {
@@ -87,8 +72,6 @@ function parseUntitled(schemaJson: string): Record<string, unknown> {
 
 const DEFAULT_OUT = resolve(import.meta.dirname, "../src/generated/host-ops.generated.ts");
 
-const hostBase = argValue("--host", "http://127.0.0.1:5180");
-const session = argValue("--session", "");
 const outPath = argValue("--out", DEFAULT_OUT);
 const catalogOutPath = resolve(dirname(outPath), "host-catalog.generated.ts");
 const catalogPath = argValue("--catalog", "");
@@ -97,112 +80,39 @@ const checkMode = process.argv.includes("--check");
 /** Contract constants: C# public consts, keyed by camel-cased class then field name. */
 type CatalogConstants = Record<string, Record<string, unknown>>;
 
-let catalogSource: string;
-let operations: CatalogEntry[];
-let constants: CatalogConstants = {};
-let nativeHomes: Record<string, Record<string, string>> | undefined;
-let operationWrites: Record<string, string[]> | undefined;
-let nativeCommands: string[] | undefined;
+if (!catalogPath)
+  throw Error(
+    "host-typegen needs an offline --catalog file. Use codegen:verify-live to check a live session.",
+  );
 
-if (catalogPath) {
-  // Offline lane: the catalog file is `pe-dev ops-catalog` output. Deterministic — a missing
-  // file or empty catalog is a hard failure, never a soft skip.
-  catalogSource = catalogPath;
-  const raw = await readFile(resolve(catalogPath), "utf8").catch(() => null);
-  if (raw === null) {
-    console.error(
-      `host-typegen: catalog file ${catalogPath} is missing. Run \`pe-dev ops-catalog --out ${catalogPath}\` first.`,
-    );
-    process.exit(1);
-  }
-  const catalog = JSON.parse(raw) as {
-    operations: CatalogEntry[];
-    constants?: CatalogConstants;
-    nativeHomes?: typeof nativeHomes;
-    operationWrites?: typeof operationWrites;
-    commands?: string[];
-  };
-  nativeCommands = catalog.commands;
-  if (!nativeCommands?.length) throw Error(`host-typegen: ${catalogPath} names no command class`);
-  nativeHomes = catalog.nativeHomes;
-  if (!nativeHomes) throw Error(`host-typegen: ${catalogPath} contains no native home table`);
-  operationWrites = catalog.operationWrites;
-  if (!operationWrites) throw Error(`host-typegen: ${catalogPath} names no operation writes`);
-  operations = [...catalog.operations].sort((a, b) => a.key.localeCompare(b.key));
-  constants = catalog.constants ?? {};
-  if (operations.length === 0) {
-    console.error(`host-typegen: catalog file ${catalogPath} contains no operations.`);
-    process.exit(1);
-  }
-} else {
-  // Live lane (codegen:verify-live): a session-targeted key check against a running host.
-  const url = `${hostBase}/ops${session ? `?session=${encodeURIComponent(session)}` : ""}`;
-  catalogSource = url;
-  const headers = new Headers(session ? { [HOST_RPC_BRIDGE_SESSION_HEADER]: session } : {});
-  const contextFile = argValue("--context-file", "");
-  if (contextFile) {
-    if (!["127.0.0.1", "[::1]", "localhost"].includes(new URL(url).hostname))
-      throw Error("host-typegen sends operator context only to a loopback Host.");
-    const context = (await readFile(resolve(contextFile), "utf8")).trim();
-    if (!context) throw Error("host-typegen: the operator context file is empty.");
-    headers.set(HOST_CONTEXT_HEADER, context);
-  }
-  const response = await fetch(url, { headers, redirect: "error" }).catch(() => null);
-  if (!response || !response.ok) {
-    const reason = response ? `${response.status} ${await response.text()}` : "host unreachable";
-    console.error(`GET ${url} failed: ${reason}`);
-    process.exit(1);
-  }
-  const catalog = (await response.json()) as {
-    nativeBoundKeys?: unknown;
-    bridgeSessionId?: string;
-    bridgeCatalogError?: string;
-  };
-  if (catalog.bridgeCatalogError) {
-    console.error(
-      `GET ${url} could not acquire a live bridge catalog: ${catalog.bridgeCatalogError}`,
-    );
-    process.exit(1);
-  }
-  // Verification is a contract assertion, not a status display. An untargeted host may select RRD
-  // while the operator intends another session; accepting that catalog makes a wrong-lane check look
-  // green.
-  if (!session) {
-    console.error(
-      `host-typegen refused an untargeted live catalog from ${url}; pass --session <bridgeSessionId>.`,
-    );
-    process.exit(1);
-  }
-  if (catalog.bridgeSessionId !== session) {
-    console.error(
-      `host-typegen target mismatch: requested '${session}', host reported '${catalog.bridgeSessionId ?? "<missing>"}'.`,
-    );
-    process.exit(1);
-  }
-  const keys = catalog.nativeBoundKeys;
-  if (!Array.isArray(keys) || keys.length === 0 || keys.some((key) => typeof key !== "string")) {
-    console.error(`GET ${url} returned no valid native bound keys.`);
-    process.exit(1);
-  }
-  const { hostOpCatalog } = await import("../src/generated/host-catalog.generated.ts");
-  const bound = new Set<string>(keys);
-  const expected = new Set<string>(hostOpCatalog.map((op) => op.key));
-  const unexpected = [...bound].filter((key) => !expected.has(key));
-  if (unexpected.length || bound.size !== keys.length) {
-    console.error(
-      `Session ${session} returned unexpected or duplicate native bindings: ${unexpected.join(", ")}`,
-    );
-    process.exit(1);
-  }
-  const unbound = [...expected].filter((key) => !bound.has(key));
-  if (unbound.length) {
-    console.error(
-      `Session ${session} does not bind ${unbound.length} catalog operation(s): ${unbound.join(", ")}`,
-    );
-    process.exit(1);
-  }
-  console.log(`Session ${session} binds all ${bound.size} catalog operations.`);
-  process.exit(0);
+// Offline lane: the catalog file is `pe-dev ops-catalog` output. Deterministic — a missing
+// file or empty catalog is a hard failure, never a soft skip.
+const catalogSource = catalogPath;
+const raw = await readFile(resolve(catalogPath), "utf8").catch(() => null);
+if (raw === null) {
+  console.error(
+    `host-typegen: catalog file ${catalogPath} is missing. Run \`pe-dev ops-catalog --out ${catalogPath}\` first.`,
+  );
+  process.exit(1);
+}
+const catalog = JSON.parse(raw) as {
+  operations: CatalogEntry[];
+  constants?: CatalogConstants;
+  nativeHomes?: typeof nativeHomes;
+  operationWrites?: typeof operationWrites;
+  commands?: string[];
+};
+const nativeCommands = catalog.commands;
+if (!nativeCommands?.length) throw Error(`host-typegen: ${catalogPath} names no command class`);
+const nativeHomes = catalog.nativeHomes;
+if (!nativeHomes) throw Error(`host-typegen: ${catalogPath} contains no native home table`);
+const operationWrites = catalog.operationWrites;
+if (!operationWrites) throw Error(`host-typegen: ${catalogPath} names no operation writes`);
+const operations = [...catalog.operations].sort((a, b) => a.key.localeCompare(b.key));
+const constants = catalog.constants ?? {};
+if (operations.length === 0) {
+  console.error(`host-typegen: catalog file ${catalogPath} contains no operations.`);
+  process.exit(1);
 }
 
 for (const op of operations) {
