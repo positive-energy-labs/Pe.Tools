@@ -97,9 +97,7 @@ function mount({
     lineage: { root: ref },
     model: { provider: "fixture", ...model },
     runs: busy ? [{ ref: run, phase: "running", startedAt: DateTime.makeUnsafe(0) }] : [],
-    delivery: busy ? { busy: true, steerBlocked: false, run } : { busy: false },
-    queueHeld: false,
-    queue: [],
+    delivery: busy ? { busy: true, run } : { busy: false },
     items: [],
     children: [],
     background: [],
@@ -108,8 +106,6 @@ function mount({
     send: vi.fn().mockResolvedValue({ ok: true, value: { session: ref } }),
     setModel: vi.fn().mockResolvedValue({ ok: true, value: instance }),
     cancel: vi.fn().mockResolvedValue({ ok: true, value: { stopped: [run] } }),
-    editQueued: vi.fn().mockResolvedValue({ ok: true, value: null }),
-    promoteQueued: vi.fn().mockResolvedValue({ ok: true, value: null }),
   };
   const stored = JSON.stringify({ normal: { ...draft, revision: "seed" } });
   const controller = createComposer({
@@ -123,7 +119,7 @@ function mount({
   function Box() {
     return (
       <ComposerDrawing
-        composer={useComposer(controller, key, false)}
+        composer={useComposer(controller, key)}
         handle={handle}
         session={session}
         messages={[]}
@@ -144,7 +140,7 @@ function mount({
     const at = readingKey({ kind: "agent-models" });
     act(() => catalogs.forEach((accept) => accept({ kind: "stale", key: at })));
   };
-  return { agent, message, staleCatalog, editor: () => controller.view(key, false).editor };
+  return { agent, message, staleCatalog, editor: () => controller.view(key).editor };
 }
 
 test("a status prefill never costs the draft: only composer commands are offered over it", async () => {

@@ -715,8 +715,6 @@ test("a tab releases its stream while hidden and refreshes the addressed session
         model: { provider: "codex", model: "test" },
         delivery: { busy: false },
         runs: [],
-        queueHeld: false,
-        queue: [],
         items: [],
         children: [],
         background: [],

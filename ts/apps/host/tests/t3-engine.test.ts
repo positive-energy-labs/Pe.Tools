@@ -298,7 +298,6 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
         draftRevision: "after-claude-retirement",
         text: "Continue here",
         attachments: [],
-        mode: "auto",
         context: {},
       }),
     ).toEqual({
@@ -652,7 +651,6 @@ effectTest(
             text: "Summarize the duct sizing work",
             context: {},
             attachments: [],
-            mode: "auto",
           }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(SendOutcome)));
           if (!sent.ok) return yield* Effect.die(sent.detail);
           const { session } = sent.value;
@@ -762,7 +760,6 @@ effectTest(
               text: "Start a session",
               context: {},
               attachments: [],
-              mode: "auto",
             };
             const send = () =>
               act(engine, "agent-session.send", message).pipe(
@@ -1122,7 +1119,6 @@ const sendFixture = Effect.fn("T3Engine.sendFixture")(function* (
     text,
     attachments: [],
     context: {},
-    mode: "auto",
   });
   if (!sent.ok) return yield* Effect.fail(sent);
   if (sent.value.run) return sent.value.run;
@@ -1197,7 +1193,6 @@ effectTest(
               text,
               attachments: [],
               context: { targets: [{ request: { kind: "document", key } }] },
-              mode: "auto",
             }),
           });
           return Schema.decodeUnknownSync(SendOutcome)(await response.json());
@@ -1228,12 +1223,12 @@ effectTest(
 );
 
 effectTest(
-  "a queued document becomes Pea's default only when its turn starts",
+  "a busy send keeps the active document and an idle send updates it",
   () =>
     TestClock.withLive(
       Effect.gen(function* () {
-        const a = fixtureDocumentKey("queue-document-a");
-        const b = fixtureDocumentKey("queue-document-b");
+        const a = fixtureDocumentKey("send-document-a");
+        const b = fixtureDocumentKey("send-document-b");
         const inventory = sessionView({
           sessionId: "fixture-revit",
           connected: true,
@@ -1269,7 +1264,6 @@ effectTest(
                 session,
                 attachments: [],
                 context: { targets: [{ request: { kind: "document", key } }] },
-                mode: "auto",
               }),
             });
             return Schema.decodeUnknownSync(SendOutcome)(await response.json());
@@ -1294,21 +1288,14 @@ effectTest(
           });
         });
         expect(yield* defaultDocument).toBe(a);
-        const second = yield* send(b, session);
-        if (!second.ok || !second.value.queued) return yield* Effect.fail(second);
+        expect(yield* send(b, session)).toMatchObject({ ok: false, refusal: "refused" });
         expect(yield* defaultDocument).toBe(a);
 
         expect(yield* engine.handle.cancel({ session, run })).toMatchObject({ ok: true });
         yield* waitView(engine, session, (view) => !view.delivery.busy);
-        const queued = second.value.queued;
-        expect(
-          yield* engine.handle.promoteQueued({
-            session,
-            id: queued,
-            to: { kind: "start" },
-          }),
-        ).toMatchObject({ ok: true });
-        yield* running(queued);
+        const second = yield* send(b, session);
+        if (!second.ok || !second.value.run) return yield* Effect.fail(second);
+        yield* running(second.value.run.turn);
         expect(yield* defaultDocument).toBe(b);
       }),
     ),
@@ -1471,15 +1458,15 @@ effectTest(
             }
             yield* activateFixture(engine, binaryPath);
             const timelineDocument = documentKeySchema.parse("timeline-model");
-            const send = (text: string, session: SessionRef) =>
-              act(engine, "agent-session.send", {
-                draftRevision: crypto.randomUUID(),
-                text,
-                session,
-                attachments: [],
-                context: { targets: [{ request: { kind: "document", key: timelineDocument } }] },
-                mode: "auto",
-              }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(SendOutcome)));
+            const draft = (text: string, session: SessionRef) => ({
+              draftRevision: crypto.randomUUID(),
+              text,
+              session,
+              attachments: [],
+              context: {
+                targets: [{ request: { kind: "document" as const, key: timelineDocument } }],
+              },
+            });
             const staged = yield* act(engine, "agent-session.stage-asset", {
               name: "fixture.png",
               mimeType: "image/png",
@@ -1507,7 +1494,6 @@ effectTest(
               text: "Say PEA_FIXTURE",
               attachments: [staged.value],
               context,
-              mode: "auto",
             };
             const first = yield* act(engine, "agent-session.send", firstDraft).pipe(
               Effect.flatMap(Schema.decodeUnknownEffect(SendOutcome)),
@@ -1537,7 +1523,8 @@ effectTest(
                 }),
               ]),
             );
-            const next = yield* send("Keep running", session);
+            const nextDraft = draft("Keep running", session);
+            const next = yield* engine.handle.send(nextDraft);
             expect(next).toMatchObject({ ok: true });
             const during = yield* waitView(
               engine,
@@ -1545,7 +1532,7 @@ effectTest(
               (view) => view.runs.at(-1)?.phase === "running",
             );
             const run = during.runs.at(-1)!.ref;
-            expect(during.delivery).toEqual({ busy: true, steerBlocked: false, run });
+            expect(during.delivery).toEqual({ busy: true, run });
             const nativePair = (event: RunBindingEvent) =>
               event.kind === "run" &&
               event.ref.thread === run.thread &&
@@ -1568,100 +1555,22 @@ effectTest(
             });
             expect(closed).toEqual([]);
             expect((yield* engine.readSession(session)).runs.at(-1)?.phase).toBe("running");
-            const queue = (text: string) =>
-              engine.handle.send({
-                session,
-                draftRevision: crypto.randomUUID(),
-                text,
-                attachments: [],
-                context: {},
-                mode: "queue",
-              });
-            const one = yield* queue("Queued one");
-            const two = yield* queue("Queued two");
-            if (!one.ok || !one.value.queued || !two.ok || !two.value.queued)
-              return yield* Effect.fail({ one, two });
-            const oneId = one.value.queued;
-            const twoId = two.value.queued;
-            yield* waitView(
-              engine,
-              session,
-              (view) => view.queue.map(({ id }) => id).join() === [oneId, twoId].join(),
-            );
-            const edited = yield* act(engine, "agent-session.edit-queued", {
-              session,
-              id: twoId,
-              draftRevision: "edit-1",
-              text: "Queued two edited",
+            expect(yield* engine.handle.send(nextDraft)).toEqual(next);
+            const busy = yield* engine.handle.send({
+              ...draft("Do not start this while busy", session),
               attachments: [staged.value],
-              context,
             });
-            expect(edited).toEqual({ ok: true, value: null });
-            yield* waitView(
-              engine,
-              session,
-              (view) =>
-                view.queue[1]?.text === "Queued two edited" &&
-                view.queue[1].context.workLinks?.[0] === "fixture-work" &&
-                view.queue[1].attachments[0] === staged.value,
+            expect(busy).toMatchObject({ ok: false, refusal: "refused" });
+            const afterRefusal = yield* engine.readSession(session);
+            expect(afterRefusal.runs.map(({ ref }) => ref)).toEqual(
+              during.runs.map(({ ref }) => ref),
             );
-            const promote = (id: string, to: { kind: "start" } | { kind: "steer"; run: RunRef }) =>
-              act(engine, "agent-session.promote-queued", { session, id, to });
-            expect(
-              yield* promote(twoId, { kind: "steer", run: settled.runs.at(-1)!.ref }),
-            ).toMatchObject({
-              ok: false,
-              refusal: "stale",
-            });
-            expect(yield* promote(twoId, { kind: "steer", run })).toEqual({
-              ok: true,
-              value: null,
-            });
-            const steered = yield* waitView(
-              engine,
-              session,
-              (view) =>
-                view.queue.length === 1 &&
-                view.queue[0]?.id === oneId &&
-                view.items.some(
-                  (item) =>
-                    item.kind === "user" &&
-                    item.text === "Queued two edited" &&
-                    item.run?.turn === run.turn,
-                ),
+            expect(afterRefusal.items).not.toContainEqual(
+              expect.objectContaining({ text: "Do not start this while busy" }),
             );
-            expect(steered.items).toContainEqual(
-              expect.objectContaining({
-                text: "Queued two edited",
-                run,
-                attachments: [staged.value],
-                context,
-              }),
-            );
-            expect(yield* promote(twoId, { kind: "steer", run })).toMatchObject({
-              ok: false,
-              refusal: "missing",
-            });
-
-            const cancelFiber = yield* act(engine, "agent-session.cancel", { session, run }).pipe(
+            const cancelled = yield* act(engine, "agent-session.cancel", { session, run }).pipe(
               Effect.flatMap(Schema.decodeUnknownEffect(CancelOutcome)),
-              Effect.forkScoped,
             );
-            yield* waitView(
-              engine,
-              session,
-              (view) => view.queueHeld && view.delivery.busy && view.delivery.steerBlocked,
-            );
-            const duringStop = yield* engine.handle.send({
-              session,
-              draftRevision: "during-stop",
-              text: "Draft during Stop",
-              attachments: [],
-              context: {},
-              mode: "steer",
-            });
-            expect(duringStop).toMatchObject({ ok: true, value: { queued: expect.any(String) } });
-            const cancelled = yield* Fiber.join(cancelFiber);
             expect(cancelled).toMatchObject({ ok: true, value: { stopped: [run] } });
             expect(closed).toEqual([run]);
             const stopped = yield* waitView(engine, session, (view) => {
@@ -1688,39 +1597,6 @@ effectTest(
                 phase: "running",
                 codex: { thread: expect.any(String), turn: expect.any(String) },
               }),
-            );
-
-            yield* waitView(engine, session, (view) => !view.delivery.busy && !view.queue.length);
-            const holdingText = "Keep running for queue hold";
-            const holding = yield* send(holdingText, session);
-            if (!holding.ok) return yield* Effect.fail(holding);
-            const holdingView = yield* waitView(
-              engine,
-              session,
-              (view) => runForPrompt(view, holdingText)?.phase === "running",
-            );
-            const holdingRun = runForPrompt(holdingView, holdingText)!.ref;
-            const earlier = yield* queue("First held message");
-            const selected = yield* queue("Keep running selected held message");
-            if (!earlier.ok || !earlier.value.queued || !selected.ok || !selected.value.queued)
-              return yield* Effect.fail({ earlier, selected });
-            expect(yield* engine.handle.cancel({ session, run: holdingRun })).toMatchObject({
-              ok: true,
-            });
-            yield* waitView(engine, session, (view) => !view.delivery.busy && view.queueHeld);
-            expect(yield* promote(selected.value.queued, { kind: "start" })).toEqual({
-              ok: true,
-              value: null,
-            });
-            yield* waitView(
-              engine,
-              session,
-              (view) =>
-                !view.queueHeld &&
-                view.queue[0]?.id === earlier.value.queued &&
-                view.runs.some(
-                  (run) => run.ref.turn === selected.value.queued && run.phase === "running",
-                ),
             );
           }),
         {
@@ -1796,7 +1672,6 @@ effectTest(
                 text: "Keep running root",
                 attachments: [],
                 context: {},
-                mode: "auto",
               });
               if (!rootSend.ok || !rootSend.value.run) return yield* Effect.fail(rootSend);
               const root = rootSend.value.run;
@@ -1844,6 +1719,15 @@ effectTest(
                 .pipe(Effect.forkScoped);
               yield* Deferred.await(fenced).pipe(Effect.timeout("15 seconds"));
               expect(closed).toEqual([root, original]);
+              expect(
+                yield* engine.handle.send({
+                  session: root.thread,
+                  draftRevision: "while-stop-settles",
+                  text: "Keep this draft",
+                  attachments: [],
+                  context: {},
+                }),
+              ).toMatchObject({ ok: false, refusal: "refused" });
               const later = yield* delegate("later child");
               const laterEvidence = yield* evidence(later);
               expect(admit(rootContext.context)).toMatchObject({ refusal: { code: "run.closed" } });
@@ -1872,7 +1756,6 @@ effectTest(
                 text: humanText,
                 attachments: [],
                 context: {},
-                mode: "auto",
               });
               if (!human.ok) return yield* Effect.fail(human);
               const settled = yield* waitView(

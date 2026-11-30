@@ -6,10 +6,9 @@ import { promisify } from "node:util";
 import { productInstallLayout } from "@pe/host-contracts/contracts";
 import { PE_AGENT_SHELL_VARIABLE } from "@pe/runtime/context";
 import { Effect, Schema } from "effect";
-import manifest from "../../../../../product.payloads.json" with { type: "json" };
+import { t3Payload } from "@pe/host-contracts/product-paths";
 import { hostOwnership } from "../host-ownership.ts";
 
-const t3Payload = manifest.payloads.find(({ name }) => name === "t3")!;
 const t3Version = basename(t3Payload.source!);
 const loopback = "127.0.0.1";
 const exec = promisify(execFile);

@@ -5,7 +5,6 @@ export type SessionRef = typeof SessionRef.Type;
 export const MessageRef = Schema.NonEmptyString.pipe(Schema.brand("MessageRef"));
 export const ItemRef = Schema.NonEmptyString.pipe(Schema.brand("ItemRef"));
 export const CallRef = Schema.NonEmptyString.pipe(Schema.brand("CallRef"));
-export const QueuedRef = Schema.NonEmptyString.pipe(Schema.brand("QueuedRef"));
 export const AssetRef = Schema.NonEmptyString.pipe(Schema.brand("AssetRef"));
 
 export const RunRef = Schema.Struct({ thread: SessionRef, turn: Schema.NonEmptyString });
@@ -129,11 +128,9 @@ export const MessageDraft = Schema.Struct({
 export type MessageDraft = typeof MessageDraft.Type;
 export const Delivery = Schema.Union([
   Schema.Struct({ busy: Schema.Literal(false) }),
-  Schema.Struct({ busy: Schema.Literal(true), steerBlocked: Schema.Boolean, run: RunRef }),
+  Schema.Struct({ busy: Schema.Literal(true), run: RunRef }),
 ]);
 export type Delivery = typeof Delivery.Type;
-export const QueueEntry = Schema.Struct({ id: QueuedRef, ...MessageDraft.fields });
-export type QueueEntry = typeof QueueEntry.Type;
 
 const ModelOptionValue = Schema.Union([Schema.NonEmptyString, Schema.Boolean]);
 export const ModelOption = Schema.Struct({
@@ -217,8 +214,6 @@ export const SessionView = Schema.Struct({
     }),
   ),
   delivery: Delivery,
-  queueHeld: Schema.Boolean,
-  queue: Schema.Array(QueueEntry),
   items: Schema.Array(Item),
   olderItems: optional(Schema.Int),
   latestTargets: PeContext.fields.targets,
@@ -254,7 +249,6 @@ export const SendInput = Schema.Struct({
   text: Schema.String,
   attachments: Schema.Array(AssetRef),
   context: PeContext,
-  mode: Schema.Literals(["auto", "queue", "steer"]),
 });
 export const CancelInput = Schema.Struct({ session: SessionRef, run: optional(RunRef) });
 export const ForkInput = Schema.Struct({ session: SessionRef, at: optional(MessageRef) });
@@ -267,29 +261,8 @@ export const SendOutcome = Outcome(
   Schema.Struct({
     session: SessionRef,
     run: optional(RunRef),
-    queued: optional(QueuedRef),
   }),
 );
-export const EditQueuedInput = Schema.Struct({
-  session: SessionRef,
-  id: QueuedRef,
-  draftRevision: Schema.String,
-  ...MessageDraft.fields,
-});
-// The destination the composer observed, from `delivery`: start when idle, steer into the steerable run.
-// The host compares it with its own projection and refuses `stale` when the run has changed.
-export const QueueDestination = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("start") }),
-  Schema.Struct({ kind: Schema.Literal("steer"), run: RunRef }),
-]);
-export type QueueDestination = typeof QueueDestination.Type;
-export const PromoteQueuedInput = Schema.Struct({
-  session: SessionRef,
-  id: QueuedRef,
-  to: QueueDestination,
-});
-export const QueueOutcome = Outcome(Schema.Null);
-
 export const RosterAct = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("pin") }),
   Schema.Struct({ kind: Schema.Literal("unpin") }),
@@ -339,9 +312,6 @@ export interface AgentHandle {
   fork(input: typeof ForkInput.Type): Effect.Effect<typeof ForkOutcome.Type>;
   setModel(input: typeof SetModelInput.Type): Effect.Effect<typeof SetModelOutcome.Type>;
   organize(input: typeof OrganizeInput.Type): Effect.Effect<typeof OrganizeOutcome.Type>;
-  editQueued(input: typeof EditQueuedInput.Type): Effect.Effect<typeof QueueOutcome.Type>;
-  /** Steer the entry into the active run, or start it when the session is idle. */
-  promoteQueued(input: typeof PromoteQueuedInput.Type): Effect.Effect<typeof QueueOutcome.Type>;
 }
 
 /** Pe-owned attachment staging, separate from agent acts. */

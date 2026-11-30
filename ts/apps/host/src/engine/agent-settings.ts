@@ -10,7 +10,7 @@
 import { Context, Effect, Option, Schema, Semaphore } from "effect";
 import generated from "./agent-settings.generated.json" with { type: "json" };
 import { makeGatewayModelReader, type GatewayModelReader } from "./gateway-models.ts";
-import { builtInClaude } from "./engine.ts";
+import { builtInClaude } from "./provider-ids.ts";
 import type { ProviderRuntime } from "./provider-wire.ts";
 
 const instance = Schema.StructWithRest(

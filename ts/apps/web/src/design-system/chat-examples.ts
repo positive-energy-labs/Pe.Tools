@@ -65,9 +65,7 @@ const view = (items: Item[], running = false): SessionView => ({
   runs: [
     { ref: run, phase: running ? "running" : "completed", startedAt: DateTime.makeUnsafe(at(30)) },
   ],
-  delivery: running ? { busy: true, steerBlocked: false, run } : { busy: false },
-  queue: [],
-  queueHeld: false,
+  delivery: running ? { busy: true, run } : { busy: false },
   children: [],
   background: [],
   items,

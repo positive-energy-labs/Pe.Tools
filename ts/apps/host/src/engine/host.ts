@@ -13,14 +13,11 @@ import {
   CancelInput,
   CancelOutcome,
   ComposerCommands,
-  EditQueuedInput,
   ForkInput,
   ForkOutcome,
   Item,
   OrganizeInput,
   OrganizeOutcome,
-  PromoteQueuedInput,
-  QueueOutcome,
   SendInput,
   SendOutcome,
   SessionItemsPage,
@@ -179,20 +176,6 @@ export const sessionDoor = Effect.fn("T3Engine.sessionDoor")(function* (
       const outcome = yield* engine.handle.organize(input);
       return HttpServerResponse.jsonUnsafe(
         yield* Schema.encodeEffect(OrganizeOutcome)(outcome).pipe(Effect.orDie),
-      );
-    }
-    case "agent-session.edit-queued": {
-      const input = yield* decodeBody(EditQueuedInput);
-      const outcome = yield* engine.handle.editQueued(input);
-      return HttpServerResponse.jsonUnsafe(
-        yield* Schema.encodeEffect(QueueOutcome)(outcome).pipe(Effect.orDie),
-      );
-    }
-    case "agent-session.promote-queued": {
-      const input = yield* decodeBody(PromoteQueuedInput);
-      const outcome = yield* engine.handle.promoteQueued(input);
-      return HttpServerResponse.jsonUnsafe(
-        yield* Schema.encodeEffect(QueueOutcome)(outcome).pipe(Effect.orDie),
       );
     }
     case "agent-session.stage-asset": {

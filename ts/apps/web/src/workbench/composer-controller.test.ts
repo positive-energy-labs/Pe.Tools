@@ -1,15 +1,13 @@
 import { DateTime } from "effect";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { AssetRef, QueuedRef, SessionRef, type SessionView } from "@pe/agent-contracts/pea-session";
+import { AssetRef, SessionRef, type SessionView } from "@pe/agent-contracts/pea-session";
 import { createComposer } from "./composer-controller";
 
 const ref = SessionRef.make("root");
 const key = { session: ref };
 const run = { thread: ref, turn: "running" };
-const id = QueuedRef.make("queued");
 const attachment = AssetRef.make("attachment");
 const accepted = { ok: true, value: { session: ref } } as const;
-const queued = { id, text: "queued text", attachments: [], context: {} };
 type Deps = Parameters<typeof createComposer>[0];
 
 function fixture(session: Partial<SessionView> = {}, overrides: Partial<Deps["agent"]> = {}) {
@@ -19,9 +17,7 @@ function fixture(session: Partial<SessionView> = {}, overrides: Partial<Deps["ag
     lineage: { root: ref },
     model: { provider: "codex", model: "test" },
     runs: [{ ref: run, phase: "running", startedAt: DateTime.makeUnsafe(0) }],
-    delivery: { busy: true, steerBlocked: false, run },
-    queueHeld: false,
-    queue: [queued],
+    delivery: { busy: false },
     items: [],
     children: [],
     background: [],
@@ -34,10 +30,6 @@ function fixture(session: Partial<SessionView> = {}, overrides: Partial<Deps["ag
     cancel: vi
       .fn<Deps["agent"]["cancel"]>()
       .mockResolvedValue({ ok: true, value: { stopped: [run] } }),
-    editQueued: vi.fn<Deps["agent"]["editQueued"]>().mockResolvedValue({ ok: true, value: null }),
-    promoteQueued: vi
-      .fn<Deps["agent"]["promoteQueued"]>()
-      .mockResolvedValue({ ok: true, value: null }),
     ...overrides,
   };
   const deps: Deps = {
@@ -58,7 +50,7 @@ function fixture(session: Partial<SessionView> = {}, overrides: Partial<Deps["ag
   const patch = (text: string) =>
     dispatch({
       kind: "patch",
-      revision: controller.view(key, false).editor.revision,
+      revision: controller.view(key).editor.revision,
       value: { text },
     });
   return {
@@ -70,7 +62,7 @@ function fixture(session: Partial<SessionView> = {}, overrides: Partial<Deps["ag
     read: (view: Partial<SessionView>) => {
       reading = { ...reading, ...view };
     },
-    view: () => controller.view(key, false),
+    view: () => controller.view(key),
   };
 }
 
@@ -85,7 +77,6 @@ describe("composer controller", () => {
     const targets = [{ request: { kind: "document", key: "model-a" } }] as const;
     await dispatch({
       kind: "submit",
-      alternate: true,
       context: { targets, workLinks: ["/fans/?work=original"] },
     });
     expect(view().error).toBe("Reply lost");
@@ -98,7 +89,6 @@ describe("composer controller", () => {
       key,
       intent: {
         kind: "submit",
-        alternate: false,
         context: {
           targets: [{ request: { kind: "document", key: "model-b" } }],
           workLinks: ["/fans/?work=another"],
@@ -107,104 +97,89 @@ describe("composer controller", () => {
     });
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls[1]?.[0]).toEqual(first);
-    expect(remounted.view(key, false).editor.text).toBe("");
+    expect(remounted.view(key).editor.text).toBe("");
   });
 
-  it("names the busy run when steering is blocked", async () => {
-    const delivery = { busy: true, steerBlocked: true, run } as const;
-    const { agent, dispatch } = fixture({ delivery });
-    await dispatch({ kind: "submit", alternate: false });
+  it("keeps text and attachments while busy and while Stop settles", async () => {
+    const stop = Promise.withResolvers<Awaited<ReturnType<Deps["agent"]["cancel"]>>>();
+    const cancel = vi.fn(() => stop.promise);
+    const { agent, dispatch, patch, read, view } = fixture(
+      { delivery: { busy: true, run } },
+      { cancel },
+    );
+    await patch("next");
+    await dispatch({ kind: "stage", files: [new File(["bytes"], "test.txt")] });
+    expect(view().primary).toBe("stop");
+    await dispatch({ kind: "submit" });
+    expect(agent.send).not.toHaveBeenCalled();
+    expect(cancel).not.toHaveBeenCalled();
+
+    const stopping = dispatch({ kind: "stop", run });
+    expect(cancel).toHaveBeenCalledWith({ session: ref, run });
+    read({ delivery: { busy: false } });
+    expect(view()).toMatchObject({ primary: "stop", disabled: true });
+    await dispatch({ kind: "submit" });
+    expect(agent.send).not.toHaveBeenCalled();
+    expect(view().editor).toMatchObject({ text: "next", attachments: [attachment] });
+
+    stop.resolve({ ok: true, value: { stopped: [run] } });
+    await stopping;
+    expect(view().primary).toBe("send");
+    await dispatch({ kind: "submit" });
+    expect(agent.send).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "next", attachments: [attachment] }),
+    );
+  });
+
+  it("sends Stop for the observed run even when a successor appears before the click", async () => {
+    const { agent, dispatch, read, view } = fixture({ delivery: { busy: true, run } });
+    const observed = view().stopRun!;
+    read({ delivery: { busy: true, run: { ...run, turn: "successor" } } });
+    await dispatch({ kind: "stop", run: observed });
     expect(agent.cancel).toHaveBeenCalledWith({ session: ref, run });
   });
 
-  it("queues a send while Stop settles", async () => {
-    const stop = Promise.withResolvers<Awaited<ReturnType<Deps["agent"]["cancel"]>>>();
-    const { agent, dispatch, patch, view } = fixture({}, { cancel: () => stop.promise });
-    expect(view().primary).toBe("stop");
-    const stopping = dispatch({ kind: "submit", alternate: false });
-    await patch("next");
-    expect(view().primary).toBe("queue");
-    await dispatch({ kind: "submit", alternate: false });
-    expect(agent.send).toHaveBeenCalledWith(
-      expect.objectContaining({ mode: "queue", text: "next" }),
-    );
-    stop.resolve({ ok: true, value: { stopped: [run] } });
-    await stopping;
-  });
-
-  it("keeps an edit when another client consumes the queue row", async () => {
-    const edit = Promise.withResolvers<Awaited<ReturnType<Deps["agent"]["editQueued"]>>>();
-    const { dispatch, patch, read, view } = fixture({}, { editQueued: () => edit.promise });
-    await dispatch({ kind: "beginEdit", id });
-    await patch("keep my changes");
-    const saving = dispatch({ kind: "submit", alternate: false });
-    read({ queue: [] });
-    edit.resolve({ ok: false, refusal: "missing", detail: "Already consumed" });
-    await saving;
-    expect(view()).toMatchObject({ editing: id, consumed: true, error: "Already consumed" });
-    await dispatch({ kind: "recoverEdit" });
-    expect(view().editor.text).toBe("keep my changes");
-    expect(view().editing).toBeUndefined();
-  });
-
-  it("saves an attachment-only edit and restores the separate normal draft", async () => {
-    const { dispatch, patch, agent, view } = fixture({
-      queue: [{ ...queued, text: "", attachments: [attachment] }],
+  it("keeps text and attachments when a send races a busy reading", async () => {
+    const send = vi.fn<Deps["agent"]["send"]>().mockResolvedValue({
+      ok: false,
+      refusal: "refused",
+      detail: "Pea is still running",
     });
-    await patch("normal draft");
-    await dispatch({ kind: "beginEdit", id });
-    expect(view()).toMatchObject({ primary: "save", disabled: false });
-    await dispatch({ kind: "submit", alternate: false });
-    expect(agent.editQueued).toHaveBeenCalledWith(
-      expect.objectContaining({
-        session: ref,
-        id,
-        text: "",
-        attachments: [attachment],
-      }),
-    );
-    expect(view().editor.text).toBe("normal draft");
+    const { dispatch, patch, view } = fixture({}, { send });
+    await patch("keep this reply");
+    await dispatch({ kind: "stage", files: [new File(["bytes"], "test.txt")] });
+    await dispatch({ kind: "submit" });
+    expect(view()).toMatchObject({
+      editor: { text: "keep this reply", attachments: [attachment] },
+      error: "Pea is still running",
+    });
   });
 
   it("keeps text typed while the host acknowledges an older revision", async () => {
     const send = Promise.withResolvers<typeof accepted>();
     const { dispatch, patch, view, deps } = fixture({}, { send: () => send.promise });
     await patch("first");
-    const sending = dispatch({ kind: "submit", alternate: false });
+    const sending = dispatch({ kind: "submit" });
     await patch("newer");
     send.resolve(accepted);
     await sending;
     expect(view().editor.text).toBe("newer");
-    expect(createComposer(deps).view(key, false).editor.text).toBe("newer");
+    expect(createComposer(deps).view(key).editor.text).toBe("newer");
   });
 
   it("does not clear storage on a late outcome after the pane remounts", async () => {
     const send = Promise.withResolvers<typeof accepted>();
     const { dispatch, patch, deps } = fixture({}, { send: () => send.promise });
     await patch("first");
-    const sending = dispatch({ kind: "submit", alternate: false });
+    const sending = dispatch({ kind: "submit" });
     const remounted = createComposer(deps);
-    const { revision } = remounted.view(key, false).editor;
+    const { revision } = remounted.view(key).editor;
     await remounted.dispatch({
       key,
       intent: { kind: "patch", revision, value: { text: "retained" } },
     });
     send.resolve(accepted);
     await sending;
-    expect(createComposer(deps).view(key, false).editor.text).toBe("retained");
-  });
-
-  it("sends the rendered promotion destination and reports a stale outcome on the row", async () => {
-    const promote = vi.fn<Deps["agent"]["promoteQueued"]>().mockResolvedValue({
-      ok: false,
-      refusal: "stale",
-      detail: "Run changed",
-    });
-    const { dispatch, read, view } = fixture({}, { promoteQueued: promote });
-    const to = view().promoteTo!;
-    read({ delivery: { busy: true, steerBlocked: false, run: { ...run, turn: "replacement" } } });
-    await dispatch({ kind: "promote", id, to });
-    expect(promote).toHaveBeenCalledWith({ session: ref, id, to: { kind: "steer", run } });
-    expect(view().rowError).toEqual({ id, detail: "Run changed" });
+    expect(createComposer(deps).view(key).editor.text).toBe("retained");
   });
 });

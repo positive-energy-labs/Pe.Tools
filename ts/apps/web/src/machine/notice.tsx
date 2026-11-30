@@ -260,7 +260,7 @@ function Reply({
     }),
   );
   const key = { session };
-  const { view, dispatch } = useComposer(controller, key, false);
+  const { view, dispatch } = useComposer(controller, key);
   const text = view.editor.text;
   const phase = observed?.runs.find(({ ref }) => ref.turn === run?.turn)?.phase;
   const active =
@@ -269,18 +269,19 @@ function Reply({
     phase !== "cancelled" &&
     phase !== "interrupted" &&
     phase !== "failed";
+  const stopRun = observed?.delivery.busy ? observed.delivery.run : active ? run : undefined;
   const targets = sessionTargets(observed);
   const send = () => {
-    if (fixture || view.disabled || !text.trim()) return;
-    void controller.dispatch({ key, intent: { kind: "submit", alternate: false } }).then(() => {
-      const detail = controller.view(key, false).error;
+    if (fixture || stopRun || view.disabled || !text.trim()) return;
+    void controller.dispatch({ key, intent: { kind: "submit" } }).then(() => {
+      const detail = controller.view(key).error;
       onError(detail ? { kind: "error", label: "Pea couldn’t send this reply.", detail } : null);
     });
   };
   const stop = useAction(
     async () => {
-      if (!active || fixture) return;
-      const outcome = await sessionPorts.agent.cancel({ session, run });
+      if (!stopRun || fixture) return;
+      const outcome = await sessionPorts.agent.cancel({ session, run: stopRun });
       if (!outcome.ok) throw new Error(outcome.detail);
     },
     () => {
@@ -309,7 +310,7 @@ function Reply({
         onSend={send}
         send={
           /* One slot: Stop replaces Send while the reply runs. */
-          active ? (
+          stopRun ? (
             <Button
               kind="framed"
               icon={Square}

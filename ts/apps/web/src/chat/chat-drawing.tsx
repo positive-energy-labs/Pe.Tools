@@ -62,8 +62,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
   const session = previousOf(reading);
   const { parent, parentTitle = "Parent session" } = session?.lineage ?? {};
   const key = ref ? { session: ref } : newDraft;
-  const [alternate, setAlternate] = useState(false);
-  const composer = useComposer(controller, key, alternate);
+  const composer = useComposer(controller, key);
   const shown = useRef<SessionView | undefined>(undefined);
   if (session || !ref || reading.state === "failed") shown.current = session;
   const switching = Boolean(ref && reading.state === "loading" && shown.current);
@@ -105,11 +104,6 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
       data-chat="surface"
       data-route-mount="chat"
       className="flex min-h-0 min-w-0 flex-1 flex-col font-sans text-ink"
-      onKeyDownCapture={(event) => setAlternate(event.ctrlKey || event.metaKey)}
-      onKeyUpCapture={(event) => setAlternate(event.ctrlKey || event.metaKey)}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setAlternate(false);
-      }}
     >
       <div data-chat-column="" className="chat-column min-h-0 min-w-0 flex-1">
         <PaneActions pane="chat">
@@ -189,10 +183,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
               !shown.current &&
               !composer.view.pending &&
               !composer.view.staging &&
-              !composer.view.canStop &&
-              !composer.view.canRecover &&
-              !composer.view.error &&
-              !composer.view.editing
+              !composer.view.error
             }
           >
             {({ noEngine }) => (

@@ -91,13 +91,10 @@ import { effectDecoder } from "@pe/host-contracts/decoders";
 import {
   CancelInput,
   CancelOutcome,
-  EditQueuedInput,
   ForkInput,
   ForkOutcome,
   OrganizeInput,
   OrganizeOutcome,
-  PromoteQueuedInput,
-  QueueOutcome,
   SendInput,
   SendOutcome,
   SetModelInput,
@@ -115,13 +112,6 @@ export const sessionSetModelInput = z.custom<typeof SetModelInput.Type>(Schema.i
 export const sessionSetModelOutcome = z.custom<typeof SetModelOutcome.Type>(
   Schema.is(SetModelOutcome),
 );
-export const sessionEditQueuedInput = z.custom<typeof EditQueuedInput.Type>(
-  Schema.is(EditQueuedInput),
-);
-export const sessionPromoteQueuedInput = z.custom<typeof PromoteQueuedInput.Type>(
-  Schema.is(PromoteQueuedInput),
-);
-export const sessionQueueOutcome = z.custom<typeof QueueOutcome.Type>(Schema.is(QueueOutcome));
 export const sessionOrganizeInput = effectDecoder(Schema.toEncoded(OrganizeInput));
 export const sessionOrganizeOutcome = effectDecoder(OrganizeOutcome);
 export const StageAssetJson = StageAssetInput.mapFields((fields) => ({

@@ -4,7 +4,6 @@ import {
   ItemRef,
   isActiveRun,
   MessageRef,
-  QueuedRef,
   type Delivery,
   type AssetRef,
   type Item,
@@ -122,7 +121,7 @@ const sessionRow = (thread: ShellThread, snoozedUntil: DateTime.Utc | undefined)
 const byId = <T extends { readonly id: string }>(records: readonly T[]) =>
   new Map(records.map((record) => [record.id, record]));
 
-export const contextOf = (source: Pick<Message, "context"> | undefined) => {
+const contextOf = (source: Pick<Message, "context"> | undefined) => {
   for (const candidate of source?.context?.records ?? []) {
     const record = Schema.decodeUnknownOption(Wire.ContextRecord)(candidate);
     if (record._tag === "Some") return record.value;
@@ -229,11 +228,8 @@ export class ThreadView {
   readonly messages: Map<string, Message>;
   readonly subagents: Map<string, typeof Wire.Subagent.Type>;
   readonly providerThreads: Map<string, typeof Wire.ProviderThread.Type>;
-  readonly providerSessions: Map<string, typeof Wire.ProviderSession.Type>;
   readonly providerTurns: Map<string, typeof Wire.ProviderTurn.Type>;
   readonly requests: Map<string, typeof Wire.RuntimeRequest.Type>;
-  readonly stopRequested = new Set<string>();
-  readonly compacting = new Set<string>();
   readonly itemMessages = new Map<string, string>();
   private readonly items = new Map<string, { order: number; item: Item }>();
   private readonly local = new Map<string, number>();
@@ -245,14 +241,10 @@ export class ThreadView {
     this.messages = byId(projection.messages);
     this.subagents = byId(projection.subagents);
     this.providerThreads = byId(projection.providerThreads);
-    this.providerSessions = byId(projection.providerSessions);
     this.providerTurns = byId(projection.providerTurns);
     this.requests = byId(projection.runtimeRequests);
     for (const item of projection.turnItems) {
       if (item.messageId) this.itemMessages.set(item.id, item.messageId);
-      if (item.runId && item.type === "run_interrupt_request") this.stopRequested.add(item.runId);
-      if (item.runId && item.type === "compaction" && inProgress(item.status))
-        this.compacting.add(item.runId);
     }
     this.localOffset =
       projection.visibleTurnItems.find(({ visibility }) => visibility === "local")?.position ??
@@ -298,61 +290,9 @@ export class ThreadView {
     const id = this.thread.activeProviderThreadId;
     return id ? this.providerThreads.get(id) : undefined;
   }
-  get steering() {
-    const providerThreadId = this.activeRun?.providerThreadId ?? this.thread.activeProviderThreadId;
-    const provider = providerThreadId ? this.providerThreads.get(providerThreadId) : undefined;
-    const id = (
-      provider ??
-      [...this.providerThreads.values()].find(
-        (thread) => thread.appThreadId === this.thread.id && thread.providerSessionId !== null,
-      )
-    )?.providerSessionId;
-    const session = id
-      ? this.providerSessions.get(id)
-      : [...this.providerSessions.values()].findLast(
-          (session) => session.status !== "stopped" && session.status !== "error",
-        );
-    return session?.capabilities.turns;
-  }
-
   get delivery(): Delivery {
     const run = this.activeRun;
-    if (!run) return { busy: false };
-    const turns = this.steering;
-    const supportsSteering =
-      !turns ||
-      turns.supportsActiveSteering ||
-      (turns.supportsInterrupt && turns.supportsSteeringByInterruptRestart);
-    const message = this.messages.get(run.userMessageId);
-    const compactCommand =
-      !message?.attachments.length && /^\/compact(?:\s|$)/i.test(message?.text.trim() ?? "");
-    const steerBlocked =
-      !supportsSteering ||
-      this.stopRequested.has(run.id) ||
-      compactCommand ||
-      (this.compacting.has(run.id) && turns?.activeSteeringDuringCompaction !== true);
-    return { busy: true, steerBlocked, run: runRef(this.thread.id, run.id) };
-  }
-
-  get promotionReady() {
-    const run = this.activeRun;
-    return (
-      run?.status === "preparing" ||
-      run?.status === "starting" ||
-      (run?.status === "running" &&
-        !!run.activeAttemptId &&
-        [...this.providerTurns.values()].some(
-          (turn) => turn.runAttemptId === run.activeAttemptId && turn.status === "running",
-        ))
-    );
-  }
-
-  queuedMessage(id: string) {
-    const run = this.runs.get(id);
-    if (run?.status !== "queued") return;
-    const message = this.messages.get(run.userMessageId);
-    if (message?.delegatedCompletion === undefined && message?.notification === undefined)
-      return message;
+    return run ? { busy: true, run: runRef(this.thread.id, run.id) } : { busy: false };
   }
 
   ownsDelegatedRun(taskId: string, run: Run) {
@@ -391,12 +331,6 @@ export class ThreadView {
     switch (type) {
       case "turn-item.updated": {
         const item = yield* Schema.decodeUnknownEffect(Wire.TurnItem)(payload);
-        if (item.type === "run_interrupt_request") return "refetch";
-        if (item.runId && item.type === "compaction") {
-          if (inProgress(item.status)) this.compacting.add(item.runId);
-          else this.compacting.delete(item.runId);
-          return refresh;
-        }
         if (item.messageId) this.itemMessages.set(item.id, item.messageId);
         const run = item.runId ? this.runs.get(item.runId) : undefined;
         if (run?.status === "queued" || run?.status === "rolled_back") return unchanged;
@@ -430,19 +364,8 @@ export class ThreadView {
       case "provider-thread.updated": {
         const record = yield* Schema.decodeUnknownEffect(Wire.ProviderThread)(payload);
         this.providerThreads.set(record.id, record);
-        const queuedPlaceholder =
-          record.status === "not_loaded" &&
-          record.firstRunOrdinal === null &&
-          record.nativeThreadRef === null &&
-          record.providerSessionId === null;
-        if (record.appThreadId === this.thread.id && !queuedPlaceholder)
+        if (record.appThreadId === this.thread.id)
           this.thread = { ...this.thread, activeProviderThreadId: record.id };
-        return refresh;
-      }
-      case "provider-session.attached":
-      case "provider-session.updated": {
-        const record = yield* Schema.decodeUnknownEffect(Wire.ProviderSession)(payload);
-        this.providerSessions.set(record.id, record);
         return refresh;
       }
       case "provider-turn.updated": {
@@ -464,6 +387,8 @@ export class ThreadView {
         this.thread = yield* Schema.decodeUnknownEffect(Wire.Thread)(payload);
         return refresh;
       // These records cannot change a Pe view. Their visible consequences have separate events.
+      case "provider-session.attached":
+      case "provider-session.updated":
       case "checkpoint-scope.created":
       case "checkpoint.captured":
       case "node.updated":
@@ -544,17 +469,6 @@ export class ThreadView {
         };
       }),
       delivery: this.delivery,
-      queueHeld: runs.some((run) => run.status === "queued" && run.queueHeld === true),
-      queue: runs
-        .sort(
-          (left, right) =>
-            (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
-            left.ordinal - right.ordinal,
-        )
-        .flatMap((run) => {
-          const message = this.queuedMessage(run.id);
-          return message ? [{ id: QueuedRef.make(run.id), ...draftOf(message) }] : [];
-        }),
       items,
       children: [...this.subagents.values()].flatMap((agent) =>
         agent.childThreadId
