@@ -2,6 +2,7 @@
 
 import json
 from toolbar_journey import main, until
+from toolbar_strip_open import strip_opens
 
 
 def prepare(j, page):
@@ -35,7 +36,9 @@ def check(j, page, receipt):
     rows = until(lambda: [t for t in page.text(receipt) if expected in t],
                  "the script's receipt", 45)
     assert len(rows) == 1 and page.read("window.__toolbarBusy === true"), rows
-    j.save("receipt", {"busy": True, "text": rows[0]})
+    detail = json.loads(rows[0])
+    assert detail["state"] == "succeeded" and detail["receipt"]["id"], detail
+    j.save("receipt", {"busy": True, "event": detail})
     page.evidence(j.ev / "receipt.png")
 
 
@@ -60,6 +63,7 @@ def live(j):
         until(lambda: native.focus() == drawing, "drawing focus after pe-do", 3)
         native.visibility()
     check(j, page, receipt)
+    strip_opens(j, native)
 
 
 if __name__ == "__main__":

@@ -46,3 +46,11 @@ Seed J1 and J8 with two populated tiers and one unset tier on a model whose Proj
 - Supply `canvas`, the `paletteButton` (Cmd Palette), `paletteWindow` (Do), the `paletteSearch` UI Automation name or ID, `paletteQueries`, and exact `nativeTitles` keyed by revit, route, and page. The journey selects native rows, runs each, and checks those titles against the independent Page catalog.
 - Use an isolated default-browser environment whose browser receives the native shell launches. Record its PID and port in the acceptance receipt, then set `ownedDefaultBrowser` and configure `nativeRoute` and `nativePage` for the fresh destination targets. Native opens use the normal Windows URL association. The journey leaves browser defaults alone and closes only the owned destination tabs it observed.
 - Keep the Pod's `assets/palette-witness.svg` unchanged. Its two colors are checked in a screen crop beside the script's realized row.
+
+### Strip opens in J2 and J4
+
+Set another isolated tier pointer to the fixture Pod's `page:@toolbar-journey/pages/strip-open`. Configure its WebView target as `stripOpener`, and `stripOpenWitness` as `Configured strip open witness`. Keep J2's Mine script witness on its own tier. Its `receipt` selector is `#journey-receipt`; the result token comes from the actual ReadOnly receipt.
+
+Supply `paneTitle` and the `hidePane` native control. Under `stripDestinations`, use entries `page` and `route` with `control` (`#open-page button` or `#open-route button`), `pane` (the matching browser target config key), `marker` (destination DOM selector), and exact `text`. The destination targets must match the canonical Page and tool address in the owned pane on the same WebView2 debugger. Start each act with the pane hidden. The witness checks the pane opens, the expected destination renders, and the configured strip document and navigation history stay unchanged.
+
+Use an isolated default browser, record its PID and port in the run receipt, and supply `ownedDefaultBrowser` and `externalBrowserPort`. The witness compares that browser's tab inventory across the strip acts. J4's native Do palette opens and independent browser Page opens still verify their separate destination surfaces.

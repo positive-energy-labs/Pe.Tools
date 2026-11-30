@@ -5,6 +5,7 @@ import re
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 from toolbar_journey import main, require, until
+from toolbar_strip_open import strip_opens
 
 
 def catalog(j, page, *, bound=True):
@@ -214,6 +215,7 @@ def live(j):
         j.save("revit", native.title(dialog))
         native.keys(["Escape"])
     open_destinations(j, matches)
+    strip_opens(j, native)
 
 
 if __name__ == "__main__":
