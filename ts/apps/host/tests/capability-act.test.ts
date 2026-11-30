@@ -344,6 +344,10 @@ test.each(["live", "recovered"])("a ribbon acknowledgement must match (%s)", asy
     receipt.steps[0]!.id,
   );
   for (const directId of [id, randomUUID()]) {
+    expect(await (await post({ ...admission(directId), key: `op:${leaf}` })).json()).toMatchObject({
+      kind: "refused",
+      code: "capability.not-actionable",
+    });
     const denied = await fetch(server.base + "/actions", {
       method: "POST",
       body: JSON.stringify(admission(directId)),
@@ -354,6 +358,7 @@ test.each(["live", "recovered"])("a ribbon acknowledgement must match (%s)", asy
       notDispatched: true,
     });
   }
+  expect(dispatch).not.toHaveBeenCalled();
   const unowned = await journal.invoke(admission(randomUUID()), { caller: human, basis: null });
   expect(await journal.wait(unowned.id)).toMatchObject({ state: "failed", steps: [] });
   expect(sent).toHaveBeenCalledTimes(1);
