@@ -7,6 +7,12 @@ import { buildCapabilities } from "../src/pea/capabilities.ts";
 import { readAction, submitAction } from "../src/shared/action-client.ts";
 import type { HostOperationDefinition } from "@pe/host-contracts/contracts";
 import { bodyText } from "./body-text.ts";
+import { canonicalDo } from "../../../apps/host/tests/canonical-do-fixture.mjs";
+import { peRoutes } from "../src/pea/product-catalog.generated.ts";
+import { randomUUID } from "node:crypto";
+
+const actPath = peRoutes["capabilities.act"].path;
+const attempt = "00000000-0000-4000-8000-000000000001";
 
 const operations: HostOperationDefinition[] = [
   {
@@ -86,9 +92,11 @@ function host(
   const posts: Record<string, unknown>[] = [];
   const reads: string[] = [];
   let saved: Record<string, unknown> | undefined;
+  const act = canonicalDo("http://admission.test");
   vi.stubGlobal("fetch", async (input: Request | string | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     reads.push(url.pathname);
+    if (url.pathname === actPath) return act(new Request(input, init));
     if (url.pathname === "/actions") {
       if (init?.method !== "POST")
         return Response.json(prior ? [prior] : scriptResponse && saved ? [saved] : []);
@@ -170,7 +178,7 @@ test.each(["unknown", "incomplete"] as const)(
   },
 );
 
-const call = (tool: typeof peDo | typeof peRead, input: Record<string, unknown>, id = "attempt") =>
+const call = (tool: typeof peDo | typeof peRead, input: Record<string, unknown>, id = attempt) =>
   withInvocationContext({ hostBaseUrl: "http://admission.test" }, () =>
     tool.execute!(
       { timeoutSeconds: 30, ...input } as never,
@@ -188,7 +196,7 @@ test("pe_do returns a succeeded script's output once and points to its complete 
       { stage: "compile", severity: "Warning", message: "Exact warning" },
     ],
   };
-  host(undefined, scriptResponse);
+  const { posts } = host(undefined, scriptResponse);
   const output = await call(peDo, {
     key: "op:scripting.execute",
     target,
@@ -204,19 +212,20 @@ test("pe_do returns a succeeded script's output once and points to its complete 
         diagnostics: scriptResponse.diagnostics.slice(1),
         diagnosticCounts: { resolve: 1, compile: 1 },
       },
-      action: { id: "attempt", state: "succeeded" },
-      fullReceipt: { key: "op:action.read", input: { id: "attempt" } },
+      action: { id: attempt, state: "succeeded" },
+      fullReceipt: { key: "op:action.read", input: { id: attempt } },
     },
   });
   expect(JSON.stringify(output).length).toBeLessThan(16_000);
   expect(JSON.stringify(output)).not.toContain("sourceBundle");
   expect(JSON.stringify(output)).not.toContain("reference resolved");
-  const original = await readAction("attempt", "http://admission.test");
+  const original = await readAction(attempt, "http://admission.test");
   expect(original).toMatchObject({
     state: "succeeded",
     result: scriptResponse,
     prepared: { state: "ready", value: { sourceBundle: "s".repeat(5000) } },
   });
+  expect(posts).toHaveLength(1);
 });
 
 test("a failed script keeps its whole result, resolve diagnostics included", async () => {
@@ -239,14 +248,17 @@ test("pe_do admits native and semantic commands with exact Work intent and no ac
   expect(
     await call(peDo, { key: "op:scripting.execute", target, input: { scriptContent: "x" } }),
   ).toMatchObject({ ok: true });
-  for (const key of ["scripting.workspace.bootstrap", "pod.import", "pod.export"]) {
+  const hostOperations = ["scripting.workspace.bootstrap", "pod.import", "pod.export"].map(
+    (key) => ({ key, id: randomUUID() }),
+  );
+  for (const { key, id } of hostOperations) {
     const result = await call(
       peDo,
       {
         key: `op:${key}`,
         ...(key === "scripting.workspace.bootstrap" ? { target: { id: "A" } } : {}),
       },
-      key,
+      id,
     );
     expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
   }
@@ -254,23 +266,23 @@ test("pe_do admits native and semantic commands with exact Work intent and no ac
     key: { binding: "workspace", route: "takeoffs", target: null, work: "reviewed" },
     revision: 13,
   };
-  expect(
-    await call(peDo, {
-      key: "op:takeoffs.partition",
-      actionId: "partition",
-      target,
-      input: { work },
-    }),
-  ).toMatchObject({ ok: true });
+  const partitionId = randomUUID();
+  const partition = await call(peDo, {
+    key: "op:takeoffs.partition",
+    actionId: partitionId,
+    target,
+    input: { work },
+  });
+  expect(partition, JSON.stringify(partition)).toMatchObject({ ok: true });
   expect(posts).toMatchObject([
     {
-      id: "attempt",
+      id: attempt,
       key: "scripting.execute",
       target: destination,
       input: { scriptContent: "x" },
     },
-    ...["scripting.workspace.bootstrap", "pod.import", "pod.export"].map((key) => ({
-      id: key,
+    ...hostOperations.map(({ key, id }) => ({
+      id,
       key,
       target:
         key === "scripting.workspace.bootstrap"
@@ -278,7 +290,7 @@ test("pe_do admits native and semantic commands with exact Work intent and no ac
           : { kind: "host" },
     })),
     {
-      id: "partition",
+      id: partitionId,
       key: "takeoffs.partition",
       target: destination,
       input: { work },
@@ -314,7 +326,7 @@ test("pe_read refuses mutations; pe_do refuses unknown and missing or closed tar
 test("pe_do replays the original receipt without catalog or target discovery and refuses changed intent or destination", async () => {
   const { posts, reads } = host(
     receipt({
-      id: "attempt",
+      id: attempt,
       key: "scripting.execute",
       target: { ...destination, session: "original" },
       input: { scriptContent: "x" },
@@ -351,14 +363,14 @@ test("pe_do replays the original receipt without catalog or target discovery and
     }),
   ).toMatchObject({ isError: true, content: expect.stringContaining("target") });
   expect(posts).toHaveLength(0);
-  expect(new Set(reads)).toEqual(new Set(["/actions"]));
+  expect(new Set(reads)).toEqual(new Set([actPath, "/actions"]));
 });
 
 test("pe_do recovers a draw by its original SDK key and immutable intent", async () => {
   const work = { key: { binding: "document", route: "rooms", target: target.key }, revision: 1 };
   const { posts, reads } = host(
     {
-      ...receipt({ id: "draw", key: "rooms.draw", target: destination, input: { work } }),
+      ...receipt({ id: attempt, key: "rooms.draw", target: destination, input: { work } }),
       result: { value: { elementId: 13006878 } },
     },
     undefined,
@@ -366,13 +378,14 @@ test("pe_do recovers a draw by its original SDK key and immutable intent", async
   );
   const retry = {
     key: "op:rooms.draw",
-    actionId: "draw",
+    actionId: attempt,
     target,
     input: { work },
   };
-  expect(await call(peDo, retry)).toMatchObject({
+  const recovered = await call(peDo, retry);
+  expect(recovered, JSON.stringify(recovered)).toMatchObject({
     ok: true,
-    result: { id: "draw", result: { value: { elementId: 13006878 } } },
+    result: { id: attempt, result: { value: { elementId: 13006878 } } },
   });
   for (const changed of [
     { ...retry, input: { work: { ...work, revision: 2 } } },
@@ -384,7 +397,7 @@ test("pe_do recovers a draw by its original SDK key and immutable intent", async
       content: expect.stringContaining("different intent or target"),
     });
   expect(posts).toEqual([]);
-  expect(new Set(reads)).toEqual(new Set(["/actions"]));
+  expect(new Set(reads)).toEqual(new Set([actPath, "/actions"]));
 });
 
 test("pe_do admits a lifecycle action at the session its input names, with no head lifetime", async () => {
@@ -397,12 +410,12 @@ test("pe_do admits a lifecycle action at the session its input names, with no he
     await call(peDo, {
       key: "op:instances.stop",
       input: { session, unsaved: "keep" },
-      actionId: "stop",
+      actionId: attempt,
     }),
   ).toMatchObject({ ok: true });
   expect(posts).toMatchObject([
     {
-      id: "stop",
+      id: attempt,
       key: "instances.stop",
       target: { kind: "sdk-session", selection: { id: "dev" } },
     },
@@ -421,7 +434,7 @@ test("semantic recovery normalizes declared defaults before reading a later thre
     },
   };
   const original = receipt({
-    id: "old-sync",
+    id: attempt,
     key: "takeoffs.sync",
     target: destination,
     input: selected,
@@ -434,7 +447,7 @@ test("semantic recovery normalizes declared defaults before reading a later thre
         peDo.execute!(
           {
             key: "op:takeoffs.sync",
-            actionId: "old-sync",
+            actionId: attempt,
             input,
             target: override,
             timeoutSeconds: 30,
@@ -445,7 +458,7 @@ test("semantic recovery normalizes declared defaults before reading a later thre
   expect(await recover(selected)).toMatchObject({
     ok: true,
     target: { documentKey: ref },
-    result: { id: "old-sync" },
+    result: { id: attempt },
   });
   expect(await recover({ ...selected, work: { ...selected.work, revision: 14 } })).toMatchObject({
     isError: true,
@@ -458,7 +471,7 @@ test("semantic recovery normalizes declared defaults before reading a later thre
     }),
   ).toMatchObject({ isError: true, content: expect.stringContaining("target") });
   expect(posts).toEqual([]);
-  expect(new Set(reads)).toEqual(new Set(["/actions"]));
+  expect(new Set(reads)).toEqual(new Set([actPath, "/actions"]));
 });
 
 test("a canonical script replays its captured manifest identity and sourcePath without a current folder lookup", async () => {
@@ -469,10 +482,15 @@ test("a canonical script replays its captured manifest identity and sourcePath w
     ],
   };
   const prior = receipt({
-    id: "attempt",
+    id: attempt,
     key: "scripting.execute",
     target: destination,
-    input: { workspaceKey: "historical-folder", sourcePath: "src/Census.cs", sourceBundle },
+    input: {
+      workspaceKey: "historical-folder",
+      sourcePath: "src/Census.cs",
+      sourceBundle,
+      permissionMode: "ReadOnly",
+    },
   });
   const before = JSON.stringify(prior);
   const { posts, reads } = host(prior);
@@ -480,14 +498,13 @@ test("a canonical script replays its captured manifest identity and sourcePath w
     await call(peDo, { key: "script:@shelf-test/src/Census.cs", documentKey: ref }),
   ).toMatchObject({ ok: true });
   expect(posts).toEqual([]);
-  await expect(
-    call(peDo, { key: "script:@other/src/Census.cs", documentKey: ref }),
-  ).rejects.toThrow("conflicts");
-  await expect(
-    call(peDo, { key: "script:@shelf-test/src/Other.cs", documentKey: ref }),
-  ).rejects.toThrow("conflicts");
+  for (const key of ["script:@other/src/Census.cs", "script:@shelf-test/src/Other.cs"])
+    expect(await call(peDo, { key, documentKey: ref })).toMatchObject({
+      isError: true,
+      content: expect.stringContaining("conflicts"),
+    });
   expect(posts).toHaveLength(0);
-  expect(new Set(reads)).toEqual(new Set(["/actions"]));
+  expect(new Set(reads)).toEqual(new Set([actPath, "/actions"]));
   expect(JSON.stringify(prior)).toBe(before);
 });
 

@@ -18,6 +18,7 @@ import {
   type DocumentExecutionTarget,
 } from "@pe/agent-contracts";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
+import { commands } from "@pe/mcps/product-actions";
 import {
   type CapabilityIntent,
   resolveDocumentScope,
@@ -133,7 +134,12 @@ export async function actCapability(
   const kind = doCapabilityKindOf(key);
   const scope = capabilityScope(target);
   if (!kind) return actRefusal("capability.not-actionable", `'${key}' is not a Do key.`);
-  const privateLeaf = kind === "op" && commandLeafRefusal(key.slice(3), undefined);
+  let operation = key.slice(3);
+  // A registered journal command can share its key with an Internal native leaf.
+  const privateLeaf =
+    kind === "op" &&
+    !Object.hasOwn(commands, operation) &&
+    commandLeafRefusal(operation, undefined);
   if (privateLeaf) return actRefusal("capability.not-actionable", privateLeaf);
   if (
     kind === "revit" &&
@@ -173,7 +179,6 @@ export async function actCapability(
         ? { kind: "opened", destination }
         : actRefusal("capability.no-surface", "No destination surface acknowledged the open.");
     }
-    let operation = key.slice(3);
     let payload: Record<string, unknown> = input;
     const scriptInput = {
       ...(input.input === undefined ? {} : { input: input.input }),
