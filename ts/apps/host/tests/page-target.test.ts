@@ -25,7 +25,7 @@ import {
 import { guardSave } from "../src/guards.ts";
 import { scratchPageDescriptors } from "../src/page-libraries.ts";
 import { createPagesHandler, type LiveSession, type PageLive } from "../src/pages-route.ts";
-import { asCaller } from "./callers.ts";
+import { asCaller, human } from "./callers.ts";
 
 /*
  * ADR 0062: a Page is a tool, and its document is in its address. A Page's own request works on
@@ -116,7 +116,7 @@ async function fixture(sessions = [inventory(first), inventory(second)]) {
     )(new Request(`http://host${path}`, { method: "POST", body: JSON.stringify(body) }));
   const send = (verb: "call" | "act", body: unknown, caller: Caller = loadedOn(first)) =>
     request(caller, `/pages/probe/${verb}`, body);
-  return { send, request, forwarded, state, handle };
+  return { send, request, forwarded, state, handle, root };
 }
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -295,6 +295,35 @@ test("a Page loaded on one document is refused at another, by query, opening or 
   expect(await bare.json()).toMatchObject({ refusal: { code: "grant.context-cannot-hold" } });
   expect(f.forwarded).toEqual([]);
 });
+
+// ADR 0062 rule 5 at the host's opener: a plain navigation to a Page lands on its Place, which
+// records the sole open document only for a Page that needs one. Mutant, run red once
+// (2026-11-30): the redirect filled the sole document for a Page that needs none.
+test.each([
+  ["none", 0, undefined],
+  ["none", 1, undefined],
+  ["none", 2, undefined],
+  ["document", 0, undefined],
+  ["document", 1, "first"],
+  ["document", 2, undefined],
+] as const)(
+  "a raw navigation to a Page needing %s with %i open lands on %s",
+  async (needs, count, expected) => {
+    const f = await fixture([inventory(first), inventory(second)].slice(0, count));
+    const head = needs === "none" ? "" : `<meta name="pe-needs" content="${needs}">`;
+    await writeFile(join(f.root, "Pages", "probe", "index.html"), `${head}<title>Probe</title>`);
+    const response = await asCaller(
+      human,
+      f.handle,
+    )(new Request("http://host/pages/probe/", { headers: { "sec-fetch-dest": "document" } }));
+    expect(response.status).toBe(302);
+    const landed = new URL(response.headers.get("location")!, "http://host");
+    expect(landed.pathname).toBe("/page");
+    expect(landed.searchParams.get("target") ?? undefined).toBe(
+      expected === undefined ? undefined : first.key,
+    );
+  },
+);
 
 test("a Page's event stream closes when its load expires", async () => {
   const f = await fixture();

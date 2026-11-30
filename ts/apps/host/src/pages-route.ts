@@ -46,6 +46,7 @@ import {
   type TargetInventory,
   type TargetResolution,
   type ActionAdmission,
+  soleOpening,
 } from "@pe/agent-contracts";
 import { z } from "zod";
 import { parse, type DefaultTreeAdapterMap } from "parse5";
@@ -79,6 +80,7 @@ import {
   productPagesRoots,
   scratchPageDirectory,
   type PagesRoots,
+  needsOf,
 } from "./page-libraries.ts";
 import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
 import { exportPage } from "./page-export.ts";
@@ -956,13 +958,17 @@ export function createPagesHandler(
    * viewer. The Page's own query and fragment ride along. The opener records the sole open document
    * when the address names none, so a second document opening later never moves it.
    */
-  async function pagePlace(slug: string, url: URL) {
+  /** A plain navigation to a Page lands on its Place; the redirect is its opener (ADR 0062 rule 5). */
+  async function pagePlace(slug: string, dir: string, url: URL) {
     const query = Object.fromEntries(url.searchParams);
     const { target: named, ...pageQuery } = query;
-    const keys = (await live.sessions()).flatMap((session) =>
-      (session.documents ?? []).flatMap((doc) => (doc.key ? [doc.key] : [])),
+    const open = (await live.sessions()).flatMap((session) =>
+      (session.documents ?? []).flatMap((doc) =>
+        doc.key ? [{ key: doc.key, family: doc.isFamilyDocument }] : [],
+      ),
     );
-    const target = named ?? (keys.length === 1 ? keys[0] : undefined);
+    const needs = needsOf(await readFile(join(dir, "index.html"), "utf8").catch(() => ""));
+    const target = named ?? soleOpening(needs, open);
     const address = routeAddress("page");
     return new Response(null, {
       status: 302,
@@ -1164,7 +1170,7 @@ export function createPagesHandler(
       request.headers.get("sec-fetch-dest") === "document" &&
       (rest.length === 0 || (rest.length === 1 && rest[0] === "index.html"))
     )
-      return pagePlace(slug, url);
+      return pagePlace(slug, where.dir, url);
     return file(slug, where.dir, where.key, rest.length ? rest : ["index.html"], url);
   }
 }

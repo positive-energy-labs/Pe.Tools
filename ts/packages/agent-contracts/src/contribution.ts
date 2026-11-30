@@ -141,6 +141,19 @@ export type PackageDiagnostic = z.infer<typeof packageDiagnosticSchema>;
  */
 export const pageNeedsSchema = z.enum(["none", "document", "project", "family"]);
 export type PageNeeds = z.infer<typeof pageNeedsSchema>;
+/**
+ * ADR 0062 rule 5: the document an opener records for a Page it opens with no target. A Page that
+ * needs nothing opens on none. Otherwise it is the one open document the need accepts; with none or
+ * several, it is none, and the person picks.
+ */
+export function soleOpening<K extends string>(
+  needs: PageNeeds,
+  open: readonly { readonly key: K; readonly family: boolean }[],
+): K | undefined {
+  if (needs === "none") return undefined;
+  const fits = open.filter((doc) => needs === "document" || doc.family === (needs === "family"));
+  return fits.length === 1 ? fits[0]!.key : undefined;
+}
 /** Host-derived navigation metadata cannot grant execution authority. */
 export const capabilityProjectionSchema = z.strictObject({
   openUrl: z.string().min(1).optional(),

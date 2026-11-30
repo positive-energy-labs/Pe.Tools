@@ -7,6 +7,7 @@ import { nameOf } from "@pe/web-kernel/route/typed-route";
 import { previousOf, useReading } from "#/host/resource-state";
 import { useShellLine } from "#/shell/line-scope";
 import { pagesOf } from "#/page/pages-of";
+import { pageOpening } from "#/page/opening";
 import { toolRefusal, type DeskDoc } from "./model";
 
 /** A builtin tool, or a Pod Page (ADR 0062: a Page is a tool; its slug is the subject it opens on). */
@@ -92,7 +93,11 @@ export function DeskPlus({ docs, onWhole }: { docs: readonly DeskDoc[]; onWhole?
           {
             label: "Tool",
             items: () => tools.map((tool) => ({ kind: "tool" as const, tool })),
-            ends: (row) => row.kind === "tool" && !needsDocument(row.tool),
+            // A Page with one document that fits opens on it at once (ADR 0062 rule 5).
+            ends: (row) =>
+              row.kind === "tool" &&
+              (!needsDocument(row.tool) ||
+                (!!row.tool.page && !!pageOpening(row.tool.page, previousOf(catalog), docs))),
           },
           {
             label: "Document",

@@ -8,6 +8,7 @@ import {
   type RouteFacing,
   THREAD_TABS_MAX,
   withoutWindowKeys,
+  nameOf,
   type Carry,
   type LinkPage,
   type PlaceAct,
@@ -34,6 +35,7 @@ import { focusQuiet } from "@pe/kit/lib/utils";
 import { subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { useEnvironmentAccess } from "#/host/environment-state";
+import { usePageOpening } from "#/page/opening";
 import { peClient } from "#/host/pe-client";
 import { useHostEvents } from "#/host/resource-stream";
 import { useSurfaceHost } from "#/navigation/surface-host";
@@ -236,6 +238,14 @@ function useNavigationInput() {
     (ClosedWork & { thread: string; reason: string | null; place: string }) | null
   >(null);
   const read = () => frame.read(frame.view())?.places ?? [];
+  // ADR 0062 rule 5: a Page opened with no target is recorded on the sole document it needs, or none.
+  const opening = usePageOpening();
+  const pageOpened = (link: string) => {
+    const at = routeAddress("page");
+    const read = at.read(params(link));
+    const target = read.carry.target ? undefined : opening(nameOf(read.page.page));
+    return target ? at.link(read.page, { ...read.carry, target }) : link;
+  };
   const focus = (id: string | null) => {
     root.focus(id);
     try {
@@ -507,7 +517,20 @@ function useNavigationInput() {
     }
     try {
       const at = routeAddress(targetRoute);
-      const binding = explicit ?? { target: carry.target, work: carry.work };
+      // A Page never borrows this window's document: it opens on the one its link names, else on
+      // its opening (ADR 0062 rules 1 and 5).
+      const pageTarget =
+        targetRoute === "page"
+          ? (explicit?.target ??
+            opening(nameOf((page as LinkPage<"page"> | undefined)?.page ?? { kind: "all" })))
+          : undefined;
+      const binding =
+        targetRoute === "page"
+          ? {
+              ...(explicit?.work ? { work: explicit.work } : {}),
+              ...(pageTarget ? { target: pageTarget } : {}),
+            }
+          : (explicit ?? { target: carry.target, work: carry.work });
       const wanted = bindingOf(targetRoute, at.link(page, binding));
       const existing = read().find(
         (tab) =>
@@ -543,7 +566,10 @@ function useNavigationInput() {
       )
         return;
       if (event.thread !== router.state.location.search.thread) return;
-      const checked = canonical(event.route, event.link);
+      const checked = canonical(
+        event.route,
+        event.route === "page" ? pageOpened(event.link) : event.link,
+      );
       if (!checked.ok) return;
       const wanted = bindingOf(event.route, checked.link);
       // An explicit subject replaces the saved link. An open on the binding alone restores it.
