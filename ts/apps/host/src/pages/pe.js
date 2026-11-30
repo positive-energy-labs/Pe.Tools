@@ -820,6 +820,12 @@
       target?.fence?.openId,
       target?.fence?.keyEpoch,
     ]);
+  // Replacing a button keeps the pending act in this Page runtime. Reloading starts a new intent.
+  const pendingPresses = new Map();
+  const pressListeners = new Set();
+  const notifyPress = (id, settledRow) => {
+    for (const listener of pressListeners) listener(id, settledRow);
+  };
   /**
    * `<pe-do key="op:…" mode="safe|full" input='{"…":…}'>` — one catalog act as a button, by exact key: the row's
    * icon, title and description, its refusal, busy while it runs, and that act's own settled receipt. `mode` is
@@ -833,10 +839,13 @@
       class PeDo extends HTMLElement {
         static observedAttributes = ["key"];
         #row = null;
-        #pending = new Set();
         #seen = 0;
         #unfollow;
+        #pressChanged = (id, settledRow) => {
+          if (this.#row?.id === id && this.#row !== settledRow) this.#ready();
+        };
         connectedCallback() {
+          pressListeners.add(this.#pressChanged);
           this.#unfollow = followCatalogTarget(() => void this.resolve());
           if (this.button) {
             void this.resolve();
@@ -860,6 +869,7 @@
           void this.resolve();
         }
         disconnectedCallback() {
+          pressListeners.delete(this.#pressChanged);
           this.#unfollow?.();
           this.#row = null;
           ++this.#seen;
@@ -875,7 +885,7 @@
         }
         #ready() {
           const { row, id } = this.#row;
-          const busy = this.#pending.has(id);
+          const busy = pendingPresses.has(id);
           const off = row.availability?.state === "unavailable";
           this.button.disabled = busy || off;
           this.#show(
@@ -943,12 +953,12 @@
           if (!this.isConnected || !this.#row || this.button.disabled) return;
           const opening = this.#row;
           const { row, target, id } = opening;
-          if (this.#pending.has(id)) return;
-          this.#pending.add(id);
-          this.#ready();
+          if (pendingPresses.has(id)) return;
+          pendingPresses.set(id, opening);
+          notifyPress(id);
           const isCurrent = () =>
             this.isConnected &&
-            this.#row === opening &&
+            this.#row === pendingPresses.get(id) &&
             opening.row.availability?.state !== "unavailable";
           const mode = row.kind === "script" ? (this.getAttribute("mode") ?? undefined) : undefined;
           let detail;
@@ -974,8 +984,9 @@
           } catch (error) {
             detail = { key: row.key, state: "refused", receipt: null, error: error.message };
           }
-          this.#pending.delete(id);
-          if (isCurrent()) {
+          const current = isCurrent();
+          pendingPresses.delete(id);
+          if (current) {
             this.button.disabled = false;
             this.dataset.receipt = detail.receipt?.id ?? "";
             this.#show(
@@ -985,7 +996,8 @@
                 : `${detail.state}: ${detail.error ?? ""}`.trim(),
             );
             focusSettled();
-          } else if (this.#row?.id === id) this.#ready();
+          }
+          notifyPress(id, current ? opening : undefined);
           this.dispatchEvent(new CustomEvent("pe-do", { bubbles: true, detail }));
         }
       },
