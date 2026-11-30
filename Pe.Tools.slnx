@@ -55,7 +55,16 @@
     </Project>
     <!-- Pe.Host retired: replaced by the Effectified TS host at ts/apps/host
     (@pe/host). -->
-    <Project Path="dotnet/Pe.Dev.Cli/Pe.Dev.Cli.csproj" />
+    <Project Path="dotnet/Pe.Dev.Cli/Pe.Dev.Cli.csproj">
+        <Build Solution="Debug.R23|*" Project="false" />
+        <Build Solution="Debug.R24|*" Project="false" />
+        <Build Solution="Debug.R23.Tests|*" Project="false" />
+        <Build Solution="Debug.R24.Tests|*" Project="false" />
+        <Build Solution="Release.R23|*" Project="false" />
+        <Build Solution="Release.R24|*" Project="false" />
+        <Build Solution="Release.R23.Tests|*" Project="false" />
+        <Build Solution="Release.R24.Tests|*" Project="false" />
+    </Project>
     <Project Path="dotnet/Pe.Rhvac.Tool/Pe.Rhvac.Tool.csproj" />
     <Project Path="dotnet/Pe.Host.Tray/Pe.Host.Tray.csproj" />
     <Project Path="dotnet/Pe.Host.Tray.Tests/Pe.Host.Tray.Tests.csproj" />
@@ -69,7 +78,16 @@
     <Project Path="dotnet/Pe.Revit.SettingsRuntime/Pe.Revit.SettingsRuntime.csproj" />
     <!-- Default `pe-revit test` discovery is solution-scoped. Keep the Revit test host in
          the root solution so agents do not need a product-specific project-path escape hatch. -->
-    <Project Path="dotnet/Pe.Revit.Tests/Pe.Revit.Tests.csproj" />
+    <Project Path="dotnet/Pe.Revit.Tests/Pe.Revit.Tests.csproj">
+        <Build Solution="Debug.R23|*" Project="false" />
+        <Build Solution="Debug.R24|*" Project="false" />
+        <Build Solution="Debug.R23.Tests|*" Project="false" />
+        <Build Solution="Debug.R24.Tests|*" Project="false" />
+        <Build Solution="Release.R23|*" Project="false" />
+        <Build Solution="Release.R24|*" Project="false" />
+        <Build Solution="Release.R23.Tests|*" Project="false" />
+        <Build Solution="Release.R24.Tests|*" Project="false" />
+    </Project>
     <Project Path="dotnet/Pe.Revit.Takeoff/Pe.Revit.Takeoff.csproj" />
     <Project Path="dotnet/Pe.Revit.Ui/Pe.Revit.Ui.csproj" />
     <Project Path="dotnet/Pe.Shared.HostContracts/Pe.Shared.HostContracts.csproj" />
