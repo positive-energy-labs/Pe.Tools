@@ -6,6 +6,12 @@
   "entrypoints": [
     { "sourcePath": "src/Witness.cs", "mode": "ReadOnly", "name": "Read toolbar witness" },
     {
+      "sourcePath": "src/PaletteWrite.cs",
+      "mode": "WriteTransaction",
+      "name": "Write palette witness project name",
+      "icon": "assets/palette-witness.svg"
+    },
+    {
       "sourcePath": "src/ProjectHome.cs",
       "mode": "ReadOnly",
       "name": "Read project folder pointer"

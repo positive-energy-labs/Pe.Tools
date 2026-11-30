@@ -25,8 +25,9 @@
         if (target) throw new Error("Expected an unbound Page");
         list.dataset.binding = "none";
       }
-      for (const [kind, phrase] of new URLSearchParams(location.search)) {
-        if (!["revit", "route", "page", "script"].includes(kind)) continue;
+      for (const [queryKind, phrase] of new URLSearchParams(location.search)) {
+        if (!["revit", "route", "page", "script"].includes(queryKind)) continue;
+        const kind = queryKind === "route" ? "tool" : queryKind;
         for (const row of await pe.find(phrase, { kind })) {
           const li = document.createElement("li");
           li.dataset.key = row.key;

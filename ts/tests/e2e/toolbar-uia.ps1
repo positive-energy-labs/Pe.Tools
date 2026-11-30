@@ -8,9 +8,16 @@ if ($name.StartsWith('id:')) {
     $property = [Windows.Automation.AutomationElement]::AutomationIdProperty
     $name = $name.Substring(3)
 }
-$condition = [Windows.Automation.PropertyCondition]::new($property, $name)
+$prefix = $null
+if ($name.StartsWith('prefix:')) {
+    $prefix = $name.Substring(7)
+    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text)
+} else {
+    $condition = [Windows.Automation.PropertyCondition]::new($property, $name)
+}
 $result = @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition) | ForEach-Object {
     $current = $_.Current
+    if ($prefix -and -not $current.Name.StartsWith($prefix, [StringComparison]::Ordinal)) { return }
     $point = [Windows.Point]::new()
     $clickable = $_.TryGetClickablePoint([ref] $point)
     $selection = $null
@@ -21,6 +28,9 @@ $result = @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $conditio
         enabled = $current.IsEnabled
         visible = -not $current.IsOffscreen
         selected = $(if ($selectable) { $selection.Current.IsSelected })
+        name = $current.Name
+        bounds = @($current.BoundingRectangle.Left, $current.BoundingRectangle.Top,
+            $current.BoundingRectangle.Right, $current.BoundingRectangle.Bottom)
         point = if ($clickable) { @( [int] $point.X, [int] $point.Y ) }
     }
 })
