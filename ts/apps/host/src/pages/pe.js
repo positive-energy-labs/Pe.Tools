@@ -347,7 +347,10 @@
   const currentCatalogTarget = () => {
     if (catalogReading !== undefined) return Promise.resolve(targetOf(catalogReading));
     return (catalogTargetRead ??= readTarget()
-      .then((reading) => targetOf(catalogReading === undefined ? reading : catalogReading))
+      .then((reading) => {
+        if (catalogStream && catalogReading === undefined) catalogReading = reading;
+        return targetOf(catalogReading === undefined ? reading : catalogReading);
+      })
       .finally(() => {
         catalogTargetRead = undefined;
       }));
@@ -409,7 +412,7 @@
     );
 
   /** One act as this page (`/pages/<slug>/act`), waited until its receipt settles; answers the settled row. */
-  const act = async (key, input, expectedDocument, mode) => {
+  const act = async (key, input, expectedDocument, mode, canOpen = () => true) => {
     // Native WebViews set the window signal before Page scripts run. Shells can pass ?surface=.
     const declared = window.__PE_SURFACE__ ?? new URLSearchParams(location.search).get("surface");
     const surface = ["revit-strip", "revit-pane", "web", "pwa", "tray"].includes(declared)
@@ -433,9 +436,11 @@
     if (outcome.kind === "refused")
       throw Object.assign(new Error(outcome.reason), { refusal: outcome });
     if (outcome.kind === "opened") {
-      if (surface === "revit-strip" && outcome.destination.kind === "tool")
-        window.open(outcome.destination.href, "_blank", "noopener");
-      else (surface === "web" ? window.top : window).location.assign(outcome.destination.href);
+      if (canOpen()) {
+        if (surface === "revit-strip" && outcome.destination.kind === "tool")
+          window.open(outcome.destination.href, "_blank", "noopener");
+        else (surface === "web" ? window.top : window).location.assign(outcome.destination.href);
+      }
       return { state: "succeeded", result: outcome };
     }
     if (outcome.kind === "posted") return { state: "succeeded", result: outcome };
@@ -457,8 +462,9 @@
    * An op asks the read door first: `/call` never dispatches a mutation, so a discovery 503 there is asked again.
    * Only its typed "this is a mutation" refusal sends the one act. Other keys are acts and go straight to `act`.
    */
-  const opAct = async (key, input, expectedDocument) => {
-    if (key.includes(":") && !key.startsWith("op:")) return act(key, input, expectedDocument);
+  const opAct = async (key, input, expectedDocument, canOpen) => {
+    if (key.includes(":") && !key.startsWith("op:"))
+      return act(key, input, expectedDocument, undefined, canOpen);
     const r = await whenDiscovered(() =>
       client.response("page.call", pageInput({ key, request: input, expectedDocument })),
     );
@@ -468,7 +474,7 @@
     // A binding that names no one document stops here; it is not a mutation.
     if (!(r.status === 409 && answer?.notDispatched && !answer.resolution))
       return fail(r, answer ?? "");
-    return act(key, input, expectedDocument);
+    return act(key, input, expectedDocument, undefined, canOpen);
   };
 
   /** Run a catalog act as this Page. A document act carries the opening captured by pe.documentAct(). */
@@ -804,6 +810,16 @@
   }
 
   const DO_KINDS = ["op", "script", "page", "tool", "revit"];
+  const pressKey = (key, target) =>
+    JSON.stringify([
+      key,
+      target?.kind,
+      target?.key,
+      target?.session,
+      target?.fence?.incarnationId,
+      target?.fence?.openId,
+      target?.fence?.keyEpoch,
+    ]);
   /**
    * `<pe-do key="op:…" mode="safe|full" input='{"…":…}'>` — one catalog act as a button, by exact key: the row's
    * icon, title and description, its refusal, busy while it runs, and that act's own settled receipt. `mode` is
@@ -817,6 +833,7 @@
       class PeDo extends HTMLElement {
         static observedAttributes = ["key"];
         #row = null;
+        #pending = new Set();
         #seen = 0;
         #unfollow;
         connectedCallback() {
@@ -844,41 +861,56 @@
         }
         disconnectedCallback() {
           this.#unfollow?.();
+          this.#row = null;
           ++this.#seen;
         }
         attributeChangedCallback() {
-          if (this.button) void this.resolve();
+          if (this.button && this.isConnected) void this.resolve();
         }
         #show(state, text) {
+          if (state === "running") this.setAttribute("aria-busy", "true");
+          else this.removeAttribute("aria-busy");
           this.dataset.state = state;
           this.status.textContent = text;
+        }
+        #ready() {
+          const { row, id } = this.#row;
+          const busy = this.#pending.has(id);
+          const off = row.availability?.state === "unavailable";
+          this.button.disabled = busy || off;
+          this.#show(
+            busy ? "running" : off ? "refused" : "ready",
+            busy ? "Running…" : off ? (row.availability.reason ?? "Unavailable") : "",
+          );
         }
         async resolve() {
           const key = this.getAttribute("key") ?? "";
           const seen = ++this.#seen;
-          this.#row = null;
-          this.removeAttribute("aria-busy");
-          delete this.dataset.receipt;
-          this.button.disabled = true;
-          this.label.textContent = key;
-          this.icon.hidden = true;
-          this.#show("resolving", "");
+          if (!this.#row || this.#row.id !== pressKey(key, targetOf(catalogReading))) {
+            this.#row = null;
+            delete this.dataset.receipt;
+            this.button.disabled = true;
+            this.label.textContent = key;
+            this.icon.hidden = true;
+            this.#show("resolving", "");
+          }
           let rows, target;
           try {
             target = await currentCatalogTarget();
             rows = await readCatalog({ key }, target);
           } catch (error) {
-            if (seen === this.#seen) this.#show("refused", error.message);
+            if (seen === this.#seen) this.#refuse(error.message);
             return;
           }
           if (seen !== this.#seen) return;
           const row = rows.find((r) => r.key === key);
           if (!row || !DO_KINDS.includes(row.kind))
-            return this.#show(
-              "refused",
+            return this.#refuse(
               row ? `${key} is not an action` : `Nothing in the catalog is named ${key}`,
             );
-          this.#row = { row, target };
+          const id = pressKey(key, target);
+          this.#row =
+            this.#row?.id === id ? Object.assign(this.#row, { row }) : { row, target, id };
           this.label.textContent = row.title;
           this.button.title = row.description;
           if ("image" in row.icon) {
@@ -899,20 +931,25 @@
           }
           this.icon.hidden = !this.icon.firstElementChild;
           this.dataset.kind = row.kind;
-          const off = row.availability?.state === "unavailable";
-          this.button.disabled = off;
-          this.#show(
-            off ? "refused" : "ready",
-            off ? (row.availability.reason ?? "Unavailable") : "",
-          );
+          this.#ready();
+        }
+        #refuse(message) {
+          this.#row = null;
+          this.button.disabled = true;
+          delete this.dataset.receipt;
+          this.#show("refused", message);
         }
         async press() {
-          if (!this.#row || this.button.disabled) return;
-          const { row, target } = this.#row;
-          const seen = this.#seen;
-          this.button.disabled = true;
-          this.setAttribute("aria-busy", "true");
-          this.#show("running", "Running…");
+          if (!this.isConnected || !this.#row || this.button.disabled) return;
+          const opening = this.#row;
+          const { row, target, id } = opening;
+          if (this.#pending.has(id)) return;
+          this.#pending.add(id);
+          this.#ready();
+          const isCurrent = () =>
+            this.isConnected &&
+            this.#row === opening &&
+            opening.row.availability?.state !== "unavailable";
           const mode = row.kind === "script" ? (this.getAttribute("mode") ?? undefined) : undefined;
           let detail;
           try {
@@ -926,8 +963,8 @@
             }
             const receipt =
               row.kind === "script"
-                ? await act(row.key, input, expectedDocument, mode)
-                : await opAct(row.key, input, expectedDocument);
+                ? await act(row.key, input, expectedDocument, mode, isCurrent)
+                : await opAct(row.key, input, expectedDocument, isCurrent);
             const run = row.kind === "script" ? (receipt.result ?? receipt.evidence?.result) : null;
             const state = run && run.status !== "Succeeded" ? "failed" : receipt.state;
             const why = run?.diagnostics
@@ -937,8 +974,8 @@
           } catch (error) {
             detail = { key: row.key, state: "refused", receipt: null, error: error.message };
           }
-          if (seen === this.#seen) {
-            this.removeAttribute("aria-busy");
+          this.#pending.delete(id);
+          if (isCurrent()) {
             this.button.disabled = false;
             this.dataset.receipt = detail.receipt?.id ?? "";
             this.#show(
@@ -948,7 +985,7 @@
                 : `${detail.state}: ${detail.error ?? ""}`.trim(),
             );
             focusSettled();
-          }
+          } else if (this.#row?.id === id) this.#ready();
           this.dispatchEvent(new CustomEvent("pe-do", { bubbles: true, detail }));
         }
       },

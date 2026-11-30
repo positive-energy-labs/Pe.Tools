@@ -156,6 +156,7 @@ export interface PeRoutesOptions {
   revitCommandIcon?: (hash: string) => Buffer | null;
   contributionRead?: (key: string, sha256?: string) => unknown;
   observeHostResource?: ResourceObserver;
+  observePageTarget?: (request: Request, fallback: ResourceObserver) => ResourceObserver;
   /** Wraps every served Reading, Work included, e.g. with the host's document change mark. */
   markReadings?: (observe: ResourceObserver) => ResourceObserver;
   telemetry?: ReceiptExporter;
@@ -289,6 +290,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       release();
     };
   };
+  const observeFor = (request: Request) => options.observePageTarget?.(request, observe) ?? observe;
 
   // Read at each use: a composition without a journal fails closed there, not at construction.
   const receiptsNow: TimelineReceipts =
@@ -651,7 +653,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     if (method === "GET" && declared.id === "resources.stream")
       return resourceResponse(
         request,
-        invocation.observe ?? observe,
+        invocation.observe ?? observeFor(request),
         undefined,
         observe,
         invocation.closeResources,
@@ -884,6 +886,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
   return {
     workspace: work,
     observe,
+    observeFor,
     fetch: handle,
     agentSettings: options.agentSettings,
   };
@@ -1351,7 +1354,7 @@ export const addPeHttpRoutes = (
 export const peOwnerHandler =
   (routes: ReturnType<typeof createPeRoutes>, invocation?: PeInvocationFactory) =>
   async (request: Request, context: Context.Context<RequestIdentityKey>) => {
-    const ports = await invocation?.(context, request, routes.observe);
+    const ports = await invocation?.(context, request, routes.observeFor(request));
     let result: { response: Response } | { error: unknown };
     try {
       result = {

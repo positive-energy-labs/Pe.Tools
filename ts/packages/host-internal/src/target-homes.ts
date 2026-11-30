@@ -8,12 +8,12 @@ import { rosterRow, type RevitBridge } from "./bridge.ts";
  * bridge's open-document snapshot reports it. A call that targets no open document has no project
  * home, and a targeted document with no pointer is `null`.
  */
-export const targetHomes = Effect.fnUntraced(function* (
+export const targetHomeDocument = Effect.fnUntraced(function* (
   bridge: Pick<RevitBridge["Service"], "list">,
   scope: HostSessionScope | undefined,
 ) {
-  if (!scope?.documentKey) return {};
-  const target = rosterRow(
+  if (!scope?.documentKey) return;
+  return rosterRow(
     (yield* bridge.list).filter(
       (session) =>
         scope.bridgeSessionId === undefined || session.sessionId === scope.bridgeSessionId,
@@ -21,6 +21,13 @@ export const targetHomes = Effect.fnUntraced(function* (
     documentKeySchema.parse(scope.documentKey),
     scope.documentFence,
   );
-  if (!target || (scope.bridgeSessionId && target.sessionId !== scope.bridgeSessionId)) return {};
+});
+
+export const targetHomes = Effect.fnUntraced(function* (
+  bridge: Pick<RevitBridge["Service"], "list">,
+  scope: HostSessionScope | undefined,
+) {
+  const target = yield* targetHomeDocument(bridge, scope);
+  if (!target) return {};
   return { pointer: target.document.projectHome };
 });
