@@ -3,6 +3,7 @@ export const ownerBlobs = {
   "ductLosses": "owner-blob:91e80aa7-f842-43ac-adbe-9b1f6a40c2d2",
   "parameterLinks": "owner-blob:ceb230bf-9e1b-485a-a05e-0cda66558efd",
   "partitionEnclosure": "owner-blob:b7e0c1d4-51aa-4a01-9f4e-2f6f1a0c9006",
+  "projectHome": "owner-blob:3c1f6f0e-7d0b-4a53-9a55-6f2f0f1c7a11",
   "regionRecord": "owner-blob:b7e0c1d4-51aa-4a01-9f4e-2f6f1a0c9020",
   "takeoffRegistry": "owner-blob:b7e0c1d4-51aa-4a01-9f4e-2f6f1a0c9004"
 } as const;
@@ -22,6 +23,9 @@ export const operationWrites: Readonly<Record<string, readonly string[]>> = {
     "entity:5a598293-1504-46cc-a9c0-de55c82848b9",
     "entity:5e1f0c0e-7e10-4c0e-9e1f-0000c0ef0003",
     "owner-blob:91e80aa7-f842-43ac-adbe-9b1f6a40c2d2"
+  ],
+  "project.home.set": [
+    "owner-blob:3c1f6f0e-7d0b-4a53-9a55-6f2f0f1c7a11"
   ],
   "revit.apply.parameter-links": [
     "owner-blob:ceb230bf-9e1b-485a-a05e-0cda66558efd"

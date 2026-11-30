@@ -12,7 +12,7 @@ import { readFile, stat, realpath } from "node:fs/promises";
 import { promisify } from "node:util";
 import { readFileSync, statSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, relative, resolve, isAbsolute } from "node:path";
+import { dirname, join, relative, resolve, isAbsolute, sep } from "node:path";
 import { z } from "zod";
 import { productIdentity, productPathNames } from "./contracts/product.ts";
 import manifest from "../../../../product.payloads.json" with { type: "json" };
@@ -183,11 +183,30 @@ export const noFirmHomeText = (_firm: Pick<FirmHome, "looked">): string =>
  * Null when the firm home sits one folder below its drive: it has no grandparent.
  */
 export function sharedDriveRoot(facts?: HomeFacts): string | null {
-  const firm = firmHome(facts).root;
+  return sharedDriveRootOf(firmHome(facts).root);
+}
+
+export function sharedDriveRootOf(firm: string | null): string | null {
   if (!firm) return null;
   const parent = dirname(firm);
   return dirname(parent) === parent ? null : dirname(parent);
 }
+
+/** A strict descendant expressed as a portable model pointer. */
+export function portableProjectPath(root: string, project: string): string | null {
+  const away = relative(root, project);
+  if (isAbsolute(away) || away === ".." || away.startsWith(`..${sep}`)) return null;
+  const segments = away.split(sep);
+  if (segments.some((segment) => !stableProjectSegment(segment))) return null;
+  return segments.join("/");
+}
+
+const stableProjectSegment = (segment: string) =>
+  !!segment &&
+  segment !== "." &&
+  segment === segment.trim() &&
+  !segment.endsWith(".") &&
+  !/[\\:<>"|?*\p{Cc}]/u.test(segment);
 
 /**
  * The project home a model's pointer names: `<shared drive root>\<pointer>\Pe.Tools`, accepted
@@ -202,11 +221,9 @@ export function projectHome(pointer: string | null | undefined, facts?: HomeFact
 }
 
 function projectCandidate(pointer: string | null | undefined, firm: string | null): string | null {
-  const parent = firm && dirname(firm);
-  const base = parent && dirname(parent) !== parent ? dirname(parent) : null;
+  const base = sharedDriveRootOf(firm);
   const segments = pointer?.split("/") ?? [];
-  if (!base || !pointer || /[\\:]/.test(pointer)) return null;
-  if (segments.some((segment) => !segment.trim() || segment === "." || segment === ".."))
+  if (!base || !segments.length || segments.some((segment) => !stableProjectSegment(segment)))
     return null;
   return join(base, ...segments, productIdentity.productName);
 }

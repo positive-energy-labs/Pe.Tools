@@ -84,6 +84,7 @@ import { HostDocumentMarks } from "./document-marks.ts";
 import type { FamiliesReader } from "./families-reader.ts";
 import { readFamily, type FamilyActionDependencies } from "./family-actions.ts";
 import { operationDefinition, gatewayTarget, requireEligibleCaller } from "./gateway-catalog.ts";
+import { resolveRibbonPage } from "./ribbon-settings.ts";
 import { httpProblems, isDoorFailure } from "./http-problems.ts";
 import { HostInputContext } from "./input-context.ts";
 import type { InstancesActionDependencies } from "./instances-actions.ts";
@@ -1246,6 +1247,12 @@ const localEntries = {
       return yield* Effect.fail(
         new StepFailure("The project document's admitted opening is unavailable", 409, "refused"),
       );
+    if (input.owner === "toolbar" && input.value !== null)
+      yield* Effect.tryPromise({
+        try: () => resolveRibbonPage(input.tier, input.value, pointer),
+        catch: (error) =>
+          new StepFailure(error instanceof Error ? error.message : String(error), 422, "refused"),
+      });
     const wrote = yield* Effect.try({
       try: () =>
         writeSettingTier(input, {

@@ -157,7 +157,7 @@ export function renderProductAssembly(checkout: string) {
       ),
       [productAssemblyPaths.contracts]: source(
         'import { NATIVE_BODY_VERSION_HEADER, readingRequestSchema } from "@pe/agent-contracts";',
-        'import type { SettingOwner } from "@pe/agent-contracts/setting-owners";',
+        'import { platformSettingOwners, type SettingOwner } from "@pe/agent-contracts/setting-owners";',
         'import { z } from "zod";',
         'import { assertOneHomeOwner, assertUniqueProductKeys } from "./assembly-checks.ts";',
         ...contractImports,
@@ -171,7 +171,7 @@ export function renderProductAssembly(checkout: string) {
         "  /** Every retained reading the declarations name, so `ReadingRequest` holds each one. */",
         "  interface ProductReadings { declared: Declared }",
         "}",
-        "const owners = products.map(product => product.settingOwners);",
+        "const owners = [platformSettingOwners, ...products.map(product => product.settingOwners)];",
         'assertUniqueProductKeys("settings owner", owners);',
         "export const settingOwners: Readonly<Record<string, SettingOwner>> = Object.freeze(Object.assign({}, ...owners));",
         "const headersByProduct = products.map(product => product.basisHeaders);",
