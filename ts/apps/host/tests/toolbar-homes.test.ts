@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Layer } from "effect";
@@ -29,6 +29,7 @@ import {
 import { serveRoutes } from "./real-server.ts";
 import { sdkSessions } from "./native-receipt-fixture.ts";
 import { SdkDriver } from "../src/sdk-session.ts";
+import { ActionJournal } from "../src/action-journal.ts";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -177,6 +178,86 @@ test("project home checks real containment and keeps valid or conflicting marker
   expect(await ensureProjectMarker(folder)).toEqual({ path: marker, outcome: "already-present" });
   expect(await readFile(marker, "utf8")).toBe(authored);
 });
+
+test.each(["reopen", "close", "rekey", "other attachment", "ambiguous key"] as const)(
+  "project home refuses %s after preparation, before creating the marker directory",
+  async (change) => {
+    const f = await fixture();
+    const key = fixtureDocumentKey("fixture/toolbar");
+    const document = { key, openId: "opening", fence: fixtureFence({ openId: "opening" }) };
+    const session = sessionView({
+      ...hostOwnership,
+      connected: true,
+      sessionId: "toolbar",
+      processId: 42,
+      processStartUtcUnixMs: 1000,
+      state: { openDocuments: [document] },
+    });
+    const row = session.state!.openDocuments[0]!;
+    const reopened = { ...row, openId: "reopened", fence: fixtureFence({ openId: "reopened" }) };
+    const rekeyed = {
+      ...row,
+      key: fixtureDocumentKey("fixture/renamed"),
+      fence: { ...document.fence, keyEpoch: 1 },
+    };
+    const changedRoster = {
+      reopen: [reopened],
+      close: [],
+      rekey: [rekeyed],
+      "other attachment": [],
+      "ambiguous key": [row, reopened],
+    }[change];
+    let roster = [session];
+    const bindCommands = ActionJournal.prototype.bindCommands;
+    const binding = vi
+      .spyOn(ActionJournal.prototype, "bindCommands")
+      .mockImplementation(function (this: ActionJournal, environment) {
+        bindCommands.call(this, {
+          ...environment,
+          probe: async (dependency, moment, pass) => {
+            const current = await environment.probe(dependency, moment, pass);
+            if (moment === "prepared" && dependency.kind === "incarnation") {
+              roster = [{ ...session, state: { ...session.state!, openDocuments: changedRoster } }];
+              if (change === "other attachment")
+                roster.push({ ...session, sessionId: "other-toolbar" });
+            }
+            return current;
+          },
+        });
+      });
+    onTestFinished(() => binding.mockRestore());
+    const invoke = vi.fn((op: string) =>
+      Effect.succeed({
+        value:
+          op === "host.ops.catalog"
+            ? { operations: hostOpCatalog.filter((entry) => entry.key === "project.home.set") }
+            : { path: f.pointer, changed: true },
+        target: { session: "toolbar", document: null },
+      }),
+    );
+    const bridge = detachedBridge({ list: Effect.sync(() => roster), invoke });
+
+    await withActions(
+      f.root,
+      async (act) => {
+        expect(
+          await act(
+            "project.home.set",
+            { path: f.project },
+            { kind: "document", key, fence: document.fence },
+          ),
+        ).toMatchObject({
+          state: "failed",
+          prepared: { state: "ready" },
+          steps: [{ kind: "file", state: "failed", notDispatched: true }],
+        });
+      },
+      bridge,
+    );
+    expect(invoke.mock.calls.map(([op]) => op)).toEqual(["host.ops.catalog"]);
+    expect(await readdir(f.project)).toEqual([]);
+  },
+);
 
 test("a failed native write leaves a separate successful marker step, and retry reuses it", async () => {
   const f = await fixture();
