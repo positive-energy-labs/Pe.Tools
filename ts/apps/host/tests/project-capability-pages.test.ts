@@ -105,6 +105,11 @@ test.each([false, true])(
       });
       expect(asset.status).toBe(200);
       expect(await asset.text()).toBe("Project Page asset");
+      const foreign = href.replace("session=fixture", "session=foreign");
+      expect((await fetch(foreign)).status).toBe(404);
+      expect(
+        (await fetch(new URL("details.txt", foreign), { headers: { referer: foreign } })).status,
+      ).toBe(404);
       const free = await (
         await fetch(`${host.base}/pe/capabilities`, { headers: { "x-pe-context": host.terminal } })
       ).json();

@@ -57,6 +57,7 @@ export function BindBody({ ctx }: { ctx: BindContext }) {
           onBind={() => ctx.page.pose({ view: false }, "named")}
         />
         <iframe
+          data-page-viewer=""
           className="size-full flex-1"
           title={`Page ${slug}`}
           src={`/pages/${encodeURIComponent(slug)}/?${new URLSearchParams(page.query)}${page.fragment ? `#${page.fragment}` : ""}`}

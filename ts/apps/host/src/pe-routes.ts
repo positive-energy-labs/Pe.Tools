@@ -28,7 +28,6 @@ import {
   capabilityFindQuerySchema,
   findCapabilities,
   hostAuthoredRefusal,
-  type Capability,
   type CapabilityCatalog,
   type WorkKey,
   type TurnElementNamesRequest,
@@ -78,6 +77,7 @@ import {
   workActorOf,
 } from "./control.ts";
 import { actCapability, actRefusal, type CapabilityActPorts } from "./capability-act.ts";
+import { catalogCommandContext } from "@pe/host-internal/catalog-command-context";
 import {
   appRouteByKey,
   builtinViewRoute,
@@ -526,7 +526,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
         await actCapability(parsed.data, caller, {
           ...capabilityAct,
           postRevit: (id, target, commandId, caller) =>
-            capabilityAct.postRevit(id, target, commandId, caller, invocation.requestId),
+            catalogCommandContext.run(`route:${declared.id}`, () =>
+              capabilityAct.postRevit(id, target, commandId, caller, invocation.requestId),
+            ),
           tool: (route) => {
             const builtin = appRouteByKey(route);
             return builtin

@@ -25,6 +25,7 @@ import {
 import type { HostOperationCallResult } from "../../../packages/mcps/src/shared/host-rpc-caller.ts";
 import { recoverAction } from "../../../packages/mcps/src/shared/action-client.ts";
 import { Refused } from "@pe/host-internal/refused";
+import { commandLeafRefusal } from "./bridge.ts";
 import { scopedPageUrl } from "./page-libraries.ts";
 
 export const actRefusal = (code: string, reason: string): CapabilityActOutcome => ({
@@ -115,8 +116,8 @@ export async function actCapability(
   const kind = doCapabilityKindOf(key);
   const scope = capabilityScope(target);
   if (!kind) return actRefusal("capability.not-actionable", `'${key}' is not a Do key.`);
-  if (key === "op:revit.apply.command.execute")
-    return actRefusal("capability.not-actionable", "Use the Revit command's catalog key.");
+  const privateLeaf = kind === "op" && commandLeafRefusal(key.slice(3), undefined);
+  if (privateLeaf) return actRefusal("capability.not-actionable", privateLeaf);
   if (
     kind === "revit" &&
     !capabilityPrincipals(true).some((principal) => principal === caller.kind)
@@ -139,12 +140,10 @@ export async function actCapability(
       } else {
         if (!(await ports.pages(scope)).some((row) => row.key === key && row.kind === kind))
           return actRefusal("capability.unavailable", `Page '${key}' is unavailable.`);
-        // The Page browser follows this href directly; Pea's shell validates a canonical Page link.
-        const path = pageOpenUrl(key)!;
         destination = {
           kind,
           key,
-          href: caller.kind === "pea" ? path : scopedPageUrl(path, scope),
+          href: scopedPageUrl(pageOpenUrl(key)!, scope),
         };
       }
       return (await ports.open(destination, request, caller))
