@@ -128,6 +128,7 @@ export class ViewDeliveryBroker {
         thread: input.thread,
         link,
         commandId,
+        ...(input.subject !== undefined ? { subject: true } : {}),
         ...(input.facing ? { facing: input.facing } : {}),
       });
     return { ok: true as const, commandId };

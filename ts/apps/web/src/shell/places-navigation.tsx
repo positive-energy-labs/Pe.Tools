@@ -536,6 +536,7 @@ function useNavigationInput() {
         !routeViewOpenedSchema.safeParse({
           thread: event.thread,
           link: event.link,
+          subject: event.subject,
           facing: event.facing,
         }).success ||
         !z.uuid().safeParse(event.commandId).success
@@ -545,13 +546,15 @@ function useNavigationInput() {
       const checked = canonical(event.route, event.link);
       if (!checked.ok) return;
       const wanted = bindingOf(event.route, checked.link);
-      // The exact binding's Place is focused with its saved Page unchanged (Pea patches only the
-      // fields it names next); a new binding opens at the base link's default Page.
+      // An explicit subject replaces the saved link. An open on the binding alone restores it.
       const existing = read().find(
         (tab) => tab.route === event.route && bindingOf(tab.route, tab.link) === wanted,
       );
       void (async () => {
-        const saved = existing ?? (await put(event.route, checked.link)).place;
+        const saved =
+          existing && !event.subject
+            ? existing
+            : (await put(event.route, checked.link, existing)).place;
         await navigate(saved.link, saved.id, { command: event.commandId, facing: event.facing })
           .landing;
       })().catch(fail);
