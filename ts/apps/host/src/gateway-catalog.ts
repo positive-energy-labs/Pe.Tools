@@ -109,6 +109,16 @@ export async function operationDefinition(
     principal: nativePrincipals(definition.actor),
   };
 }
+export function assertExplicitDocumentKey(
+  key: string,
+  needs: string,
+  documentKey?: string | null,
+): void {
+  if (!isTsOnlyOperationKey(key) && needs !== "nothing" && needs !== "session" && !documentKey)
+    throw refused(
+      "A matching exact open document lifetime is required; no active-document fallback",
+    );
+}
 export function gatewayTarget(
   key: string,
   needs: string,

@@ -8,7 +8,7 @@ import { recordRead } from "./read-fences.ts";
 import { Context, Effect, Layer } from "effect";
 import { HostNativeRead, type NativeReadInput } from "@pe/host-internal/native-read";
 import { prepareRead } from "../../../packages/host-internal/src/read-admission.ts";
-import { gatewayTarget } from "./gateway-catalog.ts";
+import { assertExplicitDocumentKey, gatewayTarget } from "./gateway-catalog.ts";
 import { admitNativeCaller, admitted, readRefusal as refusal } from "./native-read-policy.ts";
 import { NativeReads } from "./native-reads.ts";
 import { ReadFreshness, readSchemas } from "./request-services.ts";
@@ -24,6 +24,9 @@ export const HostNativeReadLive = Layer.effect(
     // Admission is per call: a shared flight never lends one caller another's permission.
     const admit = Effect.fn("HostNativeRead.admit")(function* (request: NativeReadInput) {
       const definition = yield* admitNativeCaller(request.key);
+      yield* admitted(() =>
+        assertExplicitDocumentKey(request.key, definition.needs, request.scope.documentKey),
+      );
       const session = yield* sessions.resolve(
         request.admittedFence
           ? { ...request.scope, documentFence: request.admittedFence }

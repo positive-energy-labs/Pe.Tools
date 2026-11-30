@@ -83,7 +83,12 @@ import { HostDocumentMarks } from "./document-marks.ts";
 
 import type { FamiliesReader } from "./families-reader.ts";
 import { readFamily, type FamilyActionDependencies } from "./family-actions.ts";
-import { operationDefinition, gatewayTarget, requireEligibleCaller } from "./gateway-catalog.ts";
+import {
+  assertExplicitDocumentKey,
+  operationDefinition,
+  gatewayTarget,
+  requireEligibleCaller,
+} from "./gateway-catalog.ts";
 import { resolveRibbonPage } from "./ribbon-settings.ts";
 import { httpProblems, isDoorFailure } from "./http-problems.ts";
 import { HostInputContext } from "./input-context.ts";
@@ -312,6 +317,32 @@ function callRoutes(
         return response;
       }
       if (entry.hostOnly) documentKey = null;
+      if (
+        !isTsOnlyOperationKey(key) &&
+        !entry.cancel &&
+        entry.admission !== "intrinsic" &&
+        !entry.snapshot
+      ) {
+        const native = nativeDispatchDeclaration(key);
+        if (native && !documentKey) {
+          if (
+            native.effect !== "Read" &&
+            native.effect !== "TransactRead" &&
+            !consentedRead(caller, key, request, undefined)
+          )
+            return yield* Effect.fail(
+              new BridgeError(
+                "Submit the original exact admission to /actions; raw mutation dispatch is retired",
+                409,
+                { notDispatched: true },
+              ),
+            );
+          yield* Effect.try({
+            try: () => assertExplicitDocumentKey(key, native.needs, documentKey),
+            catch: (error) => error,
+          });
+        }
+      }
       const bridge = yield* RevitBridge;
       const resolvedSession =
         !isTsOnlyOperationKey(key) && !entry.cancel
