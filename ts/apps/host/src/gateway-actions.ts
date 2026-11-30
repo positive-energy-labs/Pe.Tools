@@ -63,6 +63,7 @@ import { admitScript, consentedRead } from "./control.ts";
 import { scriptCallerEvidence } from "./guards.ts";
 import { productLocal } from "./product-executors.generated.ts";
 import { type HostSessionScope } from "@pe/host-contracts/operation-types";
+import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { isTsOnlyOperationKey, tsOnlyOperationSchemas } from "@pe/mcps/product-operations";
 import { ActionIncomplete, checkFailure } from "./action-journal.ts";
 import { type ActionExecution, type AttemptHost } from "@pe/host-internal/action-execution";
@@ -569,7 +570,7 @@ export function gatewayExecutor(
             },
             {
               process: prepared.kind === "native-leaf" ? prepared.process : undefined,
-              check: stepCheck(key),
+              check: stepCheck(key, input),
             },
           )
           .pipe(
@@ -632,10 +633,9 @@ export function gatewayExecutor(
         await successorOf(bridge, prepared.sdkSession),
       );
       if (read.step.state !== "succeeded") return read;
-      // The live step's own check decides a read-back success too: an op that answered ok with a
-      // failed script is a failed step, exactly as it would have been had its reply arrived.
+      // The live step's own check decides whether the saved response confirms the requested step.
       try {
-        stepCheck(step.key)(read.step.result);
+        stepCheck(step.key, step.input)(read.step.result);
         return read;
       } catch (error) {
         const { result, state: _state, ...intent } = read.step;
@@ -649,10 +649,25 @@ export function gatewayExecutor(
 }
 
 /** Whether a native step's answer is a success; the live step and its recovery read share it. */
-const stepCheck = (key: string) => (value: unknown) => {
+const stepCheck = (key: string, input: unknown) => (value: unknown) => {
   if (key === "scripting.execute") requireScriptSuccess(value);
   if (isTemporary(key) && !temporarySucceeded(value))
     throw refused("Temporary lifecycle requires reconciliation");
+  if (key === "revit.apply.command.execute") {
+    const requested = nativeRequestSchema(key).safeParse(input);
+    const reported = nativeResponseSchema(key).safeParse(value);
+    if (
+      !requested.success ||
+      !reported.success ||
+      requested.data.commandId !== reported.data.commandId
+    )
+      throw new StepFailure(
+        "Revit did not confirm the requested ribbon command.",
+        503,
+        "unknown",
+        value,
+      );
+  }
 };
 const isTemporary = (key: string) =>
   key === "family.temporary.acquire" || key === "document.temporary.release";

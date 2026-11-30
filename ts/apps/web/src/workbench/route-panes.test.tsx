@@ -705,7 +705,7 @@ test("route-view-open: same binding keeps the Page and tags the command; another
   ).toBeUndefined();
 });
 
-test("a Pea Page open acknowledges only the active Bind iframe with the requested scope", async () => {
+test.each(["", "#circuits"])("a Bind iframe needs the requested scope (hash %j)", async (hash) => {
   const reading = vi.spyOn(peReadings, "subscribe").mockImplementation((request, deliver) => {
     if (request.kind === "publication")
       deliver({
@@ -764,13 +764,16 @@ test("a Pea Page open acknowledges only the active Bind iframe with the requeste
   );
   Object.defineProperty(frame, "contentDocument", { value: loaded });
   Object.defineProperty(loaded, "readyState", { value: "complete" });
+  const wrongSessionUrl = vi.fn(
+    () => new URL(link.replace("session=S1", "session=S2") + hash, window.location.href).href,
+  );
   Object.defineProperty(loaded, "URL", {
     configurable: true,
-    value: new URL(link.replace("session=S1", "session=S2"), window.location.href).href,
+    get: wrongSessionUrl,
   });
-  await settle();
+  await waitFor(() => expect(wrongSessionUrl).toHaveBeenCalled());
   expect(opened()).toEqual([]);
-  Object.defineProperty(loaded, "URL", { value: new URL(link, window.location.href).href });
+  Object.defineProperty(loaded, "URL", { value: new URL(link + hash, window.location.href).href });
   await waitFor(() =>
     expect(opened()).toEqual([["capabilities.opened", { body: { commandId, thread: "T" } }]]),
   );

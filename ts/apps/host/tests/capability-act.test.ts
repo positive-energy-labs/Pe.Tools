@@ -9,6 +9,7 @@ import { BridgeError } from "@pe/host-internal/bridge";
 import { CatalogCommand } from "@pe/host-internal/catalog-command-context";
 import {
   actionReceiptSchema,
+  capabilityActOutcomeSchema,
   defaultCapabilityIcon,
   discoveryMachine,
   type Capability,
@@ -28,6 +29,8 @@ import type { CapabilityActPorts } from "../src/capability-act.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
 import { callerOf } from "../src/control.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
+import { markDispatched, recordNativeTerminal } from "../src/action-dispatch.ts";
+import { nativeReceiptArgs } from "../src/native-receipts.ts";
 import { SdkDriver } from "../src/sdk-session.ts";
 import { actAs, human, pea } from "./callers.ts";
 import {
@@ -37,7 +40,7 @@ import {
   sessionView,
   testHostInputs,
 } from "./effect-test.ts";
-import { sdkSessions } from "./native-receipt-fixture.ts";
+import { originalProcess, sdkEnvelope, sdkSessions } from "./native-receipt-fixture.ts";
 import { serveRoutes } from "./real-server.ts";
 
 const dispatch = vi.hoisted(() => vi.fn());
@@ -234,7 +237,7 @@ test("a canonical Revit key dispatches with a cold or stale catalog and reports 
   expect(read).toHaveBeenCalledTimes(1);
 });
 
-test("only the Do route can journal a ribbon leaf and only its matching acknowledgement posts", async () => {
+test.each(["live", "recovered"])("a ribbon acknowledgement must match (%s)", async (source) => {
   const leaf = "revit.apply.command.execute";
   const root = await mkdtemp(join(tmpdir(), "toolbar-post-"));
   const journal = journalAt(join(root, "journal.jsonl"), Date.now);
@@ -248,6 +251,19 @@ test("only the Do route can journal a ribbon leaf and only its matching acknowle
   });
   let attached = true;
   let answer = "ID_LINE";
+  let savedReply: { requestId: string; commandId: string } | undefined;
+  const sdk = async (args: readonly string[]) => {
+    if (args[0] !== "op") return sdkSessions(args);
+    if (!savedReply) throw Error("No native acknowledgement was saved");
+    const { requestId, commandId } = savedReply;
+    expect(args).toEqual(nativeReceiptArgs(requestId, originalProcess, leaf));
+    return sdkEnvelope({
+      requestId,
+      state: "ok",
+      receipt: { ...originalProcess, requestId, key: leaf, verdict: "ok" },
+      response: { payload: { commandId }, touched: { kind: "none" } },
+    });
+  };
   const sent = vi.fn();
   const bridge = detachedBridge({
     list: Effect.sync(() => (attached ? [session] : [])),
@@ -260,12 +276,14 @@ test("only the Do route can journal a ribbon leaf and only its matching acknowle
             target: ran,
           };
         sent(operation, input, act, attachment, yield* CatalogCommand, requestId);
+        yield* Effect.promise(() => markDispatched(requestId!, "bridge"));
         if (answer === "lost") return yield* Effect.fail(new BridgeError("Reply lost", 503));
+        yield* Effect.promise(() => recordNativeTerminal(requestId!, { kind: "none" }));
         return { value: { commandId: answer }, target: ran };
       }),
   });
   const server = await serveRoutes(
-    callRouteOver(journal, undefined, { sdk: sdkSessions }).pipe(Layer.provide(testHostInputs)),
+    callRouteOver(journal, undefined, { sdk }).pipe(Layer.provide(testHostInputs)),
     bridge,
     Layer.succeed(SdkDriver, (args) => Effect.promise(() => sdkSessions(args))),
     human,
@@ -318,22 +336,47 @@ test("only the Do route can journal a ribbon leaf and only its matching acknowle
   expect(await journal.wait(unowned.id)).toMatchObject({ state: "failed", steps: [] });
   expect(sent).toHaveBeenCalledTimes(1);
 
-  for (const [reply, state] of [
-    ["ID_OTHER", "succeeded"],
-    ["lost", "unknown"],
-  ] as const) {
-    answer = reply;
-    const id = randomUUID();
-    expect(await act(id)).toMatchObject({ kind: "refused", code: "capability.post-unconfirmed" });
-    expect(await journal.wait(id)).toMatchObject({ state, steps: [{ key: leaf, state }] });
+  answer = source === "recovered" ? "lost" : "ID_OTHER";
+  const mismatchId = randomUUID();
+  const unconfirmed = capabilityActOutcomeSchema.parse(await act(mismatchId));
+  let uncertain = await journal.wait(mismatchId);
+  if (source === "recovered") {
+    expect(uncertain.state).toBe("unknown");
+    savedReply = { requestId: uncertain.steps[0]!.id, commandId: "ID_OTHER" };
+    uncertain = await journal.recover(mismatchId);
   }
-  expect(sent).toHaveBeenCalledTimes(3);
+  expect(uncertain).toMatchObject({
+    ...admission(mismatchId),
+    state: "unknown",
+    steps: [
+      {
+        key: leaf,
+        state: "unknown",
+        dispatchedAt: expect.any(String),
+        bridgeReply: "touched",
+        evidence: { result: { commandId: "ID_OTHER" } },
+      },
+    ],
+  });
+  expect(uncertain).not.toHaveProperty("notDispatched");
+  expect(uncertain.steps[0]).not.toHaveProperty("notDispatched");
+  expect(unconfirmed).toMatchObject({
+    kind: "refused",
+    code: "capability.post-unconfirmed",
+    actionId: mismatchId,
+    reason: expect.stringContaining(mismatchId),
+  });
+  expect(await act(mismatchId)).toEqual(unconfirmed);
+  const stored = await fetch(server.base + "/actions?id=" + mismatchId);
+  expect(stored.status).toBe(200);
+  expect(await stored.json()).toEqual([uncertain]);
+  expect(sent).toHaveBeenCalledTimes(2);
   expect(await act(randomUUID(), { ...target, session: "elsewhere" })).toMatchObject({
     kind: "refused",
   });
   attached = false;
   expect(await act(randomUUID())).toMatchObject({ kind: "refused" });
-  expect(sent).toHaveBeenCalledTimes(3);
+  expect(sent).toHaveBeenCalledTimes(2);
 });
 
 test.each([

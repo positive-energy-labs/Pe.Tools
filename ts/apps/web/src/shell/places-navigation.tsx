@@ -589,9 +589,11 @@ function useNavigationInput() {
           view: true,
           query,
         });
-        const matches = (href: string) => {
+        const matches = (href: string, loaded = false) => {
           const actual = URL.parse(href);
           if (!actual) return false;
+          // The Page can set its fragment before the shell observes the completed load.
+          if (loaded) actual.hash = "";
           actual.searchParams.sort();
           return actual.href === expected.href;
         };
@@ -604,7 +606,7 @@ function useNavigationInput() {
               const doc = frame.contentDocument;
               return (
                 doc?.readyState === "complete" &&
-                matches(doc.URL) &&
+                matches(doc.URL, true) &&
                 doc.querySelector('meta[name="pe-page"]')?.getAttribute("content") === event.route
               );
             },

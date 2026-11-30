@@ -28,11 +28,16 @@ import { Refused } from "@pe/host-internal/refused";
 import { commandLeafRefusal } from "./bridge.ts";
 import { scopedPageUrl } from "./page-libraries.ts";
 
-export const actRefusal = (code: string, reason: string): CapabilityActOutcome => ({
+export const actRefusal = (
+  code: string,
+  reason: string,
+  actionId?: string,
+): CapabilityActOutcome => ({
   kind: "refused",
   refused: true,
   code,
   reason,
+  ...(actionId && { actionId }),
 });
 
 const capabilityScope = (target: CapabilityActRequest["target"]): HostSessionScope => {
@@ -74,13 +79,20 @@ function executionOutcome(key: string, raw: unknown, immediate: unknown): Capabi
       if (unavailable) return actRefusal("revit.command.unavailable", unavailable.message);
       return actRefusal("revit.command.refused", failure.error);
     }
+    // Also check older receipts, which could have succeeded before the journal checked the reply.
     const result = receipt?.state === "succeeded" ? receipt.result : undefined;
     return result &&
       typeof result === "object" &&
       "commandId" in result &&
       result.commandId === commandId
       ? { kind: "posted", commandId }
-      : actRefusal("capability.post-unconfirmed", "Revit has not confirmed the post.");
+      : actRefusal(
+          "capability.post-unconfirmed",
+          receipt
+            ? `Revit has not confirmed the post. Recover the original action ${receipt.id} before retrying.`
+            : "Revit has not confirmed the post.",
+          receipt?.id,
+        );
   }
   return capabilityActOutcomeSchema.parse({
     kind: "executed",
