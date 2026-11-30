@@ -8,6 +8,7 @@ import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { sha256Hex } from "@pe/host-contracts/kinds";
 import { homesConfigPath, useHomesConfig } from "@pe/host-contracts/product-paths";
 import { BridgeError } from "@pe/host-internal/bridge";
+import { settingOwners } from "@pe/mcps/product-contracts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import {
   fixtureDocumentKey,
@@ -73,6 +74,11 @@ async function withActions(
 }
 
 test("the ribbon reads each tier alone, refuses invisible or missing Pages, and keeps a withdrawn choice", async () => {
+  const toolbar = settingOwners.toolbar!;
+  expect(toolbar.at(["ribbon"])?.name).toBe("toolbar.ribbon");
+  expect(toolbar.accepts(["ribbon"], "page:@pages/firm", "firm")).toBe(true);
+  expect(toolbar.accepts(["ribbon"], "firm", "firm")).toBe(false);
+
   const f = await fixture();
   await ensureProjectMarker(await bindProjectFolder(f.project));
   const projectHome = join(f.project, "Pe.Tools");
