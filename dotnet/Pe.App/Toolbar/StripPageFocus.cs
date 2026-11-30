@@ -1,8 +1,10 @@
+using Autodesk.Revit.UI;
 using Microsoft.Web.WebView2.Core;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Serilog;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Input;
 using System.Windows.Interop;
 
@@ -11,20 +13,39 @@ namespace Pe.App.Toolbar;
 internal sealed class StripPageFocus {
     private nint _revitWindow;
     private nint _drawingWindow;
+    private nint _lastCandidate;
 
-    // The caller supplies the active drawing HWND. Passing zero clears it on a view change.
-    internal void RememberDrawingWindow(nint revitWindow, nint drawingWindow) {
+    internal void ObserveDrawingWindow(UIApplication app) {
+        if (app.ActiveUIDocument is null) {
+            this.ClearDrawingWindow();
+            return;
+        }
+        var revitWindow = app.MainWindowHandle;
+        if (!IsForeground(revitWindow)) return;
+        var candidate = GetFocus();
+        if (candidate == this._lastCandidate) return;
+        this._lastCandidate = candidate;
+        if (!IsChild(revitWindow, candidate)) return;
+        // Revit routes drawing shortcuts through its MFC view HWND.
+        var name = new StringBuilder(64);
+        if (GetClassName(candidate, name, name.Capacity) == 0 ||
+            !name.ToString().StartsWith("AfxFrameOrView", StringComparison.Ordinal)) return;
         this._revitWindow = revitWindow;
-        this._drawingWindow = IsChild(revitWindow, drawingWindow) ? drawingWindow : 0;
+        this._drawingWindow = candidate;
     }
+
+    internal void ClearDrawingWindow() => this._lastCandidate = this._drawingWindow = 0;
+
+    internal static bool IsForeground(nint revitWindow) =>
+        revitWindow != 0 && GetForegroundWindow() == revitWindow;
 
     internal void OnWebMessageReceived(
         ToolbarPageView page, nint stripWindow, CoreWebView2WebMessageReceivedEventArgs args
     ) {
-        if (!page.IsCurrentPage(args.Source) || !IsFocusReturn(args.WebMessageAsJson)) return;
+        if (!IsForeground(this._revitWindow) || !page.IsCurrentPage(args.Source) ||
+            !page.IsCurrentPage(page.CoreWebView2?.Source) || !IsFocusReturn(args.WebMessageAsJson)) return;
         var focused = GetFocus();
-        if (GetForegroundWindow() == this._revitWindow &&
-            (focused == stripWindow || IsChild(stripWindow, focused)) &&
+        if ((focused == stripWindow || IsChild(stripWindow, focused)) &&
             IsChild(this._revitWindow, this._drawingWindow) && IsWindowVisible(this._drawingWindow))
             _ = SetFocus(this._drawingWindow);
     }
@@ -66,6 +87,9 @@ internal sealed class StripPageFocus {
 
     [DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(nint window, StringBuilder name, int capacity);
 
     [DllImport("user32.dll")]
     private static extern nint SetFocus(nint window);

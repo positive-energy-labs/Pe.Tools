@@ -35,6 +35,7 @@ internal sealed class ToolbarWebViews : IDisposable {
 
         application.RegisterDockablePane(WebViewPaneHost.PaneId, "PE Tools", this.Pane);
         application.Idling += this.AttachStrips;
+        application.Idling += this.ObserveDrawingFocus;
     }
 
     internal WebViewPaneHost Pane { get; }
@@ -60,10 +61,15 @@ internal sealed class ToolbarWebViews : IDisposable {
         foreach (var strip in this._strips.Values) strip.Attach(tab);
     }
 
+    private void ObserveDrawingFocus(object? sender, IdlingEventArgs args) {
+        if (sender is UIApplication app) this.Focus.ObserveDrawingWindow(app);
+    }
+
     public void Dispose() {
         if (this._disposed) return;
         this._disposed = true;
         this._application.Idling -= this.AttachStrips;
+        this._application.Idling -= this.ObserveDrawingFocus;
         foreach (var strip in this._strips.Values) strip.Remove();
         this.Pane.Dispose();
     }
