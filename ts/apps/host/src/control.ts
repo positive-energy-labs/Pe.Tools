@@ -318,7 +318,7 @@ export function admitRequest(
     throw refuse(
       "grant.context-cannot-hold",
       door,
-      `Refused at ${door}: external MCP devices are read-only.`,
+      `Refused at ${door}: an external MCP device reaches documents through operation routes only.`,
     );
   if (
     (permission === "grant" || permission === "human-or-pea") &&
@@ -507,7 +507,8 @@ export const readsOnly = (key: string, input: unknown): boolean => {
 
 /** Who may run a ReadOnly script on `target` without write authority. A Page reads as Pea does (ADR 0062). */
 const readConsent = (caller: Caller, target?: Named): boolean =>
-  caller.kind === "human" || ((caller.kind === "pea" || caller.kind === "page") && !!target);
+  caller.kind === "human" ||
+  ((caller.kind === "pea" || caller.kind === "page" || caller.kind === "external-mcp") && !!target);
 export const consentedRead = (
   caller: Caller,
   key: string,
@@ -544,11 +545,12 @@ export function admitCrossing(
       `Pages act through ${pageActDoor(caller.page)}, not ${door}.`,
     );
   if (caller.kind === "human") return { kind: "human" };
-  if (caller.kind === "service" || caller.kind === "external-mcp")
+  // A paired device names its target per call and is admitted as Pea is (ADR 0062, owner ruling 4).
+  if (caller.kind === "service")
     throw refuse(
       "grant.context-cannot-hold",
       door,
-      `Refused at ${door}: ${caller.kind === "external-mcp" ? "External MCP devices are read-only." : "Service callers have no product write authority."}`,
+      `Refused at ${door}: service callers have no product write authority.`,
     );
   if (
     destination.kind === "host" ||

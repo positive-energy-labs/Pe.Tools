@@ -23,6 +23,6 @@ The muse spike also found that Pages were served on the app's own origin. A Page
 
 - Old person-pin receipts and `binding.json` files are dropped. There is no migration.
 - A Page cannot share the app's storage or cookies. Its state lives behind its host doors.
-- Paired MCP devices name their target on every call. Main already admits them read-only, which is stricter than this ADR. That stays as it is.
+- A paired MCP device names its target on every call and is admitted as Pea is, at a Page door too (owner ruling 4). That replaces main's interim read-only rule from the dissolved thread grant (`d7d0b131`).
 - Moving a Page Place from one document to another is the generic tool move, not a Page feature.
 - Proof is in `page-target.test.ts`, `page-person.test.ts` (run red before the fix), `route-view-store.test.ts` and `page/mount.test.tsx`. A real Revit write through a Page is recorded in the pages ledger.

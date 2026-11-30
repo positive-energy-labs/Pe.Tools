@@ -701,8 +701,8 @@ export function createPeRoutes(options: PeRoutesOptions) {
               caller.kind === "page"
                 ? `page.use-page-door: Pages act through /pages/<slug>/act, not /pe/route-state.`
                 : caller.kind === "external-mcp"
-                  ? "External MCP devices are read-only."
-                  : "context.missing: Refused at /pe/route-state: no caller context. Anonymous loopback calls are read-only; run this from Pea, the web app, or a bound Page.",
+                  ? "External MCP devices act on documents, not on shared Work."
+                  : "context.missing: Refused at /pe/route-state: no caller context. Anonymous loopback calls are read-only; run this from Pea, the web app, or a Page.",
             refusal: {
               code:
                 caller.kind === "page"
@@ -714,7 +714,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
               reason:
                 caller.kind === "page"
                   ? "Pages act through /pages/<slug>/act."
-                  : "Anonymous loopback calls are read-only.",
+                  : caller.kind === "external-mcp"
+                    ? "External MCP devices act on documents, not on shared Work."
+                    : "Anonymous loopback calls are read-only.",
             },
           },
           {

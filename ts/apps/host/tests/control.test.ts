@@ -72,8 +72,8 @@ test("a script needs authority over its target alone, whatever else is open besi
     }
     expect(admitScript(identity.caller, docA, "/actions", true)).toEqual([]);
     expect(admitScript(identity.caller, sibling, "/actions", true)).toEqual([]);
-    // An external device's ReadOnly run stays a write.
-    expect(() => admitScript(device, docA, "/actions", true)).toThrow("read-only");
+    // A paired device's ReadOnly run on the document it names is a read, as Pea's is (ADR 0062).
+    expect(admitScript(device, docA, "/actions", true)).toEqual([]);
   } finally {
     minted.retire();
   }

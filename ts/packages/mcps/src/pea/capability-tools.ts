@@ -532,7 +532,7 @@ async function executeTool(
     return refuse(
       row.key,
       principal === "external-mcp"
-        ? "grant.context-cannot-hold: external MCP devices are read-only."
+        ? "grant.context-cannot-hold: a paired MCP device calls operations and scripts only."
         : `'${row.key}' is human-only. Ask the user to press it in the ${row.title.split(":")[0]} workspace.`,
     );
   if (

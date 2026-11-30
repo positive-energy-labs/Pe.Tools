@@ -3,9 +3,10 @@
 An agent or a person drops a folder of HTML under the product home and the host serves it at an open URL with doors into Revit: typed ops, show, captures, the thread target, and shared state. Captures are the one picture currency that every surface links. Source: muse rounds 1 and 2 of 2026-10-04 over the pressure-drop walkthrough (`.artifacts/pdrop/walkthru/`, gitignored) and the synthesized-views session of 2026-09-28.
 
 ## Decided
+- 2026-11-30, owner ruling 4: a paired MCP device names its document per call and is admitted as Pea is; only the held acts stay held. Service callers stay refused.
 - 2026-11-30, a Page is a tool and its document is in its address ([ADR 0062](../../adr/0062-a-page-is-a-tool-its-document-is-in-its-address.md)); `binding.json`, the bind chip, `/bind` and person-pin consent are deleted, superseding the 2026-11-29 pin line below.
 - 2026-11-30, a Page declares `<meta name="pe-needs" content="document|project|family">`; none declared needs nothing, an unknown value reads as `document`. The shipped model Pages declare theirs.
-- 2026-11-30, every Page is served `sandbox` (opaque origin) and the host never mints the person from `Origin: null`, because with held acts the only gate a Page minted human could release one (muse spike S1). This re-opens the 2026-11-15 queue-12 KILL of Page isolation; the owner rules on it.
+- 2026-11-30, every Page is served `sandbox` (opaque origin) and the host never mints the person from `Origin: null`, because with held acts the only gate a Page minted human could release one (muse spike S1). The owner kept it on 2026-11-30, reversing the 2026-11-15 queue-12 KILL of Page isolation.
 - 2026-11-30, a framed Page reports a refusal to its frame (`postMessage {pe:"page", kind:"refusal"}`) and the app shows it as one alert above the frame.
 - 2026-11-29, retired Page thread bindings. A person can pin an exact open document through the Page chip under ADR 0043. Old thread bindings confer no authority.
 
@@ -110,7 +111,6 @@ An agent or a person drops a folder of HTML under the product home and the host 
 ## Owed
 - Pages draw picture marks themselves; a kit component would keep them from being dropped.
 
-- Page isolation (SEC-1, owner queue 12) was rejected 2026-11-15 and is built again by ADR 0062 rule 7: the owner confirms or reverts `78aba212`.
 - 2026-11-14: Hydronic sizing Page firm limits and marked pictures. The retired route read `Settings/hydronic.json` through `ctx.files.firm`; no equivalent Page door was established. Local limits name their defaults. Port a marked `pe.picture` with real element correspondence and prove the declared diameter heal on a disposable Revit model.
 
 - 2026-10-14, wave G cleanup: automatic approval review rejected the command containing removal of the disposable `C:/Users/kaitp/AppData/Local/Temp/pe-route-source-9AP4Oh` source-review fixture (`blocked by policy`, no further reason). It remains. Proof host and Vite were stopped separately; ports 62615 and 62616 are closed.

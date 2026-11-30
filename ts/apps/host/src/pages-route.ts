@@ -719,8 +719,8 @@ export function createPagesHandler(
   /**
    * A Page door (ADR 0062). The principal is the Page, minted from the path (ADR 0017 D11); the
    * document is the key the request names, which is not authority. A person, the Page's own
-   * browser and Pea may drive it. An external MCP device may not: it is read-only and must not
-   * borrow a Page's authority through this door.
+   * browser, Pea and a paired MCP device may drive it, each naming its document per call
+   * (owner ruling 4); the forwarded principal is the Page either way.
    */
   async function door(
     verb: "call" | "act",
@@ -730,7 +730,7 @@ export function createPagesHandler(
     caller: Caller,
   ) {
     const at = `/pages/${slug}/${verb}`;
-    if (caller.kind !== "page" && caller.kind !== "human" && caller.kind !== "pea")
+    if (caller.kind === "anonymous" || caller.kind === "service")
       return refused(
         caller.kind === "anonymous"
           ? { code: "context.missing", door: at, reason: `Refused at ${at}: no caller context.` }

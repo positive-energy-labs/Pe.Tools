@@ -174,10 +174,6 @@ test("no target forwards no document header and uses a host action target", asyn
 
 const outsiders: [Caller, string][] = [
   [{ kind: "anonymous" }, "context.missing"],
-  [
-    { kind: "external-mcp", context: "c", label: "Laptop", device: "d" },
-    "grant.context-cannot-hold",
-  ],
   [{ kind: "service", service: "sdk" }, "grant.context-cannot-hold"],
 ];
 test.each(outsiders)(
@@ -190,6 +186,13 @@ test.each(outsiders)(
     expect(f.forwarded).toEqual([]);
   },
 );
+
+test("a paired device enters the Page door as Pea does, and the Page is the forwarded principal", async () => {
+  const f = await fixture();
+  const device: Caller = { kind: "external-mcp", context: "c", label: "Laptop", device: "d" };
+  const response = await f.send("act", { key: "revit.context.lens", ...actOn(first) }, device);
+  expect(await response.json()).toMatchObject({ caller: page, basis: null });
+});
 
 test("a Pea token enters the Page door and the path supplies the forwarded principal", async () => {
   const f = await fixture();
