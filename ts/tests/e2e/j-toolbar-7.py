@@ -69,7 +69,7 @@ def live(j):
         focus.assert_free(j, original)
         focus.assign_focus_shortcut(j, native)
         with native.foreground():
-            native.canvas()
+            drawing = native.canvas()
             native.keys(j.config["focusShortcut"]["keys"])
             until(lambda: focus.focused(page, selector), "starter command input focus", 3)
             native.keys(["Escape"])
