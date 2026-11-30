@@ -482,7 +482,10 @@ test("the Page door forwards all five keys with its minted identity and exact pi
     true,
   );
   for (const [actKey, href] of [
-    [keys.projectPage, `/pages/project-pod--report/?target=${encodeURIComponent(key)}`],
+    [
+      keys.projectPage,
+      `/pages/project-pod--report/?${new URLSearchParams({ target: key, session: "S1" })}`,
+    ],
     [keys.tool, `/fans?target=${encodeURIComponent(key)}`],
   ]) {
     expect(await (await pagePost("/pages/todo/act", "POST", { key: actKey })).json()).toMatchObject(
@@ -500,5 +503,5 @@ test("the Page door forwards all five keys with its minted identity and exact pi
       ).json(),
     ).toMatchObject({ kind: actKey === keys.revit ? "posted" : "executed" });
   expect(sent.map(({ path }) => path)).toEqual(Array(7).fill("/pe/do"));
-  expect(sent.at(-1)?.body).toMatchObject({ target: { key, fence } });
+  expect(sent.at(-1)?.body).toMatchObject({ target });
 });
