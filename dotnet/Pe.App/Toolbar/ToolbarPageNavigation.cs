@@ -2,11 +2,24 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System.IO;
 using System.Net;
+using System.Text.RegularExpressions;
 using Bind = Pe.App.Host.PeRoutes.Bind;
 
 namespace Pe.App.Toolbar;
 
 internal static class ToolbarPageNavigation {
+    // Json.NET allows JavaScript extensions. The iframe query accepts only a JSON object of strings.
+    private const string JsonSpace = """[ \t\r\n]*""";
+    private const string UnicodeScalarEscape = """(?:[0-9a-cA-Ce-fE-F][0-9a-fA-F]{3}|[dD][0-7][0-9a-fA-F]{2})""";
+    private const string SurrogatePairEscape = """[dD][89a-bA-B][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}""";
+    private const string JsonString = $$"""
+        "(?:[^"\\\x00-\x1F]|\\(?:["\\/bfnrt]|u(?:{{UnicodeScalarEscape}}|{{SurrogatePairEscape}})))*"
+        """;
+    private const string JsonField = JsonString + JsonSpace + ":" + JsonSpace + JsonString + JsonSpace;
+    private static readonly Regex FrameQuery = new(
+        "\\A" + JsonSpace + "\\{" + JsonSpace + "(?:" + JsonField + "(?:," + JsonSpace + JsonField + ")*)?\\}" + JsonSpace + "\\z",
+        RegexOptions.NonBacktracking);
+
     internal static bool IsCanonicalPage(Uri destination) =>
         destination.AbsolutePath.Split('/') is ["", "pages", { Length: > 0 }, ""];
 
@@ -55,12 +68,11 @@ internal static class ToolbarPageNavigation {
             shell.ContainsKey("session")) return false;
         try {
             var encoded = shell.GetValueOrDefault(Bind.Keys.Query) ?? "{}";
+            if (!FrameQuery.IsMatch(encoded)) return false;
             using var reader = new JsonTextReader(new StringReader(encoded)) { DateParseHandling = DateParseHandling.None };
-            var query = JObject.Load(reader);
-            // The frontend reads JSON, while Json.NET also accepts syntax that JSON.parse rejects.
-            return query.ToString(Formatting.None) == encoded && query.Count == expected.Count &&
-                query.Properties().All(field => field.Value.Type == JTokenType.String &&
-                    expected.TryGetValue(field.Name, out var value) && (string?)field.Value == value);
+            var query = JObject.Load(reader, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
+            return query.Count == expected.Count && query.Properties().All(field =>
+                expected.TryGetValue(field.Name, out var value) && (string?)field.Value == value);
         } catch (JsonException) {
             return false;
         }
