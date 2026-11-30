@@ -15,7 +15,7 @@
   #matches pe-do > button { flex: 0 0 auto; max-width: 100%; }
   #matches pe-do > button > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #matches > li[aria-selected="true"] pe-do > button { background: var(--pe-recess); }
-  #matches .pe-do-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #matches .pe-do-status { min-width: 0; max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #matches .pe-do-status:empty { display: none; }
   #why { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #why:empty { display: none; }
@@ -85,11 +85,6 @@
   });
 
   list.addEventListener("pe-do", ({ target, detail }) => {
-    const settled = target.closest("li");
-    for (const option of [...list.children]) {
-      if (option !== settled) option.remove();
-    }
     target.title = detail.error ?? "";
-    select(0);
   });
 </script>

@@ -109,6 +109,7 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
   key("ArrowDown");
   expect(input.getAttribute("aria-activedescendant")).toBe("match-1");
   expect(acts).toEqual([]);
+  const first = document.querySelector("#match-0 pe-do");
   const chosen = document.querySelector<HTMLElement>("#match-1 pe-do")!;
   const click = vi.spyOn(chosen.querySelector("button")!, "click");
   const settled = Promise.withResolvers<CustomEvent>();
@@ -123,6 +124,7 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
     receipt: { result: { kind: "posted", commandId: "ID_WINDOW" } },
   });
   expect(document.querySelector("#match-1 pe-do")).toBe(chosen);
+  expect(document.querySelector("#match-0 pe-do")).toBe(first);
   expect(click).not.toHaveBeenCalled();
   expect(chosen.querySelector('[role="status"]')?.textContent).toBe("Done");
   expect(input.value).toBe("wal");
