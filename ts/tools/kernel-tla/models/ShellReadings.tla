@@ -22,7 +22,7 @@ InitValues ==
                     work   |-> [k \in DocumentKeys |-> IF k = FromKey THEN "old" ELSE ""]],
      Work |-> [revision |-> 0],
      Runs |-> [delivered |-> EmptyMarks, seen |-> EmptyMarks],
-     Threads   |-> [target |-> FromKey]]
+     Threads   |-> "unchanged"]
 
 Snapshot(values, bases) == [values |-> values, bases |-> bases]
 Frame(s, d) == [value |-> s.values[d], basis |-> s.bases[d], vector |-> s.bases]
@@ -162,9 +162,7 @@ MoveSaveAs(values, from, to) ==
                        ELSE MergeField(values.Places.fields[from], @),
                    !.Places.fields[from] = EmptyField,
                    !.Places.work[to] = values.Places.work[from],
-                   !.Places.work[from] = "",
-                   !.Threads.target =
-                       IF @ = from /\ Mutant # "finish_without_heads" THEN to ELSE @]
+                   !.Places.work[from] = ""]
 
 \* ingest() with a Save As: the store move runs, then one commit publishes the move.
 BeginLineage ==
@@ -488,8 +486,7 @@ LineageAtomic ==
                              stamp |-> before[FromKey].stamp]
                        ELSE [before[ToKey] EXCEPT !.rev = @ + 1]
            /\ Host'.values.Places.work[ToKey] = Host.values.Places.work[FromKey]
-           /\ Host'.values.Places.work[FromKey] = ""
-           /\ Host'.values.Threads.target = ToKey]_vars
+           /\ Host'.values.Places.work[FromKey] = ""]_vars
 
 FieldCAS ==
     [][(act.phase = "submitted" /\ act.kind = "field" /\ act'.phase # "submitted") =>

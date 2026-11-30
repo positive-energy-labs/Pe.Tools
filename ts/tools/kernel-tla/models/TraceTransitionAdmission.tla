@@ -1,13 +1,13 @@
 ---- MODULE TraceTransitionAdmission ----
 EXTENDS TransitionMonitor
 
-\* The checked-in rows come from admission.test.ts via @pe/runtime/trace-port.
-\* Set PE_ADMISSION_TRACE to capture the rows again. The test checks them by default.
+\* The replay expects the initial Place in admission.test.ts to explicitly target A.
+\* Set PE_ADMISSION_TRACE to capture the rows via @pe/runtime/trace-port.
 Captured == <<
-  <<"claim", <<<<"A">>, 1, <<<<1, "NONE", "NONE", <<"A", "A">>>>>>, <<>>, "NONE", "idle", <<"NONE", "NONE">>, <<<<"NONE", "NONE">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>, <<<<"A">>, 1, <<<<1, "NONE", "A", <<"A", "A">>>>>>, <<>>, "A", "loading", <<"NONE", "NONE">>, <<<<"NONE", "NONE">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>>>,
-  <<"roster-ready", <<<<"A">>, 1, <<<<1, "NONE", "A", <<"A", "A">>>>>>, <<>>, "A", "loading", <<"NONE", "NONE">>, <<<<"NONE", "NONE">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>, <<<<"A">>, 1, <<<<1, "NONE", "A", <<"A", "A">>>>>>, <<>>, "A", "ready", <<"A", "A">>, <<<<"NONE", "NONE">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>>>,
-  <<"Open", <<<<"A">>, 1, <<<<1, "NONE", "A", <<"A", "A">>>>>>, <<>>, "A", "ready", <<"A", "A">>, <<<<"NONE", "NONE">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>, <<<<"A", "B">>, 1, <<<<1, "NONE", "A", <<"A", "A">>>>>>, <<>>, "NONE", "idle", <<"NONE", "NONE">>, <<<<"NONE", "NONE">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>>>,
-  <<"pick", <<<<"A", "B">>, 1, <<<<1, "NONE", "A", <<"A", "A">>>>>>, <<>>, "NONE", "idle", <<"NONE", "NONE">>, <<<<"NONE", "NONE">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>, <<<<"A", "B">>, 1, <<<<1, "B", "A", <<"A", "A">>>>>>, <<>>, "NONE", "idle", <<"NONE", "NONE">>, <<<<"NONE", "NONE">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>>>,
+  <<"claim", <<<<"A">>, 1, <<<<1, "A", "NONE", <<"A", "A">>>>>>, <<>>, "NONE", "idle", <<"NONE", "NONE">>, <<<<"NONE", "NONE">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>, <<<<"A">>, 1, <<<<1, "A", "A", <<"A", "A">>>>>>, <<>>, "A", "loading", <<"NONE", "NONE">>, <<<<"NONE", "NONE">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>>>,
+  <<"roster-ready", <<<<"A">>, 1, <<<<1, "A", "A", <<"A", "A">>>>>>, <<>>, "A", "loading", <<"NONE", "NONE">>, <<<<"NONE", "NONE">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>, <<<<"A">>, 1, <<<<1, "A", "A", <<"A", "A">>>>>>, <<>>, "A", "ready", <<"A", "A">>, <<<<"NONE", "NONE">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>>>,
+  <<"Open", <<<<"A">>, 1, <<<<1, "A", "A", <<"A", "A">>>>>>, <<>>, "A", "ready", <<"A", "A">>, <<<<"NONE", "NONE">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>, <<<<"A", "B">>, 1, <<<<1, "A", "A", <<"A", "A">>>>>>, <<>>, "NONE", "idle", <<"NONE", "NONE">>, <<<<"NONE", "NONE">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>>>,
+  <<"pick", <<<<"A", "B">>, 1, <<<<1, "A", "A", <<"A", "A">>>>>>, <<>>, "NONE", "idle", <<"NONE", "NONE">>, <<<<"NONE", "NONE">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>, <<<<"A", "B">>, 1, <<<<1, "B", "A", <<"A", "A">>>>>>, <<>>, "NONE", "idle", <<"NONE", "NONE">>, <<<<"NONE", "NONE">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>>>,
   <<"claim", <<<<"A", "B">>, 1, <<<<1, "B", "A", <<"A", "A">>>>>>, <<>>, "NONE", "idle", <<"NONE", "NONE">>, <<<<"NONE", "NONE">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>, <<<<"A", "B">>, 1, <<<<1, "B", "B", <<"NONE", "NONE">>>>>>, <<>>, "B", "loading", <<"NONE", "NONE">>, <<<<"A", "A">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>>>,
   <<"roster-ready", <<<<"A", "B">>, 1, <<<<1, "B", "B", <<"NONE", "NONE">>>>>>, <<>>, "B", "loading", <<"NONE", "NONE">>, <<<<"A", "A">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>, <<<<"A", "B">>, 1, <<<<1, "B", "B", <<"NONE", "NONE">>>>>>, <<>>, "B", "ready", <<"NONE", "NONE">>, <<<<"A", "A">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>>>,
   <<"pick", <<<<"A", "B">>, 1, <<<<1, "B", "B", <<"NONE", "NONE">>>>>>, <<>>, "B", "ready", <<"NONE", "NONE">>, <<<<"A", "A">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>, <<<<"A", "B">>, 1, <<<<1, "A", "B", <<"NONE", "NONE">>>>>>, <<>>, "NONE", "idle", <<"NONE", "NONE">>, <<<<"A", "A">>, <<"NONE", "NONE">>, <<"NONE", "NONE">>>>>>>>,
@@ -50,7 +50,7 @@ Action(kind) ==
     [] kind = "traverse" -> Back \/ Forward
     [] OTHER -> FALSE
 
-ReplayInit == InitOneEntry /\ MInit /\ index = 1 /\ Observe = Captured[1][2]
+ReplayInit == InitEntry("A") /\ MInit /\ index = 1 /\ Observe = Captured[1][2]
 ReplayNext ==
   \/ index > Len(Captured) /\ UNCHANGED replayVars
   \/ /\ index <= Len(Captured)

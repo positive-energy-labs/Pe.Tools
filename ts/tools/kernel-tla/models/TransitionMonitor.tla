@@ -74,10 +74,9 @@ RetainedRekeys ==
   IN {e \in rekeyedEntries : e.id \in ids}
 RekeyExpectations ==
   LET inactive == {i \in 1..Len(hist) :
-                     i # cursor /\ (hist[i].pin = "A" \/
-                       (hist[i].pin = NONE /\ hist[i].key = "A"))}
-  IN {[id |-> hist[i].id, pinned |-> hist[i].pin = "A",
-       plan |-> hist[i].plan, focus |-> hist[i].focus] : i \in inactive}
+                     i # cursor /\ hist[i].pin = "A"}
+  IN {[id |-> hist[i].id, plan |-> hist[i].plan, focus |-> hist[i].focus] :
+        i \in inactive}
 
 MLocalNext ==
   \/ Picker /\ NavGhost("picker", Url') /\ carriedX' = FALSE
@@ -184,7 +183,7 @@ RetargetKeepsOrigin ==
 HistoricalRekeyResolves ==
   [][ (pend.active /\ ~pend'.active /\ pend.cause = "traversal")
        => \A e \in rekeyedEntries :
-            (e.id = Url.id /\ "C" \in docs /\ (e.pinned \/ docs = {"C"}))
+            (e.id = Url.id /\ "C" \in docs)
             => /\ admKey' = "C" /\ admEntry' = Url.id
                /\ (ValidP(e.plan, "C") => Url'.plan = e.plan)
                /\ (ValidF(e.focus, "C") => Url'.focus = e.focus) ]_mvars
