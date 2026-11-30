@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { SETTING_TIERS, type SettingTier, type SettingTierRead } from "@pe/agent-contracts";
 import {
@@ -11,6 +11,16 @@ import {
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { sha256Hex } from "@pe/host-contracts/kinds";
 import { firmOwner } from "./reads/door.ts";
+
+/** Bind a settings read to the resolved home even when Settings/<owner>.json is absent. */
+export function settingsHomeId(home: string | null): string | null {
+  if (home === null) return null;
+  try {
+    return sha256Hex(`settings-home\0${realpathSync.native(home)}`);
+  } catch {
+    return null;
+  }
+}
 
 export function tierHome(
   tier: SettingTier,

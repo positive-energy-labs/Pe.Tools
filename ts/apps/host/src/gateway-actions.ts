@@ -1,7 +1,7 @@
 import { resolve, basename, dirname, join } from "node:path";
 import { hostState } from "./host-ownership.ts";
 import { createHash } from "node:crypto";
-import { readSettingTiers } from "@pe/host-internal/settings-files";
+import { readSettingTiers, settingsHomeId } from "@pe/host-internal/settings-files";
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { captureDirectory } from "./packages.ts";
 import { directorySnapshot } from "./command-reads.ts";
@@ -297,6 +297,11 @@ export function gatewayExecutor(
             const tier = readSettingTiers(String(authored.owner), pointer).find(
               (tier) => tier.tier === authored.tier,
             );
+            if (authored.owner === "toolbar" && authored.tier === "project") {
+              const homeId = settingsHomeId(tier?.home ?? null);
+              if (!homeId || homeId !== authored.expectedHomeId)
+                throw refused("Project toolbar settings home changed. Reopen the toolbar menu.");
+            }
             if (!tier?.path) throw refused(tier?.notFound ?? "The setting home was not found");
             payload = { kind: "host-leaf", settingPath: tier.path };
             effects.push({ kind: "file", path: tier.path });

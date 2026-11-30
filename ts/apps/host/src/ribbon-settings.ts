@@ -11,7 +11,7 @@ import { productPathNames } from "@pe/host-contracts/contracts";
 import type { HostSessionScope, TsOnlyRequest } from "@pe/host-contracts/operation-types";
 import { rosterRow, type RevitBridge } from "@pe/host-internal/bridge";
 import { LocalOpError } from "@pe/host-internal/local-error";
-import { readTier } from "@pe/host-internal/settings-files";
+import { readTier, settingsHomeId } from "@pe/host-internal/settings-files";
 import { contentHomes, contentRootsReady } from "./content-roots.ts";
 import { listPackages, productPodsRoots } from "./packages.ts";
 import { requirePackageEnabled } from "./package-lifecycle.ts";
@@ -76,7 +76,8 @@ export async function readRibbonTier(
   pointer?: string | null,
   scratch?: () => Promise<PageDescriptor[]>,
 ) {
-  const read = readTier(tier, "toolbar", pointer);
+  const file = readTier(tier, "toolbar", pointer);
+  const read = { ...file, homeId: tier === "project" ? settingsHomeId(file.home) : null };
   const key = (read.json as { ribbon?: unknown } | undefined)?.ribbon ?? null;
   if (read.error)
     return { ...read, key, page: null, refusal: "The toolbar setting could not be read." };
@@ -131,9 +132,10 @@ export const readRibbon = Effect.fn("Toolbar.readRibbon")(function* (
       const reads = await Promise.all(
         SETTING_TIERS.map((tier) => readRibbonTier(tier, pointer, scratch)),
       );
+      const projectSettingsHomeId = reads.find((read) => read.tier === "project")?.homeId ?? null;
       const projectHome = !project
         ? "no-project"
-        : reads.some((read) => read.tier === "project" && read.home)
+        : projectSettingsHomeId
           ? "ready"
           : "needs-folder";
       const tiers = reads.map(({ tier, key, page, refusal, sha256 }) => ({
@@ -148,7 +150,7 @@ export const readRibbon = Effect.fn("Toolbar.readRibbon")(function* (
         refusal,
         sha256,
       }));
-      if (!picker) return { projectHome, tiers };
+      if (!picker) return { projectHome, projectSettingsHomeId, tiers };
       const eligible: string[] = [];
       for (const key of new Set(picker.keys)) {
         try {
@@ -158,7 +160,7 @@ export const readRibbon = Effect.fn("Toolbar.readRibbon")(function* (
           // Withdrawn and narrower Pages are absent from this tier's selection list.
         }
       }
-      return { projectHome, tiers, eligible };
+      return { projectHome, projectSettingsHomeId, tiers, eligible };
     },
     catch: () => new LocalOpError("toolbar.ribbon.read", "Toolbar settings are unavailable.", 503),
   });
