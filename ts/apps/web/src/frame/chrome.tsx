@@ -12,6 +12,7 @@ import { ValueScope } from "@pe/kit/lang/collection";
 import type { DrawContext } from "@pe/web-kernel/route/typed-route";
 import { gateActive, reasonOf, visibleReads } from "@pe/web-kernel/route/typed-route";
 import { useContext, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { GraphLayoutView, reduceLayout } from "@pe/kit";
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
@@ -75,6 +76,16 @@ export function TypedChrome({
   const tree = useMemo((): LayoutNode | null => JSON.parse(shape), [shape]);
   const frame = useFrameSolve(tree, place ?? `route:${spec.key}`);
   const slot = usePaneActionSlot();
+  const navigate = useNavigate();
+  const acts = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(spec.panes).flatMap(([id, p]) =>
+          p.act ? [[id, { ...p.act, press: () => void navigate(p.act!.to) }] as const] : [],
+        ),
+      ),
+    [spec.panes, navigate],
+  );
   const subject = useMemo(() => typedSubjectDoor(mount), [mount]);
   const codec = mount.attention;
   const currentTarget = mount.target();
@@ -195,6 +206,7 @@ export function TypedChrome({
               band={mount.data.band}
               active={active}
               frame={frame}
+              acts={acts}
               bodies={Object.fromEntries(
                 Object.entries(spec.panes).map(([id, p]) => [
                   id,

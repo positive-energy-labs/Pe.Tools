@@ -1,6 +1,12 @@
 import { useContext, useEffect, useId, useRef, type ComponentProps, type ReactNode } from "react";
 import { Pane } from "./pane";
-import { PaneSplit, type Ground, type PaneSide, type PaneSolved } from "./pane-resize";
+import {
+  PaneSplit,
+  type Ground,
+  type PaneAct,
+  type PaneSide,
+  type PaneSolved,
+} from "./pane-resize";
 import { declaredTeaching, registerTeaching, type Teaching, type TeachingLayout } from "./teach";
 import { registerTeachingMeasure, teachingBox, teachingTitle } from "./teach-measure";
 import { TeachInstance, TeachLive, TeachPage, TeachPane } from "./use-teach";
@@ -36,6 +42,8 @@ type Furniture = Pick<
 export type TeachingPaneRender = (body: ReactNode, furniture?: Furniture) => ReactNode;
 type TeachingContent = (pane: TeachingPaneRender) => ReactNode;
 type TeachingLayoutState = {
+  /** Each pane's one primary act by leaf id: drawn at its foot open, and at its lip's foot folded. */
+  acts?: Readonly<Record<string, PaneAct>>;
   /** A frame's ground for every split of this tree; nested trees keep the kit's. */
   ground?: Ground;
   resizeReveal?: ComponentProps<typeof PaneSplit>["resizeReveal"];
@@ -193,6 +201,7 @@ export function TeachingLayoutView<const L extends TeachingLayout>({
         <TeachPane value={`${instance}:${node.id}`}>
           <Pane
             {...furniture}
+            act={state.acts?.[node.id]}
             id={node.id}
             title={furniture.title ?? node.label}
             help={node.purpose}
@@ -221,6 +230,7 @@ export function TeachingLayoutView<const L extends TeachingLayout>({
           ...rail,
           title: (side === "start" ? fold?.startTitle : fold?.endTitle) ?? rail.title,
           expands: (side === "start" ? node.start : node.end).id,
+          act: state.acts?.[(side === "start" ? node.start : node.end).id],
           refusal: choice && side === closed ? refusal : undefined,
         },
       ]),

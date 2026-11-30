@@ -5,7 +5,7 @@ import { PaneReveal } from "./pane-reveal";
 import { declaredTeaching, type TeachingLayout } from "./teach";
 import { TeachingLayoutView, type TeachingPaneRender } from "./teaching-layout";
 import { TeachReference } from "./use-teach";
-import { reaches, type Ground, type PaneSide } from "./pane-resize";
+import { reaches, type Ground, type PaneAct, type PaneSide } from "./pane-resize";
 
 export type PaneApi = TeachingPaneRender;
 export type GraphPaneState = {
@@ -21,6 +21,8 @@ export interface GraphLayoutViewProps {
   band?: readonly string[];
   active: (when: Extract<LayoutNode, { kind: "gate" }>["when"]) => boolean;
   bodies: Readonly<Record<string, (pane: PaneApi) => ReactNode>>;
+  /** A pane's one primary act, by pane id; `reveals` names the pane its press brings into view. */
+  acts?: Readonly<Record<string, PaneAct & { reveals?: string }>>;
   /** Device state. Omit to retain it locally for this mounted graph. */
   state?: { panes: GraphLayoutState; onChange: (next: GraphLayoutState) => void };
   /** A frame's solve of this reduced tree. When given, the frame owns pose and fit; the graph
@@ -187,6 +189,7 @@ export function GraphLayoutView({
   band = [],
   active,
   bodies,
+  acts = {},
   state,
   frame,
 }: GraphLayoutViewProps) {
@@ -219,6 +222,18 @@ export function GraphLayoutView({
     if (frame) frame.dispatch({ kind: "expand", leaf: pane });
     else change((prior) => ({ ...prior, [pane]: { ...prior[pane], folded: false } }));
   };
+  const pressed = Object.fromEntries(
+    Object.entries(acts).map(([id, { reveals, ...act }]) => [
+      id,
+      {
+        ...act,
+        press: () => {
+          act.press();
+          if (reveals) reveal(reveals);
+        },
+      },
+    ]),
+  );
   const folds = Object.fromEntries(
     projection.bindings.map(({ id, start, end }) => {
       const collapsed = folded(start) ? ("start" as const) : folded(end) ? ("end" as const) : null;
@@ -286,6 +301,7 @@ export function GraphLayoutView({
           layout={projection.layout}
           content={content}
           state={{
+            acts: pressed,
             folds,
             sizes,
             solved,

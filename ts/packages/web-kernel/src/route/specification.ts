@@ -10,6 +10,8 @@ import type { Goal, PictureScope, PictureSlot, SheetSlot } from "@pe/agent-contr
 import type { SubjectRefCode } from "@pe/agent-contracts/subject-ref";
 import type { Publication } from "@pe/agent-contracts/value";
 import type { z } from "zod";
+import type { NavigateOptions } from "@tanstack/react-router";
+import type { LucideIcon } from "lucide-react";
 import type { Body, BodyKind } from "./body.ts";
 import type { HostRead, ScopedPageField, TargetFocus } from "@pe/agent-contracts/route";
 import type {
@@ -187,6 +189,14 @@ export type Specification<
       read?: Reads[K];
       /** The verbs this pane's body draws. A verb is on the band or in exactly one pane. */
       verbs?: readonly (keyof NoInfer<V> & string)[];
+      /** The pane's one primary act, a move to an address. The kit draws it labelled at the open
+       * pane's foot and as its icon at the folded lip's foot; `reveals` brings that pane into view. */
+      act?: {
+        label: string;
+        icon: LucideIcon;
+        to: NavigateOptions;
+        reveals?: string;
+      };
       bindings?(
         ctx: DrawContext<
           ReadData<Reads[K]>,

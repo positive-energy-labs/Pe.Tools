@@ -6,7 +6,11 @@ import { textCodec } from "../../../../packages/agent-contracts/src/route-field.
 import { field, read, hostRead } from "@pe/agent-contracts/route";
 import { route } from "@pe/web-kernel/route";
 import { draw } from "@pe/web-kernel/route/draw";
+import { Plus } from "lucide-react";
 import { COMPOSER_PANE_FLOOR } from "./composer-floor.ts";
+import { newThreadAddress } from "./session-address.ts";
+
+const THREADS_WIDTH = 300;
 
 export const loaded = read(
   hostRead(contracts.context, () => import("./value-fixtures.ts").then((m) => m.contextFixtures)),
@@ -42,15 +46,18 @@ export const module = route({
   panes: {
     threads: {
       column: "start",
-      width: 300,
+      width: THREADS_WIDTH,
       minWidth: 240,
       title: "Threads",
       purpose: "Choose a conversation",
+      act: { label: "New thread", icon: Plus, to: newThreadAddress, reveals: "chat" },
       body: "fill",
       draw: draw("fill", () => import("./chat-drawing.tsx"), "ThreadsDrawing"),
     },
     chat: {
-      minWidth: 643,
+      // The composer's floor: the chat column wraps its prose below the reading measure, so the
+      // composer is all the chat needs side by side with Threads.
+      minWidth: COMPOSER_PANE_FLOOR,
       title: "Chat",
       purpose: "Read and compose",
       body: "fill",
@@ -59,5 +66,8 @@ export const module = route({
   },
 });
 
-/** RouteDock retains this ordinary route at /pea, and holds Pea at the composer's floor. */
-export const router = { dock: { floor: COMPOSER_PANE_FLOOR } } as const;
+/** RouteDock retains this ordinary route at /pea, holds Pea at the composer's floor, and opens it
+ * wide enough for Threads at its width beside the chat at its floor. */
+export const router = {
+  dock: { floor: COMPOSER_PANE_FLOOR, size: THREADS_WIDTH + COMPOSER_PANE_FLOOR },
+} as const;

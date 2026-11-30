@@ -74,6 +74,23 @@
   min-width: 0;
   min-height: 0;
 }
+[data-slot="pane-lip"][data-axis="horizontal"] {
+  flex-direction: column;
+}
+/* A pane's primary act (pane-resize.tsx PaneAct) sits across the pane's foot; on a folded lip the
+   same act keeps the same place as its icon alone, the lip's width. */
+[data-slot="pane-act"] {
+  display: flex;
+  flex-shrink: 0;
+  padding: calc(var(--gutter) / 2);
+}
+[data-slot="pane-act"] .dl-button {
+  flex: 1;
+  min-width: 0;
+}
+[data-slot="pane-lip"] > [data-slot="pane-act"] {
+  padding: 0;
+}
 .dl-button[data-slot="pane-rail"][data-axis] {
   flex: 1;
   flex-direction: column;

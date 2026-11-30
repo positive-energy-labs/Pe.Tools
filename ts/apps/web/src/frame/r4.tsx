@@ -39,14 +39,15 @@ import { TrayChrome } from "#/navigation/window-chrome";
 import "./frame.css";
 import "./r4.css";
 
-const peaFloor = Object.values(routeRegistry).find((row) => row.dock)?.dock?.floor;
-if (peaFloor === undefined) throw Error("The shell requires a registered Pea dock");
+const peaDock = Object.values(routeRegistry).find((row) => row.dock)?.dock;
+if (!peaDock) throw Error("The shell requires a registered Pea dock");
+const peaFloor = peaDock.floor;
 const SHEETS = split(
   "route-dock",
   {
     axis: "h",
     sized: "end",
-    size: 380,
+    size: peaDock.size,
     minSize: peaFloor,
     minOtherSize: 420,
     rails: {

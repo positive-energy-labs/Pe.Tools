@@ -8,7 +8,6 @@ import { Scroll } from "@pe/kit/lang/scroll";
 import { Work } from "@pe/kit/lang/work";
 import { useRevealPane } from "@pe/kit/lang/pane-reveal";
 import { DateTime } from "effect";
-import { PaneActions } from "#/shell/contributions";
 import type { ChatHandle } from "./owner-ports";
 import { useSessionAddress } from "./session-address";
 import { useSessionRoster } from "#/workbench/session-reading";
@@ -104,17 +103,12 @@ export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
   const reveal = useRevealPane();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const { threadSearch: search, threadSort: sort } = ctx.page.read();
-  const pick = (session?: SessionRef) => {
+  const pick = (session: SessionRef) => {
     open(session);
     reveal("chat");
   };
   return (
     <>
-      <PaneActions pane="threads">
-        <Button label="New thread" kind="quiet" onClick={() => pick()}>
-          New thread
-        </Button>
-      </PaneActions>
       {reading.state === "failed" ? <p role="alert">{reading.message}</p> : null}
       {reading.state === "stale" ? <p role="status">Session roster disconnected</p> : null}
       {reading.state === "loading" ? <Work pending label="Reading sessions" /> : null}

@@ -28,7 +28,7 @@ import { OutcomeDetails } from "./outcome";
 import { tv, type VariantProps } from "../../lib/tv";
 
 import { Rail } from "./rail";
-import { type Ground } from "./pane-resize";
+import { PaneActPress, type Ground, type PaneAct } from "./pane-resize";
 import { Scroll } from "./scroll";
 import { cn } from "../../lib/utils";
 import { PaneCrumb } from "./pane-crumb";
@@ -138,6 +138,8 @@ interface PaneProps extends VariantProps<typeof paneRecipe>, PaneStripProps {
   onRetry?: () => void;
   /** The body's reading is unsettled: the kernel's own Work, drawn in this render, not after an effect. */
   busy?: boolean;
+  /** The pane's primary act, drawn across its foot (and on its lip when folded, by the split). */
+  act?: PaneAct;
   children: ReactNode;
 }
 
@@ -219,6 +221,7 @@ export function Pane({
   legend,
   overlay,
   layers,
+  act,
   children,
 }: PicturePaneProps) {
   const teachId = useTeach({
@@ -396,6 +399,7 @@ export function Pane({
                       )}
                     </div>
                   </PaneOverlayContext>
+                  {act && <PaneActPress act={act} />}
                 </section>
               </KeyScope>
             </SubjectBox>
