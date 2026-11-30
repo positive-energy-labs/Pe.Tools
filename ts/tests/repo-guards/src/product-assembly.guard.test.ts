@@ -124,6 +124,7 @@ function writeAssemblyFixture(root: string, declaration = fixtureFiles["contract
 function loadFixtureModules(root: string, commandTable?: string) {
   const modules = [
     "@pe/agent-contracts/semantic-actions",
+    "@pe/agent-contracts/setting-owners",
     "@pe/agent-contracts/pe-api",
     "@pe/agent-contracts/product",
     "@pe/agent-contracts/handle",
