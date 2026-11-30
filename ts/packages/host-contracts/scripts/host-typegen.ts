@@ -18,6 +18,7 @@
  *   pnpm codegen:check                          # offline drift gate: exit 1 if stale
  *   pnpm codegen:verify-live -- --session <id>  # live parity check
  *   [--host http://127.0.0.1:5180] [--session <bridgeSessionId>] [--out <path>]
+ *   For a local Host that requires operator context, pass --context-file <service.context>.
  */
 import { compile } from "json-schema-to-typescript";
 import { execFileSync } from "node:child_process";
@@ -25,6 +26,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HOST_RPC_BRIDGE_SESSION_HEADER } from "../src/contracts/bridge-protocol.ts";
+import { HOST_CONTEXT_HEADER } from "../src/contracts/product.ts";
 import { generateNativeEffect } from "./native-effect-generator.ts";
 
 const regenerateCommandTable = (check: boolean) =>
@@ -136,9 +138,16 @@ if (catalogPath) {
   // Live lane (codegen:verify-live): a session-targeted key check against a running host.
   const url = `${hostBase}/ops${session ? `?session=${encodeURIComponent(session)}` : ""}`;
   catalogSource = url;
-  const response = await fetch(url, {
-    headers: session ? { [HOST_RPC_BRIDGE_SESSION_HEADER]: session } : undefined,
-  }).catch(() => null);
+  const headers = new Headers(session ? { [HOST_RPC_BRIDGE_SESSION_HEADER]: session } : {});
+  const contextFile = argValue("--context-file", "");
+  if (contextFile) {
+    if (!["127.0.0.1", "[::1]", "localhost"].includes(new URL(url).hostname))
+      throw Error("host-typegen sends operator context only to a loopback Host.");
+    const context = (await readFile(resolve(contextFile), "utf8")).trim();
+    if (!context) throw Error("host-typegen: the operator context file is empty.");
+    headers.set(HOST_CONTEXT_HEADER, context);
+  }
+  const response = await fetch(url, { headers, redirect: "error" }).catch(() => null);
   if (!response || !response.ok) {
     const reason = response ? `${response.status} ${await response.text()}` : "host unreachable";
     console.error(`GET ${url} failed: ${reason}`);
