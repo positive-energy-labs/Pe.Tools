@@ -149,9 +149,9 @@ it("admission metadata: one explicit permission per route, and share stays local
     permission: "admin",
     localOnly: true,
   });
-  expect(peRoutes["page.bind"]).toMatchObject({
-    principal: "human-or-pea",
-    permission: "human-or-pea",
+  expect(peRoutes["page.act"]).toMatchObject({
+    principal: "caller",
+    permission: "operation",
     localOnly: false,
   });
   // ADR 0021: removal from the target set is the only revoke; there is no separate door.

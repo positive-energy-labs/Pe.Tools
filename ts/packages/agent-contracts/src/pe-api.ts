@@ -464,7 +464,6 @@ function hostRouteAxes(
     "device.environment": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
     "page.export": axes("Document", "One", ["Metadata"], "Read", "Bounded", []),
     "page.publish": axes("None", "One", ["Metadata"], "SessionWrite", "Mutation", []),
-    "page.target": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
     "page.call": axes(
       "Session",
       "One",

@@ -13,12 +13,7 @@ import type { T3ContextRequest } from "@pe/mcps/server";
 import { Effect, Schema } from "effect";
 import type { RunRegistry } from "./run-registry.ts";
 import { hostOwnership } from "./host-ownership.ts";
-import {
-  pageKeyOf,
-  parseContributionKey,
-  sameOpenFence,
-  shellTimelineActor,
-} from "@pe/agent-contracts";
+import { pageKeyOf, parseContributionKey, shellTimelineActor } from "@pe/agent-contracts";
 import type {
   Basis,
   Caller,
@@ -26,7 +21,6 @@ import type {
   DocumentKey,
   OpenFence,
   ExecutionTarget,
-  PageChoice,
   Refusal,
   RefusalCode,
   Origin,
@@ -288,7 +282,6 @@ export function admitRequest(
       "admin",
       "grant",
       "human-or-pea",
-      "human-or-page",
       "service",
       "mcp",
       "pair",
@@ -330,12 +323,6 @@ export function admitRequest(
       "human.only",
       door,
       `Refused at ${door}: only a human or Pea may select a binding.`,
-    );
-  if (permission === "human-or-page" && caller.kind !== "page" && caller.kind !== "human")
-    throw refuse(
-      "page.binding-not-yours",
-      door,
-      `Refused at ${door}: only a Page or human may use this binding.`,
     );
 }
 
@@ -397,14 +384,12 @@ type Sources = {
   acquired: (lifetime: DocumentActTarget) => string | null;
   /** The held acquisition that started the Revit behind this bridge session. */
   acquiredSession: (session: string) => string | null;
-  /** The current human pin, resolved against the current document inventory. */
-  pagePin?: (page: string) => Promise<DocumentActTarget | null>;
 };
 const sources: Sources = {
   acquired: () => null,
   acquiredSession: () => null,
 };
-/** Bound at boot: independent device/Page targets, acquisition evidence and the run registry. */
+/** Bound at boot: acquisition evidence and the run registry. */
 export const bindControl = (bound: Partial<Sources>) => void Object.assign(sources, bound);
 export const documentAcquisition = (lifetime: DocumentActTarget) => sources.acquired(lifetime);
 export const subscribeRunChanges = (listener: () => void) =>
@@ -473,8 +458,6 @@ function acquisitionBasis(
 type Named = { readonly key: DocumentKey; readonly fence?: OpenFence };
 const exact = (named: Named): DocumentActTarget | null =>
   named.fence ? { key: named.key, fence: named.fence } : null;
-const sameRef = (held: DocumentActTarget, named: Named) =>
-  held.key === named.key && !!named.fence && sameOpenFence(held.fence, named.fence);
 const refText = (ref: Named) => ref.key;
 
 /**
@@ -482,8 +465,8 @@ const refText = (ref: Named) => ref.key;
  * over every open document): native code now fences a run to its target, rolling back whatever it
  * commits in any other document that was open when it started (`RevitScriptExecutionService`
  * `SiblingFence`, fresh Revit 2025, 2026-11-14), so a sibling needs no authority. The boundary that
- * still holds: the target needs write authority unless the run is a consented ReadOnly read
- * (ADR 0043), which has no footprint.
+ * still holds: the target needs write authority unless the run is a ReadOnly read on a named
+ * target, which has no footprint.
  */
 export function admitScript(
   caller: Caller,
@@ -501,8 +484,8 @@ export function admitScript(
 /**
  * A script whose requested mode is ReadOnly (the contract default). Revit rolls back its changes to
  * the target document, so the target needs no write authority, and the native sibling fence rolls
- * back a commit on any other open document (`admitScript`). It is a read for Pea, a human and a
- * Page pinned by a human to this exact document.
+ * back a commit on any other open document (`admitScript`). It is a read for a human, and for Pea
+ * or a Page that names its target (ADR 0062).
  * External MCP keeps it a write. NoTransaction and WriteTransaction are always writes.
  */
 export const readsOnly = (key: string, input: unknown): boolean => {
@@ -516,15 +499,9 @@ export const readsOnly = (key: string, input: unknown): boolean => {
     : run.permissionMode === "ReadOnly";
 };
 
-/** Who may run a ReadOnly script on `target` without write authority; a person's pin consents only to its own lifetime. */
-const readConsent = (caller: Caller, target?: Named): boolean => {
-  const consent = caller.kind === "page" ? pageDoors.get(caller)?.readConsent : null;
-  return (
-    caller.kind === "human" ||
-    (caller.kind === "pea" && !!target) ||
-    !!(consent && target && sameRef(consent, target))
-  );
-};
+/** Who may run a ReadOnly script on `target` without write authority. A Page reads as Pea does (ADR 0062). */
+const readConsent = (caller: Caller, target?: Named): boolean =>
+  caller.kind === "human" || ((caller.kind === "pea" || caller.kind === "page") && !!target);
 export const consentedRead = (
   caller: Caller,
   key: string,
@@ -550,29 +527,16 @@ export function admitCrossing(
     throw refuse(
       "context.missing",
       door,
-      `Refused at ${door}: no caller context. Anonymous loopback calls are read-only; run this from Pea, the web app, or a Page with a document pin.`,
+      `Refused at ${door}: no caller context. Anonymous loopback calls are read-only; run this from Pea, the web app, or a Page.`,
     );
-  if (caller.kind === "page") {
-    const admitted = pageDoors.get(caller);
-    if (!admitted)
-      throw refuse(
-        "page.use-page-door",
-        door,
-        `Pages act through ${pageActDoor(caller.page)}, not ${door}.`,
-      );
-    const reads =
-      scriptReads &&
-      destination.kind === "document" &&
-      admitted.readConsent !== null &&
-      sameRef(admitted.readConsent, destination);
-    return admitPage(
-      admitted.slot,
-      destination,
-      admitted.door,
-      reads,
-      admitted.readConsent ? { page: caller.page, target: admitted.readConsent } : undefined,
+  // A Page is admitted as Pea is (ADR 0062), once its door minted it; the door's path names it on
+  // the receipt. A Page's own browser request at `/actions` has no door and is refused.
+  if (caller.kind === "page" && !pageDoors.has(caller))
+    throw refuse(
+      "page.use-page-door",
+      door,
+      `Pages act through ${pageActDoor(caller.page)}, not ${door}.`,
     );
-  }
   if (caller.kind === "human") return { kind: "human" };
   if (caller.kind === "service" || caller.kind === "external-mcp")
     throw refuse(
@@ -593,51 +557,11 @@ export function admitCrossing(
 }
 
 /**
- * A Page acts as itself. A person's pin covers its exact lifetime (ADR 0043).
- * An agent can pin an acquired document.
- */
-export function admitPage(
-  slot: PageChoice,
-  destination: ExecutionTarget,
-  door: string,
-  reads = false,
-  pin?: { page: string; target: DocumentActTarget },
-): Basis | null {
-  if (slot.kind === "none")
-    throw refuse(
-      "page.unbound",
-      door,
-      `Refused at ${door}: this Page has no target. Pin a document from the chip.`,
-    );
-  if (reads || destination.kind === "host" || destination.kind === "sdk-session") return null;
-  // ADR 0043 supersedes 0017 rule 8 only for a person's pin, never for another lifetime.
-  if (
-    slot.kind === "pinned" &&
-    pin &&
-    destination.kind === "document" &&
-    sameRef(pin.target, destination)
-  )
-    return { kind: "person-pin", page: pin.page, boundBy: "human", lifetime: pin.target };
-  const acquired = pin ? null : acquisitionBasis(destination);
-  if (acquired) return acquired;
-  const lifetime = destination.kind === "document" ? exact(destination) : null;
-  throw refuse(
-    "grant.required",
-    door,
-    `Refused at ${door}: a pinned Page writes only documents Pea acquired, and ${destination.kind === "session" ? `session '${destination.session}'` : `document ${destination.key}`} is not one.`,
-    lifetime ? { lifetime } : {},
-  );
-}
-
-/**
  * The page doors cross through the host's own `/actions` and `/call` under one context minted per
- * request. Only a caller minted here is admitted under a slot; a page's own browser request to
+ * request. Only a caller minted here may cross; a page's own browser request to
  * `/actions` (a Referer-minted `page`) is `page.use-page-door`.
  */
-const pageDoors = new WeakMap<
-  Caller,
-  { slot: PageChoice; door: string; readConsent: DocumentActTarget | null }
->();
+const pageDoors = new WeakMap<Caller, string>();
 
 /** An action owns a distinct weak capability; retiring its request still revokes direct reads. */
 export function retainActionCaller(caller: Caller): Caller {
@@ -648,21 +572,11 @@ export function retainActionCaller(caller: Caller): Caller {
   return retained;
 }
 
-export function mintPageDoor(
-  page: string,
-  slot: PageChoice,
-  door: string,
-  humanBound: boolean,
-  target: DocumentActTarget | null,
-) {
+export function mintPageDoor(page: string, door: string) {
   const caller: Caller = { kind: "page", page };
   const token = randomBytes(24).toString("base64url");
   contexts.set(token, caller);
-  pageDoors.set(caller, {
-    slot,
-    door,
-    readConsent: humanBound && slot.kind === "pinned" ? target : null,
-  });
+  pageDoors.set(caller, door);
   return {
     token,
     retire: () => {
@@ -674,20 +588,9 @@ export function mintPageDoor(
 }
 
 /**
- * A document acquisition or a human Page pin holds while its exact lifetime still matches.
+ * A document acquisition holds while its exact lifetime still matches.
  */
 export async function live(basis: Basis | null, door = "step begin"): Promise<Refused | null> {
-  if (basis?.kind === "person-pin") {
-    const pin = await sources.pagePin?.(basis.page);
-    return pin && sameRef(pin, basis.lifetime)
-      ? null
-      : refuse(
-          "grant.revoked",
-          door,
-          `Refused at ${door}: this Page no longer has a person's pin on the admitted document.`,
-          { lifetime: basis.lifetime },
-        );
-  }
   if (basis?.kind === "acquisition" && basis.scope.kind === "document")
     return sources.acquired(basis.scope.lifetime) === basis.id
       ? null
@@ -716,13 +619,3 @@ export async function live(basis: Basis | null, door = "step begin"): Promise<Re
 /* ── Removal ──────────────────────────────────────────────────────────────────────────── */
 
 export const callerThread = (caller: Caller) => (caller.kind === "pea" ? caller.thread : null);
-
-const pagePinRevokeListeners = new Set<(page: string) => void>();
-export function onPagePinRevoke(listener: (page: string) => void): () => void {
-  pagePinRevokeListeners.add(listener);
-  return () => void pagePinRevokeListeners.delete(listener);
-}
-/** A Page binding change fences dispatch synchronously, including an in-flight pin read. */
-export function emitPagePinRevoke(page: string) {
-  for (const listener of pagePinRevokeListeners) listener(page);
-}

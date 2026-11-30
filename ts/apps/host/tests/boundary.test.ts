@@ -324,7 +324,7 @@ test("boot refuses an undeclared Pages route", async () => {
   Object.defineProperty(httpRoutes, added, {
     configurable: true,
     enumerable: true,
-    value: { ...httpRoutes["page.bind"], path: "/pe/pages/:slug/unsealed" },
+    value: { ...httpRoutes["page.append"], path: "/pe/pages/:slug/unsealed" },
   });
   try {
     await expectBootRefusal(

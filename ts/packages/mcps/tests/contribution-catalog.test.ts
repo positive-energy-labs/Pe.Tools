@@ -1,4 +1,3 @@
-import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 import { createHash } from "node:crypto";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
@@ -7,6 +6,7 @@ import {
   type PackageProjection,
 } from "@pe/agent-contracts";
 import { machineFixture } from "../../agent-contracts/tests/machine-fixture.ts";
+import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 import { buildCapabilities } from "../src/pea/capabilities.ts";
 import { skillSnapshot } from "../src/pea/skill-publication.ts";
 import { peDo, peRead } from "../src/pea/capability-tools.ts";
@@ -210,15 +210,6 @@ test("Page shelf follows its projected URL and never borrows the Page action doo
     const url = new URL(input instanceof Request ? input.url : String(input));
     paths.push(url.pathname);
     if (url.pathname === "/pe/capabilities") return Response.json(catalog());
-    if (url.pathname === "/pages/snowdon-ducts--tour/target")
-      return Response.json({
-        page: pod.contributions[1]!.key,
-        slot: "default",
-        binding: { kind: "none" },
-        resolution: { kind: "choose", reason: "missing" },
-        document: null,
-        write: null,
-      });
     return Response.json({ text: "Page text" });
   });
   expect(
@@ -228,17 +219,6 @@ test("Page shelf follows its projected URL and never borrows the Page action doo
     { key: pod.contributions[1]!.key, input: { event: { text: "note" } }, timeoutSeconds: 30 },
     undefined,
   );
-  await peDo.execute(
-    {
-      key: pod.contributions[1]!.key,
-      input: {
-        binding: { kind: "pinned", key: fixtureDocumentKey("S/D") },
-      },
-      timeoutSeconds: 30,
-    },
-    undefined,
-  );
   expect(paths).toContain("/pages/host-projected/events");
-  expect(paths).toContain("/pe/pages/host-projected/binding");
   expect(paths.some((p) => p.endsWith("/act") || p.endsWith("/call"))).toBe(false);
 });

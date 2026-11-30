@@ -277,7 +277,7 @@ test("a catalog read during startup settles current: other owners' content is no
     key: "page:@pages/shipped",
     kind: "page" as const,
     title: "Shipped",
-    description: "Page shared state and binding.",
+    description: "Page shared state.",
     needs: "nothing" as const,
     effect: "query" as const,
     mutates: false,

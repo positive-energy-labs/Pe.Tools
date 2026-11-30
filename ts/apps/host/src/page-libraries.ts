@@ -6,6 +6,8 @@ import {
   parseContributionKey,
   pageSlugOf,
   pageOpenUrl,
+  pageNeedsSchema,
+  type PageNeeds,
 } from "@pe/agent-contracts";
 import type { AdmittedPackage } from "./packages.ts";
 import { productPathNames } from "@pe/host-contracts/contracts";
@@ -22,6 +24,8 @@ export type PageDescriptor = {
   /** The host's own URL for the Page, never derived from a folder by a consumer; null when it has no key. */
   openUrl: string | null;
   title: string;
+  /** What the Page needs to open, from `<meta name="pe-needs">` (ADR 0062). */
+  needs: PageNeeds;
   /** The contributing package's manifest id; null for a scratch Page. */
   pod: string | null;
   /** The admitted entry: the package member's bytes and hash, or the scratch file's. */
@@ -34,6 +38,16 @@ export type PageDescriptor = {
 
 const titleOf = (html: string, slug: string) =>
   /<title>([^<]*)<\/title>/i.exec(html)?.[1]?.trim() || slug;
+/**
+ * A Page's declared need. None declared is `none` (owner ruling 2026-11-29). A value outside the four
+ * reads as `document`: a misspelt need asks for a document rather than opening a model Page on none.
+ */
+const needsOf = (html: string): PageNeeds => {
+  const declared = /<meta\s+name=["']pe-needs["']\s+content=["']([^"']*)["']/i.exec(html)?.[1];
+  return declared === undefined
+    ? "none"
+    : (pageNeedsSchema.safeParse(declared.trim()).data ?? "document");
+};
 
 /** Scratch folder names that differ only by case, each group sorted: none of them is a Page. */
 export function pageFolderCollisions(names: readonly string[]): string[][] {
@@ -156,6 +170,7 @@ export async function scratchPageDescriptors(pagesRoots?: PagesRoots): Promise<P
       slug: folder,
       openUrl: named.key ? pageOpenUrl(named.key) : null,
       title: titleOf(bytes.toString("utf8"), folder),
+      needs: needsOf(bytes.toString("utf8")),
       pod: null,
       entry: { path: "index.html", sha256: sha(bytes), bytes },
       modifiedAt: modified.toISOString(),
@@ -190,6 +205,7 @@ function packagePageDescriptors(packages: readonly AdmittedPackage[]): PageDescr
             slug,
             openUrl: pageOpenUrl(row.key),
             title: titleOf(Buffer.from(member.bytes).toString("utf8"), slug),
+            needs: needsOf(Buffer.from(member.bytes).toString("utf8")),
             pod: pod.id,
             entry: { path: member.path, sha256: member.sha256, bytes: member.bytes },
             modifiedAt: null,

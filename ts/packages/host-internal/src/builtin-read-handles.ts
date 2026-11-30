@@ -7,7 +7,13 @@ import {
 } from "@pe/agent-contracts";
 import { z } from "zod";
 import { leaf, read } from "./reads/evaluator.ts";
-import { readingRequestSchema, chatValue, openData, opsData, bindData } from "@pe/agent-contracts";
+import {
+  readingRequestSchema,
+  chatValue,
+  openData,
+  opsData,
+  inventoryData,
+} from "@pe/agent-contracts";
 import { resourceContent } from "./resource-content.ts";
 const resource = <O extends z.ZodType>(output: O) => ({
   ...leaf("resource", readingRequestSchema, output),
@@ -17,7 +23,7 @@ const resource = <O extends z.ZodType>(output: O) => ({
 export const resources = {
   machine: resource(chatValue.shape.machine),
   capabilities: resource(chatValue.shape.capabilities),
-  inventory: resource(bindData.shape.inventory),
+  inventory: resource(inventoryData),
   recents: resource(openData.shape.recents),
   catalog: resource(opsData.shape.catalog),
   statuses: resource(opsData.shape.receipts),

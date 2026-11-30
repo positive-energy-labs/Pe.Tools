@@ -5,7 +5,7 @@ import {
 import { expect, test } from "vite-plus/test";
 import { readFileSync } from "node:fs";
 import { Schema } from "effect";
-import { pageChoiceSchema, resolveCallTarget } from "@pe/agent-contracts";
+import { resolveCallTarget } from "@pe/agent-contracts";
 import { bridgeFrameSchema, type BridgeStateSnapshot } from "@pe/host-contracts/contracts";
 import { decodeInventoryState } from "../src/bridge.ts";
 import { sessionView } from "./effect-test.ts";
@@ -51,11 +51,6 @@ test.each([
   };
   const row = decodeInventoryState(state).openDocuments[0]!;
   expect(row.address).toBe(address?.includes(":/") || address?.includes("abcd") ? address : null);
-  const choice = pageChoiceSchema.parse({
-    kind: "pinned",
-    key,
-  });
-  expect(choice.kind).toBe("pinned");
   expect(
     resolveCallTarget(
       {

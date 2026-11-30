@@ -872,7 +872,7 @@ export function createContributionContent(options: {
           key: p.key!,
           kind: "page",
           title: p.title,
-          description: "Page shared state and binding.",
+          description: "Page shared state.",
           needs: "nothing",
           effect: "query",
           mutates: false,
@@ -881,7 +881,7 @@ export function createContributionContent(options: {
           source: "pages",
           rank: 1,
           package: { id: "pages", path: `${ref.path}/index.html`, sha256: p.entry.sha256 },
-          projection: { openUrl: p.openUrl!, pane: "page" },
+          projection: { openUrl: p.openUrl!, pane: "page", pageNeeds: p.needs },
         };
       });
   }
@@ -924,7 +924,7 @@ export function createContributionContent(options: {
         }),
     ];
     const pageProjections = new Map(
-      descriptors.map((p) => [p.key, { openUrl: p.openUrl!, pane: "page" }]),
+      descriptors.map((p) => [p.key, { openUrl: p.openUrl!, pane: "page", pageNeeds: p.needs }]),
     );
     const packages = admitted.map((pod) =>
       packageProjectionSchema.parse({

@@ -87,7 +87,7 @@ export function bootstrapBlockers(rows: readonly SessionObservation[]): string[]
 }
 const object = z.record(z.string(), z.unknown());
 const ok = z.object({ ok: z.boolean() }).passthrough();
-type Principal = "read" | "caller" | "human" | "human-or-pea" | "human-or-page";
+type Principal = "read" | "caller" | "human" | "human-or-pea";
 export type PeRoutePermission = Principal | "admin" | "grant" | "operation" | "pair";
 type Owner = "history" | "pe" | "threads" | "share" | "pages" | "gateway" | "plugins";
 
@@ -164,7 +164,7 @@ export type PeApiSchemas = Record<
   | "routeViewOpenSchema"
   | "routeViewSetSchema"
   | "routeViewAckSchema"
-  | "pageChoiceSchema"
+  | "documentKeySchema"
   | "diagnosticBodySchema"
   | "actionAdmissionSchema"
   | "actionReceiptSchema"
@@ -177,7 +177,6 @@ export type PeApiSchemas = Record<
   | "familiesPartsSchema"
   | "familyRecordSchema"
   | "captureListSchema"
-  | "pageTargetReadingSchema"
   | "documentActTargetSchema"
   | "parsedDocViewSchema",
   z.ZodType
@@ -191,7 +190,7 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
   const routeViewSchema = schemas.routeViewSchema as S["routeViewSchema"];
   const routeViewSetSchema = schemas.routeViewSetSchema as S["routeViewSetSchema"];
   const routeViewAckSchema = schemas.routeViewAckSchema as S["routeViewAckSchema"];
-  const pageChoiceSchema = schemas.pageChoiceSchema as S["pageChoiceSchema"];
+  const documentKeySchema = schema("documentKeySchema");
   const feedbackSchema = z.strictObject({
     comment: z.string().trim().min(1).max(8000),
     url: z.string().max(2048),
@@ -737,11 +736,11 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
     "page.export": route(
       "POST",
       "/pages/:slug/export",
-      z.strictObject({}),
+      z.strictObject({ target: documentKeySchema.optional() }),
       z.unknown(),
-      "human-or-page",
+      "caller",
       "pages",
-      "human-or-page",
+      "caller",
       "asset",
     ),
     "page.publish": route(
@@ -753,29 +752,21 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "pages",
       "human-or-pea",
     ),
-    "page.target": route(
-      "GET",
-      "/pages/:slug/target",
-      none,
-      schemas.pageTargetReadingSchema as S["pageTargetReadingSchema"],
-      "read",
-      "pages",
-      "read",
-    ),
     "page.call": route(
       "POST",
       "/pages/:slug/call",
       z.strictObject({
         key: z.string().min(1),
         request: z.unknown().optional(),
+        target: documentKeySchema.optional(),
         expectedDocument: (
           schemas.documentActTargetSchema as S["documentActTargetSchema"]
         ).optional(),
       }),
       z.unknown(),
-      "human-or-page",
+      "caller",
       "pages",
-      "human-or-page",
+      "operation",
     ),
     "page.act": route(
       "POST",
@@ -783,14 +774,15 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       z.strictObject({
         key: z.string().min(1),
         input: z.unknown().optional(),
+        target: documentKeySchema.optional(),
         expectedDocument: (
           schemas.documentActTargetSchema as S["documentActTargetSchema"]
         ).optional(),
       }),
       object,
-      "human-or-page",
+      "caller",
       "pages",
-      "human-or-page",
+      "operation",
     ),
     "page.state": route("GET", "/pages/:slug/state", none, object, "read", "pages", "read"),
     "page.append": route(
@@ -820,19 +812,10 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
         text: z.string(),
       }),
       none,
-      "human-or-page",
+      "caller",
       "pages",
-      "human-or-page",
+      "caller",
       "json",
-    ),
-    "page.bind": route(
-      "PUT",
-      "/pe/pages/:slug/binding",
-      pageChoiceSchema,
-      object,
-      "human-or-pea",
-      "pages",
-      "human-or-pea",
     ),
   } as const;
   return peRoutes;

@@ -11,13 +11,6 @@ const field = <S extends z.ZodType>(schema: S, url: "push" | "replace") => ({ sc
 const personField = <S extends z.ZodType>(schema: S, url: "push" | "replace") => ({ schema, url, codec: jsonCodec(schema) });
 /** Every route's address, by route key. A row with `module` is a builtin declared in that web folder. */
 export const routeAddresses = {
-"bind": { path: "/bind" as const, title: "Bind", fields: {
-"query": personField((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","propertyNames":{"type":"string"},"additionalProperties":{"type":"string"}}) as z.ZodType<Immutable<{} & Record<string, string>>>).default({}), "replace"),
-"fragment": personField((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string"}) as z.ZodType<Immutable<string>>).default(""), "replace"),
-"page": personField(subjectSchema(1).default({"kind":"ids","ids":[]}), "push"),
-"view": personField((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"boolean"}) as z.ZodType<Immutable<boolean>>).default(false), "replace"),
-selected: {...personField(focusSelectionSchema,"replace"),agent:undefined}
-}, module: "pages-bind" },
 "chat": { path: "/pea" as const, title: "Pea", fields: {
 "threadSearch": { ...personField((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","default":{"v":1,"keywords":"","pills":[{"field":"scope","op":"=","value":"all"}]},"description":"JSON {v:1,keywords:string,pills:[{field,op:'=',value}]}. Literal keywords and equality pills. Fields: target, provider, state, unread, scope. Scope values: attention, all, archived.","type":"object","properties":{"v":{"type":"integer","minimum":-9007199254740991,"maximum":9007199254740991},"keywords":{"type":"string","maxLength":4000},"pills":{"maxItems":32,"type":"array","items":{"type":"object","properties":{"field":{"type":"string"},"op":{"type":"string"},"value":{"type":"string"}},"required":["field","op","value"]}}},"required":["v","keywords","pills"]}) as z.ZodType<Immutable<{"v": number; "keywords": string; "pills": Array<{"field": string; "op": string; "value": string}>}>>).default({"v":1,"keywords":"","pills":[{"field":"scope","op":"=","value":"all"}]}), "replace"), codec: listSearchCodec },
 "threadSort": { ...personField((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","default":"","type":"string","enum":["","recent","title"]}) as z.ZodType<Immutable<"" | "recent" | "title">>).default(""), "replace"), codec: textCodec },
@@ -95,6 +88,12 @@ selected: {...personField(focusSelectionSchema,"replace"),agent:undefined}
 "op": personField(subjectSchema(1).default({"kind":"ids","ids":[]}), "push"),
 selected: {...personField(focusSelectionSchema,"replace"),agent:undefined}
 }, module: "ops" },
+"page": { path: "/page" as const, title: "Page", fields: {
+"query": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","propertyNames":{"type":"string"},"additionalProperties":{"type":"string"}}) as z.ZodType<Immutable<{} & Record<string, string>>>).default({}), "replace"),
+"fragment": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string"}) as z.ZodType<Immutable<string>>).default(""), "replace"),
+"page": field(subjectSchema(1).default({"kind":"ids","ids":[]}), "push"),
+selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
+}, agent: { policy: "Choose Page through page, using the module's local identities." }, module: "page" },
 "pods": { path: "/pods" as const, title: "Pods", fields: {
 "runs": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","enum":["member","pod"]}) as z.ZodType<Immutable<"member" | "pod">>).default("member"), "replace"),
 "member": field(subjectSchema(1).default({"kind":"ids","ids":[]}), "push"),

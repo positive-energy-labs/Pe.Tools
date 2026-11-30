@@ -1,8 +1,7 @@
 import { z } from "zod";
-import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
+import { documentActTargetSchema } from "./document-key.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
 import { pageKeySchema } from "./contribution.ts";
-import { executionTargetSchema } from "./target.ts";
 
 /* ── Caller identity (ADR 0017 D2) ───────────────────────────────────────────────────── */
 
@@ -59,12 +58,6 @@ export const sameCaller = (a: Caller | null | undefined, b: Caller | null | unde
 /** Why a crossing was admitted; stored on the receipt and rechecked at every step begin (D4). */
 export const basisSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("human") }),
-  z.strictObject({
-    kind: z.literal("person-pin"),
-    page: pageKeySchema,
-    boundBy: z.literal("human"),
-    lifetime: documentActTargetSchema,
-  }),
   /** Document scope is rechecked at step begin; release must survive its own close. */
   z.strictObject({
     kind: z.literal("acquisition"),
@@ -112,8 +105,6 @@ export const refusalCodes = [
   "acquisition.changed-after-handover",
   "lifecycle.ungranted-documents",
   "script.ungranted-documents",
-  "page.unbound",
-  "page.binding-not-yours",
   "stale-fence",
   "page.use-page-door",
   "wrong-model",
@@ -141,66 +132,6 @@ export const refusalSchema = z.strictObject({
   lifetime: documentActTargetSchema.optional(),
 });
 export type Refusal = z.infer<typeof refusalSchema>;
-
-export const pageChoiceSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("pinned"), key: documentKeySchema }),
-  z.strictObject({ kind: z.literal("none") }),
-]);
-export type PageChoice = z.infer<typeof pageChoiceSchema>;
-
-/**
- * A Page's binding record, host-written to `binding.json` in the Page's machine-state folder
- * (never in the Page's own folder: a binding names a local document). Named slots let a
- * cross-document report bind several documents later; wave 1 builds and renders `default` only.
- * `boundBy` names who set each slot: a human's pin consents to the Page's writes on that
- * document (ADR 0043). A slot with no entry was not bound by a human.
- */
-export const pageBindingSchema = z.strictObject({
-  slots: z.object({ default: pageChoiceSchema }).catchall(pageChoiceSchema),
-  boundBy: z.record(z.string(), z.enum(["human", "agent"])).default({}),
-  pinLifetimes: z.record(z.string(), documentActTargetSchema).default({}),
-});
-export type PageBinding = z.infer<typeof pageBindingSchema>;
-export const unboundPage: PageBinding = {
-  slots: { default: { kind: "none" } },
-  boundBy: {},
-  pinLifetimes: {},
-};
-
-/** What a write from a Page's slot would do now, decided as its act door decides. */
-export type PageWrite = { kind: "human" } | { kind: "pea" } | { kind: "read"; refusal: Refusal };
-/** `GET /pages/<slug>/target`: one slot, resolved against the live Revits. Never a guess. */
-export const pageTargetReadingSchema = z.object({
-  page: z.string(),
-  slot: z.literal("default"),
-  binding: pageChoiceSchema,
-  resolution: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("refused"), reason: z.literal("wrong-model"), message: z.string() }),
-    z.object({ kind: z.literal("resolved"), target: executionTargetSchema }),
-    z.object({ kind: z.literal("checking") }),
-    z.object({ kind: z.literal("failed"), message: z.string() }),
-    z.object({
-      kind: z.literal("choose"),
-      reason: z.enum([
-        "missing",
-        "several-targets",
-        "session-gone",
-        "document-closed",
-        "wrong-document-kind",
-        "ambiguous",
-      ]),
-    }),
-  ]),
-  document: z.object({ key: documentKeySchema, title: z.string() }).nullable(),
-  write: z
-    .discriminatedUnion("kind", [
-      z.object({ kind: z.literal("human") }),
-      z.object({ kind: z.literal("pea") }),
-      z.object({ kind: z.literal("read"), refusal: refusalSchema }),
-    ])
-    .nullable(),
-});
-export type PageTargetReading = z.output<typeof pageTargetReadingSchema>;
 
 export const shellTimelineActorSchema = z.discriminatedUnion("kind", [
   callerSchema.options[0],

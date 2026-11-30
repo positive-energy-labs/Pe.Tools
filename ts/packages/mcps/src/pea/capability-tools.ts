@@ -56,13 +56,9 @@ import {
   declaredScriptRun,
   parseRouteKey,
   settingsRouteState,
-  pageChoiceSchema,
-  pageSlugOf,
-  pageTargetReadingSchema,
   type Capability,
   type CapabilityCatalog,
   type DocumentRequest,
-  type DocumentKey,
 } from "@pe/agent-contracts";
 import {
   HostRpcCaller,
@@ -286,7 +282,7 @@ export const peRead = createTool({
 export const peDo = createTool({
   id: "pe_do",
   description:
-    "Publish a Page with {kind: 'page', slug, title, html, width?}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Commands run without asking the user. A result that says held means the act is the person's (synchronize with central, or save over or discard a project document's state): nothing was done and nobody declined, so say what is waiting on them and continue. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. External devices and Pages retain separate admission. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
+    "Publish a Page with {kind: 'page', slug, title, html, width?}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Commands run without asking the user. A result that says held means the act is the person's (synchronize with central, or save over or discard a project document's state): nothing was done and nobody declined, so say what is waiting on them and continue. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. Pages act as Pea does on the document their request names. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
   inputSchema: peDoInputSchema,
   toModelOutput: (output) => {
     const parsed = pagePublicationResultSchema.safeParse(output);
@@ -541,7 +537,7 @@ async function executeTool(
       .strictObject({ after: z.number().int().nonnegative().optional() })
       .safeParse(coerceJsonObject(input.input)).success
   )
-    return refuse(row.key, "pe_read reads a Page; use pe_do for an event or binding.");
+    return refuse(row.key, "pe_read reads a Page; use pe_do to append an event.");
   const refusal = gate(row);
   if (refusal) return refuse(row.key, refusal);
   // TODO: docs/features/routes/LEDGER.md#s7-eaaaf0f792 a temporary document needs an owner that releases it when the harness turn ends.
@@ -650,37 +646,19 @@ async function dispatch(
         ok: response.ok,
         result: await response.json(),
       });
-      // pe_do is the Page shelf's event/binding door; these cross their original host checks.
-      if (!Object.hasOwn(payload, "event") && !Object.hasOwn(payload, "binding")) {
-        const cursor = z
-          .strictObject({ after: z.number().int().nonnegative().optional() })
+      if (Object.hasOwn(payload, "event")) {
+        const { event } = z
+          .strictObject({ event: z.record(z.string(), z.unknown()) })
           .parse(payload);
-        const [state, target] = await Promise.all([
-          client.response("page.state", { params, query: cursor }).then(read),
-          client.response("page.target", { params }).then(read),
-        ]);
-        return {
-          ok: state.ok && target.ok,
-          target: scopeTarget,
-          result: { ...state.result, target: target.result },
-        };
+        const answer = await read(await client.response("page.append", { params, body: event }));
+        return { ...answer, target: { session: null } };
       }
-      const action = z
-        .union([
-          z.strictObject({ binding: pageChoiceSchema }),
-          z.strictObject({ event: z.record(z.string(), z.unknown()) }),
-        ])
-        .parse(coerceJsonObject(input.input));
-      const bound = "binding" in action ? null : await pageRunTarget(row.key);
-      const answer = await read(
-        "binding" in action
-          ? await client.response("page.bind", { params, body: action.binding })
-          : await client.response("page.append", { params, body: action.event }),
-      );
-      return {
-        ...answer,
-        target: bound ? { session: null, documentKey: bound.key } : { session: null },
-      };
+      // Without an event this is pe_read: the Page's shared state.
+      const cursor = z
+        .strictObject({ after: z.number().int().nonnegative().optional() })
+        .parse(payload);
+      const state = await read(await client.response("page.state", { params, query: cursor }));
+      return { ...state, target: scopeTarget };
     }
     case "skill":
     case "member": {
@@ -1021,19 +999,6 @@ function scriptResultForModel(result: HostOperationCallResult): unknown {
     action: { id: action.id, state: action.state },
     fullReceipt: { key: "op:action.read", input: { id: action.id } },
   };
-}
-
-async function pageRunTarget(page: string): Promise<{ key: DocumentKey } | null> {
-  const slug = pageSlugOf(page);
-  if (!slug) throw Error("Expected a canonical Page key");
-  const response = await createPeClient(base(), fetch).response("page.target", {
-    params: { slug },
-  });
-  if (!response.ok) throw Error(`Page target unavailable: ${await response.text()}`);
-  const reading = pageTargetReadingSchema.parse(await response.json());
-  const resolution = reading.resolution;
-  if (resolution.kind !== "resolved" || resolution.target.kind !== "document") return null;
-  return { key: resolution.target.key };
 }
 
 async function operationTarget(

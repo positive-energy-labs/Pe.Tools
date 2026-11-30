@@ -111,7 +111,7 @@ function ProseLink({ node: _node, href, ...props }: React.ComponentProps<"a"> & 
         )
           return;
         event.preventDefault();
-        void shell.open("bind", page.page, {});
+        void shell.open("page", page.page, page.carry);
       }}
     />
   );

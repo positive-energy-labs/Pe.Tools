@@ -1,9 +1,9 @@
 /* pe.js — a page's doors into Revit. One script tag, one global:
  *
  *   <script src="/pages/pe.js"></script>
- *   await pe.target();                                   // the document this page's binding names: { key, title }
+ *   await pe.target();                                   // the document of this Page's address: { title, kind }, or null
  *   await pe.find("show elements");                      // the host's catalog ranked by words → [{ key, kind, title, description }]
- *   await pe.read("revit.context.summary");              // run a read on the bound document; the answer is the op's response
+ *   await pe.read("revit.context.summary");              // run a read on the Page's document; the answer is the op's response
  *   const expectedDocument = await pe.documentAct();    // capture before reading or preparing inputs for this opening
  *   await pe.do("revit.context.show-elements", { elementIds: [1234] }, expectedDocument);
  *   await pe.script("./checks/census.csx", { input: { level: "L2" }, expectedDocument });
@@ -16,10 +16,11 @@
  *   await pe.diff({ script: "./heals/taps.csx", expectedDocument }, ["Mark"]);
  *
  * `find`, `read` and `do` are the same words and keys as Pea's `pe_find`, `pe_read` and `pe_do`. The host knows which
- * page is calling from the page's own path (`pe.page` is the key it minted) and which document from the page's
- * binding, set with the chip in SPA chrome (Bind… opens the picker in the app). A page never names its own origin or
- * target. Reads run on the bound document; a write runs as this page under the binding: a person's pin consents to writes on that open document. Anything the host refuses is thrown with
- * the host's words and shown across the top of the page.
+ * page is calling from the page's own path (`pe.page` is the key it minted) and which document from the Page's
+ * address: the `target` in its URL, the document the app's top bar shows for it (ADR 0062). `pe.doc` is that key, or
+ * null for a Page opened on no document; every door request sends it. A Page acts as Pea does; the receipt names the
+ * Page and the document. Anything the host refuses is thrown with the host's words: shown across the top of the page
+ * when it stands alone, and posted to the app when it is framed there.
  *
  * The host refuses a browser request that does not name the runtime that served the page. Every door here names
  * it; a page's own request to its host goes through `pe.fetch(url, init)` (same signature as `fetch`).
@@ -100,14 +101,10 @@
     const pe = {
       exported,
       page: exported.page,
-      doc: exported.document,
+      doc: exported.document?.key ?? null,
       kitReady: Promise.resolve(null),
     };
-    pe.target = async (...selector) => {
-      if (selector.length) throw Error("An exported Page cannot select another document");
-      if (!pe.doc) throw Error("This export has no document reading");
-      return pe.doc;
-    };
+    pe.target = async () => exported.document && { title: exported.document.title };
     installPageState(pe, {
       load: async () => ({ seq: exported.events.at(-1)?.seq ?? 0, events: exported.events }),
       publish: async () => {},
@@ -132,15 +129,18 @@
       (typeof document !== "undefined" &&
         document.querySelector?.('meta[name="pe-page"]')?.getAttribute("content")) ||
       null,
-    /** The bound document `{ key, title }`, after `pe.target()`. The key is stable across a close and a reopen. */
-    doc: null,
     /** The whole record of the last script run: `{ status, diagnostics, output, artifacts, data, … }`. */
     lastRun: null,
   };
+  /** The document key of this Page's address (ADR 0062), or null. It never changes while the Page runs. */
+  const target = new URLSearchParams(location.search).get("target");
+  Object.defineProperty(pe, "doc", { value: target, enumerable: true });
   const pageInput = (body) => ({
     params: { slug: pe.slug },
     ...(body === undefined ? {} : { body }),
   });
+  /** A door request names the address's document, as Pea's tool calls name theirs. */
+  const doorInput = (body) => pageInput(target === null ? body : { ...body, target });
   /** `fetch` that names this page's runtime on same-origin requests; the host refuses a browser request without it. */
   pe.fetch = (input, init = {}) => {
     const url = new URL(
@@ -239,9 +239,9 @@
     }
   };
   /**
-   * The host's own refusal, word for word, is the error message. A door refusal (`refusal.code`, e.g. `grant.required`,
-   * `page.unbound`) or a binding that names no one document (`resolution`, `choose: ambiguous`) is also shown on the
-   * page and carried on the error as `code`, `refusal` and `resolution`.
+   * The host's own refusal, word for word, is the error message. A door refusal (`refusal.code`, e.g. `stale-fence`)
+   * or a target that names no one open document (`resolution`, `choose: ambiguous`) is also shown and carried on the
+   * error as `code`, `refusal` and `resolution`.
    */
   const fail = async (r, body) => {
     const b = body === undefined ? await r.text().catch(() => "") : body;
@@ -283,46 +283,24 @@
     return body;
   };
 
-  /** The host's reading of this page's default slot: binding, resolution, document, and what a write would do. */
-  const readTarget = async () => {
-    const reading = await json(
-      await whenDiscovered(() => client.response("page.target", pageInput())),
-    );
-    pe.doc = reading.document;
-    return reading;
+  /** The address's document as the host resolves it now: `{ title, kind }`, or null when the Page names none. */
+  pe.target = async () => {
+    if (target === null) return null;
+    const { document } = await pe.read("revit.context.summary");
+    return { title: document.title, kind: document.isFamilyDocument ? "family" : "project" };
   };
 
-  /**
-   * The document this page's binding names, as the host resolves it now; sets `pe.doc`. A binding that names no one
-   * document (no binding, a pinned file open twice or closed) is thrown as a
-   * `PeTargetRefusal` with the resolver's word as `code` (`ambiguous`, `document-closed`, `session-gone`, `missing`)
-   * and shown on the page; nothing is ever picked for it. Bind the page from the chip.
-   */
-  pe.target = async (...selector) => {
-    // A page no longer names its target; a selector here would be silently ignored, so it is refused.
-    if (selector.length)
-      throw new Error(
-        "pe.target takes no selector: the page's binding names its document (Bind… on the chip)",
-      );
-    const reading = await readTarget();
-    if (reading.resolution.kind === "resolved") return pe.doc;
-    const code = reading.resolution.reason || reading.resolution.kind;
-    const error = new Error(
-      reading.resolution.message ||
-        `pe.target: this page's binding names no one document (${code}). Bind it from the chip.`,
-    );
-    Object.assign(error, { name: "PeTargetRefusal", code, resolution: reading.resolution });
-    banner(error.message);
-    throw error;
-  };
-
-  /** Capture the bound document's exact lifetime for a read or a deferred edit. */
+  /** Capture the exact opening of the address's document, for a read or a deferred edit. */
   pe.documentAct = async () => {
-    const reading = await readTarget();
-    const target = reading.resolution?.target;
-    if (target?.kind !== "document" || !target.fence)
-      throw new Error("The binding names no exact document opening. Bind it from the chip.");
-    return { key: target.key, fence: target.fence };
+    if (target === null) throw new Error("This Page was opened on no document.");
+    const r = await whenDiscovered(() =>
+      client.response("page.call", doorInput({ key: "revit.context.summary", request: {} })),
+    );
+    if (!r.ok) return fail(r);
+    const key = r.headers.get("x-pe-resolved-document-key");
+    const fence = r.headers.get("x-pe-resolved-fence");
+    if (!key || !fence) throw new Error(`The host named no exact opening of ${target}.`);
+    return { key: decodeURIComponent(key), fence: JSON.parse(decodeURIComponent(fence)) };
   };
 
   /** Compare two acts without turning a document address into an act. */
@@ -342,7 +320,7 @@
   pe.find = async (words = "", { kind } = {}) => {
     const q = new URLSearchParams({ query: words });
     if (kind) q.set("kind", kind);
-    if (pe.doc) q.set("target", pe.doc.key);
+    if (target !== null) q.set("target", target);
     const { capabilities } = await json(
       await whenDiscovered(() =>
         client.response("capabilities.find", { query: Object.fromEntries(q) }),
@@ -356,18 +334,18 @@
     }));
   };
 
-  /** Run a read on the bound document (`/pages/<slug>/call`). A mutation is refused here by the host; use `pe.do`. */
+  /** Run a read on the address's document (`/pages/<slug>/call`). A mutation is refused here by the host; use `pe.do`. */
   pe.read = async (key, request = {}, expectedDocument) =>
     json(
       await whenDiscovered(() =>
-        client.response("page.call", pageInput({ key, request, expectedDocument })),
+        client.response("page.call", doorInput({ key, request, expectedDocument })),
       ),
     );
 
   /** One act as this page (`/pages/<slug>/act`), waited until its receipt settles; answers the settled row. */
   const act = async (key, input, expectedDocument) => {
     let row = await json(
-      await sendAct(() => client.response("page.act", pageInput({ key, input, expectedDocument }))),
+      await sendAct(() => client.response("page.act", doorInput({ key, input, expectedDocument }))),
     );
     const id = row.id;
     while (row.state === "running") {
@@ -381,9 +359,8 @@
   };
 
   /**
-   * Run any op. A read answers at once on the bound document; a mutation runs as this page through
-   * `/pages/<slug>/act`, under the binding (a person's pin or an acquired document), and this
-   * waits until its receipt settles. The answer is the op's response either way. A script key
+   * Run any op. A read answers at once on the address's document; a mutation runs as this page through
+   * `/pages/<slug>/act` and waits until its receipt settles. The answer is the op's response either way. A script key
    * (`script:@sample-pod/src/Census.cs`) is `pe.script(key, input)`: the same call, the same answer.
    */
   pe.do = async (key, input = {}, expectedDocument) => {
@@ -394,12 +371,12 @@
       });
     // `/call` never dispatches a mutation, so asking it again is safe; `act` below is sent once.
     const r = await whenDiscovered(() =>
-      client.response("page.call", pageInput({ key, request: input, expectedDocument })),
+      client.response("page.call", doorInput({ key, request: input, expectedDocument })),
     );
     if (r.ok) return json(r);
     const wire = await r.json().catch(() => null);
     const answer = wire?.error?.details ?? wire;
-    // Only "this is a mutation" moves on to act; a binding that names no one document stops here.
+    // Only "this is a mutation" moves on to act; a target that names no one document stops here.
     if (!(r.status === 409 && answer && answer.notDispatched && !answer.resolution))
       return fail(r, answer ?? "");
     const row = await act(key, input, expectedDocument);
@@ -715,7 +692,14 @@
       whenDiscovered(() =>
         client.response("page.state", { ...pageInput(), query: { after } }),
       ).then(json),
-    append: (event) => sendAct(() => client.response("page.append", pageInput(event))).then(json),
+    // The host stamps each row with this Place's document: two Places of one Page share the log.
+    append: (event) =>
+      sendAct(() =>
+        client.response("page.append", {
+          ...pageInput(event),
+          query: target === null ? {} : { target },
+        }),
+      ).then(json),
     publish: async (projection) => {
       const r = await whenDiscovered(() => client.response("page.text", pageInput(projection)));
       if (r.status === 409) return; // Another tab published a newer prefix; its text wins.

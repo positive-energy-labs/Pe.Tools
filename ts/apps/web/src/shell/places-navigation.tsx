@@ -197,10 +197,10 @@ function withTarget(link: string, target: string | null | undefined) {
   return `${query.pathname}${query.search}`;
 }
 
-/** Reuse only an exact target/work binding; published Pages also bind their page id. */
+/** Reuse only an exact target/work binding; a Page Place is also its Page (ADR 0062). */
 const bindingOf = (route: string, link: string) => {
   const { target, work } = placeCarry(route, link);
-  const page = route === "bind" ? routeAddress("bind").read(params(link)).page.page : null;
+  const page = route === "page" ? routeAddress("page").read(params(link)).page.page : null;
   return JSON.stringify([target ?? null, work ?? null, page]);
 };
 

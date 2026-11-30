@@ -70,29 +70,6 @@ test("command via submits the original admission and never calls a route", async
   expect(transport.fetch).not.toHaveBeenCalled();
 });
 
-test("Page binding uses its route and answers without inventing an action receipt", async () => {
-  const transport = ports({ bound: true });
-  const result = await sendCommand(
-    handle("page.bind"),
-    {
-      id: "request-a",
-      key: "page.bind",
-      target,
-      input: { slug: "page a", binding: { target: target.key } },
-    },
-    transport,
-  );
-  expect(transport.submit).not.toHaveBeenCalled();
-  expect(transport.fetch).toHaveBeenCalledWith(
-    "/pe/pages/page%20a/binding",
-    expect.objectContaining({
-      method: "PUT",
-      body: JSON.stringify({ target: target.key }),
-    }),
-  );
-  expect(result).toEqual({ state: "answered", result: { bound: true } });
-});
-
 test("native read route sends only the opaque document key", async () => {
   const transport = ports({ rows: [] });
   transport.fetch.mockResolvedValueOnce(

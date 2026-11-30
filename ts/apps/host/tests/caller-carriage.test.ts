@@ -186,16 +186,10 @@ test("the scope, Page and route-state doors carry their caller through the real 
     expect(answer.code, answer.text).not.toBe("human.only");
   };
   try {
-    // PUT /pe/pages/:slug/binding: a person binds; a Page never binds itself.
-    const binding = "/pe/pages/carriage/binding";
-    expect((await at("PUT", binding, {}, { kind: "none" })).code).toBe("context.missing");
-    expect((await at("PUT", binding, page, { kind: "none" })).status).toBe(403);
-    const bound = await at("PUT", binding, human, { kind: "none" });
-    expect(bound.status, bound.text).toBe(200);
-    // POST /pages/:slug/act: the Page or a person; Pea would borrow a binding.
+    // POST /pages/:slug/act: the Page, a person or Pea (ADR 0062); anonymous never.
     const act = "/pages/carriage/act";
     expect((await at("POST", act, {}, { key: "x" })).code).toBe("context.missing");
-    expect((await at("POST", act, pea, { key: "x" })).code).toBe("page.binding-not-yours");
+    humanReached(await at("POST", act, pea, { key: "x" }));
     humanReached(await at("POST", act, human, { key: "x" }));
     humanReached(await at("POST", act, page, { key: "x" }));
     // C2 bounds only agent events; a person and a Page keep their own vocabulary.

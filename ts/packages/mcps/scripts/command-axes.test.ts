@@ -100,7 +100,7 @@ test("Takeoffs native model writes have a generated plan and the existing write 
 });
 
 test("direct handles select targets and bind Work from the same command declaration", () => {
-  for (const key of ["page.bind", "ops.read", "action.cancel"])
+  for (const key of ["ops.read", "action.cancel"])
     expect(commandTarget(key, {})).toEqual({ kind: "host" });
   const ref = fixtureDocumentKey("s/o");
   const work = {

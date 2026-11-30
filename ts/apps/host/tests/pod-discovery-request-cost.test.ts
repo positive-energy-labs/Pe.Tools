@@ -198,7 +198,7 @@ test("an existing Page never becomes not-found during its lifecycle reinstall", 
       undefined,
       stateFixture(join(root, "state")),
     );
-    const response = handler(new Request("http://host/pages/requested--hello/target"));
+    const response = handler(new Request("http://host/pages/requested--hello/state"));
     await new Promise((ok) => setTimeout(ok, 100));
     gate.resolve();
     expect((await response).status).toBe(200);
