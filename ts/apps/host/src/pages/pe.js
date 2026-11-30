@@ -844,7 +844,8 @@
    * dropdown with the HTML `popover` attribute and nothing else: while the Page holds the keyboard and an open popover
    * reaches below the strip, native lifts this same WebView (no reload) into a taller window over the canvas, down to
    * the lowest open popover (at most 320px). It drops back when none reaches below or the keyboard leaves the Page,
-   * and then closes the Page's open popovers, so a Page's `toggle` handler is its one close path.
+   * and then closes the Page's open popovers, so a Page's `toggle` handler is its one close path. While lifted, the
+   * root keeps the strip's height, so a Page laid out in % of it (not vh) does not move.
    */
   if (
     window.top === window &&
@@ -853,7 +854,16 @@
   ) {
     const native = window.chrome.webview;
     const open = new Set();
+    const root = document.documentElement.style;
     let reach = 0;
+    let strip = innerHeight;
+    const pin = () => {
+      const lifted = reach > strip && innerHeight > strip;
+      if (!lifted) strip = innerHeight;
+      for (const property of ["height", "min-height", "max-height"])
+        if (lifted) root.setProperty(property, `${strip}px`, "important");
+        else root.removeProperty(property);
+    };
     const report = () => {
       const bottom = Math.ceil(
         Math.max(0, ...[...open].map((el) => el.getBoundingClientRect().bottom)),
@@ -861,6 +871,10 @@
       if (bottom !== reach)
         native.postMessage({ kind: "pe.strip-extent", height: (reach = bottom) });
     };
+    addEventListener("resize", () => {
+      pin();
+      report();
+    });
     let sizes;
     document.addEventListener(
       "toggle",

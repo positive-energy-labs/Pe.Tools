@@ -24,6 +24,13 @@ test("a strip Page reports how far its open popovers reach and closes them when 
       Request,
     });
     Object.defineProperty(window, "crypto", { value: globalThis.crypto });
+    let height = 68;
+    Object.defineProperty(window, "innerHeight", { get: () => height });
+    const resize = (to: number) => {
+      height = to;
+      window.dispatchEvent(new window.Event("resize"));
+    };
+    const pinned = () => window.document.documentElement.style.getPropertyValue("min-height");
     window.eval(pageLibrary("/pages/pe.js")!);
     const menu = window.document.getElementById("menu")!;
     menu.getBoundingClientRect = () => ({ bottom: 239.4 }) as DOMRect;
@@ -34,7 +41,13 @@ test("a strip Page reports how far its open popovers reach and closes them when 
     toggle("open");
     expect(native.postMessage.mock.calls).toEqual([[{ kind: "pe.strip-extent", height: 240 }]]);
     expect(observed.has(menu)).toBe(true);
+    // Lifted: the root keeps the strip's height, so base.css's min-height: 100% does not re-center the Page.
+    resize(240);
+    expect(pinned()).toBe("68px");
+    expect(native.postMessage).toHaveBeenCalledOnce();
 
+    resize(68);
+    expect(pinned()).toBe("");
     native.dispatchEvent(
       new window.MessageEvent("message", { data: { kind: "pe.strip-collapsed" } }),
     );

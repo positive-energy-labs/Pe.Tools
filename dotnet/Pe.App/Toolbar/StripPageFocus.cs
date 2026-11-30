@@ -53,11 +53,11 @@ internal sealed class StripPageFocus {
     internal static void Keep(nint webViewWindow) => _ = SetFocus(webViewWindow);
 
     internal void OnWebMessageReceived(
-        ToolbarPageView page, nint stripWindow, CoreWebView2WebMessageReceivedEventArgs args
+        ToolbarPageView page, nint webViewWindow, CoreWebView2WebMessageReceivedEventArgs args
     ) {
         if (!page.IsCurrentPage(args.Source) ||
             !page.IsCurrentPage(page.CoreWebView2?.Source) || !IsFocusReturn(args.WebMessageAsJson)) return;
-        this.Restore(stripWindow);
+        this.Restore(webViewWindow);
     }
 
     internal void Restore(nint webViewWindow) {

@@ -31,13 +31,17 @@ internal sealed class RibbonHwndVisibility : IDisposable {
             : null;
 
     // A hosted window paints its own background (black when unset); match the ribbon panel it sits in, in either theme.
+    // The nearest opaque brush is the one drawn behind the strip: in Revit's dark theme that is a panel border's
+    // gradient, while the panel control further up keeps a light solid brush that the gradient covers.
     internal Brush? PanelBackground() {
         for (DependencyObject? node = this._host; node is not null; node = VisualTreeHelper.GetParent(node)) {
             var brush = node switch {
                 System.Windows.Controls.Panel panel => panel.Background, Border border => border.Background,
                 System.Windows.Controls.Control control => control.Background, _ => null
             };
-            if (brush is SolidColorBrush { Color.A: 255 }) return brush;
+            if (brush is SolidColorBrush { Color.A: 255 } ||
+                (brush is GradientBrush { GradientStops: var stops } && stops.All(stop => stop.Color.A == 255)))
+                return brush;
         }
         return null;
     }

@@ -205,7 +205,8 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             return;
         }
         if (message["kind"] is JValue { Value: "pe.focus-return" }) {
-            this._owner.Focus.OnWebMessageReceived(page, window.Handle, args);
+            // The WebView's own window, not the strip's: a lifted Page lives in the popover window.
+            this._owner.Focus.OnWebMessageReceived(page, page.Handle, args);
             return;
         }
         if (message["kind"] is not JValue { Value: "pe.pane-open" } ||
