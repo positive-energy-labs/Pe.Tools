@@ -131,7 +131,6 @@ async function fixture(withPage = false) {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             key: command,
-            target: selectedAct.key,
             expectedDocument: selectedAct,
             input: {
               work: {

@@ -137,39 +137,6 @@ describe("pages", () => {
     });
   });
 
-  it("a plain navigation with no target records the sole open document, and none of two", async () => {
-    const session = (id: string, address: string): LiveSession => ({
-      session: id,
-      documents: [
-        {
-          openId: id,
-          key: fixtureDocumentKey(address),
-          fence: fixtureFence({ incarnationId: id, openId: id }),
-          title: id,
-          address,
-          isFamilyDocument: false,
-          isActive: true,
-        },
-      ],
-    });
-    const one = await pagesRoot({
-      sessions: async () => [session("S1", "C:\\A.rvt")],
-      forward: async () => Response.json({}),
-    });
-    const sole = await one.fetch("/pages/todo/", { headers: { "sec-fetch-dest": "document" } });
-    const soleAt = new URL(sole.headers.get("location")!, "http://host");
-    expect(routeAddress("page").read(Object.fromEntries(soleAt.searchParams)).carry).toEqual({
-      target: fixtureDocumentKey("C:\\A.rvt"),
-    });
-    const two = await pagesRoot({
-      sessions: async () => [session("S1", "C:\\A.rvt"), session("S2", "C:\\Other.rvt")],
-      forward: async () => Response.json({}),
-    });
-    const many = await two.fetch("/pages/todo/", { headers: { "sec-fetch-dest": "document" } });
-    const manyAt = new URL(many.headers.get("location")!, "http://host");
-    expect(routeAddress("page").read(Object.fromEntries(manyAt.searchParams)).carry).toEqual({});
-  });
-
   it("lists and serves a package's pages as <id>--<page>, keyed by manifest id, state outside the pod", async () => {
     const { root, pods, state: stateRoot, fetch } = await pagesRoot();
     const folder = join(pods, "duct-kit-v1");
