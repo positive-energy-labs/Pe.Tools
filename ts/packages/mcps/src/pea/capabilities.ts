@@ -94,15 +94,24 @@ export function buildCapabilities(sources: CapabilitySources): Capability[] {
   ];
 }
 
-const CATALOG_TTL_MS = 30_000;
 // SDK resolution allows 30 s before native catalog dispatch; host-only sources keep their 2 s budget.
 const NATIVE_CATALOG_BUDGET_MS = 60_000;
+// A failed recents read retries after this long instead of the recents' own cadence.
+const RECENTS_RETRY_MS = 30_000;
+// ponytail: scopes are few (the toolbar's, Pea's, a Page's document); the oldest goes past this bound.
+const CATALOG_SCOPES = 8;
 
 export interface CapabilityCatalogSource {
   /** The catalog for an SDK selection or an exact private attachment. */
   read(scope?: HostSessionScope, revalidateRevit?: boolean): Promise<CapabilityCatalog>;
-  /** Drop every cached catalog; the host calls this when a Revit session connects or leaves. */
-  invalidate(): void;
+  /**
+   * A change signal: a Revit session connected or left, or Pods or skills changed. Every cached
+   * list keeps serving while one refresh per scope runs in the background. Settles when every
+   * refresh has landed or failed (a failure is logged and the last list stays served).
+   */
+  invalidate(): Promise<void>;
+  /** Called when a refresh lands with a list that differs from the one it replaces. */
+  observe(listener: () => void): () => void;
 }
 
 export type CapabilityContent = Pick<
@@ -114,7 +123,22 @@ export type CapabilityContent = Pick<
   sourceDiagnostics?: { packages: string[]; skills: string[] };
 };
 
-/** Native metadata is scoped; every scope shares the same admitted content snapshot. */
+type ScopedCatalog = Omit<CapabilityCatalog, "machine">;
+type ScopedEntry = {
+  scope: HostSessionScope;
+  catalog?: ScopedCatalog;
+  /** A change signal arrived since the last refresh began. */
+  stale: boolean;
+  refresh?: Promise<ScopedCatalog>;
+};
+/** What a reader sees change; the read's own clock (`at`) is not part of it. */
+const listedContent = ({ at: _at, ...catalog }: ScopedCatalog) => JSON.stringify(catalog);
+
+/**
+ * Native metadata is scoped; every scope shares the same admitted content snapshot. Each scope's
+ * list is stale-while-revalidate: only a scope with no list yet waits for a read (owner ruling,
+ * toolbar-20261130: the list barely churns, so show the last one and update it in place).
+ */
 export function createCapabilityCatalogSource(options: {
   hostBaseUrl: string;
   registrations: readonly RouteRegistration[];
@@ -130,14 +154,59 @@ export function createCapabilityCatalogSource(options: {
 }): CapabilityCatalogSource {
   const base = options.hostBaseUrl.replace(/\/$/, "");
   const routes = options.registrations.map((registration) => registration.spec);
-  const cache = new Map<string, { at: number; catalog: Omit<CapabilityCatalog, "machine"> }>();
+  const cache = new Map<string, ScopedEntry>();
+  const listeners = new Set<() => void>();
   const recents = recentsSource(base);
+  // One refresh per scope; a signal during it runs one more before the list is published.
+  const refresh = (key: string, entry: ScopedEntry) =>
+    (entry.refresh ??= (async () => {
+      try {
+        let next: ScopedCatalog;
+        do {
+          entry.stale = false;
+          next = await readScoped(entry.scope);
+        } while (entry.stale);
+        const changed = entry.catalog && listedContent(entry.catalog) !== listedContent(next);
+        entry.catalog = next;
+        // No signal says when a source that did not answer recovers: the next read retries it.
+        entry.stale = Object.values(next.sources).some(
+          (status) =>
+            status.startsWith("did not answer") || status.startsWith("bridge catalog unavailable"),
+        );
+        if (changed && cache.get(key) === entry) for (const listener of listeners) listener();
+        return next;
+      } catch (error) {
+        entry.stale = true;
+        if (!entry.catalog) cache.delete(key);
+        throw error;
+      } finally {
+        entry.refresh = undefined;
+      }
+    })());
+  const revalidate = (key: string, entry: ScopedEntry) =>
+    refresh(key, entry).then(
+      () => {},
+      (error) => console.error("capabilities: refresh failed; serving the last list", error),
+    );
   return {
-    invalidate: () => cache.clear(),
+    invalidate: async () => {
+      await Promise.all(
+        [...cache].map(([key, entry]) => {
+          entry.stale = true;
+          return revalidate(key, entry);
+        }),
+      );
+    },
+    observe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
     // Recents are the machine's, not the scope's: one source, its own cache and budget.
     read: async (scope = {}, revalidateRevit = false) => {
       const [scoped, recent, machine, pages, revit] = await Promise.all([
-        readScoped(scope),
+        cached(scope),
         recents(),
         options.machine(),
         options.pages?.(scope).catch((error) => {
@@ -174,15 +243,23 @@ export function createCapabilityCatalogSource(options: {
     },
   };
 
-  async function readScoped(scope: HostSessionScope): Promise<Omit<CapabilityCatalog, "machine">> {
+  function cached(scope: HostSessionScope): Promise<ScopedCatalog> {
     // Live registrations key the cache, so a trusted, replaced or withdrawn route is never served stale.
-    const cacheKey = JSON.stringify([
+    const key = JSON.stringify([
       scope,
       (options.admittedRoutes?.() ?? []).map(({ work: _work, ...view }) => view),
     ]);
-    const hit = cache.get(cacheKey);
-    if (hit && Date.now() - hit.at < CATALOG_TTL_MS) return hit.catalog;
+    let entry = cache.get(key);
+    if (!entry) {
+      cache.set(key, (entry = { scope, stale: true }));
+      if (cache.size > CATALOG_SCOPES) cache.delete(cache.keys().next().value!);
+    }
+    if (!entry.catalog) return refresh(key, entry);
+    if (entry.stale) void revalidate(key, entry);
+    return Promise.resolve(entry.catalog);
+  }
 
+  async function readScoped(scope: HostSessionScope): Promise<ScopedCatalog> {
     const sources: Record<string, string> = { "route registry": "ok", skills: "ok" };
     const [ops, admitted] = await Promise.allSettled([
       fetchOps(base, scope),
@@ -204,22 +281,22 @@ export function createCapabilityCatalogSource(options: {
         admitted.status === "rejected"
           ? `did not answer: ${message(admitted.reason)}`
           : admitted.value.sourceDiagnostics?.[source].join("; ") || "ok";
-    const catalog: Omit<CapabilityCatalog, "machine"> = {
+    const availabilityKnown = ops.status === "fulfilled" && !opsValue.bridgeCatalogError;
+    return {
       at: new Date().toISOString(),
       bridgeSessionId: opsValue.bridgeSessionId,
       sources,
       diagnostics: admitted.status === "fulfilled" ? admitted.value.diagnostics : [],
       capabilities: buildCapabilities({
-        ops: opsValue.operations ?? [],
-        availabilityKnown: ops.status === "fulfilled" && !opsValue.bridgeCatalogError,
+        // A refused bridge catalog names no live operation: /ops then lists the generated
+        // vocabulary for discovery, which says nothing about this session's availability.
+        ops: availabilityKnown ? (opsValue.operations ?? []) : [],
+        availabilityKnown,
         routes,
         admittedRoutes: options.admittedRoutes,
         ...(admitted.status === "fulfilled" ? admitted.value : { packages: [], skills: [] }),
       }),
     };
-    cache.clear();
-    cache.set(cacheKey, { at: Date.now(), catalog });
-    return catalog;
   }
 }
 
@@ -240,8 +317,7 @@ function recentsSource(base: string): () => Promise<Recents> {
       const answer: Promise<Recents> = fetchRecents(base).then(
         (recents) => ({ recents, status: "ok" }),
         (error) => {
-          // A failed read retries on the catalog's cadence, not the recents'.
-          if (entry?.answer === answer) entry.until = Date.now() + CATALOG_TTL_MS;
+          if (entry?.answer === answer) entry.until = Date.now() + RECENTS_RETRY_MS;
           return { recents: [], status: `did not answer: ${message(error)}` };
         },
       );

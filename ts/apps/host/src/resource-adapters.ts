@@ -234,6 +234,8 @@ export function hostResourceObserver(
     bridge: RevitBridge["Service"],
     scope: HostSessionScope,
   ) => Effect.Effect<{ sessionId: string }, BridgeError> = sdkSession,
+  /** The capability catalog's landed-refresh signal: a held `capabilities` Reading reads again. */
+  catalogChanged: (notify: () => void) => () => void = () => () => {},
 ): ResourceObserver {
   return (request, publish) => {
     const headers = invocationContext()?.headers;
@@ -244,6 +246,7 @@ export function hostResourceObserver(
       [path, init]: readonly [string, RequestInit?],
       periodMs?: number,
       project: (value: unknown, replyHeaders: Headers) => unknown = (value) => value,
+      watch: (notify: () => void) => () => void = () => () => {},
     ) =>
       new Demand().observe(
         key,
@@ -267,7 +270,7 @@ export function hostResourceObserver(
             );
           return project(value, response.headers);
         },
-        () => () => {},
+        watch,
         accept,
         periodMs,
       );
@@ -325,8 +328,14 @@ export function hostResourceObserver(
             accept,
             (notify) => (bridge ? bridge.subscribe(() => notify()) : () => {}),
           );
-        case "host-status":
         case "capabilities":
+          return observeHttp(
+            HTTP_READ.capabilities!(request as never),
+            undefined,
+            undefined,
+            catalogChanged,
+          );
+        case "host-status":
         case "ops-catalog":
         case "schedule-reading":
           return observeHttp(HTTP_READ[request.kind]!(request as never), POLL_MS[request.kind]);

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Effect, Layer } from "effect";
 import { afterEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { resolveDocumentAct } from "@pe/agent-contracts";
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
 import { sha256Hex } from "@pe/host-contracts/kinds";
 import { BridgeError } from "@pe/host-internal/bridge";
 import { settingOwners } from "@pe/mcps/product-contracts";
@@ -197,7 +197,8 @@ function projectTarget() {
 }
 
 const projectCatalog = {
-  operations: hostOpCatalog.filter((row) => row.key === "project.home.set"),
+  hostContractVersion: HOST_CONTRACT_VERSION,
+  keys: ["project.home.set"],
 };
 
 test.each([

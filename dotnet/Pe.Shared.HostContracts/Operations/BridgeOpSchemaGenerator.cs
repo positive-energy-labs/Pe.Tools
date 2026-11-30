@@ -12,7 +12,7 @@ using System.Reflection;
 namespace Pe.Shared.HostContracts.Operations;
 
 /// <summary>
-///     JSON Schema generation for the runtime op catalog (/ops). Camel-cased, enums as
+///     JSON Schema generation for the offline op catalog (`pe-dev ops-catalog`). Camel-cased, enums as
 ///     strings. Direction matters for required-ness:
 ///     responses — the serializer uses NullValueHandling.Ignore, which only ever omits
 ///     nulls, so every non-nullable property is marked <c>required</c> (always present);

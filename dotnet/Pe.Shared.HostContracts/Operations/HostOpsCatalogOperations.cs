@@ -1,22 +1,23 @@
+using Pe.Shared.HostContracts.Protocol;
+
 namespace Pe.Shared.HostContracts.Operations;
 
 /// <summary>
-///     The runtime operation catalog op: every bridge op this session supports, with JSON Schemas
-///     generated from the C# request/response types (see <see cref="BridgeOpSchemaGenerator" />).
-///     Serves the TS host's GET /ops endpoint. The catalog is a pure projection of the registry —
-///     the same entries are produced offline by `pe-dev ops-catalog` for typegen, and a live
-///     session is used to VERIFY that projection (codegen:verify-live), not to generate it.
+///     The runtime operation catalog op: which bridge ops this session binds, by key, and the host
+///     contract it speaks. Schemas and metadata are the host's generated catalog (offline
+///     `pe-dev ops-catalog`, the public-contract authority); the host joins these keys to it and
+///     refuses a key it does not know. Generating schemas here cost a cold session about 3 s (P057).
 /// </summary>
 internal static class HostOpsCatalogOperations {
-    [Op("host.ops.catalog", OpSubject.None, OpTouches.Metadata, Does = "List every bridge operation this Revit session supports, with JSON Schemas for request and response payloads.", Title = "Get Host Operations Catalog", Finds = ["operations", "catalog", "schema", "discovery", "typegen"])]
+    [Op("host.ops.catalog", OpSubject.None, OpTouches.Metadata, Does = "List the key of every bridge operation this Revit session binds, with the host contract version it speaks.", Title = "Get Host Operations Catalog", Finds = ["operations", "catalog", "availability", "discovery"])]
     public static Task<HostOpsCatalogData> GetHostOpsCatalogAsync(
         NoRequest request,
         CancellationToken cancellationToken
     ) {
-        var operations = OpRegistry.All
-            .Select(HostOpsCatalogEntry.FromOp)
-            .OrderBy(entry => entry.Key, StringComparer.Ordinal)
+        var keys = OpRegistry.All
+            .Select(op => op.Definition.Key)
+            .OrderBy(key => key, StringComparer.Ordinal)
             .ToArray();
-        return Task.FromResult(new HostOpsCatalogData(operations, HostOpsCatalogData.ReadConstants()));
+        return Task.FromResult(new HostOpsCatalogData(HostProtocol.ContractVersion, keys));
     }
 }

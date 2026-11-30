@@ -93,7 +93,7 @@ test("missing or ambiguous bridge keeps generated discovery metadata and reports
     await native.connect();
     await native.connect({}, 43);
     sdk.mockRejectedValueOnce(Error("Several Revit sessions match; select one."));
-    source.invalidate();
+    await source.invalidate();
     const ambiguous = await source.read();
     expect(ambiguous.sources.catalog).toContain("Several Revit sessions match");
     expect(ambiguous.capabilities).toEqual(catalog.capabilities);

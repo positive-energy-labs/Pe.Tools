@@ -8,8 +8,11 @@ import { RevitBridge } from "@pe/host-internal/bridge";
 import { BridgeError, NoRevitSession } from "@pe/host-internal/dispatch";
 import { HostNativeRead } from "@pe/host-internal/native-read";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
-// A selected bridge supplies its current catalog. Without one, C#-generated metadata keeps the
-// vocabulary discoverable; bridgeCatalogError reports availability, never permission to execute.
+import { boundOperations } from "./gateway-catalog.ts";
+import { refused } from "@pe/host-internal/command-executor";
+// A selected bridge names the operations it binds and the generated catalog supplies their rows.
+// Without one, the generated catalog keeps the vocabulary discoverable; bridgeCatalogError reports
+// availability, never permission to execute.
 /** A browser navigation (Accept: text/html) to an API path belongs to the SPA, not the JSON. */
 export type SpaFallback = (
   req: HttpServerRequest.HttpServerRequest,
@@ -53,21 +56,18 @@ export const opsCatalogRoute = (spa: SpaFallback) =>
             input: {},
             scope: { ...selected, bridgeSessionId: session.sessionId },
           });
-          return { ...result, sessionId: session.sessionId };
+          const operations = yield* Effect.try({
+            try: () => boundOperations(result.value),
+            catch: (error) => refused(error instanceof Error ? error.message : String(error)),
+          });
+          return { operations, sessionId: session.sessionId };
         }),
       );
       // A host-local op is canonical; its bridge namesake (pod.member.compose) is listed once.
-      const nativeOps =
-        result._tag === "Success" &&
-        Array.isArray((result.success.value as { operations?: unknown }).operations)
-          ? (result.success.value as { operations: { key?: unknown }[] }).operations
-          : result._tag === "Failure"
-            ? hostOpCatalog
-            : [];
-      const bridgeOps = nativeOps.filter((op) => !isTsOnlyOperationKey(String(op.key)));
+      const nativeOps = result._tag === "Success" ? result.success.operations : hostOpCatalog;
+      const bridgeOps = nativeOps.filter((op) => !isTsOnlyOperationKey(op.key));
       const body: {
         operations: unknown[];
-        constants?: unknown;
         bridgeSessionId?: string;
         bridgeCatalogError?: string;
         sdk?: unknown;
@@ -75,8 +75,6 @@ export const opsCatalogRoute = (spa: SpaFallback) =>
         operations: [...bridgeOps, ...tsOnlyOperationCatalog],
         bridgeSessionId: result._tag === "Success" ? result.success.sessionId : undefined,
       };
-      if (result._tag === "Success")
-        body.constants = (result.success.value as { constants?: unknown }).constants;
       if (result._tag === "Failure") {
         body.bridgeCatalogError = String(result.failure.message ?? result.failure);
         if ("evidence" in result.failure) body.sdk = result.failure.evidence?.result;

@@ -1588,21 +1588,18 @@ export type Value = typeof decoder.Type;
 export namespace Op25response {
 namespace Decoded {
 
-const HostOperationRequestExample = Schema.Struct({ "name": Schema.String, "description": Schema.String, "json": Schema.String }).annotate({ "identifier": "HostOperationRequestExample" });
-const HostOpsCatalogEntry = Schema.Struct({ "key": Schema.String, "displayName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "intent": Schema.String, "costTier": Schema.String, "visibility": Schema.String, "needs": Schema.String, "description": Schema.String, "searchTerms": Schema.Array(Schema.String), "requestExamples": Schema.Array(HostOperationRequestExample), "safeDefaultRequestJson": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "callGuidance": Schema.Array(Schema.String), "requestSchemaJson": Schema.String, "responseSchemaJson": Schema.String, "actor": Schema.String, "usesTransactions": Schema.Boolean, "artifactSchemaJson": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "subject": Schema.String, "touches": Schema.String, "effect": Schema.String, "cardinality": Schema.String, "internal": Schema.Boolean, "rollsBack": Schema.Boolean }).annotate({ "identifier": "HostOpsCatalogEntry" });
-const codec = Schema.Struct({ "operations": Schema.Array(HostOpsCatalogEntry), "constants": Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))) }).annotate({ "title": "HostOpsCatalogData", "description": "The op catalog plus the contract constants typegen emits as `export const`s." });
+
+const codec = Schema.Struct({ "hostContractVersion": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "keys": Schema.Array(Schema.String) }).annotate({ "title": "HostOpsCatalogData", "description": "The live answer of `host.ops.catalog`: the keys this session binds and the host contract it\nspeaks. The host takes every row's metadata from its generated catalog.\n            " });
 export const decoder = strictDecoder(codec);
 export const definitions = {
-  ["HostOperationRequestExample"]: strictDecoder(HostOperationRequestExample),
-  ["HostOpsCatalogEntry"]: strictDecoder(HostOpsCatalogEntry),
+
 } as const;
 }
 export const decoder = Decoded.decoder;
 export const definitions = Decoded.definitions;
 namespace WireTypes {
-type HostOperationRequestExample = { readonly "name": string, readonly "description": string, readonly "json": string };
-type HostOpsCatalogEntry = { readonly "key": string, readonly "displayName"?: null | string, readonly "intent": string, readonly "costTier": string, readonly "visibility": string, readonly "needs": string, readonly "description": string, readonly "searchTerms": ReadonlyArray<string>, readonly "requestExamples": ReadonlyArray<HostOperationRequestExample>, readonly "safeDefaultRequestJson"?: null | string, readonly "callGuidance": ReadonlyArray<string>, readonly "requestSchemaJson": string, readonly "responseSchemaJson": string, readonly "actor": string, readonly "usesTransactions": boolean, readonly "artifactSchemaJson"?: null | string, readonly "subject": string, readonly "touches": string, readonly "effect": string, readonly "cardinality": string, readonly "internal": boolean, readonly "rollsBack": boolean };
-export type Root = { readonly "operations": ReadonlyArray<HostOpsCatalogEntry>, readonly "constants": { readonly [x: string]: { readonly [x: string]: Schema.Json } } };
+
+export type Root = { readonly "hostContractVersion": number, readonly "keys": ReadonlyArray<string> };
 }
 export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;

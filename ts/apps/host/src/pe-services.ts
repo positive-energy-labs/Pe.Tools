@@ -588,7 +588,7 @@ function* hostPeRoutes(
     pages: scopedPages,
     admittedRoutes: () => hostWork?.workspace.admittedRoutes() ?? [],
   });
-  invalidateCatalog = () => catalog.invalidate();
+  invalidateCatalog = () => void catalog.invalidate();
   const hostObserve = hostResourceObserver(
     bridge,
     () => journal,
@@ -596,6 +596,8 @@ function* hostPeRoutes(
     hostBaseUrl,
     undefined,
     hostMachineFace,
+    undefined,
+    catalog.observe,
   );
   const routes = createPeRoutes({
     shell,
@@ -642,8 +644,9 @@ function* hostPeRoutes(
         return resolvePodActScript(key, page, pointer);
       },
     },
+    // Bytes, not a list: a member read waits for any rebuild a change signal started.
     contributionRead: async (key, hash) => {
-      await content.read();
+      await content.settled();
       return content.member(key, hash);
     },
     observePageTarget: pages?.observe,

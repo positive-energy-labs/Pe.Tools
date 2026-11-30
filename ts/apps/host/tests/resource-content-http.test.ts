@@ -162,10 +162,8 @@ test("machine HTTP version ignores the SDK queue's running request; the host set
   }
 }, 60_000);
 
-test("capabilities HTTP version ignores TTL and embedded-machine samples, but fences changed capabilities", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  let samples = 0,
-    mode: "catalog" | "machine" | "content" = "catalog";
+/** A publicly discoverable native operation: unavailable until a bridge catalog names it. */
+const nativeRow = () => {
   const native = buildCapabilities({
     ops: [],
     availabilityKnown: true,
@@ -174,16 +172,32 @@ test("capabilities HTTP version ignores TTL and embedded-machine samples, but fe
     skills: [],
   }).find((row) => row.kind === "op" && row.availability?.state === "unavailable");
   if (!native) throw Error("Fixture needs one publicly discoverable native operation");
+  return native;
+};
+const stubOps = (operations: () => { key: string }[]) =>
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     const url = String(input instanceof Request ? input.url : input);
-    if (url.endsWith("/ops"))
-      return Response.json({
-        operations: mode === "content" && samples % 2 === 0 ? [{ key: native.key.slice(3) }] : [],
-      });
+    if (url.endsWith("/ops")) return Response.json({ operations: operations() });
     if (url.includes("/instances/readings?read=recents"))
       return Response.json({ result: { recents: [] } });
     throw Error(`Unexpected catalogue transport ${url}`);
   });
+const availabilityOf = (catalog: unknown, key: string) =>
+  (
+    catalog as { capabilities: { key: string; availability?: { state: string } }[] }
+  ).capabilities.find((row) => row.key === key)?.availability?.state;
+
+// The catalog serves its last list and refreshes behind it (stale-while-revalidate). The fence is
+// the reading's: a refresh that lands between a read and its validation read and changes the
+// list must refuse, never publish two generations as current; one that changes only the clock
+// or the embedded machine sample publishes.
+test("capabilities HTTP version ignores refreshes and embedded-machine samples, but fences a refresh that changes capabilities mid-read", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  let samples = 0,
+    live = false,
+    mode: "catalog" | "machine" | "content" = "catalog";
+  const native = nativeRow();
+  stubOps(() => (live ? [{ key: native.key.slice(3) }] : []));
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl: "http://recorded",
     registrations: [],
@@ -197,10 +211,16 @@ test("capabilities HTTP version ignores TTL and embedded-machine samples, but fe
     undefined,
     "http://host",
     async () => {
-      ++samples;
-      vi.setSystemTime(instant(mode === "machine" ? 0 : samples));
+      const n = ++samples;
+      vi.setSystemTime(instant(mode === "machine" ? 0 : n));
       const value = await catalog.read();
       observed.push(value);
+      // After each odd read, a change signal's refresh lands before the validation read.
+      if (n % 2 === 1 && mode !== "machine") {
+        vi.setSystemTime(new Date(Date.parse(instant(n)) + 30_000));
+        if (mode === "content") live = !live;
+        await catalog.invalidate();
+      }
       return Response.json(value);
     },
   );
@@ -210,7 +230,7 @@ test("capabilities HTTP version ignores TTL and embedded-machine samples, but fe
       mode = drift;
       samples = 0;
       observed.length = 0;
-      catalog.invalidate();
+      await catalog.invalidate();
       const packet = await http.post({ kind: "capabilities" });
       expect
         .soft(packet, `${drift}: ${JSON.stringify(packet)}`)
@@ -229,26 +249,60 @@ test("capabilities HTTP version ignores TTL and embedded-machine samples, but fe
     mode = "content";
     samples = 0;
     observed.length = 0;
-    catalog.invalidate();
     expect(await http.post({ kind: "capabilities" })).toMatchObject({
       state: "refresh-needed",
       value: null,
       reason: "The capabilities input changed while this was being read.",
     });
-    expect(observed[0]).toMatchObject({
-      capabilities: expect.arrayContaining([
-        expect.objectContaining({ key: native.key, availability: { state: "unavailable" } }),
-      ]),
-    });
-    expect(observed[1]).toMatchObject({
-      capabilities: expect.arrayContaining([
-        expect.objectContaining({ key: native.key, availability: { state: "available" } }),
-      ]),
-    });
+    expect(availabilityOf(observed[0], native.key)).toBe("unavailable");
+    expect(availabilityOf(observed[1], native.key)).toBe("available");
   } finally {
     await http.close();
   }
 }, 60_000);
+
+test("a landed catalog refresh that changes the list republishes a held capabilities Reading; one that changes nothing stays quiet", async () => {
+  let live = false,
+    reads = 0;
+  const native = nativeRow();
+  stubOps(() => (live ? [{ key: native.key.slice(3) }] : []));
+  const catalog = createCapabilityCatalogSource({
+    hostBaseUrl: "http://recorded",
+    registrations: [],
+    machine: async () => machineAt(0),
+    content: async () => ({ packages: [], skills: [], diagnostics: [] }),
+  });
+  const published: { kind: string; value?: unknown }[] = [];
+  const stop = hostResourceObserver(
+    undefined,
+    undefined,
+    undefined,
+    "http://host",
+    async () => {
+      reads++;
+      return Response.json(await catalog.read());
+    },
+    undefined,
+    undefined,
+    catalog.observe,
+  )(readingRequestSchema.parse({ kind: "capabilities" }), (frame) => published.push(frame));
+  try {
+    await vi.waitFor(() => expect(published).toHaveLength(1));
+    expect(availabilityOf(published[0]!.value, native.key)).toBe("unavailable");
+    live = true;
+    await catalog.invalidate();
+    await vi.waitFor(() => expect(published).toHaveLength(2));
+    expect(published[1]).toMatchObject({ kind: "snapshot" });
+    expect(availabilityOf(published[1]!.value, native.key)).toBe("available");
+    await catalog.invalidate();
+    // A refresh that lands with the same list notifies nobody, so the Reading is not read again.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(reads).toBe(2);
+    expect(published).toHaveLength(2);
+  } finally {
+    stop();
+  }
+});
 
 // Host startup: the background Pod import, the recents read (slower than its 2 s budget when cold)
 // and the machine's sessions each land on their own clock, and the catalog carries all three. Each
@@ -308,7 +362,7 @@ test("a catalog read during startup settles current: other owners' content is no
       // The import's `changed` invalidates the catalog (pe-routes.ts, createContributionContent).
       if (n === 2) {
         imported = true;
-        catalog.invalidate();
+        await catalog.invalidate();
       }
       if (n === 4) recents.resolve(Response.json({ result: { recents: [recent] } }));
       const value = await catalog.read();

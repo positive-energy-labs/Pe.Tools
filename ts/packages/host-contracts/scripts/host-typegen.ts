@@ -6,10 +6,12 @@
  * live host as a verification pass):
  *   --catalog <file>   OFFLINE projection from `pe-dev ops-catalog` (default
  *                      generation + drift-gate lane; deterministic, no host).
- *   (no --catalog)     LIVE fetch from GET /ops of a running host, session-
- *                      targeted — the verify lane (codegen:verify-live): proves
- *                      a real session serves the same catalog the offline
- *                      projection generated from.
+ *   (no --catalog)     LIVE key check against GET /ops of a running host,
+ *                      session-targeted — the verify lane (codegen:verify-live):
+ *                      proves a real session binds exactly the operations the
+ *                      checked-in catalog lists. A session reports keys only
+ *                      (HostProtocol 58); every schema is the offline catalog's,
+ *                      so the live lane writes nothing.
  *
  * Run (from packages/host-contracts):
  *   pnpm codegen                                # offline regenerate
@@ -131,7 +133,7 @@ if (catalogPath) {
     process.exit(1);
   }
 } else {
-  // Live lane (codegen:verify-live): fetch a session-targeted catalog from a running host.
+  // Live lane (codegen:verify-live): a session-targeted key check against a running host.
   const url = `${hostBase}/ops${session ? `?session=${encodeURIComponent(session)}` : ""}`;
   catalogSource = url;
   const response = await fetch(url, {
@@ -154,7 +156,6 @@ if (catalogPath) {
     );
     process.exit(1);
   }
-  constants = catalog.constants ?? {};
   operations = [...catalog.operations]
     .filter((op) => op.origin !== "host-local") // types are hand-authored, not generated from /ops
     .sort((a, b) => a.key.localeCompare(b.key));
@@ -180,6 +181,18 @@ if (catalogPath) {
     );
     process.exit(1);
   }
+  // The host already refused a key its catalog does not know; what is left to prove is the reverse.
+  const { hostOpCatalog } = await import("../src/generated/host-catalog.generated.ts");
+  const bound = new Set(operations.map((op) => op.key));
+  const unbound = hostOpCatalog.map((op) => op.key).filter((key) => !bound.has(key));
+  if (unbound.length) {
+    console.error(
+      `Session ${session} does not bind ${unbound.length} catalog operation(s): ${unbound.join(", ")}`,
+    );
+    process.exit(1);
+  }
+  console.log(`Session ${session} binds all ${bound.size} catalog operations.`);
+  process.exit(0);
 }
 
 for (const op of operations) {

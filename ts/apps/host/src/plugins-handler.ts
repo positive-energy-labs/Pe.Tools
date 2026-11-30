@@ -19,7 +19,7 @@ export function createPluginsHandler(content: ReturnType<typeof createContributi
     // A Pod's folder is the user's; only its activation is host state, and PUT is its one door.
     const { enabled } = peRoutes["plugin.update"].body.parse(await request.json());
     await content.lifecycle.setEnabled(id, enabled);
-    await content.read();
+    await content.settled();
     return json(content.lifecycle.inventory());
   };
 }

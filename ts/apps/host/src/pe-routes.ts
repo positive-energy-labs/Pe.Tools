@@ -3,6 +3,7 @@ import { sessionDoor } from "./engine/host.ts";
 import { EngineUnavailable, type SessionEnginePort } from "./engine/background.ts";
 import {
   contentRootsReady,
+  contentRootsRefreshMs,
   ContentHomeUnavailable,
   homesStatus,
   writeHomesConfig,
@@ -63,7 +64,7 @@ import { randomUUID } from "node:crypto";
 import { settleOnce } from "@pe/runtime/obligation";
 import { scriptSourceRevision } from "@pe/host-contracts/script-revision";
 import { unwatchFile, watchFile } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { CapabilityContent } from "../../../packages/mcps/src/pea/capabilities.ts";
@@ -946,22 +947,72 @@ export function createContributionContent(options: {
     const home = homeRoot();
     return options.pagesRoots ?? (home ? [join(home, "Pages")] : []);
   };
-  const revisions = new Map<string, Map<string, unknown>>();
-  const latest = new Map<string, unknown>();
-  let snapshot: Promise<CapabilityContent> | undefined;
-  let observedAt = 0;
-  let pending = false;
+  const revisions = new Map<string, Map<string, StoredMember>>();
+  const latest = new Map<string, StoredMember>();
+  let snapshot: CapabilityContent | undefined;
+  let building: Promise<CapabilityContent> | undefined;
+  /** A change signal arrived since the last rebuild began. */
+  let stale = true;
+  let closed = false;
   let bootstrapProblem: string | undefined;
   let admitted: readonly AdmittedPackage[] = [];
+  // One rebuild at a time; a signal during it runs one more, and only the last one's members are
+  // kept. Readers keep the last snapshot, and `changed` tells the catalog a new one landed
+  // (stale-while-revalidate, toolbar-20261130).
+  const refresh = (): Promise<CapabilityContent> =>
+    (building ??= (async () => {
+      try {
+        let next: Awaited<ReturnType<typeof build>>;
+        do {
+          stale = false;
+          next = await build();
+        } while (stale && !closed);
+        latest.clear();
+        for (const [key, value] of next.members) remember(key, value);
+        rememberScratchPages(next.scratchPages);
+        const replaced = snapshot !== undefined;
+        snapshot = next.content;
+        if (replaced) options.changed?.();
+        return next.content;
+      } catch (error) {
+        stale = true;
+        throw error;
+      } finally {
+        building = undefined;
+      }
+    })());
+  // A change signal. Member bytes must be fresh, so a Pod key reads its folder again until the
+  // rebuild lands; the lists keep serving. Nothing rebuilds before the first read asks.
+  const revalidate = () => {
+    if (closed) return;
+    stale = true;
+    latest.clear();
+    if (snapshot)
+      void refresh().catch((error) =>
+        console.error("contribution content: rebuild failed; serving the last snapshot", error),
+      );
+  };
   const lifecycle = createPackageLifecycle({
     machine: options.decisionsMachine,
     packages: options.packages,
-    changed: () => {
-      snapshot = undefined;
-      latest.clear();
-      options.changed?.();
-    },
+    changed: revalidate,
   });
+  // Home-authored `Skills/` and scratch Page folders sit outside the Pod watcher, so their shape
+  // is polled on the same cadence; a difference is a change signal like a Pod's.
+  let homeShape: string | undefined;
+  const watchHome = () =>
+    Promise.resolve()
+      .then(() => homeSignature(homeRoot(), pagesRoots()))
+      .then(
+        (shape) => {
+          if (homeShape !== undefined && shape !== homeShape) revalidate();
+          homeShape = shape;
+        },
+        (error) => console.error("contribution content: home poll failed", error),
+      );
+  void lifecycle.ready.then(watchHome);
+  const homeTimer = setInterval(() => void watchHome(), contentRootsRefreshMs);
+  homeTimer.unref();
   // Shipped examples are optional content, not a prerequisite for the host door. The import races
   // the start census, and `activateImportedPackage` waits for that census, so what the import adds
   // is activated by name either way. Reconcile after import and invalidate the catalog so the home page
@@ -974,31 +1025,24 @@ export function createContributionContent(options: {
       await options.bootstrap(bootstrapStop.signal);
       bootstrapStop.signal.throwIfAborted();
       await lifecycle.refresh();
-      snapshot = undefined;
-      options.changed?.();
+      revalidate();
     })
     .catch((error) => {
       if (bootstrapStop.signal.aborted) return;
       bootstrapProblem = `Shipped Pods unavailable: ${String(error)}`;
-      snapshot = undefined;
-      options.changed?.();
+      revalidate();
     });
-  const remember = (key: string, value: { sha256: string } & Record<string, unknown>) => {
+  const remember = (key: string, value: StoredMember) => {
     let versions = revisions.get(key);
     if (!versions) revisions.set(key, (versions = new Map()));
     if (!versions.has(value.sha256)) versions.set(value.sha256, value);
     if (versions.size > 4) versions.delete(versions.keys().next().value!);
     latest.set(key, value);
   };
-  const memberValue = (bytes: Uint8Array, sha256: string) => ({
-    content: new TextDecoder().decode(bytes),
-    bytesBase64: Buffer.from(bytes).toString("base64"),
-    sha256,
-  });
   const rememberScratchPages = (pages: readonly PageDescriptor[]) => {
     for (const page of pages)
       if (page.pod === null && page.key && page.openUrl)
-        remember(page.key, memberValue(page.entry.bytes, page.entry.sha256));
+        remember(page.key, { bytes: page.entry.bytes, sha256: page.entry.sha256 });
   };
   const scopedPackages = async (pointer?: string | null) => {
     await contentRootsReady(pointer);
@@ -1012,7 +1056,7 @@ export function createContributionContent(options: {
       lifecycle,
     );
   };
-  async function build(): Promise<CapabilityContent> {
+  async function build() {
     const userHome = homeRoot();
     if (!userHome) throw new ContentHomeUnavailable();
     await lifecycle.ready;
@@ -1099,33 +1143,40 @@ export function createContributionContent(options: {
       packagedSkills,
       lifecycle.skills(),
     );
-    latest.clear();
+    // Kept only if this is the rebuild that lands; a member read meanwhile reads its Pod again.
+    const members: [string, StoredMember][] = [];
     for (const pod of admitted) {
       if (pod.discoveryFailure) continue;
       if (pod.diagnostics.some((d) => d.severity === "error")) continue;
-      const frozen = await capturePackage(pod);
+      const frozen = pod.contributions.some((c) => c.kind === "script")
+        ? await capturePackage(pod)
+        : undefined;
       for (const member of pod.members) {
-        const value = memberValue(member.bytes, member.sha256);
-        remember(contributionKey({ kind: "member", packageId: pod.id, path: member.path }), value);
+        const value = { bytes: member.bytes, sha256: member.sha256 };
+        members.push([
+          contributionKey({ kind: "member", packageId: pod.id, path: member.path }),
+          value,
+        ]);
         for (const c of pod.contributions.filter((c) => c.memberPath === member.path))
-          remember(c.key, {
-            ...value,
-            folder: pod.folder,
-            ...(c.kind === "script"
-              ? { sha256: scriptSourceRevision(pod.members), sourceBundle: frozen.sourceBundle }
-              : {}),
-          });
+          members.push([
+            c.key,
+            {
+              ...value,
+              folder: pod.folder,
+              ...(c.kind === "script"
+                ? { sha256: scriptSourceRevision(pod.members), sourceBundle: frozen!.sourceBundle }
+                : {}),
+            },
+          ]);
       }
     }
     for (const skill of publication.skills) {
       const entry = skill.files.find((f) => f.path === "SKILL.md")!;
-      remember(skill.key, {
-        content: skill.content,
-        bytesBase64: Buffer.from(entry.bytes).toString("base64"),
-        sha256: entry.sha256,
-      });
+      members.push([
+        skill.key,
+        { bytes: entry.bytes, sha256: entry.sha256, content: skill.content },
+      ]);
     }
-    rememberScratchPages(descriptors);
     const scriptIcons = new Map(
       admitted.flatMap((pod) =>
         pod.contributions
@@ -1133,7 +1184,7 @@ export function createContributionContent(options: {
           .map((row) => [row.key, scriptCapabilityIcon(pod, row)] as const),
       ),
     );
-    return {
+    const content: CapabilityContent = {
       packages,
       skills: publication.skills,
       pages: pageCapabilityRows(descriptors),
@@ -1155,6 +1206,7 @@ export function createContributionContent(options: {
         skills: [...publication.notices],
       },
     };
+    return { content, members, scratchPages: descriptors };
   }
   return {
     lifecycle,
@@ -1162,23 +1214,21 @@ export function createContributionContent(options: {
       // Optional first-run imports never hold host shutdown. Their owner checks the signal
       // before publishing more home bytes; an uncancellable read may finish without publishing.
       bootstrapStop.abort();
+      closed = true;
+      clearInterval(homeTimer);
       await lifecycle.close();
+      // A rebuild writes skill projections; it finishes before the host's state goes away.
+      await building?.catch(() => {});
     },
+    /** The last snapshot at once; only the first read waits for a rebuild. */
     read: () => {
-      if (!snapshot || (!pending && Date.now() - observedAt >= 30_000)) {
-        pending = true;
-        snapshot = build()
-          .catch((error) => {
-            snapshot = undefined;
-            throw error;
-          })
-          .finally(() => {
-            observedAt = Date.now();
-            pending = false;
-          });
-      }
-      return snapshot;
+      if (!snapshot) return refresh();
+      // A signal before the first snapshot, or a rebuild that failed, rebuilds behind this read.
+      if (stale && !building) revalidate();
+      return Promise.resolve(snapshot);
     },
+    /** A snapshot that includes every change signalled so far: a write awaits its own effect. */
+    settled: () => (stale || building || !snapshot ? refresh() : Promise.resolve(snapshot)),
     /** Fresh Page descriptors use exactly the homes visible from the selected target. */
     pages: async (pointer?: string | null) => {
       const pods = await scopedPackages(pointer);
@@ -1191,7 +1241,7 @@ export function createContributionContent(options: {
     scopedPackages,
     member: async (key: string, sha256?: string) => {
       const ref = parseContributionKey(key);
-      // The catalog is a 30 s projection. A named Pod read validates its own bytes and every
+      // The catalog serves its last snapshot. A named Pod read validates its own bytes and every
       // identity now; explicit hashes still name retained immutable revisions of that member.
       if (ref && (admitted.some((pod) => pod.id === ref.packageId) || !latest.has(key))) {
         const listing = await (options.packages ?? listPackages)({ packageId: ref.packageId });
@@ -1209,9 +1259,8 @@ export function createContributionContent(options: {
             : pod.contributions.find((row) => row.key === key)?.memberPath;
         const member = pod.members.find((member) => member.path === path);
         if (!member) return undefined;
-        const value = memberValue(member.bytes, member.sha256);
-        remember(
-          key,
+        const value = { bytes: member.bytes, sha256: member.sha256 };
+        const fresh: StoredMember =
           ref.kind === "script"
             ? {
                 ...value,
@@ -1221,16 +1270,56 @@ export function createContributionContent(options: {
               }
             : ref.kind === "page"
               ? { ...value, folder: pod.folder }
-              : value,
-        );
+              : value;
+        remember(key, fresh);
+        if (!sha256) return memberValue(fresh);
       }
-      return latest.has(key)
+      const found = latest.has(key)
         ? sha256
           ? revisions.get(key)?.get(sha256)
           : latest.get(key)
         : undefined;
+      return found && memberValue(found);
     },
   };
+}
+
+/** A remembered member keeps its bytes; text and base64 are built for the one member read. */
+type StoredMember = { bytes: Uint8Array; sha256: string; content?: string } & Record<
+  string,
+  unknown
+>;
+const memberValue = ({ bytes, content, ...value }: StoredMember) => ({
+  ...value,
+  content: content ?? new TextDecoder().decode(bytes),
+  bytesBase64: Buffer.from(bytes).toString("base64"),
+});
+
+/** The shape (path, size, write time) of the home's `Skills/` files and its Page folder names. */
+async function homeSignature(home: string | undefined, pagesRoots: readonly string[]) {
+  const listed = async (root: string, recursive: boolean) =>
+    readdir(root, { recursive, withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+  const skills = home ? join(home, "Skills") : undefined;
+  const files = skills
+    ? await Promise.all(
+        (await listed(skills, true))
+          .filter((entry) => entry.isFile())
+          .map(async (entry) => {
+            const path = join(entry.parentPath, entry.name);
+            const { size, mtimeMs } = await stat(path);
+            return `${path}:${size}:${mtimeMs}`;
+          }),
+      )
+    : [];
+  const pages = await Promise.all(
+    pagesRoots.map(async (root) =>
+      (await listed(root, false)).filter((e) => e.isDirectory()).map((e) => join(root, e.name)),
+    ),
+  );
+  return JSON.stringify([files.sort(), pages.flat().sort()]);
 }
 
 /** The exporter a route needs but its composition did not provide; reading it is a wiring fault. */

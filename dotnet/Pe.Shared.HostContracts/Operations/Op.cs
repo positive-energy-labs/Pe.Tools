@@ -438,10 +438,7 @@ public sealed record HostOpsCatalogEntry(
     string Subject = "None", string Touches = "Metadata", string Effect = "Read",
     string Cardinality = "One", bool Internal = false, bool RollsBack = false
 ) {
-    public static HostOpsCatalogEntry FromOp(Op op) {
-        return FromDefinition(op.Definition);
-    }
-
+    /// <summary>The offline catalog row (`pe-dev ops-catalog`); a live session reports keys only.</summary>
     public static HostOpsCatalogEntry FromDefinition(HostOperationDefinition definition) {
         var metadata = definition.AgentMetadata;
         return new HostOpsCatalogEntry(
@@ -472,14 +469,17 @@ public sealed record HostOpsCatalogEntry(
     }
 }
 
-/// <summary>The op catalog plus the contract constants typegen emits as `export const`s.</summary>
+/// <summary>
+///     The live answer of `host.ops.catalog`: the keys this session binds and the host contract it
+///     speaks. The host takes every row's metadata from its generated catalog.
+/// </summary>
 public sealed record HostOpsCatalogData(
-    IReadOnlyList<HostOpsCatalogEntry> Operations,
-    IReadOnlyDictionary<string, IReadOnlyDictionary<string, object>> Constants
+    int HostContractVersion,
+    IReadOnlyList<string> Keys
 ) {
     /// <summary>
-    ///     Public const fields of each contract-constants class, keyed by camel-cased class and field name.
-    ///     The live catalog and the offline `pe-dev ops-catalog` both call this, so they agree.
+    ///     Public const fields of each contract-constants class, keyed by camel-cased class and field name,
+    ///     for the offline `pe-dev ops-catalog` that typegen emits as `export const`s.
     /// </summary>
     public static IReadOnlyDictionary<string, IReadOnlyDictionary<string, object>> ReadConstants() {
         var result =

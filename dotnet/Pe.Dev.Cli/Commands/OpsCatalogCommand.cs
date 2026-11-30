@@ -8,10 +8,9 @@ using System.Reflection;
 namespace Pe.Dev.Cli;
 
 /// <summary>
-///     Offline projection of the bridge op catalog — the same entries a live session's
-///     host.ops.catalog serves, plus the native home table. Powers host-contracts
-///     typegen without a running host; live sessions verify the projection (codegen:verify-live)
-///     rather than generate it.
+///     Offline projection of the bridge op catalog, plus the native home table: the public-contract
+///     authority host-contracts typegen emits. A live session's host.ops.catalog reports only the
+///     keys it binds; codegen:verify-live checks those keys against this catalog.
 /// </summary>
 internal static class OpsCatalogCommand {
     private const BindingFlags HomeFields = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly;

@@ -537,13 +537,13 @@ export const peRoutesLayer = (
         }),
       );
       yield* Effect.addFinalizer(() => Effect.promise(() => plugins.close()));
-      // With Revit present the op and pod rows describe the connected session, so a session
-      // arriving or leaving drops the 30 s cache; without Revit there is no bridge to watch.
+      // With Revit present the op rows describe the connected session, so a session arriving or
+      // leaving refreshes the served list in the background; without Revit there is no bridge to watch.
       if (bridge)
         yield* Effect.forkScoped(
           Stream.fromPubSub(bridge.events).pipe(
             Stream.filter((e) => e.kind === "connected" || e.kind === "disconnected"),
-            Stream.runForEach(() => Effect.sync(() => catalog.invalidate())),
+            Stream.runForEach(() => Effect.sync(() => void catalog.invalidate())),
           ),
         );
       const handlers = {

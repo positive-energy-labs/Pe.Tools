@@ -9,6 +9,9 @@ import { join } from "node:path";
 import { Queue } from "effect";
 import { expect, test, vi } from "vite-plus/test";
 import { fixtureNative } from "./fixture-native.ts";
+import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
+import { boundOperations } from "../src/gateway-catalog.ts";
 import { selectedAct } from "./bridge-fixture.ts";
 import { approvedPea } from "./callers.ts";
 import { settle } from "./effect-test.ts";
@@ -117,4 +120,22 @@ test("a Pea WriteTransaction script with a new fence refuses when its last read 
     await native.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("a Revit operation list joins the generated catalog and refuses an unknown key or contract by name", () => {
+  const known = hostOpCatalog[0]!;
+  expect(
+    boundOperations({ hostContractVersion: HOST_CONTRACT_VERSION, keys: [known.key] }),
+  ).toEqual([known]);
+  expect(() =>
+    boundOperations({
+      hostContractVersion: HOST_CONTRACT_VERSION,
+      keys: [known.key, "fixture.unknown"],
+    }),
+  ).toThrow(/generated catalog does not know: fixture\.unknown/);
+  expect(() =>
+    boundOperations({ hostContractVersion: HOST_CONTRACT_VERSION - 1, keys: [known.key] }),
+  ).toThrow(new RegExp(`speaks host contract ${HOST_CONTRACT_VERSION - 1}`));
+  // The pre-58 answer (full rows, no version) is not decoded as a key list.
+  expect(() => boundOperations({ operations: [known] })).toThrow();
 });
