@@ -1,0 +1,114 @@
+import { readFile } from "node:fs/promises";
+import { JSDOM } from "jsdom";
+import { expect, it } from "vite-plus/test";
+import { pageLibrary } from "../src/pages-route.ts";
+
+const source = await readFile(
+  new URL(
+    "../../../../examples/pods/starter-toolbar/pages/quick-command/index.html",
+    import.meta.url,
+  ),
+  "utf8",
+);
+const target = {
+  kind: "document",
+  key: "C:/model.rvt",
+  session: "s1",
+  fence: { incarnationId: "s1", openId: "open", keyEpoch: 0 },
+};
+const row = (id: string, title: string) => ({
+  key: `revit:${id}`,
+  kind: "revit",
+  icon: { image: `/pe/revit-icons/${id}.png` },
+  title,
+  description: title,
+  needs: "document",
+});
+const rows = [row("ID_WALL", "Wall"), row("ID_WINDOW", "Window")];
+const until = async (check: () => boolean) => {
+  for (let i = 0; i < 200 && !check(); i++) await new Promise((ok) => setTimeout(ok, 5));
+  expect(check()).toBe(true);
+};
+
+it("J7 deterministic: the starter command line filters, chooses and posts through the shared <pe-do>", async () => {
+  const slow = Promise.withResolvers<void>();
+  const acts: unknown[] = [];
+  const native: unknown[] = [];
+  const dom = new JSDOM(source.slice(0, source.lastIndexOf("<script>")), {
+    url: "http://127.0.0.1:5180/pages/starter/",
+    runScripts: "outside-only",
+  });
+  const { window } = dom;
+  const { document } = window;
+  window.fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const url = new URL(String(input), window.location.href);
+    if (url.pathname.endsWith("/target"))
+      return Response.json({ resolution: { kind: "resolved", target } });
+    if (url.pathname === "/pe/capabilities") {
+      const key = url.searchParams.get("key");
+      if (key) return Response.json({ capabilities: rows.filter((r) => r.key === key) });
+      expect(url.searchParams.get("kind")).toBe("revit");
+      // The first, slower reply must never replace the newer words' matches.
+      if (url.searchParams.get("query") === "wa") await slow.promise;
+      return Response.json({ capabilities: rows });
+    }
+    if (url.pathname.endsWith("/act")) {
+      acts.push(JSON.parse(String(init.body)));
+      return Response.json({ kind: "posted", commandId: "ID_WINDOW" });
+    }
+    return new Response(null, { status: 404 });
+  };
+  Object.assign(window, { Response, Headers, Request });
+  Object.defineProperty(window, "crypto", { value: globalThis.crypto });
+  Object.assign(window, { chrome: { webview: { postMessage: (m: unknown) => native.push(m) } } });
+  // Chromium keeps document focus when a field blurs; JSDOM reports none, so model the browser.
+  document.hasFocus = () => true;
+  window.eval(pageLibrary("/pages/pe.js")!);
+  window.eval(source.slice(source.lastIndexOf("<script>") + 8, source.lastIndexOf("</script>")));
+
+  const input = document.querySelector<HTMLInputElement>("[data-pe-focus]")!;
+  const type = (value: string) => {
+    input.value = value;
+    input.dispatchEvent(new window.Event("input"));
+  };
+  const key = (name: string) =>
+    input.dispatchEvent(new window.KeyboardEvent("keydown", { key: name, bubbles: true }));
+  const titles = () =>
+    [...document.querySelectorAll<HTMLElement>("#matches pe-do")].map((el) => el.textContent);
+  input.focus();
+  type("wa");
+  type("win");
+  await until(() => document.querySelectorAll('#matches pe-do[data-state="ready"]').length === 2);
+  const shown = document.querySelector("#matches pe-do");
+  slow.resolve();
+  await new Promise((ok) => setTimeout(ok, 20));
+  expect(document.querySelector("#matches pe-do")).toBe(shown);
+  expect(titles()).toEqual(["Wall", "Window"]);
+  expect(document.querySelector("#matches img")?.getAttribute("src")).toBe(
+    "/pe/revit-icons/ID_WALL.png",
+  );
+
+  type("wal");
+  key("Enter");
+  expect(titles()).toEqual([]);
+  expect(acts).toEqual([]);
+  await until(() => document.querySelectorAll('#matches pe-do[data-state="ready"]').length === 2);
+
+  key("ArrowDown");
+  expect(input.getAttribute("aria-activedescendant")).toBe("match-1");
+  expect(acts).toEqual([]);
+  key("Enter");
+  await until(() => input.value === "" && titles().length === 0);
+  expect(acts).toMatchObject([
+    { key: "revit:ID_WINDOW", expectedDocument: { key: target.key, fence: target.fence } },
+  ]);
+  expect(native).toEqual([{ kind: "pe.focus-return" }]);
+
+  input.focus();
+  type("wa");
+  await until(() => titles().length === 2);
+  key("Escape");
+  expect([input.value, titles()]).toEqual(["", []]);
+  expect(native).toEqual([{ kind: "pe.focus-return" }, { kind: "pe.focus-return" }]);
+  expect(acts).toHaveLength(1);
+});
