@@ -250,8 +250,6 @@ Each Revit tier has its own gear for choosing or clearing its Page. Firm can use
 
 Find page:@starter-toolbar/pages/quick-command in the catalog when the example Pod is available. Choose it with the tier's gear. It filters Revit commands through pe.find and runs the selected exact key through <pe-do> on Enter. In Revit's Keyboard Shortcuts dialog, bind Focus Firm toolbar, Focus Project toolbar or Focus Mine toolbar. Each fixed command focuses the first element marked [data-pe-focus] in that tier's Page, or the Page itself.
 
-Find page:@starter-toolbar/pages/preview and open it as a Page. Bind it to the document you want to inspect. It draws all three tiers independently from the read-only pe.read("toolbar.ribbon.read", {}) result. Change assignments from the matching gear in Revit.
-
 ### for: a tour of one model
 
 "for": { "title": "<document title>", "probes": [{ "elementId": 123, "uniqueId": "..." }] } says the Pod's content is one model's elements. Its Pages and every run of its scripts then refuse on any other document with "this Pod is for <title>; the bound document is <title>". Leave for out of a tool, which must run on any model; add it only when the Pod stores that model's element ids.
