@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@effect/platform-node": "4.0.2",
+    "@lucide/icons": "catalog:",
     "@pe/agent-contracts": "workspace:*",
     "@pe/browser": "workspace:*",
     "@pe/duct-systems-contract": "workspace:*",
@@ -32,7 +33,6 @@
     "@pe/fans-host": "workspace:*",
     "@pe/host-contracts": "workspace:*",
     "@pe/host-internal": "workspace:*",
-    "@pe/kit": "workspace:*",
     "@pe/mcps": "workspace:*",
     "@pe/rooms-contract": "workspace:*",
     "@pe/rooms-host": "workspace:*",
