@@ -8,6 +8,7 @@ import {
   pageOpenUrl,
   parseContributionKey,
   parseRouteKey,
+  refusalSchema,
   type Caller,
   type ActionReceipt,
   type Capability,
@@ -27,6 +28,7 @@ import { recoverAction } from "../../../packages/mcps/src/shared/action-client.t
 import { Refused } from "@pe/host-internal/refused";
 import { commandLeafRefusal } from "./bridge.ts";
 import { scopedPageUrl } from "./page-libraries.ts";
+import { PackageDiscoveryExceeded } from "./pod-capture.ts";
 
 export const actRefusal = (code: string, reason: string): CapabilityActOutcome => ({
   kind: "refused",
@@ -98,7 +100,11 @@ export type CapabilityActPorts = {
     parent?: string,
   ): Promise<ActionReceipt>;
   pages(scope: HostSessionScope): Promise<readonly Capability[]>;
-  script(key: string, scope: HostSessionScope): Promise<ScriptSource | undefined>;
+  script(
+    key: string,
+    scope: HostSessionScope,
+    page?: string,
+  ): Promise<ScriptSource | { problem: string } | undefined>;
   tool(route: string): { address: string } | undefined;
   open(
     destination: CapabilityDestination,
@@ -171,8 +177,16 @@ export async function actCapability(
       if (recovered) return executionOutcome(key, recovered, recovered);
     }
     if (kind === "script") {
-      const source = await ports.script(key, scope);
+      const source = await ports
+        .script(key, scope, caller.kind === "page" ? caller.page : undefined)
+        .catch((error: unknown) => {
+          if (error instanceof PackageDiscoveryExceeded) return error;
+          throw error;
+        });
+      if (source instanceof PackageDiscoveryExceeded)
+        return actRefusal(source.code, source.message);
       if (!source) return actRefusal("capability.unavailable", `Script '${key}' is unavailable.`);
+      if ("problem" in source) return actRefusal("capability.unavailable", source.problem);
       operation = "scripting.execute";
       payload = {
         sourcePath: parseContributionKey(key)!.path,
@@ -225,6 +239,15 @@ export async function actCapability(
     return executionOutcome(key, raw, call?.ok ? call.response : raw);
   } catch (error) {
     if (error instanceof Refused) return actRefusal(error.refusal.code, error.refusal.reason);
+    if (
+      error instanceof Error &&
+      "notDispatched" in error &&
+      error.notDispatched === true &&
+      "refusal" in error
+    ) {
+      const refusal = refusalSchema.safeParse(error.refusal);
+      if (refusal.success) return actRefusal(refusal.data.code, refusal.data.reason);
+    }
     return actRefusal("capability.failed", error instanceof Error ? error.message : String(error));
   }
 }

@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { RouteWorkspace } from "@pe/runtime";
 import {
+  capabilityActOutcomeSchema,
   address,
   catalogWorkSpecs,
   type Caller,
@@ -29,8 +30,14 @@ import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { nativeFixture } from "./fans/fans-native.fixture.ts";
 import { withRoomsSheet } from "@pe/rooms-host/tests/rooms-sheet";
 import { pagesRoute } from "../src/pages-route.ts";
+import { createPeRoutes, peCoreRoutes } from "../src/pe-routes.ts";
+import { opsCatalogRoute } from "../src/ops-catalog.ts";
+import { resolvePodActScript } from "../src/operation-script.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
-import { Layer } from "effect";
+import { Effect, Layer } from "effect";
+import { HttpServer } from "effect/http";
+import { productPodsRootPath } from "../src/product-paths.ts";
+import { stopPackageDiscovery } from "../src/pod-capture.ts";
 
 const terminalSubject = elementSubject(capturedWalk.nodes.find((node) => node.id === 8718801)!);
 
@@ -68,10 +75,34 @@ async function fixture(withPage = false) {
     await writeFile(join(pageRoot, "probe", "index.html"), "<p>Write safety probe</p>", "utf8");
   }
   const routes = withPage
-    ? pagesRoute(
-        () => pageRoot,
-        () => join(dir, "pods"),
-      ).pipe(Layer.provide(Layer.succeed(ActionJournalService, native.journal)))
+    ? Layer.mergeAll(
+        opsCatalogRoute(() => Effect.die("not navigation")),
+        pagesRoute(
+          () => pageRoot,
+          () => join(dir, "pods"),
+        ).pipe(Layer.provide(Layer.succeed(ActionJournalService, native.journal))),
+        Layer.unwrap(
+          Effect.gen(function* () {
+            const { address } = yield* HttpServer.HttpServer;
+            if (address._tag === "UnixPathAddress") throw Error("Expected a TCP fixture");
+            return peCoreRoutes(
+              createPeRoutes({
+                workspace,
+                registrations: [],
+                capabilityAct: {
+                  hostBaseUrl: `http://127.0.0.1:${address.port}`,
+                  script: (key, _scope, page) => resolvePodActScript(key, page),
+                  pages: async () => [],
+                  postRevit: async () => {
+                    throw Error("Unexpected Revit post");
+                  },
+                },
+              }),
+              async () => ({}),
+            );
+          }),
+        ),
+      )
     : Layer.empty;
   let post = native.actions({ workspace }, undefined, {}, routes);
   const patch = async (value: unknown) =>
@@ -119,41 +150,56 @@ async function fixture(withPage = false) {
       return { kind: "document" as const, key, fence };
     },
     key,
+    caller,
     definition,
     patch,
     admit,
     submit,
     apply,
     send: (body: unknown, actor: Caller = caller) => post(body, actor),
-    async bindPage(bound = true) {
+    async bindPage(bound = true, actor?: Caller) {
       const response = await post.request(
         new Request("http://host/pe/pages/probe/binding", {
           method: "PUT",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(bound ? { kind: "pinned", key: selectedAct.key } : { kind: "none" }),
         }),
+        actor,
       );
       expect(response.status, await response.clone().text()).toBe(200);
     },
-    async page(command: string, workKey: WorkKey = key) {
-      const response = await post.request(
+    pageAct(key: string, input: unknown, id: string, mode?: "full") {
+      return post.request(
         new Request("http://host/pages/probe/act", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            key: command,
+            key,
+            id,
+            mode,
             expectedDocument: selectedAct,
-            input: {
-              work: {
-                key: workKey,
-                revision: (await workspace.read(workKey, workKey.route))!.revision,
-              },
-            },
+            input,
           }),
         }),
       );
+    },
+    async page(command: string, workKey: WorkKey = key, id = crypto.randomUUID()) {
+      const response = await this.pageAct(
+        command,
+        {
+          work: {
+            key: workKey,
+            revision: (await workspace.read(workKey, workKey.route))!.revision,
+          },
+        },
+        id,
+      );
       expect(response.status, await response.clone().text()).toBeLessThan(400);
-      return (await response.json()) as { id: string };
+      const outcome = capabilityActOutcomeSchema.parse(await response.json());
+      if (outcome.kind !== "executed" || outcome.result.kind !== "receipt")
+        throw Error(`Expected a Page action receipt: ${JSON.stringify(outcome)}`);
+      expect(outcome.result.receipt.id).toBe(id);
+      return outcome.result.receipt;
     },
     async restart() {
       const target = socket.target;
@@ -203,6 +249,70 @@ test("R1 a fresh Work handle with identical native intent cannot redeem an older
   }
 });
 
+test("a released Page pin can run a declared ReadOnly full script but cannot write", async () => {
+  const f = await fixture(true);
+  const pod = join(productPodsRootPath(), "release-probe");
+  try {
+    await mkdir(pod, { recursive: true });
+    await writeFile(
+      join(pod, "pod.json"),
+      JSON.stringify({
+        id: "release-probe",
+        entrypoints: [
+          { sourcePath: "Read.csx", mode: "ReadOnly" },
+          { sourcePath: "Write.csx", mode: "WriteTransaction" },
+        ],
+      }),
+    );
+    await writeFile(join(pod, "Read.csx"), "Result(1);");
+    await writeFile(join(pod, "Write.csx"), "Result(2);");
+    f.native.select("retained-script-Succeeded", "retained-host-ops-catalog");
+    f.native.reportTouched("scripting.execute", { kind: "none" });
+    bindControl({ acquired: () => "script-acquisition" });
+    await f.bindPage(true, f.caller);
+    bindControl({ acquired: () => null });
+    const id = crypto.randomUUID();
+    const read = await f.pageAct("script:@release-probe/Read.csx", {}, id, "full");
+    const answer = await read.json();
+    expect(answer, JSON.stringify(answer)).toMatchObject({
+      kind: "executed",
+      result: {
+        kind: "receipt",
+        receipt: {
+          id,
+          state: "succeeded",
+          basis: null,
+          effects: [],
+          caller: { kind: "page", page: "page:@pages/probe" },
+          target: { kind: "document", ...selectedAct },
+          input: { permissionMode: "ReadOnly" },
+        },
+      },
+    });
+    const refusedId = crypto.randomUUID();
+    const write = await f.pageAct(
+      "script:@release-probe/Write.csx",
+      { permissionMode: "ReadOnly" },
+      refusedId,
+      "full",
+    );
+    const denied = await write.json();
+    expect(denied, JSON.stringify(denied)).toMatchObject({
+      kind: "refused",
+      code: "grant.required",
+    });
+    expect(await f.native.journal.list(undefined, refusedId)).toEqual([]);
+    expect(f.native.calls.filter(({ key }) => key === "scripting.execute")).toMatchObject([
+      { input: { sourcePath: "Read.csx", permissionMode: "ReadOnly" } },
+    ]);
+  } finally {
+    bindControl({ acquired: () => null });
+    await f.close();
+    stopPackageDiscovery();
+    await rm(pod, { recursive: true, force: true });
+  }
+});
+
 test.each([false, true])(
   "R8 Page trust after a suspended preparation: revoked=%s",
   async (revoke) => {
@@ -225,13 +335,14 @@ test.each([false, true])(
           await hold;
         }
       });
-      const apply = await f.page("parameter-links.apply");
+      const id = crypto.randomUUID();
+      const apply = f.page("parameter-links.apply", f.key, id);
       await vi.waitFor(async () =>
-        expect(held, JSON.stringify(await f.native.journal.list(undefined, apply.id))).toBe(true),
+        expect(held, JSON.stringify(await f.native.journal.list(undefined, id))).toBe(true),
       );
       if (revoke) await f.bindPage(false);
       release();
-      const receipt = await f.native.journal.wait(apply.id);
+      const receipt = await apply;
       expect(receipt, JSON.stringify(receipt)).toMatchObject(
         revoke
           ? { state: "failed", notDispatched: true, refusal: { kind: "trust" } }
@@ -385,7 +496,12 @@ test("R5 a real native rehearsal receipt cannot substitute for the declared Plan
       ["rehearsal", "ducts.rehearse-heal"],
       ["apply", "ducts.apply-heal"],
     ]) {
-      const response = await f.post("/actions", { id, key, target: f.target, input });
+      const response = await f.post("/actions", {
+        id,
+        key,
+        target: { ...f.target, session: f.session },
+        input,
+      });
       expect(response.status, await response.clone().text()).toBeLessThan(400);
       const receipt = await f.journal.wait(id);
       if (id === "rehearsal") {
@@ -617,12 +733,14 @@ test("E9 a queued Page command loses authority before its first effect", async (
         await hold;
       }
     });
-    const first = await f.page("parameter-links.apply");
+    const firstId = crypto.randomUUID();
+    const first = f.page("parameter-links.apply", f.key, firstId);
     await vi.waitFor(() => expect(held).toBe(true));
-    const second = await f.page("sheet.apply", rooms);
+    const secondId = crypto.randomUUID();
+    const second = f.page("sheet.apply", rooms, secondId);
     // The journal reports running while waitForTurn holds it before preparation/effects.
     await vi.waitFor(async () =>
-      expect((await f.native.journal.list(undefined, second.id))[0]).toMatchObject({
+      expect((await f.native.journal.list(undefined, secondId))[0]).toMatchObject({
         state: "running",
         prepared: { state: "unprepared" },
         steps: [],
@@ -631,14 +749,14 @@ test("E9 a queued Page command loses authority before its first effect", async (
     stop = f.native.journal.subscribe({ kinds: ["action"] }, (receipt) => {
       if (
         receipt.body.kind === "action" &&
-        receipt.body.value.id === first.id &&
+        receipt.body.value.id === firstId &&
         receipt.body.value.state === "succeeded"
       )
         pin = null;
     });
     release();
-    expect(await f.native.journal.wait(first.id)).toMatchObject({ state: "succeeded" });
-    const queued = await f.native.journal.wait(second.id);
+    expect(await first).toMatchObject({ state: "succeeded" });
+    const queued = await second;
     expect(queued, JSON.stringify(queued)).toMatchObject({
       state: "failed",
       notDispatched: true,

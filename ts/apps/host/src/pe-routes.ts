@@ -187,6 +187,10 @@ const applyBody = peRoutes["work.apply"].body;
 const historyBody = peRoutes["work.history"].body;
 
 const json = (value: unknown, status = 200) => Response.json(value, { status });
+const capabilityActResponse = (outcome: Awaited<ReturnType<typeof actCapability>>) =>
+  outcome.kind === "refused" && outcome.code === "pod.discovery.exceeded"
+    ? json({ ...outcome, notDispatched: true }, 503)
+    : json(outcome);
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const historicalPeRefusal = (
@@ -522,7 +526,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       const parsed = peRoutes["capabilities.act"].body.safeParse(await body());
       if (!parsed.success)
         return json({ error: "Invalid Do request", diagnostics: parsed.error.issues }, 400);
-      return json(
+      return capabilityActResponse(
         await actCapability(parsed.data, caller, {
           ...capabilityAct,
           postRevit: (id, target, commandId, caller) =>

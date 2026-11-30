@@ -868,8 +868,9 @@ export function createPagesHandler(
     path: "/call" | "/pe/do",
     headers: Record<string, string>,
     body: unknown,
+    boundScriptRead = false,
   ) {
-    const minted = mintPageDoor(page, slot, door, humanBound, target);
+    const minted = mintPageDoor(page, slot, door, humanBound, target, boundScriptRead);
     try {
       return await live.forward(
         path,
@@ -984,16 +985,26 @@ export function createPagesHandler(
         : resolution.target;
       const sent = capabilityActRequestSchema.safeParse({ key, input, surface, target, mode, id });
       if (!sent.success) return problem(400, "Invalid Do request");
-      // Decided here first, so a refusal names this door and nothing crosses; `/pe/do` decides
-      // again under the same slot. A safe script is a read under a person's pin; `full` may write.
-      admitPage(
+      // Script admission uses the mode resolved from the captured Pod, including for full runs.
+      if (kind !== "script")
+        admitPage(
+          slot,
+          target,
+          at,
+          false,
+          humanBound(ref) && ref ? { page, target: ref } : undefined,
+        );
+      return await cross(
+        page,
         slot,
-        target,
+        humanBound(ref),
+        ref,
         at,
-        humanBound(ref) && kind === "script" && mode !== "full",
-        humanBound(ref) && ref ? { page, target: ref } : undefined,
+        "/pe/do",
+        {},
+        sent.data,
+        kind === "script",
       );
-      return await cross(page, slot, humanBound(ref), ref, at, "/pe/do", {}, sent.data);
     } catch (error) {
       if (error instanceof Refused) return refused(error.refusal);
       throw error;

@@ -502,7 +502,7 @@ export function admitScript(
  * A script whose requested mode is ReadOnly (the contract default). Revit rolls back its changes to
  * the target document, so the target needs no write authority, and the native sibling fence rolls
  * back a commit on any other open document (`admitScript`). It is a read for Pea, a human and a
- * Page pinned by a human to this exact document.
+ * Page with read consent for this exact opening.
  * External MCP keeps it a write. NoTransaction and WriteTransaction are always writes.
  */
 export const readsOnly = (key: string, input: unknown): boolean => {
@@ -516,7 +516,7 @@ export const readsOnly = (key: string, input: unknown): boolean => {
     : run.permissionMode === "ReadOnly";
 };
 
-/** Who may run a ReadOnly script on `target` without write authority; a person's pin consents only to its own lifetime. */
+/** Who may run a ReadOnly script on `target` without write authority. */
 const readConsent = (caller: Caller, target?: Named): boolean => {
   const consent = caller.kind === "page" ? pageDoors.get(caller)?.readConsent : null;
   return (
@@ -570,7 +570,7 @@ export function admitCrossing(
       destination,
       admitted.door,
       reads,
-      admitted.readConsent ? { page: caller.page, target: admitted.readConsent } : undefined,
+      admitted.personPin ? { page: caller.page, target: admitted.personPin } : undefined,
     );
   }
   if (caller.kind === "human") return { kind: "human" };
@@ -636,7 +636,12 @@ export function admitPage(
  */
 const pageDoors = new WeakMap<
   Caller,
-  { slot: PageChoice; door: string; readConsent: DocumentActTarget | null }
+  {
+    slot: PageChoice;
+    door: string;
+    readConsent: DocumentActTarget | null;
+    personPin: DocumentActTarget | null;
+  }
 >();
 
 /** An action owns a distinct weak capability; retiring its request still revokes direct reads. */
@@ -654,6 +659,7 @@ export function mintPageDoor(
   door: string,
   humanBound: boolean,
   target: DocumentActTarget | null,
+  boundScriptRead = false,
 ) {
   const caller: Caller = { kind: "page", page };
   const token = randomBytes(24).toString("base64url");
@@ -661,7 +667,9 @@ export function mintPageDoor(
   pageDoors.set(caller, {
     slot,
     door,
-    readConsent: humanBound && slot.kind === "pinned" ? target : null,
+    // A declared rollback script can read a pinned opening even after its acquisition ends.
+    readConsent: (humanBound || boundScriptRead) && slot.kind === "pinned" ? target : null,
+    personPin: humanBound && slot.kind === "pinned" ? target : null,
   });
   return {
     token,
