@@ -58,20 +58,39 @@ def geometry(page, selector, matches):
     return rows
 
 
-def first_match(page, selector):
-    rows = page.dom(selector, """el => {
-      const status = el.querySelector('[role="status"]');
-      return {key: el.getAttribute("key"), state: el.dataset.state,
-        receipt: el.dataset.receipt, status: status?.checkVisibility() ? status.innerText.trim() : ""};
-    }""")
-    return rows[0] if rows else None
+def observe_press(page, selector):
+    return page.read("""(() => {
+      const row = document.querySelector(%s);
+      const input = document.querySelector("[data-pe-focus]");
+      const option = document.getElementById(input?.getAttribute("aria-activedescendant") ?? "");
+      if (!row || !option?.contains(row)) return null;
+      const events = [];
+      window.__toolbarPress = () => {
+        const status = row.querySelector('[role="status"]');
+        return {events, retained: row.isConnected, state: row.dataset.state,
+          status: status?.checkVisibility() ? status.innerText.trim() : ""};
+      };
+      document.addEventListener("pe-do", ({detail, target}) => {
+        events.push({selected: target === row, key: detail.key,
+          state: detail.state, result: detail.receipt?.result});
+      }, true);
+      return {key: row.getAttribute("key"), state: row.dataset.state};
+    })()""" % json.dumps(selector))
 
 
-def settled_match(page, selector, key):
-    match = first_match(page, selector)
-    if (match and match["key"] == key and match["state"] == "succeeded"
-            and match.get("receipt") and match["status"]):
-        return match
+def settled_press(page, key):
+    observation = page.read("window.__toolbarPress()")
+    events = observation["events"]
+    if not events:
+        return None
+    assert events == [{
+        "selected": True,
+        "key": key,
+        "state": "succeeded",
+        "result": {"kind": "posted", "commandId": key.removeprefix("revit:")},
+    }], events
+    assert observation["retained"] and observation["state"] == "succeeded" and observation["status"], observation
+    return observation
 
 
 def live(j):
@@ -109,7 +128,7 @@ def live(j):
             j.save("filter", {"before": before, "after": after, "elapsedMs": samples,
                               "medianMs": median(samples), "geometry": geometry(page, selector, j.config["matches"])})
             assert median(samples) <= 150, samples
-            selected = first_match(page, j.config["matches"])
+            selected = observe_press(page, j.config["matches"])
             assert selected and selected["key"].startswith("revit:") and selected["state"] == "ready", selected
             assert not native.window(j.config["postedDialog"]), "Command opened before Enter"
             native.keys(["Enter"])
@@ -118,9 +137,9 @@ def live(j):
             j.save("post", native.title(dialog))
             native.keys(["Escape"])
             until(lambda: native.owned() == native.main, "drawing on modal dismissal", 3)
-            receipt = until(lambda: settled_match(page, j.config["matches"], selected["key"]),
-                            "the selected command's visible settled receipt")
-            j.save("command-receipt", receipt)
+            ack = until(lambda: settled_press(page, selected["key"]),
+                        "one posted acknowledgement and visible command settlement")
+            j.save("command-ack", ack)
             native.visibility()
 
 
