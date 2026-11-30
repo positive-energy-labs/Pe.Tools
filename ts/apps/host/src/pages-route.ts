@@ -1677,11 +1677,14 @@ const pageDoors = (
         }
       };
       const observe = (web: Request, fallback: ResourceObserver): ResourceObserver => {
-        const caller = currentCaller();
-        const proof = new URL(web.url).searchParams.get(nativeViewQuery);
-        const referrer = pageReferrer(web);
-        return (request, publish, after) => {
+        const streamCaller = currentCaller();
+        return (request, publish, after, subscription) => {
           if (request.kind !== "page-target") return fallback(request, publish, after);
+          // Bind can change routes while its tab keeps the same connection.
+          const sourceRequest = subscription ?? web;
+          const caller = subscription ? currentCaller() : streamCaller;
+          const referrer = pageReferrer(sourceRequest);
+          const proof = new URL(sourceRequest.url).searchParams.get(nativeViewQuery);
           const { slug } = request;
           const admitted = (async (): Promise<TargetContent | undefined> => {
             if (proof !== null) {

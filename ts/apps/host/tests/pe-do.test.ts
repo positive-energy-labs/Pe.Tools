@@ -102,7 +102,7 @@ describe("<pe-do>", () => {
     expect(document.querySelector('pe-do[key="op:unknown"] svg.lucide-zap path')).not.toBeNull();
     expect(document.querySelector("[onload]")).toBeNull();
   });
-  it("holds one write through the first equivalent target snapshot and a row refresh", async () => {
+  it.each(["row refresh", "replacement"])("holds one write across %s", async (change) => {
     const key = "script:@witness/src/Witness.cs";
     const running = Promise.withResolvers<void>();
     const target = {
@@ -113,7 +113,7 @@ describe("<pe-do>", () => {
     };
     const reading = { resolution: { kind: "resolved", target } };
     let title = `Title of ${key}`;
-    const { window, document, sent } = page(async (url) => {
+    const { window, document, sent, native } = page(async (url) => {
       if (url.pathname === "/pages/todo/target") return Response.json(reading);
       if (url.pathname === "/pe/capabilities")
         return Response.json({
@@ -132,7 +132,8 @@ describe("<pe-do>", () => {
       }
     });
     const snapshot = targetStream(window);
-    document.body.innerHTML = `<pe-do key="${key}" mode="full"></pe-do>`;
+    const html = `<pe-do key="${key}" mode="full"></pe-do>`;
+    document.body.innerHTML = html;
     const element = document.querySelector<HTMLElement>("pe-do")!;
     const button = element.querySelector("button")!;
     await until(() => !button.disabled);
@@ -146,11 +147,41 @@ describe("<pe-do>", () => {
     const settled = new Promise<CustomEvent>((ok) =>
       element.addEventListener("pe-do", (event) => ok(event as CustomEvent)),
     );
+    const peer = change === "replacement" ? document.createElement("pe-do") : null;
+    if (peer) {
+      peer.setAttribute("key", key);
+      element.after(peer);
+      await until(() => peer.dataset.state === "ready");
+    }
     button.click();
     await until(() => sent.some(({ url }) => url === "/pages/todo/act"));
     snapshot(reading);
     await settle();
     button.click();
+    if (peer) {
+      Reflect.set(document, "hasFocus", () => true);
+      expect.soft(peer.dataset.state).toBe("running");
+      document.body.innerHTML = html;
+      const replacement = document.querySelector<HTMLElement>("pe-do")!;
+      const next = replacement.querySelector("button")!;
+      try {
+        await until(() => next.textContent === title);
+        expect.soft(next.disabled).toBe(true);
+        expect.soft(replacement.getAttribute("aria-busy")).toBe("true");
+        next.click();
+        await settle();
+      } finally {
+        running.resolve();
+      }
+      const { detail } = await settled;
+      expect.soft(sent.filter(({ url }) => url === "/pages/todo/act")).toHaveLength(1);
+      expect(detail).toMatchObject({ key, state: "succeeded", receipt: { id: "r1" } });
+      expect(replacement.dataset.state).toBe("ready");
+      expect(replacement.dataset.receipt).toBeUndefined();
+      expect(next.disabled).toBe(false);
+      expect(native).toEqual([]);
+      return;
+    }
     title = "Write (refreshed)";
     snapshot({ ...reading, document: { title: "Model renamed" } });
     await until(() => button.textContent === title);

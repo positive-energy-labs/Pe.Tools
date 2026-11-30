@@ -811,6 +811,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
         reading: Parameters<ResourceObserver>[0],
         publish: Parameters<ResourceObserver>[1],
         after: Parameters<ResourceObserver>[2],
+        subscription?: Request,
         recordedFrame?: InputConsumption,
       ) => {
         if (
@@ -818,7 +819,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
           !["work", "work-acks", "inventory"].includes(reading.kind) &&
           !retainedRequest(reading)
         )
-          return fallback(reading, publish, after);
+          return fallback(reading, publish, after, subscription);
         class FrameCarriage extends WorkCarriage {
           constructor(
             readonly subscription?: ReadSetId,
@@ -1082,7 +1083,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
               if (owner === frameOwner) void finishFrame(current);
         };
       };
-      const observe: ResourceObserver = (reading, publish, after) => {
+      const observe: ResourceObserver = (reading, publish, after, subscription) => {
         // A read publication's invalidation rides the tab's one stream (HTTP/1.1 gives an origin 6
         // sockets; a stream per read starved the rest). Metadata only, per caller: the value travels
         // once in the read response. It is answered before the lanes part, so it opens no read set
@@ -1127,7 +1128,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
             stop();
           };
         }
-        if (!recorded) return observeFrame(reading, publish, after);
+        if (!recorded) return observeFrame(reading, publish, after, subscription);
         let released = false,
           release = () => {};
         void invoke(
@@ -1151,6 +1152,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                   });
                 },
                 after,
+                subscription,
                 current,
               );
               release = () => {
