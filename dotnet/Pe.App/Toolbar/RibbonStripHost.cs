@@ -144,14 +144,15 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             Width = (int)this.Width, Height = StripHeight
         };
         var window = this._window = new HwndSource(parameters);
-        var layout = this._layout = new DockPanel { Height = StripHeight };
+        var layout = this._layout = new DockPanel { Height = StripHeight, Background = SystemColors.ControlBrush };
         window.RootVisual = layout;
         AddLeadingControl(layout, this._leadingControl);
         this.UpdatePage();
         // The ribbon attaches its host for this window after this returns.
         this._owner.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => {
-            if (this._window == window && this._visibility is null && ComponentManager.Ribbon is { } ribbon)
-                this._visibility = RibbonHwndVisibility.Adopt(ribbon, window.Handle);
+            if (this._window != window || this._visibility is not null || ComponentManager.Ribbon is not { } ribbon) return;
+            this._visibility = RibbonHwndVisibility.Adopt(ribbon, window.Handle);
+            if (this._visibility?.PanelBackground() is { } background) layout.Background = background;
         });
         return new HandleRef(this, window.Handle);
     }

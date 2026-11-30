@@ -28,6 +28,18 @@ internal sealed class RibbonHwndVisibility : IDisposable {
             ? new RibbonHwndVisibility(host)
             : null;
 
+    // A hosted window paints its own background (black when unset); match the ribbon panel it sits in, in either theme.
+    internal Brush? PanelBackground() {
+        for (DependencyObject? node = this._host; node is not null; node = VisualTreeHelper.GetParent(node)) {
+            var brush = node switch {
+                System.Windows.Controls.Panel panel => panel.Background, Border border => border.Background,
+                System.Windows.Controls.Control control => control.Background, _ => null
+            };
+            if (brush is SolidColorBrush { Color.A: 255 }) return brush;
+        }
+        return null;
+    }
+
     internal static bool IsInside(UIElement element, ScrollViewer viewport) {
         var bounds = element.TransformToAncestor(viewport).TransformBounds(new Rect(element.RenderSize));
         var view = new Rect(viewport.RenderSize);
