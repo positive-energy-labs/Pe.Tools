@@ -88,6 +88,12 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
     "/pe/revit-icons/ID_WALL.png",
   );
 
+  type("wal");
+  key("Enter");
+  expect(titles()).toEqual([]);
+  expect(acts).toEqual([]);
+  await until(() => document.querySelectorAll('#matches pe-do[data-state="ready"]').length === 2);
+
   key("ArrowDown");
   expect(input.getAttribute("aria-activedescendant")).toBe("match-1");
   expect(acts).toEqual([]);

@@ -52,7 +52,8 @@
   input.addEventListener("input", async () => {
     const words = input.value.trim();
     const mine = ++asked;
-    if (words.length < 2) return show([]); // the catalog ignores one-letter words
+    show([]);
+    if (words.length < 2) return; // the catalog ignores one-letter words
     try {
       // ponytail: one catalog read per keystroke, ranked and capped at 8 by the host.
       const rows = await pe.find(words, { kind: "revit" });
