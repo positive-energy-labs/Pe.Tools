@@ -376,6 +376,10 @@ test.each(["http", "stdio"])(
           }),
         );
       }
+      const { tools } = await client.listTools();
+      expect(tools.find(({ name }) => name === "capture_view")?.inputSchema.required).toContain(
+        "documentKey",
+      );
       const call = (name: string, args: Record<string, unknown>) =>
         client.callTool({ name, arguments: args });
       const read = await call("pe_read", {
@@ -384,7 +388,7 @@ test.each(["http", "stdio"])(
       });
       expect(read.isError, JSON.stringify(read)).not.toBe(true);
       const captured = await call("capture_view", {
-        target: { kind: "document", key: user },
+        documentKey: user,
       });
       expect(captured.isError, JSON.stringify(captured)).not.toBe(true);
       expect(captured.content).toEqual(
@@ -392,7 +396,7 @@ test.each(["http", "stdio"])(
       );
       const beforeInvalid = reads.length;
       const invalidCapture = await call("capture_view", {
-        target: { kind: "document", key: fixtureDocumentKey("C:/Models/a.rvt") },
+        documentKey: fixtureDocumentKey("C:/Models/a.rvt"),
       });
       expect(invalidCapture.isError).toBe(true);
       expect(reads).toHaveLength(beforeInvalid);
@@ -427,7 +431,7 @@ test.each(["http", "stdio"])(
           await chat.callTool({
             name: "capture_view",
             arguments: {
-              target: { kind: "document", key: fixtureDocumentKey("C:/Models/copy.rvt") },
+              documentKey: fixtureDocumentKey("C:/Models/copy.rvt"),
             },
           })
         ).isError,
@@ -437,11 +441,14 @@ test.each(["http", "stdio"])(
         (
           await chat.callTool({
             name: "capture_view",
-            arguments: { target: { kind: "document", key: own } },
+            arguments: { documentKey: own },
           })
         ).isError,
       ).not.toBe(true);
-      expect((await chat.callTool({ name: "capture_view", arguments: {} })).isError).not.toBe(true);
+      expect((await chat.callTool({ name: "capture_view", arguments: {} })).isError).toBe(true);
+      expect(
+        (await chat.callTool({ name: "capture_view", arguments: { documentKey: user } })).isError,
+      ).not.toBe(true);
       expect(reads.slice(-2)).toEqual([
         { key: "revit.context.view-image", documentKey: own },
         { key: "revit.context.view-image", documentKey: user },
@@ -457,9 +464,9 @@ test.each(["http", "stdio"])(
       expect(
         JSON.parse(((await chatCall(other)).content as Array<{ text: string }>)[0]!.text),
       ).toMatchObject({ ok: true });
-      expect(
-        JSON.parse(((await chatCall()).content as Array<{ text: string }>)[0]!.text),
-      ).toMatchObject({ ok: true, revision: 7 });
+      const omitted = await chatCall();
+      expect(omitted.isError).toBe(true);
+      expect((omitted.content as Array<{ text: string }>)[0]!.text).toContain("missing");
       const answer = await chatCall(own);
       expect(answer.isError, JSON.stringify(answer)).not.toBe(true);
       expect(JSON.parse((answer.content as Array<{ text: string }>)[0]!.text)).toMatchObject({
@@ -715,7 +722,7 @@ test("Pea discovers the sheet plan, decodes any route's handle, and previews a c
     expect(commands["sheet.plan"].input.safeParse({ work }).success).toBe(true);
     const preview = await run(
       peDo,
-      { key: row.key, input: { work: fans }, timeoutSeconds: 5 },
+      { key: row.key, documentKey: f.target.key, input: { work: fans }, timeoutSeconds: 5 },
       head,
     );
     expect(preview, JSON.stringify(preview)).toMatchObject({
@@ -729,7 +736,7 @@ test("Pea discovers the sheet plan, decodes any route's handle, and previews a c
   }
 });
 
-test("a turn reads and writes route Work under its document key (E2E-J1)", async () => {
+test("a turn reads and writes route Work under the key it supplies (E2E-J1)", async () => {
   fakeRuntimeHost("http://127.0.0.1:9");
   const projectA = "C:\\Models\\projectA.rvt";
   const routeCalls: URL[] = [];
@@ -805,7 +812,12 @@ test("a turn reads and writes route Work under its document key (E2E-J1)", async
     ],
   };
   try {
-    const read = (await run(peRead, { key: "route:families", timeoutSeconds: 30 }, open)) as {
+    const readArgs = {
+      key: "route:families",
+      documentKey: familiesWork.target,
+      timeoutSeconds: 30,
+    };
+    const read = (await run(peRead, readArgs, open)) as {
       ok: boolean;
       target: unknown;
       result: { revision: number };
@@ -819,6 +831,7 @@ test("a turn reads and writes route Work under its document key (E2E-J1)", async
       peDo,
       {
         key: "route:families.edit",
+        documentKey: familiesWork.target,
         input: { patches: [{ path: ["intent"], value: "x" }] },
         expectedRevision: 2,
         timeoutSeconds: 30,
@@ -833,6 +846,7 @@ test("a turn reads and writes route Work under its document key (E2E-J1)", async
       peDo,
       {
         key: "route:families.history",
+        documentKey: familiesWork.target,
         input: { direction: "undo" },
         expectedRevision: 3,
         timeoutSeconds: 30,
@@ -848,10 +862,9 @@ test("a turn reads and writes route Work under its document key (E2E-J1)", async
       args: { works: [familiesWork] },
     });
     documentOpen = false;
-    expect(await run(peRead, { key: "route:families", timeoutSeconds: 30 }, open)).toMatchObject({
-      ok: true,
-      target: { session: null, documentKey: familiesWork.target },
-      result: { revision: 3 },
+    expect(await run(peRead, readArgs, open)).toMatchObject({
+      ok: false,
+      content: expect.stringContaining("document-closed"),
     });
     expect(routeCalls.at(-1)?.searchParams.get("target")).toBe(familiesWork.target);
   } finally {
@@ -927,6 +940,7 @@ test("W0-1: a Pea undo on /fans steps the Ducts edit the fans read used", async 
       peDo,
       {
         key: "route:fans.history",
+        documentKey: fansWork.target,
         input: { direction: "undo" },
         expectedRevision: 4,
         timeoutSeconds: 30,
@@ -1057,7 +1071,7 @@ test("a linked catalog route dispatches through its declared transport whatever 
   expect(called[0]).toMatch(/reads\/value/);
 });
 
-test("ADR 0021: a thread with several targets refuses a call with no override; an override names one", async () => {
+test("ADR 0021: a thread with several targets still requires a key on each call", async () => {
   fakeRuntimeHost("http://127.0.0.1:9");
   const dispatched: (string | null)[] = [];
   const work: URL[] = [];
@@ -1126,7 +1140,7 @@ test("ADR 0021: a thread with several targets refuses a call with no override; a
     const key = "op:revit.catalog.loaded-families";
     expect(await run(peRead, { key, timeoutSeconds: 30 }, head)).toMatchObject({
       ok: false,
-      content: expect.stringContaining("several-targets"),
+      content: expect.stringContaining("missing"),
     });
     expect(
       await run(
@@ -1143,7 +1157,7 @@ test("ADR 0021: a thread with several targets refuses a call with no override; a
     const route = { key: "route:families", timeoutSeconds: 30 };
     expect(await run(peRead, route, head)).toMatchObject({
       ok: false,
-      content: expect.stringContaining("several-targets"),
+      content: expect.stringContaining("missing"),
     });
     const target = { kind: "document", key: fixtureDocumentKey("C:/Models/b.rvt") };
     expect(await run(peRead, { ...route, target }, head)).toMatchObject({
@@ -1208,19 +1222,20 @@ test("ADR 0021: a thread with several targets refuses a call with no override; a
         key: fixtureDocumentKey(`C:/Models/${name}.rvt`),
       })),
     );
+    const lastWork = work.at(-1);
     connected = false;
     expect(await run(peRead, { ...route, target }, head)).toMatchObject({
-      ok: true,
-      target: { session: null, documentKey: target.key },
+      ok: false,
+      content: expect.stringContaining("document-closed"),
     });
-    expect(work.at(-1)?.searchParams.get("target")).toBe(target.key);
+    expect(work.at(-1)).toBe(lastWork);
   } finally {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   }
 });
 
-test("the live head follows a reopened key; host and session reads need no document", async () => {
+test("explicit keys follow reopening; host and session reads need no document", async () => {
   fakeRuntimeHost("http://127.0.0.1:9");
   let openId = "a";
   const project = fixtureDocumentKey("project:file:c:/models/a.rvt");
@@ -1321,7 +1336,7 @@ test("the live head follows a reopened key; host and session reads need no docum
     const call = (input: unknown) => run(peRead, input, head);
     expect(
       await call({ key: "op:revit.catalog.loaded-families", timeoutSeconds: 30 }),
-    ).toMatchObject({ ok: true, revision: 4 });
+    ).toMatchObject({ ok: false, content: expect.stringContaining("missing") });
     expect(
       await call({
         key: "op:family.look",
@@ -1330,11 +1345,19 @@ test("the live head follows a reopened key; host and session reads need no docum
       }),
     ).toMatchObject({ ok: true, revision: 4 });
     expect(
-      await call({ key: "op:revit.catalog.loaded-families", timeoutSeconds: 30 }),
+      await call({
+        key: "op:revit.catalog.loaded-families",
+        documentKey: project,
+        timeoutSeconds: 30,
+      }),
     ).toMatchObject({ ok: true, revision: 4 });
     openId = "a2";
     expect(
-      await call({ key: "op:revit.catalog.loaded-families", timeoutSeconds: 30 }),
+      await call({
+        key: "op:revit.catalog.loaded-families",
+        documentKey: project,
+        timeoutSeconds: 30,
+      }),
     ).toMatchObject({ ok: true, revision: 4 });
     expect(
       await call({
@@ -1357,7 +1380,6 @@ test("the live head follows a reopened key; host and session reads need no docum
       ),
     ).toMatchObject({ ok: true });
     expect(dispatches.map(({ session, document }) => [session, document])).toEqual([
-      [null, encodeURIComponent(project)],
       [null, encodeURIComponent(family)],
       [null, encodeURIComponent(project)],
       [null, encodeURIComponent(project)],
@@ -1616,4 +1638,61 @@ test("an admitted route's view rows project keys from its agent policy, never th
   expect(rows.find((row) => row.key === "route:duct-systems.view")!.description).not.toContain(
     "settable: fan)",
   );
+});
+
+test("every document capability in the assembled catalog refuses an omitted key", async () => {
+  fakeRuntimeHost("http://127.0.0.1:9");
+  const routes = Object.values(routeRegistry).flatMap(({ host }) =>
+    host.workState ? [host.workState] : [],
+  );
+  const listed = {
+    ...catalog(),
+    capabilities: buildCapabilities({
+      ops: hostOpCatalog,
+      routes,
+      packages,
+      skills: admittedSkills,
+    }),
+  };
+  const reached: string[] = [];
+  vi.stubGlobal("fetch", async (input: URL | Request | string, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.pathname === "/pe/capabilities") return Response.json(listed);
+    if (url.pathname === "/ops") return Response.json({ operations: hostOpCatalog });
+    if (url.pathname === "/actions" && init?.method !== "POST") return Response.json([]);
+    reached.push(url.pathname);
+    return Response.json({ error: "Unexpected execution" }, { status: 500 });
+  });
+  const head: Head = {
+    ...turn,
+    targets: [{ request: { kind: "document", key: fixtureDocumentKey("sole") }, admission: null }],
+  };
+  const documentRows = listed.capabilities.filter(
+    ({ needs, principal }) =>
+      needs !== "nothing" && needs !== "session" && principal.includes("pea"),
+  );
+  for (const row of listed.capabilities.filter(
+    (row) => row.kind === "route-doc" && row.source === "route registry",
+  ))
+    expect(row.needs, row.key).toBe(row.key.startsWith("route:pods") ? "nothing" : "document");
+  expect(documentRows.map(({ key }) => key)).toEqual(
+    expect.arrayContaining([
+      "op:revit.catalog.loaded-families",
+      "op:scripting.execute",
+      "route:families",
+      "route:families.edit",
+      "script:@sheets/src/Rename.cs",
+    ]),
+  );
+  for (const row of documentRows)
+    expect(
+      await run(row.mutates ? peDo : peRead, { key: row.key, timeoutSeconds: 30 }, head),
+      row.key,
+    ).toMatchObject({
+      ok: false,
+      content: expect.stringContaining(
+        row.key === "op:family.temporary.acquire" ? "no turn-owned release" : "missing",
+      ),
+    });
+  expect(reached).toEqual([]);
 });

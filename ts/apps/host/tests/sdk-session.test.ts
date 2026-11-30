@@ -33,7 +33,7 @@ test("the document read header carries the opaque key", () => {
   expect(readSessionScope(header)).toEqual({ documentKey: key });
 });
 
-effectTest("exact SDK preparation uses the admitted row despite a lagging local duplicate", () =>
+effectTest("exact SDK preparation refuses duplicate keys within the named session", () =>
   Effect.gen(function* () {
     const documentKey = "project:file:c:/models/admitted.rvt";
     const documentFence = fixtureFence({ openId: "admitted" });
@@ -55,24 +55,27 @@ effectTest("exact SDK preparation uses the admitted row despite a lagging local 
         }),
       ]),
     };
-    const result = yield* sdkSession(bridge, { documentKey, documentFence }, async () =>
-      replay("doc-list", {
-        result: { documents: [] },
-        resolved: {
-          payload: hostOwnership.lane === "dev" ? "checkout" : "installed",
-          sourceRoot: hostOwnership.sourceRoot,
-          installedRoot: hostOwnership.installedRoot,
-          pid: process.pid,
-          processStartUtc: new Date(startedAt).toISOString(),
-          id: null,
-          how: null,
-          buildStamp: null,
-          observedAtUtc: new Date(startedAt).toISOString(),
-          origin: null,
-        },
-      }),
-    );
-    expect(result.document).toEqual({ key: documentKey, fence: documentFence });
+    const result = yield* sdkSession(
+      bridge,
+      { documentKey, documentFence, bridgeSessionId: "attachment" },
+      async () =>
+        replay("doc-list", {
+          result: { documents: [] },
+          resolved: {
+            payload: hostOwnership.lane === "dev" ? "checkout" : "installed",
+            sourceRoot: hostOwnership.sourceRoot,
+            installedRoot: hostOwnership.installedRoot,
+            pid: process.pid,
+            processStartUtc: new Date(startedAt).toISOString(),
+            id: null,
+            how: null,
+            buildStamp: null,
+            observedAtUtc: new Date(startedAt).toISOString(),
+            origin: null,
+          },
+        }),
+    ).pipe(Effect.result);
+    expect(result).toMatchObject({ _tag: "Failure", failure: { message: "ambiguous" } });
   }),
 );
 
@@ -87,13 +90,14 @@ effectTest(
       let changesDuringResolution = 0;
       let changed: (() => void) | undefined;
       let duplicate = false;
+      let namedConnected = true;
       let lifetime = "open";
       const documentKey = "project:file:c:/models/a.rvt";
       const bridge = detachedBridge({
         list: Effect.sync(() => [
           sessionView({
             ...hostOwnership,
-            connected: true,
+            connected: namedConnected,
             sessionId: "attachment",
             sdkSessionId: "sdk-session",
             processId: process.pid,
@@ -260,5 +264,12 @@ effectTest(
       duplicate = true;
       const ambiguous = yield* readByKey.pipe(Effect.result);
       expect(ambiguous).toMatchObject({ _tag: "Failure", failure: { message: "ambiguous" } });
+      expect((yield* resolve).sessionId).toBe("attachment");
+      namedConnected = false;
+      changed?.();
+      expect(yield* resolve.pipe(Effect.result)).toMatchObject({
+        _tag: "Failure",
+        failure: { message: "document-closed" },
+      });
     }),
 );

@@ -14,7 +14,10 @@ export const targetHomes = Effect.fnUntraced(function* (
 ) {
   if (!scope?.documentKey) return {};
   const target = rosterRow(
-    yield* bridge.list,
+    (yield* bridge.list).filter(
+      (session) =>
+        scope.bridgeSessionId === undefined || session.sessionId === scope.bridgeSessionId,
+    ),
     documentKeySchema.parse(scope.documentKey),
     scope.documentFence,
   );

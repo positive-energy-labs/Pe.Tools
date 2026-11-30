@@ -92,10 +92,10 @@ async function loadCatalog(
   const headers: Record<string, string> = {};
   if (scope.documentKey) {
     headers[HOST_RPC_DOCUMENT_KEY_HEADER] = encodeURIComponent(scope.documentKey);
-  } else {
-    if (scope.bridgeSessionId) headers[HOST_RPC_BRIDGE_SESSION_HEADER] = scope.bridgeSessionId;
-    if (scope.session) headers[HOST_RPC_SDK_SESSION_HEADER] = JSON.stringify(scope.session);
   }
+  if (scope.bridgeSessionId) headers[HOST_RPC_BRIDGE_SESSION_HEADER] = scope.bridgeSessionId;
+  if (!scope.documentKey && scope.session)
+    headers[HOST_RPC_SDK_SESSION_HEADER] = JSON.stringify(scope.session);
   // A transport failure must NAME THE URL: a bare `fetch failed` with the host up was the
   // 2026-08-19/20 dead end — no port, no hint, indistinguishable from a wrong-lane resolution.
   const response = await fetch(`${base}/ops`, {
@@ -229,6 +229,7 @@ export class HostRpcCaller {
           documentKeySchema.safeParse(this.options.documentKey).data,
           this.options.hostBaseUrl,
           this.options.timeoutMs ?? 30_000,
+          this.options.bridgeSessionId,
         )
       : undefined;
     const operation = recovered || key === CANCEL_KEY ? undefined : await this.getOperation(key);
@@ -396,11 +397,15 @@ export const runHostRpcEffect = Effect.fnUntraced(function* (
       if (options.requestId) headers["x-pe-action-id"] = options.requestId;
       if (options.documentKey) {
         headers[HOST_RPC_DOCUMENT_KEY_HEADER] = encodeURIComponent(options.documentKey);
-      } else {
-        if (options.session) headers[HOST_RPC_SDK_SESSION_HEADER] = JSON.stringify(options.session);
-        if (options.bridgeSessionId)
-          headers[HOST_RPC_BRIDGE_SESSION_HEADER] = options.bridgeSessionId;
+        if (options.documentFence)
+          headers["x-pe-document-fence"] = encodeURIComponent(
+            JSON.stringify(options.documentFence),
+          );
+      } else if (options.session) {
+        headers[HOST_RPC_SDK_SESSION_HEADER] = JSON.stringify(options.session);
       }
+      if (options.bridgeSessionId)
+        headers[HOST_RPC_BRIDGE_SESSION_HEADER] = options.bridgeSessionId;
       const response = await createPeClient(base, fetch).response(
         "operation.call",
         { body: { key, request } },

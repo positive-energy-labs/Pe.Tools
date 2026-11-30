@@ -3,10 +3,17 @@ import { createHash } from "node:crypto";
 import { contextFetch as fetch } from "@pe/runtime/context";
 import { defaultReadImageMaxBytes, readImage, type ReadImageResult } from "./read-image.ts";
 import z from "zod";
+import { documentKeySchema, type DocumentKey } from "@pe/agent-contracts";
 import type { HostRpcCaller } from "./host-rpc-caller.ts";
 import type { NativeReadOutput } from "@pe/agent-contracts/native-output-read";
 
 const captureViewInputSchema = z.object({
+  documentKey: documentKeySchema.describe("The open document key from pe_find."),
+  session: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Exact Revit session from pe_find when the key is ambiguous."),
   target: z
     .object({
       id: z
@@ -69,14 +76,16 @@ type RevitViewImageData = NativeReadOutput<"revit.context.view-image">;
  * tool delivers the kept PNG as MCP image content beside its URL and receipt id. Every surface
  * links the same `/captures/<sha>.png`; only that returned capture is fetched from the bound host.
  */
-export function createCaptureViewTool(createHostRpcCaller: () => Promise<HostRpcCaller>) {
+export function createCaptureViewTool(
+  createHostRpcCaller: (documentKey: DocumentKey, session?: string) => Promise<HostRpcCaller>,
+) {
   return createTool({
     id: "capture_view",
     description:
       "SEE a Revit view: templates, VG overrides, and temporary hide/isolate apply. Captures the active view (default), a view/sheet/viewport by id or name, or a schedule placed on a sheet, optionally cropped to elements / the selection / a scope box. Element focus temporarily uses the latest requested creation phase and a phase filter showing New and Existing, then restores the view. Reports requested elements excluded by phase/filter, hiding or bounds; refuses when all are excluded. Never creates views. The answer includes the kept PNG as an image, its URL (open it, or put it in a page as <img src>), and its receipt id. Images over 5MB require a smaller pixelSize. Use after placements/mutations so the user can check the result, or to show the user what you are looking at.",
     inputSchema: captureViewInputSchema,
     execute: async (input): Promise<ReadImageResult> => {
-      const caller = await createHostRpcCaller();
+      const caller = await createHostRpcCaller(input.documentKey, input.session);
       // A focus commits a temporary crop, so it is the SessionWrite twin; no focus is the read.
       const result = await caller.callOperation(
         input.focus ? "revit.context.view-image.focus" : "revit.context.view-image",

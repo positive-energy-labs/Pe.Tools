@@ -108,7 +108,7 @@ interface Inventory {
   /** The exact attachment a reading scope names (`SdkSession.resolve`). */
   readonly session: (scope: HostSessionScope) => Read<{ readonly sessionId: string }>;
   /** The open-document row a sheet's Work key binds. */
-  readonly document: (key: DocumentKey) => Read<DocumentRow>;
+  readonly document: (key: DocumentKey, session?: string) => Read<DocumentRow>;
 }
 
 const sessionCodec = Schema.Struct({ sessionId: Schema.String });
@@ -148,11 +148,11 @@ const inventorySelectors = (
         sessionCodec,
         () => owner().session(scope),
       ),
-    document: (ref) =>
+    document: (ref, session) =>
       select(
-        () => selector("document", ref),
+        () => selector("document", session === undefined ? ref : [ref, session]),
         rowCodec,
-        () => owner().document(ref),
+        () => owner().document(ref, session),
       ),
   };
 };
@@ -176,14 +176,19 @@ export class HostSessionInventory extends Context.Service<HostSessionInventory, 
         attachment: (id) =>
           sdk.resolveAttachment({ id }).pipe(Effect.map(({ sessionId }) => ({ sessionId }))),
         session: (scope) => sdk.resolve(scope).pipe(Effect.map(({ sessionId }) => ({ sessionId }))),
-        document: (ref) =>
+        document: (ref, named) =>
           bridge.list.pipe(
             Effect.mapError(
               (error) => new BridgeError(String(error), 503, { notDispatched: true }),
             ),
             Effect.flatMap((sessions) => {
               // The one roster row that holds the key; none or several refuses (ADR 0060).
-              const open = rosterRow(sessions, ref);
+              const open = rosterRow(
+                named === undefined
+                  ? sessions
+                  : sessions.filter(({ sessionId }) => sessionId === named),
+                ref,
+              );
               return open
                 ? Effect.succeed({
                     key: ref,

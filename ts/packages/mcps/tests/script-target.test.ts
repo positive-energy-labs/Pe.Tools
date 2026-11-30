@@ -13,10 +13,10 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-// Mutants: drop the dispatched document key; bypass the no-target refusal; ignore the Page binding;
+// Mutants: drop the dispatched document key; bypass the no-target refusal; infer the thread binding;
 // drop receiptTarget's key. Each must fail through the actual Pea door, not a resolver helper.
 test.each(["read", "do"])(
-  "%s names the non-active lifetime in the request and receipt, and defaults only from a Page",
+  "%s names the non-active lifetime in the request and receipt, and requires an explicit key",
   async (door) => {
     const tool = door === "read" ? peRead : peDo;
     fakeRuntimeHost("http://127.0.0.1:9");
@@ -75,7 +75,6 @@ test.each(["read", "do"])(
       ],
     });
     const admitted: Record<string, unknown>[] = [];
-    let pageResolved = true;
     let corruptRevision = false;
     vi.stubGlobal("fetch", async (input: Request | string | URL, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(String(input), init);
@@ -155,9 +154,7 @@ test.each(["read", "do"])(
           page: "page:@demo/pages/compare",
           slot: "default",
           binding: { kind: "pinned", key: ref },
-          resolution: pageResolved
-            ? { kind: "resolved", target: destination }
-            : { kind: "choose", reason: "document-closed" },
+          resolution: { kind: "resolved", target: destination },
           document: { key: ref, title: "Brodie" },
           write: { kind: "pea" },
         });
@@ -185,10 +182,10 @@ test.each(["read", "do"])(
     const refused = await run({});
     expect(refused).toMatchObject({
       ok: false,
-      content: expect.stringMatching(/Open documents: Chadds .*Brodie /),
+      content: expect.stringContaining("missing"),
     });
     expect(admitted).toHaveLength(0);
-    const exact = await run({ target: { kind: "document", key: ref } });
+    const exact = await run({ documentKey: ref });
     expect(exact).toMatchObject({ ok: true, target: { documentKey: ref } });
     expect(admitted.at(-1)).toMatchObject({
       target: destination,
@@ -204,14 +201,6 @@ test.each(["read", "do"])(
           undefined,
         ),
       ).toMatchObject({ ok: true, target: { documentKey: ref } });
-    const bound = await run({ page: "page:@demo/pages/compare" });
-    expect(bound, JSON.stringify(bound)).toMatchObject({
-      ok: true,
-      target: { documentKey: ref },
-    });
-    expect(admitted.at(-1)).toMatchObject({
-      target: destination,
-    });
     helperVersion = 2;
     const fresh = await run({ target: { kind: "document", key: ref } });
     expect(fresh).toMatchObject({
@@ -226,13 +215,5 @@ test.each(["read", "do"])(
       content: expect.stringContaining("revision unavailable"),
     });
     expect(admitted).toHaveLength(beforeCorrupt);
-    corruptRevision = false;
-    pageResolved = false;
-    const count = admitted.length;
-    expect(await run({ page: "page:@demo/pages/compare" })).toMatchObject({
-      ok: false,
-      content: expect.stringContaining("document-closed"),
-    });
-    expect(admitted).toHaveLength(count);
   },
 );

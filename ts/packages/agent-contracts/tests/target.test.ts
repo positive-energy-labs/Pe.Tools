@@ -45,7 +45,7 @@ const fleet = targetInventorySchema.parse({
   kind: "ready",
   sessions: { first: ready(projectRow, familyRow) },
 });
-const read = { needs: "document" } as const;
+const read = { needs: "document", target: project } as const;
 
 it.each([
   ["C:\\Fixtures\\projectA.rvt", "c:/fixtures/projectA.rvt"],
@@ -65,18 +65,17 @@ it("a saved key remains readable across restart and refuses duplicate live insta
     openId: "reopened",
     fence: fixtureFence({ openId: "reopened" }),
   });
-  expect(resolveCallTarget(read, [project], fleet)).toEqual({
+  expect(resolveCallTarget(read, fleet)).toEqual({
     kind: "resolved",
     target: { kind: "document", key: project.key, fence: projectRow.fence },
   });
-  expect(resolveCallTarget(read, [project], { kind: "ready", sessions: {} })).toEqual({
+  expect(resolveCallTarget(read, { kind: "ready", sessions: {} })).toEqual({
     kind: "choose",
     reason: "document-closed",
   });
   expect(
     resolveCallTarget(
       read,
-      [project],
       targetInventorySchema.parse({
         kind: "ready",
         sessions: { restarted: reopened },
@@ -89,7 +88,6 @@ it("a saved key remains readable across restart and refuses duplicate live insta
   expect(
     resolveCallTarget(
       read,
-      [project],
       targetInventorySchema.parse({
         kind: "ready",
         sessions: { first: ready(projectRow), second: reopened },
@@ -100,44 +98,43 @@ it("a saved key remains readable across restart and refuses duplicate live insta
 
 it("an unresolved inventory never proves closure", () => {
   expect(
-    resolveCallTarget(read, [project], {
+    resolveCallTarget(read, {
       kind: "ready",
       sessions: {
         first: { kind: "checking" },
       },
     }),
   ).toEqual({ kind: "checking" });
-  expect(resolveCallTarget(read, [project], { kind: "failed", message: "Disconnected" })).toEqual({
+  expect(resolveCallTarget(read, { kind: "failed", message: "Disconnected" })).toEqual({
     kind: "failed",
     message: "Disconnected",
   });
 });
 
-it("an override picks one key and preserves the thread default", () => {
-  expect(resolveCallTarget(read, [project, family], fleet)).toEqual({
-    kind: "choose",
-    reason: "several-targets",
-  });
-  expect(
-    resolveCallTarget({ needs: "family-document", target: family }, [project], fleet),
-  ).toMatchObject({
+it.each(["document", "family-document", "project-document"] as const)(
+  "%s requires the caller to name its key",
+  (needs) => {
+    expect(resolveCallTarget({ needs }, fleet)).toEqual({ kind: "choose", reason: "missing" });
+  },
+);
+
+it("only resolves a document of the required kind", () => {
+  expect(resolveCallTarget({ needs: "family-document", target: family }, fleet)).toMatchObject({
     kind: "resolved",
     target: { key: family.key, fence: familyRow.fence },
   });
-  expect(resolveCallTarget({ needs: "family-document" }, [project], fleet)).toEqual({
+  expect(resolveCallTarget({ needs: "family-document", target: project }, fleet)).toEqual({
     kind: "choose",
     reason: "wrong-document-kind",
   });
-  expect(resolveCallTarget(read, [project], fleet)).toMatchObject({
+  expect(resolveCallTarget(read, fleet)).toMatchObject({
     kind: "resolved",
     target: { key: project.key },
   });
 });
 
 it("host work needs no Revit and bootstrap needs a session without a document", () => {
-  expect(
-    resolveCallTarget({ needs: "nothing" }, [], { kind: "failed", message: "offline" }),
-  ).toEqual({
+  expect(resolveCallTarget({ needs: "nothing" }, { kind: "failed", message: "offline" })).toEqual({
     kind: "resolved",
     target: { kind: "host" },
   });
@@ -157,11 +154,14 @@ it("host work needs no Revit and bootstrap needs a session without a document", 
   ).toBe(false);
 });
 
-it("a document execution target is a key, or a key with its fence, and never names a session", () => {
+it("a document execution target is a key, or a key with its fence, with an optional session", () => {
   const address = { kind: "document", key: project.key };
   expect(executionTargetSchema.parse(address)).toEqual(address);
-  expect(executionTargetSchema.parse({ ...address, fence: projectRow.fence })).toEqual({
+  expect(
+    executionTargetSchema.parse({ ...address, session: "first", fence: projectRow.fence }),
+  ).toEqual({
     ...address,
+    session: "first",
     fence: projectRow.fence,
   });
   // ADR 0060: `ref {session, openId}` is gone, alone or beside the key.
@@ -177,7 +177,7 @@ it("a document execution target is a key, or a key with its fence, and never nam
 });
 
 it("a record keyed before a reopen still resolves after it, and its old fence is refused", () => {
-  const before = resolveCallTarget(read, [project], fleet);
+  const before = resolveCallTarget(read, fleet);
   if (
     before.kind !== "resolved" ||
     before.target.kind !== "document" ||
@@ -213,7 +213,6 @@ it("an act with a key but no fence refuses", () => {
   expect(
     resolveCallTarget(
       read,
-      [project],
       targetInventorySchema.parse({
         kind: "ready",
         sessions: { first: { kind: "ready", values: [unfenced] } },
@@ -234,7 +233,7 @@ it("a duplicate key refuses and never settles on the first match", () => {
     },
   });
   expect(locateInventoryDocument(project.key, twice)).toBeNull();
-  expect(resolveCallTarget(read, [project], twice)).toEqual({
+  expect(resolveCallTarget(read, twice)).toEqual({
     kind: "choose",
     reason: "ambiguous",
   });
@@ -242,5 +241,23 @@ it("a duplicate key refuses and never settles on the first match", () => {
     resolveDocumentAct({ key: project.key, fence: projectRow.fence }, [projectRow, projectRow]),
   ).toEqual({
     kind: "ambiguous",
+  });
+});
+
+it("a named session selects within its roster and never follows the key to a restarted session", () => {
+  const request = { ...read, target: { ...project, session: "first" } };
+  const resolve = (sessions: unknown) =>
+    resolveCallTarget(request, targetInventorySchema.parse({ kind: "ready", sessions }));
+  expect(resolve({ first: ready(projectRow), second: ready(projectRow) })).toEqual({
+    kind: "resolved",
+    target: { ...request.target, fence: projectRow.fence },
+  });
+  expect(resolve({ first: ready(projectRow, projectRow) })).toEqual({
+    kind: "choose",
+    reason: "ambiguous",
+  });
+  expect(resolve({ restarted: ready(projectRow) })).toEqual({
+    kind: "choose",
+    reason: "document-closed",
   });
 });

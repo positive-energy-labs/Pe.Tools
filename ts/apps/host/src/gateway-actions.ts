@@ -3,7 +3,6 @@ import { hostState } from "./host-ownership.ts";
 import { createHash } from "node:crypto";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
 import { targetHomes } from "@pe/host-internal/target-homes";
-import { documentScope } from "./document-lifetime.ts";
 import { captureDirectory } from "./packages.ts";
 import { directorySnapshot } from "./command-reads.ts";
 import {
@@ -143,7 +142,11 @@ export function gatewayExecutor(
             sdkSession(
               bridge,
               target.kind === "document"
-                ? await documentScope(bridge, "fence" in target ? target : target.key)
+                ? {
+                    documentKey: target.key,
+                    bridgeSessionId: target.session,
+                    documentFence: "fence" in target ? target.fence : undefined,
+                  }
                 : { bridgeSessionId: target.kind === "session" ? target.session : undefined },
               sdk,
             ),
@@ -254,7 +257,11 @@ export function gatewayExecutor(
             // Host-owned settings use the document pointer, without dispatching a native operation.
             const act = authored.tier === "project" ? ctx.act() : undefined;
             const { pointer } = await runSdkBoundary(
-              targetHomes(bridge, { documentKey: target?.key, documentFence: act?.fence }),
+              targetHomes(bridge, {
+                documentKey: target?.key,
+                documentFence: act?.fence,
+                bridgeSessionId: target?.session,
+              }),
             );
             const tier = readSettingTiers(String(authored.owner), pointer).find(
               (tier) => tier.tier === authored.tier,
@@ -468,6 +475,7 @@ export function gatewayExecutor(
                   admission.target.kind === "document"
                     ? {
                         documentKey: admission.target.key,
+                        bridgeSessionId: admission.target.session,
                         ...(key === "settings.tiers.write" && input.tier === "project"
                           ? { documentFence: ctx.act().fence }
                           : {}),
@@ -477,28 +485,33 @@ export function gatewayExecutor(
                 );
               }
               const target = admission.target;
-              const document = target.kind === "document" ? target.key : undefined;
-              const step = document
-                ? key === "scripting.execute"
-                  ? runPodScript(bridge, { act: ctx.act() }, input, requestId)
-                  : nativeStep(
-                      bridge,
-                      { key: document, act: actFor(ctx, key) },
-                      key,
-                      input,
-                      requestId,
-                    )
-                : target.kind !== "session"
-                  ? Effect.fail(refused("Native target required"))
-                  : key === "scripting.execute"
-                    ? Effect.fail(refused(scriptNeedsDocument))
+              const step =
+                target.kind === "document"
+                  ? key === "scripting.execute"
+                    ? runPodScript(
+                        bridge,
+                        { act: ctx.act(), session: target.session },
+                        input,
+                        requestId,
+                      )
                     : nativeStep(
                         bridge,
-                        { session: target.session, act: null },
+                        { key: target.key, act: actFor(ctx, key), session: target.session },
                         key,
                         input,
                         requestId,
-                      );
+                      )
+                  : target.kind !== "session"
+                    ? Effect.fail(refused("Native target required"))
+                    : key === "scripting.execute"
+                      ? Effect.fail(refused(scriptNeedsDocument))
+                      : nativeStep(
+                          bridge,
+                          { session: target.session, act: null },
+                          key,
+                          input,
+                          requestId,
+                        );
               // A capture command (the focused view image) keeps its picture as the read door does, so
               // its result names the capture and never a path on the host's disk.
               return isViewImage(key)

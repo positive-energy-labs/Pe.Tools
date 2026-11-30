@@ -31,7 +31,14 @@ import {
   actionReceiptSchema,
 } from "@pe/agent-contracts";
 import { receiptForModel, recoverAction, submitAction } from "../shared/action-client.ts";
-import { runCapability, readCapabilityIntent, type CapabilityIntent } from "../shared/admission.ts";
+import {
+  runCapability,
+  readCapabilityIntent,
+  requireDocumentKey,
+  resolveDocumentScope,
+  resolveOpenDocument,
+  type CapabilityIntent,
+} from "../shared/admission.ts";
 /**
  * The three doors plus the one Scope door.
  *
@@ -50,9 +57,6 @@ import {
   capabilityNeedsSchema,
   documentRequestSchema,
   documentKeySchema,
-  resolveCallTarget,
-  locateInventoryDocument,
-  addressSchema,
   findCapabilities,
   mentionOf,
   readDocumentMention,
@@ -67,13 +71,11 @@ import {
   headRequests,
   targetKey,
   pageChoiceSchema,
-  pageKeySchema,
   pageSlugOf,
   pageTargetReadingSchema,
   type Capability,
   type CapabilityCatalog,
   type DocumentRequest,
-  type TargetInventory,
   type DocumentKey,
   type ThreadHead,
 } from "@pe/agent-contracts";
@@ -164,15 +166,15 @@ async function openToolTab(
     mounted: false,
     outcome: "unmounted",
     applied: false,
-    note: `The browser showing this conversation did not render ${route}. Nothing was applied. Select this conversation in Pea, choose the tool's document, then set-view again.`,
+    note: `The browser showing this conversation did not render ${route}. Nothing was applied. Select this conversation in Pea and pass documentKey to open a document tool.`,
   };
 }
 
-/** The one Target a call runs under with no override: the thread's only target, else none. */
+/** Display the thread's sole target in discovery. */
 export const soleTarget = (targets: readonly DocumentRequest[]): Target =>
   targets.length === 1 ? targets[0]! : null;
 
-/** The Scope's sole Target; a call with no Scope, or a thread with several targets, runs with none. */
+/** Discovery includes the thread's current context. */
 async function targetOf(): Promise<{
   target: Target;
   targets: DocumentRequest[];
@@ -183,26 +185,16 @@ async function targetOf(): Promise<{
   return { target: soleTarget(targets), targets, revision: turn?.revision ?? 0 };
 }
 
-/** Resolve the SDK key from the current open roster before selecting Work. */
-async function routeWorkScope(target: Target): Promise<{ query: string; target: ResolvedTarget }> {
-  if (!target) return { query: "", target: unresolvedTarget() };
-  const { sessions } = await new HostRpcCaller({ hostBaseUrl: base(), timeoutMs: 30_000 }).call(
-    "bridge.sessions.list",
-  );
-  const matches = sessions.flatMap((session) =>
-    session.connected
-      ? (session.openDocuments ?? [])
-          .filter((doc) => doc.key === target.key)
-          .map((doc) => ({ session: session.sessionId, doc }))
-      : [],
-  );
-  const [match] = matches;
-  if (matches.length > 1) throw Error("ambiguous");
+async function routeWorkScope(
+  target: DocumentRequest,
+): Promise<{ query: string; target: ResolvedTarget }> {
+  const scope = await resolveOpenDocument(target.key, {
+    hostBaseUrl: base(),
+    bridgeSessionId: target.session,
+  });
   return {
     query: new URLSearchParams({ target: target.key }).toString(),
-    target: match
-      ? { session: match.session, documentKey: target.key }
-      : { session: null, documentKey: target.key },
+    target: { session: scope.session, documentKey: target.key },
   };
 }
 
@@ -246,7 +238,7 @@ export const peFind = createTool({
         source: peSourceTree(),
         diagnostics: catalog.diagnostics,
         map: capabilityMap(offered),
-        hint: "Query pe_find for rows. pe_read runs queries; pe_do runs commands and queries. Thread targets are defaults, never write authority. Pass the SDK document key for document-owned Work or commands. Nothing asks before a command runs. Two acts on a project document come back held for the person at once (synchronize with central, save over or discard its state): report the hold and carry on. A file sent outward is not held; it goes at once with a notice. Draft edits and receipts remain immediate. External MCP and Page callers retain their separate trust boundaries. Unknown effects refuse. Scripts can reach sibling documents and must declare their complete footprint.",
+        hint: "Query pe_find for rows. pe_read runs queries; pe_do runs commands and queries. Pass documentKey for every document capability, and session from pe_find if the key is ambiguous. Nothing asks before a command runs. Two acts on a project document come back held for the person at once (synchronize with central, save over or discard its state): report the hold and carry on. A file sent outward is not held; it goes at once with a notice. Draft edits and receipts remain immediate. External MCP and Page callers retain their separate trust boundaries. Unknown effects refuse. Scripts can reach sibling documents and must declare their complete footprint.",
       };
     const rows = findCapabilities(offered, input);
     return {
@@ -285,16 +277,19 @@ const runInputSchema = z.object({
     .describe("Work address: Pods uses the member's Work key."),
   key: z.string().min(1).describe("A capability key from pe_find."),
   input: z.unknown().optional().describe("Matches the row's input schema."),
-  page: pageKeySchema
+  documentKey: documentKeySchema
     .optional()
-    .describe(
-      "When running a script for a Page, default to this Page's binding target. An unresolved binding refuses.",
-    ),
+    .describe("Required for document capabilities. Use the key returned by pe_find."),
+  session: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("With documentKey, constrain the call to this exact Revit session from pe_find."),
   target: z
     .union([sdkSessionSelectionSchema, documentRequestSchema])
     .optional()
     .describe(
-      "Op calls take SDK selection {id: name} or {pid: number} for session work, or {kind: document, key: <DocumentKey>} for an exact product document. Document-owned Work accepts any exact open target. Overrides affect this call; omitted target uses the thread default and refuses ambiguity. Commands ask nobody before they run, whatever the thread targets.",
+      "SDK selection {id} or {pid} for session work. Document requests may instead use flat documentKey and session.",
     ),
   expectedRevision: z
     .number()
@@ -346,7 +341,7 @@ export const peRead = createTool({
 export const peDo = createTool({
   id: "pe_do",
   description:
-    "Publish a Page with {kind: 'page', slug, title, html, width?}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Commands run without asking the user. A result that says held means the act is the person's (synchronize with central, or save over or discard a project document's state): nothing was done and nobody declined, so say what is waiting on them and continue. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Target overrides select any exact open document; thread targets supply defaults only. External devices and Pages retain separate admission. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
+    "Publish a Page with {kind: 'page', slug, title, html, width?}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Commands run without asking the user. A result that says held means the act is the person's (synchronize with central, or save over or discard a project document's state): nothing was done and nobody declined, so say what is waiting on them and continue. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. External devices and Pages retain separate admission. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
   inputSchema: peDoInputSchema,
   toModelOutput: (output) => {
     const parsed = pagePublicationResultSchema.safeParse(output);
@@ -396,7 +391,7 @@ export const peDo = createTool({
       context,
       (row) =>
         row.kind === "document"
-          ? `'${row.key}' is a document, a pointer and not an action; pass its document key to an op as target {kind: document, key: <DocumentKey>}.`
+          ? `'${row.key}' is a document, a pointer and not an action; pass its documentKey to an op.`
           : row.kind === "recent"
             ? `'${row.key}' is a recent document, a pointer and not an action; open it first: pe_read it for openWith, then open it with pe_do op:instances.open, input {source: <openWith>, into: {session: {id}} or {start: {year, owner: pea, addins: on}}}.`
             : row.kind === "member"
@@ -413,6 +408,16 @@ async function executeTool(
   gate: (row: Capability) => string | null,
   replayOperations = false,
 ): Promise<Record<string, unknown>> {
+  if (
+    (input.target && (input.documentKey !== undefined || input.session !== undefined)) ||
+    (input.session && !input.documentKey)
+  )
+    return refuse(input.key, 0, "Use documentKey with optional session, or pass target.");
+  if (input.documentKey)
+    input = {
+      ...input,
+      target: { kind: "document", key: input.documentKey, session: input.session },
+    };
   const contribution = parseContributionKey(input.key);
   const requestId = input.actionId ?? requestIdentity(context);
   if (input.key.startsWith("op:")) {
@@ -428,12 +433,7 @@ async function executeTool(
       if (!replayOperations) {
         scope = await scopeOf();
         revision = scope?.revision ?? 0;
-        const current = soleTarget(scope ? headRequests(scope) : []);
-        const catalog = await readCatalog(
-          current,
-          undefined,
-          transportScope(input.target, current),
-        );
+        const catalog = await readCatalog(null, undefined, transportScope(input.target));
         if ("isError" in catalog) return catalog;
         const row = catalog.capabilities.find((row) => row.key === input.key);
         if (!row) throw Error(`Unknown capability '${input.key}'. Find keys with pe_find.`);
@@ -441,7 +441,7 @@ async function executeTool(
         if (refused) throw Error(refused);
         intent = await readCapabilityIntent(
           key,
-          { hostBaseUrl: base(), ...transportScope(input.target, current) },
+          { hostBaseUrl: base(), ...transportScope(input.target) },
           { needs: row.needs, mutates: row.mutates },
         );
       }
@@ -458,11 +458,7 @@ async function executeTool(
             door = selectedDoor;
             if (scope === undefined) scope = await scopeOf();
             revision = scope?.revision ?? 0;
-            const selected = await operationTarget(
-              { needs } as Capability,
-              input.target,
-              scope ? headRequests(scope) : [],
-            );
+            const selected = await operationTarget(needs, input.target);
             target = { session: selected.bridgeSessionId ?? null };
             return selected;
           },
@@ -511,7 +507,7 @@ async function executeTool(
       };
     }
   }
-  if (replayOperations && contribution?.kind === "script") {
+  if (replayOperations && contribution?.kind === "script" && documentTarget(input.target)) {
     const payload = coerceJsonObject(input.input) as Record<string, unknown> | undefined;
     const key = input.target && "kind" in input.target ? input.target.key : undefined;
     const recovered = await recoverAction(
@@ -521,6 +517,7 @@ async function executeTool(
       key,
       base(),
       input.timeoutSeconds * 1000,
+      documentTarget(input.target)?.session,
     );
     if (recovered) {
       return {
@@ -555,8 +552,6 @@ async function executeTool(
     }
   }
   const scope = await scopeOf();
-  const targets = scope ? headRequests(scope) : [];
-  const defaultTarget = soleTarget(targets);
   const revision = scope?.revision ?? 0;
   if (/^(pod|script|page|skill|member):/.test(input.key) && !contribution)
     return refuse(
@@ -566,11 +561,7 @@ async function executeTool(
     );
   if (contribution?.kind === "member" && replayOperations)
     return refuse(input.key, revision, "Members are read/mention-only and cannot execute.");
-  const catalog = await readCatalog(
-    defaultTarget,
-    undefined,
-    transportScope(input.target, defaultTarget),
-  );
+  const catalog = await readCatalog(null, undefined, transportScope(input.target));
   if ("isError" in catalog) return catalog;
   const found = catalog.capabilities.find((candidate) => candidate.key === input.key);
   const row =
@@ -636,7 +627,8 @@ async function executeTool(
     input.target !== undefined &&
     row.kind !== "op" &&
     row.kind !== "script" &&
-    !documentWork(row)
+    !(row.kind === "route-doc" && row.needs === "document") &&
+    !row.key.endsWith(".set-view")
   )
     return refuse(
       row.key,
@@ -644,7 +636,8 @@ async function executeTool(
       "Target overrides are supported by op: capabilities and document-owned route Work only.",
     );
   try {
-    const outcome = await dispatch(row, input, targets, requestId, scope?.thread, catalog);
+    requireDocumentKey(row.needs, documentTarget(input.target)?.key);
+    const outcome = await dispatch(row, input, requestId, scope?.thread, catalog);
     return {
       key: row.key,
       kind: row.kind,
@@ -680,12 +673,10 @@ type Outcome = {
 async function dispatch(
   row: Capability,
   input: RunInput,
-  targets: readonly DocumentRequest[],
   requestId: string,
   viewThread?: string,
   catalog?: CapabilityCatalog,
 ): Promise<Outcome> {
-  const defaultTarget = soleTarget(targets);
   const coerced = coerceJsonObject(input.input);
   const payload: Record<string, unknown> =
     coerced && typeof coerced === "object" ? (coerced as Record<string, unknown>) : {};
@@ -748,7 +739,7 @@ async function dispatch(
           z.strictObject({ event: z.record(z.string(), z.unknown()) }),
         ])
         .parse(coerceJsonObject(input.input));
-      const bound = "binding" in action ? null : await pageRunTarget(row.key, false);
+      const bound = "binding" in action ? null : await pageRunTarget(row.key);
       const answer = await read(
         "binding" in action
           ? await client.response("page.bind", { params, body: action.binding })
@@ -778,17 +769,7 @@ async function dispatch(
       const admitted = await contributionRead(row);
       if (!admitted.sourceBundle || !admitted.folder)
         throw Error("Frozen admitted script input unavailable");
-      const callerContext = invocationContext()?.caller;
-      const page = input.page ?? (callerContext?.kind === "page" ? callerContext.page : undefined);
-      const pageTarget =
-        !input.target && page
-          ? { kind: "document" as const, key: (await pageRunTarget(page)).key }
-          : undefined;
-      const target = await operationTarget(
-        { ...row, needs: "document" },
-        input.target ?? pageTarget,
-        targets,
-      );
+      const target = await operationTarget(row.needs, input.target);
       const caller = new HostRpcCaller({
         hostBaseUrl: base(),
         ...target,
@@ -852,7 +833,7 @@ async function dispatch(
               viewThread,
               route,
               read,
-              defaultTarget,
+              documentTarget(input.target) ?? null,
               facing,
             );
             if (!opened.mounted) return { ok: true, target: { session: null }, result: opened };
@@ -934,62 +915,16 @@ async function dispatch(
       if (input.workspaceId && parsed.route !== settingsRouteState.route)
         throw new Error("workspaceId targets Pods Work only.");
       const workspaceId = input.workspaceId;
-      let mountedScope: Awaited<ReturnType<typeof routeWorkScope>> | undefined;
-      if (viewThread && input.target === undefined && !workspaceId) {
-        const response = await fetch(
-          `${base()}/pe/route-view/${encodeURIComponent(parsed.route)}?thread=${encodeURIComponent(viewThread)}`,
-        ).catch(() => null);
-        if (response?.ok) {
-          const mounted = (await response.json()) as {
-            context?: { work?: unknown };
-            work?: Record<string, unknown>;
-          };
-          const key = workKeySchema.safeParse(mounted.context?.work);
-          if (key.success && key.data.route === parsed.route) {
-            const work = key.data,
-              query = new URLSearchParams();
-            if (work.binding === "document") query.set("target", work.target);
-            if (work.binding === "workspace") query.set("work", work.work);
-            mountedScope = {
-              query: query.toString(),
-              target: {
-                session: null,
-              },
-            };
-            if (parsed.member === undefined && mounted.work)
-              return {
-                ok: true,
-                target: mountedScope.target,
-                result: peaWorkValue(
-                  { ...mounted.work, graph: await routeGraph(parsed.route) },
-                  payload.schema === true,
-                ),
-              };
+      const document = documentTarget(input.target);
+      const scope = workspaceId
+        ? {
+            query: new URLSearchParams({ work: workspaceId }).toString(),
+            target: unresolvedTarget(),
           }
-        }
-      }
-      let workTarget = defaultTarget;
-      if (documentWork(row) && !mountedScope) {
-        if (input.target !== undefined) {
-          if (!("kind" in input.target))
-            throw Error(
-              "Route Work requires an exact open document target, not an SDK session selector.",
-            );
-          await routeWorkScope(input.target);
-          workTarget = input.target;
-        } else if (targets.length > 1) {
-          throw Error(
-            "Target choose: several-targets. Name one of this thread's documents with an exact per-call target {kind: document, key: <DocumentKey>}.",
-          );
-        }
-      }
+        : document
+          ? await routeWorkScope(document)
+          : { query: "", target: unresolvedTarget() };
       if (parsed.member === undefined) {
-        const scope = workspaceId
-          ? {
-              query: new URLSearchParams({ work: workspaceId }).toString(),
-              target: { session: null },
-            }
-          : (mountedScope ?? (await routeWorkScope(workTarget)));
         const result = peaWorkValue(
           await routeFetch(parsed.route, scope.query),
           payload.schema === true,
@@ -1013,7 +948,7 @@ async function dispatch(
             (candidate) => candidate.key === "op:revit.catalog.loaded-families",
           );
           if (!catalogRow) throw Error("Loaded-families catalog capability unavailable.");
-          const target = await operationTarget(catalogRow, input.target, targets);
+          const target = await operationTarget(catalogRow.needs, input.target);
           const catalogResult = await new HostRpcCaller({
             hostBaseUrl: base(),
             ...target,
@@ -1049,12 +984,6 @@ async function dispatch(
             throw new Error(
               `route:${parsed.route}.history needs payload {direction: undo | redo}.`,
             );
-          const scope = workspaceId
-            ? {
-                query: new URLSearchParams({ work: workspaceId }).toString(),
-                target: { session: null },
-              }
-            : (mountedScope ?? (await routeWorkScope(workTarget)));
           const result = await timelineStep(
             parsed.route,
             scope.query,
@@ -1064,14 +993,9 @@ async function dispatch(
           );
           return { ok: !("isError" in result), target: scope.target, result };
         }
-        return routeWrite(
-          parsed.route,
-          workTarget,
-          input.expectedRevision,
-          { patches: Array.isArray(payload.patches) ? payload.patches : [] },
-          workspaceId,
-          mountedScope,
-        );
+        return routeWrite(parsed.route, scope, input.expectedRevision, {
+          patches: Array.isArray(payload.patches) ? payload.patches : [],
+        });
       }
       throw Error(`Unknown route operation '${row.key}'`);
     }
@@ -1091,16 +1015,6 @@ export function peaWorkValue(result: Record<string, unknown>, withSchema = false
     ...work,
     schemaHint: "Pass input {schema: true} to this read for the Work JSON Schema.",
   };
-}
-
-function documentWork(row: Capability): boolean {
-  const route = parseRouteKey(row.key);
-  return (
-    row.kind === "route-doc" &&
-    row.source === "route registry" &&
-    !!route &&
-    route.route !== settingsRouteState.route
-  );
 }
 
 async function contributionRead(row: Capability) {
@@ -1132,11 +1046,15 @@ async function contributionRead(row: Capability) {
   return answer;
 }
 
-/** SDK selection and product document references travel on different fields. */
-function transportScope(target: RunInput["target"], fallback: Target = null): HostSessionScope {
-  if (target && !("kind" in target)) return { session: target };
-  const document = target ?? fallback;
-  return document ? { documentKey: document.key } : {};
+function documentTarget(target: RunInput["target"]): DocumentRequest | undefined {
+  return target && "kind" in target ? target : undefined;
+}
+
+function transportScope(target: RunInput["target"]): HostSessionScope {
+  if (!target) return {};
+  return "kind" in target
+    ? { documentKey: target.key, bridgeSessionId: target.session }
+    : { session: target };
 }
 
 /**
@@ -1173,9 +1091,7 @@ function scriptResultForModel(result: HostOperationCallResult): unknown {
   };
 }
 
-async function pageRunTarget(page: string): Promise<{ key: DocumentKey }>;
-async function pageRunTarget(page: string, required: false): Promise<{ key: DocumentKey } | null>;
-async function pageRunTarget(page: string, required = true): Promise<{ key: DocumentKey } | null> {
+async function pageRunTarget(page: string): Promise<{ key: DocumentKey } | null> {
   const slug = pageSlugOf(page);
   if (!slug) throw Error("Expected a canonical Page key");
   const response = await createPeClient(base(), fetch).response("page.target", {
@@ -1184,101 +1100,38 @@ async function pageRunTarget(page: string, required = true): Promise<{ key: Docu
   if (!response.ok) throw Error(`Page target unavailable: ${await response.text()}`);
   const reading = pageTargetReadingSchema.parse(await response.json());
   const resolution = reading.resolution;
-  if (resolution.kind !== "resolved" || resolution.target.kind !== "document") {
-    if (!required) return null;
-    throw Error(`Page ${page} has no resolved document target: ${JSON.stringify(resolution)}`);
-  }
+  if (resolution.kind !== "resolved" || resolution.target.kind !== "document") return null;
   return { key: resolution.target.key };
 }
 
 async function operationTarget(
-  row: Capability,
+  needs: string,
   override: RunInput["target"],
-  targets: readonly DocumentRequest[],
 ): Promise<HostSessionScope> {
-  if (row.needs === "nothing") {
+  if (needs === "nothing") {
     if (override !== undefined) throw Error("This capability needs no Revit target.");
     return {};
   }
-  if (row.needs === "session") {
+  if (needs === "session") {
     if (override && "kind" in override) throw Error("A session capability takes SDK id or pid");
     return { session: override };
   }
-  if (override && !("kind" in override))
-    throw Error("A document capability requires an exact open document reference");
-  const { sessions } = await new HostRpcCaller({ hostBaseUrl: base(), timeoutMs: 30_000 }).call(
-    "bridge.sessions.list",
+  const document = documentTarget(override);
+  if (!document) throw Error("Target choose: missing. Pass documentKey from pe_find.");
+  return resolveDocumentScope(
+    document.key,
+    { hostBaseUrl: base(), bridgeSessionId: document.session },
+    capabilityNeedsSchema.parse(needs),
   );
-  if (row.kind === "script" && !override) {
-    const open = sessions
-      .filter((session) => session.connected)
-      .flatMap((session) =>
-        (session.openDocuments ?? []).map(
-          (doc) => `${doc.title} (${doc.key ?? "identity unavailable"})`,
-        ),
-      );
-    if (open.length !== 1 || targets.length !== 1)
-      throw Error(
-        `Name one exact document target for this script with target {kind: document, key: <DocumentKey>}. Open documents: ${open.join(", ") || "none"}.`,
-      );
-  }
-  const inventory: TargetInventory = {
-    kind: "ready",
-    sessions: Object.fromEntries(
-      sessions.map((session) => [
-        session.sessionId,
-        !session.connected || !session.openDocuments
-          ? { kind: "checking" as const }
-          : {
-              kind: "ready" as const,
-              values: session.openDocuments.map((doc) => ({
-                openId: doc.openId,
-                key: documentKeySchema.safeParse(doc.key).data ?? null,
-                fence: doc.fence ?? null,
-                address: addressSchema.safeParse(doc.address).data ?? null,
-                kind: doc.isFamilyDocument ? ("family" as const) : ("project" as const),
-              })),
-            },
-      ]),
-    ),
-  };
-  const resolution = resolveCallTarget({ needs: row.needs, target: override }, targets, inventory);
-  if (resolution.kind === "choose" && resolution.reason === "several-targets")
-    throw Error(
-      "Target choose: several-targets. This thread targets several documents; name one with an exact per-call target {kind: document, key: <DocumentKey>}.",
-    );
-  if (resolution.kind !== "resolved")
-    throw Error(
-      `Target ${resolution.kind}: ${"reason" in resolution ? resolution.reason : "message" in resolution ? resolution.message : "inventory pending"}`,
-    );
-  const target = resolution.target;
-  return target.kind === "document"
-    ? {
-        // The session is the one roster row that holds the key; the resolver already refused a duplicate.
-        bridgeSessionId: locateInventoryDocument(target.key, inventory)?.session,
-        documentKey: target.key,
-        ...("fence" in target ? { documentFence: target.fence } : {}),
-      }
-    : target.kind === "session"
-      ? { bridgeSessionId: target.session }
-      : {};
 }
 
 /** An authored patch uses the revision observed by its caller. */
 async function routeWrite(
   route: string,
-  defaultTarget: Target,
+  scope: Awaited<ReturnType<typeof routeWorkScope>>,
   expectedRevision: number,
   body: Record<string, unknown>,
-  workspaceId?: string,
-  mountedScope?: Awaited<ReturnType<typeof routeWorkScope>>,
 ): Promise<Outcome> {
-  const scope = workspaceId
-    ? {
-        query: new URLSearchParams({ work: workspaceId }).toString(),
-        target: { session: null },
-      }
-    : (mountedScope ?? (await routeWorkScope(defaultTarget)));
   const { query } = scope;
   const result = await routeFetch(route, query, {
     ...body,
@@ -1291,7 +1144,7 @@ async function routeWrite(
   const target = receipt && typeof receipt === "object" ? parseTarget(receipt.target) : null;
   return {
     ok: !("isError" in result),
-    target: workspaceId ? scope.target : (target ?? scope.target),
+    target: target ?? scope.target,
     result,
   };
 }

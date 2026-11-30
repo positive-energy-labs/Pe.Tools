@@ -58,18 +58,29 @@ test("the key keeps Work through closure and binds the reopened document", () =>
   const view = kernel.frame.view();
   const snapshot = kernel.frame.read(view);
   if (!snapshot) throw Error("Expected initial frame");
-  const hook = renderHook(() => useRouteTarget({ needs: "document" }, registry, undefined, key), {
-    wrapper: ({ children }) => (
-      <KernelContext value={{ ...kernel, view, snapshot }}>{children}</KernelContext>
-    ),
+  const hook = renderHook(
+    ({ target }: { target: string | null }) =>
+      useRouteTarget({ needs: "document" }, registry, undefined, target),
+    {
+      initialProps: { target: null as string | null },
+      wrapper: ({ children }) => (
+        <KernelContext value={{ ...kernel, view, snapshot }}>{children}</KernelContext>
+      ),
+    },
+  );
+  expect(hook.result.current).toMatchObject({
+    documentKey: null,
+    busy: false,
+    resolution: { kind: "choose", reason: "missing" },
   });
+  hook.rerender({ target: key });
   expect(hook.result.current.resolution).toMatchObject({ kind: "resolved", target: { key } });
   world.inventory = inventory(null);
-  hook.rerender();
+  hook.rerender({ target: key });
   expect(hook.result.current.resolution).toEqual({ kind: "choose", reason: "document-closed" });
   expect(hook.result.current.documentKey).toBe(key);
   world.inventory = inventory("reopened");
-  hook.rerender();
+  hook.rerender({ target: key });
   expect(hook.result.current.resolution).toMatchObject({
     kind: "resolved",
     target: { key, fence: { openId: "reopened" } },

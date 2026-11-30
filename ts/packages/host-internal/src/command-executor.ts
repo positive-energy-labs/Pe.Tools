@@ -72,7 +72,7 @@ export const actFor = (ctx: Pick<CommandContext, "act">, key: string) => {
 export const nativeStep = <A = unknown>(
   bridge: RevitBridge["Service"],
   target: {
-    /** Named for a documentless step; a document step finds its session by key. */
+    /** Named for a documentless step or to constrain a document to one attachment. */
     session?: string;
     /** The document a read step runs on; a write names it through `act`. */
     key?: import("@pe/agent-contracts").DocumentKey | null;
@@ -89,7 +89,7 @@ export const nativeStep = <A = unknown>(
       input,
       target.act,
       target.session,
-      target.key ? { kind: "key", key: target.key } : { kind: "none" },
+      target.key ? { kind: "key", key: target.key, session: target.session } : { kind: "none" },
       requestId,
     )
     .pipe(

@@ -43,7 +43,7 @@ test.each([
             {},
             null,
             target.session,
-            { kind: "active" },
+            { kind: "none" },
             undefined,
           ),
         );

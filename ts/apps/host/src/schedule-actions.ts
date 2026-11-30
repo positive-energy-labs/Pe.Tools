@@ -1,7 +1,7 @@
 import type { ObservationFiles } from "@pe/host-internal/observation-files";
-import { runSdkBoundary, sdkSession, SdkSession } from "./sdk-session.ts";
+import { runSdkBoundary } from "./sdk-session.ts";
+import { currentDocument, lifetime } from "./document-lifetime.ts";
 import { createHash } from "node:crypto";
-import { Effect } from "effect";
 import {
   scheduleReadingSchema,
   canonicalRouteInput,
@@ -9,6 +9,7 @@ import {
   scheduleGridSnapshotSchema,
   scheduleCatalogSchema,
   type DocumentKey,
+  type DocumentActTarget,
   type ScheduleReadKey,
 } from "@pe/agent-contracts";
 import {
@@ -18,40 +19,15 @@ import {
 import { readBridge } from "./bridge.ts";
 import { type RevitBridge } from "@pe/host-internal/bridge";
 import { refused } from "@pe/host-internal/command-executor";
-import {
-  readOriginalProcess,
-  type NativeProcess,
-  type SdkReceiptReader,
-} from "./native-receipts.ts";
+import { type SdkReceiptReader } from "./native-receipts.ts";
 
 const scheduleWorkId = (document: DocumentKey, scheduleUniqueId: string) =>
   `schedule:${createHash("sha256")
     .update(canonicalRouteInput([document, scheduleUniqueId]))
     .digest("hex")}`;
 
-async function current(
-  bridge: RevitBridge["Service"],
-  documentKey: DocumentKey,
-  process?: NativeProcess,
-) {
-  const session = await runSdkBoundary(
-    SdkSession.resolve(bridge, { documentKey }).pipe(
-      Effect.mapError((error) => refused(error.message)),
-    ),
-  );
-  const doc = session.state?.openDocuments.find((d) => d.key === documentKey);
-  if (
-    !doc ||
-    doc.isFamilyDocument ||
-    (process &&
-      (session.processId !== process.pid ||
-        session.processStartUtcUnixMs !== Date.parse(process.processStartUtc)))
-  )
-    throw refused("The exact schedule document lifetime/process is unavailable");
-  return { session, doc };
-}
 export async function readSchedule(
-  raw: { key: string; input?: unknown; target?: DocumentKey },
+  raw: { key: string; input?: unknown; target?: DocumentActTarget & { session?: string } },
   captures: ObservationFiles,
   bridge: RevitBridge["Service"],
   deps: { sdk?: SdkReceiptReader } = {},
@@ -65,18 +41,9 @@ export async function readSchedule(
   if (key === "schedule.grid.work")
     return captures.scheduleWork(scheduleReads[key].input.parse(raw.input).workspaceId);
   if (!raw.target) throw refused("A document key is required for a live Schedule reading");
-  const document = raw.target;
-  const target = { key: document };
-  await runSdkBoundary(sdkSession(bridge, { documentKey: document }, deps.sdk));
-  const { session } = await current(bridge, document);
-  if (!session.processId || session.processStartUtcUnixMs == null)
-    throw refused("Original process identity unavailable");
-  const process = await readOriginalProcess(
-    session.processId,
-    session.processStartUtcUnixMs,
-    deps.sdk,
-  );
-  await current(bridge, document, process);
+  const target = raw.target;
+  const document = target.key;
+  const { process } = await lifetime(bridge, target, "project", deps);
   if (key === "schedule.grid.catalog") {
     scheduleReads[key].input.parse(raw.input ?? {});
     const catalog = await runSdkBoundary(
@@ -85,7 +52,7 @@ export async function readSchedule(
         budget: { maxEntries: 500 },
       }),
     );
-    await current(bridge, document, process);
+    await currentDocument(bridge, target, "project", process);
     return scheduleCatalogSchema.parse({
       schedules: catalog.entries
         .filter((e) => !e.isTemplate)
@@ -133,7 +100,7 @@ export async function readSchedule(
   });
   if (!snapshot.scheduleUniqueId) throw refused("Schedule unique identity is missing");
   const workspaceId = scheduleWorkId(document, snapshot.scheduleUniqueId);
-  await current(bridge, document, process);
+  await currentDocument(bridge, target, "project", process);
   const value = {
     target,
     process,

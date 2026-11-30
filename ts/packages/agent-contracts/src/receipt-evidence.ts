@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { addressSchema } from "./target.ts";
+import { addressSchema, documentRequestSchema } from "./target.ts";
 import { documentKeySchema, openFenceSchema } from "./document-key.ts";
 import { basisSchema } from "./caller.ts";
 import { consumedSchema, commandRefusalSchema } from "./command.ts";
@@ -25,11 +25,7 @@ export const retainedOriginalTargetSchema = z.discriminatedUnion("kind", [
     session: z.string().min(1),
     processIncarnation: incarnation.optional(),
   }),
-  z.strictObject({
-    kind: z.literal("document"),
-    key: documentKeySchema,
-    fence: openFenceSchema.optional(),
-  }),
+  documentRequestSchema.extend({ fence: openFenceSchema.optional() }),
 ]);
 export type RetainedOriginalTarget = z.infer<typeof retainedOriginalTargetSchema>;
 

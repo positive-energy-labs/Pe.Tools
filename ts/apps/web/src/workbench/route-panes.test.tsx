@@ -1150,25 +1150,14 @@ test("6.1 two Places, one hidden: the shown copy is the only one that answers it
   expect(document.querySelectorAll(`${roster}${SHOWN}`)).toHaveLength(1);
 });
 
-test("6.1b first open of /fans while the document bind is pending reads as pending, never as unavailable", async () => {
+test("a targetless Fans Place asks for a document while inventory is pending", async () => {
   sessionStorage.clear();
   vi.stubGlobal("localStorage", window.localStorage);
   await seedPlaces([]);
-  let drew = false;
-  const watch = new MutationObserver(() => {
-    drew ||= document.body.textContent?.includes("Document unavailable") ?? false;
-  });
-  watch.observe(document.body, { subtree: true, childList: true, characterData: true });
-  try {
-    // The inventory Reading is mocked pending (`useReading`), so the bind never answers here.
-    await mount("/fans");
-    await settle();
-    expect(drew).toBe(false);
-    await screen.findByText("Finding the open document");
-    expect(document.querySelector('[aria-busy="true"]:has(> [data-kind="busy"])')).not.toBeNull();
-  } finally {
-    watch.disconnect();
-  }
+  const router = await mount("/fans");
+  await screen.findByText("Choose an open document.");
+  expect(screen.queryByText("Finding the open document")).toBeNull();
+  expect(search(router).target).toBeUndefined();
 });
 
 test("6.1b a hidden Place's section carries no aria-busy while the document bind is pending", async () => {

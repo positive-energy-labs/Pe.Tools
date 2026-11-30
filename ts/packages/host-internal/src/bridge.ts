@@ -107,16 +107,14 @@ export function staleBy(event: HostBridgeEvent) {
 }
 
 // Exact attachment registry. Session selection belongs to the SDK.
-/**
- * Which document an op runs on. A key is found on the one roster row that holds it, across every
- * attached session (ADR 0060); `active` is the named session's active document; `none` is a
- * documentless op. Exact reads also carry the fence supplied at admission.
- */
+/** Document dispatch can constrain a key to one attachment and pin an exact opening. */
 export type BridgeDocument =
-  | ({ readonly kind: "key"; readonly key: DocumentKey } & Partial<
-      Pick<DocumentActTarget, "fence">
-    >)
-  | { readonly kind: "active" }
+  | {
+      readonly kind: "key";
+      readonly key: DocumentKey;
+      readonly fence?: DocumentActTarget["fence"];
+      readonly session?: string;
+    }
   | { readonly kind: "none" };
 
 export class RevitBridge extends Context.Service<
@@ -127,7 +125,7 @@ export class RevitBridge extends Context.Service<
       payload: unknown,
       /** The exact act a write on a document carries; null for a read or a documentless op. */
       documentAct: DocumentActTarget | null,
-      /** Required for `active` and `none`; with a key it only asserts where the row must be. */
+      /** Required for documentless calls; otherwise asserts the admitted attachment. */
       bridgeSessionId: string | undefined,
       document: BridgeDocument,
       requestId: string | undefined,

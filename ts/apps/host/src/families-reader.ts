@@ -13,6 +13,9 @@ import {
   type AppliedFilter,
   documentKeySchema,
   type DocumentKey,
+  type DocumentActTarget,
+  type OpenFence,
+  sameOpenFence,
   type WorkKey,
   workKey,
 } from "@pe/agent-contracts";
@@ -40,7 +43,7 @@ type Item = Source["families"][number];
 type Sample = { ms: number; types: number };
 type Costs = { startupMs: number; families: Record<string, Sample> };
 /** Where one native read runs: the session whose roster row holds the key. */
-type Target = { session: string; key: DocumentKey };
+type Target = { session: string; key: DocumentKey; fence?: OpenFence; named?: string };
 type Run = {
   document: DocumentKey;
   work: WorkKey;
@@ -85,11 +88,12 @@ async function readFamiliesProgressively(
     readId: string;
     work: WorkKey;
     document: DocumentKey;
+    selection?: DocumentActTarget & { session?: string };
     documentTitle?: string;
     filter: AppliedFilter;
   },
 ): Promise<FamiliesObservation> {
-  const { bridge, captures, readId, work, document, filter, documentTitle } = options;
+  const { bridge, captures, readId, work, document, selection, filter, documentTitle } = options;
   const { runs, run: runEffect, lifecycle, sdk, now, sleep } = reader;
   if (
     runs.has(readId) ||
@@ -164,7 +168,14 @@ async function readFamiliesProgressively(
     active.set(requestId, target);
     try {
       const reply = await runEffect(
-        bridge.invoke(OP, input, null, target.session, { kind: "key", key: target.key }, requestId),
+        bridge.invoke(
+          OP,
+          input,
+          target.fence ? { key: target.key, fence: target.fence } : null,
+          target.session,
+          { kind: "key", key: target.key, session: target.named },
+          requestId,
+        ),
       );
       assertFresh(marks, document, capturedAt);
       return reply.value as Matrix;
@@ -202,9 +213,16 @@ async function readFamiliesProgressively(
   };
   try {
     await publish("reading", "Preparing families");
-    const row = rosterRow(await runEffect(bridge.list), document);
+    const named = selection?.session;
+    const sockets = await runEffect(bridge.list);
+    const row = rosterRow(
+      named === undefined ? sockets : sockets.filter(({ sessionId }) => sessionId === named),
+      document,
+    );
     if (!row) throw Error("This document is not open in exactly one Revit session.");
-    home = { session: row.sessionId, key: document };
+    if (selection && (!row.document.fence || !sameOpenFence(row.document.fence, selection.fence)))
+      throw Error("The admitted Families document opening changed.");
+    home = { session: row.sessionId, key: document, fence: selection?.fence, named };
     const prepared = await invoke(home, { filter, phase: "Prepare" });
     if (!prepared.source) throw Error("The connected Revit does not supply bounded family reads.");
     const source = prepared.source;

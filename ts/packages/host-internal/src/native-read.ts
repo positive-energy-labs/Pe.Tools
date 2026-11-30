@@ -9,6 +9,8 @@ import type {
 } from "./request-contracts.d.ts";
 
 export interface NativeReadInput {
+  /** The exact opening already admitted for a retained acquisition. */
+  readonly admittedFence?: HostSessionScope["documentFence"];
   readonly key: string;
   readonly input: unknown;
   readonly scope: HostSessionScope;

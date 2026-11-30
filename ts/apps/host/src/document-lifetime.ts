@@ -8,7 +8,7 @@ import {
 } from "./native-receipts.ts";
 import { runSdkBoundary, sdkSession, SdkSession } from "./sdk-session.ts";
 
-type DocumentSelection = DocumentKey | DocumentActTarget;
+type DocumentSelection = DocumentKey | (DocumentActTarget & { session?: string });
 
 export async function documentScope(
   bridge: RevitBridge["Service"],
@@ -22,6 +22,7 @@ export async function documentScope(
   const session = sockets.find(
     (socket) =>
       socket.connected &&
+      (target.session === undefined || socket.sessionId === target.session) &&
       socket.state?.openDocuments.some(
         (row) => row.key === target.key && !!row.fence && sameOpenFence(row.fence, target.fence),
       ),

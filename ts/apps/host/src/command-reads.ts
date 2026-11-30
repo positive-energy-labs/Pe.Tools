@@ -124,25 +124,22 @@ export function commandResources(
         deps,
         Effect.map(bridge.list, (sockets) =>
           sockets
-            .filter((socket) => socket.connected)
+            .filter(
+              (socket) =>
+                socket.connected &&
+                (target.session === undefined || socket.sessionId === target.session),
+            )
             .map((socket) =>
               (socket.state?.openDocuments ?? []).filter((doc) => doc.key === target.key),
             ),
         ),
       );
-      if ("fence" in target) {
-        const receiving = rosters.find((rows) =>
-          rows.some((doc) => doc.fence && sameOpenFence(doc.fence, target.fence)),
-        );
-        if (!receiving) throw refused("The document execution fence is stale", "stale-fence");
-        if (rosters.some((rows) => rows !== receiving && rows.length))
-          throw refused("Another connected Revit holds the document key", "ambiguous");
-        return target.key;
-      }
       const documents = rosters.flat();
       const [document] = documents;
       if (documents.length > 1) throw refused("The document key is ambiguous", "ambiguous");
       if (!document) throw refused("The document key is closed", "document-closed");
+      if ("fence" in target && (!document.fence || !sameOpenFence(document.fence, target.fence)))
+        throw refused("The document execution fence is stale", "stale-fence");
       if (
         (needs === "project-document" && document.isFamilyDocument) ||
         (needs === "family-document" && !document.isFamilyDocument)

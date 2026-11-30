@@ -294,16 +294,14 @@ function resolveSlot(
         }))
       : sessions,
   );
-  if (slot.kind === "thread")
-    return resolveCallTarget(
-      { needs: "document" },
-      headRequests(threadHead(slot.thread) ?? emptyThreadHead),
-      inventory,
-    );
+  if (slot.kind === "thread") {
+    const targets = headRequests(threadHead(slot.thread) ?? emptyThreadHead);
+    if (targets.length > 1) return { kind: "choose", reason: "several-targets" };
+    return resolveCallTarget({ needs: "document", target: targets[0] }, inventory);
+  }
   if (slot.kind === "pinned")
     return resolveCallTarget(
       { needs: "document", target: { kind: "document", key: slot.key } },
-      [],
       inventory,
     );
   return { kind: "choose", reason: "missing" };

@@ -252,7 +252,7 @@ function useNavigationInput() {
   const thread = location.search.thread ?? "";
   const route = tabRouteAt(location.pathname);
   const carry = placeCarry(route ?? "chat", `${location.pathname}?${rawQuery(router)}`);
-  // The frame reads the document this window works on as a route does: the pin, else the sole one.
+  // The Place address names the document this window works on.
   const targeted = useKernelRouteTarget(
     { needs: "document" },
     appAtomRegistry,

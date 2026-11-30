@@ -12,10 +12,14 @@ export async function readFamilyCapture(
   scope: WorkKey,
   target: DocumentKey | undefined,
   base = "",
+  session?: string,
 ) {
   const response = await fetch(`${base}/family/readings`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      ...(session ? { "x-pe-bridge-session-id": session } : {}),
+    },
     body: JSON.stringify({ key, input, scope, target }),
   });
   const value = await response.json();

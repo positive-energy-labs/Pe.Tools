@@ -421,7 +421,7 @@ const ownerIdentity = (row: ActionReceipt, parent?: string): RequestIdentityData
   const identity = admittedRequestIdentity(
     row.caller,
     row.target.kind === "document"
-      ? { documentKey: row.target.key }
+      ? { documentKey: row.target.key, bridgeSessionId: row.target.session }
       : row.target.kind === "session"
         ? { bridgeSessionId: row.target.session }
         : {},

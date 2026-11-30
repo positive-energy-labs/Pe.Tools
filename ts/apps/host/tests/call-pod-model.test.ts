@@ -19,6 +19,7 @@ import { sdkSessions } from "./native-receipt-fixture.ts";
 import { nativeReadRoot } from "../src/native-read-root.ts";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { SdkDriver } from "../src/sdk-session.ts";
+import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
 import {
@@ -174,10 +175,11 @@ effectTest("dispatcher records only the open confirmed by the script reply", () 
 const podModel = fixtureDocumentKey("pod-model");
 async function withCall(
   run: (
-    send: (input: unknown, scoped?: boolean) => Promise<Response>,
+    send: (input: unknown, scoped?: boolean | HostSessionScope) => Promise<Response>,
     calls: string[],
     root: string,
   ) => Promise<void>,
+  duplicate = false,
 ) {
   const root = await mkdtemp(join(tmpdir(), "pe-call-pod-"));
   const journal = journalAt(join(root, "journal.jsonl"), Date.now);
@@ -191,7 +193,9 @@ async function withCall(
     state: { openDocuments: [{ openId: "open-a", key: podModel, isActive: true }] },
   });
   const bridge = detachedBridge({
-    list: Effect.succeed([session]),
+    list: Effect.succeed(
+      duplicate ? [session, { ...session, sessionId: "bridge-b", processId: 43 }] : [session],
+    ),
     snapshot: () => Effect.succeed(session),
     invoke: (key) =>
       Effect.sync(() => {
@@ -215,7 +219,7 @@ async function withCall(
     ),
     { disableLogger: true },
   );
-  const send = (input: unknown, scoped = true) =>
+  const send = (input: unknown, scoped: boolean | HostSessionScope = true) =>
     web.handler(
       new Request("http://host/call", {
         method: "POST",
@@ -226,7 +230,11 @@ async function withCall(
         RequestIdentity,
         admittedRequestIdentity(
           pea(),
-          scoped ? { bridgeSessionId: "bridge-a", documentKey: podModel } : {},
+          typeof scoped === "object"
+            ? scoped
+            : scoped
+              ? { bridgeSessionId: "bridge-a", documentKey: podModel }
+              : {},
         ),
       ),
     );
@@ -239,3 +247,20 @@ async function withCall(
     await rm(root, { recursive: true, force: true });
   }
 }
+
+test("/call requires a session for a duplicate key and never redirects a missing named attachment", async () => {
+  await withCall(async (send, calls) => {
+    const input = { scriptContent: "Result(1);", permissionMode: "ReadOnly" };
+    const target = { documentKey: podModel };
+    const ambiguous = await send(input, target);
+    expect(ambiguous.status).toBe(409);
+    expect(await ambiguous.json()).toMatchObject({ message: "ambiguous" });
+    const closed = await send(input, { ...target, bridgeSessionId: "closed" });
+    expect(closed.status).toBe(409);
+    expect(await closed.json()).toMatchObject({ message: "document-closed" });
+    expect(calls).toEqual([]);
+    const named = await send(input, { ...target, bridgeSessionId: "bridge-a" });
+    expect(named.status, await named.clone().text()).toBe(200);
+    expect(calls).toEqual(["scripting.execute"]);
+  }, true);
+});

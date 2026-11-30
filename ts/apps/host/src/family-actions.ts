@@ -859,11 +859,14 @@ export function familyExecutors(
               canonicalRouteInput(source.document) !== canonicalRouteInput(target)
             )
               throw Error("The reviewed Families reading is no longer the latest saved reading");
-            yield* io(() => current(bridge, target, "project", prepared.process));
+            const selected = ctx.admission.target;
+            const opening =
+              selected.kind === "document" && "fence" in selected ? selected : undefined;
+            yield* io(() => current(bridge, opening ?? target, "project", prepared.process));
             const at = new Date().toISOString();
             const observed = yield* readBridge<RevitMatrixLoadedFamilies.Res.Response>(
               bridge,
-              { key: target },
+              opening ?? { key: target },
               "revit.matrix.loaded-families",
               {
                 filter: {
@@ -1290,7 +1293,13 @@ export function familyExecutors(
         bind: async (ctx) => {
           if (!deps.families) throw refused("Families reader is unavailable");
           const target = targetOf(ctx);
-          const { session } = await lifetime(bridge, target, "project", deps);
+          const selection = ctx.admission.target;
+          const { session } = await lifetime(
+            bridge,
+            selection.kind === "document" && "fence" in selection ? selection : target,
+            "project",
+            deps,
+          );
           const document = session.state?.openDocuments.find((d) => d.key === target);
           const handle = ctx.admission.input.work;
           const expected = bindWork("families", target);
@@ -1317,6 +1326,8 @@ export function familyExecutors(
           Effect.gen(function* () {
             if (!deps.families) throw refused("Families reader is unavailable");
             const p = execution.prepared;
+            const target = ctx.admission.target;
+            const selection = target.kind === "document" && "fence" in target ? target : undefined;
             const saved = yield* io(() =>
               deps.families!.read({
                 bridge,
@@ -1324,6 +1335,7 @@ export function familyExecutors(
                 readId: p.readId,
                 work: p.work.key,
                 document: p.document,
+                selection,
                 documentTitle: p.title,
                 filter: p.filter,
               }),
@@ -1378,7 +1390,7 @@ export async function readFamily(
   raw: {
     key: string;
     input?: unknown;
-    target?: DocumentKey;
+    target?: DocumentActTarget & { session?: string };
     scope: unknown;
   },
   captures: ObservationFiles,
@@ -1483,7 +1495,7 @@ export const projectReader = Effect.fn("Families.projectReader")(function* (
     yield* io(fence);
     return result;
   });
-  return { process, capturedAt, fence, read, lifetime: opened };
+  return { process, capturedAt, fence, read, lifetime: { key: opened.key, fence: opened.fence } };
 });
 
 /** What a families.read receipt carries for the observation it bound at a Work revision. */
