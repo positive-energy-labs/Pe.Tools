@@ -311,6 +311,101 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
   }),
 );
 
+effectTest("the host refuses a pending question once with zero or two transcript viewers", () =>
+  Effect.gen(function* () {
+    const text = yield* Effect.tryPromise(() =>
+      readFile(new URL("./fixtures/t3-engine/v0.1.13.ndjson", import.meta.url), "utf8"),
+    );
+    const [shell, ...frames] = text
+      .trim()
+      .split("\n")
+      .map((line) => Schema.decodeUnknownSync(chunk)(JSON.parse(line)));
+    const roster = Schema.decodeUnknownSync(ShellFrame)(shell!.values[0]);
+    const snapshot = frames
+      .flatMap((frame) => frame.values)
+      .map((frame) => Schema.decodeUnknownSync(ThreadFrame)(frame))
+      .find((frame) => frame.kind === "snapshot");
+    const thread = roster.kind === "snapshot" ? roster.snapshot.threads[0] : undefined;
+    if (roster.kind !== "snapshot" || !snapshot || !thread)
+      return yield* Effect.die("Missing T3 fixture");
+    const first = { id: "no-viewers", kind: "user_input", createdAt: DateTime.makeUnsafe(0) };
+    const second = { ...first, id: "two-viewers" };
+    const dispatch = vi.fn((_command: unknown) => Effect.succeed({ sequence: 1 }));
+    const deliver = yield* Deferred.make<void>();
+    const delivered = yield* Deferred.make<void>();
+    const bothViewed = yield* Deferred.make<void>();
+    const later = {
+      kind: "thread.updated",
+      sequence: roster.snapshot.snapshotSequence + 1,
+      thread: { ...thread, pendingRuntimeRequest: second },
+    } as const;
+    type T3 = Effect.Success<ReturnType<typeof connectT3>>;
+    const rpc: Pick<
+      T3,
+      | "orchestration.subscribeShell"
+      | "orchestration.getArchivedShellSnapshot"
+      | "orchestration.subscribeThread"
+      | "orchestration.dispatchCommand"
+    > = {
+      "orchestration.subscribeShell": ({ afterSequence }: { afterSequence?: number }) =>
+        afterSequence === undefined
+          ? Stream.make({
+              ...roster,
+              snapshot: {
+                ...roster.snapshot,
+                threads: [{ ...thread, pendingRuntimeRequest: first }],
+              },
+            })
+          : Stream.unwrap(
+              Deferred.await(deliver).pipe(
+                Effect.as(
+                  Stream.make(later, { ...later, sequence: later.sequence + 1 }).pipe(
+                    Stream.concat(
+                      Stream.fromEffect(Deferred.succeed(delivered, undefined)).pipe(Stream.drain),
+                    ),
+                    Stream.concat(Stream.never),
+                  ),
+                ),
+              ),
+            ),
+      "orchestration.getArchivedShellSnapshot": () =>
+        Effect.succeed({ snapshotSequence: 0, threads: [] }),
+      "orchestration.subscribeThread": () =>
+        Stream.make({
+          ...snapshot,
+          projection: {
+            ...snapshot.projection,
+            runtimeRequests: [{ id: second.id, kind: second.kind, status: "pending" as const }],
+          },
+        }).pipe(Stream.concat(Stream.never)),
+      "orchestration.dispatchCommand": dispatch,
+    };
+    const stub = vi.spyOn(Rpc, "connectT3").mockReturnValueOnce(Effect.succeed(rpc as T3));
+    yield* Effect.addFinalizer(() => Effect.sync(() => void stub.mockRestore()));
+    const engine = yield* openEngineOnSidecar(
+      { baseDir: "", workspaceRoot: "" },
+      { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined },
+    );
+    const refusalFor = (requestId: string) =>
+      expect.objectContaining({ type: "runtime-request.respond", requestId, decision: "cancel" });
+    expect(dispatch.mock.calls).toEqual([[refusalFor(first.id)]]);
+
+    let snapshots = 0;
+    const receive: Parameters<SessionEngine["observeSession"]>[1] = (update) => {
+      if ("snapshot" in update && ++snapshots === 2) Deferred.doneUnsafe(bothViewed, Effect.void);
+    };
+    const release = [
+      engine.observeSession(thread.id, receive),
+      engine.observeSession(thread.id, receive),
+    ];
+    yield* Effect.addFinalizer(() => Effect.sync(() => release.forEach((stop) => stop())));
+    yield* Deferred.await(bothViewed);
+    yield* Deferred.succeed(deliver, undefined);
+    yield* Deferred.await(delivered);
+    expect(dispatch.mock.calls).toEqual([[refusalFor(first.id)], [refusalFor(second.id)]]);
+  }),
+);
+
 effectTest("v0.1.13 shell, thread and turn frames decode and reduce to Pe session state", () =>
   Effect.gen(function* () {
     const text = yield* Effect.tryPromise(() =>

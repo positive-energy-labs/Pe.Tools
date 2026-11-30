@@ -416,11 +416,17 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     yield* dispatch(yield* wireJson({ ...base, ...command }));
     return ok(null);
   });
+  const refusedRequests = new Map<SessionRef, string>();
   const requestRefusal = Effect.fn("T3Engine.refuseRequest")(function* (
     session: SessionRef,
     request: Pick<typeof Wire.RuntimeRequest.Type, "kind" | "id">,
   ) {
-    if (request.kind === "dynamic_tool_call" || request.kind === "auth_refresh") return;
+    if (
+      refusedRequests.get(session) === request.id ||
+      request.kind === "dynamic_tool_call" ||
+      request.kind === "auth_refresh"
+    )
+      return;
     const base = {
       commandId: stableId("refuse", session, request.id),
       threadId: session,
@@ -431,12 +437,19 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       type: "runtime-request.respond",
       decision: request.kind === "user_input" ? "cancel" : "decline",
       feedback: "Pea cannot ask the person here. Stop and explain what blocks you.",
-    }).pipe(Effect.ignore);
+    }).pipe(
+      Effect.tap(() => Effect.sync(() => void refusedRequests.set(session, request.id))),
+      Effect.ignore,
+    );
   });
   const consumeShell = Effect.fn("T3Engine.consumeRoster")(function* (
     frame: typeof Wire.ShellFrame.Type,
   ) {
     yield* applyShell(frame);
+    if (frame.kind === "thread.removed") refusedRequests.delete(frame.threadId);
+    if (frame.kind === "snapshot" && frame.resolvedRepositoryIdentityRoots === undefined)
+      for (const session of refusedRequests.keys())
+        if (!threads.has(session)) refusedRequests.delete(session);
     const changed =
       frame.kind === "snapshot"
         ? frame.snapshot.threads
@@ -444,12 +457,14 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           ? [frame.thread]
           : [];
     for (const thread of changed) {
+      if (threads.get(thread.id) !== thread) continue;
       watchBinding(
         thread.id,
         thread.activeRunId !== null || !!thread.pendingBackgroundTasks?.length,
       );
       if (thread.pendingRuntimeRequest)
         yield* requestRefusal(thread.id, thread.pendingRuntimeRequest);
+      else refusedRequests.delete(thread.id);
     }
   });
   const firstShell = yield* rpc["orchestration.subscribeShell"]({}).pipe(
@@ -626,8 +641,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
               current = new ThreadView(frame.projection);
               afterSequence = frame.snapshotSequence;
               publish(current);
-              for (const request of current.requests.values())
-                if (request.status === "pending") yield* requestRefusal(session, request);
               return;
             }
             if (afterSequence !== undefined && frame.sequence <= afterSequence) return;
@@ -639,9 +652,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             afterSequence = frame.sequence;
             if (change.kind === "item") emit(change);
             if (change.kind === "refresh") publish(current);
-            if (frame.event.type === "runtime-request.updated")
-              for (const request of current.requests.values())
-                if (request.status === "pending") yield* requestRefusal(session, request);
           }),
         ),
       ),
