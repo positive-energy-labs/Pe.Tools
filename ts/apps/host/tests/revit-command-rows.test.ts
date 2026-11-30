@@ -117,6 +117,11 @@ test("a subscribed ribbon list and icon survive pressure until the last subscrib
 test("an opening invalidation withdraws the icon and discards an old flight before reading again", async () => {
   const old = Promise.withResolvers<ListData>();
   const next = Promise.withResolvers<ListData>();
+  const native = Promise.withResolvers<void>();
+  vi.stubGlobal("fetch", async () => {
+    await native.promise;
+    return Response.json({ operations: [], bridgeSessionId: "a" });
+  });
   const read = vi
     .fn<(_: string) => Promise<ListData>>()
     .mockResolvedValueOnce(list(wall))
@@ -132,7 +137,7 @@ test("an opening invalidation withdraws the icon and discards an old flight befo
     const first = catalog.search(selected, "revit", true);
     await Promise.resolve();
     expect(read).toHaveBeenCalledTimes(2);
-    const replacement = catalog.invalidate("revit", "a");
+    const replacement = catalog.changed({ kind: "documents", sessionId: "a" });
     expect(changed).toHaveBeenCalledTimes(2);
     expect(catalog.revitCommandIcon(hash)).toBeNull();
     expect((await catalog.search(selected, "revit")).capabilities).toEqual([]);
@@ -140,13 +145,16 @@ test("an opening invalidation withdraws the icon and discards an old flight befo
     await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3));
     expect(changed).toHaveBeenCalledTimes(2);
     next.resolve(list({ ...wall, title: "New opening" }));
+    native.resolve();
     await replacement;
     expect((await first).capabilities[0]?.title).toBe("New opening");
-    expect(changed).toHaveBeenCalledTimes(3);
+    expect(changed).toHaveBeenCalledTimes(4);
   } finally {
     old.resolve(list());
     next.resolve(list());
+    native.resolve();
     release();
+    vi.unstubAllGlobals();
   }
 });
 

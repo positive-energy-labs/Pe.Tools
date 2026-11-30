@@ -396,7 +396,7 @@ test("a held catalog withdraws a deleted Pod while Page publication is pending, 
       return { ...(await listPackages({ podsRoots: pods })), unreadable };
     },
     pages: async () => (++pageRead === 2 ? gate.promise : []),
-    changed: () => void catalog.invalidate("content"),
+    changed: () => void catalog.changed({ kind: "content" }),
   });
   vi.stubGlobal("fetch", async () => Response.json({ operations: [], result: { recents: [] } }));
   const catalog = createCapabilityCatalogSource({
@@ -598,7 +598,7 @@ test("a pending global Page rebuild publishes cached rows as unknown until admis
       return packagePageDescriptors(packages);
     },
     changed: () => {
-      publication = catalog.invalidate("content");
+      publication = catalog.changed({ kind: "content" });
     },
   });
   const catalog = createCapabilityCatalogSource({

@@ -39,7 +39,7 @@ test.each(["during read", "synchronously on publication", "after publication"] a
     const invalidateAgain = () => {
       if (generation !== 1) return;
       generation = 2;
-      latest = catalog.invalidate("content");
+      latest = catalog.changed({ kind: "content" });
     };
     const stop = catalog.observe(() => {
       if (!sampled) return;
@@ -48,7 +48,7 @@ test.each(["during read", "synchronously on publication", "after publication"] a
     });
     try {
       generation = 1;
-      const first = catalog.invalidate("content");
+      const first = catalog.changed({ kind: "content" });
       await started.promise;
       if (when === "during read") {
         invalidateAgain();
@@ -97,7 +97,7 @@ test("a cold project catalog withholds global Pages until the exact project admi
     registrations: [],
     machine: async () => machineFixture(),
     content: async () => ({ packages: [], skills: [], diagnostics: [], pages: [global] }),
-    pageScope: async () => "project",
+    pageScope: async () => ({ pointer: "project", bridgeSessionId: "project" }),
     pages,
   });
   expect((await catalog.read()).capabilities.some(({ key }) => key === global.key)).toBe(true);

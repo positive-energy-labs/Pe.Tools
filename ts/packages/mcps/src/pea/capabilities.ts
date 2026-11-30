@@ -110,8 +110,7 @@ export interface CapabilityCatalogSource {
     mode: "revit" | "actions",
     revalidate?: boolean,
   ): Promise<CapabilitySearch>;
-  invalidate(part?: InvalidationPart, session?: string): Promise<void>;
-  attachmentArrived(session: string): Promise<void>;
+  changed(event: CatalogChange): Promise<void>;
   observe(listener: () => void, scope?: HostSessionScope): () => void;
   revitCommandIcon(hash: string): Buffer | null;
 }
@@ -129,14 +128,16 @@ type RevitCommandListing = ListedRows & {
   bridgeSessionId?: string;
   icons?: ReadonlyMap<string, Buffer>;
 };
-type InvalidationPart = "content" | "native" | "revit";
-type AttachmentChange = { kind: "arrival" | "withdrawal"; session: string };
+type CatalogChange =
+  | { kind: "content" }
+  | { kind: "connected" | "disconnected" | "documents"; sessionId: string };
 type NativeRows = {
   operations?: OpsCatalogEntry[];
   bridgeSessionId?: string;
   bridgeCatalogError?: string;
 };
-type ScopedPages = ListedRows & { pointer: string };
+type PageBinding = { pointer: string | null; bridgeSessionId: string };
+type ScopedPages = ListedRows & PageBinding;
 type Sample<T> = { value: T; at: number };
 type Source<T> = {
   wanted: number;
@@ -162,6 +163,7 @@ type Entry = {
     content: CapabilityContent;
     pages: readonly Capability[] | undefined;
     checkingPages: boolean;
+    availabilityKnown: boolean;
     routes: string;
     rows: Capability[];
   };
@@ -184,8 +186,8 @@ export function createCapabilityCatalogSource(options: {
   registrations: readonly RouteRegistration[];
   machine: () => Promise<Machine>;
   content?: () => Promise<CapabilityContent>;
-  /** Null means the resolved opening has no project. Undefined means it could not be resolved. */
-  pageScope?: (scope: HostSessionScope) => Promise<string | null | undefined>;
+  /** A resolved opening may have no project pointer. Undefined means the opening could not be resolved. */
+  pageScope?: (scope: HostSessionScope) => Promise<PageBinding | undefined>;
   pages?: (scope: HostSessionScope, pointer: string) => Promise<ListedRows>;
   revitCommands?: (scope: HostSessionScope) => Promise<RevitCommandListing>;
   admittedRoutes?: CapabilitySources["admittedRoutes"];
@@ -257,14 +259,16 @@ export function createCapabilityCatalogSource(options: {
   };
 
   // Re-check project-home admission before displaying any cached Page for the opening.
-  const pageScope = async (scope: HostSessionScope) => {
-    if (!hasCatalogTarget(scope) || !options.pageScope) return null;
+  const pageBinding = async (scope: HostSessionScope) => {
+    if (!hasCatalogTarget(scope) || !options.pageScope) return;
     try {
       return await options.pageScope(scope);
     } catch {
       return undefined;
     }
   };
+  const pagePointer = async (scope: HostSessionScope) =>
+    hasCatalogTarget(scope) && options.pageScope ? (await pageBinding(scope))?.pointer : null;
 
   const reads = {
     native: async (scope: HostSessionScope): Promise<NativeRows> => {
@@ -282,12 +286,13 @@ export function createCapabilityCatalogSource(options: {
       }
     },
     pages: async (scope: HostSessionScope): Promise<ScopedPages | undefined> => {
-      const pointer = await pageScope(scope);
-      if (!pointer || !options.pages) return;
+      const binding = await pageBinding(scope);
+      if (!binding) return;
+      if (!binding.pointer || !options.pages) return { ...binding, rows: [], status: ready };
       try {
-        return { ...(await options.pages(scope, pointer)), pointer };
+        return { ...(await options.pages(scope, binding.pointer)), ...binding };
       } catch (error) {
-        return { pointer, rows: [], status: unknown(message(error)) };
+        return { ...binding, rows: [], status: unknown(message(error)) };
       }
     },
     revit: async (scope: HostSessionScope): Promise<RevitCommandListing> => {
@@ -335,34 +340,6 @@ export function createCapabilityCatalogSource(options: {
     return refresh(entry, part, read);
   }
 
-  function invalidateAttachment<T extends { bridgeSessionId?: string }>(
-    entry: Entry,
-    part: Source<T>,
-    read: (scope: HostSessionScope) => Promise<T>,
-    attachment: AttachmentChange | undefined,
-    withdraw: T,
-    unresolved: (value: T) => boolean,
-  ) {
-    const value = part.sample?.value;
-    if (attachment?.kind === "arrival") {
-      if (
-        hasCatalogTarget(entry.scope) &&
-        (!value?.bridgeSessionId ||
-          value.bridgeSessionId === attachment.session ||
-          unresolved(value))
-      )
-        return invalidateSource(entry, part, read);
-      return;
-    }
-    if (!seen(part)) return;
-    if (!attachment) return invalidateSource(entry, part, read);
-    const explicit = entry.scope.bridgeSessionId;
-    if (explicit === attachment.session || value?.bridgeSessionId === attachment.session)
-      return invalidateSource(entry, part, read, withdraw);
-    // An SDK-selected flight can resolve to a different attachment than its last sample.
-    if (!explicit && part.flight) return invalidateSource(entry, part, read);
-  }
-
   const due = <T>(part: Source<T>) =>
     !part.sample || Date.now() - part.sample.at >= HELD_REFRESH_MS;
   const seen = <T>(part: Source<T>) => part.sample !== undefined || part.flight !== undefined;
@@ -377,11 +354,14 @@ export function createCapabilityCatalogSource(options: {
     }
   }
 
-  const ribbonRows = (entry: Entry) =>
-    options.revitCommands
-      ? (entry.parts.revit.sample?.value ??
-        noRibbon(hasCatalogTarget(entry.scope) ? "Reading Revit commands." : targetRequired))
-      : undefined;
+  const pending = <T>(part: Source<T>) => part.settled !== part.wanted;
+  function ribbonRows(entry: Entry) {
+    if (!options.revitCommands) return;
+    const part = entry.parts.revit;
+    const sample = part.sample?.value;
+    if (sample?.status.state === "unknown" || (sample && !pending(part))) return sample;
+    return noRibbon(hasCatalogTarget(entry.scope) ? "Reading Revit commands." : targetRequired);
+  }
 
   function readParts(entry: Entry) {
     const { native, content, pages } = entry.parts;
@@ -410,7 +390,8 @@ export function createCapabilityCatalogSource(options: {
       pointer === null ? entry.parts.content : pages ? entry.parts.pages : undefined;
     const checkingPages = !!pageSource?.sample && pageSource.settled !== pageSource.wanted;
     const checkingStatus = unknown("Checking this Page again.");
-    const availabilityKnown = native !== undefined && !native.bridgeCatalogError;
+    const availabilityKnown =
+      native !== undefined && !native.bridgeCatalogError && !pending(entry.parts.native);
     const admitted = options.admittedRoutes?.() ?? [];
     const routeKey = routeRevision(admitted);
     entry.routeRevision = routeKey;
@@ -421,6 +402,7 @@ export function createCapabilityCatalogSource(options: {
       previous.content !== content ||
       previous.pages !== pageRows ||
       previous.checkingPages !== checkingPages ||
+      previous.availabilityKnown !== availabilityKnown ||
       previous.routes !== routeKey
     ) {
       entry.projection = {
@@ -428,6 +410,7 @@ export function createCapabilityCatalogSource(options: {
         content,
         pages: pageRows,
         checkingPages,
+        availabilityKnown,
         routes: routeKey,
         rows: buildCapabilities({
           ...content,
@@ -474,37 +457,59 @@ export function createCapabilityCatalogSource(options: {
     };
   }
 
-  async function invalidate(part?: InvalidationPart, attachment?: AttachmentChange) {
+  async function changed(event: CatalogChange) {
     const tasks: Promise<void>[] = [];
     const affected: Entry[] = [];
     for (const entry of entries.values()) {
       const before = tasks.length;
       const { native, content, pages, revit } = entry.parts;
-      if (!part || part === "native") {
-        const task = invalidateAttachment(
-          entry,
-          native,
-          reads.native,
-          attachment,
-          { bridgeCatalogError: "The Revit bridge attachment disconnected." },
-          (value) => Boolean(value.bridgeCatalogError),
-        );
-        if (task) tasks.push(task);
-      }
-      if (!part || part === "content") {
+      if (event.kind === "content") {
         if (seen(content)) tasks.push(invalidateSource(entry, content, reads.content));
         if (seen(pages)) tasks.push(invalidateSource(entry, pages, reads.pages));
-      }
-      if ((!part || part === "revit") && options.revitCommands) {
-        const task = invalidateAttachment(
-          entry,
-          revit,
-          reads.revit,
-          attachment,
-          noRibbon("The active Revit target changed while reading ribbon commands."),
-          (value) => value.status.state === "unknown",
-        );
-        if (task) tasks.push(task);
+      } else if (event.kind === "connected") {
+        if (!hasCatalogTarget(entry.scope)) continue;
+        const nativeSample = native.sample?.value;
+        const ribbonSample = revit.sample?.value;
+        const pageSample = pages.sample?.value;
+        if (!nativeSample?.bridgeSessionId || nativeSample.bridgeCatalogError)
+          tasks.push(refresh(entry, native, reads.native));
+        if (
+          options.revitCommands &&
+          (!ribbonSample?.bridgeSessionId || ribbonSample.status.state === "unknown")
+        )
+          tasks.push(refresh(entry, revit, reads.revit));
+        if (
+          options.pageScope &&
+          (!pageSample?.bridgeSessionId || pageSample.status.state === "unknown")
+        )
+          tasks.push(refresh(entry, pages, reads.pages));
+        continue;
+      } else if (
+        entry.scope.bridgeSessionId === event.sessionId ||
+        native.sample?.value.bridgeSessionId === event.sessionId ||
+        revit.sample?.value.bridgeSessionId === event.sessionId ||
+        pages.sample?.value?.bridgeSessionId === event.sessionId
+      ) {
+        if (event.kind === "disconnected") {
+          tasks.push(
+            invalidateSource(entry, native, reads.native, {
+              bridgeCatalogError: "The Revit bridge attachment disconnected.",
+            }),
+          );
+          if (options.revitCommands)
+            tasks.push(
+              invalidateSource(
+                entry,
+                revit,
+                reads.revit,
+                noRibbon("The Revit bridge attachment disconnected."),
+              ),
+            );
+        } else {
+          tasks.push(invalidateSource(entry, native, reads.native));
+          if (options.revitCommands) tasks.push(invalidateSource(entry, revit, reads.revit));
+          if (options.pageScope) tasks.push(invalidateSource(entry, pages, reads.pages));
+        }
       }
       if (tasks.length !== before) affected.push(entry);
     }
@@ -513,9 +518,7 @@ export function createCapabilityCatalogSource(options: {
   }
 
   return {
-    invalidate: (part, session) =>
-      invalidate(part, session ? { kind: "withdrawal", session } : undefined),
-    attachmentArrived: (session) => invalidate(undefined, { kind: "arrival", session }),
+    changed,
     observe: (listener, scope = {}) => {
       const entry = entryFor(scope);
       const token = {};
@@ -562,12 +565,12 @@ export function createCapabilityCatalogSource(options: {
           };
         }
         void readParts(entry);
-        const [pointer] = await Promise.all([pageScope(scope), commands(entry, false, false)]);
+        const [pointer] = await Promise.all([pagePointer(scope), commands(entry, false, false)]);
         return scopedRows(entry, pointer, ribbonRows(entry));
       }),
     revitCommandIcon: (hash) => {
       for (const { parts } of entries.values()) {
-        const png = parts.revit.sample?.value.icons?.get(hash);
+        const png = !pending(parts.revit) && parts.revit.sample?.value.icons?.get(hash);
         if (png) return png;
       }
       return null;
@@ -580,7 +583,7 @@ export function createCapabilityCatalogSource(options: {
           commands(entry, revalidateRevit),
           readParts(entry),
         ]);
-        const scoped = scopedRows(entry, await pageScope(scope), ribbonRows(entry));
+        const scoped = scopedRows(entry, await pagePointer(scope), ribbonRows(entry));
         return {
           ...scoped,
           at: new Date().toISOString(),

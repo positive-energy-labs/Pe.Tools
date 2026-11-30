@@ -104,7 +104,7 @@ test("withdrawal updates every entry before callbacks and can release a pin with
     for (let i = 0; i < 8; i++) await catalog.read(sdkScope(`idle-${i}`));
     await catalog.read(other);
     gated = true;
-    const invalidating = catalog.invalidate(undefined, "A");
+    const invalidating = catalog.changed({ kind: "disconnected", sessionId: "A" });
     const duringPass = withdraws;
     const next = catalog.read(idle);
     await turn();
@@ -131,7 +131,10 @@ test("a warm Page stays visible and unknown while its own admission is checked",
       if (checking) await globalGate.promise;
       return { packages: [], skills: [], pages: [page], diagnostics: [] };
     },
-    pageScope: async (current) => current.bridgeSessionId,
+    pageScope: async (current) => ({
+      pointer: current.bridgeSessionId ?? null,
+      bridgeSessionId: current.bridgeSessionId!,
+    }),
     pages: async (_, pointer) =>
       checking && pointer === "A" ? gate.promise : { rows: [page], status: ready },
   });
@@ -142,7 +145,7 @@ test("a warm Page stays visible and unknown while its own admission is checked",
   const release = catalog.observe(changes, a);
   try {
     checking = true;
-    const refreshing = catalog.invalidate("content");
+    const refreshing = catalog.changed({ kind: "content" });
     await turn();
     const pending = await catalog.search(a, "actions");
     const global = await catalog.search({}, "actions");
@@ -175,11 +178,11 @@ test("a warm Page stays visible and unknown while its own admission is checked",
   }
 });
 
-test("unrelated events keep a resolved SDK ribbon sample and supersede an unresolved flight", async () => {
+test("disconnect preserves an unrelated SDK sample and supersedes a flight explicitly bound to the departing session", async () => {
   const first = Promise.withResolvers<void>();
   const replacement = Promise.withResolvers<void>();
   const a = sdkScope("A");
-  const unsettled = sdkScope("unsettled");
+  const unsettled = { ...scope("B"), documentKey: fixtureDocumentKey("unsettled") };
   let flights = 0;
   const read = vi.fn(async ({ documentKey }: { documentKey?: string }) => {
     if (documentKey === a.documentKey) return ribbon("A");
@@ -195,7 +198,7 @@ test("unrelated events keep a resolved SDK ribbon sample and supersede an unreso
     const cached = await catalog.search(a, "revit", true);
     const pending = catalog.search(unsettled, "revit", true);
     await turn();
-    const refreshing = catalog.invalidate("revit", "B");
+    const refreshing = catalog.changed({ kind: "disconnected", sessionId: "B" });
     expect.soft(await catalog.search(a, "revit")).toEqual(cached);
     first.resolve();
     await turn();
@@ -205,7 +208,7 @@ test("unrelated events keep a resolved SDK ribbon sample and supersede an unreso
     replacement.resolve();
     await refreshing;
     expect((await pending).capabilities[0]?.title).toBe("Current opening");
-    await catalog.invalidate("revit", "A");
+    await catalog.changed({ kind: "disconnected", sessionId: "A" });
     expect(read.mock.calls.filter(([s]) => s.documentKey === a.documentKey)).toHaveLength(2);
   } finally {
     first.resolve();
@@ -265,13 +268,13 @@ test("attachment arrival immediately recovers an unresolved SDK scope and preser
   await catalog.read(a);
   await catalog.read(b);
   connected = false;
-  await Promise.all([catalog.invalidate("revit", "A"), catalog.invalidate("native", "A")]);
+  await catalog.changed({ kind: "disconnected", sessionId: "A" });
   expect((await catalog.search(a, "revit")).capabilities).toEqual([]);
   connected = true;
   await catalog.read(matching);
   arriving = true;
   try {
-    const refreshed = catalog.attachmentArrived("A");
+    const refreshed = catalog.changed({ kind: "connected", sessionId: "A" });
     expect.soft((await catalog.search(matching, "revit")).capabilities[0]?.title).toBe("Wall");
     expect.soft((await catalog.search(b, "revit")).capabilities[0]?.title).toBe("Wall");
     gate.resolve();
@@ -283,5 +286,145 @@ test("attachment arrival immediately recovers an unresolved SDK scope and preser
     expect(read.mock.calls.filter(([current]) => current.bridgeSessionId === "B")).toHaveLength(1);
   } finally {
     gate.resolve();
+  }
+});
+
+test("connecting B leaves a settled project Page in A actionable and does not read it again", async () => {
+  const a = scope("A");
+  const gate = Promise.withResolvers<void>();
+  const pages = vi.fn(async () => {
+    if (pages.mock.calls.length > 1) await gate.promise;
+    return { rows: [page], status: ready };
+  });
+  const catalog = owner({
+    revitCommands: async () => ribbon("A"),
+    pageScope: async () => ({ pointer: "project-A", bridgeSessionId: "A" }),
+    pages,
+  });
+  await catalog.read(a);
+  const arrived = catalog.changed({ kind: "connected", sessionId: "B" });
+  try {
+    await turn();
+    const pending = await catalog.search(a, "actions");
+    expect.soft(pending.sources.pages).toEqual(ready);
+    expect
+      .soft(pending.capabilities.find(({ key }) => key === page.key)?.availability)
+      .toBeUndefined();
+    expect(pages).toHaveBeenCalledTimes(1);
+  } finally {
+    gate.resolve();
+    await arrived;
+  }
+});
+
+test("closing a document in A clears its native availability while B Pages and global content stay settled", async () => {
+  const a = sdkScope("A");
+  const b = scope("B");
+  const gate = Promise.withResolvers<void>();
+  let closed = false;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (!url.endsWith("/ops")) return Response.json({ result: { recents: [] } });
+    const target = new Headers(init?.headers).get(HOST_RPC_DOCUMENT_KEY_HEADER);
+    if (target === encodeURIComponent(b.documentKey))
+      return Response.json({ operations: [operation], bridgeSessionId: "B" });
+    if (closed) {
+      await gate.promise;
+      return Response.json({ bridgeCatalogError: "document-closed" });
+    }
+    return Response.json({ operations: [operation], bridgeSessionId: "A" });
+  });
+  const content = vi.fn(async () => ({ packages: [], skills: [], diagnostics: [], pages: [page] }));
+  const pages = vi.fn(async (_scope: unknown, _pointer: string) => ({
+    rows: [page],
+    status: ready,
+  }));
+  const catalog = owner({
+    content,
+    pages,
+    pageScope: async (current) =>
+      current.documentKey === b.documentKey
+        ? { pointer: "project-B", bridgeSessionId: "B" }
+        : closed
+          ? undefined
+          : { pointer: "project-A", bridgeSessionId: "A" },
+    revitCommands: async ({ bridgeSessionId }) => ribbon(bridgeSessionId ?? "A"),
+  });
+  const nativeKey = `op:${operation.key}`;
+  const nativeState = (rows: readonly Capability[]) =>
+    rows.find(({ key }) => key === nativeKey)?.availability?.state;
+  expect(nativeState((await catalog.read(a)).capabilities)).toBe("available");
+  await catalog.read(b);
+  await catalog.read();
+  closed = true;
+  const changed = catalog.changed({ kind: "documents", sessionId: "A" });
+  try {
+    await turn();
+    const pending = await catalog.search(a, "actions");
+    expect.soft(nativeState(pending.capabilities)).toBe("unknown");
+    const other = await catalog.search(b, "actions");
+    expect.soft(other.sources.pages).toEqual(ready);
+    expect
+      .soft(other.capabilities.find(({ key }) => key === page.key)?.availability)
+      .toBeUndefined();
+    expect.soft(content).toHaveBeenCalledTimes(3);
+    expect.soft(pages.mock.calls.filter(([, pointer]) => pointer === "project-B")).toHaveLength(1);
+    gate.resolve();
+    await changed;
+    expect((await catalog.search(a, "actions")).sources.catalog).toEqual(
+      unknown("document-closed"),
+    );
+  } finally {
+    gate.resolve();
+    await changed;
+  }
+});
+
+test("a document change uses the resolved Page attachment and leaves B and global content untouched", async () => {
+  const a = sdkScope("page-only-A");
+  const b = scope("B");
+  const gate = Promise.withResolvers<void>();
+  let changing = false;
+  vi.stubGlobal("fetch", async (url: string) =>
+    Response.json(
+      url.endsWith("/ops")
+        ? { bridgeCatalogError: "Native operations are offline" }
+        : { result: { recents: [] } },
+    ),
+  );
+  const content = vi.fn(async () => ({ packages: [], skills: [], diagnostics: [], pages: [page] }));
+  const pages = vi.fn(async (_scope: unknown, pointer: string) => {
+    if (changing && pointer === "project-A") await gate.promise;
+    return { rows: [page], status: ready };
+  });
+  const catalog = owner({
+    content,
+    pages,
+    pageScope: async (current) =>
+      current.documentKey === b.documentKey
+        ? { pointer: "project-B", bridgeSessionId: "B" }
+        : { pointer: "project-A", bridgeSessionId: "A" },
+  });
+  await catalog.read(a);
+  await catalog.read(b);
+  await catalog.read();
+  changing = true;
+  const completion = catalog.changed({ kind: "documents", sessionId: "A" });
+  try {
+    const pending = await catalog.search(a, "actions");
+    expect(pending.sources.pages).toEqual(unknown("Checking this Page again."));
+    expect((await catalog.search(b, "actions")).sources.pages).toEqual(ready);
+    expect((await catalog.search({}, "actions")).sources.pages).toEqual(ready);
+    expect(content).toHaveBeenCalledTimes(3);
+    expect(pages.mock.calls.map(([, pointer]) => pointer)).toEqual([
+      "project-A",
+      "project-B",
+      "project-A",
+    ]);
+    gate.resolve();
+    await completion;
+    expect((await catalog.search(a, "actions")).sources.pages).toEqual(ready);
+  } finally {
+    gate.resolve();
+    await completion;
   }
 });

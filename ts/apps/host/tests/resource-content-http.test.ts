@@ -220,7 +220,7 @@ test("capabilities HTTP version ignores refreshes and embedded-machine samples, 
       if (n % 2 === 1 && mode !== "machine") {
         vi.setSystemTime(new Date(Date.parse(instant(n)) + 30_000));
         if (mode === "content") live = !live;
-        await catalog.invalidate();
+        await catalog.changed({ kind: "documents", sessionId: scope.bridgeSessionId });
       }
       return Response.json(value);
     },
@@ -231,7 +231,7 @@ test("capabilities HTTP version ignores refreshes and embedded-machine samples, 
       mode = drift;
       samples = 0;
       observed.length = 0;
-      await catalog.invalidate();
+      await catalog.changed({ kind: "documents", sessionId: scope.bridgeSessionId });
       const packet = await http.post({ kind: "capabilities" });
       expect
         .soft(packet, `${drift}: ${JSON.stringify(packet)}`)
@@ -310,15 +310,15 @@ test("a held capabilities Reading republishes after each settled catalog refresh
     expect(availabilityOf(published[0]!.value, native.key)).toBe("unavailable");
     for (let i = 0; i < 10; i++) await catalog.read({ ...scope, bridgeSessionId: `idle-${i}` });
     live = true;
-    const refresh = catalog.invalidate("native");
+    const refresh = catalog.changed({ kind: "documents", sessionId: scope.bridgeSessionId });
     await started.promise;
     let served: string | undefined;
     void catalog.read(scope).then((value) => {
       served = availabilityOf(value, native.key);
     });
-    await vi.waitFor(() => expect(served).toBe("unavailable"));
+    await vi.waitFor(() => expect(served).toBe("unknown"));
     await vi.waitFor(() => expect(published).toHaveLength(2));
-    expect(availabilityOf(published[1]!.value, native.key)).toBe("unavailable");
+    expect(availabilityOf(published[1]!.value, native.key)).toBe("unknown");
     landed.resolve();
     await refresh;
     await vi.waitFor(() => expect(published).toHaveLength(3));
@@ -328,7 +328,7 @@ test("a held capabilities Reading republishes after each settled catalog refresh
     landed = Promise.withResolvers<void>();
     started = Promise.withResolvers<void>();
     const readsBeforeRepeat = reads;
-    const repeated = catalog.invalidate("native");
+    const repeated = catalog.changed({ kind: "documents", sessionId: scope.bridgeSessionId });
     await started.promise;
     await vi.waitFor(() => expect(published).toHaveLength(4));
     landed.resolve();
@@ -378,7 +378,7 @@ test("an evicted cold scope rejoins its original flight and disconnect clears av
     expect(availabilityOf(await cold, key)).toBe("available");
     expect(availabilityOf(await joined, key)).toBe("available");
 
-    const invalidating = catalog.invalidate("native", "held");
+    const invalidating = catalog.changed({ kind: "disconnected", sessionId: "held" });
     await replacementStarted.promise;
     const before = await catalog.read(scope);
     expect(availabilityOf(before, key)).toBe("unknown");
@@ -455,7 +455,7 @@ test("a catalog read during startup settles current: other owners' content is no
       // The import's `changed` invalidates the catalog (pe-routes.ts, createContributionContent).
       if (n === 2) {
         imported = true;
-        await catalog.invalidate();
+        await catalog.changed({ kind: "content" });
       }
       if (n === 4) recents.resolve(Response.json({ result: { recents: [recent] } }));
       const value = await catalog.read();

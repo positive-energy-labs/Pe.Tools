@@ -117,12 +117,13 @@ function* hostPeRoutes(
   const rootsOwner = acquireContentRoots();
   yield* Effect.addFinalizer(() => Effect.sync(rootsOwner.close));
   for (const line of homeLogLines(contentHomesFound())) yield* Effect.logInfo(line);
-  let invalidateCatalog = () => {};
+  let contributionChanged = () => {};
+  let contributionPublication = Promise.resolve();
   const content = createContributionContent({
     worldRoot: stateScope(hostState(), hostState().agent),
     homeRoot: () => contentHomes().find((home) => home.tier === "user")?.root,
     pagesRoots: productPagesRoots,
-    changed: () => invalidateCatalog(),
+    changed: () => contributionChanged(),
     bootstrap: async (signal) => {
       if (!contentHomes().some((home) => home.tier === "user")) return;
       const imported = await importShippedPods({ captures: pictures, signal });
@@ -519,10 +520,16 @@ function* hostPeRoutes(
         scope,
       ),
     );
-  const scopedPointer = async (scope: HostSessionScope) => {
+  const scopedBinding = async (scope: HostSessionScope) => {
     const selected = await catalogDocument(scope);
-    return selected ? (selected.document.projectHome ?? null) : undefined;
+    return (
+      selected && {
+        pointer: selected.document.projectHome ?? null,
+        bridgeSessionId: selected.sessionId,
+      }
+    );
   };
+  const scopedPointer = async (scope: HostSessionScope) => (await scopedBinding(scope))?.pointer;
   const scopedPages = async (scope: HostSessionScope, pointer?: string | null, fresh = false) => {
     const pages = await content.pages(pointer, fresh);
     return pointer
@@ -574,25 +581,28 @@ function* hostPeRoutes(
     content: async () => {
       return content.read();
     },
-    pageScope: scopedPointer,
+    pageScope: scopedBinding,
     pages: scopedPages,
     admittedRoutes: () => hostWork?.workspace.admittedRoutes() ?? [],
   });
-  invalidateCatalog = () => void catalog.invalidate("content");
+  contributionChanged = () => {
+    contributionPublication = catalog.changed({ kind: "content" });
+  };
   if (bridge)
     yield* Effect.acquireRelease(
       Effect.sync(() =>
         bridge.subscribe((event) => {
-          if (event.kind === "connected") {
-            void catalog.attachmentArrived(event.sessionId);
-          } else if (event.kind === "disconnected") {
-            void catalog.invalidate(undefined, event.sessionId);
+          const { kind, sessionId } = event;
+          if (kind === "connected" || kind === "disconnected") {
+            void catalog.changed({ kind, sessionId });
           } else if (
-            event.kind === "state-sync" &&
-            (event.docChanged || event.closedDocuments?.length)
+            (kind === "state-sync" &&
+              (event.docChanged ||
+                event.openedDocuments?.length ||
+                event.closedDocuments?.length)) ||
+            (kind === "event" && event.eventName === "document-changed")
           ) {
-            void catalog.invalidate("revit", event.sessionId);
-            void catalog.invalidate("content");
+            void catalog.changed({ kind: "documents", sessionId });
           }
         }),
       ),
@@ -706,7 +716,7 @@ function* hostPeRoutes(
       stopPackageDiscovery();
       bindPackageLifecycle(undefined);
     },
-    fetch: createPluginsHandler(content, () => catalog.invalidate("content")),
+    fetch: createPluginsHandler(content, () => contributionPublication),
   };
   return {
     send: (owner: SessionEnginePort, input: typeof SendInput.Type) =>

@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { bootHost } from "./real-server.ts";
 import { detachedBridge, sessionView } from "./effect-test.ts";
-import { RevitBridge } from "@pe/host-internal/bridge";
+import { RevitBridge, type HostBridgeEvent } from "@pe/host-internal/bridge";
 import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/contracts";
 import {
   fixtureDocumentKey,
@@ -292,14 +292,22 @@ test("an unbound Page catalog does no native work and an exact pin reads only it
   const otherKey = fixtureDocumentKey("fixture/other");
   const fence = fixtureFence({ openId: "active" });
   const session = "fixture";
+  const listeners = new Set<(event: HostBridgeEvent) => void>();
+  let closed = false;
   const bridge = detachedBridge({
-    list: Effect.succeed([
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    list: Effect.sync(() => [
       sessionView({
         sessionId: session,
         connected: true,
         state: {
           openDocuments: [
-            { key, fence, openId: "active", isActive: true },
+            ...(closed ? [] : [{ key, fence, openId: "active", isActive: true }]),
             { key: otherKey, openId: "other", isActive: false },
           ],
         },
@@ -322,7 +330,11 @@ test("an unbound Page catalog does no native work and an exact pin reads only it
       routes: HttpRouter.add("GET", "/ops", (request) =>
         Effect.sync(() => {
           ops(request.headers);
-          return HttpServerResponse.jsonUnsafe({ operations: [], bridgeSessionId: session });
+          return HttpServerResponse.jsonUnsafe(
+            closed
+              ? { bridgeCatalogError: "document-closed" }
+              : { operations: [{ key: "revit.context.summary" }], bridgeSessionId: session },
+          );
         }),
       ),
     }),
@@ -384,9 +396,8 @@ test("an unbound Page catalog does no native work and an exact pin reads only it
       kind: "resolved",
       target: { kind: "document", key, session, fence },
     });
-    const scoped = await get(
-      `/pe/capabilities?${new URLSearchParams({ target: resolution.target.key, session: resolution.target.session })}`,
-    );
+    const scopeUrl = `/pe/capabilities?${new URLSearchParams({ target: resolution.target.key, session: resolution.target.session })}`;
+    const scoped = await get(scopeUrl);
     expect(scoped.capabilities).toContainEqual(expect.objectContaining({ key: "revit:ID_WALL" }));
     expect(read).toHaveBeenCalledTimes(1);
     expect(read.mock.calls[0]?.slice(0, 4)).toEqual([
@@ -399,6 +410,18 @@ test("an unbound Page catalog does no native work and an exact pin reads only it
     expect(ops.mock.calls[0]?.[0]).toMatchObject({
       "x-pe-bridge-session-id": session,
       [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(key),
+    });
+
+    const native = (capabilities: Capability[]) =>
+      capabilities.find(({ key }) => key === "op:revit.context.summary")?.availability?.state;
+    expect(native(scoped.capabilities)).toBe("available");
+    closed = true;
+    for (const listener of listeners)
+      listener({ kind: "state-sync", sessionId: session, closedDocuments: [key] });
+    await vi.waitFor(async () => {
+      const updated = await get(scopeUrl);
+      expect(updated.sources.catalog).toEqual({ state: "unknown", reason: "document-closed" });
+      expect(native(updated.capabilities)).toBe("unknown");
     });
   } finally {
     await host.close();

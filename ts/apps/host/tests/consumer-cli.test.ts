@@ -89,7 +89,7 @@ test("missing or ambiguous bridge keeps generated discovery metadata and reports
     // The unscoped capability browse stays document-free even with more than one attachment.
     await native.connect();
     await native.connect({}, 43);
-    await source.invalidate();
+    await source.changed({ kind: "connected", sessionId: "arrival" });
     const ambiguous = await source.read();
     expect(ambiguous.sources.catalog?.reason).toContain("Select a Revit session and document");
     expect(ambiguous.capabilities).toEqual(catalog.capabilities);
