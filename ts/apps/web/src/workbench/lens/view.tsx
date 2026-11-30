@@ -1,21 +1,53 @@
-import { useEffect, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ArrowDown } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
-import { useWorkbench } from "#/workbench/provider";
 import { annotation } from "#/components/anatomy";
 import { Moments } from "../moments";
 import { EmptyState, emptyMark } from "@pe/kit/lang/empty";
 import { toTurns } from "./moments";
 import { TurnPeek } from "./peek";
 import { useLensModel } from "./model";
-import type { ChatState } from "@pe/agent-contracts/chat-state";
+import type { SessionItemsPage, SessionView } from "@pe/agent-contracts/pea-session";
+import { sessionMessages, type ChatMessage } from "../transcript";
+import { loadSessionItems } from "../session-ports";
 
-export function Lens({ state }: { state: ChatState }) {
+export function Lens({ session, messages }: { session?: SessionView; messages: ChatMessage[] }) {
+  const [history, setHistory] = useState<{
+    anchor: string | undefined;
+    page: typeof SessionItemsPage.Type;
+  }>();
+  const [loading, setLoading] = useState(false);
+  const [failure, setFailure] = useState(false);
+  const older =
+    history && (!history.anchor || session?.items.some(({ ref }) => ref === history.anchor))
+      ? history.page
+      : undefined;
+  const displayed = useMemo(() => {
+    if (!session || !older) return messages;
+    const live = new Set(messages.map(({ id }) => id));
+    const earlier = sessionMessages({ ...session, items: older.items }).filter(
+      ({ id }) => !live.has(id),
+    );
+    return [...earlier, ...messages];
+  }, [messages, older, session]);
+  const remaining = older?.olderItems ?? session?.olderItems ?? 0;
+  const loadOlder = async () => {
+    if (!session || loading) return;
+    const anchor = older ? history?.anchor : session.items[0]?.ref;
+    const before = older?.items[0]?.ref ?? session.items[0]?.ref;
+    setLoading(true);
+    setFailure(false);
+    try {
+      const page = await loadSessionItems(session.ref, before);
+      setHistory({ anchor, page: { ...page, items: [...page.items, ...(older?.items ?? [])] } });
+    } catch {
+      setFailure(true);
+    } finally {
+      setLoading(false);
+    }
+  };
   const {
-    messages,
     moments,
-    showEmpty,
-    cache,
     frameRef,
     scrollerRef,
     chatRef,
@@ -26,57 +58,37 @@ export function Lens({ state }: { state: ChatState }) {
     registerMoment,
     goTo,
     awayFromTail,
-  } = useLensModel({ state });
+  } = useLensModel(displayed);
   const laneRef = useRef<HTMLDivElement>(null);
   const turns = toTurns(moments);
-  const { updateThread, threads } = useWorkbench();
-  const updateRead = useRef(updateThread);
-  updateRead.current = updateThread;
-  const observedRevision = useRef<number | undefined>(undefined);
-  let seenSeq = 0;
-  for (let index = state.events.length - 1; index >= 0; index--) {
-    const event = state.events[index]!;
-    if (event.kind === "turn_end" || event.kind === "error") {
-      seenSeq = event.seq;
-      break;
-    }
-  }
-  const summary = threads.find(
-    (thread) => thread.id === state.id && thread.activity.lastSeq >= seenSeq,
-  );
-  const observed = summary ?? (state.activity.lastSeq >= seenSeq ? state : undefined);
-  observedRevision.current = observed?.lifecycle.revision;
-  const readReady = observed !== undefined;
-  useEffect(() => {
-    const scroller = scrollerRef.current;
-    if (!scroller || !state.id || !readReady) return;
-    const expectedRevision = observedRevision.current;
-    let acknowledged = false;
-    const read = () => {
-      if (
-        acknowledged ||
-        document.visibilityState !== "visible" ||
-        scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 40
-      )
-        return;
-      acknowledged = true;
-      void updateRead.current(state.id, { expectedRevision, readSeq: seenSeq });
-    };
-    const timer = setTimeout(read, 300);
-    scroller.addEventListener("scroll", read);
-    document.addEventListener("visibilitychange", read);
-    return () => {
-      clearTimeout(timer);
-      scroller.removeEventListener("scroll", read);
-      document.removeEventListener("visibilitychange", read);
-    };
-  }, [readReady, scrollerRef, seenSeq, state.id]);
-
   return (
     <div {...annotation("frame")} ref={frameRef}>
       <div {...annotation("scroller")} ref={scrollerRef}>
         <div {...annotation("chat")} ref={chatRef}>
-          {showEmpty ? (
+          {session?.background.length ? (
+            <dl aria-label="Background tasks" className="hairline-rows">
+              {session.background.map((task) => (
+                <div key={task.id} className="flex justify-between gap-2">
+                  <dt>{task.title}</dt>
+                  <dd>{task.phase}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          {remaining > 0 ? (
+            <>
+              <Button
+                kind="quiet"
+                label="Load older messages"
+                refusal={loading ? "Loading older messages" : undefined}
+                onClick={() => void loadOlder()}
+              >
+                {loading ? "Loading older messages?" : "Load older messages"}
+              </Button>
+              {failure ? <p role="status">Older messages could not be loaded. Try again.</p> : null}
+            </>
+          ) : null}
+          {!displayed.length && remaining === 0 ? (
             <div className="grid min-h-[60vh] place-content-center justify-items-center gap-1.5 px-6 text-center">
               <h1 className={emptyMark()} data-tone="pea">
                 Pea
@@ -87,10 +99,10 @@ export function Lens({ state }: { state: ChatState }) {
             </div>
           ) : null}
           <Moments
-            messages={messages}
+            messages={displayed}
             register={registerMoment}
-            harness={state.harness}
-            thread={state.id}
+            harness={session?.model.provider ?? ""}
+            thread={session?.ref}
           />
         </div>
       </div>
@@ -111,7 +123,6 @@ export function Lens({ state }: { state: ChatState }) {
               data-key={turn.first}
               data-index={index}
               {...annotation("dial-band")}
-              data-delta={cache.changed.size > 0 && index === turns.length - 1 ? "" : undefined}
               ref={(el) => {
                 if (el) bandRefs.current.set(turn.first, el);
                 else bandRefs.current.delete(turn.first);

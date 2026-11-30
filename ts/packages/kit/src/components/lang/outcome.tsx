@@ -5,7 +5,15 @@
  * "one alarm"); the Ban mark and the missing squiggle keep it apart from an error. Never wrap a lane of
  * these in an `ArtifactFrame`; it reports on a machine-operated object, it is not one.
  */
-import { Ban, Check, Info, LoaderCircle, TriangleAlert, type LucideIcon } from "lucide-react";
+import {
+  Ban,
+  Check,
+  Minus,
+  Info,
+  LoaderCircle,
+  TriangleAlert,
+  type LucideIcon,
+} from "lucide-react";
 
 import { tv } from "../../lib/tv";
 
@@ -75,6 +83,40 @@ export function OutcomeLine({ kind, label, says, detail }: OutcomeLineProps) {
       </div>
       <OutcomeDetails detail={detail} />
     </>
+  );
+}
+
+export const stepMarkRecipe = tv({
+  base: "size-[11px] shrink-0",
+  variants: {
+    state: {
+      queued: "text-ink-mute",
+      busy: "animate-spin text-ink-2",
+      receipt: "",
+      refused: "",
+      advisory: "text-ink-2",
+      error: "",
+    },
+  },
+});
+
+export type StepMarkState = "queued" | OutcomeKind;
+
+/**
+ * One step's state in a list of steps (an install, a setup walk, a tool call), drawn in the outcome
+ * vocabulary so a step and the line that reports it never disagree. `queued` is a muted dash (a
+ * timetable's "not yet", never a ring that reads as a radio) that
+ * holds the glyph's place, so a step that starts, lands or fails moves nothing beside it.
+ */
+export function StepMark({ state }: { state: StepMarkState }) {
+  const Icon = state === "queued" ? Minus : OUTCOME_ICON[state];
+  return (
+    <Icon
+      aria-hidden
+      className={stepMarkRecipe({ state })}
+      data-state={state}
+      data-tone={state === "queued" ? undefined : OUTCOME_TONE[state]}
+    />
   );
 }
 

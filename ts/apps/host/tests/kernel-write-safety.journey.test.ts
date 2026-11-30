@@ -57,7 +57,7 @@ async function fixture(withPage = false) {
   const { id: _id, ...definition } = body.profile.definitions[0];
   const runs = testRegistry();
   const run = { thread: crypto.randomUUID(), turn: "write" };
-  runs.open(run);
+  runs.register(run);
   bindControl({ runs });
   const caller: Caller = { kind: "pea", context: "safety", thread: run.thread, run, root: run };
   // The thread read the selected open before it writes (owner ruling 5).
@@ -87,7 +87,7 @@ async function fixture(withPage = false) {
       {
         id,
         key: command,
-        target: { kind: "document", ref: socket.target, ...selectedAct },
+        target: { kind: "document", ...selectedAct },
         input: {
           work: { key, revision: (await workspace.read(key, "parameter-links"))!.revision },
         },
@@ -115,10 +115,8 @@ async function fixture(withPage = false) {
       return socket.target;
     },
     get otherTarget() {
-      const { openId, key, fence } = socket.openDocuments.find(
-        (doc) => doc.openId === "other-open",
-      )!;
-      return { kind: "document" as const, ref: { ...socket.target, openId }, key, fence };
+      const { key, fence } = socket.openDocuments.find((doc) => doc.openId === "other-open")!;
+      return { kind: "document" as const, key, fence };
     },
     key,
     definition,
@@ -144,6 +142,7 @@ async function fixture(withPage = false) {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             key: command,
+            expectedDocument: selectedAct,
             input: {
               work: {
                 key: workKey,
@@ -215,7 +214,7 @@ test.each([false, true])(
         targets: targets.map((ref) => ({
           request: { kind: "document" as const, key: f.key.target },
           admission: {
-            lifetime: ref,
+            lifetime: { key: ref.key, fence: ref.fence },
             revision: 1,
             at: "2026-11-08T05:00:00.000Z",
             via: "local" as const,
@@ -608,7 +607,7 @@ test("E9 a queued Page command loses authority before its first effect", async (
       targets: targets.map((ref) => ({
         request: { kind: "document" as const, key: f.key.target },
         admission: {
-          lifetime: ref,
+          lifetime: { key: ref.key, fence: ref.fence },
           revision: 1,
           at: "2026-11-08T05:00:00.000Z",
           via: "local" as const,

@@ -6,10 +6,9 @@ import {
   workKeySchema,
   type WorkKey,
 } from "@pe/agent-contracts";
-import { documentRefSchema } from "@pe/agent-contracts/target";
+import { documentKeySchema, type DocumentKey } from "@pe/agent-contracts/target";
 import type { SettingTierRead } from "@pe/agent-contracts/tiered-setting";
 import type { ReadHandle } from "@pe/agent-contracts/handle";
-import type { DocumentRef } from "@pe/agent-contracts/target";
 import type { ReadingDemand } from "../native-read.ts";
 import {
   bodyOf,
@@ -132,7 +131,7 @@ export interface InputPort {
   /** Synchronous event revision: also fences a change while final validation is awaiting I/O. */
   readonly revision: (name: string, args: unknown) => number;
   readonly reuse?: {
-    readonly target: DocumentRef;
+    readonly target: DocumentKey;
     readonly scope: string;
     readonly ready: (nativeKeys: readonly string[]) => Promise<boolean>;
     readonly current: () => boolean;
@@ -164,10 +163,7 @@ export interface ReadContext {
     /** The firm file layer (ADR 0026): the firm's per-owner `<owner>.json` decoded by `schema`, else `seed` with why. */
     firm<T>(owner: string, schema: z.ZodType<T>, seed: T): Promise<FirmValue<T>>;
     /** Every home tier's per-owner settings file for the target model (ADR 0037 rule 8), most specific first. */
-    tiers(
-      owner: string,
-      target: z.output<typeof documentRefSchema> | null,
-    ): Promise<SettingTierRead[]>;
+    tiers(owner: string, target: DocumentKey | null): Promise<SettingTierRead[]>;
   };
   collect<K, I, O>(
     keys: readonly K[],
@@ -268,7 +264,7 @@ export async function evaluate<I, O>(
       return pending;
     },
     work: async (owner, scope) => {
-      const document = documentRefSchema.safeParse(scope);
+      const document = documentKeySchema.safeParse(scope);
       const key = document.success
         ? await ctx.read(workBinding, { route: owner, target: document.data })
         : scope;

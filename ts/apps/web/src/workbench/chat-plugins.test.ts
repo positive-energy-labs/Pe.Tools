@@ -150,10 +150,7 @@ describe("chat plugin records", () => {
   });
 
   it("records root cells and domain maps without mistaking a cell key for its rung", () => {
-    const documentKey = fixtureDocumentKey({
-      session: "original-session",
-      openId: "original-open",
-    });
+    const documentKey = fixtureDocumentKey("original-session/original-open");
     const record = proposedRecord(
       "pe_do",
       {

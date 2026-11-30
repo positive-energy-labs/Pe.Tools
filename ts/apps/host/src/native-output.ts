@@ -2,7 +2,12 @@ import { readFile } from "node:fs/promises";
 import { Effect, Layer } from "effect";
 import { HostNativeRead } from "@pe/host-internal/native-read";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
-import { captureReceiptSchema, nativeOutputSchema, type Caller } from "@pe/agent-contracts";
+import {
+  captureReceiptSchema,
+  documentKeySchema,
+  nativeOutputSchema,
+  type Caller,
+} from "@pe/agent-contracts";
 import { type PictureCaptures, PictureStoreFull } from "./captures-route.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
@@ -15,7 +20,7 @@ export const projectNativeOutput = (
   key: string,
   value: unknown,
   request: unknown,
-  target: { openDocumentId?: string | null },
+  target: { documentKey?: string | null },
   caller: Caller,
   origin = "",
 ) =>
@@ -47,7 +52,9 @@ export const projectNativeOutput = (
           : caller.kind === "human"
             ? "human"
             : "agent",
-        document: { ...(target.openDocumentId ? { openId: target.openDocumentId } : {}) },
+        document: documentKeySchema.safeParse(target.documentKey).success
+          ? { key: documentKeySchema.parse(target.documentKey) }
+          : {},
         view: {
           ...(raw.view.elementId != null ? { id: raw.view.elementId } : {}),
           ...(raw.view.label ? { name: raw.view.label } : {}),

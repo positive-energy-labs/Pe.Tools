@@ -1,3 +1,4 @@
+import { documentKeySchema, openFenceSchema } from "./document-key.ts";
 import { z } from "zod";
 import { callerSchema } from "./caller.ts";
 import { draftCellSchema } from "./draft.ts";
@@ -20,8 +21,8 @@ export const writeSealSchema = z.object({
   requestHash: z.string(),
   work: z.unknown(),
   documentMark: z.object({
-    session: z.string(),
-    openId: z.string(),
+    key: documentKeySchema,
+    fence: openFenceSchema,
     observedSince: z.number().nullable(),
     changedAt: z.number().nullable(),
   }),

@@ -1,6 +1,9 @@
+import { DateTime, Schema } from "effect";
+import { SessionRow, type SessionRef, type SessionView } from "@pe/agent-contracts/pea-session";
 import { z } from "zod";
-import type { HarnessEvent, HarnessThreadSummary, ReceiptReader } from "@pe/agent-contracts";
 import { currentCaller } from "./control.ts";
+import { activeSession } from "./session-metadata.ts";
+import { sessionEvidence } from "./thread-export.ts";
 
 const querySchema = z
   .strictObject({
@@ -10,65 +13,51 @@ const querySchema = z
     offset: z.number().int().nonnegative().default(0),
     limit: z.number().int().min(1).max(100).default(50),
   })
-  .refine((q) => q.since <= q.before, "since must precede before");
+  .refine((q) => Date.parse(q.since) <= Date.parse(q.before), "since must precede before");
 
-type HistoryThread = HarnessThreadSummary & { events: HarnessEvent[] };
-
-/** The miner's evidence: threads settled in (since, before], idle, and not a miner run themselves. */
-export function eligibleThreads<T extends HistoryThread>(
-  threads: T[],
-  since: string,
-  before: string,
-) {
-  return threads
-    .filter(
-      (t) =>
-        t.lifecycle.status === "settled" &&
-        t.lifecycle.settledAt &&
-        t.lifecycle.settledAt > since &&
-        t.lifecycle.settledAt <= before &&
-        t.activity.state !== "running" &&
-        !t.activity.pending &&
-        !(t.origin?.kind === "scheduled" && t.origin.taskId === "feedback-miner"),
-    )
-    .sort((a, b) => a.id.localeCompare(b.id));
-}
-
-/** Read through the transcript owner and receipt spine; never ask the model to locate private state. */
+const encodeRow = Schema.encodeSync(SessionRow);
 export function threadHistory(options: {
-  snapshot: () => HistoryThread[];
-  receipts: ReceiptReader;
-  threadJoin: (id: string) => Promise<string>;
+  roster: () => readonly SessionRow[];
+  readSession: (ref: SessionRef) => Promise<SessionView>;
+  journal: Parameters<typeof sessionEvidence>[1];
 }) {
   return async (request: Request): Promise<Response> => {
     const caller = currentCaller();
     if (caller.kind !== "human" && caller.kind !== "pea")
       return Response.json(
-        { error: "Thread history requires a human or Pea context" },
+        { error: "Session history requires a human or Pea context" },
         { status: 403 },
       );
+    let query: z.output<typeof querySchema>;
     try {
-      const q = querySchema.parse(
-        JSON.parse(new URL(request.url).searchParams.get("query") ?? "{}"),
-      );
-      const rows = eligibleThreads(options.snapshot(), q.since, q.before);
-      const page = <T>(values: T[]) => ({
-        items: values.slice(q.offset, q.offset + q.limit),
-        hasMore: values.length > q.offset + q.limit,
-      });
-      if (!q.threadId) return Response.json(page(rows.map(({ events: _, ...summary }) => summary)));
-      const row = rows.find((r) => r.id === q.threadId);
-      if (!row) return Response.json({ error: "No eligible settled thread" }, { status: 404 });
-      const receipts = await options.receipts.read({ threadId: await options.threadJoin(row.id) });
-      const entries = [
-        ...row.events.filter((e) => e.at <= q.before).map((event) => ({ kind: "event", event })),
-        ...receipts
-          .filter((r) => r.at <= q.before)
-          .map((receipt) => ({ kind: "receipt", receipt })),
-      ];
-      return Response.json({ threadId: row.id, ...page(entries) });
-    } catch (error) {
-      return Response.json({ error: String(error) }, { status: 400 });
+      query = querySchema.parse(JSON.parse(new URL(request.url).searchParams.get("query") ?? "{}"));
+    } catch {
+      return Response.json({ error: "Invalid session history query" }, { status: 400 });
     }
+    const { since, before, threadId, offset, limit } = query;
+    const rows = options
+      .roster()
+      .filter((row) => {
+        const at = DateTime.toEpochMillis(row.updatedAt);
+        return at > Date.parse(since) && at <= Date.parse(before) && !activeSession(row);
+      })
+      .sort((a, b) => a.ref.localeCompare(b.ref));
+    const page = <T>(values: readonly T[]) => ({
+      items: values.slice(offset, offset + limit),
+      hasMore: values.length > offset + limit,
+    });
+    if (!threadId) return Response.json(page(rows.map((row) => encodeRow(row))));
+    const row = rows.find(({ ref }) => ref === threadId);
+    if (!row) return Response.json({ error: "No eligible settled session" }, { status: 404 });
+    const evidence = await sessionEvidence(await options.readSession(row.ref), options.journal);
+    const entries = [
+      ...evidence.session.items.map((item) => ({ kind: "item", item })),
+      ...evidence.runs
+        .flatMap(({ receipts }) => receipts)
+        .concat(evidence.unboundReceipts)
+        .filter(({ at }) => Date.parse(at) <= Date.parse(before))
+        .map((receipt) => ({ kind: "receipt", receipt })),
+    ];
+    return Response.json({ threadId: row.ref, ...page(entries) });
   };
 }

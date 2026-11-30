@@ -134,8 +134,17 @@ export namespace DocumentTemporaryRelease {
     export interface Request {
       acquisitionId: string;
       releaseId: string;
-      expectedOpenId?: null | string;
+      expectedFence: TemporaryDocumentRef;
       discard?: boolean;
+    }
+    export interface TemporaryDocumentRef {
+      key: string;
+      fence: DocumentOpenFence;
+    }
+    export interface DocumentOpenFence {
+      incarnationId: string;
+      openId: string;
+      keyEpoch: number;
     }
   }
   export namespace Res {
@@ -145,12 +154,16 @@ export namespace DocumentTemporaryRelease {
       document?: null | TemporaryDocumentRef;
       recoveryId: string;
       detail?: null | string;
-      recordedOpenId?: null | string;
       recordedStatus?: null | string;
     }
     export interface TemporaryDocumentRef {
-      session: string;
+      key: string;
+      fence: DocumentOpenFence;
+    }
+    export interface DocumentOpenFence {
+      incarnationId: string;
       openId: string;
+      keyEpoch: number;
     }
   }
 }
@@ -169,12 +182,16 @@ export namespace DocumentTemporaryStatus {
       document?: null | TemporaryDocumentRef;
       recoveryId: string;
       detail?: null | string;
-      recordedOpenId?: null | string;
       recordedStatus?: null | string;
     }
     export interface TemporaryDocumentRef {
-      session: string;
+      key: string;
+      fence: DocumentOpenFence;
+    }
+    export interface DocumentOpenFence {
+      incarnationId: string;
       openId: string;
+      keyEpoch: number;
     }
   }
 }
@@ -3438,12 +3455,16 @@ export namespace FamilyTemporaryAcquire {
       document?: null | TemporaryDocumentRef;
       recoveryId: string;
       detail?: null | string;
-      recordedOpenId?: null | string;
       recordedStatus?: null | string;
     }
     export interface TemporaryDocumentRef {
-      session: string;
+      key: string;
+      fence: DocumentOpenFence;
+    }
+    export interface DocumentOpenFence {
+      incarnationId: string;
       openId: string;
+      keyEpoch: number;
     }
   }
 }

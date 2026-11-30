@@ -35,7 +35,6 @@ async function openYears(years: Machine["revit"]["years"], error: string | null)
       automatic: false,
     },
     share: null,
-    providers: null,
     legs: { years: { ...leg, error } },
   };
   const listeners = new Set<() => void>();

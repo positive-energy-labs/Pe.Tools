@@ -114,7 +114,7 @@ test("B15: an earlier sealed scripting.execute bundle is refused before bridge d
   const exit = await settleExit(
     runPodScript(
       detachedBridge({ invoke }),
-      { session: "s", openId: "d", act },
+      { act },
       { sourcePath: "Run.csx", sourceBundle: pod.sealed.sourceBundle },
       "sealed-unavailable",
     ),
@@ -145,7 +145,7 @@ test("B16: a healthy Page's act route refuses an unavailable Pod's declared scri
           documents: [
             {
               openId: "d",
-              key: fixtureDocumentKey({ session: "s", openId: "d" }),
+              key: fixtureDocumentKey("s/d"),
               fence: fixtureFence({ openId: "d" }),
               title: "Fixture",
               address: "C:\\fixture.rvt",
@@ -166,7 +166,7 @@ test("B16: a healthy Page's act route refuses an unavailable Pod's declared scri
         method: "PUT",
         body: JSON.stringify({
           kind: "pinned",
-          key: fixtureDocumentKey({ session: "s", openId: "d" }),
+          key: fixtureDocumentKey("s/d"),
         }),
       }),
     ),

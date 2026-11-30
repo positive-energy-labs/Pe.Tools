@@ -115,7 +115,7 @@ test.each(["project", "firm"] as const)(
       const sheet = (
         await evaluate(
           fanInputs,
-          { target: f.target.ref, mode: "fan", unitId: 100, portIndex: 0 },
+          { target: f.target.key, mode: "fan", unitId: 100, portIndex: 0 },
           calcPort(
             {
               firm: (owner) => settle(testDuctFiles().firm(owner)),
@@ -151,7 +151,7 @@ test("read and sealed apply request carry the same coverage-chosen slot", async 
     const roster = (
       await evaluate(
         fanRoster,
-        { target: f.target.ref },
+        { target: f.target.key },
         calcPort(
           {
             firm: (owner) => settle(testDuctFiles().firm(owner)),

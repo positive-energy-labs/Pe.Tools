@@ -22,7 +22,7 @@ import {
   instancesActions,
   keptMachineLegAt,
   nativeProcessSchema,
-  type HarnessThreadSummary,
+  type SessionTargetRow,
   type Machine,
   type MachineSession,
   unsaved,
@@ -74,10 +74,10 @@ import type { RecentDocument } from "@pe/host-contracts/pe-revit-contract";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 
 /** Thread activity labels only; thread heads do not grant browser-computed access. */
-function useThreadSummaries(enabled: boolean, fixture: readonly HarnessThreadSummary[] | null) {
+function useThreadSummaries(enabled: boolean, fixture: readonly SessionTargetRow[] | null) {
   const owner = useOpenOwner();
   useEffect(() => (enabled ? owner.readings.mount(["threads"]) : undefined), [owner, enabled]);
-  const reading = owner.readings.get("threads") as ReadingState<readonly HarnessThreadSummary[]>;
+  const reading = owner.readings.get("threads") as ReadingState<readonly SessionTargetRow[]>;
   return enabled ? (reading.value ?? reading.previous ?? null) : fixture;
 }
 
@@ -122,7 +122,7 @@ function PatchBayBody({
   loading: boolean;
   rows: readonly DocRow[];
   /** The host's thread list (Pea's job labels); null until it answers. */
-  threads: readonly HarnessThreadSummary[] | null;
+  threads: readonly SessionTargetRow[] | null;
   fixture: boolean;
   layout: BayLayout;
   /** The shell's own refusal (the host stopped answering): every verb refuses with it. */
@@ -829,9 +829,9 @@ function Socket({
 function JobList({ jobs }: { jobs: readonly PeaJob[] }) {
   const list = useList({
     items: jobs,
-    keyOf: (job) => job.thread.id,
+    keyOf: (job) => job.thread.session.ref,
     search: (job) => ({
-      text: [job.thread.title, job.thread.activity.state, job.thread.activity.message],
+      text: [job.thread.session.title, job.thread.session.phase],
     }),
   });
   if (!jobs.length) return null;
@@ -842,13 +842,12 @@ function JobList({ jobs }: { jobs: readonly PeaJob[] }) {
       empty={{ message: "No Pea jobs", exit: "Ask Pea to work in this Revit" }}
       row={(job) => ({
         lines: 2,
-        label: <span data-tone="pea">{job.thread.title}</span>,
+        label: <span data-tone="pea">{job.thread.session.title}</span>,
         meta: (
-          <span data-tone={job.thread.activity.state === "failed" ? "caution" : undefined}>
-            {job.thread.activity.state === "running" ? "working" : job.thread.activity.state}
+          <span data-tone={job.thread.session.phase === "failed" ? "caution" : undefined}>
+            {job.thread.session.phase === "running" ? "working" : job.thread.session.phase}
           </span>
         ),
-        sub: job.thread.activity.message ?? "no activity reported",
         title: "Pea's job in this Revit: the thread, its state, its latest activity",
       })}
     />
@@ -868,10 +867,12 @@ function CableControls({
   const [armed, setArmed] = useState<"close" | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const process = processOf(session.row);
+  // Close and reload act on one exact open lifetime: the row's key and fence (ADR 0060).
+  const act = document.key && document.fence ? { key: document.key, fence: document.fence } : null;
   const blocked =
     refusal ??
     (process ? null : "This Revit has no process yet; wait until it is launched.") ??
-    (document.openId ? null : "This document has no openId yet.");
+    (act ? null : "This document has no key and fence yet.");
   const cloud =
     document.persistence === "cloud" ||
     ("isWorkshared" in document && document.isWorkshared === true);
@@ -882,13 +883,13 @@ function CableControls({
       verb.kind === "close"
         ? instancesActions["instances.close"].input.parse({
             session: { selection, process: nativeProcessSchema.parse(process) },
-            document: { source: "sdk", session: selection, openId: document.openId },
+            document: act,
             unsaved: verb.unsaved,
           })
         : instancesActions["instances.open"].input.parse({
-            source: document.openId,
+            source: document.key,
             into: { session: selection },
-            reload: true,
+            reload: act,
           });
     setOutcome(
       outcomeOf(
@@ -911,7 +912,7 @@ function CableControls({
             kind="framed"
             busy={busy}
             {...gate(
-              `pe-revit doc open ${document.openId} --reload: reload the latest central changes into it`,
+              `pe-revit doc open ${act?.fence.openId} --reload: reload the latest central changes into it`,
             )}
             onClick={() => run({ kind: "reload" })}
           >
@@ -922,7 +923,7 @@ function CableControls({
           label="close"
           kind="framed"
           pressed={armed === "close"}
-          {...gate(`pe-revit doc close ${document.openId}`)}
+          {...gate(`pe-revit doc close ${act?.fence.openId}`)}
           onClick={() => setArmed(armed === "close" ? null : "close")}
         >
           close
@@ -947,7 +948,7 @@ function CableControls({
             <Button
               label="close, discard edits"
               kind="framed"
-              {...gate(`pe-revit doc close ${document.openId} --unsaved discard`)}
+              {...gate(`pe-revit doc close ${act?.fence.openId} --unsaved discard`)}
               onClick={() => run({ kind: "close", unsaved: "discard" })}
             >
               close, discard edits

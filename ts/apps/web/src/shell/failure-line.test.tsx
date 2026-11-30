@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { useSyncExternalStore } from "react";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
@@ -52,8 +53,8 @@ test("a failed Work read draws one caution failure line in the core pane, not a 
       admission: testAdmission,
       address: withTestHistory(),
       fixture: null,
-      target: { kind: "document", ref: { session: "s", openId: "project" } },
-      work: { address: address("C:/Models/Frame-Limit.rvt"), open: null },
+      target: { kind: "document", key: fixtureDocumentKey("s/project") },
+      work: { address: address("C:/Models/Frame-Limit.rvt") },
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

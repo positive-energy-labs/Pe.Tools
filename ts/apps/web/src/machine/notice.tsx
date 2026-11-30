@@ -13,8 +13,13 @@ import { Button } from "@pe/kit/lang/button";
 import { OutcomeLine, type OutcomeLineProps } from "@pe/kit/lang/outcome";
 import { Row } from "@pe/kit/lang/row";
 import { Composer } from "#/components/lang/conversation";
-import { harnessClient } from "#/workbench/provider/harness-client";
-import { resolveWorkbenchConfig } from "#/workbench/config";
+import { sessionPorts } from "#/workbench/session-ports";
+import { createComposer } from "#/workbench/composer-controller";
+import { useComposer } from "#/workbench/use-composer";
+import { useAtomValue } from "@effect/atom-react";
+import { sessionAtom, sessionTargets } from "#/workbench/session-reading";
+import { previousOf } from "#/host/resource-state";
+import { SessionRef, type RunRef } from "@pe/agent-contracts/pea-session";
 import { openFullWindow } from "#/navigation/surface-host";
 import { FailureNote } from "#/components/failure-note";
 import { useAction } from "#/actions/use-action";
@@ -236,40 +241,53 @@ function Reply({
   onTyped: () => void;
   onError: (error: OutcomeLineProps | null) => void;
 }) {
-  const [text, setText] = useState("");
   /** The turn this reply started: Stop holds the slot until it is stopped. */
-  const [turn, setTurn] = useState<string | null>(null);
-  const harness = () => harnessClient(resolveWorkbenchConfig().origin);
-  const reply = useAction(
-    (input: string) => harness().prompt(threadId, { text: input }),
-    ({ turnId }) => {
-      setText("");
-      setTurn(turnId);
+  const [run, setRun] = useState<RunRef>();
+  const session = SessionRef.make(threadId);
+  const observed = previousOf(useAtomValue(sessionAtom(fixture ? undefined : session)));
+  const observedRef = useRef(observed);
+  observedRef.current = observed;
+  const [controller] = useState(() =>
+    createComposer({
+      ...sessionPorts,
+      readSession: () => observedRef.current,
+      storage: {
+        getItem: (key) => sessionStorage.getItem(`notice:${key}`),
+        setItem: (key, value) => sessionStorage.setItem(`notice:${key}`, value),
+      },
+      onCreated: () => {},
+      onSent: setRun,
+    }),
+  );
+  const key = { session };
+  const { view, dispatch } = useComposer(controller, key, false);
+  const text = view.editor.text;
+  const phase = observed?.runs.find(({ ref }) => ref.turn === run?.turn)?.phase;
+  const active =
+    run &&
+    phase !== "completed" &&
+    phase !== "cancelled" &&
+    phase !== "interrupted" &&
+    phase !== "failed";
+  const targets = sessionTargets(observed);
+  const send = () => {
+    if (fixture || view.disabled || !text.trim()) return;
+    void controller.dispatch({ key, intent: { kind: "submit", alternate: false } }).then(() => {
+      const detail = controller.view(key, false).error;
+      onError(detail ? { kind: "error", label: "Pea couldn’t send this reply.", detail } : null);
+    });
+  };
+  const stop = useAction(
+    async () => {
+      if (!active || fixture) return;
+      const outcome = await sessionPorts.agent.cancel({ session, run });
+      if (!outcome.ok) throw new Error(outcome.detail);
+    },
+    () => {
+      setRun(undefined);
       onError(null);
     },
   );
-  const send = () => {
-    if (fixture || reply.isPending || !text.trim()) return;
-    reply.mutateAsync(text).catch((caught: unknown) =>
-      onError({
-        kind: "error",
-        label: "Pea couldn’t send this reply.",
-        detail: String(caught),
-      }),
-    );
-  };
-  const stop = () =>
-    void harness()
-      .cancel(threadId)
-      .then(
-        () => setTurn(null),
-        (caught: unknown) =>
-          onError({
-            kind: "error",
-            label: "Pea couldn’t stop this reply.",
-            detail: String(caught),
-          }),
-      );
   return (
     <div className="pb-1.5">
       <Composer
@@ -278,21 +296,45 @@ function Reply({
         placeholder="Reply to Pea"
         value={text}
         onChange={(event) => {
-          setText(event.currentTarget.value);
+          dispatch({
+            kind: "patch",
+            revision: view.editor.revision,
+            value: {
+              text: event.currentTarget.value,
+              context: targets ? { targets } : {},
+            },
+          });
           onTyped();
         }}
         onSend={send}
         send={
           /* One slot: Stop replaces Send while the reply runs. */
-          turn ? (
-            <Button kind="framed" icon={Square} label="Stop" data-tone="alarm" onClick={stop} />
+          active ? (
+            <Button
+              kind="framed"
+              icon={Square}
+              label="Stop"
+              data-tone="alarm"
+              busy={stop.isPending}
+              onClick={() => {
+                void stop.mutateAsync(undefined).catch((caught: unknown) =>
+                  onError({
+                    kind: "error",
+                    label: "Pea couldn’t stop this reply.",
+                    detail: String(caught),
+                  }),
+                );
+              }}
+            />
           ) : (
             <Button
               kind="commit"
               icon={ArrowUp}
               label="Send"
-              busy={reply.isPending}
-              refusal={fixture ? FIXTURE : text.trim() ? null : "Write a reply first."}
+              busy={view.pending}
+              refusal={
+                fixture ? FIXTURE : text.trim() ? (view.refusal ?? null) : "Write a reply first."
+              }
               onClick={send}
             />
           )

@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatPart } from "@pe/agent-contracts/chat-state";
+import type { ChatMessage, ChatPart } from "./transcript";
 
 export type CallPart = Extract<ChatPart, { type: "tool-call" }>;
 type ThoughtPart = Extract<ChatPart, { type: "reasoning" }>;

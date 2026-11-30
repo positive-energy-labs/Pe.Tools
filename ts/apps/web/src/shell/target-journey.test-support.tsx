@@ -17,7 +17,6 @@ import { expect, vi } from "vite-plus/test";
 import { address } from "@pe/agent-contracts";
 import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
 import { machineFixture } from "../../../../packages/agent-contracts/tests/machine-fixture";
-import { ref } from "../../../host/tests/host-read-graph.test-support";
 import { peReadings } from "../host/resource-stream";
 import { readingAtom } from "../host/resource-state";
 import { routeRegistry } from "../route/registry";
@@ -67,7 +66,7 @@ const world = vi.hoisted(() => ({
   machine: { state: "absent" } as unknown,
   atoms: new Map<unknown, "inventory" | "machine">(),
   listeners: new Set<() => void>(),
-  ports: (_openId: string | undefined): object => ({}),
+  ports: (_document: string | undefined): object => ({}),
   mounts: [] as unknown[],
 }));
 const census = (notify: () => void) => {
@@ -101,7 +100,7 @@ vi.mock("./typed-mount", async (original) => {
         module,
         input,
         fingerprint,
-        world.ports(input.target?.kind === "document" ? input.target.ref.openId : undefined),
+        world.ports(input.target?.kind === "document" ? input.target.key : undefined),
       );
       world.mounts.push(mount);
       return mount;
@@ -111,14 +110,14 @@ vi.mock("./typed-mount", async (original) => {
 
 /** Chadds and Snowdon are two files; `again` is Chadds closed and opened again, a new lifetime. */
 const documents = {
-  chadds: { ref, path: address("C:/Models/Chadds.rvt"), title: "Chadds" },
+  chadds: { openId: "model", path: address("C:/Models/Chadds.rvt"), title: "Chadds" },
   snowdon: {
-    ref: { ...ref, openId: "snowdon" },
+    openId: "snowdon",
     path: address("C:/Models/Snowdon.rvt"),
     title: "Snowdon",
   },
   again: {
-    ref: { ...ref, openId: "chadds-again" },
+    openId: "chadds-again",
     path: address("C:/Models/Chadds.rvt"),
     title: "Chadds",
   },
@@ -155,9 +154,9 @@ export async function targetJourney(
     ),
   ) as Record<JourneyDoc, Awaited<ReturnType<typeof hosted>>>;
   const hosts = { ...served, again: served.chadds };
-  const of = (openId: string | undefined) =>
-    names.find((doc) => documents[doc].ref.openId === openId);
-  world.ports = (openId) => (of(openId) ? hosts[of(openId)!].ports : {});
+  // Chadds and its reopen share one key, and one host serves both.
+  const of = (key: string | undefined) => names.find((doc) => pin(doc) === key);
+  world.ports = (key) => (of(key) ? hosts[of(key)!].ports : {});
   world.mounts.length = 0;
   peReadings.subscribe = () => () => {};
   world.atoms.set(readingAtom({ kind: "inventory" }, peReadings), "inventory");
@@ -165,9 +164,9 @@ export async function targetJourney(
   /** The census: which documents the one Revit holds open now. */
   const open = (docs: JourneyDoc[], updateMachine = true) => {
     const rows = docs.map((doc, index) => ({
-      openId: documents[doc].ref.openId,
+      openId: documents[doc].openId,
       key: pin(doc),
-      fence: fixtureFence(documents[doc].ref),
+      fence: fixtureFence({ openId: documents[doc].openId }),
       title: documents[doc].title,
       address: documents[doc].path,
       isActive: index === 0,
@@ -176,13 +175,13 @@ export async function targetJourney(
     world.inventory = {
       state: "ready",
       observation: {
-        sessions: [{ sessionId: ref.session, connected: true, processId: 1, openDocuments: rows }],
+        sessions: [{ sessionId: "spike", connected: true, processId: 1, openDocuments: rows }],
       },
     };
     if (updateMachine)
       world.machine = {
         state: "ready",
-        observation: machineFixture([{ session: ref.session, documents: rows }]),
+        observation: machineFixture([{ session: "spike", documents: rows }]),
       };
     world.listeners.forEach((notify) => notify());
   };
@@ -277,7 +276,7 @@ export async function targetJourney(
           expect(mount()?.target()).toMatchObject({
             kind: "document",
             key: pin(doc),
-            ref: documents[doc].ref,
+            fence: { openId: documents[doc].openId },
           }),
         { timeout: 20000 },
       );
@@ -290,7 +289,7 @@ export async function targetJourney(
           expect(mount()?.target()).toMatchObject({
             kind: "document",
             key: pin(doc),
-            ref: documents[doc].ref,
+            fence: { openId: documents[doc].openId },
           });
           expect(document.querySelector("[data-url-settled]")).toBeTruthy();
         },

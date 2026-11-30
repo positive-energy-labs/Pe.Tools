@@ -3,8 +3,9 @@ import { Effect, Predicate } from "effect";
 import { z } from "zod";
 import {
   canonicalRouteInput,
-  documentRefSchema,
+  documentKeySchema,
   type DocumentActTarget,
+  type DocumentKey,
   type RetainedReadingEnvelope,
 } from "@pe/agent-contracts";
 import type { ProductDeclaration } from "@pe/agent-contracts/product";
@@ -22,7 +23,7 @@ export const RETAINED_REUSED_HEADER = "x-pe-reading-reused";
 /** A reading a product declares with `load.resource`: its request, as the product's schema parses it. */
 const requestSchema = z.looseObject({ kind: z.string() });
 export type RetainedRequest = Readonly<z.output<typeof requestSchema>>;
-const documentScope = z.looseObject({ target: documentRefSchema });
+const documentScope = z.looseObject({ target: documentKeySchema });
 const sessionScope = z.looseObject({ session: z.string() });
 type Declared = {
   readonly product: string;
@@ -78,22 +79,24 @@ export const retainedReadingOf = (key: string): Pick<Declared, "scope" | "produc
 /** One identity however a caller spelled the request: the product's schema is the only normaliser. */
 const retainedSubject = (raw: RetainedRequest): RetainedRequest =>
   requestSchema.parse(declaredFor(raw).input.parse(raw));
-/** What a retained body belongs to: its session, and its document unless the reading is session-scoped. */
-export const retainedScope = (request: RetainedRequest) => {
-  if (declaredFor(request).scope === "session")
-    return { target: null, session: sessionScope.parse(request).session };
-  const { target } = documentScope.parse(request);
-  return { target, session: target.session };
-};
-export const canonicalRetained = (request: RetainedRequest, session: string): RetainedRequest => {
-  const { target } = retainedScope(request);
-  return target ? { ...request, target: { ...target, session } } : { ...request, session };
-};
+/**
+ * What a retained body belongs to: its document key, or its session when the reading is
+ * session-scoped. A document body names no session: the key is found on the roster (ADR 0060).
+ */
+export const retainedScope = (
+  request: RetainedRequest,
+): { target: DocumentKey; session: null } | { target: null; session: string } =>
+  declaredFor(request).scope === "session"
+    ? { target: null, session: sessionScope.parse(request).session }
+    : { target: documentScope.parse(request).target, session: null };
+/** A session-scoped request under the attachment's canonical id; a document key is already canonical. */
+export const canonicalRetained = (request: RetainedRequest, session: string): RetainedRequest =>
+  retainedScope(request).target ? request : { ...request, session };
 const same = (a: unknown, b: unknown) => canonicalRouteInput(a) === canonicalRouteInput(b);
 /** The native call a retained request acquires through: the call whose fixed fields it carries. */
 export function retainedNative(request: RetainedRequest): NativeReadInput {
   const declared = declaredFor(request);
-  const { target, session } = retainedScope(request);
+  const scope = retainedScope(request);
   const { kind: _, [declared.scope === "session" ? "session" : "target"]: __, ...input } = request;
   const fixed = (key: string) => Object.entries(declared.fixes[key] ?? {});
   const key =
@@ -104,28 +107,34 @@ export function retainedNative(request: RetainedRequest): NativeReadInput {
   return {
     key,
     input,
-    scope: { bridgeSessionId: session, ...(target ? { openDocumentId: target.openId } : {}) },
+    scope:
+      scope.target !== null ? { documentKey: scope.target } : { bridgeSessionId: scope.session },
   };
 }
 /** The inverse of `retainedNative`, independent of live SDK/bridge construction. */
 export function retainedCallSubject(input: NativeReadInput): RetainedRequest {
-  const session = input.scope.bridgeSessionId;
-  if (!session) throw refused("Retained read needs an exact canonical session", "read.target");
   const declared = calls.get(input.key);
   if (!declared) throw refused("Operation has no retained subject", "read.contract");
+  const session = input.scope.bridgeSessionId;
+  const target = input.scope.documentKey;
+  if (declared.scope === "session" ? !session : !target)
+    throw refused(
+      declared.scope === "session"
+        ? "Retained read needs an exact canonical session"
+        : "Retained read needs a document key",
+      "read.target",
+    );
   return retainedSubject({
     ...(input.input && typeof input.input === "object" ? input.input : {}),
     kind: declared.kind,
     ...declared.fixes[input.key],
-    ...(declared.scope === "session"
-      ? { session }
-      : { target: { session, openId: input.scope.openDocumentId } }),
+    ...(declared.scope === "session" ? { session } : { target }),
   });
 }
 const readingKey = (request: RetainedRequest) => canonicalRouteInput(request);
 
 export type NativeResult = Effect.Success<ReturnType<RevitBridge["Service"]["invoke"]>>;
-type RetainedTarget = Omit<NativeResult["target"], "documentKey">;
+type RetainedTarget = NativeResult["target"];
 export type RetainedBody = {
   json: string;
   version: string;
@@ -233,13 +242,10 @@ export class RetainedReadings {
     };
   }
   /** An explicit refresh retires retained bodies before its semantic receipt is published. */
-  refresh(target: { session: string; openId: string }): void {
+  refresh(target: { session?: string; key: DocumentKey }): void {
     for (const entry of this.entries.values()) {
       const scope = retainedScope(entry.request);
-      if (
-        scope.session === target.session &&
-        (!scope.target || scope.target.openId === target.openId)
-      )
+      if (scope.target !== null ? scope.target === target.key : scope.session === target.session)
         this.invalidate(entry);
     }
   }
@@ -248,8 +254,8 @@ export class RetainedReadings {
     const stale = staleBy(event);
     for (const entry of this.entries.values()) {
       // A session-scoped body (`target` null) goes stale only when its session connects or drops.
-      const { session, target } = retainedScope(entry.request);
-      const why = stale(session, target?.openId);
+      const scope = retainedScope(entry.request);
+      const why = stale(scope.target !== null ? { key: scope.target } : { session: scope.session });
       if (why === "disconnected")
         this.invalidate(
           entry,
@@ -317,12 +323,12 @@ export class RetainedReadings {
       const result = yield* acquire;
       if (entry.envelope.revision !== revision)
         return yield* refused("Retained acquisition was invalidated before it completed");
-      const actual = result.target.documentRef;
       const scope = retainedScope(request);
+      // The native reply names the lifetime it ran on; its key must be the one this body is kept under.
       if (
-        result.target.session !== scope.session ||
-        (scope.target &&
-          (actual?.session !== scope.target.session || actual.openId !== scope.target.openId))
+        scope.target
+          ? result.target.ranOn?.key !== scope.target
+          : result.target.session !== scope.session
       )
         return yield* refused("Native response did not confirm the exact requested document");
       const json = JSON.stringify(result.value);

@@ -622,9 +622,11 @@ tr.dl-row[data-active] {
   width: 1.1em;
   height: 1.1em;
 }
+/* The title clips at its own line box (overflow: hidden for the ellipsis), so the wave must sit
+   inside it. Measured: 3px cut the wave at 24px rows; 1px and 2px still cut it at the tray's 20px. */
 .dl-row[data-failed] .dl-row-title {
   text-decoration: underline wavy var(--pe-caution);
-  text-underline-offset: 3px;
+  text-underline-offset: 0;
 }
 .dl-row[aria-disabled="true"] {
   color: var(--pe-ink-2);
@@ -687,8 +689,15 @@ tr.dl-row[data-active] {
 /* The former non-truncating damage word yields to the title; the static mark and hint retain its meaning. */
 .dl-row-line,
 .dl-row-colhead {
+  /* The meta keeps up to --row-meta-min (or all of itself when shorter); the title's 12ch floor
+     gives way first. A meta squeezed to "n…" said nothing. 6ch, not 8: at 8 two titles in a
+     150px row both read "install…". */
+  --row-meta-min: 6ch;
   display: grid;
-  grid-template-columns: minmax(min(12ch, 100%), 1fr) minmax(0, max-content);
+  grid-template-columns: minmax(min(12ch, max(0px, 100% - var(--row-meta-min) - 6px)), 1fr) minmax(
+      auto,
+      max-content
+    );
   justify-content: space-between;
   min-width: 0;
   align-items: center;
@@ -757,6 +766,8 @@ tr.dl-row[data-active] {
   text-overflow: ellipsis;
 }
 .dl-row-meta {
+  /* calc-size: the floor never exceeds the meta's own width, so a short meta reserves nothing. */
+  min-width: calc-size(max-content, min(size, var(--row-meta-min, 0px)));
   display: inline-grid;
   grid-template-columns: minmax(0, auto);
   align-items: center;

@@ -232,7 +232,6 @@ function useNavigationInput() {
   const shell = useKernel();
   const { root, snapshot, frame } = shell;
   const { remote } = useEnvironmentAccess();
-  const promoted = useRef<string | null>(null);
   const [closedWork, setClosedWork] = useState<
     (ClosedWork & { thread: string; reason: string | null; place: string }) | null
   >(null);
@@ -490,18 +489,6 @@ function useNavigationInput() {
     );
     return { landing, rendered };
   };
-  /** A real selected chat records the Place it is talking about; drafts and others record nothing. */
-  const recordPlace = (owner: string, tabRoute: string, tabLink: string) => {
-    if (
-      !owner ||
-      !remote ||
-      (owner !== promoted.current && !knowsThread(frame.read(frame.view()), owner))
-    )
-      return;
-    void peClient
-      .call("thread.place", { params: { id: owner }, body: { route: tabRoute, link: tabLink } })
-      .catch(fail);
-  };
   const select = async (tab: ThreadTab) => {
     const checked = canonical(tab.route, tab.link);
     if (!checked.ok) throw Error(checked.error);
@@ -567,7 +554,6 @@ function useNavigationInput() {
         const saved = existing ?? (await put(event.route, checked.link)).place;
         await navigate(saved.link, saved.id, { command: event.commandId, facing: event.facing })
           .landing;
-        recordPlace(event.thread, saved.route, saved.link);
       })().catch(fail);
     },
     [router, thread, remote, surface],
@@ -605,9 +591,6 @@ function useNavigationInput() {
           places: bases.Places,
         });
         const landed = await landing;
-        // The row may belong to another thread: the selected chat stays selected and is the one
-        // that learns this Place.
-        recordPlace(router.state.location.search.thread ?? "", admitted.route, admitted.link);
         // The Work's pane is the route's, which draws after the shell's commit.
         void rendered.then(() =>
           focusQuiet(document.querySelector<HTMLElement>('[data-pane-id="end"]')),
@@ -617,19 +600,8 @@ function useNavigationInput() {
         return stayed(error);
       }
     },
-    // First Send promotes the draft in place: the visible tool stays open and visible.
-    promote: async (owner: string) => {
-      const at = router.state.location;
-      const query = rawQuery(router);
-      query.set("thread", owner);
-      await commitAddress(router, at.pathname, query, {
-        state: { ...at.state },
-        replace: true,
-      });
-      if (router.state.location.search.thread === owner) promoted.current = owner;
-    },
-    // A Send while a tool is the current Place names it to that chat.
-    sent: (owner: string) => {
+    // Send supplies the current Place as session context.
+    workLink: () => {
       const at = tabRouteAt(router.state.location.pathname);
       const owned = at && subjectState(at, params(router.state.location.href)).link;
       const link = !at
@@ -637,7 +609,7 @@ function useNavigationInput() {
         : owned !== undefined
           ? owned
           : unowned(at, String(rawQuery(router)), router.state.location.search, !remote);
-      if (at && link) recordPlace(owner, at, link);
+      return link ?? undefined;
     },
     route,
     tabs,

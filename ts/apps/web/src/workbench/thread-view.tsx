@@ -5,18 +5,6 @@ import { createRouteOwner, useRouteOwner } from "#/shell/owner";
 import type { LensScrollIntent } from "./model";
 
 type Setter<A> = A | ((previous: A) => A);
-type WorldState = {
-  density: "inspect" | "plain";
-  diff: boolean;
-  open: Set<string>;
-  openItems: Set<string>;
-};
-type WorldCacheState = {
-  lastTurn: number | null;
-  prevSig: Map<string, string>;
-  baseline: Map<string, string> | null;
-};
-
 /** Where the lens stood in a thread, for a reload in this tab. `fromUrl` is the `?turn=` it
  *  landed under: a different deep link than that one wins over the stored position. */
 type StoredIntent = { intent: LensScrollIntent; fromUrl: number | null };
@@ -50,19 +38,6 @@ function createCurrentThreadView(deps: {
         (deps.turn ? { kind: "turn", turn: deps.turn } : { kind: "tail" }),
     ),
   );
-  const world = core.owned<Atom.Writable<WorldState>>(
-    "widget/world",
-    Atom.make<WorldState>({
-      density: "inspect",
-      diff: false,
-      open: new Set<string>(),
-      openItems: new Set<string>(),
-    }),
-  );
-  const worldCache = core.owned(
-    "widget/world-cache",
-    Atom.make<WorldCacheState>({ lastTurn: null, prevSig: new Map(), baseline: null }),
-  );
   let turnTimer: ReturnType<typeof setTimeout> | undefined;
   const set = <A,>(verb: string, atom: Atom.Writable<A>, next: Setter<A>) =>
     core.write(verb, atom.label?.[0] ?? "page", () =>
@@ -89,12 +64,10 @@ function createCurrentThreadView(deps: {
   };
   return {
     registry: deps.registry,
-    atoms: { openCallKey, lensIntent, world, worldCache },
+    atoms: { openCallKey, lensIntent },
     actions: {
       setOpenCallKey: (value: Setter<string | null>) =>
         set("set-open-call-key", openCallKey, value),
-      setWorld: (value: Setter<WorldState>) => set("set-world", world, value),
-      setWorldCache: (value: Setter<WorldCacheState>) => set("set-world-cache", worldCache, value),
       setLensIntent,
     },
     dispose() {

@@ -50,10 +50,10 @@ test.each([true, false])("two documents show a picker (admitted: %s)", async (ad
   peReadings.subscribe = () => () => {};
   world.atoms.set(readingAtom({ kind: "inventory" }, peReadings), "inventory");
   world.atoms.set(readingAtom({ kind: "machine" }, peReadings), "machine");
-  const doc = (openId: string) => ({
-    openId,
-    key: fixtureDocumentKey({ session: "s1", openId }),
-    title: openId,
+  const doc = (name: string) => ({
+    openId: `${name}-open`,
+    key: fixtureDocumentKey(`C:/${name}.rvt`),
+    title: name,
     address: null,
     isActive: false,
     isFamilyDocument: false,
@@ -112,8 +112,5 @@ test.each([true, false])("two documents show a picker (admitted: %s)", async (ad
     within(documents)
       .getAllByRole("option")
       .map((row) => row.dataset.key),
-  ).toEqual([
-    fixtureDocumentKey({ session: "s1", openId: "a" }),
-    fixtureDocumentKey({ session: "s1", openId: "b" }),
-  ]);
+  ).toEqual([fixtureDocumentKey("C:/a.rvt"), fixtureDocumentKey("C:/b.rvt")]);
 });

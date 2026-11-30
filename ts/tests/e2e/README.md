@@ -30,7 +30,7 @@ a 36-second quiet dwell. It also checks legacy Place rebasing, closed unsaved Wo
 batched names read for unresolved prose ids. It checks source custody, served web build and unchanged
 Work bytes. Browser Places are created through pasted tool URLs, never injected into browser storage.
 A Work press from another thread's row must preserve the selected conversation. First Send creates
-one conversation while retaining the tool; the existing ACP test adapter substitutes inference only.
+one conversation while retaining the tool; the T3 fixture provider substitutes inference only.
 That adapter also sends a real Pea-context open request and requires its command-specific lease and
 render acknowledgement. No native Revit operation or external model inference runs.
 A second connected witness edits real Work over HTTP through the production browser transport and Work feed. It rejects an anonymous forged author and a stale revision without changing saved bytes, isolates a second subject, reloads and reacquires the feed, then undoes to the initial document. It reads the canonical files independently. Reload proves browser reacquisition, not host crash recovery.
@@ -183,8 +183,8 @@ Rules (rulings-1640 §1): act only through real controls with trusted input, ass
 
 ## Before any Pea step (user note, 2026-09-18)
 
-- **Preconditions:** `setPea()` selects provider, model and first trait through the composer's single `Choose model` picker. Defaults match J6's OpenAI intent: `Codex`, `5.6 Terra`, `Low`; override through its choice parameter or `E2E_PROVIDER`, `E2E_MODEL`, `E2E_TRAIT` (visible option labels). `requirePea()` opens the picker and checks the selected crumbs. There is no Access setting: the host answers harness per-call approvals automatically (`apps/host/src/harness/threads.ts`, `requestPermission`).
-- **Sending:** a send is refused while a turn runs, by design. `sendChat()` waits for the turn to settle, else cancels through the real `cancel` control, then sends and waits for the turn to settle. Only J5 sends over a parked ask on purpose.
+- **Preconditions:** The Pea project must have a model selected in T3. Journeys using the former composer picker need to use the T3 configuration before they can run.
+- **Sending:** `sendChat()` waits for the current turn to settle before pressing Send. T3 supports steering and queueing while a run is active.
 - **Cost:** each Pea turn spends the user's OpenAI credit. Run a journey once, when it is ready. Never loop a Pea turn to debug a selector; debug selectors on a non-Pea route.
 - **Failures:** a turn that fails for credit or model reasons reports `BLOCKED: <exact status message>`, not a product failure.
 

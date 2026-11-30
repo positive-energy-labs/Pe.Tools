@@ -15,8 +15,7 @@ export const CONVERSATION_THREADS = {
   unsaved: "cac00000-0000-4000-8000-000000000003",
 };
 export const OFFICE_ADDRESS = "C:/Models/Office.rvt";
-export const UNSAVED_REF = { session: "closed-session", openId: "unsaved-open" };
-export const NAMES_TURN = "cac00000-0000-4000-8000-000000000021";
+export const UNSAVED_REF = fixtureDocumentKey("closed-session/unsaved-open");
 
 export async function workEvidence(home: string) {
   const dir = stateTree(stateRoot("dev", resolve(home), home)).work;
@@ -46,7 +45,7 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
   process.env.PE_LANE = "dev";
   // Initialize the contract barrel before its consumers; parallel jiti import initialization
   // can expose a half-initialized route catalog through its consumer cycle.
-  const { bindWork, emptyThreadLifecycle, workKey, harnessEventSchema } =
+  const { address, bindWork, emptyThreadHead, workKey } =
     await import("../../packages/agent-contracts/src/index.ts");
   const { RouteWorkspace } = await import("../../packages/runtime/src/route-workspace.ts");
   const { createRouteRegistrations } = await import("../../packages/mcps/src/pea/routes.ts");
@@ -70,7 +69,7 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
   }
   await mkdir(artifactDir, { recursive: true });
   const scope = bindWork("fans", fixtureDocumentKey(OFFICE_ADDRESS));
-  const unsavedScope = bindWork("fans", fixtureDocumentKey(UNSAVED_REF));
+  const unsavedScope = bindWork("fans", UNSAVED_REF);
   const workspace = new RouteWorkspace({
     registrations: constructorWorkRegistrations(createRouteRegistrations()),
     store: fileRouteDocumentStore(stateScope(machine, machine.work)),
@@ -134,125 +133,85 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
       }),
     ),
   );
-  const at = "2026-10-24T00:00:00.000Z";
   const workUrl = `/fans?target=${encodeURIComponent(fixtureDocumentKey(OFFICE_ADDRESS))}`;
   const retainedPage = "15";
   const placeId = "cac00000-0000-4000-8000-000000000011";
   const placeUrl = `${workUrl}&contextRadiusFt=${encodeURIComponent(retainedPage)}`;
-  const unsavedUrl = `/fans?target=${encodeURIComponent(fixtureDocumentKey(UNSAVED_REF))}`;
-  for (const [kind, id] of Object.entries(CONVERSATION_THREADS)) {
-    const office = kind === "office";
-    const unsaved = kind === "unsaved";
-    const dir = join(machine.harnessThreads, id);
-    await mkdir(dir, { recursive: true });
-    await writeFile(
-      join(dir, "meta.json"),
-      JSON.stringify(
+  const unsavedUrl = `/fans?target=${encodeURIComponent(UNSAVED_REF)}`;
+  const { seedT3Sessions } = await import("./t3-sessions.ts");
+  const { views, providerEnv } = await seedT3Sessions(home, [
+    {
+      id: CONVERSATION_THREADS.office,
+      title: "Size the office",
+      prompt: "Inspect the retained elements",
+    },
+    { id: CONVERSATION_THREADS.empty, title: "Conversation without Work" },
+    { id: CONVERSATION_THREADS.unsaved, title: "Inspect unsaved design" },
+  ]);
+  const office = views.find(({ ref }) => ref === CONVERSATION_THREADS.office);
+  const run = office?.runs.find(({ phase }) => phase === "completed");
+  if (!run) throw Error("The seeded Office session did not complete.");
+  const { rememberPlace } = await import("../../apps/host/src/thread-work-context.ts");
+  const offices = rememberPlace(
+    rememberPlace(
+      {
+        documents: [
+          {
+            id: "office-document",
+            name: "Office model",
+            address: address(OFFICE_ADDRESS),
+            key: fixtureDocumentKey(OFFICE_ADDRESS),
+          },
+        ],
+        works: [],
+      },
+      "fans",
+      placeUrl,
+    ),
+    "takeoffs",
+    `/takeoffs?target=${encodeURIComponent(fixtureDocumentKey(OFFICE_ADDRESS))}`,
+  );
+  const unsaved = rememberPlace(
+    {
+      documents: [
         {
-          id,
-          harness: "codex",
-          providerId: "codex",
-          providerName: "Codex",
-          title: office
-            ? "Size the office"
-            : unsaved
-              ? "Inspect unsaved design"
-              : "Conversation without Work",
-          createdAt: at,
-          updatedAt: at,
-          modelId: null,
-          acpSessionId: null,
-          models: [],
-          traits: [],
-          traitValues: {},
-          head: { targets: [], revision: 1 },
-          forkOf: null,
-          promptCapabilities: null,
-          lifecycle: emptyThreadLifecycle(),
-          tabs: office
-            ? [
-                { id: placeId, route: "fans", link: placeUrl, at },
-                {
-                  id: "cac00000-0000-4000-8000-000000000012",
-                  route: "takeoffs",
-                  link: `/takeoffs?target=${encodeURIComponent(fixtureDocumentKey(OFFICE_ADDRESS))}`,
-                  at,
-                },
-              ]
-            : unsaved
-              ? [
-                  {
-                    id: "cac00000-0000-4000-8000-000000000013",
-                    route: "fans",
-                    link: unsavedUrl,
-                    at,
-                  },
-                ]
-              : [],
-          workContext: {
-            documents: office
-              ? [
-                  {
-                    id: "office-document",
-                    name: "Office model",
-                    address: OFFICE_ADDRESS,
-                    key: fixtureDocumentKey(OFFICE_ADDRESS),
-                  },
-                ]
-              : unsaved
-                ? [
-                    {
-                      id: "unsaved-document",
-                      name: "Unsaved design",
-                      address: null,
-                      key: fixtureDocumentKey(UNSAVED_REF),
-                    },
-                  ]
-                : [],
-            works: [],
-          },
+          id: "unsaved-document",
+          name: "Unsaved design",
+          address: null,
+          key: UNSAVED_REF,
         },
-        null,
-        2,
-      ),
-    );
-    const events = office
-      ? [
+      ],
+      works: [],
+    },
+    "fans",
+    unsavedUrl,
+  );
+  await writeFile(
+    join(machine.state, "session-metadata.json"),
+    JSON.stringify({
+      [CONVERSATION_THREADS.office]: {
+        head: emptyThreadHead,
+        pointers: [],
+        work: offices,
+        runs: [
           {
-            seq: 1,
-            at,
-            kind: "prompt",
-            actor: { kind: "human", via: "local" },
-            runActor: { kind: "pea", thread: id },
-            turnId: NAMES_TURN,
-            text: "Inspect the retained elements",
-            targets: [],
+            snapshot: { thread: run.ref.thread, turnId: run.ref.turn, targets: [], complete: true },
           },
-          {
-            seq: 2,
-            at,
-            kind: "update",
-            turnId: NAMES_TURN,
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              content: {
-                type: "text",
-                text: "Review 11001 and 11002. Example `11003`; [11004](https://example.invalid/element).",
-              },
-            },
-          },
-          { seq: 3, at, kind: "turn_end", turnId: NAMES_TURN, stopReason: "end_turn" },
-        ]
-      : [];
-    await writeFile(
-      join(dir, "events.jsonl"),
-      events.map((event) => JSON.stringify(harnessEventSchema.parse(event)) + "\n").join(""),
-    );
-  }
+        ],
+      },
+      [CONVERSATION_THREADS.unsaved]: {
+        head: emptyThreadHead,
+        pointers: [],
+        work: unsaved,
+        runs: [],
+      },
+    }),
+  );
   const fixture = {
     version: 1,
     productHome: home,
     threads: CONVERSATION_THREADS,
+    namesTurn: run.ref.turn,
     workId: workKey(scope),
     workUrl,
     placeUrl,
@@ -265,7 +224,7 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
     evidence: await workEvidence(home),
   };
   await writeFile(join(artifactDir, "seed.json"), JSON.stringify(fixture, null, 2));
-  return fixture;
+  return { ...fixture, providerEnv };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

@@ -7,24 +7,17 @@ import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/docu
  */
 import { act, cleanup, render } from "@testing-library/react";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import {
-  actionReceiptSchema,
-  harnessThreadBodySchema,
-  readingFrameSchema,
-  readingKey,
-} from "@pe/agent-contracts";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import { actionReceiptSchema, readingFrameSchema, readingKey } from "@pe/agent-contracts";
 import { submitAction } from "../../../packages/mcps/src/shared/action-client";
-import { emptyChatState } from "@pe/agent-contracts/chat-state";
+import { SessionRef, SessionView } from "@pe/agent-contracts/pea-session";
+import { Schema } from "effect";
+import { sessionAtom } from "./workbench/session-reading";
 import { RegistryContext } from "@effect/atom-react";
 
 import { PeReadings, peReadings, useHostEvents, bindActionReadings } from "./host/resource-stream";
 import { publicationSource } from "./host/publication-source";
 import { readingAtom, previousOf, useReading, useReadingSlice } from "#/host/resource-state";
-import { useProviders } from "./workbench/provider/providers";
-import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture";
-import { shellDomains } from "../../../packages/agent-contracts/src/shell-state.ts";
-import { useThreadStream } from "./workbench/provider/thread-stream";
 import { handle } from "@pe/agent-contracts/handle";
 import { sendCommand } from "./shell/work-feed-client";
 
@@ -423,10 +416,10 @@ test.each(["before Back", "after Back"])(
     const value = {
       page: "page:@pdrop/pages/tour",
       slot: "default",
-      binding: { kind: "pinned", key: fixtureDocumentKey({ session: "S", openId: "A" }) },
+      binding: { kind: "pinned", key: fixtureDocumentKey("S/A") },
       resolution: {
         kind: "resolved",
-        target: { kind: "document", ref: { session: "S", openId: "A" } },
+        target: { kind: "document", key: fixtureDocumentKey("S/A") },
       },
       document: { session: "S", openId: "A", title: "Chadds_detached" },
       write: { kind: "human" },
@@ -557,25 +550,6 @@ test("invalidation fences old evidence while the active connection still deliver
   readings.close();
 });
 
-/** Thread body reads (`thread.get`), as the host answers them. */
-const bodyReads: string[] = [];
-beforeEach(() => {
-  bodyReads.length = 0;
-  vi.stubGlobal("fetch", async (url: string) => {
-    const path = new URL(url, "http://127.0.0.1").pathname;
-    if (path === "/pe/threads/t1") {
-      bodyReads.push(path);
-      const body = harnessThreadBodySchema.parse({
-        ...emptyChatState(),
-        id: "t1",
-        cursor: bodyReads.length,
-      });
-      return Response.json(body);
-    }
-    return Response.json({});
-  });
-});
-
 test("one frame publishes each resource's final snapshot only to its own changed subscribers", async () => {
   let deliver: (() => void) | undefined;
   const { readings, sources } = owner((next) => {
@@ -669,69 +643,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("the composer provider helper ignores Machine polling metadata but follows its own error", async () => {
-  const { readings, sources } = owner();
-  const subscription = vi
-    .spyOn(peReadings, "subscribe")
-    .mockImplementation((request, accept) => readings.subscribe(request, accept));
-  const registry = AtomRegistry.make();
-  let renders = 0;
-  function Probe() {
-    const providers = useProviders("http://127.0.0.1:5180");
-    renders++;
-    return <output>{providers.error ?? "ready"}</output>;
-  }
-  const view = render(
-    <RegistryContext.Provider value={registry}>
-      <Probe />
-    </RegistryContext.Provider>,
-  );
-  await vi.waitFor(() => expect(sources).toHaveLength(1));
-  const machine = { ...machineFixture(), providers: [] };
-  let sequence = 0;
-  const send = (value: typeof machine) => {
-    const full = sequence === 0;
-    const vector = Object.fromEntries(
-      shellDomains.map((domain) => [
-        domain,
-        { incarnation: 1, epoch: 0, rev: domain === "Machine" ? sequence : 0 },
-      ]),
-    );
-    const frames = (full ? shellDomains : ["Machine" as const]).map((domain) => ({
-      domain,
-      basis: vector[domain],
-      vector,
-      outcome:
-        domain === "Machine" ? { kind: "success", value } : { kind: "failure", error: "unused" },
-    }));
-    act(() =>
-      sources[0]!.onmessage!({
-        data: JSON.stringify({
-          kind: "snapshot",
-          key: readingKey({ kind: "shell" }),
-          value: { kind: full ? "full" : "delta", sequence: sequence++, frames },
-        }),
-      }),
-    );
-  };
-  send(machine);
-  const before = renders;
-  send({ ...machine, observedAtUtc: "2026-10-23T06:00:00Z" });
-  expect(renders).toBe(before);
-  send({
-    ...machine,
-    legs: {
-      ...machine.legs,
-      providers: { observedAtUtc: null, attemptedAtUtc: null, error: "provider unavailable" },
-    },
-  });
-  expect(view.container.textContent).toBe("provider unavailable");
-  view.unmount();
-  registry.dispose();
-  readings.close();
-  subscription.mockRestore();
-});
-
 test("a faulted stream goes stale, reconnects with backoff, and only fresh data clears it", async () => {
   vi.useFakeTimers();
   // Delays are jittered within their upper half (`retryDelayMs`); the top draw is the whole delay.
@@ -782,54 +693,63 @@ test("a faulted stream goes stale, reconnects with backoff, and only fresh data 
   readings.close();
 });
 
-test("a tab releases its stream while hidden and catches up the thread when shown", async () => {
+test("a tab releases its stream while hidden and refreshes the addressed session when shown", async () => {
   const { readings, sources, subscriptions } = owner();
   const follow = vi
     .spyOn(peReadings, "subscribe")
     .mockImplementation(readings.subscribe.bind(readings));
-  const threadAt = (after: number) => readingKey({ kind: "thread", thread: "t1", after });
+  const ref = SessionRef.make("t1");
+  const request = { kind: "agent-session", session: ref } as const;
+  const key = readingKey(request);
   const registry = AtomRegistry.make();
-  const release = registry.subscribe(readingAtom(head, readings), () => {}, { immediate: true });
-  const seen: { stale: boolean; error: string | null }[] = [];
-  function Thread() {
-    const stream = useThreadStream({ origin: "http://127.0.0.1:5180", threadId: "t1", readings });
-    seen.push({ stale: stream.stale, error: stream.error?.message ?? null });
-    return null;
-  }
-  render(<Thread />);
-  await vi.waitFor(() => expect(follow).toHaveBeenCalled());
-  expect(bodyReads).toHaveLength(1);
-  await act(async () => {
+  const atom = sessionAtom(ref);
+  const release = registry.subscribe(atom, () => {}, { immediate: true });
+  const sessionFrame = (title: string) => ({
+    data: JSON.stringify({
+      kind: "snapshot",
+      key,
+      value: Schema.encodeSync(SessionView)({
+        ref,
+        title,
+        lineage: { root: ref },
+        model: { provider: "codex", model: "test" },
+        delivery: { busy: false },
+        runs: [],
+        queueHeld: false,
+        queue: [],
+        items: [],
+        children: [],
+        background: [],
+      }),
+    }),
+  });
+  const visibility = vi.spyOn(document, "visibilityState", "get");
+  try {
+    await vi.waitFor(() => expect(follow).toHaveBeenCalled());
     sources[0]!.onopen!();
-    sources[0]!.onmessage!(snapshot({ revision: 1 }));
-  });
-  expect(subscriptions.has(threadAt(1))).toBe(true);
-
-  // The tab hides, sleeps, and is shown; two wake signals in one tick are one reconnect.
-  const now = Date.now();
-  const at = (ms: number) => vi.setSystemTime(now + ms);
-  vi.useFakeTimers({ toFake: ["Date"] });
-  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
-  document.dispatchEvent(new Event("visibilitychange"));
-  expect(sources[0]!.closed).toBe(true);
-  expect(bodyReads).toHaveLength(1);
-  at(60_000);
-  visibility.mockReturnValue("visible");
-  await act(async () => {
+    sources[0]!.onmessage!(sessionFrame("Before sleeping"));
+    await vi.waitFor(() => expect(previousOf(registry.get(atom))?.title).toBe("Before sleeping"));
+    expect(subscriptions.has(key)).toBe(true);
+    visibility.mockReturnValue("hidden");
     document.dispatchEvent(new Event("visibilitychange"));
-    window.dispatchEvent(new Event("online"));
-  });
-  vi.useRealTimers();
-  expect(sources).toHaveLength(2);
-  await act(async () => sources[1]!.onopen!());
-  expect(bodyReads).toHaveLength(2);
-  expect(subscriptions.has(threadAt(2))).toBe(true);
-  expect(seen.at(-1)).toEqual({ stale: false, error: null });
-
-  release();
-  readings.close();
-  follow.mockRestore();
-  visibility.mockRestore();
+    expect(sources[0]!.closed).toBe(true);
+    visibility.mockReturnValue("visible");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(sources).toHaveLength(2);
+    sources[1]!.onopen!();
+    sources[1]!.onmessage!(sessionFrame("After waking"));
+    await vi.waitFor(() => expect(previousOf(registry.get(atom))?.title).toBe("After waking"));
+    expect(registry.get(atom).state).toBe("ready");
+  } finally {
+    release();
+    registry.dispose();
+    readings.close();
+    follow.mockRestore();
+    visibility.mockRestore();
+  }
 });
 
 test("reopened thread with 100 action records shares each reading and releases all on unmount", async () => {

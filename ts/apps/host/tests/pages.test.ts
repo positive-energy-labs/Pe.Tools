@@ -17,7 +17,7 @@ import {
   routeAddress,
   type Caller,
   basisSchema,
-  type DocumentRef,
+  type DocumentActTarget,
   type PageTargetReading,
   type ThreadHead,
 } from "@pe/agent-contracts";
@@ -614,7 +614,12 @@ describe("pages", () => {
 
   describe("page doors: identity is the path, the target is the binding", () => {
     const MODEL = "C:\\Jobs\\ProjectA\\Project A MEP.rvt";
-    const docA: DocumentRef = { session: "S1", openId: "A" };
+    const docA = fixtureDocumentKey("project-a");
+    const docB = fixtureDocumentKey("project-a-second");
+    const lifeA: DocumentActTarget = {
+      key: docA,
+      fence: fixtureFence({ incarnationId: "S1", openId: "A" }),
+    };
     const session = (
       id: string,
       address = MODEL,
@@ -624,8 +629,8 @@ describe("pages", () => {
       documents: [
         {
           openId,
-          key: fixtureDocumentKey({ session: id, openId: id === "S1" ? "A" : "B" }),
-          fence: fixtureFence({ session: id, openId }),
+          key: id === "S1" ? docA : docB,
+          fence: fixtureFence({ incarnationId: id, openId }),
           title: "Project A MEP",
           address,
           isFamilyDocument: false,
@@ -635,12 +640,12 @@ describe("pages", () => {
     });
     let heads: Record<string, ThreadHead> = {};
     /** A head whose one target a human added. */
-    const grantedHead = (lifetime: DocumentRef): ThreadHead => ({
+    const grantedHead = (lifetime: DocumentActTarget): ThreadHead => ({
       targets: [
         {
-          request: { kind: "document", key: fixtureDocumentKey(lifetime) },
+          request: { kind: "document", key: lifetime.key },
           admission: {
-            lifetime: lifetime,
+            lifetime,
             revision: 4,
             at: new Date().toISOString(),
             via: "local",
@@ -662,7 +667,7 @@ describe("pages", () => {
     const bind = (peaSession?: string) =>
       bindControl({
         heads: (thread) => heads[thread] ?? emptyThreadHead,
-        acquired: (ref) => (ref.session === peaSession ? `acq-${peaSession}` : null),
+        acquired: (ref) => (ref.fence.incarnationId === peaSession ? `acq-${peaSession}` : null),
         acquiredSession: (session) => (session === peaSession ? `acq-${peaSession}` : null),
       });
 
@@ -704,12 +709,26 @@ describe("pages", () => {
       const root = await pagesRoot(live);
       const as = (caller: Caller) => ({
         get: (path: string) => asCaller(caller, root.fetch)(path),
-        post: (path: string, body: unknown, headers: Record<string, string> = {}) =>
-          asCaller(caller, root.fetch)(path, {
+        post: async (path: string, body: unknown, headers: Record<string, string> = {}) => {
+          if (
+            path.endsWith("/act") &&
+            body &&
+            typeof body === "object" &&
+            !("expectedDocument" in body)
+          ) {
+            const reading = await (
+              await asCaller(caller, root.fetch)(path.replace(/act$/, "target"))
+            ).json();
+            const target = reading.resolution?.target;
+            if (target?.kind === "document" && target.fence)
+              body = { ...body, expectedDocument: { key: target.key, fence: target.fence } };
+          }
+          return asCaller(caller, root.fetch)(path, {
             method: "POST",
             headers: { "content-type": "application/json", ...headers },
             body: JSON.stringify(body),
-          }),
+          });
+        },
         put: (path: string, body: unknown) =>
           asCaller(caller, root.fetch)(path, { method: "PUT", body: JSON.stringify(body) }),
       });
@@ -723,7 +742,7 @@ describe("pages", () => {
       const { fetch, page, forwarded, as } = await host([session("S1")]);
       await as(human).put("/pe/pages/todo/binding", {
         kind: "pinned",
-        key: fixtureDocumentKey(docA),
+        key: docA,
       });
       const html = await (await fetch("/pages/todo/")).text();
       expect(html).toContain('<meta name="pe-page" content="page:@pages/todo">');
@@ -746,7 +765,7 @@ describe("pages", () => {
       expect(await read.json()).toEqual({ caller: { kind: "page", page: "page:@pages/todo" } });
       expect(forwarded[0]!.headers).toMatchObject({
         "x-pe-origin": "page:@pages/todo",
-        "x-pe-document-key": encodeURIComponent(fixtureDocumentKey(docA)),
+        "x-pe-document-key": encodeURIComponent(docA),
       });
       // The context was minted for that one request and is gone after it.
       expect(callerOf({ kind: "local" }, forwarded[0]!.headers)).toMatchObject({
@@ -776,9 +795,7 @@ describe("pages", () => {
       ).toBe(200);
       // The thread targets the document with no human admission (a fork copied it).
       heads.t1 = {
-        targets: [
-          { request: { kind: "document", key: fixtureDocumentKey(docA) }, admission: null },
-        ],
+        targets: [{ request: { kind: "document", key: docA }, admission: null }],
         revision: 2,
       };
       const ungranted = await page.post("/pages/todo/act", { key: "revit.context.lens" });
@@ -787,17 +804,17 @@ describe("pages", () => {
         expect.objectContaining({ code: "grant.required", door: "/pages/todo/act" }),
       );
       expect(forwarded).toEqual([]);
-      heads.t1 = grantedHead(docA);
+      heads.t1 = grantedHead(lifeA);
       const granted = await page.post("/pages/todo/act", { key: "revit.context.lens" });
       expect(granted.status).toBe(202);
       // `/actions` admitted the minted page under the binding: the receipt names the page, the basis the grant.
       expect(await granted.json()).toMatchObject({
         caller: { kind: "page", page: "page:@pages/todo" },
-        basis: { kind: "grant", thread: "t1", headRevision: 4, lifetime: docA },
+        basis: { kind: "grant", thread: "t1", headRevision: 4, lifetime: lifeA },
       });
       expect(forwarded[0]!.body).toMatchObject({
         key: "revit.context.lens",
-        target: { kind: "document", ref: docA },
+        target: { kind: "document", key: docA },
       });
       // A catalog row's `op:` key (what pe.find answers) runs as the bare operation.
       await page.post("/pages/todo/act", { key: "op:revit.context.lens" });
@@ -810,9 +827,11 @@ describe("pages", () => {
       expect(reading).toMatchObject({
         page: "page:@pages/todo",
         binding: { kind: "thread", thread: "t1" },
-        document: { session: "S1", openId: "A", title: "Project A MEP" },
+        document: { key: docA, title: "Project A MEP" },
         write: { kind: "thread", thread: "t1" },
       });
+      // ADR 0060: the page's document (`pe.doc`) is its key and title, never a session or openId.
+      expect(reading.document).toEqual({ key: docA, title: "Project A MEP" });
     });
 
     it("the page-target Reading serves the target now, and again when the binding or a head moves", async () => {
@@ -834,7 +853,7 @@ describe("pages", () => {
       await as(human).put("/pe/pages/todo/binding", { kind: "thread", thread: "t1" });
       // The thread has no document yet: the binding is named, and nothing is writable.
       await expect.poll(() => seen.at(-1)).toEqual(["thread", undefined]);
-      heads.t1 = grantedHead(docA);
+      heads.t1 = grantedHead(lifeA);
       headMoved();
       await expect.poll(() => seen.at(-1)).toEqual(["thread", "thread"]);
       // Released: nothing more is served, and the head store is no longer followed.
@@ -843,7 +862,7 @@ describe("pages", () => {
       headMoved();
       await as(human).put("/pe/pages/todo/binding", {
         kind: "pinned",
-        key: fixtureDocumentKey(docA),
+        key: docA,
       });
       expect(seen).toHaveLength(served);
       const missing: unknown[] = [];
@@ -883,19 +902,19 @@ describe("pages", () => {
       expect(unbound.status).toBe(403);
       expect(await code(unbound)).toMatchObject({ code: "page.unbound" });
       expect(forwarded).toEqual([]);
-      heads.t1 = grantedHead(docA);
+      heads.t1 = grantedHead(lifeA);
       await as(human).put("/pe/pages/ducts--tour/binding", { kind: "thread", thread: "t1" });
       // A page-sent selector or bundle never names the target or the bytes.
       const ran = await act("script:@ducts/src/Census.cs", {
         permissionMode: "ReadOnly",
-        target: { kind: "document", key: fixtureDocumentKey({ session: "S9", openId: "Z" }) },
+        target: { kind: "document", key: fixtureDocumentKey("S9/Z") },
         sourceBundle: { files: [] },
         sourcePath: "src/Helper.cs",
       });
       expect(ran.status, await ran.clone().text()).toBe(202);
       expect(await ran.json()).toMatchObject({
         caller: { kind: "page", page: "page:@ducts/pages/tour" },
-        basis: { kind: "grant", thread: "t1", lifetime: docA },
+        basis: { kind: "grant", thread: "t1", lifetime: lifeA },
       });
       const body = forwarded[0]!.body as {
         key: string;
@@ -909,9 +928,8 @@ describe("pages", () => {
       expect(body.key).toBe("scripting.execute");
       expect(body.target).toEqual({
         kind: "document",
-        ref: docA,
-        key: fixtureDocumentKey(docA),
-        fence: fixtureFence(docA),
+        key: docA,
+        fence: lifeA.fence,
       });
       expect(Object.keys(body.input).sort()).toEqual([
         "permissionMode",
@@ -998,7 +1016,7 @@ describe("pages", () => {
       );
       await asCaller(human, fetch)("/pe/pages/tour--tour/binding", {
         method: "PUT",
-        body: JSON.stringify({ kind: "pinned", key: fixtureDocumentKey(docA) }),
+        body: JSON.stringify({ kind: "pinned", key: docA }),
       });
       reads.length = 0; // Binding itself answers a target reading.
       const target = () =>
@@ -1015,6 +1033,11 @@ describe("pages", () => {
       });
       expect(reads).toHaveLength(1);
       expect(reads[0]).toMatchObject({
+        headers: {
+          "x-pe-document-fence": encodeURIComponent(
+            JSON.stringify(session("S1").documents![0]!.fence),
+          ),
+        },
         body: {
           key: "revit.detail.elements",
           request: { query: { kind: "ElementReferences", elementIds: [1, 2] } },
@@ -1029,7 +1052,7 @@ describe("pages", () => {
 
     it("a pin refuses a duplicate key and the original grant ends at reopen", async () => {
       bind();
-      const key = fixtureDocumentKey(docA);
+      const key = docA;
       const second = session("S2");
       const duplicate = {
         ...second,
@@ -1045,7 +1068,7 @@ describe("pages", () => {
       sessions.splice(0, sessions.length, session("S1", MODEL, "reopened"));
       expect((await read()).resolution).toMatchObject({
         kind: "resolved",
-        target: { key, ref: { openId: "reopened" } },
+        target: { key, fence: { openId: "reopened" } },
       });
       expect((await f.page.post("/pages/todo/act", { key: "k" })).status).toBe(403);
     });
@@ -1053,12 +1076,10 @@ describe("pages", () => {
     it("a person's pin writes its document as that person's act", async () => {
       bind("S2");
       const yours = await host([session("S1")]);
-      await yours
-        .as(human)
-        .put("/pe/pages/todo/binding", { kind: "pinned", key: fixtureDocumentKey(docA) });
+      await yours.as(human).put("/pe/pages/todo/binding", { kind: "pinned", key: docA });
       expect(await (await yours.page.post("/pages/todo/act", { key: "k" })).json()).toMatchObject({
         caller: { kind: "page", page: "page:@pages/todo" },
-        basis: { kind: "person-pin", page: "page:@pages/todo", boundBy: "human", lifetime: docA },
+        basis: { kind: "person-pin", page: "page:@pages/todo", boundBy: "human", lifetime: lifeA },
       });
       expect(await (await yours.page.get("/pages/todo/target")).json()).toMatchObject({
         write: { kind: "human" },
@@ -1066,10 +1087,14 @@ describe("pages", () => {
       const peas = await host([session("S2")]);
       await peas.as(human).put("/pe/pages/todo/binding", {
         kind: "pinned",
-        key: fixtureDocumentKey({ session: "S2", openId: "B" }),
+        key: docB,
       });
       expect(await (await peas.page.post("/pages/todo/act", { key: "k" })).json()).toMatchObject({
-        basis: { kind: "person-pin", boundBy: "human", lifetime: { session: "S2", openId: "B" } },
+        basis: {
+          kind: "person-pin",
+          boundBy: "human",
+          lifetime: { key: docB, fence: { openId: "B" } },
+        },
       });
     });
 
@@ -1081,10 +1106,10 @@ describe("pages", () => {
       ]);
       const response = await f
         .as(human)
-        .put("/pe/pages/todo/binding", { kind: "pinned", key: fixtureDocumentKey(docA) });
+        .put("/pe/pages/todo/binding", { kind: "pinned", key: docA });
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({
-        resolution: { kind: "resolved", target: { kind: "document", ref: docA } },
+        resolution: { kind: "resolved", target: { kind: "document", key: docA } },
       });
       expect((await f.page.post("/pages/todo/act", { key: "k" })).status).toBe(202);
     });
@@ -1093,11 +1118,7 @@ describe("pages", () => {
       bind("S1");
       const f = await host([session("S1")]);
       expect(
-        (
-          await f
-            .as(pea("t1"))
-            .put("/pe/pages/todo/binding", { kind: "pinned", key: fixtureDocumentKey(docA) })
-        ).status,
+        (await f.as(pea("t1")).put("/pe/pages/todo/binding", { kind: "pinned", key: docA })).status,
       ).toBe(200);
       // Pinning needs acquisition. Release it before the write so only boundBy distinguishes consent.
       bind();
@@ -1110,15 +1131,44 @@ describe("pages", () => {
       expect(f.forwarded).toEqual([]);
     });
 
+    it("restored Page consent cannot upgrade a saved edit to the new opening", async () => {
+      bind();
+      const sessions = [session("S1")];
+      const f = await host(sessions);
+      const pin = () => f.as(human).put("/pe/pages/todo/binding", { kind: "pinned", key: docA });
+      expect((await pin()).status).toBe(200);
+      const oldFence = sessions[0]!.documents![0]!.fence;
+      sessions[0] = session("S1", MODEL, "new-opening");
+      expect((await pin()).status).toBe(200);
+      const response = await f.page.post("/pages/todo/act", {
+        key: "revit.context.lens",
+        expectedDocument: { key: docA, fence: oldFence },
+      });
+      expect(await code(response)).toMatchObject({ code: "stale-fence" });
+      expect(f.forwarded).toEqual([]);
+    });
+
+    it("a Page forwards the fence admitted for an exact catalog read", async () => {
+      bind();
+      const sessions = [session("S1")];
+      const f = await host(sessions);
+      expect(
+        (await f.as(human).put("/pe/pages/todo/binding", { kind: "pinned", key: docA })).status,
+      ).toBe(200);
+      const expectedDocument = { key: docA, fence: sessions[0]!.documents![0]!.fence };
+      await f.page.post("/pages/todo/call", { key: "revit.detail.elements", expectedDocument });
+      expect(f.forwarded[0]?.headers["x-pe-document-fence"]).toBe(
+        encodeURIComponent(JSON.stringify(expectedDocument.fence)),
+      );
+    });
+
     it.each(["unpin", "repin", "agent", "reopen"] as const)(
       "a person's pin is rechecked after %s before the next step and resume",
       async (change) => {
         bind();
         const sessions = [session("S1"), session("S2", "C:/Other.rvt")];
         const f = await host(sessions);
-        await f
-          .as(human)
-          .put("/pe/pages/todo/binding", { kind: "pinned", key: fixtureDocumentKey(docA) });
+        await f.as(human).put("/pe/pages/todo/binding", { kind: "pinned", key: docA });
         const response = await f.page.post("/pages/todo/act", { key: "k" });
         expect(response.status).toBe(202);
         const basis = basisSchema.parse((await response.json()).basis);
@@ -1135,9 +1185,7 @@ describe("pages", () => {
               ? { kind: "none" }
               : {
                   kind: "pinned",
-                  key: fixtureDocumentKey(
-                    change === "repin" ? { session: "S2", openId: "B" } : docA,
-                  ),
+                  key: fixtureDocumentKey(change === "repin" ? docB : docA),
                 },
           );
         }
@@ -1146,7 +1194,7 @@ describe("pages", () => {
           expect((await live(basis, moment))?.refusal).toMatchObject({
             code: "grant.revoked",
             door: moment,
-            lifetime: docA,
+            lifetime: lifeA,
           });
       },
     );
@@ -1187,7 +1235,7 @@ describe("pages", () => {
       try {
         admitCrossing(
           (fromPage as { caller: Caller }).caller,
-          { kind: "document", ref: docA },
+          { kind: "document", key: docA },
           "/actions",
         );
       } catch (error) {
@@ -1207,9 +1255,7 @@ describe("pages", () => {
         session("S2", "C:\\Pea\\Copy.rvt"),
       ]);
       const put = (caller: Caller, body: unknown) => as(caller).put("/pe/pages/todo/binding", body);
-      expect(
-        await code(await put(pea("t9"), { kind: "pinned", key: fixtureDocumentKey(docA) })),
-      ).toMatchObject({
+      expect(await code(await put(pea("t9"), { kind: "pinned", key: docA }))).toMatchObject({
         code: "page.binding-not-yours",
       });
       expect(await code(await put(pea("t9"), { kind: "thread", thread: "t9" }))).toMatchObject({
@@ -1225,13 +1271,13 @@ describe("pages", () => {
         (
           await put(pea("t9"), {
             kind: "pinned",
-            key: fixtureDocumentKey({ session: "S2", openId: "B" }),
+            key: docB,
           })
         ).status,
       ).toBe(200);
       expect(JSON.parse(await readFile(join(state, "todo", "binding.json"), "utf8"))).toEqual({
         slots: {
-          default: { kind: "pinned", key: fixtureDocumentKey({ session: "S2", openId: "B" }) },
+          default: { kind: "pinned", key: docB },
         },
         // Pea set it, so it is no person's consent to the Page's ReadOnly scripts.
         boundBy: { default: "agent" },
@@ -1245,7 +1291,7 @@ describe("pages", () => {
       bind();
       const { as, forwarded } = await host([session("S1")]);
       await as(human).put("/pe/pages/todo/binding", { kind: "thread", thread: "t1" });
-      heads.t1 = grantedHead(docA);
+      heads.t1 = grantedHead(lifeA);
       expect(await code(await as(pea("t2")).post("/pages/todo/act", { key: "k" }))).toMatchObject({
         code: "page.binding-not-yours",
       });
@@ -1266,9 +1312,9 @@ describe("pages", () => {
       binding: { kind: "thread", thread: "t1-abcdef-123" },
       resolution: {
         kind: "resolved",
-        target: { kind: "document", ref: { session: "s1", openId: "d1" } },
+        target: { kind: "document", key: fixtureDocumentKey("s1/d1") },
       },
-      document: { session: "s1", openId: "d1", title: "Project A MEP" },
+      document: { key: fixtureDocumentKey("s1/d1"), title: "Project A MEP" },
       write: { kind: "thread", thread: "t1-abcdef-123" },
     };
     type Answer = (url: URL, init: RequestInit) => Response | Promise<Response> | undefined;
@@ -1590,7 +1636,14 @@ describe("pages", () => {
         names?: string[],
       ) => Promise<Record<string, unknown>>;
 
-      const answer = await diff({ script: "heals/taps.csx", input: { tight: true } }, ["Loss"]);
+      const expectedDocument = {
+        key: resolved.document.key,
+        fence: fixtureFence({ openId: "s1-fixture" }),
+      };
+      const answer = await diff(
+        { expectedDocument, script: "heals/taps.csx", input: { tight: true } },
+        ["Loss"],
+      );
 
       const posts = sent
         .filter((one) => one.method === "POST" && /\/(act|call)$/.test(one.url))
@@ -1598,6 +1651,7 @@ describe("pages", () => {
           (one) =>
             one.body as {
               key: string;
+              expectedDocument: typeof expectedDocument;
               input?: { permissionMode?: string };
               request?: { query: { elementIds: number[] } };
             },
@@ -1607,6 +1661,7 @@ describe("pages", () => {
           (one) => one.input?.permissionMode ?? one.request?.query.elementIds ?? "declared",
         ),
       ).toEqual(["ReadOnly", [1, 2], "declared", [3, 1]]);
+      expect(posts.map((post) => post.expectedDocument)).toEqual(Array(4).fill(expectedDocument));
       expect(answer).toMatchObject({
         data: { healed: 1 },
         changes: { undo: "Pe script: heal", kept: true },
@@ -1633,7 +1688,7 @@ describe("pages", () => {
       // read before has no rows; one the Page named in `expect` was read before and has them.
       dryFails = true;
       wrote = false;
-      const blind = await diff({ script: "heals/taps.csx" }, ["Loss"]);
+      const blind = await diff({ expectedDocument, script: "heals/taps.csx" }, ["Loss"]);
       expect(blind.dry).toMatchObject({
         ran: false,
         why: expect.stringContaining("script-owned transaction"),
@@ -1641,7 +1696,9 @@ describe("pages", () => {
       expect(blind).toMatchObject({ unread: 1, changes: { kept: true } });
       expect((blind.rows as { id: number }[]).map((row) => row.id)).toEqual([3, 3]);
       wrote = false;
-      const aimed = await diff({ script: "heals/taps.csx", expect: [1] }, ["Loss"]);
+      const aimed = await diff({ expectedDocument, script: "heals/taps.csx", expect: [1] }, [
+        "Loss",
+      ]);
       expect(aimed).toMatchObject({ unread: 0, dry: { ran: false } });
       expect(aimed.rows).toContainEqual({
         id: 1,
@@ -1794,7 +1851,7 @@ describe("pages", () => {
       expect(paths).toEqual(
         expect.arrayContaining([
           "/pages/todo/target",
-          "/pe/capabilities?query=x&session=s1",
+          `/pe/capabilities?query=x&target=${encodeURIComponent(fixtureDocumentKey("s1/d1"))}`,
           "/pages/todo/call",
           "/pages/todo/state?after=0",
         ]),
@@ -1828,9 +1885,9 @@ describe("pages", () => {
     });
 
     it("pe.target is the host's resolution; a binding that names nothing refuses on the page, never a pick", async () => {
+      // ADR 0060: a page reads its document's key and title; no session and no openId.
       expect(await (await page()).pe.target!()).toEqual({
-        session: "s1",
-        openId: "d1",
+        key: fixtureDocumentKey("s1/d1"),
         title: "Project A MEP",
       });
       // The old selector form names nothing now, so it refuses instead of being ignored.

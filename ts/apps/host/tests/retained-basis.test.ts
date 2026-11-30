@@ -1,4 +1,7 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { mkdir, rm, rename, writeFile } from "node:fs/promises";
@@ -45,8 +48,9 @@ afterEach(async () => {
 });
 const identity = { build: "retained-basis-test", catalog: nativeCatalogIdentity() };
 const bounds = { maxBytes: 20_000_000, maxTakings: 100 };
-const scope = { bridgeSessionId: "bridge-a", openDocumentId: "open-a" };
-const ref = { session: scope.bridgeSessionId, openId: scope.openDocumentId };
+const ref = fixtureDocumentKey("C:/HVAC.rvt");
+const fence = fixtureFence({ openId: "open-a" });
+const scope = { bridgeSessionId: "bridge-a", documentKey: ref };
 const input: NativeReadInput = {
   key: "ducts.snapshot.roster",
   input: { selector: { kind: "roster" } },
@@ -54,9 +58,9 @@ const input: NativeReadInput = {
 };
 const actualTarget = {
   processIncarnation: { pid: 42, startedAt: 1000 },
-  openDocumentLifetime: { openId: ref.openId },
+  openDocumentLifetime: { key: ref, fence },
 };
-const row = { ...ref, key: fixtureDocumentKey(ref), address: addressSchema.parse("C:/HVAC.rvt") };
+const row = { key: ref, session: "bridge-a", fence, address: addressSchema.parse("C:/HVAC.rvt") };
 const value = Schema.decodeUnknownSync(Schema.Json)(snapshot);
 const temp = async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-retained-basis-"));
@@ -90,8 +94,8 @@ const producer = (counts: { reads: number }) =>
 const inventory = Layer.succeed(HostSessionInventory, {
   list: () => Effect.die("inventory not requested"),
   subscribe: () => () => {},
-  attachment: () => Effect.succeed({ sessionId: ref.session }),
-  session: () => Effect.succeed({ sessionId: ref.session }),
+  attachment: () => Effect.succeed({ sessionId: "bridge-a" }),
+  session: () => Effect.succeed({ sessionId: "bridge-a" }),
   document: () => Effect.succeed(row),
 });
 function router(
@@ -193,7 +197,12 @@ effectTest(
         value,
         nativeRequestId: "joined-native",
         nativeTakingId: id,
-        target: { session: ref.session, document: row.address, documentRef: ref },
+        target: {
+          session: "bridge-a",
+          document: row.address,
+          documentKey: ref,
+          ranOn: { key: ref, fence },
+        },
       });
       const consumed: string[] = [];
       const second = yield* owner
@@ -229,9 +238,10 @@ effectTest(
       });
       owner.changed({
         kind: "event",
-        sessionId: ref.session,
+        sessionId: "bridge-a",
         eventName: "document-changed",
-        payloadJson: JSON.stringify({ changedOpenIds: [ref.openId] }),
+        documents: [ref],
+        changedDocuments: [ref],
       });
       const stale = yield* owner
         .read(subject, Effect.die("A stale version must not acquire"), { version: first.version })
@@ -268,7 +278,7 @@ effectTest(
                   },
                   cost: {},
                   outcome: "native-acknowledged" as const,
-                  ranOn: null,
+                  ranOn: { key: ref, fence },
                 }),
               ),
               terminal: Deferred.await(nativeReady).pipe(Effect.as("native-acknowledged" as const)),
@@ -301,7 +311,7 @@ effectTest(
             freshnessGeneration: "g1",
             representation: "overview" as const,
           }),
-        read: () => reads.join(prepared, ref.session, row.key),
+        read: () => reads.join(prepared, "bridge-a", row.key),
       });
       // Both exact takings must be indexed before either link: choosing first/latest cannot pass.
       const observed = (taking: Taking) =>
@@ -440,7 +450,7 @@ test("same retained handler captures miss/hit and replays original version, nati
     version,
     nativeRequestId: "native-1",
     nativeTakingId: firstSet.find((taking) => taking.input.kind === "native")!.id,
-    target: { documentRef: ref },
+    target: { documentKey: ref },
   });
   await c.web.close();
   const reader = await run(openRecordingReader(c.dir, identity, bounds));
@@ -457,7 +467,7 @@ test("same retained handler captures miss/hit and replays original version, nati
       expect(answer.status, await answer.clone().text()).toBe(200);
       expect(answer.headers.get(NATIVE_BODY_VERSION_HEADER)).toBe(version);
       expect(answer.headers.get("x-pe-native-request-id")).toBe("native-1");
-      expect(answer.headers.get("x-pe-resolved-session")).toBe(ref.session);
+      expect(answer.headers.get("x-pe-resolved-session")).toBe("bridge-a");
       expect(answer.headers.get("x-pe-reading-reused")).toBe(String(index > 0));
       expect(await answer.json()).toEqual(await first.clone().json());
       expect((await web.post({ [DUCTS_REFRESH_HEADER]: version })).status).toBe(409);
@@ -513,9 +523,10 @@ test("admitted stale validation keeps its typed refusal through capture, cold re
       expect(c.takes).toHaveLength(before); // admission denies before any basis capture
       c.owner.changed({
         kind: "event",
-        sessionId: ref.session,
+        sessionId: "bridge-a",
         eventName: "document-changed",
-        payloadJson: JSON.stringify({ changedOpenIds: [ref.openId] }),
+        documents: [ref],
+        changedDocuments: [ref],
       });
       if (mode === "io") {
         await rename(join(c.dir, "takings.jsonl"), join(c.dir, "saved-takings.jsonl"));
@@ -580,9 +591,10 @@ test("document invalidation during durable basis observation never publishes rea
     expect(frames, JSON.stringify(c.writer.capture.truncated())).not.toContain("ready");
     c.owner.changed({
       kind: "event",
-      sessionId: ref.session,
+      sessionId: "bridge-a",
       eventName: "document-changed",
-      payloadJson: JSON.stringify({ changedOpenIds: [ref.openId] }),
+      documents: [ref],
+      changedDocuments: [ref],
     });
     expect(frames.at(-1), JSON.stringify(frames)).toBe("stale");
     gate.resolve();
@@ -611,7 +623,7 @@ test("foreign native binding, corrupt basis target/version and missing basis ref
         v.nativeTakingId = basisTaking.id;
       },
       (v: any) => {
-        v.target.documentRef.openId = "foreign";
+        v.target.ranOn.fence.openId = "foreign";
       },
       (v: any) => {
         v.version = "";
@@ -759,7 +771,12 @@ test("a retained roster can reacquire after the earlier native read retires", as
         Effect.succeed({
           value,
           nativeRequestId: "after-terminal",
-          target: { session: ref.session, document: row.address, documentRef: ref },
+          target: {
+            session: "bridge-a",
+            document: row.address,
+            documentKey: ref,
+            ranOn: { key: ref, fence },
+          },
         }),
       ),
     ),
@@ -786,12 +803,13 @@ test("a fresh roster reader can reacquire after the Revit queue recovers and Sav
   await expect(run(owner.read(subject, Effect.fail(refusal)))).rejects.toBe(refusal);
 
   owner.changed({
-    sessionId: ref.session,
+    sessionId: "bridge-a",
     kind: "state-sync",
     prevDocTitle: "A",
     docTitle: "C",
     docChanged: true,
-    openDocumentIds: [ref.openId],
+    documents: [ref],
+    closedDocuments: [],
   });
   const frames: string[] = [];
   const stop = owner.observe(subject, (frame) => frames.push(frame.state));
@@ -804,9 +822,10 @@ test("a fresh roster reader can reacquire after the Revit queue recovers and Sav
             value,
             nativeRequestId: "after-queue-recovery",
             target: {
-              session: ref.session,
+              session: "bridge-a",
               document: addressSchema.parse("C:/C.rvt"),
-              documentRef: ref,
+              documentKey: ref,
+              ranOn: { key: ref, fence },
             },
           }),
         ),
@@ -816,6 +835,44 @@ test("a fresh roster reader can reacquire after the Revit queue recovers and Sav
   } finally {
     stop();
   }
+});
+
+test("a same-key reopen acquires a fresh retained body after close", async () => {
+  const owner = new RetainedReadings();
+  const subject = retainedCallSubject(input);
+  const acquire = (id: string, on = fence) =>
+    run(
+      owner.read(
+        subject,
+        Effect.succeed({
+          value,
+          nativeRequestId: id,
+          target: {
+            session: "bridge-a",
+            document: row.address,
+            documentKey: ref,
+            ranOn: { key: ref, fence: on },
+          },
+        }),
+      ),
+    );
+  await expect(acquire("before-close")).resolves.toMatchObject({ reused: false });
+  owner.changed({
+    sessionId: "bridge-a",
+    kind: "state-sync",
+    documents: [],
+    closedDocuments: [ref],
+  });
+  owner.changed({
+    sessionId: "bridge-a",
+    kind: "state-sync",
+    documents: [ref],
+    openedDocuments: [ref],
+  });
+  await expect(acquire("after-reopen", { ...fence, openId: "new-open" })).resolves.toMatchObject({
+    nativeRequestId: "after-reopen",
+    reused: false,
+  });
 });
 
 test("invalidation during deferred basis capture fences ready publication", async () => {
@@ -831,9 +888,10 @@ test("invalidation during deferred basis capture fences ready publication", asyn
         value,
         nativeRequestId: "fenced-native",
         target: {
-          session: ref.session,
+          session: "bridge-a",
           document: row.address,
-          documentRef: ref,
+          documentKey: ref,
+          ranOn: { key: ref, fence },
         },
       }),
       { source: { beforeReady: () => Effect.promise(() => gate.promise) } },
@@ -842,7 +900,7 @@ test("invalidation during deferred basis capture fences ready publication", asyn
   const refused = expect(result).rejects.toMatchObject({ status: 409 });
   try {
     await expect.poll(() => frames.includes("loading")).toBe(true);
-    owner.refresh(ref);
+    owner.refresh({ key: ref });
     gate.resolve();
     await refused;
     expect(frames).not.toContain("ready");

@@ -23,7 +23,6 @@ import {
   type ReceiptFact,
   type ReceiptStamp,
   type ReceiptJoin,
-  type HarnessEvent,
 } from "@pe/agent-contracts";
 import { analyticsConfig, readOrCreateInstallId, writeFatalEvidence } from "@pe/runtime/analytics";
 import { isAnyOperationKey, isTsOnlyOperationKey } from "@pe/mcps/product-operations";
@@ -54,7 +53,6 @@ const eventFields = {
   bridge_queue: ["op", "phase", "queue_depth", "wait_ms"],
   ribbon_click: ["command_code"],
   palette_action: ["palette", "tab", "item_kind", "mode", "outcome"],
-  pea_turn: ["phase", "outcome", "fault_code", "duration_ms", "tool_count"],
   reading_timeout: ["reading_kind", "reading_leg", "elapsed_ms"],
   reading_failure: ["reading_kind", "reading_leg", "fault_code"],
   stream_fault: ["stream_kind", "fault_code", "elapsed_ms"],
@@ -195,17 +193,9 @@ export function projectReceipt(
         wait_ms: body.waitMs,
       };
       break;
+    // Retired: the session engine is the one record of runs. A retained row is never sent.
     case "turn":
-      event = "pea_turn";
-      properties = {
-        phase: body.phase,
-        outcome:
-          body.phase === "finished" ? "succeeded" : body.phase === "failed" ? "failed" : undefined,
-        fault_code: body.code,
-        duration_ms: body.durationMs,
-        tool_count: body.toolCount,
-      };
-      break;
+      return null;
     case "diagnostic": {
       if (
         (body.readingKind && !readings.has(body.readingKind)) ||
@@ -861,75 +851,6 @@ export async function acceptNativeProducer(
 }
 export function bindNativeProducers(exporter: ReceiptExporter) {
   return subscribeReceiptProducers((p) => exporter.track(acceptNativeProducer(exporter, p)));
-}
-
-type ThreadSnapshot = { id: string; title: string; events: readonly HarnessEvent[] };
-export function createThreadReceiptAdapter(
-  exporter: ReceiptExporter,
-  snapshot: () => readonly ThreadSnapshot[],
-) {
-  let tail = Promise.resolve();
-  const peaStamp = exporter.stamps.host
-    ? receiptStampSchema.parse({ ...exporter.stamps.host, component: "pea" })
-    : null;
-  const threadJoin = (id: string) => exporter.journal.opaqueId("thread", id);
-  const accept = (id: string, _title: string, event: HarnessEvent) => {
-    if (!["prompt", "turn_end", "error"].includes(event.kind)) return;
-    const failure = event.kind === "error" ? event.failure?.kind : undefined;
-    tail = tail
-      .then(async () => {
-        // A turn's end carries its span and tool count, read after the thread owner has initialized, never its words.
-        const ended = event.kind === "turn_end" || event.kind === "error" ? event : undefined;
-        const events = ended?.turnId
-          ? (snapshot()
-              .find((t) => t.id === id)
-              ?.events.filter((e) => e.seq <= ended.seq) ?? [])
-          : [];
-        const prompt = events.find((e) => e.kind === "prompt" && e.turnId === ended?.turnId);
-        const span =
-          ended && prompt
-            ? {
-                durationMs: elapsed(prompt.at, ended.at),
-                toolCount: events.filter(
-                  (e) =>
-                    e.kind === "update" &&
-                    e.turnId === ended.turnId &&
-                    e.update.sessionUpdate === "tool_call",
-                ).length,
-              }
-            : {};
-        const threadId = await threadJoin(id);
-        const turnId =
-          "turnId" in event && event.turnId
-            ? await exporter.journal.opaqueId("turn", `${id}:${event.turnId}`)
-            : undefined;
-        const requestId = await exporter.journal.opaqueId(
-          "request",
-          `${id}:turn:${"turnId" in event ? event.turnId : event.seq}`,
-        );
-        const body: ReceiptFact = {
-          kind: "turn",
-          phase:
-            event.kind === "prompt" ? "started" : event.kind === "turn_end" ? "finished" : "failed",
-          ...(event.kind === "error"
-            ? {
-                code: failure && failure !== "other" ? (`turn.${failure}` as const) : "turn.failed",
-              }
-            : {}),
-          ...span,
-        };
-        const sourceId = await exporter.journal.opaqueId("request", `${id}:event:${event.seq}`);
-        await exporter.record(
-          body,
-          { requestId, threadId, ...(turnId ? { turnId } : {}) },
-          peaStamp,
-          { id: sourceId, at: event.at },
-        );
-      })
-      .catch((error) => console.warn("Thread receipt persistence failed", error));
-    exporter.track(tail);
-  };
-  return { accept, hydrate: () => Promise.all(snapshot().map((t) => threadJoin(t.id))) };
 }
 
 export function recordUpdateFact(exporter: ReceiptExporter, fact: UpdateFact) {

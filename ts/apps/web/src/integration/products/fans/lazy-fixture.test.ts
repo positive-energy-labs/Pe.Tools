@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { expect, test, vi } from "vite-plus/test";
 import { module as fans } from "../../../../../../products/fans/web/route.ts";
@@ -13,8 +14,8 @@ test("a lazy fans fixture initializes its Value and Work without native reads", 
     {
       admission: testAdmission,
       fixture: "scene",
-      target: { kind: "document", ref: { session: "fixture", openId: "clinic" } },
-      work: { address: null, open: { session: "fixture", openId: "clinic" } },
+      target: { kind: "document", key: fixtureDocumentKey("fixture/clinic") },
+      work: { address: null },
       address: withTestHistory(),
       custody: { current: () => true },
     },

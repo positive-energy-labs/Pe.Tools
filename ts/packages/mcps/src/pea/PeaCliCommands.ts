@@ -1,6 +1,11 @@
 import { contextFetch } from "@pe/runtime/context";
 import { isPeRouteId, createPeClient } from "./product-catalog.generated.ts";
-import { readCapabilityIntent, runCapability, type AdmissionContext } from "../shared/admission.ts";
+import {
+  readCapabilityIntent,
+  resolveDocumentScope,
+  runCapability,
+  type AdmissionContext,
+} from "../shared/admission.ts";
 import { define } from "gunshi";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -48,7 +53,7 @@ export class PeaCliCommands {
       examples: [
         "pea host status",
         "pea host logs --target revit --tail 50",
-        "pea host call --key revit.context.summary --request {}",
+        "pea host call --key revit.context.summary --request {} --document-key <key>",
       ].join("\n"),
       subCommands: {
         status: this.hostStatusCommand(),
@@ -95,7 +100,6 @@ export class PeaCliCommands {
       args: {
         host: commonArgs.host,
         bridgeSessionId: commonArgs.bridgeSessionId,
-        openDocumentId: commonArgs.openDocumentId,
         actionId: commonArgs.actionId,
       },
       run: async (ctx) => {
@@ -171,7 +175,7 @@ export class PeaCliCommands {
         "pea find --kind document",
         "pea find --kind recent belmont",
         "pea find riser --json",
-        "pea find --mention doc:<session>/<openId>",
+        "pea find --mention doc:<document key>",
       ].join("\n"),
       run: async (ctx) => {
         // The URL is disclosed BEFORE the fetch (on stderr, so --json stays one object): a bare
@@ -215,7 +219,7 @@ export class PeaCliCommands {
       args: {
         host: commonArgs.host,
         bridgeSessionId: commonArgs.bridgeSessionId,
-        openDocumentId: commonArgs.openDocumentId,
+        documentKey: commonArgs.documentKey,
         actionId: commonArgs.actionId,
         key: {
           type: "string",
@@ -241,9 +245,7 @@ export class PeaCliCommands {
         if (!key) throw new Error("Provide --key <operation.key>.");
         const request = parseOptionalJson(ctx.values.request, ctx.values.requestFile);
         const context: AdmissionContext = {
-          hostBaseUrl: this.resolveHostBaseUrl(ctx.values.host),
-          bridgeSessionId: asOptionalString(ctx.values.bridgeSessionId),
-          openDocumentId: asOptionalString(ctx.values.openDocumentId),
+          ...this.documentScope(ctx.values),
           actionId: asOptionalString(ctx.values.actionId),
         };
         const routeId = key.replace(/^http:/, "");
@@ -270,9 +272,13 @@ export class PeaCliCommands {
         const intent = await readCapabilityIntent(key, context);
         if (intent.door === "call" && !intent.mutates) {
           // Operation reads keep `/call`'s enriched result, so --verbosity still means something.
-          const result = await this.createHostRpcCaller({
-            ...ctx.values,
-            bridgeSessionId: intent.session ?? context.bridgeSessionId,
+          // A keyed read sends the key alone; the host derives the session from its roster row.
+          const result = await new HostRpcCaller({
+            hostBaseUrl: context.hostBaseUrl,
+            documentKey: context.documentKey,
+            bridgeSessionId: context.documentKey
+              ? undefined
+              : (intent.session ?? context.bridgeSessionId),
           }).callOperation(key, request, parseOperationVerbosity(ctx.values.verbosity));
           console.log(JSON.stringify(result, null, 2));
           return;
@@ -331,7 +337,7 @@ export class PeaCliCommands {
         "pea script execute --file scratch\\Probe.cs",
         "pea script execute --file scratch\\Probe.cs --json",
         "pea script execute --source-path src\\SampleScript.cs",
-        "pea script execute --source-path src\\Fix.cs --permission-mode WriteTransaction",
+        "pea script execute --source-path src\\Fix.cs --permission-mode WriteTransaction --document-key <key>",
         "Get-Content .\\Probe.cs | pea script execute --stdin --source-name Probe.cs",
       ].join("\n"),
       run: async (ctx) => {
@@ -392,7 +398,6 @@ export class PeaCliCommands {
       args: {
         host: commonArgs.host,
         bridgeSessionId: commonArgs.bridgeSessionId,
-        openDocumentId: commonArgs.openDocumentId,
         actionId: commonArgs.actionId,
         requestId: {
           type: "string",
@@ -419,7 +424,6 @@ export class PeaCliCommands {
       args: {
         host: commonArgs.host,
         bridgeSessionId: commonArgs.bridgeSessionId,
-        openDocumentId: commonArgs.openDocumentId,
         actionId: commonArgs.actionId,
       },
       toKebab: true,
@@ -438,7 +442,10 @@ export class PeaCliCommands {
       description:
         "Create or update a Pe scripting pod workspace through the host: pod.json, project file, docs, and a sample entrypoint.",
       args: {
-        ...commonArgs,
+        host: commonArgs.host,
+        bridgeSessionId: commonArgs.bridgeSessionId,
+        actionId: commonArgs.actionId,
+        workspace: commonArgs.workspace,
       },
       toKebab: true,
       examples: ["pea script bootstrap", "pea script bootstrap --workspace panel-audit"].join("\n"),
@@ -503,14 +510,32 @@ export class PeaCliCommands {
     });
   }
 
+  /**
+   * The CLI's one document address is the key (ADR 0060). Reads send it alone; an act resolves it
+   * to the exact session, open id and fence at submit time, so a caller never types a lifetime.
+   */
+  private documentScope(values: Record<string, unknown>): AdmissionContext {
+    const hostBaseUrl = this.resolveHostBaseUrl(values.host);
+    const bridgeSessionId = asOptionalString(values.bridgeSessionId);
+    const documentKey = firstNonBlank(values.documentKey);
+    if (!documentKey) return { hostBaseUrl, bridgeSessionId };
+    if (bridgeSessionId)
+      throw new Error(
+        "Pass --document-key or --bridge-session-id, not both: the key's roster row names its session.",
+      );
+    return {
+      hostBaseUrl,
+      documentKey,
+      resolveTarget: () => resolveDocumentScope(documentKey, { hostBaseUrl }),
+    };
+  }
+
   private createScriptingTools(
     values: Record<string, unknown>,
     scriptTimeoutSeconds?: number,
   ): ScriptingTools {
     return new ScriptingTools({
-      hostBaseUrl: this.resolveHostBaseUrl(values.host),
-      bridgeSessionId: asOptionalString(values.bridgeSessionId),
-      openDocumentId: asOptionalString(values.openDocumentId),
+      ...this.documentScope(values),
       actionId: asOptionalString(values.actionId),
       timeoutMs: scriptClientTimeoutMs(scriptTimeoutSeconds),
       workspaceKey: this.resolveWorkspaceKey(values.workspace),
@@ -521,10 +546,11 @@ export class PeaCliCommands {
     values: Record<string, unknown>,
     scriptTimeoutSeconds?: number,
   ): HostRpcCaller {
+    const { hostBaseUrl, bridgeSessionId, documentKey } = this.documentScope(values);
     return new HostRpcCaller({
-      hostBaseUrl: this.resolveHostBaseUrl(values.host),
-      bridgeSessionId: asOptionalString(values.bridgeSessionId),
-      openDocumentId: asOptionalString(values.openDocumentId),
+      hostBaseUrl,
+      bridgeSessionId,
+      documentKey,
       requestId: asOptionalString(values.actionId),
       ...(scriptTimeoutSeconds != null
         ? { timeoutMs: scriptClientTimeoutMs(scriptTimeoutSeconds) }
@@ -546,9 +572,10 @@ const commonArgs = {
     type: "string",
     description: "Original action ID. Reuse for receipt replay, never replace an unknown attempt.",
   },
-  openDocumentId: {
+  documentKey: {
     type: "string",
-    description: "Exact open document lifetime required by document operations.",
+    description:
+      "DocumentKey of the open document to act on, as `pea find --kind document` prints it. The only document address; the session, lifetime and fence are resolved from the live roster.",
   },
   host: {
     type: "string",
@@ -558,7 +585,8 @@ const commonArgs = {
   },
   bridgeSessionId: {
     type: "string",
-    description: "Optional TS host bridge session id.",
+    description:
+      "Revit session for a command that names no document. A document command takes --document-key instead.",
   },
   workspace: {
     type: "string",

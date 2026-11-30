@@ -1,4 +1,4 @@
-import type { Address, DocumentRef, ExecutionTarget } from "@pe/agent-contracts";
+import type { Address, ExecutionTarget } from "@pe/agent-contracts";
 import type { AdmissionPort } from "./admission-port";
 import { routerEntryToken, type EntryHistory } from "./router-entry-history";
 import type { AdmissionEntry } from "./admission";
@@ -28,7 +28,7 @@ export type PlaceInput = Readonly<{
   address: AdmittedAddressPort;
   fixture: string | null;
   target: ExecutionTarget | null;
-  work: Readonly<{ address: Address | null; open: DocumentRef | null }>;
+  work: Readonly<{ address: Address | null }>;
   custody: Readonly<{ current(): boolean }>;
   recordedPage?: Readonly<Record<string, unknown>>;
   history?: import("./history.ts").HistorySnapshot;

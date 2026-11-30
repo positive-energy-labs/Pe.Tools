@@ -14,7 +14,13 @@ import {
 } from "@pe/host-internal/bridge";
 import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
 
-import { admittedRouteEntries, addressSchema } from "@pe/agent-contracts";
+import {
+  admittedRouteEntries,
+  addressSchema,
+  documentKeySchema,
+  sameOpenFence,
+  type DocumentKey,
+} from "@pe/agent-contracts";
 import { linkedCatalog } from "@pe/mcps/product-catalog";
 import { catalogCommandContext } from "@pe/host-internal/catalog-command-context";
 import { StepFailure } from "@pe/host-internal/command-executor";
@@ -32,7 +38,7 @@ import {
   PROGRESS_EVENT,
 } from "./action-dispatch.ts";
 import { ActionJournalService } from "./receipt-services.ts";
-import { receiptProducerSchema, type ReceiptProducer } from "@pe/agent-contracts";
+import { receiptProducerSchema, type OpenFence, type ReceiptProducer } from "@pe/agent-contracts";
 import { runtimeOwnerRejection } from "@pe/host-contracts/service-identity";
 import { hostOwnership } from "./host-ownership.ts";
 /** Decode native inventory once: detached PathName values are labels, not file addresses. */
@@ -74,16 +80,57 @@ export function commandLeafRefusal(
     : `Command '${command ?? "(none)"}' does not declare Internal leaf '${operationKey}'`;
 }
 
+const rosterKeys = (state: Pick<BridgeStateSnapshot, "openDocuments">) =>
+  state.openDocuments.flatMap((row) => documentKeySchema.safeParse(row.key).data ?? []);
+function removedLifetimes(from: BridgeStateSnapshot, to: BridgeStateSnapshot) {
+  return rosterKeys({
+    openDocuments: from.openDocuments.filter(
+      (before) =>
+        !to.openDocuments.some(
+          (after) =>
+            after.key === before.key &&
+            after.openId === before.openId &&
+            (before.fence && after.fence
+              ? sameOpenFence(before.fence, after.fence)
+              : before.fence == null && after.fence == null),
+        ),
+    ),
+  });
+}
+
+/**
+ * An unreadable list means any document of the session may have changed.
+ */
+function changedDocuments(payloadJson: string | null | undefined) {
+  try {
+    return (
+      documentKeySchema
+        .array()
+        .transform((keys) => ({ changedDocuments: keys }))
+        .safeParse(JSON.parse(payloadJson ?? "{}")?.changedDocumentKeys).data ?? {}
+    );
+  } catch {
+    return {};
+  }
+}
+
 /** Read door: native dispatch refuses document writes without an act. */
 export function readBridge<A = unknown>(
   bridge: RevitBridge["Service"],
-  target: { session: string; openId?: string | null },
+  target: { session?: string; key: DocumentKey | null; fence?: OpenFence },
   key: string,
   input: unknown,
   requestId?: string,
 ) {
   return bridge
-    .invoke(key, input, null, target.session, target.openId ?? null, requestId, { kind: "unkeyed" })
+    .invoke(
+      key,
+      input,
+      target.key && target.fence ? { key: target.key, fence: target.fence } : null,
+      target.session,
+      target.key ? { kind: "key", key: target.key } : { kind: "none" },
+      requestId,
+    )
     .pipe(
       Effect.map(({ value }) => value as A),
       Effect.mapError((error) => {
@@ -255,6 +302,7 @@ export const RevitBridgeLive = Layer.effect(
         current === connection ? ([true, null] as const) : ([false, current] as const),
       );
       if (!lost) return;
+      yield* dispatcher.notifyFleetChange;
       for (const request of (yield* Ref.get(session.requests)).values())
         if (request.phase === "dispatched" && !(yield* Deferred.isDone(request.reply)))
           yield* Effect.promise(() => recordNativeUncertainty(request.requestId, "lost-response"));
@@ -262,6 +310,7 @@ export const RevitBridgeLive = Layer.effect(
         sessionId: session.sessionId,
         kind: "disconnected",
         docTitle: (yield* Ref.get(session.state)).activeDocumentTitle ?? null,
+        documents: rosterKeys(yield* Ref.get(session.state)),
       });
       yield* settleLoss(session);
     });
@@ -377,6 +426,7 @@ export const RevitBridgeLive = Layer.effect(
               session = registered;
             }
             connection = attachment;
+            yield* dispatcher.notifyFleetChange;
             yield* Ref.set(lastRegistrationRefusal, null);
             yield* send({
               kind: "RegistrationAck",
@@ -386,6 +436,7 @@ export const RevitBridgeLive = Layer.effect(
               sessionId,
               kind: "connected",
               docTitle: registration.state.activeDocumentTitle ?? null,
+              documents: rosterKeys(yield* Ref.get(session.state)),
             });
             // Re-adoption: a request inFlight lists is still held, because the carried-over session
             // keeps it dispatched and its worker reconciling. Only replayed terminals act here.
@@ -427,10 +478,13 @@ export const RevitBridgeLive = Layer.effect(
               const prevState = yield* Ref.get(session.state);
               const nextState = decodeInventoryState(frame.stateSync.state);
               yield* Ref.set(session.state, nextState);
+              yield* dispatcher.notifyFleetChange;
               yield* emit({
                 sessionId: session.sessionId,
                 kind: "state-sync",
-                openDocumentIds: nextState.openDocuments.map((document) => document.openId),
+                documents: rosterKeys(nextState),
+                closedDocuments: removedLifetimes(prevState, nextState),
+                openedDocuments: removedLifetimes(nextState, prevState),
                 docTitle: nextState.activeDocumentTitle ?? null,
                 ...(prevState.activeDocumentKey !== nextState.activeDocumentKey
                   ? { docChanged: true, prevDocTitle: prevState.activeDocumentTitle ?? null }
@@ -511,6 +565,10 @@ export const RevitBridgeLive = Layer.effect(
                 kind: "event",
                 eventName: frame.event.eventName,
                 payloadJson: frame.event.payloadJson,
+                documents: rosterKeys(yield* Ref.get(session.state)),
+                ...(frame.event.eventName === "document-changed"
+                  ? changedDocuments(frame.event.payloadJson)
+                  : {}),
               });
             return;
           }

@@ -21,7 +21,7 @@ import { type PeaRuntimeCapabilities } from "@pe/runtime";
 import { Context, Deferred, Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { readFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer, maxHeaderSize, type Server } from "node:http";
 import { join } from "node:path";
 import { hostLoadedFamilies } from "../../../packages/mcps/src/pea/families-admission.ts";
 import { RevitBridge } from "@pe/host-internal/bridge";
@@ -36,7 +36,6 @@ import { demoRoutes } from "./demo-owner.ts";
 import { deviceRoutes } from "./device-routes.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
 import { FamiliesReader } from "./families-reader.ts";
-import { Spawner } from "./harness/spawner.ts";
 import {
   adminShutdownRoute,
   adminWindowRoute,
@@ -344,19 +343,24 @@ function liveHttpLive(options: HttpLiveOptions) {
   const devices =
     options.devices ?? createDevices(devicesKind.in(hostState(), hostOwnership.serviceName));
   bindControl({ deviceThread: (device) => devices.active(device).thread });
-  const identity = requestIdentityLayer({
-    devices,
-    port,
-    // Read on each request's fiber: the dev frontend's URL settles after the layer is built.
-    frontendOrigin: options.webUrl
-      ? Deferred.poll(options.webUrl).pipe(
-          Effect.flatMap(
-            Option.match({ onNone: () => Effect.succeed(undefined), onSome: (url) => url }),
-          ),
-        )
-      : Effect.succeed(undefined),
-    share,
-  }).pipe(Layer.provide(peApiErrorsLayer));
+  const identity = Layer.unwrap(
+    Effect.map(ReceiptExport, (telemetry) =>
+      requestIdentityLayer({
+        devices,
+        port,
+        telemetry,
+        // Read on each request's fiber: the dev frontend's URL settles after the layer is built.
+        frontendOrigin: options.webUrl
+          ? Deferred.poll(options.webUrl).pipe(
+              Effect.flatMap(
+                Option.match({ onNone: () => Effect.succeed(undefined), onSome: (url) => url }),
+              ),
+            )
+          : Effect.succeed(undefined),
+        share,
+      }),
+    ),
+  ).pipe(Layer.provide(peApiErrorsLayer));
 
   const webUrl = options.webUrl;
   const webRoot = options.webRoot;
@@ -438,6 +442,8 @@ function liveHttpLive(options: HttpLiveOptions) {
     Layer.provideMerge(
       HttpRouter.serve(
         AppRoutes.pipe(Layer.provide(identity), nativeReadRoot(SdkDriverLive, options.inputs)),
+        // T3 delegated session IDs exceed the router's default 100-character parameter limit.
+        { routerConfig: { maxParamLength: maxHeaderSize } },
       ).pipe(Layer.provideMerge(ServerLive)),
     ),
     Layer.provide(NodeHttpClient.layerUndici),
@@ -447,7 +453,6 @@ function liveHttpLive(options: HttpLiveOptions) {
     Layer.provide(Layer.succeed(HostLifecycle, options.lifecycle)),
     Layer.provide(UpdateLive),
     Layer.provide(RunRegistry.layer),
-    Layer.provide(Spawner.live),
     Layer.provide(CaptureStore.layer()),
     Layer.provide(builtinFileLayer()),
     Layer.provide(PictureCaptureStore.layer()),

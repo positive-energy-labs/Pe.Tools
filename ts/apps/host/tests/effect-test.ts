@@ -15,9 +15,7 @@ import { HostDocumentMarks } from "../src/document-marks.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import type { ReceiptStamp } from "@pe/agent-contracts";
 import { makeCallRoute } from "../src/call-route.ts";
-import * as adapter from "../src/harness/adapter.ts";
-import { Spawner } from "../src/harness/spawner.ts";
-import { NodeCrypto, NodeServices } from "@effect/platform-node";
+import { NodeServices } from "@effect/platform-node";
 import { FetchHttpClient } from "effect/http";
 import { Cause, Context, Effect, Exit, Layer, Logger, References, Scope } from "effect";
 import { TestClock } from "effect/testing";
@@ -26,7 +24,6 @@ import { FamiliesReader } from "../src/families-reader.ts";
 import { RevitBridge, type BridgeSessionView } from "@pe/host-internal/bridge";
 import { RevitBridgeDetached } from "../src/bridge.ts";
 import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
-import { HarnessThreads, type HarnessThreadsOptions } from "../src/harness/threads.ts";
 import { CaptureStore } from "../src/observation-store.ts";
 import {
   MachineOwner,
@@ -107,23 +104,12 @@ const testScoped = <S, E>(layer: Layer.Layer<S, E>) => {
   return Effect.runSync(Layer.buildWithScope(layer, scope));
 };
 
-/**
- * {@link RunRegistry} for Promise tests: the live layer, built in a scope the running test closes
- * (a module-level fixture's scope lives with its worker). Closing it closes every registered run.
- */
-export const registryService = (): RunRegistry["Service"] => {
-  return Context.get(
-    testScoped(RunRegistry.layer.pipe(Layer.provide(NodeCrypto.layer))),
-    RunRegistry,
-  );
-};
-
 /** {@link RevitBridgeDetached} as a value, built in a scope the running test closes. */
 type BridgeFixture = RevitBridge["Service"];
 type InvokeFixture = BridgeFixture["invoke"];
 type InvokeResult = Effect.Success<ReturnType<InvokeFixture>>;
-type FixtureTarget = Omit<InvokeResult["target"], "documentKey"> &
-  Partial<Pick<InvokeResult["target"], "documentKey">>;
+type FixtureTarget = Omit<InvokeResult["target"], "documentKey" | "ranOn"> &
+  Partial<Pick<InvokeResult["target"], "documentKey" | "ranOn">>;
 export const detachedBridge = ({
   invoke,
   ...overrides
@@ -145,7 +131,11 @@ export const detachedBridge = ({
                 invoke(...args).pipe(
                   Effect.map(({ value, target }) => ({
                     value,
-                    target: { ...target, documentKey: target.documentKey ?? null },
+                    target: {
+                      ...target,
+                      documentKey: target.documentKey ?? null,
+                      ranOn: target.ranOn ?? null,
+                    },
                   })),
                 ),
             }
@@ -180,7 +170,12 @@ export const sessionView = ({
   ...view
 }: Omit<BridgeSessionView, "state"> & {
   state?: Partial<Omit<BridgeStateSnapshot, "openDocuments">> & {
-    openDocuments: readonly (Partial<DocumentView> & { openId: string })[];
+    // A fixture document names its own stable key (or the address that stands as one); nothing
+    // derives a key from the session or the open lifetime, so a simulated reopen keeps the key.
+    openDocuments: readonly (Partial<DocumentView> & { openId: string } & (
+        | { key: DocumentView["key"] }
+        | { address: string }
+      ))[];
   };
 }): BridgeSessionView => ({
   ...view,
@@ -193,45 +188,18 @@ export const sessionView = ({
       isFamilyDocument: false,
       isActive: false,
       projectHome: null,
-      key: fixtureDocumentKey(
-        document.address ?? { session: view.sessionId ?? undefined, openId: document.openId },
-      ),
-      fence: fixtureFence({ session: view.sessionId ?? undefined, openId: document.openId }),
+      ...("address" in document && document.address
+        ? { key: fixtureDocumentKey(document.address) }
+        : {}),
+      fence: fixtureFence({ openId: document.openId }),
       ...document,
     })),
   },
 });
 
 /** A fresh synchronous run registry. */
-export const testRegistry = (): RunRegistry["Service"] => registryService();
-
-/**
- * {@link HarnessThreads} for Promise tests: the live layer over the node file system, built in a
- * scope the running test closes (which stops every harness child the store started). Building is
- * async because the replay is an Effect.
- */
-export const harnessThreads = async (
-  options: HarnessThreadsOptions,
-): Promise<HarnessThreads["Service"]> => {
-  const scope = Scope.makeUnsafe();
-  try {
-    // effect-edge: test-runner
-    onTestFinished(() => Effect.runPromise(Scope.close(scope, Exit.void)));
-  } catch {
-    // Outside a running test: a module fixture, closed with its worker.
-  }
-  // effect-edge: test-runner
-  const context = await Effect.runPromise(
-    Layer.buildWithScope(
-      HarnessThreads.layer(options).pipe(
-        Layer.provide(Spawner.live),
-        Layer.provide(NodeServices.layer),
-      ),
-      scope,
-    ),
-  );
-  return Context.get(context, HarnessThreads);
-};
+export const testRegistry = (): RunRegistry["Service"] =>
+  Context.get(testScoped(RunRegistry.layer), RunRegistry);
 
 /** {@link FamiliesReader} for Promise tests, built over the node services in a scope the test closes. */
 /** Pass `owned` to close the reader yourself; otherwise the running test closes it. */
@@ -317,11 +285,6 @@ export const machineOwner = (
   );
 };
 
-/** The live {@link Spawner} for Promise tests, owned like {@link captureStore}'s scope. */
-export const testSpawner = (): Spawner["Service"] => {
-  return Context.get(testScoped(Spawner.live), Spawner);
-};
-
 /**
  * {@link CaptureStore} for Promise tests: the live layer over `directory`, built in a scope the
  * running test closes. Two calls over one directory are two layers over the same files.
@@ -332,19 +295,6 @@ export const captureStore = (directory: string, apsCachePath?: string): Observat
     CaptureStore,
   );
 };
-
-/** A real adapter owned by the running test's scope. */
-export async function testAdapter(...args: Parameters<typeof adapter.openAdapter>) {
-  const scope = Scope.makeUnsafe();
-  // effect-edge: test-runner
-  onTestFinished(() => Effect.runPromise(Scope.close(scope, Exit.void)));
-  // effect-edge: test-runner
-  const services = await Effect.runPromise(Layer.buildWithScope(Spawner.live, scope));
-  // effect-edge: test-runner
-  return Effect.runPromiseWith(Context.add(services, Scope.Scope, scope))(
-    adapter.openAdapter(...args),
-  );
-}
 
 export const testDocumentMarks = (bridge: RevitBridge["Service"]) =>
   Context.get(

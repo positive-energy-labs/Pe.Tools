@@ -94,6 +94,42 @@ test("buffered reads retain capture headers", async () => {
     captureId: "a",
   });
 });
+test.each(["do", "script", "diff"])(
+  "pe.%s never borrows a newer fence for saved input",
+  async (door) => {
+    const newer = {
+      key: "model",
+      fence: { incarnationId: "process", openId: "second", keyEpoch: 0 },
+    };
+    const calls: { key: string; input: any }[] = [];
+    const { pe } = await page(async (key, input) => {
+      calls.push({ key, input });
+      if (key === "page.call")
+        return Response.json(
+          { notDispatched: true },
+          {
+            status: 409,
+            headers: { "x-pe-page-act": encodeURIComponent(JSON.stringify(newer)) },
+          },
+        );
+      if (key === "page.target")
+        return Response.json({ resolution: { target: { kind: "document", ...newer } } });
+      return Response.json({ state: "refused", message: "expectedDocument is required" });
+    });
+    const input = { savedElement: 42 };
+    const result =
+      door === "do"
+        ? pe.do("mutate", input)
+        : door === "script"
+          ? pe.script("Result(42);", { input })
+          : pe.diff({ script: "Result(42);", input }, []);
+    await expect(result).rejects.toThrow();
+    expect(calls.some(({ key }) => key === "page.target")).toBe(false);
+    expect(
+      calls.find(({ key }) => key === "page.act")?.input?.body?.expectedDocument,
+    ).toBeUndefined();
+  },
+);
 test.each([204, 205, 304])(
   "review: buffered text publication handles null-body status %s once",
   async (status) => {

@@ -25,7 +25,7 @@ function Samples({
   handles: readonly { elementId: number; uniqueId: string; displayName: string }[];
 }) {
   const refProps = useRevitSubjectProps();
-  const doc = useNativeObservation().scope?.documentKey ?? "unbound:ops";
+  const doc = useNativeObservation().scope?.document ?? "unbound:ops";
   const names = new Map(handles.map((h) => [h.elementId, h.displayName]));
   const uniqueIds = new Map(handles.map((h) => [h.elementId, h.uniqueId]));
   return (

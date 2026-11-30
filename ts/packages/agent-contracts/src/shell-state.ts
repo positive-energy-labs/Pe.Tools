@@ -2,7 +2,7 @@ import { z } from "zod";
 import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
 import { registerRowSchema } from "./notice-feed.ts";
 import { navigationSnapshotSchema } from "./navigation.ts";
-import { threadTabSchema } from "./harness-thread.ts";
+import { threadTabSchema } from "./places.ts";
 
 export const shellDomains = ["Machine", "Inventory", "Places", "Threads", "Work", "Runs"] as const;
 export type ShellDomain = (typeof shellDomains)[number];

@@ -1,6 +1,6 @@
 import {
   canonicalRouteInput,
-  documentRefSchema,
+  documentKeySchema,
   workKey,
   workKeySchema,
   shellTimelineArgsSchema,
@@ -28,6 +28,8 @@ export function readInvalidations(
   /** The Machine's InputClock (machine.ts `publish`): typed stamps, never parsed output. */
   subscribeMachine?: (stamped: (clock: ClockStamp) => void) => () => void,
   subscribeShellLog?: (changed: (entry: HostLogEntry) => void) => () => void,
+  /** The session engine's run views changed. */
+  subscribePeaSessions?: (changed: () => void) => () => void,
 ) {
   // Keep at most 4096 recently read inputs. A reintroduced key gets a fresh basis.
   const revisions = new Map<string, number>();
@@ -57,6 +59,9 @@ export function readInvalidations(
         shellTimelineLogFact(entry, shellTimelineArgsSchema.parse(args).document),
     );
   });
+  const stopPeaSessions = subscribePeaSessions?.(() =>
+    changed((name) => name === "shell-timeline"),
+  );
   let stopWork = () => {},
     stopMarks = () => {},
     stopMachine = () => {};
@@ -125,7 +130,7 @@ export function readInvalidations(
     revisions.delete(key);
     revisions.set(key, revision);
     if (name === "document-mark" && !recorded) {
-      const ref = documentRefSchema.parse(args),
+      const ref = documentKeySchema.parse(args),
         key = canonicalRouteInput(ref);
       if (!seenMarks.has(key))
         seenMarks.set(
@@ -158,6 +163,7 @@ export function readInvalidations(
       stopFiles?.();
       stopWork();
       stopShellLog?.();
+      stopPeaSessions?.();
       stopMarks();
       stopMachine();
       revisions.clear();

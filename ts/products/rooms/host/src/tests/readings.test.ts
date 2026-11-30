@@ -6,7 +6,7 @@ import { product, regionCode } from "@pe/rooms-contract/product";
 import { fixtureDocumentKey } from "../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import "../product.ts";
 
-const ref = { session: "s", openId: "snowdon" };
+const ref = fixtureDocumentKey("s/snowdon");
 const FLOOR = "8a0c1e3f-0000-4000-8000-000000000001-000026dc";
 const CEILING = "8a0c1e3f-0000-4000-8000-000000000001-0014edcd";
 const GONE = "8a0c1e3f-0000-4000-8000-000000000001-00715157";
@@ -30,7 +30,7 @@ const port = (native: Native, work: unknown = null, taken: string[] = []): Input
   async take(name, args) {
     taken.push(name);
     if (name === "document-mark") return { observedSince: 1, changedAt: null, generation: 0 };
-    if (name === "work-scope") return bindWork("takeoffs", fixtureDocumentKey(ref));
+    if (name === "work-scope") return bindWork("takeoffs", ref);
     if (name === "work") return work;
     if (name === "file:takeoff-capture") {
       kept.push(args);

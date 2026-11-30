@@ -58,8 +58,9 @@ test("file inputs retain the target pointer for project Catalogs", async () => {
         inventory: Layer.succeed(HostSessionInventory, {
           document: () =>
             Effect.succeed({
-              ...f.target.ref,
-              key: fixtureDocumentKey(f.target.ref),
+              key: f.target.key,
+              session: f.session,
+              fence: f.target.fence,
               address: null,
               projectHome: "Projects/Example",
             }),
@@ -92,7 +93,7 @@ test("file inputs retain the target pointer for project Catalogs", async () => {
     expect(value.value, JSON.stringify(value)).toBeTruthy();
     return value.value.data;
   };
-  expect(await take("home-file:Catalogs", f.target.ref)).toMatchObject({
+  expect(await take("home-file:Catalogs", f.target.key)).toMatchObject({
     findings: [expect.stringContaining("site")],
   });
 });

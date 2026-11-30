@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { nativeDispatchDeclaration } from "./command-registry.ts";
 import {
+  documentActTargetSchema,
   type Caller,
   type ExecutionTarget,
   nativePrincipals,
@@ -23,7 +24,7 @@ async function operationRows(bridge: RevitBridge["Service"], target: SdkSession)
     const { operations: rows } = await runSdkBoundary(
       readBridge<{ operations?: unknown[] }>(
         bridge,
-        { session: target.sessionId },
+        { session: target.sessionId, key: null },
         "host.ops.catalog",
         {},
       ),
@@ -112,20 +113,25 @@ export function gatewayTarget(
   key: string,
   needs: string,
   session?: SdkSession,
-  openDocumentId?: string,
+  documentKey?: string,
 ): Exclude<ExecutionTarget, { kind: "sdk-session" }> {
   if (isTsOnlyOperationKey(key)) return { kind: "host" };
   if (!session) throw refused("An SDK-resolved attachment is required");
   if (needs === "nothing" || needs === "session")
     return { kind: "session", session: session.sessionId };
-  const document = session.state?.openDocuments.find((doc) => doc.openId === openDocumentId);
+  const held = documentKey
+    ? (session.state?.openDocuments.filter((doc) => doc.key === documentKey) ?? [])
+    : [];
+  const document = held.length === 1 ? held[0] : undefined;
+  const act = documentActTargetSchema.safeParse({ key: document?.key, fence: document?.fence });
   if (
     !document ||
+    !act.success ||
     (needs === "family-document" && !document.isFamilyDocument) ||
     (needs === "project-document" && document.isFamilyDocument)
   )
     throw refused(
       "A matching exact open document lifetime is required; no active-document fallback",
     );
-  return { kind: "document", ref: { session: session.sessionId, openId: document.openId } };
+  return { kind: "document", ...act.data };
 }

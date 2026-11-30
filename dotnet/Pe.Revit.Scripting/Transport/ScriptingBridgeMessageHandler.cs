@@ -1,4 +1,5 @@
 using Autodesk.Revit.UI;
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Operations;
 using Pe.Revit.Scripting.Bootstrap;
 using Pe.Revit.Scripting.Execution;
@@ -97,11 +98,23 @@ public sealed class ScriptingBridgeMessageHandler : IExternalEventHandler, IDisp
         RevitDocument target,
         ModelWrite scope,
         CancellationToken cancellationToken
-    ) => this.EnqueueAsync(
-        "execute script",
-        () => this.ExecuteOnApiThread(request, target, cancellationToken, scope),
-        cancellationToken
-    );
+    ) {
+        // The bridge has just validated this opening on this turn. Carry that exact row across
+        // ExternalEvent instead of carrying the wrapper, whose key can change in place.
+        var act = target.Value.CaptureQueuedAct(ScriptTargetRefused);
+        return this.EnqueueAsync(
+            "execute script",
+            () => this.ExecuteOnApiThread(request,
+                new RevitDocument(act.ResolveQueuedAct(this.RequireUiApplication(), cancellationToken, ScriptTargetRefused)),
+                cancellationToken, scope),
+            cancellationToken
+        );
+    }
+
+    private static BridgeOperationException ScriptTargetRefused(string code) {
+        const string message = "The script's admitted document no longer resolves at its execution fence.";
+        return BridgeOperationExceptions.Conflict(message, [BridgeOperationExceptions.Issue("$", code, message, null)]);
+    }
 
     /// <summary>
     ///     Runs one script now on the calling Revit API thread, for a caller that already holds it

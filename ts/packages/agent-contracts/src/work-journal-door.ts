@@ -92,9 +92,9 @@ export type WorkFeedState =
       readonly to: WorkWriteAck["revision"];
     };
 
-declare const receiptCursor: unique symbol;
 /** Monotonic within one observation; never compare cursors across observations. */
-export type ReceiptCursor = number & { readonly [receiptCursor]: true };
+export const receiptCursorSchema = z.number().int().nonnegative().brand<"ReceiptCursor">();
+export type ReceiptCursor = z.output<typeof receiptCursorSchema>;
 
 /** Receipts are host-authored ActionStatus projections, never derived from a submission result in the
  * browser. The full ActionReceipt (steps, preparation, result) stays with the durable journal and HTTP.

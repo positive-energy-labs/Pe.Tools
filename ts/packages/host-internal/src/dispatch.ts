@@ -10,15 +10,15 @@ import { Clock, Context, Deferred, Effect, Exit, Queue, Ref, Schema } from "effe
 import { randomUUID } from "node:crypto";
 import type {
   DocumentActTarget,
-  DocumentRef,
+  DocumentKey,
   ShellActRefusal,
   ShellDispatchFence,
 } from "@pe/agent-contracts";
-import { documentActTargetSchema, documentKeySchema } from "@pe/agent-contracts";
-import { resolveDocumentAct } from "@pe/agent-contracts/target";
+import { documentActTargetSchema, documentKeySchema, sameOpenFence } from "@pe/agent-contracts";
+import { resolveDocumentKey } from "@pe/agent-contracts/target";
 import type { QueueHolder } from "@pe/agent-contracts/value";
 import type { nativeDispatchDeclaration } from "./native-declaration.ts";
-import type { BridgeReadSelection } from "./bridge.ts";
+import type { BridgeDocument } from "./bridge.ts";
 import type { ReadingDemand } from "./native-read.ts";
 import { isReadEffect } from "@pe/host-contracts/contracts";
 import type {
@@ -30,6 +30,9 @@ import type {
   ValidationIssue,
 } from "@pe/host-contracts/contracts";
 
+const matchesAct = (act: DocumentActTarget, row: BridgeStateSnapshot["openDocuments"][number]) =>
+  row.key === act.key && !!row.fence && sameOpenFence(row.fence, act.fence);
+type SentAct = { act: DocumentActTarget; sessionId?: string };
 type DispatchRefusal = { kind: "cancelled" | "refused"; message: string };
 /**
  * Owner ruling 5: who remembers a catalogued read's confirmed open. The journal sets it around an
@@ -117,7 +120,11 @@ export type Session = {
   readonly ended: Deferred.Deferred<void>;
 };
 
-type JobAnswer = { readonly value: unknown; readonly openDocumentId?: string | null };
+type JobAnswer = {
+  readonly value: unknown;
+  readonly documentKey: DocumentKey | null;
+  readonly ranOn: DocumentActTarget | null;
+};
 type JobState = "queued" | "running" | "sent" | "left";
 
 /**
@@ -129,9 +136,10 @@ type Job = {
   readonly operationKey: string;
   readonly payloadJson: string;
   readonly bytes: number;
-  readonly openDocumentId: string | undefined;
-  readonly targetDocumentKey: string | undefined;
+  readonly targetDocumentKey: DocumentKey | undefined;
   readonly act: DocumentActTarget | null;
+  readonly resend: boolean;
+  readonly rememberSend: boolean;
   readonly shellFence: { owner: ShellDispatchPort; fence: ShellDispatchFence } | undefined;
   readonly requestId: string;
   readonly demand?: ReadingDemand;
@@ -141,6 +149,7 @@ type Job = {
   readonly reply: Deferred.Deferred<BridgeResponse, BridgeError>;
   readonly result: Deferred.Deferred<JobAnswer, BridgeError | NoRevitSession>;
   readonly terminal: Deferred.Deferred<NativeOutcome>;
+  readonly retired: Deferred.Deferred<void>;
   readonly state: Ref.Ref<JobState>;
   /**
    * Set when the caller's answer fails but Revit may still own the dispatch: the request stays
@@ -171,6 +180,7 @@ export type BridgeRequest = {
   readonly requestId: string;
   readonly phase: "queued" | "dispatched" | "cancelled";
   readonly terminal?: Deferred.Deferred<NativeOutcome>;
+  readonly job?: Job;
   /** The connection epoch a dispatched request went out on. */
   readonly epoch?: number;
 };
@@ -320,9 +330,10 @@ const terminalResponse = (terminal: BridgeTerminal): BridgeResponse => {
   const message = `Revit finished this request after answering it (${terminal.outcome}); no payload was returned.`;
   return {
     requestId: terminal.requestId,
+    resolvedDocumentKey: null,
+    resolvedFence: null,
     ok: false,
     payloadJson: null,
-    openDocumentId: null,
     errorMessage: message,
     statusCode: terminal.outcome === "Cancelled" ? 499 : terminal.outcome === "Failed" ? 500 : 502,
     issues: [
@@ -437,6 +448,19 @@ export const makeDispatcher = (ports: DispatchPorts) =>
     const bridgeScope = yield* Effect.scope;
     const processAlive = yield* RevitProcessAlive;
     const sessions = yield* Ref.make(new Map<string, Session>());
+    // Caller-owned IDs can be resubmitted. Keep the original routing evidence even when the
+    // connection or document ends, including sends whose transport reports an uncertain failure.
+    const sentActs = new Map<string, SentAct>();
+    const priorSend = (id: string | undefined) => (id === undefined ? undefined : sentActs.get(id));
+    const fleetDeferred = new BridgeError("Fleet duplicate deferred dispatch", 409, {
+      notDispatched: true,
+    });
+    let fleetChanged = Deferred.makeUnsafe<void>();
+    const notifyFleetChange = Effect.sync(() => {
+      const previous = fleetChanged;
+      fleetChanged = Deferred.makeUnsafe<void>();
+      Deferred.doneUnsafe(previous, Effect.void);
+    });
     yield* Effect.addFinalizer(() => Ref.set(sessions, new Map()));
     const observeHolder = (id: string, notify: (holder: QueueHolder) => void) => {
       const registry = Ref.getUnsafe(sessions);
@@ -450,11 +474,13 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       notify(session.holder);
       return () => void session.holderListeners.delete(notify);
     };
-    const documentAddress = (ref: DocumentRef) => {
-      const session = Ref.getUnsafe(sessions).get(ref.session);
-      if (session && Ref.getUnsafe(session.connection))
-        return Ref.getUnsafe(session.state).openDocuments.find((row) => row.openId === ref.openId)
-          ?.address;
+    const documentAddress = (key: DocumentKey) => {
+      const rows = [...Ref.getUnsafe(sessions).values()].flatMap((session) =>
+        Ref.getUnsafe(session.connection)
+          ? Ref.getUnsafe(session.state).openDocuments.filter((row) => row.key === key)
+          : [],
+      );
+      return rows.length === 1 ? rows[0]!.address : undefined;
     };
     const setHolder = (session: Session, holder: QueueHolder) => {
       session.holder = holder;
@@ -473,6 +499,67 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       const session = bridgeSessionId ? (yield* Ref.get(sessions)).get(bridgeSessionId) : undefined;
       const connection = session ? yield* Ref.get(session.connection) : null;
       return session && connection ? { session, connection } : undefined;
+    });
+
+    /**
+     * The session an op runs in. A key picks the one attached roster row that holds it; a
+     * duplicate is refused, never settled by first match (ADR 0060). Without a key the caller
+     * names the session.
+     */
+    const sessionFor = Effect.fn("Dispatcher.sessionFor")(function* (
+      bridgeSessionId: string | undefined,
+      key: DocumentKey | undefined,
+    ) {
+      if (!key) {
+        const named = (yield* attached(bridgeSessionId))?.session;
+        return named ?? (yield* Effect.fail(new NoRevitSession()));
+      }
+      const live: Session[] = [];
+      for (const session of (yield* Ref.get(sessions)).values())
+        if (yield* Ref.get(session.connection)) live.push(session);
+      if (!live.length) return yield* Effect.fail(new NoRevitSession());
+      const holders = live.flatMap((session) =>
+        Ref.getUnsafe(session.state)
+          .openDocuments.filter((row) => row.key === key)
+          .map(() => session),
+      );
+      const refuse = (message: string) =>
+        Effect.fail(new BridgeError(message, 409, { notDispatched: true }));
+      if (holders.length > 1)
+        return yield* refuse("ambiguous: more than one open document holds this key");
+      const session = holders[0];
+      if (!session) return yield* refuse("document-closed: no open document holds this key");
+      if (bridgeSessionId && bridgeSessionId !== session.sessionId)
+        return yield* refuse("document-closed: the document is not open in the named session");
+      return session;
+    });
+
+    const sessionForAct = Effect.fn("Dispatcher.sessionForAct")(function* (
+      act: DocumentActTarget,
+      named: string | undefined,
+      prior: SentAct | undefined,
+    ) {
+      const live = [...(yield* Ref.get(sessions)).values()].filter((session) =>
+        Ref.getUnsafe(session.connection),
+      );
+      const session =
+        live.find((session) => session.sessionId === prior?.sessionId) ??
+        live.find((session) => session.sessionId === named) ??
+        live.find((session) =>
+          Ref.getUnsafe(session.state).openDocuments.some((row) => matchesAct(act, row)),
+        ) ??
+        (prior &&
+          (live.find((session) =>
+            Ref.getUnsafe(session.state).openDocuments.some(
+              (row) => row.fence?.incarnationId === act.fence.incarnationId,
+            ),
+          ) ??
+            live[0]));
+      if (session) return session;
+      if (!live.length || prior) return yield* new NoRevitSession();
+      return yield* new BridgeError("document-closed: the admitted document row is absent", 409, {
+        notDispatched: true,
+      });
     });
 
     /** Ends a session: its line fails unsent, and its id leaves the registry (if still its own). */
@@ -553,6 +640,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         "The Revit process incarnation ended before this request reached it.",
       );
       yield* Deferred.succeed(session.ended, undefined);
+      yield* notifyFleetChange;
     });
 
     /**
@@ -604,7 +692,6 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       session: Session,
       operationKey: string,
       payload: unknown,
-      openDocumentId: string | undefined,
       command: string | undefined,
       requestId = randomUUID(),
       // Set for a line job: its reply is reserved before it queues, so a cancel can fail it
@@ -614,7 +701,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       const reserved = job?.reply;
       const owed = job?.owed;
       const provenanceRefusal = ports.commandLeafRefusal(operationKey, command);
-      if (provenanceRefusal)
+      if (provenanceRefusal && !job?.resend)
         return yield* Effect.fail(new BridgeError(provenanceRefusal, 403, { notDispatched: true }));
       const reply = reserved ?? (yield* Deferred.make<BridgeResponse, BridgeError>());
       let dispatchedOn: Connection | undefined;
@@ -622,20 +709,24 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       // Checking that fence and changing the request phase are one atomic decision.
       while (true) {
         const fence = revocation;
-        if (reserved) yield* fence;
+        if (reserved && !job?.resend) yield* fence;
         if (reserved) {
           const live = (yield* Ref.get(sessions)).get(session.sessionId);
           if (live !== session || !(yield* Ref.get(session.connection)))
             return yield* Effect.fail(new NoRevitSession());
           const state = yield* Ref.get(session.state);
-          if (openDocumentId && !state.openDocuments.some((doc) => doc.openId === openDocumentId))
+          if (
+            job?.targetDocumentKey &&
+            !job.act &&
+            !state.openDocuments.some((doc) => doc.key === job.targetDocumentKey)
+          )
             return yield* Effect.fail(
-              new BridgeError("The selected document lifetime closed before dispatch", 409, {
+              new BridgeError("The selected document key closed before dispatch", 409, {
                 notDispatched: true,
               }),
             );
         }
-        if (reserved) {
+        if (reserved && !job?.resend) {
           const invalid = yield* Effect.promise(() => ports.bridgeValidateDispatch(requestId));
           if (invalid)
             return yield* Effect.fail(
@@ -646,9 +737,10 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         }
         // Dispatch is fenced by incarnation (this session object) and connection epoch: the
         // request records the epoch it goes out on, read in the same step that marks it dispatched.
-        const refusal = reserved
-          ? yield* Effect.promise(() => ports.bridgeDispatchRefusal(requestId))
-          : null;
+        const refusal =
+          reserved && !job?.resend
+            ? yield* Effect.promise(() => ports.bridgeDispatchRefusal(requestId))
+            : null;
         const connection = yield* Ref.get(session.connection);
         if (!connection) return yield* Effect.fail(new NoRevitSession());
         const phase = yield* Ref.modify(
@@ -659,9 +751,10 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             "cancelled" | "waiting" | "dispatched" | { refusal: DispatchRefusal },
             ReadonlyMap<string, BridgeRequest>,
           ] => {
-            if (requests.get(requestId)?.phase === "cancelled")
+            if (!job?.resend && requests.get(requestId)?.phase === "cancelled")
               return ["cancelled", requests] as const;
-            if (reserved && fence !== revocation) return ["waiting", requests] as const;
+            if (reserved && !job?.resend && fence !== revocation)
+              return ["waiting", requests] as const;
             if (refusal) return [{ refusal }, requests] as const;
             if (job?.demand && !job.demand.current()) return ["cancelled", requests] as const;
             const next = new Map(requests);
@@ -671,6 +764,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
               reply,
               phase: "dispatched",
               terminal: job?.terminal,
+              job,
               epoch: connection.epoch,
             });
             return ["dispatched", next] as const;
@@ -699,25 +793,52 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         // From here a Request frame may be on the wire: a stopped worker reports `unknown`.
         if (job) yield* Ref.set(job.state, "sent");
         let refusedAtSend: BridgeError | undefined;
+        let waitForFleet: Deferred.Deferred<void> | undefined;
         const beforeWrite = () => {
           const refuse = (message: string) =>
             (refusedAtSend = new BridgeError(message, 409, { notDispatched: true }));
           if (Ref.getUnsafe(session.connection) !== dispatchedOn)
             return refuse("The Revit connection moved before dispatch");
           if (job?.act) {
-            const resolved = resolveDocumentAct(
-              job.act,
-              Ref.getUnsafe(session.state).openDocuments,
-            );
-            if (resolved.kind !== "resolved" || resolved.document.openId !== job.openDocumentId)
-              return refuse("stale-fence: the document key or open fence moved before dispatch");
+            if (!job.resend) {
+              const act = job.act;
+              const local = Ref.getUnsafe(session.state).openDocuments;
+              const anotherProcess = [...Ref.getUnsafe(sessions).values()].some(
+                (candidate) =>
+                  candidate !== session &&
+                  Ref.getUnsafe(candidate.connection) &&
+                  Ref.getUnsafe(candidate.state).openDocuments.some((row) => row.key === act.key),
+              );
+              if (anotherProcess && local.some((row) => row.key === act.key)) {
+                waitForFleet = fleetChanged;
+                return (refusedAtSend = fleetDeferred);
+              }
+              if (!local.some((row) => matchesAct(act, row)))
+                return refuse(
+                  local.some((row) => row.key === act.key)
+                    ? "stale-fence: the admitted document row is absent"
+                    : "document-closed: the admitted document row is absent",
+                );
+            }
+            if (job.rememberSend && !job.resend)
+              sentActs.set(requestId, { act: job.act, sessionId: session.sessionId });
+          } else if (job?.targetDocumentKey) {
+            // The current connection and roster cuts are read together at the wire send gate.
+            const roster = [...Ref.getUnsafe(sessions).values()]
+              .filter((candidate) => Ref.getUnsafe(candidate.connection))
+              .flatMap((candidate) =>
+                Ref.getUnsafe(candidate.state).openDocuments.map((row) => ({ ...row, candidate })),
+              );
+            const resolved = resolveDocumentKey(job.targetDocumentKey, roster);
+            if (resolved.kind === "ambiguous")
+              return refuse("ambiguous: more than one open document holds this key");
+            if (resolved.kind !== "resolved" || resolved.document.candidate !== session)
+              return refuse("document-closed: the document is no longer open in the named session");
           }
           if (job?.shellFence) {
+            // Shell inventory contributes trace evidence at the send gate.
             const { owner, fence } = job.shellFence;
-            if (owner !== shellDispatch)
-              return refuse("The shell state owner moved before dispatch");
-            const rejected = owner.refusal(fence);
-            if (rejected) return refuse(`Shell dispatch refused: ${rejected.reason}`);
+            if (owner === shellDispatch) owner.refusal(fence);
           }
         };
         const delivered = yield* Effect.exit(
@@ -728,7 +849,6 @@ export const makeDispatcher = (ports: DispatchPorts) =>
                 requestId,
                 operationKey,
                 payloadJson,
-                openDocumentId,
                 derivedCommand: command,
                 targetDocumentKey: job?.targetDocumentKey,
                 targetDocumentFence: job?.act?.fence,
@@ -739,6 +859,16 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         );
         if (refusedAtSend) {
           if (job) yield* Ref.set(job.state, "running");
+          if (waitForFleet) {
+            // Hold the FIFO slot without claiming a dispatch. Stop can still cancel this job.
+            yield* Ref.update(session.requests, (requests) => {
+              const request = requests.get(requestId);
+              return request?.phase === "dispatched"
+                ? new Map(requests).set(requestId, { ...request, phase: "queued" })
+                : requests;
+            });
+            yield* Deferred.await(waitForFleet);
+          }
           return yield* Effect.fail(refusedAtSend);
         }
         if (Exit.isFailure(delivered)) {
@@ -754,7 +884,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
           );
         }
         if (owed) yield* Ref.set(owed, reply);
-        if (reserved)
+        if (reserved && !job?.resend)
           yield* Effect.tryPromise({
             // The stamp follows the send, so its absence alone never proves no send: the effect cannot exit before the
             // stamp commits or fails (a failed stamp is an uncertain StepFailure), and a crash here settles unknown on restart.
@@ -777,7 +907,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         if (owed && !isUnsettled(res)) yield* Ref.set(owed, null);
         if (!res.ok) {
           const state = yield* Ref.get(session.state);
-          const targetOpenId = res.openDocumentId ?? openDocumentId;
+          const targetKey = res.resolvedDocumentKey ?? job?.targetDocumentKey;
           const unsettled = isUnsettled(res);
           // Rule 11: the caller's answer fails now, but the native dispatch stays occupied.
           if (unsettled && owed) yield* Ref.set(owed, yield* awaitAgain(session, requestId, reply));
@@ -791,9 +921,9 @@ export const makeDispatcher = (ports: DispatchPorts) =>
                 : { dispatched: true as const }),
               resolvedTarget: {
                 session: session.sessionId,
-                document: targetOpenId
-                  ? (state.openDocuments.find((document) => document.openId === targetOpenId)
-                      ?.address ?? null)
+                document: targetKey
+                  ? (state.openDocuments.find((document) => document.key === targetKey)?.address ??
+                    null)
                   : null,
               },
             }),
@@ -801,15 +931,14 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         }
         return {
           value: yield* decodePayloadJson(res.payloadJson),
-          openDocumentId: res.openDocumentId,
+          documentKey: documentKeySchema.safeParse(res.resolvedDocumentKey).data ?? null,
+          ranOn:
+            documentActTargetSchema.safeParse({
+              key: res.resolvedDocumentKey,
+              fence: res.resolvedFence,
+            }).data ?? null,
         };
-      }).pipe(
-        Effect.ensuring(
-          Effect.flatMap(owed ? Ref.get(owed) : Effect.succeed(null), (pending) =>
-            pending ? Effect.void : releaseRequest(session, requestId),
-          ),
-        ),
-      );
+      }).pipe(Effect.ensuring(job ? Effect.void : releaseRequest(session, requestId)));
     });
 
     const releaseRequest = (session: Session, requestId: string) =>
@@ -881,7 +1010,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
               }`,
             );
         }
-      }).pipe(Effect.ensuring(releaseRequest(session, job.requestId)));
+      });
 
     // Ids a revoke named before their request reached this registry: a begun step may still be
     // validating when the revoke lands. Such a request is refused the moment it queues.
@@ -908,6 +1037,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
           return [true, next] as const;
         });
         if (cancelled) {
+          yield* notifyFleetChange;
           const jobs = yield* Effect.sync(() => {
             const all: Job[] = [];
             for (let n = Queue.sizeUnsafe(session.line); n > 0; n--) {
@@ -953,7 +1083,8 @@ export const makeDispatcher = (ports: DispatchPorts) =>
     const cancelRequest = Effect.fn("Dispatcher.cancelRequest")(function* (requestId: string) {
       for (const session of (yield* Ref.get(sessions)).values()) {
         const request = (yield* Ref.get(session.requests)).get(requestId);
-        if (!request) continue;
+        // A replay waiter can still hold the mailbox after Revit has settled the attempt.
+        if (!request || (request.terminal && Deferred.isDoneUnsafe(request.terminal))) continue;
         const target = {
           session: session.sessionId,
           document: null,
@@ -965,7 +1096,6 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             session,
             CANCEL_OPERATION_KEY,
             { requestId },
-            undefined,
             ports.command(),
           );
           return { value: result.value, target };
@@ -989,9 +1119,8 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       payload: unknown,
       documentAct: DocumentActTarget | null,
       bridgeSessionId: string | undefined,
-      openDocumentId: string | null | undefined,
+      document: BridgeDocument,
       requestId: string | undefined,
-      read: BridgeReadSelection,
     ) {
       // The SDK adapter supplies one exact attachment. Census goes through `list`.
       // `op.cancel` is the exception in two ways: the request it names picks the session (an
@@ -1017,18 +1146,38 @@ export const makeDispatcher = (ports: DispatchPorts) =>
               };
       }
       // New work targets only an attached session; a session in reconciliation takes none.
-      const session = (yield* attached(bridgeSessionId))?.session;
-      if (!session) return yield* Effect.fail(new NoRevitSession());
+      const prior = priorSend(requestId);
+      if (operationKey === "document.temporary.release") {
+        const expected = documentActTargetSchema.safeParse(
+          payload && typeof payload === "object" && "expectedFence" in payload
+            ? payload.expectedFence
+            : undefined,
+        );
+        if (!expected.success && !prior)
+          return yield* new BridgeError(
+            "stale-fence: temporary release requires its acquisition act",
+            409,
+            {
+              notDispatched: true,
+            },
+          );
+        if (expected.success) documentAct = expected.data;
+      }
+      if (prior) documentAct = { key: documentAct?.key ?? prior.act.key, fence: prior.act.fence };
+      const session = yield* documentAct && operationKey !== CANCEL_OPERATION_KEY
+        ? sessionForAct(documentAct, bridgeSessionId, prior)
+        : sessionFor(
+            bridgeSessionId,
+            operationKey === CANCEL_OPERATION_KEY
+              ? undefined
+              : document.kind === "key"
+                ? document.key
+                : undefined,
+          );
 
       // An id this host never queued: let Revit answer for it, but still outside the line.
       if (operationKey === CANCEL_OPERATION_KEY) {
-        const result = yield* invokeSession(
-          session,
-          operationKey,
-          payload,
-          undefined,
-          ports.command(),
-        );
+        const result = yield* invokeSession(session, operationKey, payload, ports.command());
         return {
           value: result.value,
           target: { session: session.sessionId, document: null, documentKey: null, ranOn: null },
@@ -1042,9 +1191,11 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             operationKey,
             payload,
             documentAct,
-            typeof read === "string" ? read : null,
-            openDocumentId,
+            document,
             requestId,
+            undefined,
+            undefined,
+            restore,
           ),
           (handle) => restore(handle.answer),
         ),
@@ -1056,28 +1207,34 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       operationKey: string,
       payload: unknown,
       documentAct: DocumentActTarget | null,
-      readKey: string | null,
-      openDocumentId?: string | null,
+      selection: BridgeDocument,
       requestId?: string,
       demand?: ReadingDemand,
       label?: string,
+      restoreCaller?: typeof Effect.interruptible,
     ) {
       const state = yield* Ref.get(session.state);
-      const selectedDocument =
-        openDocumentId === null
-          ? undefined
-          : (openDocumentId ?? state.openDocuments.find((document) => document.isActive)?.openId);
-      const document = state.openDocuments.find((document) => document.openId === selectedDocument);
-      if (readKey && readKey !== document?.key)
+      const key = documentAct?.key ?? (selection.kind === "key" ? selection.key : undefined);
+      const held = key ? state.openDocuments.filter((row) => row.key === key) : [];
+      if (key && !documentAct && held.length !== 1)
         return yield* Effect.fail(
-          new BridgeError("The selected open no longer matches the read key", 409, {
-            notDispatched: true,
-          }),
+          new BridgeError(
+            held.length
+              ? "ambiguous: more than one open document holds this key"
+              : "document-closed: no open document holds this key",
+            409,
+            { notDispatched: true },
+          ),
         );
-      const targetDocumentKey = documentAct?.key ?? document?.key ?? undefined;
+      const document =
+        held[0] ??
+        (selection.kind === "active"
+          ? state.openDocuments.find((document) => document.isActive)
+          : undefined);
+      const targetDocumentKey = key ?? documentKeySchema.safeParse(document?.key).data;
       const definition = ports.nativeDispatchDeclaration(operationKey);
       const writes = !definition || !isReadEffect(definition.effect);
-      if (!definition && (selectedDocument !== undefined || targetDocumentKey !== undefined))
+      if (!definition && targetDocumentKey !== undefined)
         return yield* Effect.fail(
           new BridgeError(
             `'${operationKey}' has no catalog declaration for document dispatch`,
@@ -1087,15 +1244,13 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             },
           ),
         );
-      if (writes && definition && definition.needs !== "nothing" && (!documentAct || !document))
+      if (writes && definition && definition.needs !== "nothing" && !documentAct)
         return yield* Effect.fail(
-          new BridgeError(
-            `'${operationKey}' writes a document but names no ${documentAct ? "resolved open" : "exact act"}`,
-            409,
-            { notDispatched: true },
-          ),
+          new BridgeError(`'${operationKey}' writes a document but names no exact act`, 409, {
+            notDispatched: true,
+          }),
         );
-      const targetDocumentFence = writes ? documentAct?.fence : undefined;
+      const targetDocumentFence = documentAct?.fence;
       const owner = shellDispatch;
       const target = targetDocumentFence
         ? documentActTargetSchema.safeParse({ key: targetDocumentKey, fence: targetDocumentFence })
@@ -1125,17 +1280,63 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       const wireId = requestId ?? randomUUID();
       const handle = yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          for (const actor of (yield* Ref.get(sessions)).values())
-            if ((yield* Ref.get(actor.requests)).has(wireId))
-              return yield* Effect.fail(
-                new BridgeError("Duplicate native request id", 409, { notDispatched: true }),
-              );
+          const wait = restoreCaller ?? restore;
           const payloadJson = yield* encodePayloadJson(payload);
+          for (const actor of (yield* Ref.get(sessions)).values()) {
+            let previous = (yield* Ref.get(actor.requests)).get(wireId);
+            while (previous) {
+              const original = previous.job;
+              // Only an exact write uses Revit's durable attempt lookup for this wire id.
+              if (!original?.act || !original.rememberSend || !writes)
+                return yield* Effect.fail(
+                  new BridgeError("Duplicate native request id", 409, { notDispatched: true }),
+                );
+              const connection = yield* Ref.get(actor.connection);
+              if (
+                priorSend(wireId) &&
+                actor === session &&
+                connection &&
+                previous.phase === "dispatched" &&
+                original.operationKey === operationKey &&
+                original.payloadJson === payloadJson &&
+                original.targetDocumentKey === targetDocumentKey
+              ) {
+                // Identical frames share their native answer. A different intent waits for the
+                // mailbox to retire before Revit can answer its conflict on the same wire id.
+                const send = connection
+                  .send({
+                    kind: "Request",
+                    request: {
+                      requestId: wireId,
+                      operationKey,
+                      payloadJson,
+                      derivedCommand: original.command,
+                      targetDocumentKey,
+                      targetDocumentFence: original.act?.fence,
+                    },
+                  })
+                  .pipe(Effect.exit);
+                if (!(yield* Deferred.isDone(original.result)))
+                  return {
+                    answer: send.pipe(Effect.andThen(Deferred.await(original.result))),
+                    terminal: Deferred.await(original.terminal),
+                    nativeRequestId: wireId,
+                  };
+                // A lost answer can leave the mailbox reconciling. Let Revit settle it before
+                // the new waiter asks for the durable reply on a fresh mailbox.
+                if (yield* Ref.get(original.owed)) yield* wait(send);
+              }
+              yield* wait(Deferred.await(original.retired));
+              previous = (yield* Ref.get(actor.requests)).get(wireId);
+            }
+          }
+          // A retry may have arrived while the original was still queued.
+          const sent = priorSend(wireId);
+          const act = target?.data ?? null;
           const bytes =
             Buffer.byteLength(payloadJson) +
             Buffer.byteLength(operationKey) +
             Buffer.byteLength(wireId) +
-            Buffer.byteLength(selectedDocument ?? "") +
             Buffer.byteLength(targetDocumentKey ?? "") +
             Buffer.byteLength(targetDocumentFence ? JSON.stringify(targetDocumentFence) : "") +
             Buffer.byteLength(command ?? "");
@@ -1160,9 +1361,10 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             operationKey,
             payloadJson,
             bytes,
-            openDocumentId: selectedDocument,
             targetDocumentKey,
-            act: target?.data ?? null,
+            act: sent && act ? { key: act.key, fence: sent.act.fence } : act,
+            resend: !!sent,
+            rememberSend: writes && requestId !== undefined,
             shellFence,
             requestId: wireId,
             demand,
@@ -1171,6 +1373,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             reply: yield* Deferred.make<BridgeResponse, BridgeError>(),
             result: yield* Deferred.make<JobAnswer, BridgeError | NoRevitSession>(),
             terminal: yield* Deferred.make<NativeOutcome>(),
+            retired: yield* Deferred.make<void>(),
             state: yield* Ref.make<JobState>("queued"),
             owed: yield* Ref.make<Deferred.Deferred<BridgeResponse, BridgeError> | null>(null),
             depth,
@@ -1183,6 +1386,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             requestId: wireId,
             reply: job.reply,
             terminal: job.terminal,
+            job,
             phase: revokedBeforeQueue.delete(wireId) ? "cancelled" : "queued",
           });
           return yield* Effect.gen(function* () {
@@ -1216,10 +1420,10 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         terminal: handle.terminal,
         nativeRequestId: handle.nativeRequestId,
         answer: Effect.map(handle.answer, (result) => {
-          const document = state.openDocuments.find((row) => row.openId === result.openDocumentId);
-          const act =
-            documentActTargetSchema.safeParse({ key: document?.key, fence: document?.fence })
-              .data ?? null;
+          const { documentKey, ranOn: act } = result;
+          const document = documentKey
+            ? state.openDocuments.find((row) => row.key === documentKey)
+            : undefined;
           if (reader && act) reader(act);
           if (
             scriptReader &&
@@ -1234,14 +1438,8 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             value: result.value,
             target: {
               session: session.sessionId,
-              // The native reply confirms the execution lifetime. Never fill it from a selector or census.
-              ...(result.openDocumentId
-                ? { documentRef: { session: session.sessionId, openId: result.openDocumentId } }
-                : {}),
               document: document?.address ?? null,
-              documentKey: documentKeySchema.safeParse(document?.key).data ?? null,
-              // The open the reply confirmed, as this dispatch's own cut saw it: a reopen mints a new
-              // openId, so the act names exactly the lifetime the op ran on (owner ruling 5).
+              documentKey,
               ranOn: act,
             },
           };
@@ -1254,26 +1452,30 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       operationKey: string,
       payload: unknown,
       bridgeSessionId: string | undefined,
-      openDocumentId: string | null | undefined,
+      document: BridgeDocument,
       requestId: string | undefined,
       demand: ReadingDemand | undefined,
       label: string | undefined,
-      read: BridgeReadSelection,
     ) {
       if (operationKey === CANCEL_OPERATION_KEY)
         return yield* Effect.fail(
           new BridgeError("Use invoke for out-of-band cancellation", 400, { notDispatched: true }),
         );
-      const session = (yield* attached(bridgeSessionId))?.session;
-      if (!session) return yield* Effect.fail(new NoRevitSession());
+      const prior = priorSend(requestId);
+      const act = prior
+        ? { key: document.kind === "key" ? document.key : prior.act.key, fence: prior.act.fence }
+        : document.kind === "key" && document.fence
+          ? { key: document.key, fence: document.fence }
+          : null;
+      const session = yield* act
+        ? sessionForAct(act, bridgeSessionId, prior)
+        : sessionFor(bridgeSessionId, document.kind === "key" ? document.key : undefined);
       const handle = yield* enqueue(
         session,
         operationKey,
         payload,
-        // A handle is a read's door: it names no act.
-        null,
-        typeof read === "string" ? read : null,
-        openDocumentId,
+        act,
+        document,
         requestId,
         demand,
         label,
@@ -1288,9 +1490,8 @@ export const makeDispatcher = (ports: DispatchPorts) =>
               pid: session.processId,
               startedAt: session.processStartUtcUnixMs!,
             },
-            openDocumentLifetime: result.target.documentRef
-              ? { openId: result.target.documentRef.openId }
-              : { kind: "session-only" as const },
+            // The native reply confirms the execution lifetime; never a selector or a census.
+            openDocumentLifetime: result.target.ranOn ?? { kind: "session-only" as const },
           },
           freshness: { freshnessGeneration: null, freshnessEvidence: "unavailable" as const },
           cost: {},
@@ -1301,13 +1502,14 @@ export const makeDispatcher = (ports: DispatchPorts) =>
     });
 
     /** Gives back a job's place: its request id and its depth. Called once, by whoever retires it. */
-    const retire = (session: Session, job: Job) =>
+    const retire = (session: Session, job: Job): Effect.Effect<void> =>
       Effect.gen(function* () {
         if ((yield* Ref.get(job.state)) !== "sent")
           yield* Deferred.succeed(job.terminal, "never-dispatched");
         else yield* Deferred.interrupt(job.terminal);
-        yield* forgetBridgeRequest(session.requests, job.requestId);
+        yield* releaseRequest(session, job.requestId);
         yield* Ref.update(session.depth, (n) => n - 1);
+        yield* Deferred.succeed(job.retired, undefined);
       });
 
     /** Claims a job still waiting; false when the worker or another leaver got there first. */
@@ -1400,11 +1602,10 @@ export const makeDispatcher = (ports: DispatchPorts) =>
                 session,
                 job.operationKey,
                 undefined,
-                job.openDocumentId,
                 job.command,
                 job.requestId,
                 job,
-              ),
+              ).pipe(Effect.retry({ while: (error) => error === fleetDeferred })),
             );
             yield* Deferred.done(job.result, exit);
             // The caller has its answer; an unsettled dispatch still holds this worker (rule 11).
@@ -1488,7 +1689,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
     ): Effect.Effect<void> =>
       Effect.gen(function* () {
         yield* Effect.forkChild(
-          invokeSession(session, CANCEL_OPERATION_KEY, { requestId }, undefined, undefined),
+          invokeSession(session, CANCEL_OPERATION_KEY, { requestId }, undefined),
         );
         yield* Deferred.await(reply);
       }).pipe(Effect.timeout("5 seconds"), Effect.exit, Effect.asVoid);
@@ -1542,6 +1743,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       observeHolder,
       documentAddress,
       cancelQueued,
+      notifyFleetChange,
       register,
     };
   });

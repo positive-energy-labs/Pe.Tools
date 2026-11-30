@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { shellTimelineActorSchema } from "./caller.ts";
 import { documentKeySchema } from "./document-key.ts";
+import { RunPhase } from "./pea-session.ts";
 import { workKeySchema } from "./route-state.ts";
 
 export type { ShellTimelineActor } from "./caller.ts";
@@ -23,35 +24,13 @@ const targetSchema = z.discriminatedUnion("kind", [
 ]);
 export type ShellTimelineTarget = z.infer<typeof targetSchema>;
 
-export const shellTimelineEventSchema = z.strictObject({
-  kind: z.enum([
-    "work-edit",
-    "work-restore",
-    "pea-prompt",
-    "pea-start",
-    "pea-wait",
-    "pea-end",
-    "pea-error",
-    "pea-cancel",
-    "run-start",
-    "run-held",
-    "run-resumed",
-    "run-succeeded",
-    "run-failed",
-    "run-cancelled",
-    "run-unknown",
-    "run-incomplete",
-    "document-opened",
-    "document-closed",
-    "document-moved",
-  ]),
-  lane: z.enum(["work", "pea", "machine"]),
+const eventFields = {
   source: z.strictObject({
     owner: z.enum(["work", "thread", "receipt", "machine"]),
     id: z.string(),
     revision: z.number().int().nonnegative(),
   }),
-  /** Unix time in milliseconds from the owner record. */
+  /** Unix time in milliseconds from the owner record. A Pea run's start. Display only; join by id. */
   at: z.number(),
   /** Document at the time of the event. */
   scope: shellTimelineArgsSchema,
@@ -60,7 +39,40 @@ export const shellTimelineEventSchema = z.strictObject({
   label: z.string(),
   detail: z.string().nullable(),
   target: targetSchema.nullable(),
-});
+};
+
+export const shellTimelineEventSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.enum([
+      "work-edit",
+      "work-restore",
+      "run-start",
+      "run-held",
+      "run-resumed",
+      "run-succeeded",
+      "run-failed",
+      "run-cancelled",
+      "run-unknown",
+      "run-incomplete",
+      "document-opened",
+      "document-closed",
+      "document-moved",
+    ]),
+    lane: z.enum(["work", "machine"]),
+    ...eventFields,
+  }),
+  /** One Pea run as the session engine holds it: a span, read from the engine and never copied. */
+  z.strictObject({
+    kind: z.literal("pea-run"),
+    lane: z.literal("pea"),
+    /** The same `{thread, turn}` a receipt carries in `caller.run`. */
+    run: z.strictObject({ thread: z.string(), turn: z.string() }),
+    phase: z.enum([...RunPhase.literals, "unknown"]),
+    /** Null while the run is open or if its end is unknown. */
+    endedAt: z.number().nullable(),
+    ...eventFields,
+  }),
+]);
 export type ShellTimelineEvent = z.infer<typeof shellTimelineEventSchema>;
 
 export const shellTimelineSchema = z.strictObject({

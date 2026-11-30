@@ -75,7 +75,7 @@ test.skipIf(
     const dir = await mkdtemp(join(tmpdir(), "pe-capture-full-"));
     const native = await fixtureNative(join(dir, "native"), "retained-view-image");
     const socket = await native.connect();
-    const scope = { bridgeSessionId: socket.target.session, openDocumentId: socket.target.openId };
+    const scope = { bridgeSessionId: socket.target.session, documentKey: socket.target.key };
     const { bridge, journal } = native;
     let store!: PictureCaptureStore["Service"];
     const web = HttpRouter.toWebHandler(
@@ -102,7 +102,7 @@ test.skipIf(
           headers: {
             "content-type": "application/json",
             "x-pe-bridge-session-id": scope.bridgeSessionId,
-            "x-pe-open-document-id": scope.openDocumentId,
+            "x-pe-document-key": encodeURIComponent(scope.documentKey),
           },
           body: JSON.stringify({ key: "revit.context.view-image", request: {} }),
         }),
@@ -145,7 +145,7 @@ test.each([
   });
   const runs = testRegistry();
   const run = { thread: "start-thread", turn: "start-turn" };
-  runs.open(run);
+  runs.register(run);
   bindControl({ runs, acquired: () => null });
   const caller: Caller = {
     kind: "pea",

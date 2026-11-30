@@ -107,11 +107,10 @@ test.each(["host-key", "mounted-handle", "canonical-handle", "wire-key"] as cons
           fixture: null,
           target: {
             kind: "document",
-            ref,
             key: fixtureDocumentKey(path),
-            fence: fixtureFence(ref),
+            fence: fixtureFence({ openId: "model" }),
           },
-          work: { address: path, open: ref },
+          work: { address: path },
           custody: { current: () => true },
           address: withTestHistory({
             read: () =>

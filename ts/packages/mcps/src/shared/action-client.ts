@@ -23,7 +23,6 @@ import {
   actionControls,
   type ActionControlKey,
   type ActionAdmission,
-  type DocumentRef,
   type ActionReceipt,
   type DetachedAction,
   type WorkKey,
@@ -170,7 +169,6 @@ export async function recoverAction(
   target: ExecutionTarget | DocumentKey | undefined,
   base = "",
   waitMs = Infinity,
-  resolveSession?: (session: string) => Promise<string>,
 ): Promise<ActionReceipt | DetachedAction | undefined> {
   const slot = retentionKey(base, id, null);
   const pending = getRetained(slot);
@@ -192,18 +190,6 @@ export async function recoverAction(
       throw Error(`Action '${id}' already holds a different intent or target document key`);
     target = original.target;
   }
-  if (
-    resolveSession &&
-    target?.kind === "document" &&
-    original.target.kind === "document" &&
-    target.ref.openId === original.target.ref.openId &&
-    target.ref.session !== original.target.ref.session
-  ) {
-    target = {
-      kind: "document",
-      ref: { ...target.ref, session: await resolveSession(target.ref.session) },
-    };
-  }
   await assertIdentity(original, { id, key, input, target: target ?? original.target });
   if (row) {
     retain(slot, { id });
@@ -217,7 +203,7 @@ export async function recoverAction(
 export async function runSemanticAction(
   key: SemanticActionKey,
   input: Record<string, unknown>,
-  target?: DocumentRef | ExecutionTarget,
+  target?: ExecutionTarget,
   work?: WorkHandle,
   base = "",
   id?: string | (() => string),
@@ -226,30 +212,30 @@ export async function runSemanticAction(
   const definition: Command = commands[key];
   const bound = work && definition.work ? definition.work.bind(input, work) : input;
   if (typeof id === "string") {
-    const exact =
-      target && "kind" in target
-        ? target
-        : target
-          ? { kind: "document" as const, ref: target }
-          : undefined;
     const recovered = await recoverAction(
       id,
       key,
       bound as Record<string, unknown>,
-      exact,
+      // A retry names its document by key: the original keeps the fence it was admitted with.
+      target?.kind === "document" ? target.key : target,
       base,
       waitMs,
     );
     if (recovered) return recovered;
   }
-  const destination =
-    target && "kind" in target
-      ? target
-      : commandTarget(key, bound as Record<string, unknown>, target);
+  const destination = target ?? commandTarget(key, bound as Record<string, unknown>);
   const slot =
     typeof id === "string"
       ? retentionKey(base, id, null)
-      : retentionKey(base, key, work?.key ?? destination);
+      : // The slot is the stable document subject; the frozen act lives inside the retained admission.
+        retentionKey(
+          base,
+          key,
+          work?.key ??
+            (destination.kind === "document"
+              ? { kind: "document", key: destination.key }
+              : destination),
+        );
   const prior = getRetained(slot);
   if (prior && typeof id !== "string") {
     const row = await recoverInvocation(slot, prior, base, waitMs);

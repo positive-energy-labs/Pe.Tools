@@ -227,7 +227,7 @@ test("Page shelf follows its projected URL and never borrows the Page action doo
     {
       key: pod.contributions[1]!.key,
       input: {
-        binding: { kind: "pinned", key: fixtureDocumentKey({ session: "S", openId: "D" }) },
+        binding: { kind: "pinned", key: fixtureDocumentKey("S/D") },
       },
       timeoutSeconds: 30,
     },

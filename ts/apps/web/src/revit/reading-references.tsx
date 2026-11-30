@@ -2,11 +2,11 @@ import { RevitTarget } from "@pe/kit/lang/revit-target";
 import { nameOrFallback } from "@pe/kit/lang/subject-text";
 import {
   actionReceiptSchema,
-  documentRefSchema,
+  documentActTargetSchema,
   scheduleReadingSchema,
   type ActionReceipt,
 } from "@pe/agent-contracts";
-import { readRecord } from "@pe/agent-contracts/chat-state";
+import { readRecord } from "#/workbench/transcript";
 import { FactChip } from "@pe/kit/lang/chip";
 import type { RevitElementReference } from "@pe/kit/lang/revit-target";
 import { useRouteFixture } from "@pe/web-kernel/route/activity";
@@ -95,26 +95,32 @@ export function NativeReadingReferences({
   const data: unknown = action && "result" in action ? action.result : outer?.result;
   let scope: RevitObservationScope | null =
     action?.state === "succeeded" && action.target.kind === "document"
-      ? { document: action.target.ref, source: "native" }
+      ? {
+          document: action.target.key,
+          source: "native",
+          ...("fence" in action.target
+            ? { act: { key: action.target.key, fence: action.target.fence } }
+            : {}),
+        }
       : null;
   if (!action && outer?.ok === true && outer?.kind === "op") {
     const target = readRecord(outer.target);
     const observation = readRecord(target?.nativeObservation);
-    const document = documentRefSchema.safeParse(observation?.document);
+    // The native reply confirmed this exact lifetime, so the observation may act on it.
+    const document = documentActTargetSchema.safeParse(observation?.document);
     if (
       observation?.source === "native" &&
       typeof observation.requestId === "string" &&
       observation.requestId.trim() &&
-      document.success &&
-      document.data.session === target?.session
+      document.success
     )
-      scope = { document: document.data, source: "native" };
+      scope = { document: document.data.key, source: "native", act: document.data };
   }
   let references: Reference[];
   if (key === "schedule.grid.snapshot" && outer?.ok === true) {
     const reading = scheduleReadingSchema.safeParse(data);
     if (!reading.success) return null;
-    scope = { document: reading.data.target, source: "native" };
+    scope = { document: reading.data.document, source: "native" };
     references = [...new Set(reading.data.snapshot.rows.flatMap((row) => row.subjectIds))].map(
       (elementId) => ({ elementId, kind: "Element", label: nameOrFallback() }),
     );
@@ -123,9 +129,6 @@ export function NativeReadingReferences({
     references = referencesOf(key, data, action?.input);
   }
   if (!references.length) return null;
-  const document = readRecord(readRecord(data)?.document);
-  const documentKey = readRecord(data)?.documentKey ?? document?.documentKey;
-  if (scope && typeof documentKey === "string") scope = { ...scope, documentKey };
   if (demo !== null) scope = { document: null, source: "fixture" };
   return (
     <RevitTarget scope={scope}>

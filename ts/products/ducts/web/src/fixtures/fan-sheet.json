@@ -1,9 +1,6 @@
 {
   "roster": {
-    "target": {
-      "session": "retained-chadds",
-      "openId": "chadds-open"
-    },
+    "target": "C:/Models/Chadds.rvt",
     "rows": [
       {
         "unitId": 14577391,
@@ -59,10 +56,7 @@
     "activeSlot": "revit:Flow"
   },
   "overview": {
-    "target": {
-      "session": "retained-chadds",
-      "openId": "chadds-open"
-    },
+    "target": "C:/Models/Chadds.rvt",
     "basis": "muas-fixture-basis",
     "kind": "overview",
     "mode": "fan",
@@ -151,10 +145,7 @@
     "assumedBlockers": []
   },
   "inputs": {
-    "target": {
-      "session": "retained-chadds",
-      "openId": "chadds-open"
-    },
+    "target": "C:/Models/Chadds.rvt",
     "basis": "muas-fixture-basis",
     "kind": "inputs",
     "inputs": {
@@ -288,10 +279,7 @@
     }
   },
   "elements": {
-    "target": {
-      "session": "retained-chadds",
-      "openId": "chadds-open"
-    },
+    "target": "C:/Models/Chadds.rvt",
     "basis": "muas-fixture-basis",
     "kind": "elements",
     "walkedElementIds": [
@@ -301,10 +289,7 @@
     "beyond": []
   },
   "legs": {
-    "target": {
-      "session": "retained-chadds",
-      "openId": "chadds-open"
-    },
+    "target": "C:/Models/Chadds.rvt",
     "basis": "muas-fixture-basis",
     "kind": "legs",
     "pathId": "0",

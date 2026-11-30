@@ -38,7 +38,7 @@ test("the key keeps Work through closure and binds the reopened document", () =>
                 {
                   key,
                   // A roster row resolves only once it has published its fence (target.ts:229).
-                  fence: fixtureFence({ session: "session", openId }),
+                  fence: fixtureFence({ openId }),
                   openId,
                   title: "Retained",
                   address: saved,
@@ -72,7 +72,7 @@ test("the key keeps Work through closure and binds the reopened document", () =>
   hook.rerender();
   expect(hook.result.current.resolution).toMatchObject({
     kind: "resolved",
-    target: { key, ref: { openId: "reopened" } },
+    target: { key, fence: { openId: "reopened" } },
   });
   hook.unmount();
   registry.dispose();

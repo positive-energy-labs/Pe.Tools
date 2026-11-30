@@ -11,20 +11,21 @@ import {
   workKey,
   workKeySchema,
   type Address,
-  type DocumentRef,
+  type DocumentActTarget,
   type DocumentRequest,
 } from "@pe/agent-contracts";
 
 interface DocumentObservation {
   key: DocumentKey | null;
-  ref: DocumentRef;
+  /** The exact open lifetime observed now; null while the roster row has no fence. */
+  lifetime: DocumentActTarget | null;
   address: Address | null;
   name: string;
 }
 export type ObserveDocument = (request: DocumentRequest) => DocumentObservation | null;
 
 /** Remembered context never participates in resolution, native consent, or turn targeting. */
-const threadWorkContextSchema = z.object({
+export const threadWorkContextSchema = z.object({
   documents: z.array(
     z.object({
       id: z.string().min(1),
@@ -36,11 +37,7 @@ const threadWorkContextSchema = z.object({
   works: z.array(z.object({ key: workKeySchema, documentId: z.string().min(1).nullable() })),
 });
 export type ThreadWorkContext = z.infer<typeof threadWorkContextSchema>;
-const emptyWorkContext = (): ThreadWorkContext => ({ documents: [], works: [] });
-export const readWorkContext = (value: unknown): ThreadWorkContext | null =>
-  value === undefined
-    ? emptyWorkContext()
-    : (threadWorkContextSchema.safeParse(value).data ?? null);
+export const emptyWorkContext = (): ThreadWorkContext => ({ documents: [], works: [] });
 
 function rememberDocument(
   context: ThreadWorkContext,

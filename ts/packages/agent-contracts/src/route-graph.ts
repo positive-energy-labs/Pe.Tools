@@ -71,7 +71,7 @@ export function graphFieldPolicy(field: Partial<FieldPolicy> & { role: FieldRole
 }
 
 /**
- * Every attempt is keyed by exact Target (session + openId), Work identity, and an unreused
+ * Every attempt is keyed by exact Target (document key and fence), Work identity, and an unreused
  * generation. Retire that generation on scope change. Parts, completion, and failure all check
  * it; returning A -> B -> A cannot revive A's retired attempt. Dependencies name inputs, not
  * permission to reuse an attempt (S0a-families-race).

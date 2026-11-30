@@ -37,7 +37,7 @@ test("real Families cancellation owns the exact read and late recorded success c
     const response = await f.post({
       id: "cancel",
       key: "families.cancel-read",
-      target: { kind: "document", ref: f.socket.target },
+      target: { kind: "document", key: f.socket.target.key, fence: f.socket.target.fence },
       input: { readId: id },
     });
     expect(response.status).toBeLessThan(400);

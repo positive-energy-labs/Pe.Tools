@@ -1,4 +1,5 @@
 import {
+  receiptCursorSchema,
   workFeedFailureMessage,
   workFeedFailureSchema,
   type WorkFeedFailure,
@@ -10,7 +11,6 @@ import {
   actionStatusSchema,
   actionReceiptSchema,
   documentKeySchema,
-  documentRefSchema,
   workHandleSchema,
   workKey,
   workWriteAckSchema,
@@ -172,12 +172,7 @@ export async function sendCommand(
     return { state: "answered", result: row };
   }
   if (nativeKey === undefined) return { state: "answered", result };
-  const resolvedOpenId = response.headers.get("x-pe-resolved-open-id");
   const resolvedKey = response.headers.get("x-pe-resolved-document-key");
-  const observed = documentRefSchema.safeParse({
-    session: response.headers.get("x-pe-resolved-session"),
-    openId: resolvedOpenId ? decodeURIComponent(resolvedOpenId) : undefined,
-  });
   return {
     state: "answered",
     result: {
@@ -186,15 +181,11 @@ export async function sendCommand(
       elapsedMs: Math.round(performance.now() - started),
       op: nativeKey,
       request: admission.input.request,
-      document: observed.data ?? null,
-      documentKey: resolvedKey
-        ? documentKeySchema.parse(decodeURIComponent(resolvedKey))
-        : undefined,
+      document: resolvedKey ? documentKeySchema.parse(decodeURIComponent(resolvedKey)) : null,
     },
   };
 }
 
-const cursorSchema = z.number().int().nonnegative();
 const receiptFeedSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("pending") }),
   z.object({ kind: z.literal("failed"), failure: workFeedFailureSchema }),
@@ -202,12 +193,16 @@ const receiptFeedSchema = z.discriminatedUnion("kind", [
     kind: z.literal("ready"),
     receipts: z.object({
       rows: actionStatusSchema.array(),
-      from: cursorSchema,
-      through: cursorSchema,
+      from: receiptCursorSchema,
+      through: receiptCursorSchema,
     }),
   }),
-  z.object({ kind: z.literal("receipt"), cursor: cursorSchema, receipt: actionStatusSchema }),
-  z.object({ kind: z.literal("gap"), from: cursorSchema, to: cursorSchema }),
+  z.object({
+    kind: z.literal("receipt"),
+    cursor: receiptCursorSchema,
+    receipt: actionStatusSchema,
+  }),
+  z.object({ kind: z.literal("gap"), from: receiptCursorSchema, to: receiptCursorSchema }),
 ]);
 const snapshotSchema = z.object({
   handle: workHandleSchema,
@@ -296,16 +291,14 @@ export function createWorkFeedClient(
               end();
               return;
             }
-            const state =
-              decoded.data as import("../../../../packages/agent-contracts/src/work-journal-door").ReceiptFeedState;
+            const state = decoded.data;
             if (state.kind === "ready") cursor = state.receipts.through;
             if (state.kind === "receipt") {
               if (cursor === null || state.cursor <= cursor) return;
               if (state.cursor !== cursor + 1) {
                 deliver({
                   kind: "gap",
-                  from: (cursor +
-                    1) as import("../../../../packages/agent-contracts/src/work-journal-door").ReceiptCursor,
+                  from: receiptCursorSchema.parse(cursor + 1),
                   to: state.cursor,
                 });
                 deliver({ kind: "pending" });

@@ -1,7 +1,7 @@
+import { documentActTargetSchema, type DocumentActTarget } from "./document-key.ts";
 import type { Command } from "./command.ts";
 import { z } from "zod";
 import { specDocSchema } from "./family.ts";
-import { documentRefSchema } from "./target.ts";
 import { nativeProcessSchema } from "./native-process.ts";
 import { workKeySchema } from "./route-state.ts";
 import { workHandleSchema } from "./command.ts";
@@ -24,7 +24,7 @@ export const familyNativeApplyResultSchema = z.looseObject({
   reason: z.string().nullish(),
 });
 const familyApplyOutcomeSchema = z.object({
-  executionContext: documentRefSchema,
+  executionContext: documentActTargetSchema,
   native: familyNativeApplyResultSchema,
   readback: z.object({ id: z.string() }).optional(),
   readbackError: z.string().optional(),
@@ -37,7 +37,7 @@ export const familyApplyResultSchema: z.ZodType<FamilyApplyResult> = z.union([
 ]);
 export interface FamilyPlanResult {
   id: string;
-  executionContext: z.infer<typeof documentRefSchema>;
+  executionContext: DocumentActTarget;
   plan: FfPlanEntry | FfPlanEntry[];
   included: Record<string, string>;
   excluded?: unknown[];
@@ -46,7 +46,7 @@ export interface FamilyPlanResult {
 }
 export const familyPlanResultSchema: z.ZodType<FamilyPlanResult> = z.looseObject({
   id: z.string(),
-  executionContext: documentRefSchema,
+  executionContext: documentActTargetSchema,
   plan: z.union([ffPlanEntrySchema, z.array(ffPlanEntrySchema)]),
   included: z.record(z.string(), z.string()),
   excluded: z.array(z.unknown()).optional(),
@@ -61,7 +61,7 @@ export const familyCaptureSchema = z.object({
     // Historical readings remain inspectable; mutation requires a captured native process.
     z.object({
       kind: z.literal("live"),
-      target: documentRefSchema,
+      target: documentActTargetSchema,
       process: nativeProcessSchema.optional(),
     }),
     z.object({ kind: z.literal("file") }),

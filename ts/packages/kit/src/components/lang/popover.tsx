@@ -1,5 +1,6 @@
 import { PopoverContent, type PopoverContentProps } from "./popover-internal";
 export {
+  activeOverlay,
   Popover,
   PopoverTrigger,
   PopoverClose,

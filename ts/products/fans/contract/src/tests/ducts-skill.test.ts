@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { FAN_CALC_GUIDE, ductsRosterRequestSchema, ductsCalcRequestSchema } from "../calc-read.ts";
 import { createPeCatalog, noProducts } from "@pe/agent-contracts/pe-api";
 import { builtinHostActions as hostActions } from "@pe/agent-contracts/semantic-actions";
@@ -6,7 +7,7 @@ import { renderDuctsSkill } from "../pea/ducts-skill.ts";
 import { expect, test } from "vite-plus/test";
 
 test("the fan and asserted-chain requests have one discriminated contract", () => {
-  const target = { session: "dev", openId: "project" };
+  const target = fixtureDocumentKey("dev/project");
   expect(
     ductsCalcRequestSchema.safeParse({ target, mode: "fan", unitId: 14577391, portIndex: 2 })
       .success,
@@ -60,7 +61,7 @@ test("the ducts skill triggers on airflow and connectivity questions, not only p
 });
 
 test("the fan read takes no edits or proposal, and the guide claims no write through it", () => {
-  const target = { session: "dev", openId: "project" };
+  const target = fixtureDocumentKey("dev/project");
   const fan = { target, mode: "fan", unitId: 14577391, portIndex: 2 };
   for (const dead of [{ edits: {} }, { proposal: { pair: ["1:0", "2:0"], verdict: "accept" } }])
     expect(ductsCalcRequestSchema.safeParse({ ...fan, ...dead }).success).toBe(false);
@@ -70,7 +71,7 @@ test("the fan read takes no edits or proposal, and the guide claims no write thr
 });
 
 test("Pea is shown the roster's by-mark lookup in the reads.value input schema", () => {
-  const target = { session: "dev", openId: "project" };
+  const target = fixtureDocumentKey("dev/project");
   expect(ductsRosterRequestSchema.safeParse({ target }).success).toBe(true);
   expect(ductsRosterRequestSchema.safeParse({ target, mark: "MA-1" }).success).toBe(true);
   const { peRoutes } = createPeCatalog(hostActions, { ...noProducts, reads: product.reads });

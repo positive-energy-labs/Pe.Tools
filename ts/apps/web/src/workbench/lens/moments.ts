@@ -1,5 +1,5 @@
 import { toolTitle } from "@pe/agent-contracts";
-import type { ChatMessage } from "@pe/agent-contracts/chat-state";
+import type { ChatMessage } from "../transcript";
 import type { Moment } from "./scale";
 
 /** One turn on the rail: your ask and the last thing Pea said back, keyed by its bands. */

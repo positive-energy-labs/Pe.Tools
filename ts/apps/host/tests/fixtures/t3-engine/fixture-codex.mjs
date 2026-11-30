@@ -1,0 +1,345 @@
+import { randomUUID } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+
+const send = (message) => console.log(JSON.stringify(message));
+const cwd = process.cwd();
+const activeTurns = new Map();
+let peaClient;
+async function connectPea() {
+  const config = await readFile(join(process.env.CODEX_HOME, "config.toml"), "utf8");
+  const [, server, environment] = config.split(/^\[mcp_servers\.pea(?:\.env)?\]\r?$/m);
+  const setting = (section, key) =>
+    JSON.parse(
+      section
+        .split(/\r?\n/)
+        .find((line) => line.startsWith(key + " = "))
+        .slice(key.length + 3),
+    );
+  const client = new Client({ name: "fixture-codex", version: "1" });
+  const transport = new StdioClientTransport({
+    command: setting(server, "command"),
+    args: setting(server, "args"),
+    cwd: setting(server, "cwd"),
+    env: {
+      ...process.env,
+      ...Object.fromEntries(
+        environment
+          .trim()
+          .split(/\r?\n/)
+          .map((line) => {
+            const [name, value] = line.split(/ = (.*)/);
+            return [name, JSON.parse(value)];
+          }),
+      ),
+      PE_CONTEXT: "",
+      PE_TOOLS_PRODUCT_HOME: process.env.PE_TEST_CODEX_PRODUCT_HOME,
+    },
+    stderr: "pipe",
+  });
+  let stderr = "";
+  transport.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  try {
+    await client.connect(transport);
+  } catch (error) {
+    await client.close();
+    throw Error(stderr.trim() || error.message);
+  }
+  return client;
+}
+
+async function writeWork(thread, { id: turn }, { expectedDocument, ...input }) {
+  const client = await (peaClient ??= connectPea());
+  const _meta = { "x-codex-turn-metadata": { thread_id: thread, turn_id: turn } };
+  const read = await client.callTool({ name: "pe_find", arguments: {}, _meta });
+  if (read.isError) throw Error(JSON.stringify(read));
+  if (expectedDocument) {
+    const reply = read.content.find(({ type }) => type === "text")?.text;
+    if (JSON.parse(reply).defaultDocument !== expectedDocument)
+      throw Error("Pea MCP did not see the composer's document as its default");
+  }
+  const result = await client.callTool({
+    name: "pe_do",
+    arguments: { key: "op:work.start", input },
+    _meta,
+  });
+  return result.content.find(({ type }) => type === "text")?.text ?? JSON.stringify(result);
+}
+
+async function nativeWrite(threadId, turn, input) {
+  const agentThreadId = randomUUID();
+  const item = {
+    id: randomUUID(),
+    type: "subAgentActivity",
+    kind: "started",
+    agentThreadId,
+    agentPath: "/root/fixture",
+  };
+  notify(threadId, "item/started", { turnId: turn.id, item, startedAtMs: Date.now() });
+  const childTurn = { ...turn, id: randomUUID() };
+  notify(agentThreadId, "turn/started", { turn: childTurn });
+  try {
+    return await writeWork(agentThreadId, childTurn, input);
+  } finally {
+    notify(agentThreadId, "turn/completed", { turn: { ...childTurn, status: "completed" } });
+    notify(threadId, "item/completed", {
+      turnId: turn.id,
+      item: { ...item, kind: "completed" },
+      completedAtMs: Date.now(),
+    });
+  }
+}
+const fixtureImage =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+const notify = (threadId, method, body) => send({ method, params: { threadId, ...body } });
+const thread = (id) => ({
+  id,
+  sessionId: id,
+  preview: "",
+  ephemeral: false,
+  projectId: null,
+  modelProvider: "openai",
+  createdAt: 1,
+  updatedAt: 1,
+  status: { type: "idle" },
+  path: null,
+  cwd,
+  cliVersion: "0.159.0",
+  source: "cli",
+  agentNickname: null,
+  agentRole: null,
+  gitInfo: null,
+  name: null,
+  turns: [],
+});
+const response = (threadId) => ({
+  thread: thread(threadId),
+  model: "o4-mini",
+  modelProvider: "openai",
+  serviceTier: null,
+  cwd,
+  approvalPolicy: "never",
+  approvalsReviewer: "user",
+  sandbox: { type: "dangerFullAccess" },
+  reasoningEffort: null,
+});
+const finish = (threadId, turnId, status) => {
+  const activeTurn = activeTurns.get(threadId);
+  if (activeTurn?.id !== turnId) return;
+  const turn = { ...activeTurn, status };
+  activeTurns.delete(threadId);
+  notify(threadId, "turn/completed", { turn });
+};
+
+// Substitute inference only. The command uses the live run exchange and the actual browser lease.
+async function openRoute(thread, turn) {
+  const services = join(process.env.PE_TEST_CODEX_ROOT, ".local-state", "state", "service");
+  const names = (await readdir(services)).filter((name) => name.endsWith("-no-revit.json"));
+  if (names.length !== 1) throw Error("Expected one isolated no-Revit host");
+  const { port } = JSON.parse(await readFile(join(services, names[0]), "utf8"));
+  const base = `http://127.0.0.1:${port}`;
+  const request = async (path, body, auth) => {
+    const response = await fetch(new URL(path, base), {
+      method: body ? "POST" : "GET",
+      headers: { "content-type": "application/json", ...auth },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(15_000),
+    });
+    return { status: response.status, value: await response.json() };
+  };
+  const binding = await request(
+    "/t3/context",
+    { kind: "codex", thread, turn },
+    {
+      "x-pe-t3-secret": process.env.PE_T3_SIDECAR_SECRET,
+    },
+  );
+  if (binding.status !== 200) throw Error(`Run exchange returned ${binding.status}`);
+  const auth = { "x-pe-context": binding.value.context };
+  const scope = await request("/pe/scope/self", undefined, auth);
+  if (scope.status !== 200 || !scope.value.thread) throw Error("Missing own conversation");
+  const route = "/pe/route-view/pods";
+  const opened = await request(`${route}/open`, { thread: scope.value.thread }, auth);
+  if (opened.status !== 200) throw Error(`Open returned ${opened.status}`);
+  const end = Date.now() + 12_000;
+  while (Date.now() < end) {
+    const read = await request(
+      `${route}?thread=${encodeURIComponent(scope.value.thread)}`,
+      undefined,
+      auth,
+    );
+    if (read.status === 200 && read.value.openCommandId === opened.value.commandId) {
+      const { instance, mountEpoch, revision } = read.value;
+      const applied = await request(
+        `${route}/set`,
+        {
+          thread: scope.value.thread,
+          instance,
+          mountEpoch,
+          revision,
+          patch: { runs: JSON.stringify("pod") },
+        },
+        auth,
+      );
+      if (applied.status !== 200 || applied.value.outcome !== "rendered")
+        throw Error(`Render acknowledgement returned ${applied.status}`);
+      return `route-cutover-rendered ${opened.value.commandId}`;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw Error("Open did not acquire its own rendered lease");
+}
+
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) continue;
+  const reply = (result) => send({ id, result });
+  switch (method) {
+    case "initialize":
+      reply({
+        userAgent: "pe-fixture-codex/0.159.0",
+        codexHome: cwd,
+        platformFamily: process.platform === "win32" ? "windows" : "unix",
+        platformOs: process.platform === "win32" ? "windows" : "linux",
+      });
+      break;
+    case "account/read":
+      reply({ account: { type: "apiKey" }, requiresOpenaiAuth: false });
+      break;
+    case "model/list":
+      reply({
+        data: [
+          { model: "o4-mini", displayName: "Fixture Mini" },
+          { model: "fixture-alternate", displayName: "Fixture Alternate" },
+        ].map(({ model, displayName }) => ({
+          id: model,
+          model,
+          displayName,
+          description: displayName,
+          hidden: false,
+          isDefault: model === "o4-mini",
+          defaultReasoningEffort: "medium",
+          supportedReasoningEfforts:
+            model === "o4-mini"
+              ? ["medium", "high"].map((reasoningEffort) => ({
+                  reasoningEffort,
+                  description: reasoningEffort,
+                }))
+              : [],
+          additionalSpeedTiers: model === "o4-mini" ? ["fast"] : [],
+        })),
+        nextCursor: null,
+      });
+      break;
+    case "skills/list":
+      reply({
+        data: (params?.cwds ?? []).map((cwd) => ({
+          cwd,
+          errors: [],
+          skills: [
+            {
+              name: "fixture-review",
+              path: join(cwd, ".agents", "skills", "fixture-review", "SKILL.md"),
+              description: "Review fixture context",
+              scope: "repo",
+              enabled: true,
+            },
+            {
+              name: "disabled-review",
+              path: join(cwd, ".agents", "skills", "disabled-review", "SKILL.md"),
+              description: "Disabled fixture skill",
+              scope: "repo",
+              enabled: false,
+            },
+          ],
+        })),
+      });
+      break;
+    case "thread/start":
+      reply(response(randomUUID()));
+      break;
+    case "thread/resume":
+      reply(response(params.threadId));
+      break;
+    case "turn/start": {
+      const { threadId } = params;
+      const turn = {
+        id: randomUUID(),
+        items: [],
+        itemsView: "notLoaded",
+        status: "inProgress",
+        error: null,
+        startedAt: null,
+        completedAt: null,
+        durationMs: null,
+      };
+      activeTurns.set(threadId, turn);
+      reply({ turn });
+      notify(threadId, "turn/started", { turn });
+      const write = params.input?.find(({ text }) =>
+        /^fixture-(native-)?write /.test(text ?? ""),
+      )?.text;
+      if (!params.input?.some(({ text }) => text?.includes("Keep running")))
+        setTimeout(async () => {
+          if (activeTurns.get(threadId)?.id !== turn.id) return;
+          const composerProbe = params.input?.some(({ text }) =>
+            text?.includes("composer-evidence"),
+          );
+          const text = composerProbe
+            ? JSON.stringify({
+                effort: params.effort,
+                tier: params.serviceTier,
+                input: params.input,
+              })
+            : write
+              ? await (write.startsWith("fixture-native-write ") ? nativeWrite : writeWork)(
+                  threadId,
+                  turn,
+                  JSON.parse(write.slice(write.indexOf(" ") + 1)),
+                ).catch((error) => `Fixture MCP failed: ${error.message}`)
+              : params.input?.some(({ type, url }) => type === "image" && url === fixtureImage)
+                ? `PEA_FIXTURE_IMAGE shell=${process.env.PE_AGENT_SHELL}`
+                : params.input?.some(({ text }) => text === "route-cutover-open")
+                  ? await openRoute(threadId, turn.id).catch(
+                      (error) => `Fixture route command failed: ${error.message}`,
+                    )
+                  : params.input?.some(({ text }) => text === "Inspect the retained elements")
+                    ? "Review 11001 and 11002. Example `11003`; [11004](https://example.invalid/element)."
+                    : params.input?.some(({ text }) => text === "pid")
+                      ? `PID=${process.pid}`
+                      : params.input?.some(({ text }) => text === "route-cutover-pages")
+                        ? "[See the readiness breakdown](/pages/chadds-duct-readiness/)\n\n[See the detail](/pages/chadds-duct-detail/?scope=all#airflow)\n\n[External reference](https://example.invalid/reference)"
+                        : "PEA_FIXTURE";
+          if (activeTurns.get(threadId)?.id !== turn.id) return;
+          const itemId = randomUUID();
+          const item = { id: itemId, type: "agentMessage", text: "", phase: null };
+          notify(threadId, "item/started", { turnId: turn.id, item });
+          notify(threadId, "item/agentMessage/delta", {
+            turnId: turn.id,
+            itemId,
+            delta: text,
+          });
+          notify(threadId, "item/completed", {
+            turnId: turn.id,
+            item: { ...item, text },
+          });
+          finish(threadId, turn.id, "completed");
+        }, 2_000);
+      break;
+    }
+    case "turn/steer":
+      reply({ turnId: activeTurns.get(params.threadId)?.id });
+      break;
+    case "turn/interrupt":
+      reply({});
+      setTimeout(() => finish(params.threadId, params.turnId, "interrupted"), 2_000);
+      break;
+    default:
+      reply({});
+  }
+}

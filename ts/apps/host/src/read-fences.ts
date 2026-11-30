@@ -1,19 +1,11 @@
-import type {
-  Caller,
-  DocumentActTarget,
-  DocumentKey,
-  ExecutionTarget,
-  OpenFence,
-} from "@pe/agent-contracts";
-import { documentActTargetSchema } from "@pe/agent-contracts";
+import type { Caller, DocumentActTarget, ExecutionTarget, OpenFence } from "@pe/agent-contracts";
+import { documentActTargetSchema, sameOpenFence } from "@pe/agent-contracts";
 import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
 import { refused } from "@pe/host-internal/command-executor";
 
 /**
- * Owner ruling 5 (host-bound fencing): an agent's write is fenced by the exact open it last read,
- * held here so no fence token rides the agent's prompt. Agents are keyed by their stable identity:
- * Pea by thread, an external MCP by its context. Humans and pages act on the shell cut they see,
- * so their fence is the admission's own.
+ * The host remembers the exact opening an agent last read. Pea is keyed by thread and an external
+ * MCP by context. A write's submitted fence must agree with this evidence at dispatch.
  */
 const agentOf = (caller: Caller): string | undefined =>
   caller.kind === "pea"
@@ -32,36 +24,35 @@ export function recordRead(caller: Caller, read: DocumentActTarget): void {
   if (agent) lastRead.set(slot(agent, read), read.fence);
 }
 
+/** The current act on a key: its one roster row's fence. Undefined when no row or several hold it. */
 export function openAct(
   documents: BridgeStateSnapshot["openDocuments"] | undefined,
-  openId: string | null | undefined,
+  key: string | null | undefined,
 ) {
-  const document = openId ? documents?.find((doc) => doc.openId === openId) : undefined;
-  return documentActTargetSchema.safeParse({ key: document?.key, fence: document?.fence }).data;
+  const held = key ? (documents?.filter((doc) => doc.key === key) ?? []) : [];
+  return held.length === 1
+    ? documentActTargetSchema.safeParse({ key, fence: held[0]!.fence }).data
+    : undefined;
 }
 
-/**
- * The act a native action carries. A human's is the admission's exact key and fence (the cut they
- * act on). An agent's write takes only the key from its target; the fence is its own last read of
- * that document, held here, so a fence a client happens to send never admits a write. A read-only
- * action pins the selected open. Dispatch records the fence when a successful reply confirms it.
- */
+/** The last confirmed read may establish a grant basis, but never replaces an admitted act. */
+export function lastReadAct(caller: Caller, key: DocumentActTarget["key"]): DocumentActTarget {
+  const agent = agentOf(caller);
+  const fence = agent ? lastRead.get(slot(agent, { key })) : undefined;
+  if (!fence) throw refused("Read this document before writing it", "read-set");
+  return { key, fence };
+}
+
+/** Carry the submitted act unchanged. An agent write also requires a matching confirmed read. */
 export function writeAct(
   caller: Caller,
   target: Extract<ExecutionTarget, { kind: "document" }>,
   readOnly: boolean,
-  /** The key the host itself located for this target's open; an agent's client may send none. */
-  located: DocumentKey | null = null,
 ): DocumentActTarget {
-  const missing = () => refused("The document target lacks an exact key and fence", "missing");
-  const agent = agentOf(caller);
-  const key = target.key ?? (agent ? located : undefined);
-  if (!key) throw missing();
-  if (!agent || readOnly) {
-    if (!target.fence) throw missing();
-    return { key, fence: target.fence };
-  }
-  const fence = lastRead.get(slot(agent, { key }));
-  if (!fence) throw refused("Read this document before writing it", "read-set");
-  return { key, fence };
+  const { key } = target;
+  if (!("fence" in target))
+    throw refused("The document target lacks an exact key and fence", "missing");
+  if (!readOnly && agentOf(caller) && !sameOpenFence(lastReadAct(caller, key).fence, target.fence))
+    throw refused("The submitted fence differs from the last confirmed read", "stale-fence");
+  return { key, fence: target.fence };
 }

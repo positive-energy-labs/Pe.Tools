@@ -1,5 +1,8 @@
 import { memoryLanding } from "@pe/runtime";
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -36,7 +39,6 @@ import { admitCrossing, bindControl } from "../src/control.ts";
 import { HostDocumentMarks } from "../src/document-marks.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { ActionJournalService } from "../src/receipt-services.ts";
-import { Spawner } from "../src/harness/spawner.ts";
 import { MachineOwner } from "../src/machine.ts";
 import { readWorkCensus } from "../src/navigation.ts";
 import { createPeRoutes, fileRouteDocumentStore } from "../src/pe-routes.ts";
@@ -45,7 +47,7 @@ import { createReceiptExport } from "../src/receipt-export.ts";
 import { createShellState } from "../src/shell-state.ts";
 import { lineageWorkMoves, shellRoster } from "../src/session-inventory.ts";
 import { human, pea, actAs } from "./callers.ts";
-import { detachedBridge, registryService, sessionView, settle } from "./effect-test.ts";
+import { detachedBridge, sessionView, settle } from "./effect-test.ts";
 
 afterAll(captureWorkTrace());
 
@@ -59,22 +61,21 @@ afterEach(() =>
 
 test("HTTP Work shares edits by document key independently of thread targets", async () => {
   const directory = await mkdtemp(join(tmpdir(), "pe-work-crossing-"));
-  const a = { session: "session", openId: "a", address: address("C:/Models/A.rvt") };
-  const b = { session: "session", openId: "b", address: address("C:/Models/B.rvt") };
-  const outside = {
-    session: "session",
-    openId: "outside",
-    address: address("C:/Models/Other.rvt"),
-  };
+  // A roster row: the key is the document, the fence the open lifetime in `session`.
+  const row = (session: string, openId: string, at: ReturnType<typeof address>) => ({
+    key: fixtureDocumentKey(at),
+    session,
+    fence: fixtureFence({ openId }),
+    address: at,
+  });
+  const a = row("session", "a", address("C:/Models/A.rvt"));
+  const b = row("session", "b", address("C:/Models/B.rvt"));
+  const outside = row("session", "outside", address("C:/Models/Other.rvt"));
   let documents = [
     a,
     b,
     outside,
-    {
-      session: "foreign",
-      openId: "detached",
-      address: "relative-detached.rvt" as typeof a.address,
-    },
+    { ...row("foreign", "detached", "relative-detached.rvt" as typeof a.address) },
   ];
   let head: ThreadHead = {
     revision: 4,
@@ -82,10 +83,10 @@ test("HTTP Work shares edits by document key independently of thread targets", a
       {
         request: {
           kind: "document",
-          key: fixtureDocumentKey({ session: a.session, openId: a.openId }),
+          key: a.key,
         },
         admission: {
-          lifetime: { session: a.session, openId: a.openId },
+          lifetime: { key: a.key, fence: a.fence },
           revision: 4,
           at: "2026-10-23T00:00:00Z",
           via: "local",
@@ -94,7 +95,7 @@ test("HTTP Work shares edits by document key independently of thread targets", a
       {
         request: {
           kind: "document",
-          key: fixtureDocumentKey({ session: b.session, openId: b.openId }),
+          key: b.key,
         },
         admission: null,
       },
@@ -160,13 +161,7 @@ test("HTTP Work shares edits by document key independently of thread targets", a
         : {}),
     });
   try {
-    expect(() =>
-      admitCrossing(
-        pea(),
-        { kind: "document", ref: { session: b.session, openId: b.openId } },
-        "/actions",
-      ),
-    ).not.toThrow();
+    expect(() => admitCrossing(pea(), { kind: "document", key: b.key }, "/actions")).not.toThrow();
     expect(await (await request(query())).json()).toMatchObject({
       revision: 0,
       doc: { workingPhase: {} },
@@ -294,7 +289,7 @@ const registrations = [
 const open = {
   binding: "document",
   route: "test",
-  target: fixtureDocumentKey({ session: "session", openId: "closed" }),
+  target: fixtureDocumentKey("session/closed"),
 } as const;
 const path = `http://host/pe/route-state/test?target=${encodeURIComponent(open.target)}`;
 
@@ -451,7 +446,6 @@ test("host HTTP preserves addressless Work through close and replacement bridge 
           const { routes: host, machineSpec } = yield* makeHostPeRoutes(
             "http://127.0.0.1:0",
             bridge,
-            registryService(),
             () => registrations,
             undefined,
             undefined,
@@ -533,7 +527,6 @@ test("host HTTP preserves addressless Work through close and replacement bridge 
         }),
       ).pipe(
         Effect.provide(ActionJournalService.live(null, stateFixture(directory))),
-        Effect.provide(Spawner.live),
         Effect.provide(NodeServices.layer),
       ),
     );
@@ -613,7 +606,14 @@ test("HTTP authored writes enforce short local revision checks", async () => {
     heads: { observe: () => () => {} },
     capabilityCatalog: { read: catalogRead },
     navigation: {
-      documents: async () => [{ session: "session", openId: "a", address: "C:/Models/A.rvt" }],
+      documents: async () => [
+        {
+          key: fixtureDocumentKey(address("C:/Models/A.rvt")),
+          session: "session",
+          fence: fixtureFence({ openId: "a" }),
+          address: "C:/Models/A.rvt",
+        },
+      ],
     },
   });
   const queryA = `target=${encodeURIComponent(address(String.raw`C:\Models\A.rvt`))}`;

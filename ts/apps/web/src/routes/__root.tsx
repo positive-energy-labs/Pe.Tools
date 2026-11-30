@@ -37,7 +37,6 @@ import { RemoteDeviceGate } from "#/machine/devices";
 import { TooltipProvider } from "@pe/kit/lang/tooltip";
 import { ElementMenu, ElementActionSubmission } from "@pe/web-kernel/revit/element-menu";
 import { submitAction } from "@pe/mcps/actions";
-import { WorkbenchProvider } from "#/workbench/provider";
 import { R4Frame } from "#/frame/r4";
 import { useRouteActivity } from "@pe/web-kernel/route/activity";
 import { bindActionReadings } from "#/host/resource-stream";
@@ -102,12 +101,10 @@ export function RootComponent() {
       <ShellNavigation>
         <RouteControlsProvider>
           <SettingsProvider>
-            <WorkbenchProvider>
-              <R4Frame renderRoute={renderSurfaceRoute}>
-                <SurfaceOutlet />
-              </R4Frame>
-              <ElementMenu />
-            </WorkbenchProvider>
+            <R4Frame renderRoute={renderSurfaceRoute}>
+              <SurfaceOutlet />
+            </R4Frame>
+            <ElementMenu />
           </SettingsProvider>
         </RouteControlsProvider>
       </ShellNavigation>

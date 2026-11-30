@@ -5,7 +5,7 @@
  */
 import { useMemo } from "react";
 import {
-  type HarnessThreadSummary,
+  type SessionTargetRow,
   type PageChoice,
   type PageTargetReading,
   targetsLabel,
@@ -37,16 +37,16 @@ const subjectOf = (reading: PageTargetReading) =>
       ? `choose: ${reading.resolution.reason}`
       : reading.resolution.kind;
 
-type Choice = { kind: "thread"; thread: HarnessThreadSummary } | { kind: "doc"; doc: Pinnable };
+type Choice = { kind: "thread"; thread: SessionTargetRow } | { kind: "doc"; doc: Pinnable };
 const THREADS = "Follow a thread";
 const DOCUMENTS = "Pin a document";
 const BINDING = "Binding… the host answers once it has listed the Pods.";
 const keyOf = (choice: Choice) =>
-  choice.kind === "thread" ? `thread:${choice.thread.id}` : `doc:${choice.doc.key}`;
+  choice.kind === "thread" ? `thread:${choice.thread.session.ref}` : `doc:${choice.doc.key}`;
 const search = (choice: Choice) => ({
   text:
     choice.kind === "thread"
-      ? [choice.thread.title, targetsLabel(choice.thread.head.targets)]
+      ? [choice.thread.session.title, targetsLabel(choice.thread.head.targets)]
       : [choice.doc.title, choice.doc.revit, choice.doc.address],
 });
 
@@ -66,7 +66,7 @@ export function BindPicker({
   /** The viewed Page's link, its query intact. */
   back: string;
   reading: PageTargetReading | null;
-  threads: readonly HarnessThreadSummary[] | null;
+  threads: readonly SessionTargetRow[] | null;
   documents: readonly Pinnable[] | null;
   inventory?: import("@pe/agent-contracts").Reading<unknown>;
   /** The last bind's answer: the host's refusal, or null. */
@@ -79,7 +79,7 @@ export function BindPicker({
 }) {
   const binding = reading?.binding ?? null;
   // Writes only documents a person added to the thread and that are open now.
-  const writes = (thread: HarnessThreadSummary) =>
+  const writes = (thread: SessionTargetRow) =>
     thread.head.targets.some(
       (target) =>
         target.admission !== null && documents?.some((doc) => doc.key === target.request.key),
@@ -93,7 +93,7 @@ export function BindPicker({
   );
   const bound = items.find((choice) =>
     choice.kind === "thread"
-      ? binding?.kind === "thread" && binding.thread === choice.thread.id
+      ? binding?.kind === "thread" && binding.thread === choice.thread.session.ref
       : binding?.kind === "pinned" && binding.key === choice.doc.key,
   );
   const list = useList({
@@ -110,7 +110,7 @@ export function BindPicker({
     refusalOf: () => (busy ? BINDING : null),
     onPick: (choice) =>
       choice.kind === "thread"
-        ? onBind({ kind: "thread", thread: choice.thread.id })
+        ? onBind({ kind: "thread", thread: choice.thread.session.ref })
         : onBind({ kind: "pinned", key: choice.doc.key }),
   });
   return (
@@ -152,7 +152,7 @@ export function BindPicker({
             aside={
               // I1: the bound thread by its title, never its id.
               binding?.kind === "thread"
-                ? (bound?.kind === "thread" && bound.thread.title) || "a thread not listed"
+                ? (bound?.kind === "thread" && bound.thread.session.title) || "a thread not listed"
                 : (binding?.kind ?? "")
             }
             meta={<span className="face-mono">{writeMark(reading.write)}</span>}
@@ -195,7 +195,7 @@ export function BindPicker({
         row={(choice) =>
           choice.kind === "thread"
             ? {
-                label: choice.thread.title || "untitled thread",
+                label: choice.thread.session.title || "untitled thread",
                 aside: targetsLabel(choice.thread.head.targets) ?? "no target",
                 meta: (
                   <TooltipHint

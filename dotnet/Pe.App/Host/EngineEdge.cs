@@ -1,7 +1,8 @@
 ﻿using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Events;
-using Pe.Revit.Global.Services.Document;
+using Pe.Revit.Extensions.ProjDocument;
+using Pe.Revit.Loader.Documents;
 using Pe.Revit.Scripting.Pods;
 using Pe.Revit.Ui.Core;
 using Pe.Shared.HostContracts.Operations;
@@ -19,6 +20,18 @@ namespace Pe.App.Host;
 ///     the pre-edit refusals, so nothing double-handles one `FailuresProcessing` event.
 /// </summary>
 internal static class EngineEdge {
+    internal static Task<T> RunDocumentEffectAsync<T>(Document admitted, Func<Document, T> run, CancellationToken cancellationToken) {
+        var act = admitted.CaptureQueuedAct(Refuse);
+        return PaletteThreading.RunRevitEffectAsync(
+            () => run(act.ResolveQueuedAct(RevitUiSession.CurrentUIApplication, cancellationToken, Refuse)),
+            cancellationToken);
+
+        static BridgeOperationException Refuse(string code) {
+            const string message = "The admitted document no longer resolves at its execution fence.";
+            return BridgeOperationExceptions.Conflict(message, [BridgeOperationExceptions.Issue("$", code, message, null)]);
+        }
+    }
+
     /// <summary>
     ///     A workshared model whose central is unreachable blocks mid-edit on a Revit TaskDialog
     ///     (w4-revit defect 18). Refuse before editing: the answer is the user's, and it is not "Cancel".
@@ -52,16 +65,22 @@ internal static class EngineEdge {
         catch (InvalidDataException exception) { throw BridgeOperationExceptions.BadRequest(exception.Message); }
     }
 
-    /// <summary>The document a run acts on, with the tracker's open id when it has one.</summary>
+    /// <summary>
+    ///     The document a run acts on, named by its SDK key (ADR 0060): a run input outlives the open, and a key still
+    ///     addresses the document after it. The fence beside it is evidence of the exact open and process evidence
+    ///     stays its own field; neither names the document.
+    /// </summary>
     internal static object RunTarget(Document document) {
-        var tracked = DocumentTrackerAccessor.Current?.Find(document);
+        var hasKey = PeDocumentIdentity.TryGetKey(document, out var key);
+        var hasFence = document.TryGetOpenLifetime(out _, out var fence);
         return new {
             kind = document.IsFamilyDocument ? "family-document" : "project-document",
-            openId = tracked?.OpenId,
+            key = hasKey ? key.Value : null,
+            fence = hasFence ? new { incarnationId = fence.IncarnationId, openId = fence.OpenId, keyEpoch = fence.KeyEpoch } : null,
             document.Title,
             path = string.IsNullOrWhiteSpace(document.PathName) ? null : document.PathName,
             process = ProcessEvidence(),
-            unavailableEvidence = tracked is null ? new[] { "document tracker openId" } : Array.Empty<string>()
+            unavailableEvidence = new[] { hasKey ? null : "document key", hasFence ? null : "open fence" }.OfType<string>().ToArray()
         };
     }
 

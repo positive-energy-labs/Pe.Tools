@@ -1,9 +1,14 @@
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { fixtureNative } from "./fixture-native.ts";
+import { selectedAct } from "./bridge-fixture.ts";
 import { nativeRecordings } from "./native-recordings.ts";
 import {
   readTurnElementNames,
@@ -20,7 +25,15 @@ test("turn names use real native HTTP admission, retain their recorded names and
   ] as { entries: { elementId: number; elementUniqueId: string; name: string }[] };
   const ids = body.entries.map((entry) => entry.elementId);
   const request = { kind: "turn-element-names" as const, thread: "thread", turnId: "turn", ids };
-  const pinned = { thread: "thread", turnId: "turn", targets: [socket.target], complete: true };
+  const other = {
+    key: fixtureDocumentKey("C:/other.rvt"),
+    fence: fixtureFence({ openId: "other-open" }),
+  };
+  const closedDocument = {
+    key: fixtureDocumentKey("closed"),
+    fence: fixtureFence({ openId: "closed-open" }),
+  };
+  const pinned = { thread: "thread", turnId: "turn", targets: [selectedAct], complete: true };
   // HTTP envelope adaptation only. Native values and confirmed targets come from production doors.
   const read: TurnElementNamesNativeRead = async (key, request, ref) => {
     const response = await http.request(
@@ -28,8 +41,7 @@ test("turn names use real native HTTP admission, retain their recorded names and
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "x-pe-bridge-session-id": ref.session,
-          "x-pe-open-document-id": ref.openId,
+          "x-pe-document-key": encodeURIComponent(ref.key),
         },
         body: JSON.stringify({ key, request }),
       }),
@@ -38,9 +50,11 @@ test("turn names use real native HTTP admission, retain their recorded names and
     return {
       value: await response.json(),
       target: {
-        documentRef: {
-          session: response.headers.get("x-pe-resolved-session")!,
-          openId: decodeURIComponent(response.headers.get("x-pe-resolved-open-id")!),
+        ranOn: {
+          key: fixtureDocumentKey(
+            decodeURIComponent(response.headers.get("x-pe-resolved-document-key")!),
+          ),
+          fence: JSON.parse(decodeURIComponent(response.headers.get("x-pe-resolved-fence")!)),
         },
       },
     };
@@ -53,7 +67,7 @@ test("turn names use real native HTTP admission, retain their recorded names and
         elementId: entry.elementId,
         uniqueId: entry.elementUniqueId,
         name: entry.name.trim(),
-        target: socket.target,
+        target: selectedAct,
       })),
     );
     const count = native.calls.length;
@@ -64,13 +78,13 @@ test("turn names use real native HTTP admission, retain their recorded names and
     expect(native.calls).toHaveLength(count);
     // The same saved observation at two pinned lifetimes tests identity policy, not Revit census semantics.
     const two = await readTurnElementNames(
-      { ...pinned, targets: [socket.target, { ...socket.target, openId: "other-open" }] },
+      { ...pinned, targets: [selectedAct, other] },
       request,
       read,
     );
     expect(two.entries).toEqual(ids.map((elementId) => ({ state: "ambiguous", elementId })));
     const closed = await readTurnElementNames(
-      { ...pinned, targets: [socket.target, { ...socket.target, openId: "closed-open" }] },
+      { ...pinned, targets: [selectedAct, closedDocument] },
       request,
       read,
     );

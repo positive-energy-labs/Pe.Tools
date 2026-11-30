@@ -155,7 +155,7 @@ it("a publication from a stopped run is refused and leaves the existing source u
   const ref = { thread: "publication", turn: "one" };
   const runs = testRegistry();
   bindControl({ runs });
-  runs.open(ref);
+  runs.register(ref);
   try {
     const fixtureValue = await fixture({
       kind: "pea",

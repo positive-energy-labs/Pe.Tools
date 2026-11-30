@@ -39,8 +39,8 @@ async function fixture() {
     store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
   });
   await settle(Layer.buildWithScope(admittedBuiltinsLayer(workspace), scope));
-  const ref = { session: "B", openId: "open-B" };
-  const key = bindWork("families", fixtureDocumentKey(ref));
+  const ref = fixtureDocumentKey("B/open-B");
+  const key = bindWork("families", ref);
   await workspace.view(key, "families");
   await workspace.apply(
     key,
@@ -75,8 +75,8 @@ async function fixture() {
           openDocuments: [
             {
               openId: "open-B",
-              key: fixtureDocumentKey(ref),
-              fence: fixtureFence(ref),
+              key: ref,
+              fence: fixtureFence({ openId: "open-B" }),
               isFamilyDocument: false,
             },
           ],
@@ -88,7 +88,7 @@ async function fixture() {
       _input: unknown,
       _act: unknown,
       _session?: string,
-      _openId?: string | null,
+      _document?: unknown,
       id?: string,
     ) =>
       Effect.promise(async () => {
@@ -199,7 +199,7 @@ async function fixture() {
         id,
         key: command,
         // The MCP sends the live key and fence; a Pea write still carries the host's read memory.
-        target: { kind: "document", ref, key: fixtureDocumentKey(ref), fence: fixtureFence(ref) },
+        target: { kind: "document", key: ref, fence: fixtureFence({ openId: "open-B" }) },
         input: { work, ...extra },
       }),
     });
@@ -210,7 +210,7 @@ async function fixture() {
   const newTurn: typeof turns.newTurn = (thread, root) => {
     recordRead(
       { kind: "pea", context: "c", thread },
-      { key: fixtureDocumentKey(ref), fence: fixtureFence(ref) },
+      { key: ref, fence: fixtureFence({ openId: "open-B" }) },
     );
     return turns.newTurn(thread, root);
   };

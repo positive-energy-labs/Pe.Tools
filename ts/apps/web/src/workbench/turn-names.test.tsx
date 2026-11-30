@@ -4,7 +4,7 @@ import {
   type TurnElementNamesObservation,
   type TurnElementNamesRequest,
 } from "@pe/agent-contracts";
-import type { ChatMessage } from "@pe/agent-contracts/chat-state";
+import type { ChatMessage } from "./transcript";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { Moments } from "./moments";
@@ -14,18 +14,18 @@ import { elementKey } from "@pe/kit/lang/attention";
 const host = vi.hoisted(() => ({
   read: vi.fn<(body: TurnElementNamesRequest) => Promise<TurnElementNamesObservation>>(),
 }));
-vi.mock("./provider/harness-client", () => ({
-  harnessClient: () => ({ turnElementNames: host.read }),
+vi.mock("#/host/pe-client", () => ({
+  peClient: {
+    call: (_key: string, { body }: { body: TurnElementNamesRequest }) => host.read(body),
+  },
 }));
-vi.mock("./config", () => ({ resolveWorkbenchConfig: () => ({ origin: "http://127.0.0.1" }) }));
 vi.mock("./thread-view", () => ({
   useCurrentThreadView: () => ({ atoms: { openCallKey: null }, actions: {} }),
 }));
 
 const target = {
-  session: "s",
-  openId: "o1",
   key: documentKeySchema.parse("project:file:c:/a.rvt"),
+  fence: { incarnationId: "s", openId: "o1", keyEpoch: 0 },
 };
 const observation = (
   entries: TurnElementNamesObservation["entries"],

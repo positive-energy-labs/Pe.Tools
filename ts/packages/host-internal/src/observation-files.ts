@@ -36,13 +36,15 @@ import {
   summarizeFamiliesObservation,
   type FamiliesObservation,
   type FamiliesObservationSummary,
-  type DocumentRef,
+  documentKeySchema,
+  type DocumentKey,
   type AppliedFilter,
   type FamiliesMatrixEnvelope,
 } from "@pe/agent-contracts";
 export type { FamiliesObservation } from "@pe/agent-contracts";
 
-export const keyOf = (target: DocumentRef) => JSON.stringify([target.session, target.openId]);
+/** Matrix topics and progress pointers are addressed by document key, so a reopen finds them. */
+export const keyOf = (target: DocumentKey) => target;
 const issues = z.array(
   z.looseObject({ code: z.string(), severity: z.string(), message: z.string() }),
 );
@@ -59,7 +61,7 @@ const parameter = z.looseObject({
 const familiesObservationSchema = z.object({
   id: z.string().regex(/^[a-f0-9]{64}$/),
   work: workKeySchema.refine((work) => work.route === "families"),
-  document: z.object({ session: z.string().min(1), openId: z.string().min(1) }),
+  document: documentKeySchema,
   documentTitle: z.string().min(1).optional(),
   filter: z.object({
     categoryNames: z.array(z.string()),
@@ -265,7 +267,7 @@ export class ObservationFiles {
    * by id over RPC; a completed read (`saveFamilies`) publishes a new envelope.
    */
   observeFamiliesMatrix(
-    target: DocumentRef,
+    target: DocumentKey,
     filter: AppliedFilter,
     listener: (value: DemandValue<FamiliesMatrixEnvelope>) => void,
   ) {
@@ -468,14 +470,13 @@ export class ObservationFiles {
   }
   async saveFamiliesReadback(
     sourceId: string,
-    document: DocumentRef,
+    document: DocumentKey,
     familyNames: readonly string[],
     at: string,
     result: unknown,
   ): Promise<FamiliesObservation> {
     const source = await this.families(sourceId);
-    if (source.document.session !== document.session || source.document.openId !== document.openId)
-      throw Error("Families readback belongs to another document");
+    if (source.document !== document) throw Error("Families readback belongs to another document");
     const verified = familiesObservationSchema.shape.result.parse(result);
     const names = new Set(familyNames);
     if (
@@ -610,7 +611,7 @@ export class ObservationFiles {
     return manifest;
   }
 
-  private progressKey(target: DocumentRef, filter: AppliedFilter) {
+  private progressKey(target: DocumentKey, filter: AppliedFilter) {
     return createHash("sha256")
       .update(canonicalRouteInput([target, filter]))
       .digest("hex");
@@ -662,7 +663,7 @@ export class ObservationFiles {
     return { ...observation, result: value.result };
   }
 
-  private async familiesProgress(target: DocumentRef, filter: AppliedFilter) {
+  private async familiesProgress(target: DocumentKey, filter: AppliedFilter) {
     const pointer = join(
       this.directory,
       "families",
@@ -676,7 +677,7 @@ export class ObservationFiles {
     return id ? ((await this.progressManifest(id))?.observation ?? null) : null;
   }
 
-  async clearFamiliesProgress(target: DocumentRef, filter: AppliedFilter) {
+  async clearFamiliesProgress(target: DocumentKey, filter: AppliedFilter) {
     await rm(
       join(this.directory, "families", "progress", `${this.progressKey(target, filter)}.latest`),
       { force: true },

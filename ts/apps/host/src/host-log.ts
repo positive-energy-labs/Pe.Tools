@@ -15,14 +15,7 @@ import {
   type HostEvent,
   type HostLogEntry,
 } from "@pe/agent-contracts";
-import { stateKind, writeState, type StateDirectory } from "@pe/host-contracts/kinds";
-import { z } from "zod";
-const segmentKind = stateKind({
-  schema: z.string(),
-  place: (_first: number) => "Host log",
-  segments: (first: number) => [segmentName(first)],
-  parse: (text) => text,
-});
+import type { StateDirectory } from "@pe/host-contracts/kinds";
 
 /** 8 segments of 8 MiB: the newest ~64 MiB of host history replays; older reads as a gap. */
 const HOST_LOG_LIMITS = {
@@ -35,13 +28,6 @@ const HOST_LOG_LIMITS = {
 const segmentName = (first: number) => `${String(first).padStart(16, "0")}.jsonl`;
 
 function oversize(event: HostEvent, bytes: number): HostEvent {
-  if (event.kind === "thread")
-    return {
-      kind: "oversize",
-      of: "thread",
-      ref: { thread: event.thread, seq: event.event.seq },
-      bytes,
-    };
   if (event.kind === "receipt")
     return {
       kind: "oversize",
@@ -139,18 +125,6 @@ export class HostLog {
     return () => {
       this.listeners.delete(listener);
     };
-  }
-
-  /** Rewrite every segment without the matching entries (a deleted thread leaves no text behind). */
-  forget(match: (entry: HostLogEntry) => boolean) {
-    // A fresh tail named past the last id keeps that id when every kept entry is gone.
-    this.open(this.lastId + 1);
-    for (const segment of this.segments) {
-      const kept = [...this.entries(segment.first)].filter((entry) => !match(entry));
-      const text = kept.map((entry) => `${JSON.stringify(entry)}\n`).join("");
-      writeState(segmentKind.in(this.storage, segment.first), text);
-      segment.bytes = Buffer.byteLength(text);
-    }
   }
 
   private open(first: number) {

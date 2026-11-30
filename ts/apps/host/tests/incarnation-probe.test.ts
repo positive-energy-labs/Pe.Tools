@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { Effect } from "effect";
 import { expect, test, vi } from "vite-plus/test";
 
@@ -24,7 +25,7 @@ const attachment = (pid: number) => ({
   connected: true,
   processId: pid,
   processStartUtcUnixMs: start,
-  state: { openDocuments: [{ openId: "open-1" }] },
+  state: { openDocuments: [{ openId: "open-1", key: fixtureDocumentKey("C:/probe.rvt") }] },
 });
 const resources = (pid = 10) =>
   commandResources(
@@ -34,7 +35,7 @@ const resources = (pid = 10) =>
   );
 const dependency = {
   kind: "incarnation",
-  probe: { target: { kind: "document", ref: { session: "session-1", openId: "open-1" } }, process },
+  probe: { target: { kind: "document", key: fixtureDocumentKey("C:/probe.rvt") }, process },
   expected: true,
 } as never;
 const moments = ["admit", "authorize", "consented", "turn", "prepared", "step", "dispatch"];

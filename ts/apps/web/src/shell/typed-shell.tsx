@@ -95,7 +95,7 @@ function TypedPlace({
         ? {
             target: {
               kind: "document" as const,
-              ref: history.point.history.target,
+              key: history.point.history.address,
             },
           }
         : fixture === null && required
@@ -136,7 +136,7 @@ function TypedPlace({
       readOnly: !!snapshot,
       publicationInstance: instance,
       admission,
-      work: { address: null, open: null },
+      work: { address: null },
       custody: {
         current: () =>
           address.current() &&

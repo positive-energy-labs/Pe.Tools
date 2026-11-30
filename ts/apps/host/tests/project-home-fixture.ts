@@ -1,4 +1,5 @@
-import type { DocumentRef } from "@pe/agent-contracts";
+import { selectedAct } from "./bridge-fixture.ts";
+import type { DocumentKey } from "@pe/agent-contracts";
 import type { Catalogs } from "@pe/ducts-contract/duct-catalog";
 import { actAs } from "./callers.ts";
 import { afterEach, vi } from "vite-plus/test";
@@ -40,6 +41,7 @@ export async function projectFixture(
       openDocuments: [
         {
           openId: "selected-open",
+          key: selectedAct.key,
           title: "Pointer fixture",
           isActive: true,
           isFamilyDocument: family,
@@ -69,7 +71,7 @@ export async function projectFixture(
 
 export async function readProjectCatalogs(
   fixture: Pick<Awaited<ReturnType<typeof nativeFixture>>, "api">,
-  target: DocumentRef | null,
+  target: DocumentKey | null,
 ): Promise<{ tables: Catalogs; findings: string[] }> {
   const response = await actAs({ kind: "human", via: "local" }, () =>
     fixture.api.fetch(
@@ -79,7 +81,7 @@ export async function readProjectCatalogs(
         body: JSON.stringify({
           read: "ducts.catalogs",
           args: { target },
-          subscription: `catalogs:${target?.openId ?? "unbound"}`,
+          subscription: `catalogs:${target ?? "unbound"}`,
           generation: 0,
         }),
       }),

@@ -27,7 +27,7 @@ internal sealed class BridgeDocumentNotifier : IDisposable {
     private readonly Func<DocumentInvalidationEvent, BridgeStateSnapshot, Task> _publishAsync;
     private readonly object _sync = new();
     /// <summary>Documents changed since the last publish; drained into the next one.</summary>
-    private readonly HashSet<string> _changedOpenIds = new(StringComparer.Ordinal);
+    private readonly ChangedDocumentKeys _changed = new();
     private bool _disposed;
     private bool _isInitialized;
     private bool _isReplaying;
@@ -161,15 +161,17 @@ internal sealed class BridgeDocumentNotifier : IDisposable {
 
     // The SDK publishes the new key and its lineage when the save call settles.
     // A snapshot inside KeyChanged still reads the previous SDK cut.
-    private void OnKeyChanged(TrackedDocument tracked, DocumentKey previous) =>
+    private void OnKeyChanged(TrackedDocument tracked, DocumentKey previous) {
+        lock (this._sync) this._changed.Rekeyed(previous, tracked.Key);
         _ = this.QueueRefresh();
+    }
 
     private void OnChanged(TrackedDocument tracked, Autodesk.Revit.DB.Events.DocumentChangedEventArgs e) {
         lock (this._sync) {
             if (this._disposed)
                 return;
 
-            this._changedOpenIds.Add(tracked.OpenId);
+            this._changed.Changed(tracked.Key);
             var utcNow = DateTime.UtcNow;
             if (utcNow - this._lastDocumentChangedNotificationUtc < DocumentChangedMinInterval) {
                 this.ArmTrailingPublish();
@@ -215,10 +217,7 @@ internal sealed class BridgeDocumentNotifier : IDisposable {
     private Task PublishCurrentAsync(DocumentInvalidationReason reason) {
         var snapshot = this._snapshot();
         List<string> changed;
-        lock (this._sync) {
-            changed = [.. this._changedOpenIds];
-            this._changedOpenIds.Clear();
-        }
+        lock (this._sync) changed = this._changed.Drain(snapshot.OpenDocuments);
 
         var payload = new DocumentInvalidationEvent(
             reason,
@@ -246,5 +245,34 @@ internal sealed class BridgeDocumentNotifier : IDisposable {
         } catch (Exception ex) {
             Log.Warning(ex, "Host bridge failed to publish document invalidation event.");
         }
+    }
+}
+
+/// <summary>
+///     The documents changed since the last publish, held by SDK key (ADR 0060). A re-key is queued, because the SDK
+///     publishes the new key only when the save settles: a cut that still names the old key reads the document there,
+///     and the first cut that names the new key follows the re-key. A changed key the cut does not name has left the
+///     roster, and its close is the notice.
+/// </summary>
+internal sealed class ChangedDocumentKeys {
+    private readonly HashSet<string> _keys = new(StringComparer.Ordinal);
+    private readonly List<(string From, string To)> _rekeys = [];
+
+    public void Changed(DocumentKey key) => this._keys.Add(key.Value);
+
+    public void Rekeyed(DocumentKey from, DocumentKey to) => this._rekeys.Add((from.Value, to.Value));
+
+    /// <summary>The changed keys that <paramref name="roster" /> names. Empties the set.</summary>
+    public List<string> Drain(IReadOnlyList<BridgeDocumentSnapshot> roster) {
+        bool Names(string key) => roster.Any(row => row.Key == key);
+        foreach (var (from, to) in this._rekeys) {
+            // Read each re-keyed document under the key this cut names it by.
+            var (stale, current) = Names(to) ? (from, to) : (to, from);
+            if (this._keys.Remove(stale)) this._keys.Add(current);
+        }
+        this._rekeys.RemoveAll(rekey => Names(rekey.To) || !Names(rekey.From));
+        var changed = this._keys.Where(Names).ToList();
+        this._keys.Clear();
+        return changed;
     }
 }

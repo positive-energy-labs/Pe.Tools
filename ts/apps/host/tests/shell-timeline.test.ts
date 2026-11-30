@@ -1,5 +1,6 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { fixture } from "./host-read-graph.test-support.ts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
   bindWork,
   actionReceiptSchema,
@@ -11,7 +12,32 @@ import {
   type ShellTimeline,
   type WorkWriteAck,
 } from "@pe/agent-contracts";
-import { projectShellTimeline, shellTimelineLogFact } from "../src/reads/shell-timeline.ts";
+import { SessionRow, SessionView } from "@pe/agent-contracts/pea-session";
+import { RouteWorkspace } from "@pe/runtime";
+import { NodeServices } from "@effect/platform-node";
+import { Effect, Schema } from "effect";
+import { TestClock } from "effect/testing";
+import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mkdtempSync, stateFixture } from "../../../tests/isolated-home/storage.ts";
+import { PictureCaptureStore } from "../src/captures-route.ts";
+import { HostDocumentMarks } from "../src/document-marks.ts";
+import type { SessionEnginePort } from "../src/engine/background.ts";
+import { ThreadView } from "../src/engine/view.ts";
+import { Projection } from "../src/engine/wire.ts";
+import { hostMachineFace } from "../src/machine.ts";
+import { makeHostPeRoutes } from "../src/pe-services.ts";
+import { createReceiptExport } from "../src/receipt-export.ts";
+import { ActionJournalService } from "../src/receipt-services.ts";
+import { fileRouteDocumentStore } from "../src/route-document-store.ts";
+import { inputPort } from "../src/reads/inputs.ts";
+import { effectTest } from "./effect-test.ts";
+import {
+  peaSessionPort,
+  projectShellTimeline,
+  shellTimelineLogFact,
+} from "../src/reads/shell-timeline.ts";
 
 const document = documentKeySchema.parse("model-a");
 const other = documentKeySchema.parse("model-b");
@@ -51,44 +77,6 @@ describe("shell Timeline replay", () => {
       ["work-restore", 3, actor],
     ]);
   });
-
-  it("uses the turn's committed scope and strips caller credentials", () => {
-    const at = "2026-11-25T00:00:00.000Z";
-    const entry = (
-      event: Extract<HostLogEntry["event"], { kind: "thread" }>["event"],
-    ): HostLogEntry => ({ id: event.seq, at, event: { kind: "thread", thread: "t", event } });
-    const log = [
-      entry({
-        seq: 1,
-        at,
-        kind: "prompt",
-        actor: { kind: "human", via: "local" },
-        runActor: { kind: "pea", thread: "test-thread" },
-        turnId: "turn",
-        text: "private",
-        targets: [{ request: { kind: "document", key: document } }],
-      }),
-      entry({
-        seq: 2,
-        at,
-        kind: "cancel_requested",
-        turnId: "turn",
-        door: "cancel",
-        by: { kind: "external-mcp", context: "credential", label: "Pea" },
-      }),
-      entry({ seq: 3, at, kind: "turn_end", turnId: "turn", stopReason: "cancelled" }),
-    ];
-    const replay = projectShellTimeline(document, [], log);
-    expect(replay.events.map((event) => event.kind)).toEqual([
-      "pea-prompt",
-      "pea-cancel",
-      "pea-end",
-    ]);
-    expect(replay.events[1]?.actor).toEqual({ kind: "external-mcp", label: "Pea" });
-    expect(JSON.stringify(replay)).not.toContain("private");
-    expect(projectShellTimeline(other, [], log).events).toEqual([]);
-    expect(projectShellTimeline(document, [], log)).toEqual(replay);
-  });
 });
 
 it("holds the original Work event scope after its actionable address moves", () => {
@@ -110,7 +98,6 @@ it("replays the held, resumed, incomplete, and terminal receipt revisions once",
     caller: actor,
     target: {
       kind: "document",
-      ref: { session: "s", openId: "o" },
       key: document,
       fence: { incarnationId: "s", openId: "o", keyEpoch: 0 },
     },
@@ -183,22 +170,6 @@ it("replays the held, resumed, incomplete, and terminal receipt revisions once",
   ]);
   expect(projectShellTimeline(other, [], log).events).toEqual([]);
   expect(shellTimelineLogFact(log[0]!, other)).toBe(false);
-  expect(
-    shellTimelineLogFact({
-      id: 1,
-      at,
-      event: {
-        kind: "thread",
-        thread: "t",
-        event: {
-          kind: "title_changed",
-          seq: 1,
-          at,
-          title: "Noise",
-        },
-      },
-    }),
-  ).toBe(false);
 });
 
 it("refreshes both subscribers through the read door and replays to a new subscription", async () => {
@@ -300,4 +271,344 @@ it("refreshes both subscribers through the read door and replays to a new subscr
   } finally {
     await host.close();
   }
+});
+
+describe("the Pea lane", () => {
+  const thread = "thread-a";
+  const run = (turn: string, phase: string, startedAt?: string, endedAt?: string) => ({
+    ref: { thread, turn },
+    phase,
+    documentKeys: [document],
+    ...(startedAt ? { startedAt } : {}),
+    ...(endedAt ? { endedAt } : {}),
+  });
+  const view = Schema.decodeUnknownSync(SessionView)({
+    ref: thread,
+    title: "Balance the ducts",
+    lineage: { root: thread },
+    model: { provider: "codex", model: "fixture" },
+    delivery: { busy: true, steerBlocked: false, run: { thread, turn: "open" } },
+    queueHeld: false,
+    queue: [],
+    items: [],
+    children: [],
+    background: [],
+    runs: [
+      run("done", "completed", "2026-11-28T10:00:00Z", "2026-11-28T10:00:30Z"),
+      run("stopped", "cancelled", "2026-11-28T10:01:00Z", "2026-11-28T10:01:05Z"),
+      run("cut", "interrupted", "2026-11-28T10:02:00Z", "2026-11-28T10:02:05Z"),
+      run("broke", "failed", "2026-11-28T10:03:00Z", "2026-11-28T10:03:05Z"),
+      run("open", "running", "2026-11-28T10:04:00Z"),
+      run("later", "queued"),
+    ],
+  });
+  const pea = (timeline: ShellTimeline) =>
+    timeline.events.flatMap((event) => (event.kind === "pea-run" ? [event] : []));
+
+  it("shows each started run of a session that targets the document as a span with its own ending", () => {
+    const rows = pea(projectShellTimeline(document, [], [], [{ view }]));
+    expect(rows.map(({ run, phase, endedAt }) => [run.turn, phase, endedAt !== null])).toEqual([
+      ["done", "completed", true],
+      ["stopped", "cancelled", true],
+      ["cut", "interrupted", true],
+      ["broke", "failed", true],
+      ["open", "running", false],
+    ]);
+    expect(rows[1]).toMatchObject({
+      lane: "pea",
+      at: Date.parse("2026-11-28T10:01:00Z"),
+      endedAt: Date.parse("2026-11-28T10:01:05Z"),
+      run: { thread, turn: "stopped" },
+      actor: { kind: "pea", thread, run: { thread, turn: "stopped" } },
+      target: { kind: "thread", thread },
+      label: "Balance the ducts",
+    });
+  });
+
+  it("places a run on another document only when a receipt there names it", () => {
+    const at = "2026-11-28T10:01:02.000Z";
+    const receipt: HostLogEntry = {
+      id: 1,
+      at,
+      event: {
+        kind: "receipt",
+        receipt: {
+          schema: 1,
+          id: "33333333-3333-4333-8333-333333333333",
+          revision: 1,
+          at,
+          stamp: null,
+          join: { requestId: "44444444-4444-4444-8444-444444444444" },
+          body: {
+            kind: "action",
+            value: actionReceiptSchema.parse({
+              id: "pea-action",
+              key: "project.synchronize",
+              caller: { kind: "pea", context: "c", thread, run: { thread, turn: "stopped" } },
+              target: {
+                kind: "document",
+                key: other,
+                fence: { incarnationId: "s", openId: "o", keyEpoch: 0 },
+              },
+              basis: null,
+              input: {},
+              steps: [],
+              prepared: { state: "unprepared" },
+              recovery: [],
+              startedAt: at,
+              state: "succeeded",
+              result: {},
+            }),
+          },
+        },
+      },
+    };
+    const sessions = [{ view }];
+    expect(pea(projectShellTimeline(other, [], [], sessions))).toEqual([]);
+    const joined = projectShellTimeline(other, [], [receipt], sessions);
+    expect(pea(joined).map(({ run, phase }) => [run, phase])).toEqual([
+      [{ thread, turn: "stopped" }, "cancelled"],
+    ]);
+    // The receipt's caller and the Pea row carry the same run id.
+    expect(joined.events.find(({ lane }) => lane === "machine")?.actor).toMatchObject({
+      run: pea(joined)[0]!.run,
+    });
+  });
+
+  const row = Schema.decodeUnknownSync(SessionRow)({
+    ref: thread,
+    title: view.title,
+    root: thread,
+    kind: "thread",
+    phase: "running",
+    updatedAt: "2026-11-28T10:04:00Z",
+    archived: false,
+    pinned: false,
+    shelf: "active",
+    autoSettle: true,
+  });
+  function openLane(readSession: SessionEnginePort["readSession"]) {
+    const directory = stateFixture(mkdtempSync(join(tmpdir(), "pe-timeline-")));
+    return Effect.gen(function* () {
+      const peaSessions = peaSessionPort();
+      const workspace = new RouteWorkspace({
+        registrations: [],
+        store: fileRouteDocumentStore(directory),
+      });
+      let emit: Parameters<SessionEnginePort["observeRoster"]>[0] = () => {};
+      // The Timeline starts from the production Register. Only the T3 wire and Machine are stubbed.
+      const telemetry = createReceiptExport({
+        journal: yield* ActionJournalService,
+        root: directory,
+        stamps: { host: null, web: null },
+      });
+      yield* Effect.addFinalizer(() => Effect.promise(() => telemetry.close()));
+      const host = yield* makeHostPeRoutes(
+        "http://127.0.0.1:0",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { workspace, registrations: [], peaSessions },
+        undefined,
+        telemetry,
+        {
+          readSession,
+          observeRoster: (listener) => {
+            emit = listener;
+            return () => {};
+          },
+        } as SessionEnginePort,
+      );
+      yield* Effect.addFinalizer(() => Effect.promise(host.plugins.close));
+      const machine = vi.spyOn(hostMachineFace, "observe").mockReturnValue(() => {});
+      yield* Effect.addFinalizer(() => Effect.sync(() => void machine.mockRestore()));
+      const release = host.register.start();
+      yield* Effect.addFinalizer(() => Effect.sync(release));
+      const port = inputPort({
+        source: {} as never,
+        workspace,
+        marks: {} as never,
+        run: (async () => undefined) as never,
+        evaluation: "test",
+        origin: () => null,
+        revision: () => 0,
+        shellLog: { read: () => ({ entries: [] }) } as never,
+        peaSessions,
+      });
+      return {
+        publish: (value: SessionRow) => Effect.sync(() => emit([value])),
+        read: (key = document) =>
+          Effect.promise(async () =>
+            pea((await port.take("shell-timeline", { document: key })) as ShellTimeline),
+          ),
+        target: (key: typeof document) =>
+          host.sessions.heads.set(
+            thread,
+            {
+              expectedRevision: host.sessions.heads.read(thread).revision,
+              targets: [{ request: { kind: "document", key } }],
+            },
+            actor,
+            "timeline-test",
+          ),
+        subscribe: peaSessions.subscribe,
+      };
+    }).pipe(
+      Effect.provide(HostDocumentMarks.none),
+      Effect.provide(PictureCaptureStore.layer(directory)),
+      Effect.provide(ActionJournalService.live(null, directory)),
+      Effect.provide(NodeServices.layer),
+    );
+  }
+
+  effectTest("the production binding keeps the submitted document after retargeting", () =>
+    Effect.gen(function* () {
+      let current = view;
+      const host = yield* openLane(() => Effect.sync(() => current));
+      expect(yield* host.read()).toEqual([]);
+      expect(host.target(document).ok).toBe(true);
+      let announced = 0;
+      const release = host.subscribe(() => announced++);
+      yield* Effect.addFinalizer(() => Effect.sync(release));
+      yield* host.publish(row);
+      yield* Effect.yieldNow;
+      expect(announced).toBe(1);
+      expect((yield* host.read()).some(({ run }) => run.turn === "open")).toBe(true);
+      expect(host.target(other).ok).toBe(true);
+      expect((yield* host.read()).some(({ run }) => run.turn === "open")).toBe(true);
+      expect(yield* host.read(other)).toEqual([]);
+      expect(announced).toBe(1);
+      const original = view.runs[0]!;
+      current = {
+        ...view,
+        runs: [
+          ...view.runs,
+          { ...original, ref: { ...original.ref, turn: "retargeted" }, documentKeys: [other] },
+          { ...original, ref: { ...original.ref, turn: "untargeted" }, documentKeys: [] },
+        ],
+      };
+      yield* host.publish({
+        ...row,
+        updatedAt: Schema.decodeUnknownSync(Schema.DateTimeUtcFromString)("2026-11-28T10:05:00Z"),
+      });
+      expect((yield* host.read(other)).map(({ run }) => run.turn)).toEqual(["retargeted"]);
+      expect((yield* host.read()).map(({ run }) => run.turn)).toEqual([
+        "done",
+        "stopped",
+        "cut",
+        "broke",
+        "open",
+      ]);
+    }),
+  );
+
+  effectTest(
+    "the production binding retries a failed first read without another roster event",
+    () =>
+      Effect.gen(function* () {
+        let attempts = 0;
+        const host = yield* openLane(() =>
+          Effect.suspend(() => (++attempts === 1 ? Effect.fail("offline") : Effect.succeed(view))),
+        );
+        expect(host.target(document).ok).toBe(true);
+        yield* host.publish(row);
+        yield* TestClock.adjust("2 seconds");
+        expect(attempts).toBe(2);
+        expect((yield* host.read()).some(({ run }) => run.turn === "open")).toBe(true);
+      }),
+  );
+
+  effectTest("a cold production binding reads runs in an archived session", () =>
+    Effect.gen(function* () {
+      const host = yield* openLane(() => Effect.succeed(view));
+      expect(host.target(document).ok).toBe(true);
+      yield* host.publish({ ...row, archived: true });
+      yield* Effect.yieldNow;
+      expect((yield* host.read()).some(({ run }) => run.turn === "done")).toBe(true);
+    }),
+  );
+
+  effectTest("an unreadable run is unknown and the same roster revision can recover it", () =>
+    Effect.gen(function* () {
+      let offline = false;
+      let current = view;
+      let attempts = 0;
+      const host = yield* openLane(() =>
+        Effect.suspend(() => {
+          attempts++;
+          return offline ? Effect.fail("offline") : Effect.succeed(current);
+        }),
+      );
+      yield* host.publish(row);
+      const open = () =>
+        host.read().pipe(Effect.map((rows) => rows.find(({ run }) => run.turn === "open")));
+      expect(yield* open()).toMatchObject({ phase: "running", endedAt: null });
+      const next = {
+        ...row,
+        phase: "completed" as const,
+        updatedAt: Schema.decodeUnknownSync(Schema.DateTimeUtcFromString)("2026-11-28T10:05:00Z"),
+      };
+      offline = true;
+      yield* host.publish(next);
+      expect(yield* open()).toMatchObject({ phase: "unknown", endedAt: null });
+      yield* TestClock.adjust("2 seconds");
+      expect(attempts).toBe(5);
+      offline = false;
+      current = {
+        ...view,
+        runs: view.runs.map((run) =>
+          run.ref.turn === "open" ? { ...run, phase: "completed", endedAt: next.updatedAt } : run,
+        ),
+      };
+      yield* host.publish(next);
+      expect(yield* open()).toMatchObject({
+        phase: "completed",
+        endedAt: Date.parse("2026-11-28T10:05:00Z"),
+      });
+    }),
+  );
+
+  it("does not use T3's rollback time as the end of a rewound run", () => {
+    const capture = readFileSync(
+      new URL("./fixtures/t3-engine/v0.1.13.ndjson", import.meta.url),
+      "utf8",
+    );
+    const raw = capture
+      .trim()
+      .split("\n")
+      .flatMap((line) => JSON.parse(line).values)
+      .findLast((frame) => frame.kind === "snapshot" && frame.projection);
+    const projection = Schema.decodeUnknownSync(Projection)(raw.projection);
+    const [original] = projection.runs;
+    const rewind = Schema.decodeUnknownSync(Schema.DateTimeUtcFromString)("2026-11-28T11:00:00Z");
+    const snapshot = new ThreadView({
+      ...projection,
+      runs: [{ ...original!, status: "rolled_back", completedAt: rewind }],
+      messages: projection.messages.map((message) =>
+        message.id === original?.userMessageId
+          ? {
+              ...message,
+              context: {
+                records: [
+                  {
+                    kind: "pea-context",
+                    version: 1,
+                    contextId: message.id,
+                    label: "Pea context",
+                    payload: { targets: [{ request: { kind: "document", key: document } }] },
+                  },
+                ],
+              },
+            }
+          : message,
+      ),
+      visibleTurnItems: [],
+    }).snapshot();
+    expect(snapshot.runs[0]?.phase).toBe("rolled_back");
+    expect(snapshot.runs[0]?.endedAt).toBeUndefined();
+    expect(pea(projectShellTimeline(document, [], [], [{ view: snapshot }]))).toMatchObject([
+      { phase: "rolled_back", endedAt: null },
+    ]);
+  });
 });

@@ -476,7 +476,7 @@ test("the pricing caption calls an absent firm file defaults, never firm seed", 
     design: {},
     settings: {},
     calcSnapshot: { kind: "absent" },
-    fans: { target: { session: "test", openId: "doc" }, slots: [], activeSlot: "", rows: [] },
+    fans: { target: "C:/tiers.rvt", slots: [], activeSlot: "", rows: [] },
     calcView: {
       blockers: [],
       tiers: { taken: 0, accept: 0, preview: 0 },

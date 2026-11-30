@@ -31,10 +31,9 @@ export function useThreadWorks() {
   );
 }
 
-/** "Doc A +2"; null when the thread remembers no document (the row keeps its title). */
-export function documentsLabel(work: ThreadWork | undefined): string | null {
-  const [first, ...rest] = work?.documents ?? [];
-  return first ? `${first.name}${rest.length ? ` +${rest.length}` : ""}` : null;
+export function documentsLabel(work: ThreadWork): string | undefined {
+  const [first, ...rest] = work.documents;
+  return first ? `${first.name}${rest.length ? ` +${rest.length}` : ""}` : undefined;
 }
 
 /** The Work a row's press opens: the most unfinished one; `unfinished` is the host's count. */

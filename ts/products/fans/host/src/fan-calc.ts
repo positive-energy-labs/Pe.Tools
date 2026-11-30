@@ -156,12 +156,12 @@ async function price(ctx: ReadContext, request: DuctsCalcRequest) {
   const response = await ctx.read(native("ducts.snapshot.walk"), {
     role: "acquire",
     request: acquisition,
-    target: { kind: "document", ref: request.target },
+    target: { kind: "document", key: request.target },
   });
   const tables = await ctx.read(native("ducts.tables"), {
     role: "acquire",
     request: tableRequest,
-    target: { kind: "document", ref: request.target },
+    target: { kind: "document", key: request.target },
   });
   if (!response.version || !tables.version)
     throw Error("Ducts read did not return an observation version");
@@ -183,7 +183,7 @@ async function price(ctx: ReadContext, request: DuctsCalcRequest) {
         read: walk,
         batch: 1,
         args: ([id]) => ({
-          target: { kind: "document" as const, ref: request.target },
+          target: { kind: "document" as const, key: request.target },
           role: "join" as const,
           request: {
             ...(Object.keys(slots).length ? { slots } : {}),
@@ -253,7 +253,7 @@ const calcModel = read("fans.calculation", {
         read: walk,
         batch: 1,
         args: ([unitId]) => ({
-          target: { kind: "document" as const, ref: request.target },
+          target: { kind: "document" as const, key: request.target },
           role: "beyond" as const,
           request: {
             ...(Object.keys(slots).length ? { slots } : {}),

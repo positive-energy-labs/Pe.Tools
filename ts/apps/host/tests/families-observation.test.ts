@@ -1,3 +1,7 @@
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { captureStore } from "./effect-test.ts";
@@ -17,7 +21,11 @@ test("real Families admission retains its recorded observation across store reco
     const response = await f.post({
       id: "foreign",
       key: "families.read",
-      target: { kind: "document", ref: { ...f.socket.target, openId: "other-open" } },
+      target: {
+        kind: "document",
+        key: fixtureDocumentKey("C:/other.rvt"),
+        fence: fixtureFence({ openId: "other-open" }),
+      },
       input: {
         work: { key: f.key, revision: 2 },
         readId: crypto.randomUUID(),

@@ -48,7 +48,6 @@ export * from "./seed.ts";
 
 export * from "./diagram.ts";
 
-export * from "./harness-thread.ts";
 export * from "./thread-work.ts";
 export * from "./turn-element-names.ts";
 export * from "./host-log.ts";
@@ -85,3 +84,68 @@ export { valueReadRequest, valueReadResponse } from "./value.ts";
 
 export { blobRefSchema, blobUploadSchema } from "./blob-ref.ts";
 export { placesFileSchema } from "./places.ts";
+
+// The HTTP door table uses Zod. Keep these adapters over the session schemas.
+import { Schema } from "effect";
+import { effectDecoder } from "@pe/host-contracts/decoders";
+import {
+  CancelInput,
+  CancelOutcome,
+  EditQueuedInput,
+  ForkInput,
+  ForkOutcome,
+  OrganizeInput,
+  OrganizeOutcome,
+  PromoteQueuedInput,
+  QueueOutcome,
+  SendInput,
+  SendOutcome,
+  SetModelInput,
+  SetModelOutcome,
+  StageAssetInput,
+  StageAssetOutcome,
+} from "./pea-session.ts";
+export const sessionSendInput = z.custom<typeof SendInput.Type>(Schema.is(SendInput));
+export const sessionCancelInput = z.custom<typeof CancelInput.Type>(Schema.is(CancelInput));
+export const sessionForkInput = z.custom<typeof ForkInput.Type>(Schema.is(ForkInput));
+export const sessionSendOutcome = z.custom<typeof SendOutcome.Type>(Schema.is(SendOutcome));
+export const sessionCancelOutcome = z.custom<typeof CancelOutcome.Type>(Schema.is(CancelOutcome));
+export const sessionForkOutcome = z.custom<typeof ForkOutcome.Type>(Schema.is(ForkOutcome));
+export const sessionSetModelInput = z.custom<typeof SetModelInput.Type>(Schema.is(SetModelInput));
+export const sessionSetModelOutcome = z.custom<typeof SetModelOutcome.Type>(
+  Schema.is(SetModelOutcome),
+);
+export const sessionEditQueuedInput = z.custom<typeof EditQueuedInput.Type>(
+  Schema.is(EditQueuedInput),
+);
+export const sessionPromoteQueuedInput = z.custom<typeof PromoteQueuedInput.Type>(
+  Schema.is(PromoteQueuedInput),
+);
+export const sessionQueueOutcome = z.custom<typeof QueueOutcome.Type>(Schema.is(QueueOutcome));
+export const sessionOrganizeInput = effectDecoder(Schema.toEncoded(OrganizeInput));
+export const sessionOrganizeOutcome = effectDecoder(OrganizeOutcome);
+export const StageAssetJson = StageAssetInput.mapFields((fields) => ({
+  ...fields,
+  bytes: Schema.Uint8ArrayFromBase64,
+}));
+export const sessionStageAssetInput = z.custom<typeof StageAssetJson.Encoded>(
+  Schema.is(Schema.toEncoded(StageAssetJson)),
+);
+export const sessionStageAssetOutcome = z.custom<typeof StageAssetOutcome.Type>(
+  Schema.is(StageAssetOutcome),
+);
+import {
+  agentSettingsActSchema as agentSettingsAct,
+  agentSettingsSnapshotSchema as agentSettingsSnapshot,
+} from "./agent-settings.ts";
+
+// The Pe HTTP client table still takes Zod validators. The settings contract owns the schemas.
+export const agentSettingsActSchema = z.custom<typeof agentSettingsAct.Type>(
+  Schema.is(agentSettingsAct),
+);
+export const agentSettingsSnapshotSchema = z.custom<typeof agentSettingsSnapshot.Type>(
+  Schema.is(agentSettingsSnapshot),
+);
+export { threadExportSchema } from "./thread-export.ts";
+
+export { documentActTargetSchema } from "./document-key.ts";

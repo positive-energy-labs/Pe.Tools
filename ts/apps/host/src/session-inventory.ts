@@ -11,11 +11,10 @@ import {
   documentKeySchema,
   documentLineageEventSchema,
   openFenceSchema,
-  documentRefSchema,
   type Address,
   type DocumentKey,
   type DocumentLineageEvent,
-  type DocumentRef,
+  type OpenFence,
 } from "@pe/agent-contracts";
 import { BridgeError } from "@pe/host-internal/dispatch";
 import { canonicalJson } from "@pe/host-internal/native-read";
@@ -26,7 +25,7 @@ import {
 } from "@pe/host-contracts/operation-types";
 import { listBridgeSessions } from "./local-ops.ts";
 import type { DoorFailure, RequestIdentity } from "@pe/host-internal/request-contracts";
-import { RevitBridge, type BridgeSessionView } from "@pe/host-internal/bridge";
+import { RevitBridge, rosterRow, type BridgeSessionView } from "@pe/host-internal/bridge";
 import type { HostLog } from "./host-log.ts";
 import type { ShellRoster, ShellState } from "./shell-state.ts";
 import { SaveAsOccupied, type RouteWorkspace } from "@pe/runtime";
@@ -91,10 +90,12 @@ export function lineageWorkMoves(
 }
 
 export interface DocumentRow {
+  readonly key: DocumentKey;
+  /** The session whose roster row holds the key now. Evidence of where, never an address. */
   readonly session: string;
-  readonly openId: string;
+  /** The open lifetime the row was read at; null while the roster row has no fence yet. */
+  readonly fence: OpenFence | null;
   readonly address: Address | null;
-  readonly key: DocumentKey | null;
   /** `data.path` of the document's project-home blob (homes freeze shape 4); absent or null names no project home. */
   readonly projectHome?: string | null;
 }
@@ -107,16 +108,18 @@ interface Inventory {
   /** The exact attachment a reading scope names (`SdkSession.resolve`). */
   readonly session: (scope: HostSessionScope) => Read<{ readonly sessionId: string }>;
   /** The open-document row a sheet's Work key binds. */
-  readonly document: (ref: DocumentRef) => Read<DocumentRow>;
+  readonly document: (key: DocumentKey) => Read<DocumentRow>;
 }
 
 const sessionCodec = Schema.Struct({ sessionId: Schema.String });
-const documentRow = documentRefSchema.extend({
+export const documentRowSchema = z.object({
+  key: documentKeySchema,
+  session: z.string(),
+  fence: openFenceSchema.nullable(),
   address: addressSchema.nullable(),
-  key: documentKeySchema.nullable(),
   projectHome: z.string().nullable().optional(),
 });
-const rowCodec = Schema.declare((u): u is DocumentRow => documentRow.safeParse(u).success);
+const rowCodec = Schema.declare((u): u is DocumentRow => documentRowSchema.safeParse(u).success);
 const inventorySelectors = (
   select: SelectRecorded<RequestIdentity>,
   live?: Inventory,
@@ -179,16 +182,15 @@ export class HostSessionInventory extends Context.Service<HostSessionInventory, 
               (error) => new BridgeError(String(error), 503, { notDispatched: true }),
             ),
             Effect.flatMap((sessions) => {
-              const open = sessions
-                .find((session) => session.connected && session.sessionId === ref.session)
-                ?.state?.openDocuments?.find((document) => document.openId === ref.openId);
+              // The one roster row that holds the key; none or several refuses (ADR 0060).
+              const open = rosterRow(sessions, ref);
               return open
                 ? Effect.succeed({
-                    session: ref.session,
-                    openId: ref.openId,
-                    address: (open.address as Address | null | undefined) ?? null,
-                    key: documentKeySchema.safeParse(open.key).data ?? null,
-                    projectHome: open.projectHome ?? null,
+                    key: ref,
+                    session: open.sessionId,
+                    fence: openFenceSchema.safeParse(open.document.fence).data ?? null,
+                    address: (open.document.address as Address | null | undefined) ?? null,
+                    projectHome: open.document.projectHome ?? null,
                   })
                 : Effect.fail(
                     new InvalidRead({

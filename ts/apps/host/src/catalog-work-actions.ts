@@ -12,6 +12,7 @@ import {
   CatalogWorkRefused,
   catalogWorkCommands,
   catalogWorks,
+  documentKeySchema,
   isRecord,
   nativeProcessSchema,
   type CatalogWork,
@@ -31,7 +32,7 @@ type Owner = keyof typeof catalogWorks;
 
 const prepared = z.object({
   process: nativeProcessSchema,
-  target: z.object({ session: z.string(), openId: z.string() }),
+  target: documentKeySchema,
   request: z.unknown(),
   before: z.unknown(),
   replacement: z.unknown(),
@@ -62,11 +63,11 @@ export function catalogWorkExecutors(
           }),
           bind: async (ctx) => {
             if (ctx.admission.target.kind !== "document") throw refused("Exact document required");
-            const { ref: target, key: documentKey } = ctx.admission.target;
-            if (!documentKey) throw refused("Exact document key required", "missing");
+            const selection = ctx.admission.target;
+            const target = ctx.admission.target.key;
             const { doc } = ctx.admission.input as { doc: unknown };
             return {
-              effects: [{ kind: "document", ref: target }],
+              effects: [{ kind: "document", key: target }],
               prepare: Effect.fn("CatalogWork.prepare")(function* () {
                 // K3 / ADR 0030 rule 8: governor keeps data-table apply refused until root accepts the class
                 // falsifier (keyed-write-coverage.test.ts) and the fresh DataTableKeyedApplyTests. The keyed derive
@@ -78,7 +79,11 @@ export function catalogWorkExecutors(
                   );
                 try {
                   // The owner's declared base, through the one fenced project Read owner (no capture).
-                  const reader = yield* projectReader(bridge, target, deps, documentKey);
+                  const reader = yield* projectReader(
+                    bridge,
+                    "fence" in selection ? selection : target,
+                    deps,
+                  );
                   const observed = yield* reader.read(work.base.op, work.base.input(doc));
                   const before = work.base.project(observed, doc);
                   const replacement =
@@ -121,7 +126,7 @@ export function catalogWorkExecutors(
               work.op,
               input,
               (id) =>
-                nativeStep(bridge, { ...target, act: actFor(ctx, work.op) }, work.op, input, id),
+                nativeStep(bridge, { key: target, act: actFor(ctx, work.op) }, work.op, input, id),
               { process: execution.prepared.process },
             );
           },

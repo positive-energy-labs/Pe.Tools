@@ -22,7 +22,7 @@ export function peaTurns(): {
     const old = active.get(thread);
     if (old) runs.close(old, "completed");
     const run = { thread, turn: crypto.randomUUID() };
-    runs.open(run, root);
+    runs.register(run, root ? [root] : []);
     active.set(thread, run);
     const token = mintContext({ kind: "pea", thread, run, root: root ?? run });
     tokens.push(token);

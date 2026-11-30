@@ -1,4 +1,7 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { buildRuns } from "../src/runs.ts";
 import { testHostInputs, journalAt, callRouteOver, testOffer } from "./effect-test.ts";
@@ -262,6 +265,7 @@ async function setup(
           state: "ok",
           documents: census.documents.map((id) => ({
             openId: id,
+            ...actOn(id),
             title: id,
             // The CLI's own spelling is CLR names on the nested stamp; camelStamp is the TS contract's.
             stamp:
@@ -309,6 +313,7 @@ async function setup(
   const census = {
     documents: [openId],
     reads: 0,
+    rekeyed: false,
     fail: false,
     /** Native independence facts the SDK census reports for every document; unknown by default. */
     facts: {} as {
@@ -350,7 +355,6 @@ async function setup(
     },
     peers: async () => [],
     years: async () => [],
-    providers: async () => ({ providers: [] }),
     share: unavailableShare,
     update: {
       current: () => update,
@@ -375,6 +379,7 @@ async function setup(
                 bridge: "ready",
                 documents: census.documents.map((openId) => ({
                   openId,
+                  ...actOn(openId),
                   title: openId,
                   ...census.facts,
                 })),
@@ -387,7 +392,7 @@ async function setup(
     attachments: async () => [
       {
         session: "bridge-dev",
-        pid: originalProcess.pid,
+        pid: sessionRows[0] === observedRow ? observed.process.pid : originalProcess.pid,
         processStartUtcUnixMs: Date.parse(originalProcess.processStartUtc),
         documentIdentity: census.identity,
         documents: census.documents.map((openId) => ({
@@ -395,7 +400,7 @@ async function setup(
           openId,
           address: openId,
           title: openId,
-          fence: null,
+          ...(census.rekeyed ? rekeyedAct : actOn(openId)),
           isFamilyDocument: false,
           isActive: false,
         })),
@@ -460,13 +465,17 @@ const into = (id = "dev") => ({ session: { id } });
 const newRevit = (over: Record<string, unknown> = {}) => ({
   start: { year: "2025", owner: "you", addins: "on", ...over },
 });
-const grantedLifetime = { session: "bridge-dev", openId };
+/** The fixture names a census document by its open id; its key is this stable label of it. */
+const keyOf = (id: string) => fixtureDocumentKey(`document-${id}`);
+const actOn = (id: string) => ({ key: keyOf(id), fence: fixtureFence({ openId: id }) });
+const rekeyedAct = { key: keyOf("rekeyed"), fence: fixtureFence({ openId, keyEpoch: 1 }) };
+const grantedLifetime = actOn(openId);
 /** A head whose one target a human added. */
 function grantHead(): ThreadHead {
   return {
     targets: [
       {
-        request: { kind: "document", key: fixtureDocumentKey(grantedLifetime) },
+        request: { kind: "document", key: grantedLifetime.key },
         admission: {
           lifetime: grantedLifetime,
           revision: 1,
@@ -560,7 +569,7 @@ test.each(["start", "open"])(
           : {
               result:
                 args[0] === "doc"
-                  ? { state: "ok", document: { openId, path: args[2] } }
+                  ? { state: "ok", document: { openId, ...actOn(openId), path: args[2] } }
                   : { state: "ok" },
             },
       [controlledRow({ shape: shape("background") })],
@@ -595,7 +604,7 @@ test.each(["start", "open"])(
     expect(next.state).toBe("succeeded");
     expect(
       next.effects.some(
-        (effect) => effect.kind === "document" && effect.ref.openId === "b".repeat(32),
+        (effect) => effect.kind === "document" && effect.key === keyOf("b".repeat(32)),
       ),
     ).toBe(true);
   },
@@ -627,13 +636,52 @@ test("an agent opens a new copy into the Revit an acquisition started; a reload 
     (
       await f.admit(
         "instances.open",
-        { source: openId, reload: true, into: into() },
+        { source: keyOf(openId), reload: actOn(openId), into: into() },
         undefined,
         "agent",
       )
     ).state,
   ).toBe("succeeded");
 });
+test("reload refuses an old key after Save As preserves its open id", async () => {
+  const f = await setup(() => ({ result: { state: "ok", document: { openId, path: null } } }));
+  f.census.rekeyed = true;
+  expect(
+    await f.admit("instances.open", { source: keyOf(openId), reload: actOn(openId), into: into() }),
+  ).toMatchObject({ notDispatched: true, refusal: { code: "stale-fence" } });
+  expect(f.calls.some((args) => args[0] === "doc" && args[1] === "open")).toBe(false);
+});
+
+test.each(["save", "close"])(
+  "%s refuses a key changed while the action was queued",
+  async (verb) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    cleanup.push(async () => release());
+    const f = await setup(async (args) => {
+      if (args[0] === "doc" && args[1] === "save") await held;
+      return { result: { state: "ok" } };
+    });
+    const save = { session, document: sdkDocument, to: { kind: "self" } };
+    await f.invoke("instances.save", save, "human", undefined, "first");
+    try {
+      await vi.waitFor(() => expect(f.calls.filter((args) => args[1] === "save")).toHaveLength(1));
+      const second = await f.invoke(
+        `instances.${verb}`,
+        verb === "save" ? save : { session, document: sdkDocument, unsaved: "keep" },
+      );
+      f.census.rekeyed = true;
+      release();
+      expect(await f.owner.wait(second.id)).toMatchObject({ notDispatched: true });
+      expect(
+        f.calls.filter((args) => args[0] === "doc" && ["save", "close"].includes(args[1]!)),
+      ).toHaveLength(1);
+    } finally {
+      release();
+    }
+  },
+);
+
 test("each Pea acquisition starts its own named Revit, never the person's dev session name", async () => {
   // The person's foreground dev session holds the checkout's default name ("dev" here).
   const f = await setup(() => startedAnswer, [controlledRow()]);
@@ -728,9 +776,7 @@ test.each(["open", "stop", "restart", "close"])(
         : {
             session: observed,
             ...(verb === "stop" || verb === "close" ? { unsaved: "keep" } : {}),
-            ...(verb === "close"
-              ? { document: { source: "sdk", session: { pid: 4242 }, openId } }
-              : {}),
+            ...(verb === "close" ? { document: actOn(openId) } : {}),
           };
     const receipt = await f.admit(`instances.${verb}`, input);
     expect(receipt.state, JSON.stringify(receipt)).toBe("succeeded");
@@ -774,14 +820,19 @@ test.each(["resolved-pid", "resolved-start", "session-start", "receipt"])(
   },
 );
 /** An SDK that starts, opens the copy it is given, saves create-only, closes and stops. */
-async function acquisitionSetup(beforeClose?: () => void) {
+async function acquisitionSetup(beforeClose?: () => void, saveAsRekeys = false) {
   const row = controlledRow({ shape: shape("background") });
   const f = await setup(
     async (args) => {
       if (args[0] === "session")
         return args[1] === "start" ? startedAnswer : { result: { state: "ok" } };
       if (args[1] === "open")
-        return { result: { state: "ok", document: { openId, path: args[2], title: "Tower" } } };
+        return {
+          result: {
+            state: "ok",
+            document: { openId, ...actOn(openId), path: args[2], title: "Tower" },
+          },
+        };
       if (args[1] === "save") {
         if (!args.includes("--out")) return { result: { state: "ok" } };
         // The SDK's own rule (DocCommand.NewOutput): --out names a new file in an existing folder.
@@ -799,7 +850,14 @@ async function acquisitionSetup(beforeClose?: () => void) {
             ],
           };
         await writeFile(out, "saved result", { flag: "wx" });
-        return { result: { state: "ok" } };
+        if (!saveAsRekeys) return { result: { state: "ok" } };
+        f.census.rekeyed = true;
+        return {
+          result: {
+            state: "ok",
+            document: { ...actOn(openId), ...rekeyedAct, path: out },
+          },
+        };
       }
       if (args[1] === "close") {
         beforeClose?.();
@@ -823,6 +881,17 @@ async function acquisitionSetup(beforeClose?: () => void) {
   const [acquisition] = foldAcquisitions(await f.owner.list());
   return { f, source, acquired, acquisition: acquisition! };
 }
+test("cleanup refuses a rekeyed acquisition even if its open id stayed the same", async () => {
+  const { f, acquired } = await acquisitionSetup();
+  f.census.rekeyed = true;
+  const cleanup = await f.admit("instances.cleanup", {
+    acquisition: acquired.id,
+    unsaved: "discard",
+  });
+  expect(cleanup).toMatchObject({ state: "failed", notDispatched: true });
+  expect(f.calls.some((args) => args[0] === "doc" && args[1] === "close")).toBe(false);
+});
+
 test("handover saves the acquired copy to its create-only result with a diff plan; cleanup keeps it and stops only its own Revit", async () => {
   const { f, source, acquired, acquisition } = await acquisitionSetup();
   const intent = acquisition.intent.document!;
@@ -904,7 +973,7 @@ test("handover saves the acquired copy to its create-only result with a diff pla
     state: "succeeded",
     basis: { kind: "human" },
     result: {
-      closed: openId,
+      closed: keyOf(openId),
       removed: [work],
       stopped: { pid: originalProcess.pid, processStartUtc: originalProcess.processStartUtc },
     },
@@ -943,8 +1012,8 @@ test("handover saves the acquired copy to its create-only result with a diff pla
  * R6 (acceptance 2026-10-13): a Save As moves the open document to its new file; the lifetime
  * stays the acquisition's, and the new file is a receipted artifact of it that cleanup keeps.
  */
-test("a Save As of an acquired document records its new file as the acquisition's artifact", async () => {
-  const { f, acquired } = await acquisitionSetup();
+test("a Save As records the new file and attested successor fence for the acquisition", async () => {
+  const { f, acquired } = await acquisitionSetup(undefined, true);
   const out = join(f.dir, "Tower-saveas.rvt");
   const saved = await f.admit(
     "instances.save",
@@ -964,13 +1033,13 @@ test("a Save As of an acquired document records its new file as the acquisition'
   const [acquisition] = foldAcquisitions(await f.owner.list());
   expect(acquisition).toMatchObject({
     state: "held",
-    document: { sdkOpenId: openId },
+    document: { act: rekeyedAct },
     artifacts: [{ path: out, bytes: "saved result".length }],
   });
   // A save in place moves nothing: no artifact step. (The person's: Pea's would be held.)
   const inPlace = await f.admit(
     "instances.save",
-    { session, document: sdkDocument, to: { kind: "self" } },
+    { session, document: rekeyedAct, to: { kind: "self" } },
     undefined,
     "human",
   );
@@ -981,7 +1050,7 @@ test("a Save As of an acquired document records its new file as the acquisition'
     undefined,
     "agent",
   );
-  expect(cleaned.state).toBe("succeeded");
+  expect(cleaned).toMatchObject({ state: "succeeded", result: { closed: rekeyedAct.key } });
   expect(existsSync(out)).toBe(true);
 });
 test.each([false, true])(
@@ -1165,7 +1234,12 @@ async function crashWorld() {
     }
     if (verb === "open")
       return named?.case === "controlled-active"
-        ? { result: { state: "ok", document: { openId, path: args[2], title: "Tower" } } }
+        ? {
+            result: {
+              state: "ok",
+              document: { openId, ...actOn(openId), path: args[2], title: "Tower" },
+            },
+          }
         : {
             result: { state: "failed" },
             exitCode: 1,
@@ -1271,7 +1345,7 @@ test("restart, stop and close run for a human; stop and close require an unsaved
       ? { result: { id: "dev", state: "ok", phase: args[1] === "stop" ? "stopped" : "ready" } }
       : { result: { state: "ok", document: { openId } } },
   );
-  const document = { source: "sdk", session: { id: "dev" }, openId };
+  const document = actOn(openId);
   for (const key of ["instances.stop", "instances.close"])
     await expect(f.admit(key, { session, document })).rejects.toThrow();
   expect(f.calls).toEqual([]);
@@ -1344,7 +1418,7 @@ test("a user document opened in Pea's Revit after admission refuses Pea's stop a
   });
   expect(f.calls.slice(beforeStop).every((args) => args[1] === "list")).toBe(true);
 });
-const sdkDocument = { source: "sdk", session: session.selection, openId } as const;
+const sdkDocument = actOn(openId);
 test("an agent save is one document crossing: the granted lifetime admits, another refuses", async () => {
   const f = await setup(() => ({ result: { state: "ok", document: { openId } } }));
   bindControl({ heads: grantHead });
@@ -1365,7 +1439,7 @@ test("an agent save is one document crossing: the granted lifetime admits, anoth
         "instances.save",
         {
           ...input,
-          document: { ...sdkDocument, openId: "b".repeat(32) },
+          document: actOn("b".repeat(32)),
           to: { kind: "save-as", out: join(f.dir, "copy-b.rvt") },
         },
         undefined,
@@ -1528,7 +1602,7 @@ test.each([
 // Mutant that turns every held expectation below red: `guards` in src/guards.ts returning `false`
 // (the caller check replaced by false). `guards` returning `true` turns the person's rows red, and
 // `isProject` returning `true` turns the family rows red.
-const guardedDocument = { source: "sdk", session: { id: "dev" }, openId };
+const guardedDocument = actOn(openId);
 const discardDoors: Record<string, Record<string, unknown>> = {
   "instances.stop": { session, unsaved: "discard" },
   "instances.reset": { session, unsaved: "discard" },
@@ -1725,7 +1799,7 @@ test.each([false, true])(
         if (args[0] === "session")
           return args[1] === "start" ? startedAnswer : { result: { state: "ok" } };
         if (args[1] === "close") f.census.documents = [];
-        return { result: { state: "ok", document: { openId, path: args[2] } } };
+        return { result: { state: "ok", document: { openId, ...actOn(openId), path: args[2] } } };
       },
       [controlledRow({ shape: shape("background") })],
     );

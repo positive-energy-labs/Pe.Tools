@@ -1,3 +1,4 @@
+import type { DocumentActTarget } from "./document-key.ts";
 import type {
   GeometryOutcome,
   GeometryRequest,
@@ -16,7 +17,7 @@ export interface ResolvedReadDescriptor {
     /** Process start in UTC Unix milliseconds; a PID alone is not an incarnation. */
     readonly startedAt: number;
   };
-  readonly openDocumentLifetime: { readonly openId: string } | { readonly kind: "session-only" };
+  readonly openDocumentLifetime: DocumentActTarget | { readonly kind: "session-only" };
   /** Host canonicalization: schema-encoded JSON, recursively sorted object keys,
    * ordered arrays. Includes the resolved target/subject, never an active-doc placeholder. */
   readonly normalizedInput: string;

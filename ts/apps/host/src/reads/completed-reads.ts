@@ -53,7 +53,7 @@ export class CompletedReads {
         !native.success ||
         native.data.version !== undefined ||
         native.data.target.kind !== "document" ||
-        fingerprint(native.data.target.ref) !== opening
+        fingerprint(native.data.target.key) !== opening
       )
         return;
       nativeKeys.add(native.data.key);

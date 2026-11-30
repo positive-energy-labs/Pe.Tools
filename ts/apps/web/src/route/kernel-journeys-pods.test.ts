@@ -1,3 +1,6 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
+import { Schema } from "effect";
+import { threadExportSchema } from "@pe/agent-contracts";
 import { memoryLanding } from "@pe/runtime";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import { mkdtemp, stateFixture } from "../../../../tests/isolated-home/storage.ts";
@@ -8,176 +11,83 @@ import { resolve } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { fixture } from "../../../host/tests/host-read-graph.test-support";
 
-// Recorded harness events enter the same consumers as the conversation and its context ledger.
-import { RegistryContext } from "@effect/atom-react";
-import { harnessEventSchema } from "@pe/agent-contracts";
-import { emptyChatState, selectBreakdown, type ChatMessage } from "@pe/agent-contracts/chat-state";
 import { Pane, PaneFaultProvider } from "@pe/kit/lang/pane";
 import { TooltipProvider } from "@pe/kit/lang/tooltip";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import * as Atom from "effect/reactivity/Atom";
-import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createElement, Fragment } from "react";
 import { createPeRoutes } from "../../../host/src/pe-routes";
-import { AssetReel, threadAssets } from "../chat/asset-reel";
+import { CaptureStrip, threadAssets } from "../chat/capture-strip";
+import { ContextGauge } from "../chat/composer-gauges";
+import { CHAT_SEEDS } from "../design-system/chat-examples";
+import { sessionMessages } from "../workbench/transcript";
+import { CallRef, ItemRef, SessionRef, SessionView } from "@pe/agent-contracts/pea-session";
 import { DIAGNOSTICS_MAX_PENDING, reportFault } from "../host/diagnostics";
 import { SettingsBody } from "../machine/body";
 import { MACHINE_SEEDS } from "../machine/open-examples";
-import { TranscriptContext } from "../workbench/provider/thread-summary";
-import { useTranscript } from "../workbench/provider/use-workbench";
-import { CurrentThreadViewOwner } from "../workbench/thread-view";
-import { useCacheView } from "../workbench/world/cap";
-import { SessionStrip } from "../workbench/world/lane";
 
-function UsageLedger() {
-  const { breakdown, turns } = useTranscript((state) => ({
-    breakdown: selectBreakdown(state),
-    turns: state.events.filter((event) => event.kind === "prompt").length,
-  }));
-  return createElement(SessionStrip, {
-    breakdown,
-    cache: useCacheView(breakdown, turns),
-    sendNumber: turns,
-  });
-}
-
-test("JP3 reopen a thread's ordered assets and read corrected usage without inventing a send", async () => {
+test("JP3 reads session captures in transcript order and replaces corrected usage", async () => {
   await openRecordedGuidanceAfterRefusal();
   await sendFeedbackWhileDeliveryWaits();
-  const registry = AtomRegistry.make();
-  const source = Atom.make(emptyChatState());
-  const at = "2026-11-07T00:00:00Z";
-  const prompt = harnessEventSchema.parse({
-    kind: "prompt",
-    actor: { kind: "human", via: "local" },
-    runActor: { kind: "pea", thread: "test-thread" },
-    seq: 1,
-    turnId: "one",
-    at,
-    text: "Size the feeder",
+  const ref = SessionRef.make("test-thread");
+  const session = {
+    ...CHAT_SEEDS.new.work,
+    ref,
+    usage: { used: 0 },
+    items: [
+      {
+        kind: "tool",
+        ref: ItemRef.make("capture"),
+        call: CallRef.make("capture"),
+        run: { thread: ref, turn: "first" },
+        phase: "done",
+        name: "capture_view",
+        title: "Capture view",
+        input: { path: "Views/Panel" },
+        output: ["data:image/png;base64,AA==", "data:image/png;base64,AQ=="],
+      },
+    ],
+  } satisfies SessionView;
+  const exported = threadExportSchema.parse({
+    schemaVersion: 2,
+    kind: "pea-thread",
+    capturedAt: "2026-11-26T00:00:00.000Z",
+    threadId: ref,
+    session: Schema.encodeSync(SessionView)(session),
+    runs: [{ ref: { thread: ref, turn: "first" }, receipts: [] }],
+    unboundReceipts: [],
   });
-  const usage = (seq: number, used: number) =>
-    harnessEventSchema.parse({
-      kind: "update",
-      seq,
-      turnId: "one",
-      at,
-      update: { sessionUpdate: "usage_update", used, size: 200000 },
-    });
-  const messages: ChatMessage[] = [
-    {
-      id: "u1",
-      role: "user",
-      running: false,
-      parts: [
-        { type: "image", image: "data:image/png;base64,AA==", name: "panel.png" },
-        { type: "file", name: "feeder.txt", mimeType: "text/plain", size: 9 },
-      ],
-    },
-    {
-      id: "a1",
-      role: "assistant",
-      running: false,
-      parts: [
-        {
-          type: "tool-call",
-          call: {
-            id: "capture",
-            title: "capture_view",
-            status: "completed",
-            args: {},
-            target: "Views/Panel",
-            images: ["data:image/png;base64,AA==", "data:image/png;base64,AQ=="],
-          },
-        },
-      ],
-    },
-  ];
-  const show = () =>
-    render(
-      createElement(
-        RegistryContext.Provider,
-        { value: registry },
-        createElement(
-          TooltipProvider,
-          null,
-          createElement(
-            TranscriptContext.Provider,
-            { value: source },
-            createElement(CurrentThreadViewOwner, {
-              registry,
-              threadKey: "jp-thread",
-              children: createElement(
-                Fragment,
-                null,
-                createElement(UsageLedger),
-                createElement(AssetReel, { assets: threadAssets(messages), onMention() {} }),
-              ),
-            }),
-          ),
-        ),
-      ),
+  const transcript = sessionMessages(Schema.decodeUnknownSync(SessionView)(exported.session));
+  const drawing = (usage?: SessionView["usage"]) =>
+    createElement(
+      TooltipProvider,
+      null,
+      createElement(ContextGauge, { usage, open: false, onOpenChange() {} }),
+      createElement(CaptureStrip, {
+        assets: threadAssets(transcript),
+        onMention() {},
+        open: false,
+        onOpenChange() {},
+      }),
     );
-  let view = show();
+  const view = render(drawing());
   try {
-    expect(
-      screen.getByText(/nothing sent to the model yet/),
-      "H22: an empty thread invents no usage",
-    ).toBeTruthy();
-    await act(async () =>
-      registry.set(source, {
-        ...emptyChatState(),
-        providerId: "codex",
-        events: [prompt, usage(2, 9400)],
-      }),
+    expect(screen.getByRole("meter").getAttribute("aria-valuenow")).toBeNull();
+    view.rerender(drawing({ used: 9400, window: 200000 }));
+    expect(screen.getByRole("meter").getAttribute("aria-valuetext")).toBe(
+      "9,400 of 200,000 tokens (5%)",
     );
-    expect(
-      screen.getByText("9.4k loaded"),
-      "H22: the visible context ledger follows the turn event",
-    ).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Inspect" }));
-    expect(screen.getByText("send #1")).toBeTruthy();
-    await act(async () =>
-      registry.set(source, {
-        ...emptyChatState(),
-        providerId: "codex",
-        events: [prompt, usage(2, 9400), usage(3, 10000)],
-      }),
-    );
-    expect(
-      screen.getByText("10.0k loaded"),
-      "H22: corrected usage replaces the prior total",
-    ).toBeTruthy();
-    expect(screen.getByText("send #1"), "H22: correction is not another send").toBeTruthy();
-    const names = () =>
-      within(screen.getByRole("group", { name: "Assets in this thread" }))
-        .getAllByRole("button")
-        .map((button) => button.getAttribute("aria-label"))
-        .filter((name) => name && !name.startsWith("Copy "));
-    expect(names(), "H21: attachments and captures keep their transcript order").toEqual([
-      "2 captures",
-      "2 files",
-      "0 model",
-      "panel.png",
-      "feeder.txt",
-      "Panel 1",
+    view.rerender(drawing({ used: 10000, window: 200000 }));
+    expect(screen.getByRole("meter").getAttribute("aria-valuenow")).toBe("0.05");
+    // The strip draws newest first, so a narrow pane clips the oldest.
+    const strip = within(screen.getByRole("group", { name: "Captures and files" }));
+    expect(strip.getAllByRole("img").map((img) => img.getAttribute("alt"))).toEqual([
       "Panel 2",
+      "Panel 1",
     ]);
-    fireEvent.click(screen.getByRole("button", { name: "2 captures" }));
-    expect(screen.queryByRole("button", { name: "feeder.txt" })).toBeNull();
-    view.unmount();
-    view = show();
-    expect(names(), "H21: reopening the reel retains every ordered asset").toContain("feeder.txt");
-    expect(
-      screen.getByText("10.0k loaded"),
-      "H22: reopening retains the corrected usage",
-    ).toBeTruthy();
   } finally {
     view.unmount();
-    registry.dispose();
-    cleanup();
   }
 });
 
@@ -547,6 +457,7 @@ test("JZ machine census reads documents across sampling drift and refuses a cont
       documents: [
         {
           openId: "doc",
+          key: fixtureDocumentKey("doc"),
           title: "Running model",
           address: "C:/Models/Running.rvt",
           isFamilyDocument: false,

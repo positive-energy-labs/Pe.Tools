@@ -4,9 +4,8 @@
  * honest gap (the host went away) is a reading state, not a field.
  */
 import {
-  emptyThreadLifecycle,
   documentKeySchema,
-  type HarnessThreadSummary,
+  type SessionTargetRow,
   type Machine,
   type MachineSession,
   type Reading,
@@ -337,34 +336,11 @@ const base = (over: Partial<Machine> = {}): Machine => ({
     callers: [],
     refused: [],
   },
-  providers: [
-    {
-      id: "claude",
-      harness: "claude",
-      name: "Claude",
-      auth: { kind: "subscription" },
-      readiness: { state: "ready" },
-      models: [],
-      traits: [],
-      probedAt: null,
-    },
-    {
-      id: "codex",
-      harness: "codex",
-      name: "Codex",
-      auth: { kind: "subscription" },
-      readiness: { state: "refused", step: "signed-in", message: "not signed in" },
-      models: [],
-      traits: [],
-      probedAt: null,
-    },
-  ],
   legs: {
     sessions: read,
     attachments: read,
     host: read,
     years: read,
-    providers: read,
     share: read,
   },
   ...over,
@@ -639,61 +615,49 @@ export type MachineSeed = keyof typeof MACHINE_SEEDS;
 const thread = (
   id: string,
   title: string,
-  ref: { session: string; openId: string },
-  activity: HarnessThreadSummary["activity"],
+  openId: string,
+  phase: SessionTargetRow["session"]["phase"],
   updatedAt: string,
-): HarnessThreadSummary => ({
-  id,
-  harness: "claude",
-  providerId: "claude",
-  providerName: "Claude",
-  title,
-  createdAt: STARTED,
-  updatedAt,
-  modelId: null,
-  lastSeq: activity.lastSeq,
-  cursor: 0,
+): SessionTargetRow => ({
+  session: {
+    ref: id,
+    root: id,
+    title,
+    kind: "thread",
+    phase,
+    updatedAt,
+    archived: false,
+    pinned: false,
+    shelf: "active",
+    autoSettle: true,
+  },
   head: {
     targets: [
       {
-        request: { kind: "document", key: documentKeySchema.parse(`fixture:${ref.openId}`) },
+        request: { kind: "document", key: documentKeySchema.parse(`fixture:${openId}`) },
         label: title,
         admission: null,
       },
     ],
     revision: 3,
   },
-  lifecycle: emptyThreadLifecycle(),
-  tabs: [],
-  activity,
 });
 
-/** The thread list the bay reads in a fixture: one thread on the person's document, two Pea jobs. */
-export const BAY_THREADS: HarnessThreadSummary[] = [
+/** One thread on the person's document and two Pea jobs. */
+export const BAY_THREADS = [
   thread(
     "t-retag",
     "Retag level 2 diffusers",
-    { session: "bridge-18244", openId: "18244-hospital" },
-    { state: "idle", pending: 0, lastSeq: 41, message: "12 tags written · receipt r-0912" },
+    "18244-hospital",
+    "idle",
     "2026-10-08T16:48:00.000Z",
   ),
   thread(
     "t-schedules",
     "Schedule cleanup L1-L4",
-    { session: "bridge-22910", openId: "22910-copy" },
-    { state: "running", pending: 0, lastSeq: 88, message: "Renaming schedule fields 37/140" },
+    "22910-copy",
+    "running",
     "2026-10-08T17:11:30.000Z",
   ),
-  thread(
-    "t-hcb",
-    "Build HCB family",
-    { session: "bridge-23377", openId: "23377-hcb" },
-    {
-      state: "idle",
-      pending: 0,
-      lastSeq: 120,
-      message: "22 parameters, 4 connectors, 3 views checked",
-    },
-    "2026-10-08T16:20:00.000Z",
-  ),
+  thread("t-hcb", "Build HCB family", "23377-hcb", "idle", "2026-10-08T16:20:00.000Z"),
 ];

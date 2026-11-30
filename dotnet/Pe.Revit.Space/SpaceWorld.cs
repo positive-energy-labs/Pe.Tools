@@ -18,6 +18,7 @@ public static class SpaceWorld {
         documents.Closed += key => {
             lock (Sync) States.Remove(key.Value);
             GeometryLedger.Closed(key.Value);
+            LinkedGeometryStore.Evict(key);
         };
         documents.KeyChanged += (tracked, oldKey) => {
             // First save or SaveAs: the open document is the same, so its change state follows the new key.
@@ -25,6 +26,8 @@ public static class SpaceWorld {
                 if (States.TryGetValue(oldKey.Value, out var state) && States.Remove(oldKey.Value))
                     States[tracked.Key.Value] = state;
             GeometryLedger.Renamed(oldKey.Value, tracked.Key.Value);
+            // The re-key moved the fence's key epoch, so nothing cached under the old key can be read again.
+            LinkedGeometryStore.Evict(oldKey);
         };
     }
 
@@ -67,11 +70,10 @@ public static class SpaceWorld {
         lock (Sync) return State(OpenKey(document)).Epoch;
     }
 
-    internal static string? HostGeneration(Document document) {
-        // Descriptive document keys survive reopening; only the SDK authority identifies this native open lifetime.
-        if (!PeDocumentIdentity.TryGetOpenId(document, out var openId)) return null;
-        return $"{openId}:{Epoch(document)}";
-    }
+    /// <summary>The host pack generation of this exact open now: SDK key, full fence and change epoch (ADR 0060). A key
+    ///     survives a reopen and its fence does not, so a reopen never reads the old open's packs.</summary>
+    internal static LinkedGeometryStore.HostPackGeneration? HostGeneration(Document document) =>
+        LinkedGeometryStore.OpenLifetime.Of(document) is { } lifetime ? new(lifetime, Epoch(document)) : null;
     private sealed class ChangeState {
         public long Epoch;
     }

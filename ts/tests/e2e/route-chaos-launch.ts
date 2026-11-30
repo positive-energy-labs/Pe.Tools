@@ -8,7 +8,6 @@ import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/pr
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { createHash } from "node:crypto";
-import { emptyThreadLifecycle } from "../../packages/agent-contracts/src/harness-thread.ts";
 
 const exec = promisify(execFile);
 const { values } = parseArgs({
@@ -55,7 +54,7 @@ const receipt = {
   suite: values.suite,
   test: values.test ?? null,
   mode: values.attached ? "attached" : "owned-source-no-revit-no-tray",
-  inference: conversation ? "substituted-acp-adapter" : "none",
+  inference: conversation ? "substituted-t3-provider" : "none",
   hostSource: {
     commit: "",
     productDirty: "",
@@ -172,43 +171,18 @@ try {
     await mkdir(env.APPDATA!, { recursive: true });
     if (conversation) {
       env.CONVERSATION_WORK_ARTIFACT_DIR = dir;
-      env.PE_HARNESS_ADAPTER_CODEX = env.PE_HARNESS_ADAPTER_CLAUDE = join(
-        source,
-        "ts/apps/host/tests/fake-acp-agent.mjs",
-      );
-      env.FAKE_ACP_SHAPE = "config";
       const { seedConversationWork } =
         await import("../journey-fixtures/conversation-work.fixture.ts");
-      await seedConversationWork(home, dir);
+      const seed = await seedConversationWork(home, dir);
+      Object.assign(env, seed.providerEnv);
     }
     if (values.suite === "chaos") {
-      // The lease witness explicitly selects an existing conversation. Tool entry itself creates none.
-      const threadDir = join(home, ".local-state", "state", "harness-threads", leaseThread);
-      await mkdir(threadDir, { recursive: true });
-      const at = new Date().toISOString();
-      await writeFile(
-        join(threadDir, "meta.json"),
-        JSON.stringify({
-          id: leaseThread,
-          harness: "codex",
-          providerId: "codex",
-          providerName: "Codex",
-          title: "Route continuity proof",
-          createdAt: at,
-          updatedAt: at,
-          modelId: null,
-          acpSessionId: null,
-          models: [],
-          traits: [],
-          traitValues: {},
-          head: { targets: [], revision: 0 },
-          forkOf: null,
-          promptCapabilities: null,
-          lifecycle: emptyThreadLifecycle(),
-          tabs: [],
-        }),
-      );
-      await writeFile(join(threadDir, "events.jsonl"), "");
+      // The lease witness selects a saved session. Tool entry itself creates none.
+      const { seedT3Sessions } = await import("../journey-fixtures/t3-sessions.ts");
+      const seed = await seedT3Sessions(home, [
+        { id: leaseThread, title: "Route continuity proof" },
+      ]);
+      Object.assign(env, seed.providerEnv);
     }
     host = spawn(
       process.execPath,

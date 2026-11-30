@@ -67,7 +67,7 @@ test("a person's finding on a fan port draws one mark on the port's geometry in 
   );
   const dir = await mkdtemp(join(tmpdir(), "pe-findings-mark-"));
   const native = await fixtureNative(join(dir, "state", "native"));
-  const socket = await native.connect();
+  await native.connect();
   let saved: unknown = null;
   const host = new RouteWorkspace({
     registrations: [{ spec: findingsWork }],
@@ -97,7 +97,7 @@ test("a person's finding on a fan port draws one mark on the port's geometry in 
       closes,
       new Map(),
       {},
-      { address: address("C:/model.rvt"), open: socket.target },
+      { address: address("C:/model.rvt") },
       undefined,
       async (command) => {
         submitted.push(command as never);

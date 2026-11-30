@@ -4,9 +4,8 @@ import { DOCUMENT_IDENTITY_AUTHORITY } from "@pe/host-contracts/contracts";
 import type { NativeNotice } from "@pe/host-contracts/native-adapter";
 import type { UpdateBlocker, UpdatePlan, UpdateRevit } from "@pe/host-contracts/pe-revit-contract";
 import type { DiscoveryMachine } from "./discovery-machine.ts";
-import { providerSchema } from "./provider.ts";
 import { documentKeySchema, documentLineageEventSchema, openFenceSchema } from "./document-key.ts";
-import { addressSchema, documentRefSchema, type TargetInventory } from "./target.ts";
+import { addressSchema, type TargetInventory } from "./target.ts";
 
 /** Last confirmed data lives in the field; a failed attempt changes only this evidence. */
 export const machineLegSchema = z
@@ -64,20 +63,19 @@ export const machineAccessSchema = z
     z.object({ kind: z.literal("target"), thread: z.string(), label: z.string() }),
   ])
   .readonly();
-/** Defer the shared ref schema while target discovery loads the Machine contract. */
+/** One roster row: the session that reported it and the open lifetime it minted. */
 export const machineAttachmentDocumentSchema = z
-  .intersection(
-    z.lazy(() => documentRefSchema),
-    z.object({
-      title: z.string(),
-      key: documentKeySchema.nullable().optional(),
-      fence: openFenceSchema.nullable(),
-      address: z.string().nullable(),
-      isFamilyDocument: z.boolean(),
-      isActive: z.boolean(),
-      access: machineAccessSchema,
-    }),
-  )
+  .object({
+    session: z.string().min(1),
+    openId: z.string().min(1),
+    title: z.string(),
+    key: documentKeySchema.nullable().optional(),
+    fence: openFenceSchema.nullable(),
+    address: z.string().nullable(),
+    isFamilyDocument: z.boolean(),
+    isActive: z.boolean(),
+    access: machineAccessSchema,
+  })
   .readonly();
 /** Product socket evidence, not SDK custody. */
 export const machineAttachmentSchema = z
@@ -144,7 +142,6 @@ export const machineShareSchema = z
       .readonly(),
   })
   .readonly();
-export const machineProviderSchema = providerSchema;
 export const machineSchema = z
   .object({
     observedAtUtc: z.string(),
@@ -158,7 +155,6 @@ export const machineSchema = z
       .readonly(),
     update: machineUpdateSchema,
     share: machineShareSchema.nullable(),
-    providers: z.array(machineProviderSchema).readonly().nullable(),
     legs: z.record(z.string(), machineLegSchema).readonly(),
   })
   .readonly();
@@ -172,7 +168,6 @@ export type MachineAttachment = z.infer<typeof machineAttachmentSchema>;
 export type MachineSession = z.infer<typeof machineSessionSchema>;
 export type MachineUpdate = z.infer<typeof machineUpdateSchema>;
 export type MachineShare = z.infer<typeof machineShareSchema>;
-export type MachineProvider = z.infer<typeof machineProviderSchema>;
 export type Machine = z.infer<typeof machineSchema>;
 /** The tray card's drawing input, built in the browser from a `NoticeRow`; the native adapter owns its wire contract. */
 export type MachineNotice = NativeNotice;

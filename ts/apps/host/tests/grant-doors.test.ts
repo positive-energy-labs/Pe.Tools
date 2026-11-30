@@ -9,7 +9,7 @@ import { product, takeoffsWork } from "@pe/rooms-contract/product";
 import { createPeClient } from "@pe/mcps/product-catalog";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 import type { z } from "zod";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
@@ -158,14 +158,14 @@ test("the catalog client reads saved and live observations with the declared pro
   const saved = await client.call("takeoffs.observations", { query: { saved: true } });
   expectTypeOf(saved).toEqualTypeOf<z.output<typeof product.readings.observations.handle.data>>();
   expect(saved).toEqual([]);
-  const target = { session: "observed-session", openId: "observed-document" };
+  const target = fixtureDocumentKey("observed-session/observed-document");
   const live = await client.call(
     "takeoffs.observations",
     {},
     {
       headers: {
-        [HOST_RPC_BRIDGE_SESSION_HEADER]: target.session,
-        [HOST_RPC_DOCUMENT_HEADER]: target.openId,
+        [HOST_RPC_BRIDGE_SESSION_HEADER]: "observed-session",
+        [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(target),
       },
     },
   );

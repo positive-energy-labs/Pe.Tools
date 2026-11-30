@@ -10,7 +10,7 @@ import { createFixtureHost } from "../../../packages/host-contracts/src/fixture-
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { RevitBridgeLive } from "../src/bridge.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
-import { connectTestBridge } from "./bridge-fixture.ts";
+import { connectTestBridge, resolvedFixtureDocument } from "./bridge-fixture.ts";
 import { settle, callRouteOver } from "./effect-test.ts";
 import type { makeCallRoute } from "../src/call-route.ts";
 import { gatewayNativeLeaves } from "../src/gateway-actions.ts";
@@ -97,7 +97,7 @@ export async function fixtureNative(
     | {
         requestId: string;
         operation: string;
-        openDocumentId: string | null;
+        resolved: ReturnType<typeof resolvedFixtureDocument>;
         value: unknown;
         touched?: Touched;
       }
@@ -160,7 +160,7 @@ export async function fixtureNative(
             kind: "Response",
             response: {
               requestId: reply.requestId,
-              openDocumentId: reply.openDocumentId,
+              ...reply.resolved,
               ok: true,
               statusCode: 200,
               payloadJson: JSON.stringify(reply.value),
@@ -209,6 +209,7 @@ export async function fixtureNative(
       captures?: Parameters<typeof makeCallRoute>[0],
       composition: Parameters<typeof makeCallRoute>[2] = {},
       routes: Layer.Layer<never, any, any> = Layer.empty,
+      admittedCaller?: Caller,
     ) {
       const readSdk = deps.sdk ?? sdkSessions;
       const dependencies = {
@@ -246,6 +247,7 @@ export async function fixtureNative(
         ),
         bridge,
         Layer.succeed(SdkDriver, (args) => Effect.promise(() => dependencies.sdk(args))),
+        admittedCaller,
       );
       handlers.push(web);
       const request = async (req: Request, caller: Caller = { kind: "human", via: "local" }) => {
@@ -300,7 +302,7 @@ export async function fixtureNative(
               kind: "Event",
               event: {
                 eventName: "document-changed",
-                payloadJson: JSON.stringify({ changedOpenIds: [socket.target.openId] }),
+                payloadJson: JSON.stringify({ changedDocumentKeys: [socket.target.key] }),
               },
             }),
           ).pipe(Effect.asVoid),
@@ -395,8 +397,9 @@ export async function fixtureNative(
                       JSON.stringify({
                         kind: "Response",
                         response: {
+                          resolvedDocumentKey: null,
+                          resolvedFence: null,
                           requestId: req.requestId,
-                          openDocumentId: req.openDocumentId,
                           ok: false,
                           statusCode: 409,
                           payloadJson: null,
@@ -430,7 +433,7 @@ export async function fixtureNative(
                   lostReply = {
                     requestId: req.requestId,
                     operation: req.operationKey,
-                    openDocumentId: req.openDocumentId ?? null,
+                    resolved: resolvedFixtureDocument(socket.openDocuments, req),
                     value,
                     touched: touched.get(req.operationKey),
                   };
@@ -452,7 +455,7 @@ export async function fixtureNative(
                   kind: "Response",
                   response: {
                     requestId: req.requestId,
-                    openDocumentId: req.openDocumentId,
+                    ...resolvedFixtureDocument(socket.openDocuments, req),
                     metrics: {
                       requestBytes: 0,
                       responseBytes: 0,

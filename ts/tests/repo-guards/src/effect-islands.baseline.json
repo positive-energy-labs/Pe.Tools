@@ -1,31 +1,28 @@
 {
   "src": {
-    "apps/host/src/bridge.ts": 1,
     "apps/host/src/cloud-version.ts": 1,
     "apps/host/src/command-reads.ts": 2,
     "apps/host/src/demo-owner.ts": 1,
-    "apps/host/src/demo-settings.ts": 2,
     "apps/host/src/document-marks.ts": 1,
     "apps/host/src/families-reader.ts": 1,
     "apps/host/src/family-actions.ts": 1,
     "apps/host/src/family-spec.ts": 1,
-    "apps/host/src/gateway-actions.ts": 1,
-    "apps/host/src/harness/providers.ts": 2,
-    "apps/host/src/harness/threads.ts": 1,
     "apps/host/src/machine.ts": 1,
-    "apps/host/src/pages-route.ts": 1,
-    "apps/host/src/pe-routes.ts": 5,
     "apps/host/src/resource-adapters.ts": 1,
     "apps/host/src/revoke.ts": 1,
-    "apps/host/src/schedule-actions.ts": 1,
-    "apps/host/src/sdk-dispatch.ts": 1,
-    "apps/host/src/sdk-session.ts": 2,
+    "apps/host/src/sdk-session.ts": 1,
     "apps/host/src/session-route.ts": 1,
     "packages/browser/src/attached-guardian.ts": 1,
     "packages/browser/src/keeper.ts": 1,
     "packages/mcps/src/shared/host-rpc-caller.ts": 1,
-    "apps/host/src/content-roots.ts": 0,
-    "apps/host/src/pod-disk-signature.ts": 0
+    "apps/host/src/engine/background.ts": 0,
+    "apps/web/src/chat/composer-model.tsx": 0,
+    "apps/web/src/chat/session-actions.tsx": 0,
+    "apps/web/src/chat/session-lineage.tsx": 0,
+    "apps/web/src/workbench/composer-controller.ts": 0,
+    "apps/web/src/workbench/session-ports.ts": 0,
+    "apps/web/src/workbench/use-composer.ts": 0,
+    "packages/mcps/src/t3-context.ts": 0
   },
   "tests": {
     "apps/host/tests/boundary.test.ts": 5,
@@ -47,9 +44,7 @@
     "apps/host/tests/vite-web.test.ts": 4,
     "apps/host/tests/work-lifetime.test.ts": 1,
     "packages/browser/tests/acceptance.test.ts": 1,
-    "apps/host/tests/bridge-inventory.test.ts": 0,
-    "apps/host/tests/build-kit.global-setup.ts": 0,
-    "apps/host/tests/content-roots.test.ts": 0,
-    "apps/host/tests/pod-discovery-incremental.test.ts": 0
+    "apps/web/src/machine/devices.test.tsx": 0,
+    "apps/web/src/workbench/composer-controller.test.ts": 0
   }
 }

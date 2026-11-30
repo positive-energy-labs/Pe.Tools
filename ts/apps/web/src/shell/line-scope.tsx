@@ -10,6 +10,7 @@ import {
   type ThreadTab,
 } from "@pe/agent-contracts";
 import { move } from "@pe/kit/lang/move";
+import { activeOverlay } from "@pe/kit/lang/popover";
 import { subjectPicker, subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
 import { inventoryOf, previousOf, useInventory } from "#/host/resource-state";
 import { useEnvironmentAccess } from "#/host/environment-state";
@@ -212,12 +213,10 @@ function useLineValue(compact: boolean) {
     (part) => part.kind === "slot" && part.slot.name === "subject",
   );
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
+    const onChord = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       const chord = chordOf(event);
-      // Ctrl+. is the desk's (`frame/desk`); Escape is the find's, and else the tools'.
-      if (chord === "desk" || (!chord && (event.key !== "Escape" || state.picker || !state.find)))
-        return;
+      if (!chord || chord === "desk") return;
       event.preventDefault();
       event.stopPropagation();
       if (chord === "link") {
@@ -227,10 +226,20 @@ function useLineValue(compact: boolean) {
       } else if (chord === "find") act({ kind: state.find ? "find-close" : "find-open" });
       else if (chord === "subject" && hasSubject) openPicker("subject");
       else if (chord === "subject") act({ kind: "find-open" });
-      else act({ kind: "escape" });
     };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== "Escape") return;
+      if (state.picker || !state.find || activeOverlay()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      act({ kind: "escape" });
+    };
+    window.addEventListener("keydown", onChord, true);
+    window.addEventListener("keydown", onEscape, false);
+    return () => {
+      window.removeEventListener("keydown", onChord, true);
+      window.removeEventListener("keydown", onEscape, false);
+    };
   });
   /** Open a Place as one move. It plays in the shell commit that draws the verb's landing, and the
    *  line's own reset (the find closes) is flushed before that commit paints. */

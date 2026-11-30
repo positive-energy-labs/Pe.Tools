@@ -210,7 +210,7 @@ const inputs = (
   rulings: { pair: [string, string]; verdict: "accept" | "reject" }[],
 ): Detail<"inputs"> => ({
   kind: "inputs",
-  target: { session: "s", openId: "o" },
+  target: "o" as Detail<"inputs">["target"],
   basis: "b",
   inputs: { ...EMPTY_INPUTS, rulings: { joins: rulings, ends: [] } },
   firm: { version: "test", path: "", present: false },

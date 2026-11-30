@@ -1,3 +1,4 @@
+import { cliFence } from "./sdk-document-identity.ts";
 import { execFile } from "node:child_process";
 import { readdir } from "node:fs/promises";
 import { join, win32 } from "node:path";
@@ -15,12 +16,11 @@ import {
   documentKeySchema,
   documentLineageEventSchema,
   keptMachineLegAt,
-  openFenceSchema,
 } from "@pe/agent-contracts";
 import { inputClock, type ClockStamp } from "@pe/runtime";
 import type {
   ActionReceipt,
-  DocumentRef,
+  DocumentActTarget,
   MachineAccess,
   Machine,
   MachineAttachment,
@@ -29,10 +29,10 @@ import type {
   MachineLeg,
   MachineReadingLeg,
   MachinePeer,
-  MachineProvider,
   MachineSession,
   MachineShare,
 } from "@pe/agent-contracts";
+import { sameOpenFence } from "@pe/agent-contracts";
 import {
   docListArgv,
   doctorArgv,
@@ -49,11 +49,10 @@ import { discoverService, readServiceFile } from "@pe/host-contracts/pe-service"
 import { runPeRevitCli } from "./session-route.ts";
 import { hostOwnership } from "./host-ownership.ts";
 import type { RevitBridge } from "@pe/host-internal/bridge";
-import type { Providers } from "./harness/providers.ts";
 import { unreadLeg, type UpdateReader } from "./update-reader.ts";
 import type { ActionJournal } from "./action-journal.ts";
 import {
-  acquiredOpenIds,
+  acquiredDocuments,
   foldAcquisitions,
   heldProcess,
   processWhose,
@@ -117,7 +116,7 @@ export const unavailableShare: MachineShareAdapter = {
 export interface HeldTarget {
   readonly thread: string;
   readonly title: string;
-  readonly lifetime: DocumentRef;
+  readonly lifetime: DocumentActTarget;
 }
 
 /** The thread-head store as Machine reads it: every human-added target, and a signal when any head moves. */
@@ -149,9 +148,11 @@ function withAccess(
         if (!joined) return { ...document, access: { kind: "read" } };
         const held = targets.find(
           ({ lifetime }) =>
-            lifetime.session === document.session && lifetime.openId === document.openId,
+            lifetime.key === document.key &&
+            !!document.fence &&
+            sameOpenFence(lifetime.fence, document.fence),
         );
-        const acquisition = acquired.get(document.openId);
+        const acquisition = document.key ? acquired.get(document.key) : undefined;
         const access: MachineAccess = acquisition
           ? { kind: "pea", acquisition }
           : held
@@ -175,9 +176,6 @@ export interface MachineSources {
   ): Effect.Effect<MachineSession["holdings"], unknown>;
   attachments(this: void): Effect.Effect<readonly AttachmentRead[], unknown>;
   years(this: void): Effect.Effect<readonly number[], unknown>;
-  providers(
-    this: void,
-  ): Promise<{ providers: readonly MachineProvider[]; readError?: string | null }>;
   readonly update: UpdateReader["Service"];
   readonly share: MachineShareAdapter;
   subscribe?(this: void, notify: () => void): () => void;
@@ -342,7 +340,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   const storedYears = yearsFile && readState(yearsFile);
   const keptYears = storedYears?.kind === "ok" ? storedYears.value : null;
   let years: readonly number[] | null = keptYears?.years ?? null;
-  let providers: readonly MachineProvider[] | null = null;
   let share: MachineShare | null = null;
   const legs: Record<string, MachineLeg> = {};
   if (keptYears) legs.years = { ...unreadLeg(), observedAtUtc: keptYears.observedAtUtc };
@@ -356,7 +353,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     revit: { years, sessions: null, unclassifiedAttachments: [] },
     update: sources.update.current(),
     share: null,
-    providers: null,
     legs: { ...legs },
   };
   const stamp = machineClock();
@@ -492,22 +488,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
           peers = value;
         }),
         refreshYears,
-        read(
-          "providers",
-          attempt(sources.providers).pipe(
-            Effect.tap((value) =>
-              Effect.sync(() => {
-                providers = value.providers;
-              }),
-            ),
-            Effect.flatMap((value) =>
-              value.readError
-                ? Effect.fail(new MachineReadFailed({ message: value.readError }))
-                : Effect.void,
-            ),
-          ),
-          () => {},
-        ),
         read(
           "share",
           attempt(() => sources.share.read()),
@@ -712,11 +692,11 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
             ? withAccess(
                 attachment,
                 allowed && process
-                  ? acquiredOpenIds(
+                  ? acquiredDocuments(
                       acquisitions,
                       process,
                       held?.value ?? null,
-                      attachment.documents?.map((doc) => doc.openId) ?? [],
+                      attachment.documents ?? [],
                     )
                   : new Map(),
                 allowed ? heldTargets : [],
@@ -755,7 +735,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       },
       update: sources.update.current(),
       share,
-      providers,
       legs: { ...legs },
     });
     publishShell?.(value);
@@ -834,14 +813,15 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       if (!documents) return yield* lifecycleDocumentsUnread();
       return {
         documents,
+        roster: sockets,
         attachment: socket
           ? withAccess(
               socket,
-              acquiredOpenIds(
+              acquiredDocuments(
                 foldAcquisitions(receipts),
                 row.process,
                 documents,
-                socket.documents?.map((doc) => doc.openId) ?? [],
+                socket.documents ?? [],
               ),
               sources.targets.targets(),
             )
@@ -904,6 +884,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   return {
     refresh,
     sessionCensus,
+    roster: sources.attachments,
     observe,
     current: () => latest,
     acquisitions: () => acquisitions,
@@ -948,6 +929,7 @@ export const machineOwnerPromise = (machine: MachineOwner["Service"]) => {
       process: Pick<ProcessIdentity, "pid" | "processStartUtc">,
       signal?: AbortSignal,
     ) => edge(machine.sessionCensus(process), signal),
+    roster: () => edge(machine.roster()),
     observe: machine.observe,
     current: machine.current,
     acquisitions: machine.acquisitions,
@@ -996,6 +978,7 @@ export const hostMachineClock = (stamped: (clock: ClockStamp) => void) =>
 export const hostMachineFace: MachineOwnerPromise = {
   refresh: () => liveMachine().refresh(),
   sessionCensus: (process, signal) => liveMachine().sessionCensus(process, signal),
+  roster: () => liveMachine().roster(),
   observe: (accept) => liveMachine().observe(accept),
   current: () => liveMachine().current(),
   acquisitions: () => liveMachine().acquisitions(),
@@ -1043,10 +1026,10 @@ export async function readMachineSession(
 }
 
 /** The acquisition that holds one exact product lifetime now; unproven (no census) is none. */
-export function machineAcquisition(lifetime: { session: string; openId: string }): string | null {
+export function machineAcquisition(lifetime: DocumentActTarget): string | null {
   for (const row of hostMachine?.current().revit.sessions ?? [])
     for (const doc of row.attachment?.documents ?? [])
-      if (doc.session === lifetime.session && doc.openId === lifetime.openId)
+      if (doc.key === lifetime.key && doc.fence && sameOpenFence(doc.fence, lifetime.fence))
         return doc.access.kind === "pea" ? doc.access.acquisition : null;
   return null;
 }
@@ -1100,17 +1083,6 @@ const sdk = Effect.fn("machine.sdk")(function* <A>(args: string[], acceptedExitC
 
 const unreadable = (message: string) => new MachineReadFailed({ message });
 
-// The CLI envelope (beta.226 on) keeps CLR property names on the nested identity records.
-// Decode those wire records before publishing the camelCase identity shared with the bridge.
-const cliFence = z
-  .strictObject({ IncarnationId: z.string(), OpenId: z.string(), KeyEpoch: z.number() })
-  .transform(({ IncarnationId, OpenId, KeyEpoch }) => ({
-    incarnationId: IncarnationId,
-    openId: OpenId,
-    keyEpoch: KeyEpoch,
-  }))
-  .pipe(openFenceSchema)
-  .nullable();
 // beta.227: the stamp replaces top-level `isModified`. The CLI writes CLR names; the SDK's TS contract
 // advertises camelCase. Either decodes. Absent or unreadable is null, an unread stamp: the row stays,
 // and every guard counts null as modified (fail closed).
@@ -1167,7 +1139,6 @@ function machineSessionRow(row: SessionObservation): SessionObservation {
 export function machineSources(
   journal: ActionJournal,
   bridge: RevitBridge["Service"] | undefined,
-  providers: Providers,
   update: UpdateReader["Service"],
   share: MachineShareAdapter = unavailableShare,
   targets: TargetSource = { targets: () => [], subscribe: () => () => {} },
@@ -1299,15 +1270,12 @@ export function machineSources(
           : Effect.fail(unreadable(`Invalid SDK Revit year ${year}`));
       });
     }),
-    providers: () => providers.snapshot(),
     update,
     share,
     subscribe: (notify) => {
       const unbridge = bridge?.subscribe(() => notify());
-      const unproviders = providers.subscribe(notify);
       return () => {
         unbridge?.();
-        unproviders();
       };
     },
   };

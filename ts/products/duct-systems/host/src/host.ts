@@ -47,7 +47,7 @@ const systems = read("ducts.systems", {
     const { flow } = await ctx.read(ductsInputs, target);
     const response = await ctx.read(native("ducts.snapshot.walk"), {
       role: "acquire",
-      target: { kind: "document", ref: target },
+      target: { kind: "document", key: target },
       request: {
         slots: flow.slots,
         labelParameter: staged.labelParameter ?? undefined,
@@ -80,7 +80,7 @@ export const ductsNetwork = body(contracts.network, async function (ctx, args) {
   const walk = port
     ? await ctx.read(native("ducts.snapshot.walk"), {
         role: "acquire",
-        target: { kind: "document", ref: args.target },
+        target: { kind: "document", key: args.target },
         request: {
           slots: roster.slots,
           selector: { kind: "from", unitId: port.unitId, portIndex: port.portIndex },
@@ -120,7 +120,7 @@ export const ductsPricing = body(contracts.pricing, async function (ctx, args) {
     catalog = await ctx.read(catalogs, args.target);
   const tables = await ctx.read(native("ducts.tables"), {
     role: "acquire",
-    target: { kind: "document", ref: args.target },
+    target: { kind: "document", key: args.target },
     request: { ids: [...TABLE_IDS] },
   });
   // Pricing requires the entire requested network; a refused batch remains visible on network Values.

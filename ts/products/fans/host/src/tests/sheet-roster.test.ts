@@ -10,7 +10,7 @@ import { closedFan, recordedTables } from "./closed-fan.fixture.ts";
 import { fansCalc } from "../host.ts";
 
 test("All prices 112 ports inside the evaluator budget without reading a worksheet", async () => {
-  const target = { session: "test", openId: "document" };
+  const target = fixtureDocumentKey("test/document");
   const walks = new Map(
     Array.from({ length: 112 }, (_, i) => {
       const id = 100 * (i + 1);
@@ -41,7 +41,7 @@ test("All prices 112 ports inside the evaluator budget without reading a workshe
     async take(name, args) {
       switch (name) {
         case "work-scope":
-          return bindWork("duct-systems", fixtureDocumentKey(target));
+          return bindWork("duct-systems", target);
         case "work":
           return args && typeof args === "object" && "owner" in args && args.owner === "fans"
             ? { doc: { terminalDrops }, revision: 1 }
@@ -81,7 +81,7 @@ test("All prices 112 ports inside the evaluator budget without reading a workshe
 });
 
 test("Fans opens a bounded detail selection and batches its geometry", async () => {
-  const target = { session: "test", openId: "document" };
+  const target = fixtureDocumentKey("test/document");
   const rows = Array.from({ length: 8 }, (_, index) => ({
     unitId: index + 1,
     uniqueId: uniqueIdSchema.parse(uniqueIdOf(index + 1)),

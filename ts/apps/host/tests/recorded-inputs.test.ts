@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 /**
@@ -119,9 +120,11 @@ effectTest(
     Effect.gen(function* () {
       const dir = yield* bundle;
       const writer = yield* openRecordingWriter(stateFixture(dir), identity, bounds);
+      const A = fixtureDocumentKey("C:/a.rvt");
+      const B = fixtureDocumentKey("C:/b.rvt");
       const live = hostMarks({
         observedSince: 5,
-        changedAt: (ref) => (ref.openId === "A" ? 42 : null),
+        changedAt: (ref) => (ref === A ? 42 : null),
         subscribe: () => () => {},
       });
       const marks = yield* service(
@@ -130,8 +133,6 @@ effectTest(
           Layer.provide(Layer.succeed(HostDocumentMarks, live)),
         ),
       );
-      const A = { session: "bridge-1", openId: "A" };
-      const B = { session: "bridge-1", openId: "B" };
       expect(yield* marks.snapshot(A)).toEqual({ observedSince: 5, changedAt: 42 });
       yield* marks.snapshot(B);
       const recorded = yield* service(
@@ -141,7 +142,7 @@ effectTest(
       expect(yield* recorded.snapshot(A)).toEqual({ observedSince: 5, changedAt: 42 });
       // B had not changed when it was read: that null was observed, not supplied by the replay.
       expect(yield* recorded.snapshot(B)).toEqual({ observedSince: 5, changedAt: null });
-      expect(yield* problem(recorded.snapshot({ session: "bridge-2", openId: "A" }))).toBe(
+      expect(yield* problem(recorded.snapshot(fixtureDocumentKey("unrecorded")))).toBe(
         "recording.miss",
       );
       expect(() => recorded.changedAt(A)).toThrow(InvalidRead);
@@ -175,7 +176,7 @@ effectTest("inventory replays recorded answers and refusal classes without an SD
       HostSessionInventory,
       HostSessionInventory.capturing(writer).pipe(Layer.provide(live)),
     );
-    const ref = { session: "bridge-1", openId: "A" };
+    const ref = fixtureDocumentKey("bridge-1/A");
     yield* asPea(inventory.attachment("sdk-alias"));
     yield* asPea(Effect.flip(inventory.document(ref)));
     yield* asPea(Effect.flip(inventory.list()));
@@ -356,7 +357,7 @@ effectTest(
           Layer.provide(Layer.succeed(HostDocumentMarks, live)),
         ),
       );
-      const A = { session: "bridge-1", openId: "A" };
+      const A = fixtureDocumentKey("bridge-1/A");
       yield* TestClock.setTime(200);
       expect(yield* marks.readFrame(A, "fans:frame-1")).toEqual({
         marks: { observedSince: 100, changedAt: 300 },

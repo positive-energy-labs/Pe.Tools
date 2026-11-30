@@ -25,7 +25,7 @@ import { serveRoutes } from "./real-server.ts";
 import { detachedBridge } from "./effect-test.ts";
 import { Effect, Layer } from "effect";
 import { ActionJournalService } from "../src/receipt-services.ts";
-import { HOST_RPC_DOCUMENT_HEADER } from "@pe/host-contracts/contracts";
+import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/contracts";
 import {
   bindPackageLifecycle,
   createPackageLifecycle,
@@ -259,7 +259,7 @@ test("the HTTP discovery deadline includes 1.2 s of target lookup before listing
   try {
     const started = performance.now();
     const response = await fetch(`${server.base}/pages/late--tour/`, {
-      headers: { [HOST_RPC_DOCUMENT_HEADER]: "doc" },
+      headers: { [HOST_RPC_DOCUMENT_KEY_HEADER]: "doc" },
     });
     const body = await response.json();
     // 250 ms permits socket and timer scheduling, not another discovery budget.

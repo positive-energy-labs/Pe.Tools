@@ -137,17 +137,18 @@ document.querySelector("main").addEventListener("click", async (ev) => {
   const run = button && RUNS.find((x) => slot(x) === button.dataset.run);
   if (!run) return;
   const status = $("status-" + slot(run));
-  const input = Object.fromEntries([...document.querySelectorAll(`input[data-run="${slot(run)}"]`)]
-    .filter((box) => box.value !== "").map((box) => [box.dataset.arg, Number(box.value)]));
   button.disabled = true;
   status.className = "muted";
   status.textContent = "Running in Revit.";
   try {
     const doc = await showDoc();
+    const expectedDocument = await pe.documentAct();
+    const input = Object.fromEntries([...document.querySelectorAll(`input[data-run="${slot(run)}"]`)]
+      .filter((box) => box.value !== "").map((box) => [box.dataset.arg, Number(box.value)]));
     // Pod-relative path: the host resolves it to this Pod's entrypoint key and runs it in the mode pod.json declares.
     const budget = input.censusBudgetSeconds ?? input.budgetSeconds ?? 0;
     const reading = await pe.reading(POD + run.path.slice(1), () =>
-      pe.script(run.path, { input, timeoutSeconds: Math.max(run.seconds ?? 120, budget + 60) }));
+      pe.script(run.path, { input, expectedDocument, timeoutSeconds: Math.max(run.seconds ?? 120, budget + 60) }));
     // A shared event is kept by the host first, then reduced with its seq and time; a refusal lands in the catch below.
     await (await kernel).fire({ type: "reading", reading, input, document: doc.title });
     status.textContent = "";

@@ -9,7 +9,6 @@ import {
   disconnected,
   hhmm,
   machineOf,
-  peaState,
   revitState,
   shareState,
   type GroupKey,
@@ -17,8 +16,8 @@ import {
 import { RevitGroup } from "./revit";
 import { OpenControlScope } from "./context";
 import { HomesSettings, HostGroup } from "./host";
-import { ProviderSetup } from "./pea";
-import { useProviders } from "#/workbench/provider/providers";
+import { MachineAgentSettings, useAgentSettings, useOfferedModels } from "./agent-settings";
+import { providersHeaderState } from "./provider-model";
 import { SettingsProjection } from "../navigation/options";
 import { SettingsActions } from "../navigation/options-actions";
 import { OsNoticeSettings } from "./os-notices";
@@ -51,10 +50,6 @@ function Diagnostics() {
   return <DiagnosticsLine state={useDiagnostics()} />;
 }
 
-function PeaSettings({ machine, fixture }: { machine: Machine; fixture: boolean }) {
-  return <ProviderSetup providers={useProviders("", !fixture, machine)} />;
-}
-
 export function SettingsBody({
   reading,
   fixture,
@@ -74,6 +69,14 @@ export function SettingsBody({
   onGroup?: (group: GroupKey | null) => void;
 }) {
   const machine = machineOf(reading);
+  const remote = !fixture;
+  const { snapshot: agentSnapshot, error: agentError } = useAgentSettings(remote);
+  const offeredModels = useOfferedModels(remote);
+  const peaHeader = providersHeaderState(agentSnapshot, {
+    remote,
+    error: agentError,
+    models: offeredModels,
+  });
   const gap = reading.state !== "ready";
   const waits = machine ? attention(machine) : [];
   const refusal = fixture
@@ -126,9 +129,9 @@ export function SettingsBody({
         {
           key: "pea",
           label: "Pea providers",
-          state: peaState(machine).text,
-          tone: peaState(machine).tone,
-          body: <PeaSettings machine={machine} fixture={fixture} />,
+          state: peaHeader.text,
+          tone: peaHeader.tone,
+          body: <MachineAgentSettings remote={remote} stale={gap} models={offeredModels} />,
         },
         {
           key: "host",

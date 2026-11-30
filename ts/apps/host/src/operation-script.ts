@@ -36,16 +36,13 @@ export const scriptNeedsDocument =
 /** Every Pod script door reaches this sealed bundle and exact target immediately before execution. */
 export function runPodScript(
   bridge: RevitBridge["Service"],
-  target: {
-    session: string;
-    openId?: string | null;
-    act: import("@pe/agent-contracts").DocumentActTarget;
-  },
+  /** The run's exact act: its key says where, its fence says which open lifetime. */
+  target: { act: import("@pe/agent-contracts").DocumentActTarget },
   input: Record<string, unknown>,
   requestId: string,
 ) {
+  const step = { key: target.act.key, act: target.act };
   return Effect.gen(function* () {
-    if (!target.openId) return yield* Effect.fail(refused(scriptNeedsDocument));
     const captured =
       input.sourcePath != null
         ? yield* io(() => freezeScript(input)).pipe(
@@ -85,7 +82,7 @@ export function runPodScript(
         ),
     });
     if (model) {
-      const detail = yield* nativeStep(bridge, target, "revit.detail.elements", {
+      const detail = yield* nativeStep(bridge, step, "revit.detail.elements", {
         query: {
           kind: "ElementReferences",
           elementIds: model.probes.map((probe) => probe.elementId),
@@ -94,7 +91,7 @@ export function runPodScript(
       const message = wrongPodModel(model, detail);
       if (message) return yield* Effect.fail(refused(message, "wrong-model"));
     }
-    return yield* nativeStep(bridge, target, "scripting.execute", sealedInput, requestId);
+    return yield* nativeStep(bridge, step, "scripting.execute", sealedInput, requestId);
   });
 }
 

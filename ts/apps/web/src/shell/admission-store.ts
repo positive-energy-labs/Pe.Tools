@@ -416,8 +416,7 @@ export function createPageAdmission<P extends Page>(
     const native =
       options.live &&
       target?.kind === "document" &&
-      target.key &&
-      target.fence &&
+      "fence" in target &&
       admission?.arrive({
         ...address.historyEntry(),
         address: { pin: parseTarget(search.get("target")), fields },

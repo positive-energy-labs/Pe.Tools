@@ -41,7 +41,7 @@ it("preserves a capture failure and its validation issues without a fallback rea
   io.call.mockRejectedValue(error);
   const data = sceneData({
     kind: "capture",
-    document: fixtureDocumentKey({ session: "error", openId: "doc" }),
+    document: fixtureDocumentKey("error/doc"),
     revision: "invalid",
     request: sceneRequest([101], false, 0, "overview"),
   });
@@ -63,7 +63,7 @@ it("the last reader leaving aborts the client wait and ignores a late native ans
   );
   const data = sceneData({
     kind: "capture",
-    document: fixtureDocumentKey({ session: "leave-slow", openId: "doc" }),
+    document: fixtureDocumentKey("leave-slow/doc"),
     revision: 1,
     request: sceneRequest([101], false, 15, "meshes"),
   });
@@ -91,7 +91,7 @@ it("supersedes unsent selections and releases a dispatched detailed read before 
   const source = (ids: number[], representation: "overview" | "meshes" = "overview") =>
     sceneData({
       kind: "capture",
-      document: fixtureDocumentKey({ session: "supersede", openId: "doc" }),
+      document: fixtureDocumentKey("supersede/doc"),
       revision: 1,
       request: sceneRequest(ids, false, 15, representation),
     });

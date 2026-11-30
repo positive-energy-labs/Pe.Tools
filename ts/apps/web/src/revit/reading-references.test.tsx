@@ -1,4 +1,8 @@
 // @vitest-environment jsdom
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { cleanup, render } from "@testing-library/react";
 import { Schema } from "effect";
 import { afterEach, expect, test, vi } from "vite-plus/test";
@@ -45,7 +49,11 @@ test("a handle from a resolved reference is accepted; one from another document 
     ],
     issues: [],
   });
-  const document = { session: "dev", openId: "open-1" };
+  // The native reply confirmed this exact lifetime: the resolve result's key at one fence.
+  const document = {
+    key: fixtureDocumentKey(documentKey),
+    fence: fixtureFence({ openId: "open-1" }),
+  };
   render(
     <NativeReadingReferences
       result={{

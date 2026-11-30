@@ -35,7 +35,7 @@ import {
 } from "@pe/agent-contracts";
 import { peRouteUrl } from "@pe/agent-contracts/pe-api";
 import { withInvocationContext } from "@pe/runtime/context";
-import { fixture, ref, path, who, gate } from "../../../host/tests/host-read-graph.test-support";
+import { fixture, path, who, gate } from "../../../host/tests/host-read-graph.test-support";
 import { builtinEnrollments } from "../../../host/src/builtin-enrollment";
 import { nativeReadRoot } from "../../../host/src/app";
 import { RevitBridgeLive } from "../../../host/src/bridge";
@@ -122,7 +122,14 @@ async function journey(module: TypedRoute = fans) {
     journal,
     registrations: [],
     navigation: {
-      documents: async () => [{ ...ref, key: documentKey, address: path }],
+      documents: async () => [
+        {
+          key: documentKey,
+          session: "spike",
+          fence: fixtureFence({ openId: "model" }),
+          address: path,
+        },
+      ],
     },
   });
   const request = (url: string, body?: unknown, caller: Caller = who, headers = {}) => {
@@ -265,9 +272,9 @@ async function journey(module: TypedRoute = fans) {
   );
   const input: Omit<PlaceInput, "address"> = {
     admission: testAdmission,
-    target: { kind: "document", ref, key: documentKey, fence: fixtureFence(ref) },
+    target: { kind: "document", key: documentKey, fence: fixtureFence({ openId: "model" }) },
     fixture: null,
-    work: { address: path, open: ref },
+    work: { address: path },
     custody: { current: () => current },
   };
   const mounts: ReturnType<typeof mountTypedRoute>[] = [];
@@ -662,15 +669,13 @@ test("JM H01/H13 hide one document, inspect another and reopen the first named W
     const firstKey = j.m.owner()!.scope.key;
     j.m.release();
     const otherPath = path.replace("Chadds", "Other") as typeof path;
-    const otherRef = { ...ref, openId: "other-model" };
     const other = j.mount(false, {
       target: {
         kind: "document",
-        ref: otherRef,
         key: fixtureDocumentKey(otherPath),
-        fence: fixtureFence(otherRef),
+        fence: fixtureFence({ openId: "other-model" }),
       },
-      work: { address: otherPath, open: otherRef },
+      work: { address: otherPath },
     });
     await vi.waitFor(() => expect(other.owner()?.absent).toBe(true));
     expect(other.owner()!.scope.key, "H01: a second document acquires its own Work").not.toEqual(

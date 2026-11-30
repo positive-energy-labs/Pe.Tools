@@ -47,7 +47,7 @@ async function files() {
   for (const file of ["a.txt", "b.txt", "c.txt"])
     await writeFile(join(podsRoot, "design", file), "original");
   const runs = testRegistry();
-  runs.open(run);
+  runs.register(run);
   bindControl({ runs, acquired: () => null });
   const bridge = detachedBridge();
   const captures = new ObservationFiles(
@@ -110,6 +110,29 @@ async function files() {
     },
   };
 }
+
+test("a Pea action receipt keeps its thread and turn joins after a journal reload", async () => {
+  const f = await files();
+  try {
+    await f.journal.invoke(f.request("joined-action"), { caller, basis: null });
+    expect((await f.journal.wait("joined-action")).state).toBe("succeeded");
+    const [committed] = await f.journal.read({ kinds: ["action"] });
+    expect(committed?.join).toMatchObject({
+      threadId: expect.any(String),
+      turnId: expect.any(String),
+    });
+    await f.journal.close();
+
+    const restarted = journalAt(f.path, Date.now);
+    try {
+      expect(await restarted.read({ kinds: ["action"] })).toEqual([committed]);
+    } finally {
+      await restarted.close();
+    }
+  } finally {
+    await f.close();
+  }
+});
 
 test("Pea's real member saves ask nobody, freeze input and preserve identity through compaction and restart", async () => {
   const f = await files();
@@ -189,7 +212,7 @@ test.each(["stop", "child-completed", "restart"] as const)(
   async (mode) => {
     const f = await files();
     const child = { thread: "child", turn: "child-turn" };
-    f.runs.open(child, run);
+    f.runs.register(child, [run]);
     const author: Caller =
       mode === "child-completed"
         ? { kind: "pea", context: "child", thread: child.thread, run: child, root: run }

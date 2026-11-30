@@ -9,7 +9,6 @@ import {
   scheduleGridSnapshotSchema,
   scheduleCatalogSchema,
   type DocumentKey,
-  type DocumentRef,
   type ScheduleReadKey,
 } from "@pe/agent-contracts";
 import {
@@ -32,19 +31,17 @@ const scheduleWorkId = (document: DocumentKey, scheduleUniqueId: string) =>
 
 async function current(
   bridge: RevitBridge["Service"],
-  target: DocumentRef,
   documentKey: DocumentKey,
   process?: NativeProcess,
 ) {
   const session = await runSdkBoundary(
-    SdkSession.resolve(bridge, { session: target.session }).pipe(
+    SdkSession.resolve(bridge, { documentKey }).pipe(
       Effect.mapError((error) => refused(error.message)),
     ),
   );
-  const doc = session.state?.openDocuments.find((d) => d.openId === target.openId);
+  const doc = session.state?.openDocuments.find((d) => d.key === documentKey);
   if (
     !doc ||
-    doc.key !== documentKey ||
     doc.isFamilyDocument ||
     (process &&
       (session.processId !== process.pid ||
@@ -54,7 +51,7 @@ async function current(
   return { session, doc };
 }
 export async function readSchedule(
-  raw: { key: string; input?: unknown; target?: { key: DocumentKey; ref: DocumentRef } },
+  raw: { key: string; input?: unknown; target?: DocumentKey },
   captures: ObservationFiles,
   bridge: RevitBridge["Service"],
   deps: { sdk?: SdkReceiptReader } = {},
@@ -68,11 +65,10 @@ export async function readSchedule(
   if (key === "schedule.grid.work")
     return captures.scheduleWork(scheduleReads[key].input.parse(raw.input).workspaceId);
   if (!raw.target) throw refused("A document key is required for a live Schedule reading");
-  const { key: document, ref: target } = raw.target;
-  await runSdkBoundary(
-    sdkSession(bridge, { documentKey: document, bridgeSessionId: target.session }, deps.sdk),
-  );
-  const { session } = await current(bridge, target, document);
+  const document = raw.target;
+  const target = { key: document };
+  await runSdkBoundary(sdkSession(bridge, { documentKey: document }, deps.sdk));
+  const { session } = await current(bridge, document);
   if (!session.processId || session.processStartUtcUnixMs == null)
     throw refused("Original process identity unavailable");
   const process = await readOriginalProcess(
@@ -80,7 +76,7 @@ export async function readSchedule(
     session.processStartUtcUnixMs,
     deps.sdk,
   );
-  await current(bridge, target, document, process);
+  await current(bridge, document, process);
   if (key === "schedule.grid.catalog") {
     scheduleReads[key].input.parse(raw.input ?? {});
     const catalog = await runSdkBoundary(
@@ -89,7 +85,7 @@ export async function readSchedule(
         budget: { maxEntries: 500 },
       }),
     );
-    await current(bridge, target, document, process);
+    await current(bridge, document, process);
     return scheduleCatalogSchema.parse({
       schedules: catalog.entries
         .filter((e) => !e.isTemplate)
@@ -137,7 +133,7 @@ export async function readSchedule(
   });
   if (!snapshot.scheduleUniqueId) throw refused("Schedule unique identity is missing");
   const workspaceId = scheduleWorkId(document, snapshot.scheduleUniqueId);
-  await current(bridge, target, document, process);
+  await current(bridge, document, process);
   const value = {
     target,
     process,

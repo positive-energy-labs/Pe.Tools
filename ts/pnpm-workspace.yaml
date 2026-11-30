@@ -19,9 +19,6 @@ catalog:
   vite-plus: 0.2.1
   knip: ^6.37.0
   zod: 4.3.6
-  "@agentclientprotocol/sdk": 1.5.1
-  "@agentclientprotocol/claude-agent-acp": 0.84.0
-  "@agentclientprotocol/codex-acp": 2.1.0
   "@modelcontextprotocol/client": 2.4.0
   "@modelcontextprotocol/server": 2.4.0
   react-grab: ^0.2.0
@@ -43,8 +40,6 @@ overrides:
   # platform-node 4.0.2 floats to shared 4.1.1, which needs a newer effect; pin in step (as swell does)
   "@effect/platform-node-shared": 4.0.2
 patchedDependencies:
-  "@agentclientprotocol/claude-agent-acp@0.84.0": patches/@agentclientprotocol__claude-agent-acp@0.84.0.patch
-  "@agentclientprotocol/codex-acp@2.1.0": patches/@agentclientprotocol__codex-acp@2.1.0.patch
   vite-plus@0.2.1: patches/vite-plus@0.2.1.patch
 peerDependencyRules:
   allowAny:
@@ -61,7 +56,7 @@ allowBuilds:
   koffi: false
   msgpackr-extract: false
 minimumReleaseAgeExclude:
+  - t3@0.1.13
   - lucide-react@1.21.0
-  - "@agentclientprotocol/codex-acp@2.1.0"
   - "@tanstack/react-virtual@3.14.22"
   - "@tanstack/virtual-core@3.19.7"

@@ -15,6 +15,8 @@ import { nativeReadRoot, makeHttpLive } from "../src/app.ts";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { requestIdentityLayer } from "../src/request-identity.ts";
+import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
+import type { Caller } from "@pe/agent-contracts";
 import { TestClock } from "effect/testing";
 
 /**
@@ -26,6 +28,7 @@ export async function serveRoutes<E, R>(
   routes: Layer.Layer<never, E, R>,
   bridge: RevitBridge["Service"],
   driver?: Parameters<typeof nativeReadRoot>[0],
+  admittedCaller?: Caller,
 ) {
   const nodeServer = createServer();
   const port = () => {
@@ -36,16 +39,28 @@ export async function serveRoutes<E, R>(
   const latch = Effect.runSync(Deferred.make<void>());
   const served = HttpRouter.serve(
     Layer.mergeAll(
-      requestIdentityLayer({
-        port,
-        frontendOrigin: Effect.succeed(undefined),
-        share: {
-          read: async () => {
-            throw Error("loopback only");
-          },
-          observe: () => {},
-        },
-      }),
+      admittedCaller
+        ? HttpRouter.middleware<{
+            provides: import("@pe/host-internal/request-contracts").RequestIdentity;
+          }>()(
+            (handler) =>
+              Effect.provideService(
+                handler,
+                RequestIdentity,
+                admittedRequestIdentity(admittedCaller, {}),
+              ),
+            { global: true },
+          )
+        : requestIdentityLayer({
+            port,
+            frontendOrigin: Effect.succeed(undefined),
+            share: {
+              read: async () => {
+                throw Error("loopback only");
+              },
+              observe: () => {},
+            },
+          }),
       routes,
     ).pipe(nativeReadRoot(driver)),
     { disableLogger: true },
@@ -76,7 +91,12 @@ export async function serveRoutes<E, R>(
 export async function bootHost(
   options: Pick<
     Partial<import("../src/app.ts").HttpLiveOptions>,
-    "inputs" | "reads" | "webRoot" | "revitCompositionFactory"
+    | "inputs"
+    | "reads"
+    | "webRoot"
+    | "revitCompositionFactory"
+    | "capabilities"
+    | "routeRegistrations"
   > & { clock?: number; productHome?: null } = {},
 ) {
   const base = process.env.PE_TEST_HOME_ROOT ?? tmpdir();
@@ -107,7 +127,8 @@ export async function bootHost(
           inputs: options.inputs ?? testInputContext(),
           reads: options.reads,
           revitCompositionFactory: options.revitCompositionFactory,
-          capabilities: { revit: true },
+          capabilities: options.capabilities ?? { revit: true },
+          routeRegistrations: options.routeRegistrations,
           port: 0,
           lifecycle: { latch, handle },
           webRoot: options.webRoot === undefined ? webDir : options.webRoot,

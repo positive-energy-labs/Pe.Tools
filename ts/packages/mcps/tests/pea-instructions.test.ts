@@ -57,7 +57,7 @@ test("one MCP connection discovers session and target changes without startup co
       head = {
         targets: [
           {
-            request: { kind: "document", key: fixtureDocumentKey({ session: "s1", openId }) },
+            request: { kind: "document", key: fixtureDocumentKey(openId) },
             admission: null,
           },
         ],
@@ -67,7 +67,7 @@ test("one MCP connection discovers session and target changes without startup co
         target: head.targets[0]!.request,
         targets: [head.targets[0]!.request],
         revision: head.revision,
-        defaultDocument: fixtureDocumentKey({ session: "s1", openId }),
+        defaultDocument: fixtureDocumentKey(openId),
         machine,
       });
     }
@@ -123,12 +123,7 @@ test("capture_view refuses a missing target and sends a document key to native r
     expect(url.pathname).toBe("/call");
     const headers = new Headers(init?.headers);
     expect(headers.get("x-pe-document-key")).toBe(
-      encodeURIComponent(
-        fixtureDocumentKey({
-          session: "selected-session",
-          openId: "selected-open",
-        }),
-      ),
+      encodeURIComponent(fixtureDocumentKey("selected-session/selected-open")),
     );
     expect(headers.get("x-pe-open-document-id")).toBeNull();
     expect(headers.get("x-pe-bridge-session-id")).toBeNull();
@@ -170,7 +165,7 @@ test("capture_view refuses a missing target and sends a document key to native r
         {
           request: {
             kind: "document",
-            key: fixtureDocumentKey({ session: "selected-session", openId: "selected-open" }),
+            key: fixtureDocumentKey("selected-session/selected-open"),
           },
           admission: null,
         },

@@ -142,7 +142,8 @@ test("JZ H04 typed Fans picture demands exact elements and reach, refuses docume
   }
 });
 
-const pictureDocumentKey = (openId: string) => fixtureDocumentKey({ session: "h04", openId });
+/** A picture document by its stable name; its key never depends on a session or an open. */
+const pictureDocumentKey = (name: string) => fixtureDocumentKey(`C:/h04/${name}.rvt`);
 
 function pictureJourney() {
   vi.stubGlobal(
@@ -170,12 +171,11 @@ function pictureJourney() {
         admission: testAdmission,
         target: {
           kind: "document",
-          ref: { session: "h04", openId },
           key: pictureDocumentKey(openId),
-          fence: fixtureFence({ session: "h04", openId }),
+          fence: fixtureFence({ openId }),
         },
         fixture: null,
-        work: { address: null, open: null },
+        work: { address: null },
         address: testAddress({
           viewport: JSON.stringify({
             kind: "orbit",
@@ -349,7 +349,7 @@ import { ReadOwner } from "../../../host/src/builtin-inputs";
 import { makeCallRoute } from "../../../host/src/call-route";
 import { sdkSessions } from "../../../host/tests/native-receipt-fixture";
 import { bootHost } from "../../../host/tests/real-server";
-import { connectTestBridge } from "../../../host/tests/bridge-fixture";
+import { connectTestBridge, resolvedFixtureDocument } from "../../../host/tests/bridge-fixture";
 import { admittedReceiptStamps } from "../../../host/src/receipt-export";
 import "@pe/fans-web/mount";
 import { routeRegistry } from "../route/registry";
@@ -470,7 +470,7 @@ test("JZ Fans Revert A then stage B: a plan on an incomplete fan calc is refused
                   kind: "Response",
                   response: {
                     requestId: request.requestId,
-                    openDocumentId: request.openDocumentId,
+                    ...resolvedFixtureDocument(bridge.openDocuments, request),
                     ok: true,
                     statusCode: 200,
                     payloadJson: JSON.stringify(value),
@@ -569,7 +569,7 @@ test("JZ Fans Revert A then stage B: a plan on an incomplete fan calc is refused
   const { TypedWrite } = await import("#/frame/chrome");
   const { KeyScopeHost } = await import("@pe/kit/keys");
   const selectedDocument = bridge.openDocuments.find(
-    ({ openId }: { openId: string }) => openId === trace.target.openId,
+    ({ key }: { key: string }) => key === trace.target.key,
   )!;
   const mount = mountTypedRoute(
     fans,
@@ -577,12 +577,11 @@ test("JZ Fans Revert A then stage B: a plan on an incomplete fan calc is refused
       admission: testAdmission,
       target: {
         kind: "document",
-        ref: trace.target,
         key: selectedDocument.key,
         fence: selectedDocument.fence,
       },
       fixture: null,
-      work: { address: workAddress("C:/model.rvt"), open: trace.target },
+      work: { address: workAddress("C:/model.rvt") },
       address: withTestHistory({
         read: () => new URLSearchParams(search),
         write: (next) => {

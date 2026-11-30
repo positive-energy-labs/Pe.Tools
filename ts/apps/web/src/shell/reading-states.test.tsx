@@ -128,7 +128,7 @@ test("a refused core read explains the refusal once and gives the waiting pane i
       address: withTestHistory(),
       fixture: null,
       target: { kind: "host" },
-      work: { address: null, open: null },
+      work: { address: null },
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

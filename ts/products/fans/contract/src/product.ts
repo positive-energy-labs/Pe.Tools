@@ -20,7 +20,7 @@ import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { ductsDocumentSchema, ductSlotSourcesSchema } from "@pe/ducts-contract/system-work";
 import { subjectRefCodeSchema } from "@pe/agent-contracts/subject-ref";
 import { settingTiersSchema } from "@pe/agent-contracts/tiered-setting";
-import { documentRefSchema } from "@pe/agent-contracts/target";
+import { documentKeySchema } from "@pe/agent-contracts/target";
 import { CALC_READ, CALC_DETAIL_READ, CALC_BREAKDOWN_READ } from "./fan-calc.ts";
 import { ductsBaseSchema } from "@pe/ducts-contract/duct-inputs";
 import { catalogTableSchema } from "@pe/ducts-contract/duct-catalog";
@@ -96,7 +96,7 @@ export const fanCalcSchema = z.object({
     .nullable(),
 });
 export const fansReadArgs = z.strictObject({
-  target: documentRefSchema,
+  target: documentKeySchema,
   /** Fan ports as SubjectRef `UniqueId:<unit>#port:<n>` codes, decoded at this door. */
   fan: z.union([z.literal("all"), z.array(subjectRefCodeSchema)]),
   calcPath: z.string().default(""),

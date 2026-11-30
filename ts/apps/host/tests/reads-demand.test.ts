@@ -11,7 +11,6 @@ import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { PictureCaptureStore } from "../src/captures-route.ts";
 import { HostDocumentMarks } from "../src/document-marks.ts";
 import { hostState } from "../src/host-ownership.ts";
-import { Spawner } from "../src/harness/spawner.ts";
 import { MachineOwner, unavailableShare } from "../src/machine.ts";
 import { buildRuns } from "../src/runs.ts";
 import { makeHostPeRoutes } from "../src/pe-services.ts";
@@ -23,7 +22,6 @@ import {
   effectTest,
   liftLegs,
   machineOwner,
-  registryService,
   type PromiseMachineSources,
 } from "./effect-test.ts";
 
@@ -57,7 +55,6 @@ const sources = (census: { failing: boolean }): PromiseMachineSources => ({
   holdings: async () => null,
   attachments: async () => [],
   years: async () => [2026],
-  providers: async () => ({ providers: [] }),
   update: {
     automaticPending: () => false,
     announce: () => {},
@@ -123,7 +120,6 @@ effectTest(
             const { register, machineSpec, shell } = yield* makeHostPeRoutes(
               "http://127.0.0.1:0",
               bridge,
-              registryService(),
               undefined,
               undefined,
               undefined,
@@ -188,7 +184,6 @@ effectTest(
           }),
         ).pipe(
           Effect.provide(ActionJournalService.live(null, stateFixture(directory))),
-          Effect.provide(Spawner.live),
           Effect.provide(NodeServices.layer),
         );
       } finally {

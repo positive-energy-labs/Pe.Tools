@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { ResourceConnectionOwner } from "./request-services.ts";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { readSessionScope } from "./sdk-session.ts";
-import { Deferred, Effect, Option } from "effect";
+import { Context, Deferred, Effect, Option, Schema } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
   BRIDGE_PATH,
@@ -12,7 +12,12 @@ import {
   HOST_RUNTIME_SERVICE_QUERY,
 } from "@pe/host-contracts/contracts";
 import { hostOwnership } from "./host-ownership.ts";
-import { withInvocationContext, type RequestPrincipal } from "@pe/runtime/context";
+import {
+  T3_CONTEXT_PATH,
+  T3_CONTEXT_SECRET_HEADER,
+  withInvocationContext,
+  type RequestPrincipal,
+} from "@pe/runtime/context";
 import {
   receiptReasonCodeSchema,
   type AdmissionRefusalCode,
@@ -21,16 +26,19 @@ import {
   type ReceiptFact,
 } from "@pe/agent-contracts";
 import { matchPeRoute } from "@pe/mcps/product-catalog";
+import { T3ContextRequest } from "@pe/mcps/server";
 import {
   admitRequest,
   callerOf,
   browserContextHeaders,
+  exchangeT3Context,
   mintBrowserContext,
   REFUSAL_HEADER,
   type RoutePermission,
 } from "./control.ts";
 import { Refused } from "@pe/host-internal/refused";
 import { recordHostFact, type ReceiptExporter } from "./receipt-export.ts";
+import { recordBoundMcpCall } from "./mcp-analytics.ts";
 import { HostLifecycle } from "./host-lifecycle.ts";
 import { authorizeShutdownFor } from "@pe/host-contracts/pe-service-host";
 import { deviceCredential, DEVICE_COOKIE, type Devices } from "./remote-device.ts";
@@ -44,8 +52,14 @@ export type IdentityResult =
       readonly caller: Caller;
       readonly setCookie?: string;
       readonly device?: string;
+      readonly canSetSendTargets?: true;
     }
   | { readonly refusal: { readonly code: AdmissionRefusalCode; readonly detail: string } };
+
+export const SendScopeWriter = Context.Reference<Extract<Caller, { kind: "human" }> | undefined>(
+  "RequestIdentity.SendScopeWriter",
+  { defaultValue: () => undefined },
+);
 
 export interface IdentityOptions {
   readonly devices?: Devices;
@@ -257,6 +271,8 @@ export async function readRequestIdentity(
       }
     }
     const isRemote = result.principal.kind !== "local" || !!credential;
+    if (method === "POST" && pathname === T3_CONTEXT_PATH && (isRemote || browser))
+      return refuse("identity.local-only", "The T3 context exchange admits local MCP processes.");
     if (
       isRemote &&
       (matchPeRoute(method, pathname)?.route.localOnly ||
@@ -319,6 +335,13 @@ export async function readRequestIdentity(
               }
             : undefined,
         );
+        // Send has human permission; its optional scope write also needs remote administration.
+        if (
+          result.caller.kind === "human" &&
+          (!isRemote || share?.allowRemoteAdministration === true) &&
+          matchPeRoute(method, pathname)?.id === "agent-session.send"
+        )
+          result = { ...result, canSetSendTargets: true };
       } catch (error) {
         if (!(error instanceof Refused)) throw error;
         result = refuse(error.refusal.code, error.refusal.reason);
@@ -360,7 +383,7 @@ function requestPermission(path: string, method: string): RoutePermission {
   const declared = matchPeRoute(method === "HEAD" ? "GET" : method, path);
   if (declared) return declared.route.permission;
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return "read";
-  if (path === "/mcp") return "mcp";
+  if (path === "/mcp" || (method === "POST" && path === T3_CONTEXT_PATH)) return "mcp";
   if (path === "/admin/shutdown" || path === "/admin/window") return "service";
   if (method === "POST" && (path === "/host/update" || path === "/host/update/automatic"))
     return "admin";
@@ -420,7 +443,50 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
         );
         if ("refusal" in identity) {
           countRefusal(options.telemetry, identity.refusal.code);
-          return HttpServerResponse.jsonUnsafe(identity, { status: 403 });
+          return HttpServerResponse.jsonUnsafe(identity, {
+            status: 403,
+            headers: { [REFUSAL_HEADER]: identity.refusal.code },
+          });
+        }
+        if (request.method === "POST" && request.originalUrl.split("?")[0] === T3_CONTEXT_PATH) {
+          const body = yield* request.json.pipe(
+            Effect.flatMap(
+              Schema.decodeUnknownEffect(T3ContextRequest, { onExcessProperty: "error" }),
+            ),
+            Effect.result,
+          );
+          if (body._tag === "Failure")
+            return HttpServerResponse.jsonUnsafe(
+              { message: "Invalid T3 call identity." },
+              { status: 400 },
+            );
+          const exchange = yield* exchangeT3Context(
+            request.headers[T3_CONTEXT_SECRET_HEADER] ?? "",
+            body.success,
+          ).pipe(Effect.result);
+          if (exchange._tag === "Failure") {
+            const { code, detail } = exchange.failure;
+            if (code === "t3.disabled") return HttpServerResponse.empty({ status: 404 });
+            countRefusal(options.telemetry, code);
+            return HttpServerResponse.jsonUnsafe(
+              { refusal: { code, detail } },
+              {
+                status: code === "context.unknown" ? 403 : 409,
+                headers: { [REFUSAL_HEADER]: code },
+              },
+            );
+          }
+          const evidence = body.success;
+          if (options.telemetry && "toolName" in evidence && evidence.toolName) {
+            const bound = callerOf(identity.principal, {
+              [HOST_CONTEXT_HEADER]: exchange.success.context,
+            });
+            if ("caller" in bound)
+              recordBoundMcpCall(options.telemetry, bound.caller, evidence.toolName);
+          }
+          return HttpServerResponse.jsonUnsafe(exchange.success, {
+            headers: { "cache-control": "no-store" },
+          });
         }
         const admission = yield* Effect.try({
           try: () => admittedRequestIdentity(identity.caller, readSessionScope(request.headers)),
@@ -436,8 +502,16 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
           door === "operation.call" ||
           door === "action.cancel" ||
           door === "blobs.put" ||
+          door === "agent-settings.get" ||
+          door === "agent-settings.act" ||
           door === "actions.read";
         const run = Effect.provideService(handler, RequestIdentity, admitted).pipe(
+          Effect.provideService(
+            SendScopeWriter,
+            identity.canSetSendTargets && identity.caller.kind === "human"
+              ? identity.caller
+              : undefined,
+          ),
           Effect.provideService(
             ResourceConnectionOwner,
             (identity.headers.cookie ?? identity.headers[HOST_CONTEXT_HEADER])

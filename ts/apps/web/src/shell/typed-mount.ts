@@ -1264,15 +1264,15 @@ export function mountTypedRoute(
             ? commandTarget(
                 key,
                 request,
-                input.target?.kind === "document" ? input.target.ref : undefined,
+                input.target?.kind === "document" ? { target: input.target } : undefined,
               )
             : (input.target ?? { kind: "host" as const });
         const held = input.target;
+        // A command that names the Place's own document runs on the Place's exact act.
         const target =
           destination.kind === "document" &&
           held?.kind === "document" &&
-          destination.ref.session === held.ref.session &&
-          destination.ref.openId === held.ref.openId
+          destination.key === held.key
             ? held
             : destination;
         const receipt = z

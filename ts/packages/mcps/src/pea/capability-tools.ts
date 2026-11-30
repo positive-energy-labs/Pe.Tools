@@ -51,6 +51,7 @@ import {
   documentRequestSchema,
   documentKeySchema,
   resolveCallTarget,
+  locateInventoryDocument,
   addressSchema,
   findCapabilities,
   mentionOf,
@@ -74,7 +75,6 @@ import {
   type DocumentRequest,
   type TargetInventory,
   type DocumentKey,
-  type DocumentRef,
   type ThreadHead,
 } from "@pe/agent-contracts";
 import {
@@ -201,7 +201,7 @@ async function routeWorkScope(target: Target): Promise<{ query: string; target: 
   return {
     query: new URLSearchParams({ target: target.key }).toString(),
     target: match
-      ? { session: match.session, openId: match.doc.openId, documentKey: target.key }
+      ? { session: match.session, documentKey: target.key }
       : { session: null, documentKey: target.key },
   };
 }
@@ -660,15 +660,11 @@ async function executeTool(
   }
 }
 
+/** A receipt names its document by the key it was admitted on; only a session act names a session. */
 function receiptTarget(row: ActionReceipt): ResolvedTarget {
   return {
-    session:
-      row.target.kind === "document"
-        ? row.target.ref.session
-        : row.target.kind === "session"
-          ? row.target.session
-          : null,
-    ...(row.target.kind === "document" ? { openId: row.target.ref.openId } : {}),
+    session: row.target.kind === "session" ? row.target.session : null,
+    ...(row.target.kind === "document" ? { documentKey: row.target.key } : {}),
   };
 }
 
@@ -704,7 +700,7 @@ async function dispatch(
       ok: response.ok,
       target:
         response.ok && result.target
-          ? { session: result.target.session, openId: result.target.openId }
+          ? (parseTarget(result.target) ?? { session: null })
           : { session: null },
       result,
     };
@@ -760,7 +756,7 @@ async function dispatch(
       );
       return {
         ...answer,
-        target: bound ? { session: bound.session, openId: bound.openId } : { session: null },
+        target: bound ? { session: null, documentKey: bound.key } : { session: null },
       };
     }
     case "skill":
@@ -813,7 +809,7 @@ async function dispatch(
             ? receiptTarget(result.action)
             : {
                 session: target.bridgeSessionId ?? null,
-                openId: target.openDocumentId ?? undefined,
+                ...(target.documentKey ? { documentKey: target.documentKey } : {}),
               },
         result: scriptResultForModel(result),
       };
@@ -917,12 +913,12 @@ async function dispatch(
           } else
             result.readingError = `Retained reading reference unavailable (${reference.status})`;
         }
-        const observed = context.document as { session?: unknown; openId?: unknown } | undefined;
+        const observed = context.document as { key?: unknown } | undefined;
         return {
           ok: response.ok,
           target: {
-            session: typeof observed?.session === "string" ? observed.session : null,
-            ...(typeof observed?.openId === "string" ? { openId: observed.openId } : {}),
+            session: null,
+            ...(typeof observed?.key === "string" ? { documentKey: observed.key } : {}),
           },
           result,
         };
@@ -1177,15 +1173,9 @@ function scriptResultForModel(result: HostOperationCallResult): unknown {
   };
 }
 
-async function pageRunTarget(page: string): Promise<DocumentRef & { key: DocumentKey }>;
-async function pageRunTarget(
-  page: string,
-  required: false,
-): Promise<(DocumentRef & { key: DocumentKey }) | null>;
-async function pageRunTarget(
-  page: string,
-  required = true,
-): Promise<(DocumentRef & { key: DocumentKey }) | null> {
+async function pageRunTarget(page: string): Promise<{ key: DocumentKey }>;
+async function pageRunTarget(page: string, required: false): Promise<{ key: DocumentKey } | null>;
+async function pageRunTarget(page: string, required = true): Promise<{ key: DocumentKey } | null> {
   const slug = pageSlugOf(page);
   if (!slug) throw Error("Expected a canonical Page key");
   const response = await createPeClient(base(), fetch).response("page.target", {
@@ -1194,15 +1184,11 @@ async function pageRunTarget(
   if (!response.ok) throw Error(`Page target unavailable: ${await response.text()}`);
   const reading = pageTargetReadingSchema.parse(await response.json());
   const resolution = reading.resolution;
-  if (
-    resolution.kind !== "resolved" ||
-    resolution.target.kind !== "document" ||
-    !resolution.target.key
-  ) {
+  if (resolution.kind !== "resolved" || resolution.target.kind !== "document") {
     if (!required) return null;
     throw Error(`Page ${page} has no resolved document target: ${JSON.stringify(resolution)}`);
   }
-  return { ...resolution.target.ref, key: resolution.target.key };
+  return { key: resolution.target.key };
 }
 
 async function operationTarget(
@@ -1268,10 +1254,10 @@ async function operationTarget(
   const target = resolution.target;
   return target.kind === "document"
     ? {
-        bridgeSessionId: target.ref.session,
-        openDocumentId: target.ref.openId,
+        // The session is the one roster row that holds the key; the resolver already refused a duplicate.
+        bridgeSessionId: locateInventoryDocument(target.key, inventory)?.session,
         documentKey: target.key,
-        documentFence: target.fence,
+        ...("fence" in target ? { documentFence: target.fence } : {}),
       }
     : target.kind === "session"
       ? { bridgeSessionId: target.session }
@@ -1311,11 +1297,14 @@ async function routeWrite(
 }
 
 function parseTarget(value: unknown): ResolvedTarget | null {
+  // A read's own `target` is the bare document key it read (ADR 0060).
+  if (typeof value === "string") return { session: null, documentKey: value };
   if (!value || typeof value !== "object") return null;
-  const record = value as { session?: unknown; openId?: unknown };
+  const record = value as { session?: unknown; key?: unknown; documentKey?: unknown };
+  const documentKey = record.documentKey ?? record.key;
   return {
     session: typeof record.session === "string" ? record.session : null,
-    ...(typeof record.openId === "string" ? { openId: record.openId } : {}),
+    ...(typeof documentKey === "string" ? { documentKey } : {}),
   };
 }
 
@@ -1355,14 +1344,13 @@ async function timelineStep(
   const place = timelineReads[route];
   // As in the browser, a read with no current publication adds no member: the owner still steps.
   const read =
-    place && target.session && target.openId
-      ? (z.array(workKeySchema).safeParse(
-          (
-            await valueOnce(place, {
-              target: { session: target.session, openId: target.openId },
-            }).catch(() => null)
-          )?.value?.works,
-        ).data ?? [])
+    place && target.documentKey
+      ? (z
+          .array(workKeySchema)
+          .safeParse(
+            (await valueOnce(place, { target: target.documentKey }).catch(() => null))?.value
+              ?.works,
+          ).data ?? [])
       : [];
   // The owner first: a duplicate read key must not replace it.
   const works = [...new Map([key, ...read].map((member) => [workKey(member), member])).values()];

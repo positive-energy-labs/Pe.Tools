@@ -38,12 +38,12 @@ async function apply(executor: CommandExecutor, route: string) {
   const key = {
     binding: "document",
     route,
-    target: fixtureDocumentKey({ session: "A", openId: "doc" }),
+    target: fixtureDocumentKey("A/doc"),
   };
   const outcomes: RecordedOutcome[] = [];
   const ctx = {
     admission: {
-      target: { kind: "document", ref: { session: "A", openId: "doc" } },
+      target: { kind: "document", key: { session: "A", openId: "doc" } },
       input: { work: { key, revision: 1 } },
     },
   };

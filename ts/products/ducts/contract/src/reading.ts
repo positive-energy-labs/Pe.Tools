@@ -1,6 +1,6 @@
 import { contract } from "@pe/agent-contracts/handle";
 import { nativeReadValue } from "@pe/agent-contracts/native-output-read";
-import { documentRefSchema } from "@pe/agent-contracts/target";
+import { documentKeySchema } from "@pe/agent-contracts/target";
 import { z } from "zod";
 import { DUCT_PARAMETER_KEYS } from "./duct-inputs.ts";
 
@@ -35,7 +35,7 @@ export type DuctsSnapshotSelector = z.infer<typeof ductsSnapshotSelectorSchema>;
 /** Acquisition inputs, independent of a route's local selection and staged calculations. */
 const snapshotInput = z.strictObject({
   kind: z.literal("ducts-snapshot"),
-  target: documentRefSchema,
+  target: documentKeySchema,
   slots: z
     .partialRecord(z.enum(DUCT_PARAMETER_KEYS), z.string().nullable())
     .nullish()

@@ -18,6 +18,7 @@ const pinnedDocument = (inventory: ReturnType<typeof machineInventory>, pin?: st
 
 const doc = (openId: string) => ({
   openId,
+  key: fixtureDocumentKey(openId),
   title: `${openId}.rvt`,
   address: `C:/Jobs/${openId}.rvt`,
   isFamilyDocument: false,
@@ -29,7 +30,7 @@ test("one connected Revit with one user document defaults the draft to it", () =
   // The default is a wire-shaped request: the same schema the composer sends to PUT /pe/scope.
   expect(documentRequestSchema.parse(readDraftTarget(undefined, machine))).toEqual({
     kind: "document",
-    key: fixtureDocumentKey({ session: "pe.app-26", openId: "one" }),
+    key: fixtureDocumentKey("one"),
   });
 });
 
@@ -85,10 +86,10 @@ test("an opaque pin only binds when its bytes match the roster", () => {
   const inventory = machineInventory(
     machineFixture([{ session: "a", documents: [doc("A"), doc("B")] }]),
   );
-  const open = (openId: string) => fixtureDocumentKey({ session: "a", openId });
+  const open = (openId: string) => fixtureDocumentKey(openId);
   expect(pinnedDocument(inventory, open("B"))).toEqual({
     kind: "document",
-    key: fixtureDocumentKey({ session: "a", openId: "B" }),
+    key: fixtureDocumentKey("B"),
   });
   expect(pinnedDocument(inventory, open("closed"))).toBeNull();
   expect([open("B"), "C:/Jobs/A.rvt"].map((target) => pinsDocument(target))).toEqual([true, true]);

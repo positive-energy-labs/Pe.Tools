@@ -23,7 +23,7 @@ export const approvedPea = (thread = "thread-1"): Caller => {
   let caller = fixtures.get(thread);
   if (!caller) {
     const run = { thread, turn: `fixture-${randomUUID()}` };
-    fixtureRuns.open(run);
+    fixtureRuns.register(run);
     caller = { ...pea(thread), run, root: run } as Caller;
     fixtures.set(thread, caller);
   }

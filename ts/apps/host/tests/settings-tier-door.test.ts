@@ -107,10 +107,37 @@ test.each(["firm", "project"] as const)(
         );
         const registered = await ack;
         expect(registered.registrationAck?.accepted).toBe(true);
-        const ref = { session: registered.registrationAck!.sessionId!, openId };
-        target = { kind: "document", ref, key: documentKey, fence };
+        target = { kind: "document", key: documentKey, fence };
       }
       const headers = { "content-type": "application/json", "x-pe-context": host.terminal };
+      if (documentKey) {
+        const id = randomUUID();
+        await fetch(`${host.base}/actions`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            id,
+            key: "settings.tiers.write",
+            target: { kind: "document", key: documentKey },
+            input: {
+              owner: "ducts",
+              tier,
+              path: ["criteria", "allowanceInWg", "return"],
+              value: 0.35,
+              expectedSha256: sha256Hex(prior),
+            },
+          }),
+        });
+        const [unfenced] = await (
+          await fetch(`${host.base}/actions?id=${id}&wait=10000`, { headers })
+        ).json();
+        expect(unfenced).toMatchObject({
+          state: "failed",
+          notDispatched: true,
+          error: expect.stringContaining("lacks an exact key and fence"),
+        });
+        expect(readFileSync(path)).toEqual(prior);
+      }
       const id = randomUUID();
       const posted = await fetch(`${host.base}/actions`, {
         method: "POST",

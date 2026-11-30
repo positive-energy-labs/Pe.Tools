@@ -1,48 +1,89 @@
 import { createHash } from "node:crypto";
 import type { Machine, HoldingsReading, HoldingsReadingResult } from "@pe/agent-contracts";
+import { machineAttachments } from "@pe/agent-contracts";
 
 /** Pages the one SDK-probed Machine observation; no second cache or writable state. */
 export function readHoldings(machine: Machine, request: HoldingsReading): HoldingsReadingResult {
   const refuse = (code: string, detail: string) => ({ state: "refused" as const, code, detail });
-  if (machine.legs.sessions?.error || !machine.legs.sessions?.observedAtUtc)
-    return refuse("holdings.sessions-unavailable", "Session census is unread or failed.");
-  const matches = (machine.revit.sessions ?? []).filter(({ row }) =>
-    "id" in request.session
-      ? "id" in row && row.id === request.session.id
-      : "process" in row && row.process?.pid === request.session.pid,
-  );
-  if (matches.length !== 1)
-    return refuse("holdings.session-missing", "The exact session is not available.");
-  const session = matches[0]!;
-  const row = session.row;
   if (
-    !("process" in row) ||
-    !row.process ||
-    row.process.processStartUtc !== request.processStartUtc
+    machine.legs.sessions?.error ||
+    !machine.legs.sessions?.observedAtUtc ||
+    !machine.revit.sessions
   )
-    return refuse("holdings.incarnation-mismatch", "The process incarnation changed.");
-  if (row.execution?.allowed !== true)
-    return refuse(
-      "holdings.foreign-runtime",
-      row.execution?.detail ?? "Runtime ownership is not verified.",
-    );
+    return refuse("holdings.sessions-unavailable", "Session census is unread or failed.");
+  const sessions = machine.revit.sessions;
+  const current = sessions.flatMap((session) => {
+    const { row } = session;
+    const process =
+      row.case === "controlled-active" || row.case === "observed-active"
+        ? row.process
+        : row.case === "controlled-pending" && row.attempt.attempt === "launched"
+          ? row.attempt.process
+          : null;
+    return process ? [{ session, process }] : [];
+  });
+  const open = sessions.flatMap((session) =>
+    session.documentsLeg.observedAtUtc && !session.documentsLeg.error
+      ? (session.documents ?? [])
+          .filter((doc) => doc.key === request.key)
+          .map((document) => ({ session, document }))
+      : [],
+  );
+  const attached = machineAttachments(machine).flatMap((attachment) =>
+    (attachment.documents ?? [])
+      .filter((document) => document.key === request.key)
+      .map((document) => ({ attachment, document })),
+  );
+  // A bridge and an SDK probe can describe the same opening. Join them only with matching
+  // process-incarnation evidence and the roster ID. Multiple rows within either census are ambiguous.
   if (
-    !session.documentsLeg.observedAtUtc ||
-    session.documentsLeg.error ||
-    session.documents === null
+    open.length > 1 ||
+    attached.length > 1 ||
+    (open.length === 1 &&
+      attached.length === 1 &&
+      !current.some(
+        ({ session, process }) =>
+          session === open[0]!.session &&
+          process.pid === attached[0]!.attachment.pid &&
+          Date.parse(process.processStartUtc) === attached[0]!.attachment.processStartUtcUnixMs &&
+          open[0]!.document.openId === attached[0]!.document.openId,
+      ))
+  )
+    return refuse("ambiguous", "Several open documents hold this key.");
+  if (
+    !machine.legs.attachments?.observedAtUtc ||
+    machine.legs.attachments.error ||
+    current.some(
+      ({ session }) =>
+        !session.documentsLeg.observedAtUtc ||
+        session.documentsLeg.error ||
+        session.documents === null,
+    ) ||
+    machine.revit.unclassifiedAttachments.some(({ documents }) => documents === null)
   )
     return refuse(
       "holdings.documents-unavailable",
       "Open-document observation is unread or failed.",
     );
-  if (!session.documents.some((doc) => doc.openId === request.openId))
-    return refuse("holdings.document-missing", "The exact SDK document lifetime is not open.");
+  const held = open[0];
+  if (!held)
+    return refuse("holdings.document-missing", "This document has no open SDK roster row.");
+  const session = held.session;
+  const row = session.row;
+  const process = current.find((candidate) => candidate.session === session)?.process;
+  if (!process) return refuse("holdings.session-missing", "The document has no observed process.");
+  if (row.execution?.allowed !== true)
+    return refuse(
+      "holdings.foreign-runtime",
+      row.execution?.detail ?? "Runtime ownership is not verified.",
+    );
+  const openId = held.document.openId;
   if (!session.holdingsLeg.observedAtUtc || session.holdingsLeg.error || session.holdings === null)
     return refuse(
       "holdings.unavailable",
       session.holdingsLeg.error ?? "Holdings have not been observed.",
     );
-  const document = session.holdings.find((doc) => doc.openId === request.openId);
+  const document = session.holdings.find((doc) => doc.openId === openId);
   if (!document)
     return refuse(
       "holdings.document-unobserved",
@@ -57,8 +98,9 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
   const digest = createHash("sha256")
     .update(
       JSON.stringify({
-        process: row.process,
-        openId: request.openId,
+        process,
+        key: request.key,
+        openId,
         facts,
         elements: ordered,
         worksets: sortedWorksets,
@@ -91,9 +133,9 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
   const next = offset + rows.length;
   return {
     state: "ok" as const,
-    process: row.process,
-    session: request.session,
-    openId: request.openId,
+    process,
+    session: "id" in row ? { id: row.id } : { pid: process.pid },
+    key: request.key,
     title: document.title,
     observedAtUtc: session.holdingsLeg.observedAtUtc,
     leg: session.holdingsLeg,

@@ -10,6 +10,7 @@ import { WriteAction } from "@pe/kit/lang/write-action";
 import { HotkeyCommand, HotkeyHint } from "#/components/lang/hotkey-command";
 import { Section } from "@pe/kit/lang/section";
 
+import { ShedWords } from "@pe/kit/lang/shed-words";
 import { SpecimenFrame } from "./recipe-grid";
 import { SituationAction } from "#/route/situation-verbs";
 
@@ -114,6 +115,21 @@ export function LangPressSpecimens() {
               <Button kind="quiet" label="Frame duct" onClick={noop}>
                 Frame duct
               </Button>
+            </div>
+          ))}
+        </div>
+      </SpecimenFrame>
+      <SpecimenFrame name="ShedWords" importPath="@pe/kit/lang/shed-words">
+        <div className="flex flex-col gap-1 t-small">
+          {[220, 120, 70, 30].map((width) => (
+            <div key={width} className="flex items-center gap-2">
+              <span className="w-10 face-mono text-ink-mute">{width}</span>
+              <span className="flex border border-line" style={{ width }}>
+                <ShedWords>
+                  Sonnet 5.5
+                  <span className="text-ink-2">High</span>
+                </ShedWords>
+              </span>
             </div>
           ))}
         </div>

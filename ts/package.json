@@ -17,6 +17,7 @@
   },
   "type": "module",
   "scripts": {
+    "postinstall": "node apps/host/scripts/stage-t3.mjs",
     "tla": "node tools/kernel-tla/run-tlc.ts",
     "test:browser": "vp run --filter @pe/browser test",
     "test:browser:product": "tsc --project tests/e2e/tsconfig.selection.json && node --import jiti/register tests/e2e/route-chaos-launch.ts --suite selection && pnpm journey:conversation-work",

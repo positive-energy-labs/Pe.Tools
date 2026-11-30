@@ -1,5 +1,6 @@
 import { runSdkBoundary } from "./sdk-session.ts";
 import { Effect } from "effect";
+import type { DocumentActTarget } from "@pe/agent-contracts";
 import { z } from "zod";
 import { NodeServices } from "@effect/platform-node";
 import { nativeProcessSchema, type ActionStep } from "@pe/agent-contracts";
@@ -21,7 +22,11 @@ import type { SdkReceiptReader } from "./native-receipts.ts";
 
 /** SDK supervisor requests and Revit requests share one UUID, but have different refusal evidence. */
 export const SDK_REQUEST_ID = "<request-id>";
-export type SdkStepInput = { readonly expectSession?: string; readonly argv: readonly string[] };
+export type SdkStepInput = {
+  readonly expectSession?: string;
+  readonly argv: readonly string[];
+  readonly document?: DocumentActTarget;
+};
 export const readSdk = (
   args: readonly string[],
   limit: "2 minutes" | "15 minutes" | AbortSignal = "15 minutes",
@@ -96,11 +101,13 @@ export async function dispatchSdk(
   requestId: string,
   read: SdkReceiptReader = readSdk,
   keepEnvelope = false,
+  beforeSend?: () => Promise<void>,
 ) {
   const args = input.argv.map((arg) => (arg === SDK_REQUEST_ID ? requestId : arg));
   const invalid = await validateDispatch(requestId);
   if (invalid)
     throw new StepFailure(invalid.message, invalid.kind === "cancelled" ? 499 : 409, "refused");
+  if (beforeSend) await beforeSend();
   const envelope = await sdkEnvelope<unknown>(args, read);
   const result = envelope.result as {
     state?: string;
@@ -161,12 +168,13 @@ export const runSdk = <A = unknown>(
   read: SdkReceiptReader = readSdk,
   options?: StepOptions<A>,
   keepEnvelope = false,
+  beforeSend?: () => Promise<void>,
 ) =>
   execution.step(
     "native",
     key,
     input,
-    (id) => io(() => dispatchSdk(input, id, read, keepEnvelope) as Promise<A>),
+    (id) => io(() => dispatchSdk(input, id, read, keepEnvelope, beforeSend) as Promise<A>),
     options,
   );
 

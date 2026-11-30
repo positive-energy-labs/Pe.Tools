@@ -20,11 +20,3 @@ export const sdkSessionTargetSchema = z.union([
   sdkSessionSelectionSchema,
   sdkSessionReferenceSchema,
 ]);
-
-/** SDK document ids and product DocumentRef.openId belong to different registries. */
-export const sdkDocumentRefSchema = z.strictObject({
-  source: z.literal("sdk"),
-  session: sdkSessionSelectionSchema,
-  openId: z.string().min(1),
-});
-export type SdkDocumentRef = z.infer<typeof sdkDocumentRefSchema>;

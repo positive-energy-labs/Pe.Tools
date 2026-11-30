@@ -29,10 +29,9 @@ import { nativeOutputLayer } from "./native-output.ts";
 import { hostOpSafety } from "@pe/host-contracts/generated";
 import {
   executionTargetSchema,
-  documentRefSchema,
   NATIVE_BODY_VERSION_HEADER,
   sameAddress,
-  type DocumentRef,
+  type DocumentKey,
 } from "@pe/agent-contracts";
 import { z } from "zod";
 import { HostInputContext } from "./input-context.ts";
@@ -58,6 +57,7 @@ import { historyPoseSchema, addressSchema } from "@pe/agent-contracts";
 import type { HostLogEntry } from "@pe/agent-contracts";
 import { ActionJournalService, HostLogService } from "./receipt-services.ts";
 import { hostTimeline } from "./reads/work-timeline.ts";
+import { peaSessionPort } from "./reads/shell-timeline.ts";
 import { readInvalidations } from "./reads/invalidations.ts";
 import { settingsFile } from "@pe/host-internal/read-graph";
 import { onSettingWritten, watchSettingTiers } from "./tiered-settings.ts";
@@ -90,7 +90,7 @@ import {
 import { Context, Effect, Layer, Option, Result, Schema } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { admittedBuiltinsLayer, constructorWorkRegistrations } from "./admitted-builtins.ts";
-import { RevitBridge } from "@pe/host-internal/bridge";
+import { RevitBridge, rosterRow } from "@pe/host-internal/bridge";
 import { replayOperationCall, nativeReadResolveRoute, retainedNativeRead } from "./call-route.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
 import { runPods } from "./family-actions.ts";
@@ -254,7 +254,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                   ["wrote", "unauthorized", "unknown", "restoreFailed"].includes(s.touched.kind)),
             )
           )
-            history.afterWrite(row.target.ref, row.id);
+            history.afterWrite(row.target.key, row.id);
         })
       : () => {};
     yield* Effect.addFinalizer(() =>
@@ -269,6 +269,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
   const shellLog = recorded
     ? undefined
     : Option.getOrUndefined(yield* Effect.serviceOption(HostLogService));
+  const peaSessions = peaSessionPort();
   let settingWatches: ReturnType<typeof watchSettingTiers> | undefined;
   const invalidations = readInvalidations(
     workspace,
@@ -292,6 +293,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     timelineJournal && ((changed) => timelineJournal.subscribe({ kinds: ["action"] }, changed)),
     options.machine ?? hostMachineClock,
     shellLog && ((changed: (entry: HostLogEntry) => void) => shellLog.subscribe(changed)),
+    peaSessions.subscribe,
   );
   yield* Effect.addFinalizer(() => Effect.sync(invalidations.close));
   const json = (value: unknown) =>
@@ -419,13 +421,20 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
             const result = await invoke(Context.get(services, HostSessionInventory).list());
             return result.sessions.flatMap((session) =>
               session.connected
-                ? (session.openDocuments ?? []).map((document) => ({
-                    session: session.sessionId,
-                    openId: document.openId,
-                    address: addressSchema.nullable().parse(document.address ?? null),
-                    key: documentKeySchema.safeParse(document.key).data ?? null,
-                    projectHome: document.projectHome,
-                  }))
+                ? (session.openDocuments ?? []).flatMap((document) => {
+                    const key = documentKeySchema.safeParse(document.key).data;
+                    return key
+                      ? [
+                          {
+                            key,
+                            session: session.sessionId,
+                            fence: document.fence ?? null,
+                            address: addressSchema.nullable().parse(document.address ?? null),
+                            projectHome: document.projectHome,
+                          },
+                        ]
+                      : [];
+                  })
                 : [],
             );
           })
@@ -478,7 +487,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                 status: 409,
                 problem: "history.unavailable",
               });
-            return point.history.target;
+            return readKey;
           }
           const rows = bridge
             ? (await invoke(bridge.list)).flatMap((session) =>
@@ -504,7 +513,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
             const problem = matches.length > 1 ? "ambiguous" : "document-closed";
             throw new InvalidRead({ message: problem, status: 409, problem });
           }
-          return { session: found.session, openId: found.doc.openId };
+          return readKey;
         })()
       : undefined;
     const graph = graphInput
@@ -525,16 +534,15 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     const rawTarget =
       rawArgs && typeof rawArgs === "object" && "target" in rawArgs ? rawArgs.target : undefined;
     const target = executionTargetSchema.safeParse(rawTarget);
-    const historyDocument = documentRefSchema.safeParse(
-      target.data?.kind === "document" ? target.data.ref : rawTarget,
-    );
-    const document = historyDocument.success
-      ? historyDocument.data
-      : target.data?.kind === "document"
-        ? target.data.ref
-        : undefined;
+    // A read names its document by key, bare or as an execution target (ADR 0060).
+    const document = documentKeySchema.safeParse(
+      target.data?.kind === "document" ? target.data.key : rawTarget,
+    ).data;
+    // The session is the one roster row that holds the key; it is evidence for the queue view only.
     const session =
-      document?.session ??
+      (document && bridge && !recorded
+        ? rosterRow(await invoke(bridge.list), document)?.sessionId
+        : undefined) ??
       (target.data?.kind === "session" ? target.data.session : identity.scope.bridgeSessionId);
     if (saved && at && graph) {
       return {
@@ -632,13 +640,13 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
       const productFile = async ({ run, emits }: (typeof productFiles)[string], args: unknown) => {
         const host = {
           deps: hostOffer(captureStore(), files),
-          document: (target: DocumentRef) => invoke(inventory.document(target)),
+          document: (target: DocumentKey) => invoke(inventory.document(target)),
           sessions: () => invoke(inventory.list()),
         };
         if (!emits) return run(args, host);
         // The kernel keeps what an emitting file returns, as it does for a `snapshot` call: a
         // document that moved or changed since the body began withdraws the answer.
-        const { target } = z.object({ target: documentRefSchema }).parse(args);
+        const { target } = z.object({ target: documentKeySchema }).parse(args);
         const address = async () => (await host.document(target)).address;
         const before = await address();
         const kept = await invoke(
@@ -685,37 +693,24 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
         const invoke = <A, E>(effect: Effect.Effect<A, E, RequestIdentityKey | HostNativeRead>) =>
           runPods({}, Effect.provide(effect, context));
         const documents = new Map<string, ReturnType<typeof inventory.document>>();
-        const keyFor = (ref: DocumentRef) =>
-          requestedDocument?.session === ref.session && requestedDocument.openId === ref.openId
-            ? readKey
-            : undefined;
+        // One roster read per key for the whole evaluation.
         const documentRead: typeof inventory.document = (ref) =>
           Effect.gen(function* () {
-            const key = JSON.stringify(ref);
-            let read = documents.get(key);
+            let read = documents.get(ref);
             if (!read) {
               read = yield* Effect.cached(inventory.document(ref));
-              documents.set(key, read);
+              documents.set(ref, read);
             }
-            const row = yield* read;
-            const documentKey = keyFor(ref);
-            if (documentKey !== undefined && documentKey !== row.key)
-              return yield* new InvalidRead({
-                message: "The document key changed",
-                status: 409,
-                problem: "document-closed",
-              });
-            return row;
+            return yield* read;
           });
-        const document = (ref: import("@pe/agent-contracts").DocumentRef) =>
-          invoke(documentRead(ref));
+        const document = (ref: DocumentKey) => invoke(documentRead(ref));
         return {
           file: (name, args) =>
             name === "firm"
               ? invoke(files.firm(String(args)))
               : isProductHome(name)
                 ? (async () => {
-                    const ref = args ? documentRefSchema.parse(args) : null;
+                    const ref = args ? documentKeySchema.parse(args) : null;
                     const pointer = ref ? (await document(ref)).projectHome : null;
                     return invoke(files.home(name, pointer));
                   })()
@@ -723,9 +718,8 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                   ? scoped(current)(asset(String(args), true)).then(() => String(args))
                   : takeFile(name, args, current),
           workKey: async (ref, route) => {
-            const { key } = await document(ref);
-            if (!key) throw new RefreshNeeded("The document key is unavailable", "document-mark");
-            return bindWork(route, key);
+            // The row read refuses a closed or ambiguous document before its Work is named.
+            return bindWork(route, (await document(ref)).key);
           },
           inputs: {
             consumption: current,
@@ -782,17 +776,12 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
             const safety = hostOpSafety[key as keyof typeof hostOpSafety];
             if (!safety || (safety.effect !== "Read" && safety.effect !== "TransactRead"))
               throw Error(`Native leaf is not a catalog Read: ${key}`);
-            const ref = chosen.kind === "document" ? chosen.ref : null;
-            const documentKey = ref ? keyFor(ref) : undefined;
+            const ref = chosen.kind === "document" ? chosen.key : null;
             const retainedBy = retainedReadingOf(key);
             if (!retainedBy) {
               const native = Context.get(services, HostNativeRead);
               const scope = ref
-                ? {
-                    bridgeSessionId: ref.session,
-                    openDocumentId: ref.openId,
-                    ...(documentKey && { documentKey }),
-                  }
+                ? { documentKey: ref }
                 : chosen.kind === "session"
                   ? { bridgeSessionId: chosen.session }
                   : {};
@@ -806,15 +795,11 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
               });
             }
             if (!ref) throw Error("Retained document read requires a document target");
-            const scope = {
-              bridgeSessionId: ref.session,
-              ...(retainedBy.scope === "session"
-                ? {}
-                : {
-                    openDocumentId: ref.openId,
-                    ...(documentKey && { documentKey }),
-                  }),
-            };
+            // A session-scoped retained reading is kept per session: the one whose roster holds the key.
+            const scope =
+              retainedBy.scope === "session"
+                ? { bridgeSessionId: (await invoke(documentRead(ref))).session }
+                : { documentKey: ref };
             return HttpServerResponse.toWeb(
               await take(retained(current, { key, input, scope }, { version }, role, documentRead)),
             );
@@ -1204,6 +1189,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                   leaves: registeredReads.leaves,
                   timeline,
                   shellLog,
+                  peaSessions,
                   source,
                   workspace,
                   marks,
@@ -1220,8 +1206,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                   bridge &&
                   document &&
                   reuseAddress !== undefined &&
-                  (!writer ||
-                    (historyDocument.success && reuseAddress && !writer.capture.truncated()))
+                  (!writer || (reuseAddress && !writer.capture.truncated()))
                     ? Object.assign(evaluatorPort, {
                         reuse: {
                           target: document,
@@ -1250,20 +1235,15 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                       canonicalJson([identity.caller, graph.publication.subscription]),
                       graph.publication.generation,
                       port,
-                      history && writer && historyDocument.success
+                      history && writer && document
                         ? async (publication) => {
                             // Live inventory and seal stay awaited outside History.record (fail closed); only keep/append may fail open (K4).
                             const row = await scoped(consumption)(
                               inventory
-                                .document(historyDocument.data)
+                                .document(document)
                                 .pipe(Effect.provideService(RequestIdentity, identity)),
                             );
                             const key = row.key;
-                            if (!key)
-                              throw new RefreshNeeded(
-                                "The document key is unavailable",
-                                "document-mark",
-                              );
                             if (publication.value?.inputs === consumption.id)
                               await complete(consumption);
                             // A hit keeps its original sealed inputs. History verifies those references.
@@ -1286,7 +1266,6 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                               graph.name,
                               pose,
                               key,
-                              row,
                               publication,
                             );
                           }
@@ -1306,7 +1285,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
           : {}),
         ...(source && {
           work: source.inputs!.work,
-          document: (ref: import("@pe/agent-contracts").DocumentRef) =>
+          document: (ref: DocumentKey) =>
             runPods(
               {},
               Effect.provide(
@@ -1329,7 +1308,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
           }
           try {
             if ("response" in result && result.response.ok) {
-              if (!graph?.publication || !history || !writer || !historyDocument.success)
+              if (!graph?.publication || !history || !writer || !document)
                 await complete(consumption!);
             }
           } catch {
@@ -1383,17 +1362,10 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
             }
           : raw.scope;
         const session = yield* inventory.session(selected);
-        const { openDocumentId, ...scope } = selected;
+        const documentKey = documentKeySchema.safeParse(selected.documentKey).data;
         const response = yield* retained(
           root,
-          {
-            ...raw,
-            scope: {
-              ...scope,
-              bridgeSessionId: session.sessionId,
-              ...(retainedReadingOf(raw.key)?.scope === "session" ? {} : { openDocumentId }),
-            },
-          },
+          { ...raw, scope: { ...selected, bridgeSessionId: session.sessionId } },
           readOptions,
           "acquire",
           inventory.document,
@@ -1401,10 +1373,10 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
         if (
           writer &&
           !writer.capture.truncated() &&
-          openDocumentId &&
+          documentKey &&
           retainedReadingOf(raw.key)?.scope !== "session"
         )
-          yield* inventory.document({ session: session.sessionId, openId: openDocumentId }).pipe(
+          yield* inventory.document(documentKey).pipe(
             Effect.catch(() => {
               const at = writer.capture.begin();
               return at === null
@@ -1458,7 +1430,13 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     view: (key, route) =>
       commandRead(admission, "view", key, route, (context) => workspace.view(key, route, context)),
   });
-  const work = { workspace, registrations, pointers: options.pointers, reads: commandReads };
+  const work = {
+    workspace,
+    registrations,
+    pointers: options.pointers,
+    peaSessions,
+    reads: commandReads,
+  };
   const nativeCall = Effect.fn("Reads.nativeBody")(function* (raw: NativeReadInput) {
     const { answer } = yield* nativeBody(raw, Context.get(services, HostNativeRead).read(raw));
     return HttpServerResponse.jsonUnsafe(answer.value, {
@@ -1482,14 +1460,14 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     );
     return yield* Effect.gen(function* () {
       const answer = yield* read;
-      if (writer && "openId" in answer.actualTarget.openDocumentLifetime) {
+      if (writer && "key" in answer.actualTarget.openDocumentLifetime) {
         const inventory = Context.get(services, HostSessionInventory);
-        const openId = answer.actualTarget.openDocumentLifetime.openId;
+        const ranOn = answer.actualTarget.openDocumentLifetime.key;
         let op = "inventory.session";
         yield* Effect.gen(function* () {
-          const session = yield* inventory.session(raw.scope);
+          yield* inventory.session(raw.scope);
           op = "inventory.document";
-          yield* inventory.document({ session: session.sessionId, openId });
+          yield* inventory.document(ranOn);
         }).pipe(
           Effect.catch(() => {
             const at = writer.capture.begin();

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { useState, type ComponentProps } from "react";
 import type { Machine, Reading } from "@pe/agent-contracts";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 
 import { acknowledgeUpdate } from "#/host/install";
@@ -12,6 +12,8 @@ import { Button } from "@pe/kit/lang/button";
 import { BootstrapAlignment } from "./bootstrap";
 
 import { SettingsBody } from "./body";
+import { resetAgentSettingsStoreForTests } from "./agent-settings";
+import { peClient } from "#/host/pe-client";
 import { machineOf, shareState } from "./model";
 import { ShareSettings } from "./share";
 import { UpdateGroup } from "./update";
@@ -41,6 +43,7 @@ vi.mock("@tanstack/react-devtools", () => ({
 }));
 afterEach(() => {
   cleanup();
+  resetAgentSettingsStoreForTests();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
   surface.native = false;
@@ -280,4 +283,39 @@ test("Machine asks the user to close Revit and keeps the blocking window in the 
   const details = screen.getByText("Technical details").closest("details");
   expect(details?.open).toBe(false);
   expect(details?.textContent).toMatch(/Revit 2025.*18244/);
+});
+
+test("the folded Pea providers header surfaces broken or ready engine state", async () => {
+  const spy = vi.spyOn(peClient, "call").mockResolvedValue({
+    spec: { source: { tag: "test", commit: "test" }, general: [], drivers: [] },
+    values: {},
+    instances: [],
+    providers: [
+      {
+        id: "codex",
+        driver: "codex",
+        label: "Codex",
+        displayName: "Codex",
+        mark: "codex",
+        enabled: true,
+        installed: false,
+        status: "Runtime unavailable",
+        canInstall: true,
+        canUpdate: false,
+        canSignIn: false,
+        canSignOut: false,
+        values: {},
+        environment: [],
+        inference: { credential: "none", gateway: "", pending: false },
+      },
+    ],
+  });
+  try {
+    render(
+      <SettingsBody reading={MACHINE_SEEDS["no-revit"]} fixture={false} shell="web" group={null} />,
+    );
+    await waitFor(() => expect(header("Pea providers").textContent).toContain("not installed"));
+  } finally {
+    spy.mockRestore();
+  }
 });

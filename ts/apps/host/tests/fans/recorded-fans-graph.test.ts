@@ -1,4 +1,7 @@
-import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
 import { READING_MAX_KEYS } from "@pe/agent-contracts";
 import { stateFixture } from "../../../../tests/isolated-home/storage.ts";
@@ -64,7 +67,7 @@ import { mintBrowserContext, mintContext } from "../../src/control.ts";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 import { hostOwnership, hostState } from "../../src/host-ownership.ts";
 
@@ -154,11 +157,11 @@ vi.mock("../../src/route-document-store.ts", async (original) => {
 const source =
   process.env.PE_RECORDED_FANS_SNAPSHOT ??
   "C:/Users/kaitp/source/repos/Pe.Tools/.artifacts/tmp/ducts-sheet/chadds-snapshot-health.json";
-const ref = { session: "captured-chadds", openId: "chadds-open" };
+const ref = fixtureDocumentKey("captured-chadds/chadds-open");
 const path = address("C:/Models/Chadds.rvt");
 const actualTarget = {
   processIncarnation: { pid: 42, startedAt: 1000 },
-  openDocumentLifetime: { openId: ref.openId },
+  openDocumentLifetime: { key: ref, fence: fixtureFence({ openId: "chadds-open" }) },
 };
 const identity = { build: "recorded-fans-graph-witness", catalog: nativeCatalogIdentity() };
 const bounds = { maxBytes: 512 * 1024 * 1024, maxTakings: 2000 };
@@ -266,10 +269,10 @@ test
             { kind: "ducts-snapshot" }
           >
         ).target
-      : { session: "captured-chadds", openId: "chadds-open" };
+      : fixtureDocumentKey("captured-chadds/chadds-open");
     const actualTarget = {
       processIncarnation: { pid: 42, startedAt: 1000 },
-      openDocumentLifetime: { openId: ref.openId },
+      openDocumentLifetime: { key: ref, fence: fixtureFence({ openId: "chadds-open" }) },
     };
     const capturing = mode !== "off" && mode !== "cold-off",
       recovery = mode === "recovery";
@@ -370,7 +373,12 @@ test
           })),
         ),
     });
-    const row = { ...ref, key: fixtureDocumentKey(ref), address: path };
+    const row = {
+      key: ref,
+      session: "captured-chadds",
+      fence: fixtureFence({ openId: "chadds-open" }),
+      address: path,
+    };
     let changedAt = 300;
     const markListeners = new Set<() => void>();
     const livePorts = {
@@ -397,8 +405,8 @@ test
         list: () => Effect.die("inventory not requested"),
         subscribe: () => () => {},
         document: () => Effect.succeed(row),
-        session: () => Effect.succeed({ sessionId: ref.session }),
-        attachment: () => Effect.succeed({ sessionId: ref.session }),
+        session: () => Effect.succeed({ sessionId: "captured-chadds" }),
+        attachment: () => Effect.succeed({ sessionId: "captured-chadds" }),
       }),
     };
     const liveHost = await bootHost({
@@ -479,8 +487,8 @@ test
       handler: async (request, context) => {
         const who = Context.get(context, RequestIdentity).caller;
         const headers = new Headers(request.headers);
-        headers.set(HOST_RPC_BRIDGE_SESSION_HEADER, ref.session);
-        headers.set(HOST_RPC_DOCUMENT_HEADER, ref.openId);
+        headers.set(HOST_RPC_BRIDGE_SESSION_HEADER, "captured-chadds");
+        headers.set(HOST_RPC_DOCUMENT_KEY_HEADER, "chadds-open");
         if (who.kind === "pea")
           headers.set(
             HOST_CONTEXT_HEADER,
@@ -511,7 +519,7 @@ test
       dispose: liveHost.close,
     };
     const admitted = (who: Caller = caller) =>
-      admittedRequestIdentity(who, { bridgeSessionId: ref.session, openDocumentId: ref.openId });
+      admittedRequestIdentity(who, { bridgeSessionId: "captured-chadds", documentKey: ref });
     const send = (web: typeof live, url: string, body?: unknown, identity = admitted()) =>
       withInvocationContext({ caller: identity.caller, hostBaseUrl: "http://host" }, () =>
         web.handler(
@@ -618,10 +626,10 @@ test
         expect(await next("ready")).toMatchObject({ changed: true, value: original.value });
         for (const listener of liveFactories.listeners)
           listener({
-            sessionId: ref.session,
+            sessionId: "captured-chadds",
             kind: "event",
             eventName: "document-changed",
-            payloadJson: JSON.stringify({ changedOpenIds: [ref.openId] }),
+            payloadJson: JSON.stringify({ changedDocumentKeys: [ref] }),
           });
         await next("stale");
         const beforeReacquire = nativeCalls;
@@ -654,7 +662,7 @@ test
         ]!;
         await run(
           refresh.run(
-            { admission: { target: { kind: "document", ref } } } as CommandContext,
+            { admission: { target: { kind: "document", key: ref } } } as CommandContext,
             {} as ActionExecution,
           ) as Effect.Effect<unknown, unknown>,
         );
@@ -729,7 +737,11 @@ test
       if (mode.startsWith("legacy")) {
         const work: ReadingRequest = { ...key("legacy"), kind: "work" };
         const acks: ReadingRequest = { kind: "work-acks", work: key("legacy") };
-        const tables: ReadingRequest = { kind: "ducts-tables", session: ref.session, ids: [] };
+        const tables: ReadingRequest = {
+          kind: "ducts-tables",
+          session: "captured-chadds",
+          ids: [],
+        };
         const connection = crypto.randomUUID();
         const first = resourceFrames(await send(live, `/pe/resources?connection=${connection}`));
         const second = resourceFrames(
@@ -878,7 +890,11 @@ test
         return;
       }
       if (mode === "truncated") {
-        const tables: ReadingRequest = { kind: "ducts-tables", session: ref.session, ids: [] };
+        const tables: ReadingRequest = {
+          kind: "ducts-tables",
+          session: "captured-chadds",
+          ids: [],
+        };
         const roster: ReadingRequest = {
           kind: "ducts-snapshot",
           target: ref,
@@ -930,7 +946,7 @@ test
         const fingerprint = workFingerprintSchema.parse(
           `builtin-closure:${fans.closure.fingerprint}`,
         );
-        const scope = bindWork("fans", fixtureDocumentKey(ref));
+        const scope = bindWork("fans", ref);
         const admission = { routeKey: "fans", fingerprint };
         // Fans' admission reads only its own Work (ruling 2026-11-10); /ducts' feed is /ducts' to admit.
         const works: ReadingRequest[] = [
@@ -1363,10 +1379,10 @@ test
       };
       for (const listener of liveFactories.listeners)
         listener({
-          sessionId: ref.session,
+          sessionId: "captured-chadds",
           kind: "event",
           eventName: "document-changed",
-          payloadJson: JSON.stringify({ changedOpenIds: [ref.openId] }),
+          payloadJson: JSON.stringify({ changedDocumentKeys: [ref] }),
         });
       await reread();
       const refresh = ductsExecutors(liveFactories.service!, testOffer()).executors[
@@ -1374,7 +1390,7 @@ test
       ]!;
       await run(
         refresh.run(
-          { admission: { target: { kind: "document", ref } } } as CommandContext,
+          { admission: { target: { kind: "document", key: ref } } } as CommandContext,
           {} as ActionExecution,
         ) as Effect.Effect<unknown, unknown>,
       );
@@ -1626,7 +1642,7 @@ test
       const missing = await send(
         historical,
         "/pe/reads/value",
-        readBody("fans.roster", { target: { ...ref, openId: "unrecorded-open" } }),
+        readBody("fans.roster", { target: fixtureDocumentKey("unrecorded") }),
       );
       expect(missing.status).toBe(409);
       expect(await missing.json()).toMatchObject({ problem: "recording.miss" });
@@ -1672,11 +1688,11 @@ test.each(["on", "off", "full", "io"] as const)(
         return [
           sessionView({
             connected: true,
-            sessionId: ref.session,
+            sessionId: "captured-chadds",
             processId: 42,
             state: {
               activeDocumentTitle: title,
-              openDocuments: [{ openId: ref.openId, title, address: path }],
+              openDocuments: [{ openId: "chadds-open", title, address: path }],
             },
           }),
           sessionView({ connected: false, sessionId: "disconnected" }),
@@ -1793,7 +1809,8 @@ test.each(["on", "off", "full", "io"] as const)(
         title = `update-${update}`;
         const before = reads;
         for (let burst = 0; burst < 3; burst++)
-          for (const notify of listeners) notify({ kind: "state-sync", sessionId: ref.session });
+          for (const notify of listeners)
+            notify({ kind: "state-sync", sessionId: "captured-chadds" });
         const values = [await first.next(), await second.next()];
         expect(reads - before).toBe(2);
         for (const value of values)
@@ -1813,7 +1830,7 @@ test.each(["on", "off", "full", "io"] as const)(
       ).toBe(200);
       expect(listeners.size).toBe(1);
       title = "survivor";
-      for (const notify of listeners) notify({ kind: "state-sync", sessionId: ref.session });
+      for (const notify of listeners) notify({ kind: "state-sync", sessionId: "captured-chadds" });
       expect(await second.next()).toEqual({
         kind: "snapshot",
         key: readingKey(inventoryReading),

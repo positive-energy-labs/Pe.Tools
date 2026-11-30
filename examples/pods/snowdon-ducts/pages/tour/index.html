@@ -132,7 +132,11 @@ async function busy(label, fn) {
   });
   // pe.script answers the script's Result value and throws otherwise. The reading keeps it unchanged as `rows`,
   // and firing a shared event waits for the host to keep it.
-  const read = async (type, path) => k.fire({ type, reading: await pe.reading(path, () => pe.script(path)) });
+  const read = async (type, path, act) => {
+    const expectedDocument = act ?? await pe.documentAct();
+    const reading = await pe.reading(path, () => pe.script(path, { expectedDocument }));
+    await k.fire({ type, reading: { ...reading, act: expectedDocument } });
+  };
 
   $("census").onclick = () => busy("Reading census", () => read("census", KEYS.census));
   $("systems").onclick = (ev) => {
@@ -143,23 +147,26 @@ async function busy(label, fn) {
   $("inspect").onclick = () => busy("Inspecting", () => read("run", KEYS.inspect));
   const runIds = () => (k.state.run?.rows.fittings || []).map((f) => f.id).slice(0, 20);
   $("show").onclick = () => busy("Showing", async () => {
-    const lens = await pe.do("revit.context.lens", { elementIds: runIds() });
-    await pe.do("revit.context.show-elements", { elementIds: runIds(), viewId: lens.viewId });
+    const act = k.state.run?.act;
+    const elementIds = runIds();
+    const lens = await pe.do("revit.context.lens", { elementIds }, act);
+    await pe.do("revit.context.show-elements", { elementIds, viewId: lens.viewId }, act);
   });
   $("capture").onclick = () => busy("Capturing", async () => {
-    await k.fire({ type: "picture", picture: await pe.picture(runIds()) });
+    await k.fire({ type: "picture", picture: await pe.picture(runIds(), { expectedDocument: k.state.run?.act }) });
   });
-  let armed = false;
+  let armed;
   $("experiment").onclick = () => busy("Running experiment", async () => {
     if (!armed) {
       // Two presses: the first arms, the second changes the bound document.
-      armed = true;
+      armed = await pe.documentAct();
       $("experiment").textContent = "Confirm: write Comments on this copy";
       return;
     }
-    armed = false;
+    const act = armed;
+    armed = undefined;
     $("experiment").textContent = "Annotate ducts with velocity (copy only)";
-    await read("experiment", KEYS.experiment); // pod.json declares its mode, NoTransaction, for every door
+    await read("experiment", KEYS.experiment, act); // pod.json declares its mode, NoTransaction, for every door
   });
   $("save-note").onclick = async () => {
     const text = $("note").value.trim();

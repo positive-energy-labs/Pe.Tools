@@ -34,11 +34,9 @@
     "prepublishOnly": "vp run build"
   },
   "dependencies": {
-    "@pe/agent-contracts": "workspace:*",
     "@pe/browser": "workspace:*",
     "@pe/host-contracts": "workspace:*",
     "@pe/mcps": "workspace:*",
-    "@pe/runtime": "workspace:*",
     "gunshi": "^0.29.5"
   },
   "devDependencies": {

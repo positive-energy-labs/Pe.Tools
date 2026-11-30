@@ -1,0 +1,52 @@
+import { execFile } from "node:child_process";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const exec = promisify(execFile);
+const fixture = (name: string) => fileURLToPath(new URL(`./${name}`, import.meta.url));
+export const fixtureModel = { instanceId: "pe-fixture", model: "o4-mini" };
+export async function fixtureProvider(root: string) {
+  const windows = process.platform === "win32";
+  const binaryPath = join(root, windows ? "fixture-codex.exe" : "fixture-codex");
+  if (windows) {
+    const compiler = join(
+      process.env.SystemRoot ?? "C:\\Windows",
+      "Microsoft.NET",
+      "Framework64",
+      "v4.0.30319",
+      "csc.exe",
+    );
+    await exec(compiler, ["/nologo", `/out:${binaryPath}`, fixture("fixture-codex.cs")], {
+      timeout: 10_000,
+      windowsHide: true,
+    });
+  } else {
+    await writeFile(
+      binaryPath,
+      [
+        "#!/bin/sh",
+        'if [ "$1" = --version ]; then echo "codex-cli 0.159.0"; exit 0; fi',
+        'if [ "$1" = app-server ]; then exec "$PE_TEST_CODEX_NODE" "$PE_TEST_CODEX_SCRIPT"; fi',
+        'case " $* " in *" mcp list --json "*) echo "[]"; exit 0;; esac',
+        'if [ "$1" = exec ]; then',
+        "  cat >/dev/null",
+        '  while [ "$#" -gt 1 ] && [ "$1" != --output-last-message ]; do shift; done',
+        `  if [ "$1" = --output-last-message ]; then echo '{"title":"Duct sizing summary"}' > "$2"; fi`,
+        "fi",
+        "",
+      ].join("\n"),
+      { mode: 0o700 },
+    );
+  }
+  return {
+    binaryPath,
+    env: {
+      PE_TEST_CODEX_NODE: process.execPath,
+      PE_TEST_CODEX_SCRIPT: fileURLToPath(new URL("./fixture-codex.mjs", import.meta.url)),
+      PE_TEST_CODEX_ROOT: root,
+    },
+    model: fixtureModel,
+  };
+}

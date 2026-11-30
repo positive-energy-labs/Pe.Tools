@@ -2,6 +2,7 @@ import { Cause, Effect, Exit, Option, Result, Schema } from "effect";
 import { validationIssueSchema } from "@pe/host-contracts/contracts";
 import {
   refusalSchema,
+  type DocumentKey,
   type InputKind,
   type InputLane,
   type Truncation,
@@ -27,10 +28,21 @@ const nativeOutcome = Schema.Literals([
   "committed",
   "unknown-until-reconciled",
 ]);
+const documentKey = Schema.declare(
+  (value): value is DocumentKey => typeof value === "string" && value.length > 0,
+);
 const actualTarget = Schema.Struct({
   processIncarnation: Schema.Struct({ pid: Schema.Number, startedAt: Schema.Number }),
+  // The exact lifetime the native reply confirmed: its key and full fence, never a bare open id.
   openDocumentLifetime: Schema.Union([
-    Schema.Struct({ openId: Schema.String }),
+    Schema.Struct({
+      key: documentKey,
+      fence: Schema.Struct({
+        incarnationId: Schema.NonEmptyString,
+        openId: Schema.NonEmptyString,
+        keyEpoch: Schema.Int,
+      }),
+    }),
     Schema.Struct({ kind: Schema.Literal("session-only") }),
   ]),
 });
@@ -87,7 +99,7 @@ const recordedInput = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("marks"),
-    ref: Schema.Struct({ session: Schema.String, openId: Schema.String }),
+    key: Schema.NonEmptyString,
     /** Null for a bare snapshot; the consuming frame's own key for a frame read, so they never alias. */
     frame: Schema.NullOr(Schema.String),
   }),

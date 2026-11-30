@@ -12,10 +12,6 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
-    "./chat-state": {
-      "types": "./src/chat-state.ts",
-      "import": "./src/chat-state.ts"
-    },
     "./code-format": {
       "types": "./src/code-format.ts",
       "import": "./src/code-format.ts"
@@ -24,6 +20,8 @@
       "types": "./src/pe-api.ts",
       "import": "./src/pe-api.ts"
     },
+    "./agent-settings": "./src/agent-settings.ts",
+    "./pea-session": "./src/pea-session.ts",
     "./route": "./src/route.ts",
     "./route-kernel-codecs": {
       "types": "./src/route-kernel-codecs.ts",

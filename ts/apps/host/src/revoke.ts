@@ -3,7 +3,7 @@ import type { ActionJournal } from "./action-journal.ts";
 import { BridgeError } from "@pe/host-internal/dispatch";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { onRevoke, onPagePinRevoke } from "./control.ts";
-import type { DocumentRef } from "@pe/agent-contracts";
+import { sameOpenFence, type DocumentActTarget } from "@pe/agent-contracts";
 
 /** Removing a human-added target retires work queued under it; dispatched work keeps its result. */
 export function bindRevoke(owner: ActionJournal, bridge: RevitBridge["Service"]) {
@@ -21,7 +21,7 @@ export function bindRevoke(owner: ActionJournal, bridge: RevitBridge["Service"])
         .pipe(Effect.catch((error) => Effect.logError("Target removal queue sweep failed", error))),
     );
   };
-  const sweep = (ownerKey: string, lifetime: DocumentRef) => {
+  const sweep = (ownerKey: string, lifetime: DocumentActTarget) => {
     const requests = owner.list().then((rows) =>
       active
         ? rows.flatMap((row) => {
@@ -29,8 +29,8 @@ export function bindRevoke(owner: ActionJournal, bridge: RevitBridge["Service"])
             const matches =
               basis?.kind === "grant" &&
               basis.thread === ownerKey &&
-              basis.lifetime.session === lifetime.session &&
-              basis.lifetime.openId === lifetime.openId;
+              basis.lifetime.key === lifetime.key &&
+              sameOpenFence(basis.lifetime.fence, lifetime.fence);
             if (row.state !== "running" || !matches) return [];
             return row.steps
               .filter((step) => step.kind === "native" && step.state === "running")

@@ -146,7 +146,8 @@ export class ScriptingTools {
     return new ScriptingTools({
       hostBaseUrl: context.hostBaseUrl,
       bridgeSessionId: context.bridgeSessionId,
-      openDocumentId: context.openDocumentId,
+      documentKey: context.documentKey,
+      documentFence: context.documentFence,
       timeoutMs: scriptClientTimeoutMs(context.timeoutSeconds),
       workspaceKey: context.workspaceKey,
     });

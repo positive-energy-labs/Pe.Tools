@@ -8,14 +8,14 @@ import {
   workKey,
   type ActionReceipt,
   type DocumentKey,
-  type HarnessEvent,
   type HostLogEntry,
   type ShellTimeline,
-  type ShellTimelineActor,
   type ShellTimelineEvent,
   type WorkWriteAck,
 } from "@pe/agent-contracts";
+import { isActiveRun, type SessionView } from "@pe/agent-contracts/pea-session";
 import { leaf, read } from "@pe/host-internal/read-graph";
+import { DateTime } from "effect";
 import { z } from "zod";
 import { receiptHold } from "../runs.ts";
 
@@ -30,15 +30,6 @@ export const shellTimelineRead = read(SHELL_TIMELINE_READ, {
   output: shellTimelineSchema,
   run: (ctx, args) => ctx.read(shellTimelineInput, args),
 });
-
-const threadMarks = new Map<HarnessEvent["kind"], readonly [ShellTimelineEvent["kind"], string]>([
-  ["prompt", ["pea-prompt", "Prompt delivered"]],
-  ["starting", ["pea-start", "Harness starting"]],
-  ["waiting", ["pea-wait", "Waiting for the harness"]],
-  ["turn_end", ["pea-end", "Turn ended"]],
-  ["error", ["pea-error", "Turn failed"]],
-  ["cancel_requested", ["pea-cancel", "Turn cancellation requested"]],
-]);
 
 const savedDocument = z.object({
   state: z.literal("ok"),
@@ -68,18 +59,11 @@ function receiptMatchesDocument(
   );
 }
 
-/** Only facts this read projects can refresh it. A scoped prompt may affect that document alone. */
+/** Refresh only for facts this Timeline projects. */
 export function shellTimelineLogFact(
   { event }: HostLogEntry,
   document: DocumentKey | null = null,
 ): boolean {
-  if (event.kind === "thread") {
-    if (event.event.kind === "prompt")
-      return (
-        event.event.targets?.some(({ request }) => !document || request.key === document) ?? false
-      );
-    return threadMarks.has(event.event.kind);
-  }
   if (event.kind === "receipt" && event.receipt.body.kind === "action") {
     if (!document) return true;
     const action = event.receipt.body.value;
@@ -91,13 +75,41 @@ export function shellTimelineLogFact(
   );
 }
 
+type PeaSession = {
+  view: Pick<SessionView, "ref" | "title" | "runs">;
+  stale?: boolean;
+};
+/**
+ * The engine's sessions, bound after it starts. The engine is the one record of runs: this reads its
+ * views and keeps nothing of its own, so the lane is empty while no engine is bound.
+ */
+export function peaSessionPort() {
+  let bound: (() => readonly PeaSession[]) | undefined;
+  const listeners = new Set<() => void>();
+  return {
+    bind: (sessions: () => readonly PeaSession[]) => void (bound = sessions),
+    read: () => bound?.() ?? [],
+    changed: () => listeners.forEach((notify) => notify()),
+    subscribe(notify: () => void) {
+      listeners.add(notify);
+      return () => void listeners.delete(notify);
+    },
+  };
+}
+export type PeaSessionPort = ReturnType<typeof peaSessionPort>;
+
+const runKey = (run: { thread: string; turn: string }) => JSON.stringify([run.thread, run.turn]);
+
 export function projectShellTimeline(
   document: DocumentKey,
   writes: readonly WorkWriteAck[],
   entries: readonly HostLogEntry[],
+  sessions: readonly PeaSession[] = [],
 ): ShellTimeline {
   const scope = { document };
   const events: ShellTimelineEvent[] = [];
+  /** Runs a receipt on this document names. Joined by id, never by time. */
+  const receiptRuns = new Set<string>();
   for (const ack of writes) {
     if (
       ack.kind === "publish" ||
@@ -123,43 +135,17 @@ export function projectShellTimeline(
       target: { kind: "work", work: ack.key, revision: ack.revision },
     });
   }
-  const turns = new Map<string, ShellTimelineActor>();
   const runPhases = new Map<string, ShellTimelineEvent["kind"]>();
   for (const entry of entries) {
     const { event } = entry;
-    if (event.kind === "thread") {
-      const { thread, event: fact } = event;
-      if (!("turnId" in fact) || !fact.turnId) continue;
-      const turn = JSON.stringify([thread, fact.turnId]);
-      if (fact.kind === "prompt" && fact.targets?.some(({ request }) => request.key === document))
-        turns.set(turn, fact.runActor);
-      const mark = threadMarks.get(fact.kind);
-      const runActor = turns.get(turn);
-      if (!runActor || !mark) continue;
-      const [kind, label] = mark;
-      events.push({
-        kind,
-        label,
-        lane: "pea",
-        scope,
-        source: { owner: "thread", id: thread, revision: fact.seq },
-        at: Date.parse(fact.at),
-        actor:
-          fact.kind === "cancel_requested"
-            ? shellTimelineActor(fact.by)
-            : fact.kind === "prompt"
-              ? fact.actor
-              : runActor,
-        detail: fact.kind === "turn_end" ? fact.stopReason : null,
-        target: { kind: "thread", thread },
-      });
-      if (fact.kind === "turn_end") turns.delete(turn);
-    } else if (event.kind === "receipt" && event.receipt.body.kind === "action") {
+    if (event.kind === "receipt" && event.receipt.body.kind === "action") {
       const { receipt } = event;
       const action = event.receipt.body.value;
       const hold = receiptHold(action);
       if (!receiptMatchesDocument(action, document, hold)) continue;
       const { heldRefusal, resultHeld } = hold;
+      if (action.caller.kind === "pea" && action.caller.run)
+        receiptRuns.add(runKey(action.caller.run));
       const previous = runPhases.get(action.id);
       const kind =
         heldRefusal || resultHeld
@@ -206,6 +192,30 @@ export function projectShellTimeline(
               ? "Document left inventory"
               : "Document moved",
         target: event.next ? { kind: "document", document: event.next } : null,
+      });
+    }
+  }
+  for (const { view, stale } of sessions) {
+    for (const [index, run] of view.runs.entries()) {
+      // A queued run has no start, so it has no span yet.
+      if (
+        !run.startedAt ||
+        !(run.documentKeys?.includes(document) || receiptRuns.has(runKey(run.ref)))
+      )
+        continue;
+      events.push({
+        kind: "pea-run",
+        lane: "pea",
+        scope,
+        source: { owner: "thread", id: view.ref, revision: index },
+        at: DateTime.toEpochMillis(run.startedAt),
+        endedAt: run.endedAt ? DateTime.toEpochMillis(run.endedAt) : null,
+        run: run.ref,
+        phase: stale && isActiveRun(run.phase) ? "unknown" : run.phase,
+        actor: { kind: "pea", thread: view.ref, run: run.ref },
+        label: view.title,
+        detail: run.reason ?? null,
+        target: { kind: "thread", thread: view.ref },
       });
     }
   }

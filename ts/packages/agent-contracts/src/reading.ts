@@ -1,4 +1,4 @@
-import { documentKeySchema } from "./document-key.ts";
+import { documentKeySchema, type DocumentKey } from "./document-key.ts";
 import { holdingsReadingSchema } from "./holdings-reading.ts";
 import { workAdmissionSchema, workFeedFailureSchema } from "./work-journal-door.ts";
 import type { HeldElement, ProcessIdentity } from "@pe/host-contracts/pe-revit-contract";
@@ -11,11 +11,13 @@ import { sdkSessionSelectionSchema } from "./sdk-session.ts";
  * captures are Reading kinds, not nouns. A Reading never writes into Work.
  */
 import { z } from "zod";
+import { Schema } from "effect";
+import { AgentSessionReading } from "./pea-session.ts";
 export { shellActSchema, shellActResultSchema } from "./shell-state.ts";
 import { appliedScopeSchema } from "./families.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
 import { workKey, workKeySchema } from "./route-state.ts";
-import { addressSchema, documentRefSchema, executionTargetSchema, sameAddress } from "./target.ts";
+import { addressSchema, executionTargetSchema, sameAddress } from "./target.ts";
 
 export const NATIVE_BODY_VERSION_HEADER = "x-pe-native-body-version";
 
@@ -90,7 +92,7 @@ export type HoldingsReadingResult =
       state: "ok";
       process: ProcessIdentity;
       session: SdkSessionSelection;
-      openId: string;
+      key: DocumentKey;
       title: string;
       observedAtUtc: string;
       leg: MachineLeg;
@@ -111,7 +113,7 @@ export type HoldingsReadingResult =
 
 export type SdkReading = z.infer<typeof sdkReadingSchema>;
 
-export const readingRequestSchema = z.discriminatedUnion("kind", [
+const legacyReadingRequest = z.discriminatedUnion("kind", [
   /** Every thread's remembered documents and unfinished Work, one owner-backed batch. */
   z.strictObject({ kind: z.literal("thread-work") }),
   z.strictObject({ kind: z.literal("machine") }),
@@ -141,20 +143,8 @@ export const readingRequestSchema = z.discriminatedUnion("kind", [
     admission: workAdmissionSchema.optional(),
   }),
   z.strictObject({ kind: z.literal("thread-head"), thread: z.string().min(1).max(200) }),
-  /** Every harness thread's summary, one snapshot per change (coalesced). */
+  /** Session rows joined to their Pe-owned target heads. */
   z.strictObject({ kind: z.literal("threads") }),
-  /**
-   * One harness thread's events from the host log (`host-log.ts`): each `event` frame is one
-   * HarnessEvent and carries its log `id`. With no cursor, or one past retention, the first
-   * frame is a `gap` carrying the cursor: read the thread body, then apply events by `seq`.
-   * `after` is this key's own cursor: a tab's one stream carries many log tails, so the cursor
-   * rides the key, and a follower resumes by subscribing again after the last id it saw.
-   */
-  z.strictObject({
-    kind: z.literal("thread"),
-    thread: z.string().min(1).max(200),
-    after: z.number().int().nonnegative().optional(),
-  }),
   /**
    * One host read publication's invalidation (`reads.value`): each `snapshot` is metadata only,
    * `{ generation, version, state }`. `refresh-needed` tells the subscriber to read again; the
@@ -176,7 +166,7 @@ export const readingRequestSchema = z.discriminatedUnion("kind", [
    */
   z.strictObject({
     kind: z.literal("families-matrix"),
-    target: documentRefSchema,
+    target: documentKeySchema,
     filter: appliedScopeSchema,
   }),
   z.strictObject({
@@ -188,7 +178,7 @@ export const readingRequestSchema = z.discriminatedUnion("kind", [
     scope: z
       .strictObject({ key: workKeySchema, target: executionTargetSchema.nullable() })
       .optional(),
-    target: documentRefSchema.optional(),
+    target: documentKeySchema.optional(),
     id: z.string().min(1).max(200).optional(),
     /** Full receipts for one Work, including results. Unscoped lists carry ActionStatus only. */
     work: workKeySchema.optional(),
@@ -214,11 +204,15 @@ export const readingRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("host-status") }),
   /** The one capability catalogue, optionally narrowed to one open document. */
   z.strictObject({ kind: z.literal("capabilities"), doc: z.string().min(1).optional() }),
-  /** The generated operation catalogue, optionally for one bridge session. */
-  z.strictObject({ kind: z.literal("ops-catalog"), session: z.string().min(1).optional() }),
+  /** The generated operation catalogue, optionally for one bridge session or the session that holds one document. */
+  z.strictObject({
+    kind: z.literal("ops-catalog"),
+    session: z.string().min(1).optional(),
+    document: documentKeySchema.optional(),
+  }),
   z.strictObject({
     kind: z.literal("schedule-reading"),
-    target: documentRefSchema.optional(),
+    target: documentKeySchema.optional(),
     subject: z.enum(["catalog", "work", "history", "saved"]),
     /** The workspace id for `work` and `history`, the basis id for `saved`. */
     id: z.string().min(1).optional(),
@@ -229,8 +223,9 @@ export const retainedReadingEnvelopeSchema = z.strictObject({
   revision: z.string(),
   state: z.enum(["idle", "loading", "ready", "stale", "failed", "closed"]),
   version: z.string().nullable(),
-  target: documentRefSchema.nullable(),
-  session: z.string(),
+  target: documentKeySchema.nullable(),
+  /** Set for a session-scoped reading; a document reading is found by its key, on the roster. */
+  session: z.string().nullable(),
   error: z.string().optional(),
 });
 export type RetainedReadingEnvelope = z.infer<typeof retainedReadingEnvelopeSchema>;
@@ -239,6 +234,11 @@ export type RetainedReadingEnvelope = z.infer<typeof retainedReadingEnvelopeSche
  * product adds nothing here by hand.
  */
 export interface ProductReadings {}
+// The resource multiplexer still accepts Zod decoders. Session requests are owned by Effect Schema.
+export const readingRequestSchema = z.union([
+  ...legacyReadingRequest.options,
+  z.custom<typeof AgentSessionReading.Type>(Schema.is(AgentSessionReading)),
+]);
 export type ReadingRequest =
   | z.infer<typeof readingRequestSchema>
   | ProductReadings[keyof ProductReadings];

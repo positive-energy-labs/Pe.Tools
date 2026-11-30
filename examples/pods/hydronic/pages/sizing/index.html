@@ -27,18 +27,20 @@ async function act(run) {
 }
 async function read(systemUniqueId) {
   const target = await pe.target();
-  const roster = await pe.read('mep.system.members', { domain: 'piping', maxSystems: 1024 });
+  const expectedDocument = await pe.documentAct();
+  if (target.key !== expectedDocument.key) throw Error('The binding changed. Read system again.');
+  const roster = await pe.read('mep.system.members', { domain: 'piping', maxSystems: 1024 }, expectedDocument);
   const system = systemUniqueId || roster.systems[0]?.uniqueId;
   if (!system) throw Error('This document has no piping system');
-  const members = await pe.read('mep.system.members', { domain: 'piping', systemUniqueId: system, maxElements: 16384 });
-  const segments = await pe.read('mep.segment.sizes', {});
-  const current = await pe.target();
-  if (current.session !== target.session || current.openId !== target.openId) {
+  const members = await pe.read('mep.system.members', { domain: 'piping', systemUniqueId: system, maxElements: 16384 }, expectedDocument);
+  const segments = await pe.read('mep.segment.sizes', {}, expectedDocument);
+  const current = await pe.documentAct();
+  if (!pe.sameDocumentAct(current, expectedDocument)) {
     const error = Error('The binding changed during the reading. Read system again.');
     pe.refuse(error.message);
     throw error;
   }
-  await k.fire({ type: 'reading', reading: { target, system, systems: roster.systems.filter(s => s.domain === 'piping'), at: new Date().toISOString(), ...fromRevit(members, segments) } });
+  await k.fire({ type: 'reading', reading: { target, act: expectedDocument, system, systems: roster.systems.filter(s => s.domain === 'piping'), at: new Date().toISOString(), ...fromRevit(members, segments) } });
 }
 function Worksheet({ state }) {
   const reading = state.reading;
@@ -58,10 +60,10 @@ function Worksheet({ state }) {
           ...[row.label, row.flow ?? 'Unavailable', row.diameter, row.candidate ?? 'Unavailable', row.status].map((v, i) => h('td', { key: i }, v)),
           h('td', null, h('select', { 'aria-label': 'Diameter for ' + row.label, disabled: busy, value: state.chosen[row.uniqueId] ?? '', onChange: e => fire({ type: 'choose', uniqueId: row.uniqueId, diameter: e.target.value ? Number(e.target.value) : null }) }, h('option', { value: '' }, 'Keep current'), (reading.catalogs[row.segment] || []).map(s => h('option', { key: s.nominal, value: s.nominal }, s.nominal)))))))),
       h(Button, { disabled: busy || !Object.values(state.chosen).some(Boolean), onClick: () => act(async () => {
-        const target = await pe.target();
-        if (target.session !== reading.target.session || target.openId !== reading.target.openId) throw Error('Binding changed. Read again before applying.');
+        const current = await pe.documentAct();
+        if (!pe.sameDocumentAct(current, reading.act)) throw Error('Binding changed. Read again before applying.');
         const edits = result.rows.filter(r => state.chosen[r.uniqueId]).map(r => ({ uniqueId: r.uniqueId, expected: r.diameter, diameter: state.chosen[r.uniqueId] }));
-        const receipt = await pe.diff({ script: '/pages/sizing/Heal.cs', input: { edits } }, ['Diameter']);
+        const receipt = await pe.diff({ script: '/pages/sizing/Heal.cs', input: { edits }, expectedDocument: reading.act }, ['Diameter']);
         await k.fire({ type: 'receipt', receipt });
         await read(reading.system);
       }) }, 'Apply chosen diameters')),

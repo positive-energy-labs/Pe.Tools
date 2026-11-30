@@ -10,12 +10,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vite-plus/test";
-import { receiptBodySchema, type HarnessEvent, type Receipt } from "@pe/agent-contracts";
+import { receiptBodySchema, type Receipt } from "@pe/agent-contracts";
 import {
   projectReceipt,
   createReceiptExport,
   acceptNativeProducer,
-  createThreadReceiptAdapter,
   recordUpdateFact,
   commandCodes,
   admitBuild,
@@ -289,41 +288,9 @@ test("native receipt source identity is retained, deduped, and never replaced wi
   }
 });
 
-test("thread and update adapters keep opaque joins and honest endings", async () => {
+test("the update adapter keeps one fact per request and an honest ending", async () => {
   const f = fixture();
   try {
-    const id = "private-thread";
-    const events = [
-      {
-        seq: 1,
-        at: "2026-10-13T16:00:00.000Z",
-        kind: "prompt" as const,
-        actor: { kind: "human", via: "local" } as const,
-        runActor: { kind: "pea", thread: id } as const,
-        turnId: "private-turn",
-        text: "private prompt",
-      },
-      {
-        seq: 4,
-        at: "2026-10-13T16:00:03.000Z",
-        kind: "turn_end" as const,
-        turnId: "private-turn",
-        stopReason: "end_turn",
-      },
-    ];
-    const adapter = createThreadReceiptAdapter(f.exporter, () => [
-      { id, title: "local title", events },
-    ]);
-    for (const event of events) adapter.accept(id, "local title", event);
-    await expect.poll(async () => (await f.journal.read({ kinds: ["turn"] })).length).toBe(2);
-    const rows = await f.journal.read({ kinds: ["turn"] });
-    expect(rows[0]!.join.requestId).toBe(rows[1]!.join.requestId);
-    expect(JSON.stringify(f.sent)).not.toContain("private");
-    expect((f.sent.at(-1) as { properties: object }).properties).toMatchObject({
-      phase: "finished",
-      outcome: "succeeded",
-      component: "pea",
-    });
     const requestId = randomUUID();
     recordUpdateFact(f.exporter, {
       kind: "settled",
@@ -352,37 +319,6 @@ test("thread and update adapters keep opaque joins and honest endings", async ()
       event: "update_outcome",
       properties: { mode: "automatic", failed_leg: "msi", exit_code: 1603 },
     });
-  } finally {
-    await f.close();
-  }
-});
-
-test("Pea's final words never reach the export", async () => {
-  const f = fixture();
-  try {
-    const id = "private-thread";
-    const turn = "private-turn";
-    const at = "2026-10-13T16:00:00.000Z";
-    const chunk = (seq: number, text: string) => ({
-      seq,
-      at,
-      kind: "update" as const,
-      turnId: turn,
-      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
-    });
-    const events = [
-      { seq: 1, at, kind: "prompt" as const, turnId: turn, text: "private prompt" },
-      chunk(2, "private "),
-      chunk(3, "answer"),
-      { seq: 6, at, kind: "turn_end" as const, turnId: turn, stopReason: "end_turn" },
-    ] as HarnessEvent[];
-    const adapter = createThreadReceiptAdapter(f.exporter, () => [
-      { id, title: "local title", events },
-    ]);
-    for (const event of events) adapter.accept(id, "local title", event);
-    await expect.poll(async () => (await f.journal.read({ kinds: ["turn"] })).length).toBe(2);
-    await f.exporter.close();
-    expect(JSON.stringify(f.sent)).not.toContain("private");
   } finally {
     await f.close();
   }
@@ -539,4 +475,5 @@ test("the real fatal process exits 1 with a never-settling sink after committing
     if (child.exitCode === null) child.kill();
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
+  // The watchdog includes cold jiti loading. The assertion above times the exit after readiness.
+}, 60_000);

@@ -1,5 +1,6 @@
 import type { ObservationFiles } from "@pe/host-internal/observation-files";
 import { authorSchema } from "@pe/agent-contracts";
+import { openAct } from "./read-fences.ts";
 import { currentDocument as current, lifetime } from "./document-lifetime.ts";
 import { createHash } from "node:crypto";
 import { NodeFileSystem } from "@effect/platform-node";
@@ -29,7 +30,6 @@ import {
   settingsRouteState,
   nativeProcessSchema,
   canonicalRouteInput,
-  documentRefSchema,
   workKeySchema,
   workHandleSchema,
   workKey,
@@ -39,7 +39,7 @@ import {
   summarizeFamiliesObservation,
   type FamilyActionKey,
   type FamilyReadKey,
-  type DocumentRef,
+  type DocumentActTarget,
   type DocumentKey,
   type PodDraftSource,
   type PodMemberSource,
@@ -196,17 +196,17 @@ const familyMember = (modelJson: string) => {
 const podContext = (
   deps: PodDependencies,
   bridge: RevitBridge["Service"],
-  target?: DocumentRef,
+  target?: DocumentKey,
 ): Effect.Effect<PodContext> =>
-  targetHomes(bridge, {
-    bridgeSessionId: target?.session,
-    openDocumentId: target?.openId,
-  }).pipe(
+  targetHomes(bridge, { documentKey: target }).pipe(
     Effect.map((resolved) => ({
       ...resolved,
       podsRoot: deps.podsRoot,
       ...(target
-        ? { invokeBridge: (key: string, input: unknown) => readBridge(bridge, target, key, input) }
+        ? {
+            invokeBridge: (key: string, input: unknown) =>
+              readBridge(bridge, { key: target }, key, input),
+          }
         : {}),
     })),
   );
@@ -486,17 +486,30 @@ export function familyExecutors(
       podContext(
         deps,
         bridge,
-        ctx.admission.target.kind === "document" ? ctx.admission.target.ref : undefined,
+        ctx.admission.target.kind === "document" ? ctx.admission.target.key : undefined,
       ),
     );
   const targetOf = (ctx: CommandContext) => {
     if (ctx.admission.target.kind !== "document")
       throw refused("Select an exact document lifetime");
-    return ctx.admission.target.ref;
+    return ctx.admission.target.key;
+  };
+  /** The exact open lifetime a family act was admitted on. A bare key is an address and refuses (ADR 0060). */
+  const lifetimeOf = (ctx: CommandContext): DocumentActTarget => {
+    const target = ctx.admission.target;
+    if (target.kind !== "document" || !("fence" in target))
+      throw refused("Select an exact document lifetime", "missing");
+    return { key: target.key, fence: target.fence };
   };
   const nativeBinding = async (ctx: CommandContext) => {
-    const target = targetOf(ctx),
-      { process } = await lifetime(bridge, target, "project", deps);
+    const selected = ctx.admission.target;
+    const target = targetOf(ctx);
+    const { process } = await lifetime(
+      bridge,
+      selected.kind === "document" && "fence" in selected ? selected : target,
+      "project",
+      deps,
+    );
     return {
       target,
       process,
@@ -531,8 +544,8 @@ export function familyExecutors(
     );
     return { sealed, consumes };
   };
-  const mark = (target: DocumentRef, takenAt: string | null | undefined): Dependency[] =>
-    takenAt ? [{ kind: "document-mark", probe: { ref: target, takenAt }, expected: true }] : [];
+  const mark = (target: DocumentKey, takenAt: string | null | undefined): Dependency[] =>
+    takenAt ? [{ kind: "document-mark", probe: { key: target, takenAt }, expected: true }] : [];
   const outputs = async (ctx: CommandContext, sources: readonly Sealed[]) =>
     Promise.all(
       [...new Set(sources.map((x) => x.source.root.id))].map(async (pod) => ({
@@ -552,7 +565,7 @@ export function familyExecutors(
       key,
       prepared.input,
       (id) =>
-        nativeStep(bridge, { ...targetOf(ctx), act: actFor(ctx, key) }, key, prepared.input, id),
+        nativeStep(bridge, { key: targetOf(ctx), act: actFor(ctx, key) }, key, prepared.input, id),
       { process: prepared.process, ...(check ? { check } : {}) },
     );
   const planFamilies = async (
@@ -641,7 +654,7 @@ export function familyExecutors(
     );
     return {
       id: ctx.admission.id,
-      executionContext: targetOf(ctx),
+      executionContext: lifetimeOf(ctx),
       plan: result.families,
       included: familiesIncluded({ entries: result.families }, prepared.planned.excluded),
       excluded: familiesExcluded({ entries: result.families }, prepared.planned.excluded),
@@ -661,7 +674,7 @@ export function familyExecutors(
     }[],
   ) => ({
     id: ctx.admission.id,
-    executionContext: targetOf(ctx),
+    executionContext: lifetimeOf(ctx),
     results,
     plan: results.flatMap((x) => x.plan),
     included: Object.assign({}, ...results.map((x) => x.included)),
@@ -690,15 +703,17 @@ export function familyExecutors(
     p: Plan,
     run: PlanRunner,
   ) {
+    const selected = ctx.admission.target;
+    const target = selected.kind === "document" && "fence" in selected ? selected : targetOf(ctx);
     const calls = run(ctx, p);
     let next = calls.next();
     while (!next.done) {
       const { key, input, process } = next.value;
-      yield* io(() => current(bridge, targetOf(ctx), "project", process));
+      yield* io(() => current(bridge, target, "project", process));
       next = calls.next(
         yield* readBridge(
           bridge,
-          targetOf(ctx),
+          typeof target === "string" ? { key: target } : target,
           key,
           input,
           `${ctx.admission.id}:prepare:${digest(canonicalRouteInput(input)).slice(0, 16)}`,
@@ -848,7 +863,7 @@ export function familyExecutors(
             const at = new Date().toISOString();
             const observed = yield* readBridge<RevitMatrixLoadedFamilies.Res.Response>(
               bridge,
-              target,
+              { key: target },
               "revit.matrix.loaded-families",
               {
                 filter: {
@@ -874,7 +889,7 @@ export function familyExecutors(
           );
         }
         results.push({
-          executionContext: targetOf(ctx),
+          executionContext: lifetimeOf(ctx),
           native: result,
           ...readback,
         });
@@ -957,7 +972,7 @@ export function familyExecutors(
       ],
       claims: plan ? [{ kind: "receipt" as const, id: plan.id }] : [],
       effects: [
-        { kind: "document" as const, ref: bound.target },
+        { kind: "document" as const, key: bound.target },
         ...(await outputs(ctx, sourceOutputs)),
       ],
       prepare: Effect.fn("Families.prepareApply")(function* () {
@@ -1115,7 +1130,7 @@ export function familyExecutors(
           ),
         );
         return {
-          executionContext: targetOf(ctx),
+          executionContext: lifetimeOf(ctx),
           members,
           evidence: familiesCaptureEvidenceSchema.parse({
             diagnostics: captured.diagnostics,
@@ -1268,7 +1283,7 @@ export function familyExecutors(
         work: familyActions["families.read"].input.shape.work,
         readId: z.uuid(),
         filter: appliedScopeSchema,
-        document: documentRefSchema,
+        document: documentKeySchema,
         title: z.string().optional(),
       }),
       {
@@ -1276,11 +1291,9 @@ export function familyExecutors(
           if (!deps.families) throw refused("Families reader is unavailable");
           const target = targetOf(ctx);
           const { session } = await lifetime(bridge, target, "project", deps);
-          const document = session.state?.openDocuments.find((d) => d.openId === target.openId);
+          const document = session.state?.openDocuments.find((d) => d.key === target);
           const handle = ctx.admission.input.work;
-          const key = documentKeySchema.safeParse(document?.key).data;
-          if (!key) throw refused("Families Work requires the SDK document key");
-          const expected = bindWork("families", key);
+          const expected = bindWork("families", target);
           if (workKey(handle.key) !== workKey(expected))
             throw refused("Families Work belongs to another document");
           const work = await ctx.selectWork(tools.families.work, handle, () => ({
@@ -1339,7 +1352,7 @@ export function familyExecutors(
     ),
     "families.cancel-read": command(
       commands["families.cancel-read"],
-      z.strictObject({ readId: z.uuid(), document: documentRefSchema }),
+      z.strictObject({ readId: z.uuid(), document: documentKeySchema }),
       {
         bind: async (ctx) => {
           if (!deps.families) throw refused("Families reader is unavailable");
@@ -1365,7 +1378,7 @@ export async function readFamily(
   raw: {
     key: string;
     input?: unknown;
-    target?: { key: DocumentKey; ref: DocumentRef };
+    target?: DocumentKey;
     scope: unknown;
   },
   captures: ObservationFiles,
@@ -1379,8 +1392,7 @@ export async function readFamily(
 
   const scope = workKeySchema.parse(raw.scope);
   if (!raw.target) throw refused("A document key is required for a live Family reading");
-  const { key: documentKey, ref: target } = raw.target;
-  const reader = await runPods(deps, projectReader(bridge, target, deps, documentKey));
+  const reader = await runPods(deps, projectReader(bridge, raw.target, deps));
   if (!deps.workspace) throw refused("Route Work is unavailable");
   // Legacy inspection is outside graph/command replay; the typed reading owns tracked Work input.
   const view = await deps.workspace.readUncaptured(scope, "parameter-links");
@@ -1422,7 +1434,11 @@ export async function readFamily(
     }),
   };
   await reader.fence();
-  const provenance: FamilyCapture["provenance"] = { kind: "live", target, process: reader.process };
+  const provenance: FamilyCapture["provenance"] = {
+    kind: "live",
+    target: reader.lifetime,
+    process: reader.process,
+  };
   return captures.saveFamily(
     { key: scope, capturedAt: reader.capturedAt, provenance, reading },
     reader.fence,
@@ -1439,31 +1455,35 @@ const storedProfile = (detail: unknown): ParameterLinkProfile | null =>
  */
 export const projectReader = Effect.fn("Families.projectReader")(function* (
   bridge: RevitBridge["Service"],
-  target: DocumentRef,
+  selection: DocumentKey | DocumentActTarget,
   deps: FamilyActionDependencies,
-  key: DocumentKey,
 ) {
-  const { session: original, process } = yield* io(() => lifetime(bridge, target, "project", deps));
+  const target = typeof selection === "string" ? selection : selection.key;
+  const { session: original, process } = yield* io(() =>
+    lifetime(bridge, selection, "project", deps),
+  );
+  // The exact open lifetime this reader started on; every fence below holds the document to it.
+  const opened =
+    typeof selection === "string" ? openAct(original.state?.openDocuments, target) : selection;
+  if (!opened) return yield* Effect.fail(refused("The document's open lifetime has no fence yet"));
   const marks = deps.marks!;
   const capturedAt = new Date().toISOString();
   const fence = async () => {
-    const next = await current(bridge, target, "project");
-    if (
-      next.processId !== original.processId ||
-      next.processStartUtcUnixMs !== original.processStartUtcUnixMs
-    )
-      throw refused("Reading process changed");
-    if (!next.state?.openDocuments.some((row) => row.openId === target.openId && row.key === key))
-      throw refused("The reading document key changed", "document-closed");
+    await current(bridge, opened, "project", process);
     assertFresh(marks, target, capturedAt);
   };
   const read = Effect.fn("Families.readProject")(function* (key: string, input: unknown) {
     yield* io(fence);
-    const result = yield* readBridge(bridge, target, key, input);
+    const result = yield* readBridge(
+      bridge,
+      typeof selection === "string" ? { key: target } : selection,
+      key,
+      input,
+    );
     yield* io(fence);
     return result;
   });
-  return { process, capturedAt, fence, read };
+  return { process, capturedAt, fence, read, lifetime: opened };
 });
 
 /** What a families.read receipt carries for the observation it bound at a Work revision. */

@@ -57,7 +57,7 @@ export function circuitReduce(state, event) {
   switch (event.type) {
     case "reading": {
       const before = state.reading?.document, after = event.reading.document;
-      const sameDocument = before?.session === after?.session && before?.openId === after?.openId;
+      const sameDocument = before?.key === after?.key;
       return { ...state, reading: event.reading, selectedId: sameDocument && event.reading.rows.some(row => row.id === state.selectedId) ? state.selectedId : null, overrides: sameDocument ? state.overrides : {}, proposal: null, receipt: null };
     }
     case "select": return { ...state, selectedId: event.id, proposal: null, receipt: null };

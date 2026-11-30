@@ -1,4 +1,6 @@
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
+import { sessionDoor } from "./engine/host.ts";
+import { EngineUnavailable, type SessionEnginePort } from "./engine/background.ts";
 import {
   contentRootsReady,
   ContentHomeUnavailable,
@@ -8,19 +10,17 @@ import {
 import type { ShellState } from "./shell-state.ts";
 import type { ShellDomain } from "../../../packages/agent-contracts/src/shell-state.ts";
 import { workKeySchema as mountedWorkKeySchema } from "@pe/agent-contracts";
-import type { DocumentRef } from "@pe/agent-contracts";
-import { sdkSessionSelectionSchema } from "@pe/agent-contracts";
+import { sdkSessionSelectionSchema, type DocumentKey } from "@pe/agent-contracts";
 import {
-  addressSchema,
   documentKeySchema,
   bindWork,
-  documentRefSchema,
   documentRows,
   routeViewAckSchema,
   routeViewOpenSchema,
   routeViewSetSchema,
   routeViewSchema,
   readingKey,
+  openData,
   recentRows,
   contributionKey,
   isCanonicalSlug,
@@ -36,9 +36,7 @@ import {
   type TurnElementNamesRequest,
   type TurnElementNamesObservation,
   type Caller,
-  HOST_LOG_PAGE_MAX,
 } from "@pe/agent-contracts";
-import { receiptQuerySchema } from "@pe/agent-contracts";
 
 import { httpRoutes as peRoutes } from "@pe/agent-contracts/pe-api";
 import { servePeRoute, matchPeRoute } from "@pe/mcps/product-catalog";
@@ -60,7 +58,8 @@ import {
   type RouteWorkspaceRegistration,
   type ThreadHeadSource,
 } from "@pe/runtime";
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Schema } from "effect";
+import { agentSettingsActSchema } from "@pe/agent-contracts/agent-settings";
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { createHash } from "node:crypto";
 import { scriptSourceRevision } from "@pe/host-contracts/script-revision";
@@ -81,7 +80,6 @@ import {
 } from "./control.ts";
 import { familySpecAsset } from "./family-spec.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
-import type { HostLog } from "./host-log.ts";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 import { httpProblems, isDoorFailure } from "./http-problems.ts";
 import { HostInputContext } from "./input-context.ts";
@@ -109,8 +107,10 @@ import { PackageDiscoveryExceeded, requirePackageAvailable } from "./pod-capture
 import { userRoot } from "@pe/host-contracts/product-paths";
 import { graphRouteIds, peMountKind, requirePeMount } from "./command-registry.ts";
 import { type AgentReportContext, type ReceiptExporter } from "./receipt-export.ts";
+import { AgentSettingsRefusal, type AgentSettingsDoor } from "./engine/agent-settings.ts";
 import { readSessionScope } from "./sdk-session.ts";
-import type { DocumentRow } from "./session-inventory.ts";
+import { documentRowSchema, type DocumentRow } from "./session-inventory.ts";
+import type { PeaSessionPort } from "./reads/shell-timeline.ts";
 export { fileRouteDocumentStore } from "./route-document-store.ts";
 
 export interface HostWork {
@@ -118,10 +118,13 @@ export interface HostWork {
   registrations: readonly RouteWorkspaceRegistration[];
   /** Bound here to the thread service so the call route dispatches pointers into thread meta. */
   pointers?: ReturnType<typeof import("./thread-pointers.ts").threadPointerPort>;
+  /** Bound here to the engine's session views so the Timeline reads Pea runs from them. */
+  peaSessions?: PeaSessionPort;
 }
 
 export interface PeRoutesOptions {
   shell?: ShellState;
+  agentSettings?: AgentSettingsDoor["Service"];
   inputs?: HostInputContext["Service"];
   /** The receipt owner for a confirmed document-reader send. */
   journal?: ActionJournal;
@@ -142,12 +145,11 @@ export interface PeRoutesOptions {
   /** The running turn and harness behind a thread, for an agent report's stamps. */
   reportContext?: (thread: string) => AgentReportContext | null;
   /** The log from the composing HostLogService. */
-  log?: HostLog;
   readGraph?: (request: unknown) => Promise<unknown>;
 }
 export interface PeRouteInvocation {
   readonly readGraph?: (request: unknown) => Promise<unknown>;
-  readonly document?: (ref: DocumentRef) => Promise<DocumentRow>;
+  readonly document?: (key: DocumentKey) => Promise<DocumentRow>;
   readonly observe?: ResourceObserver;
   readonly closeResources?: () => void;
   readonly resourceOwner?: string | null;
@@ -229,15 +231,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     if (!thread) return refused("Document-owned Work requires a thread target.");
     const head = threadHead(thread);
     try {
-      const entries = z
-        .array(
-          documentRefSchema.extend({
-            key: documentKeySchema.nullable(),
-            address: addressSchema.nullable(),
-            projectHome: z.string().nullable().optional(),
-          }),
-        )
-        .parse(await options.navigation?.documents());
+      const entries = z.array(documentRowSchema).parse(await options.navigation?.documents());
       const matching = entries.filter((doc) => doc.key === scope.target);
       if (matching.length !== 1) return refused("Route Work target is closed or ambiguous.");
       const [doc] = matching;
@@ -270,7 +264,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
         const value = result.value;
         const payload =
           domain === "Threads" && typeof value === "object" && value !== null && "heads" in value
-            ? value.heads
+            ? openData.shape.threads.parse(
+                (Array.isArray(value.heads) ? value.heads : []).filter((head) => head.session),
+              )
             : value;
         publish({ kind: "snapshot", key, value: payload });
       });
@@ -340,15 +336,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       // the step is chosen across `works`, to which the host adds the document's findings Work.
       run: (_scope: WorkKey, _route: string, by: "pea" | "human", body: unknown, caller: Caller) =>
         hostTimeline(work, receiptsNow, async () =>
-          z
-            .array(
-              documentRefSchema.extend({
-                address: addressSchema.nullable(),
-                key: documentKeySchema.nullable(),
-                projectHome: z.string().nullable().optional(),
-              }),
-            )
-            .parse((await options.navigation?.documents()) ?? []),
+          z.array(documentRowSchema).parse((await options.navigation?.documents()) ?? []),
         ).step(body as z.infer<typeof historyBody>, caller, by),
     },
   } as Record<
@@ -457,14 +445,8 @@ export function createPeRoutes(options: PeRoutesOptions) {
         if (matches.length > 1) return json({ error: "ambiguous" }, 409);
         return familySpecAsset(url, undefined, matches[0]?.projectHome);
       }
-      const document =
-        scope.bridgeSessionId && scope.openDocumentId && invocation.document
-          ? await invocation.document({
-              session: scope.bridgeSessionId,
-              openId: scope.openDocumentId,
-            })
-          : null;
-      return familySpecAsset(url, undefined, document?.projectHome);
+      // No key names no document, so no project home: the spec resolves from the member homes alone.
+      return familySpecAsset(url, undefined, undefined);
     }
     const body = () =>
       request.json().catch((error) => {
@@ -651,55 +633,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     }
 
-    // Web read of the receipt spine, including turn/permission facts. Local thread ids are mapped
-    // by the owner; query joins and the returned envelopes remain opaque.
-    if (method === "GET" && declared.id === "receipts.read") {
-      const journal = telemetryOf(options).journal;
-      let query: unknown;
-      try {
-        query = JSON.parse(url.searchParams.get("query") ?? "{}");
-      } catch {
-        return json({ error: "invalid receipt query" }, 400);
-      }
-      const parsed = receiptQuerySchema.safeParse(query);
-      if (!parsed.success) return json({ error: "invalid receipt query" }, 400);
-      const q = { ...parsed.data };
-      if (url.searchParams.has("thread"))
-        q.threadId = await journal.opaqueId("thread", url.searchParams.get("thread")!);
-      return json(await journal.read(q));
-    }
-
-    // The host log after a cursor, one bounded page: the read door for every ordered history.
-    if (method === "GET" && declared.id === "log.read") {
-      const query = z
-        .object({
-          after: z.coerce.number().int().nonnegative().default(0),
-          kind: z.enum(["thread", "receipt", "notice"]).optional(),
-          thread: z.string().min(1).optional(),
-          limit: z.coerce.number().int().min(1).max(HOST_LOG_PAGE_MAX).default(500),
-        })
-        .safeParse(Object.fromEntries(url.searchParams));
-      if (!query.success) return json({ error: "invalid log query" }, 400);
-      const { after, kind, thread, limit } = query.data;
-      const { gap, entries } = options.log!.read(after, ({ event }) => {
-        const of = event.kind === "oversize" ? event.of : event.kind;
-        const owner =
-          event.kind === "thread"
-            ? event.thread
-            : event.kind === "oversize"
-              ? event.ref.thread
-              : null;
-        return (!kind || of === kind) && (!thread || owner === thread);
-      });
-      const page = entries.slice(0, limit);
-      return json({
-        entries: page,
-        gap,
-        next: page.at(-1)?.id ?? after,
-        more: entries.length > limit,
-      });
-    }
-
     // One channel for every route that leases a view (`leasesView`): builtin or registered opt-in.
     const { route, instance } = declared.params;
     if (route && declared.id.startsWith("view.") && views.leasesView(route)) {
@@ -853,6 +786,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     workspace: work,
     observe,
     fetch: handle,
+    agentSettings: options.agentSettings,
   };
 }
 
@@ -877,7 +811,7 @@ function workKey(url: URL, route: string, shape: "read" | "write"): WorkKey | Re
 }
 
 /**
- * The host-owned `/pe/*` surface over one bridge (or none): harness threads with their heads, and
+ * The host-owned `/pe/*` surface over one bridge (or none): T3 sessions with their Pe-owned heads, and
  * route Work, Readings and the capability catalog. Wires the Work into the action owner and the
  * document-close sweep.
  */
@@ -1198,6 +1132,56 @@ const missingTelemetry = (): ReceiptExporter => {
 const telemetryOf = (options: { telemetry?: ReceiptExporter }) =>
   options.telemetry ?? missingTelemetry();
 
+const settingsRefusals = {
+  "invalid-act": [400, "Invalid agent settings change."],
+  "invalid-field": [400, "This setting does not accept that value."],
+  "unknown-driver": [400, "Unknown provider driver."],
+  "missing-instance": [409, "The provider instance is unavailable."],
+  busy: [409, "A provider change is still being saved."],
+} as const;
+
+const settingsResponse = Effect.fn("AgentSettingsDoor.respond")(function* (
+  request: HttpServerRequest.HttpServerRequest,
+  read: boolean,
+  door?: AgentSettingsDoor["Service"],
+) {
+  if (!door)
+    return read
+      ? HttpServerResponse.jsonUnsafe(null)
+      : HttpServerResponse.jsonUnsafe(
+          { error: "Agent settings are unavailable." },
+          { status: 503 },
+        );
+  const result = read
+    ? door.read()
+    : request.json.pipe(
+        Effect.flatMap(
+          Schema.decodeUnknownEffect(agentSettingsActSchema, { onExcessProperty: "error" }),
+        ),
+        Effect.mapError((cause) => new AgentSettingsRefusal({ problem: "invalid-act", cause })),
+        Effect.flatMap(door.act),
+      );
+  return yield* result.pipe(
+    Effect.map((snapshot) => HttpServerResponse.jsonUnsafe(snapshot)),
+    Effect.catchTags({
+      AgentSettingsRefusal: ({ problem }) => {
+        const [status, error] = settingsRefusals[problem];
+        return Effect.succeed(HttpServerResponse.jsonUnsafe({ error }, { status }));
+      },
+      // Sidecar errors can include config or credential values. Keep the HTTP response fixed.
+      AgentSettingsUnavailable: ({ cause }) =>
+        Effect.succeed(
+          HttpServerResponse.jsonUnsafe(
+            cause instanceof EngineUnavailable
+              ? { error: "Agent settings are unavailable." }
+              : { error: "The engine could not complete the settings request." },
+            { status: cause instanceof EngineUnavailable ? 503 : 502 },
+          ),
+        ),
+    }),
+  );
+});
+
 /** Same declared Pe doors, with request-local source ports and no surrounding live services. */
 export const addPeHttpRoutes = (
   router: HttpRouter.HttpRouter,
@@ -1208,6 +1192,8 @@ export const addPeHttpRoutes = (
     >
   >,
   inputs?: HostInputContext["Service"],
+  agentSettings?: AgentSettingsDoor["Service"],
+  engine?: SessionEnginePort,
 ) =>
   Effect.gen(function* () {
     for (const route of Object.values(peRoutes)) {
@@ -1232,6 +1218,17 @@ export const addPeHttpRoutes = (
             });
           const denied = historicalPeRefusal(inputs, request.method, id);
           if (denied) return yield* denied;
+          if (id.startsWith("agent-session.")) return yield* sessionDoor(engine, id);
+          if (id === "agent-settings.get" || id === "agent-settings.act") {
+            const response = yield* settingsResponse(
+              request,
+              id === "agent-settings.get",
+              agentSettings,
+            );
+            return inputs
+              ? HttpServerResponse.setHeader(response, "x-pe-source", JSON.stringify(inputs.source))
+              : response;
+          }
           let failure: import("@pe/host-internal/request-contracts").DoorFailure | undefined;
           const response = yield* HttpEffect.fromWebHandler((web) =>
             servePeRoute(web, (req) =>
@@ -1275,7 +1272,12 @@ export const peCoreRoutes = (
   inputs?: HostInputContext["Service"],
 ) =>
   HttpRouter.use((router) =>
-    addPeHttpRoutes(router, { pe: peOwnerHandler(routes, invocation) }, inputs),
+    addPeHttpRoutes(
+      router,
+      { pe: peOwnerHandler(routes, invocation) },
+      inputs,
+      routes.agentSettings,
+    ),
   ).pipe(Layer.provide(httpProblems));
 
 export const recordedPeRoutes = (

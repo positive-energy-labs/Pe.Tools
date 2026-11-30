@@ -155,7 +155,7 @@ def get_or_pin_picks(s, name, ev, ids, pins, take):
     reqf.write_text(json.dumps({"ids": ids, "take": take}), encoding="utf8")
     cs = ev / "verbs-picks.cs"
     cs.write_text((HERE / "verbs.cs.template").read_text(encoding="utf8").replace("__REQ__", str(reqf)), encoding="utf8")
-    code, res, wall = s.pea("picks", ["script", "execute", "--file", str(cs), "--permission-mode", "NoTransaction", "--timeout-seconds", "3000", "--open-document-id", s.doc, "--json"])
+    code, res, wall = s.pea("picks", ["script", "execute", "--file", str(cs), "--permission-mode", "NoTransaction", "--timeout-seconds", "3000", "--document-key", s.doc, "--json"])
     if res is None or res.get("status") != "Succeeded" or len(res["data"]["picks"]) < take:
         raise RuntimeError(f"verb picks script failed or found too few ducts: exit {code} {json.dumps(res)[:600] if res else None}")
     pins[name] = {"picks": res["data"]["picks"], "ductsInFixture": res["data"]["ducts"], "fixtureIds": len(ids), "pinnedAtCommit": git("rev-parse", "--short", "HEAD"), "pinnedUtc": R.utc()}
@@ -196,7 +196,7 @@ def run_variant(variant, name, args, out, results, pins):
         if code != 0:
             s.sdk("dialogs", "session", "dialogs", "--id", R.SID)
             raise RuntimeError(f"open exit {code}: {[d.get('code') for d in (env or {}).get('diagnostics', [])]}")
-        s.doc = env["result"]["document"]["openId"]
+        s.doc = env["result"]["document"]["key"]
         R.slot_log(f"OPENED {name} {variant}; PID {s.pid}; timed verb reads follow")
         ps = psutil.Process(s.pid)
         proc["privateAtOpen"] = ps.memory_info().private
@@ -223,7 +223,7 @@ def run_variant(variant, name, args, out, results, pins):
                 peak = R.Peak(s.pid)
                 peak.start()
                 tag = f"{r['id']}-p{pas}"
-                code, resp, wall = s.pea(tag, ["host", "call", "--key", f"revit.detail.space-{r['verb']}", "--open-document-id", s.doc, "--request-file", str(ev / f"req-{r['id']}.json"), "--verbosity", "full"])
+                code, resp, wall = s.pea(tag, ["host", "call", "--key", f"revit.detail.space-{r['verb']}", "--document-key", s.doc, "--request-file", str(ev / f"req-{r['id']}.json"), "--verbosity", "full"])
                 peak.stop_ = True
                 after = ps.memory_info().private
                 mod = s.modified()
@@ -420,7 +420,7 @@ def run_witness(args, out, results, pins):
         code, env = s.sdk("open", "doc", "open", str(path), "--id", R.SID, "--window", "headless")
         if code != 0:
             raise RuntimeError(f"open exit {code}")
-        s.doc = env["result"]["document"]["openId"]
+        s.doc = env["result"]["document"]["key"]
         R.slot_log(f"OPENED {name} census witness; PID {s.pid}")
         ps = psutil.Process(s.pid)
         time.sleep(args.settle)
@@ -441,7 +441,7 @@ def run_witness(args, out, results, pins):
         cs = ev / "witness.cs"
         cs.write_text((HERE / "census-witness.cs.template").read_text(encoding="utf8").replace("__REQ__", str(reqf)), encoding="utf8")
         before = ps.memory_info().private
-        code, res, wall = s.pea("witness-script", ["script", "execute", "--file", str(cs), "--permission-mode", "NoTransaction", "--timeout-seconds", "3000", "--open-document-id", s.doc, "--json"])
+        code, res, wall = s.pea("witness-script", ["script", "execute", "--file", str(cs), "--permission-mode", "NoTransaction", "--timeout-seconds", "3000", "--document-key", s.doc, "--json"])
         mod = s.modified()
         proc["script"] = {"status": (res or {}).get("status"), "wallS": round(wall, 1), "deltaMiB": round((ps.memory_info().private - before) / MIB, 1), "data": (res or {}).get("data"), "isModified": mod}
         if res is None or res.get("status") != "Succeeded" or mod is None or any(mod):
@@ -461,7 +461,7 @@ def run_witness(args, out, results, pins):
             req = {**r["request"], "filter": {"excludeElementIds": excl}}
             rf = ev / f"req-{r['id']}-witness.json"
             rf.write_text(json.dumps(req), encoding="utf8")
-            code, resp, wall = s.pea(f"{r['id']}-witness", ["host", "call", "--key", "revit.detail.space-census", "--open-document-id", s.doc, "--request-file", str(rf), "--verbosity", "full"])
+            code, resp, wall = s.pea(f"{r['id']}-witness", ["host", "call", "--key", "revit.detail.space-census", "--document-key", s.doc, "--request-file", str(rf), "--verbosity", "full"])
             if resp is None or "response" not in resp:
                 raise RuntimeError(f"{r['id']} witness census: exit {code} {json.dumps(resp)[:500] if resp else None}")
             a = analyze_witness(cand, bucket_sums(main_ans[r["id"]][1]) if r["id"].startswith("census") and r["id"] in main_ans else {}, bucket_sums(scoped_ans[r["id"]][1]) if r["id"].startswith("census") and r["id"] in scoped_ans else {}, bucket_sums(resp["response"]))

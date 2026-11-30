@@ -1,3 +1,5 @@
+import { useSessionAddress } from "#/chat/session-address";
+import { SessionRef } from "@pe/agent-contracts/pea-session";
 import { withTestHistory } from "#/shell/route-address.test-support";
 import { createMemoryEntryHistory } from "#/shell/router-entry-history";
 import {
@@ -77,7 +79,7 @@ const tabOpen = place(
   "aaaaaaaa-0000-4000-8000-00000000000c",
   "SO",
   "303",
-  fixtureDocumentKey({ session: "s1", openId: "o1" }),
+  fixtureDocumentKey("s1/o1"),
 );
 const seeded = [ducts, tabA, tabB, tabOpen];
 const places = () => host.read() as ThreadTab[];
@@ -205,8 +207,10 @@ function FansProbe() {
   return <TypedShell module={route.typed} fingerprint={route.workFingerprint} />;
 }
 let commands: ReturnType<typeof useShellNavigation>;
+let openSession: ReturnType<typeof useSessionAddress>["open"];
 function CommandsProbe() {
   commands = useShellNavigation();
+  openSession = useSessionAddress().open;
   return null;
 }
 function shellCommands() {
@@ -276,12 +280,11 @@ test("the sentence opens the document list, walks to the tool and back, and reta
   const session = "fixture-session";
   const entries = ["Level One", "Level Two"].map((title, index) => {
     const openId = "model-" + index;
-    const ref = { session, openId };
     return {
       title,
       openId,
-      key: fixtureDocumentKey(ref),
-      fence: fixtureFence(ref),
+      key: fixtureDocumentKey(title),
+      fence: fixtureFence({ openId }),
       isActive: index === 0,
       isFamilyDocument: false,
       address: null,
@@ -590,10 +593,9 @@ test("(b)(c) switching conversation lands on /pea on the whole desk, opens no to
   expect(search(router).target).toBeUndefined();
   expect(deskReach()).toBe("whole");
   expect(places()).toEqual(before);
-  expect(hostCalls("thread.place")).toHaveLength(0);
 });
 
-test("(d) first Send from a tool promotes in place: tool stays, one thread.place for it", async () => {
+test("(d) first Send preserves the current Place and its Work link", async () => {
   sessionStorage.clear();
   vi.stubGlobal("localStorage", window.localStorage);
   await seedPlaces([]);
@@ -603,28 +605,19 @@ test("(d) first Send from a tool promotes in place: tool stays, one thread.place
   const placeId = shown(router).tab;
   act(() => host.seedThreads(["T", "U", "NEW"]));
   try {
-    await act(() => shellCommands().promote("NEW"));
+    await act(() => openSession(SessionRef.make("NEW"), true));
     await settle();
     expect(router.state.location.pathname).toBe("/duct-systems");
     expect(search(router)).toMatchObject({ thread: "NEW", target: "C:/Models/Office.rvt" });
     expect(mounts).toBe(mounted);
     expect(shown(router).tab).toBe(placeId);
-    shellCommands().sent("NEW");
-    expect(hostCalls("thread.place")).toEqual([
-      [
-        "thread.place",
-        {
-          params: { id: "NEW" },
-          body: { route: "duct-systems", link: expect.stringContaining("/duct-systems") },
-        },
-      ],
-    ]);
+    expect(shellCommands().workLink()).toContain("/duct-systems");
   } finally {
     act(() => host.seedThreads(["T", "U"]));
   }
 });
 
-test("(e) a Work press from another thread's row keeps the selected ?thread and records it there", async () => {
+test("(e) a Work press from another thread's row keeps the selected ?thread", async () => {
   const router = await mount("/pea?thread=T");
   await press(
     resume(
@@ -639,12 +632,6 @@ test("(e) a Work press from another thread's row keeps the selected ?thread and 
     }),
   );
   expect(search(router).thread).toBe("T");
-  expect(hostCalls("thread.place")).toEqual([
-    [
-      "thread.place",
-      { params: { id: "T" }, body: { route: "duct-systems", link: expect.any(String) } },
-    ],
-  ]);
 });
 
 test("a pasted URL for Work B activates B and never overwrites Work A's Place", async () => {
@@ -693,7 +680,6 @@ test("route-view-open: same binding keeps the Page and tags the command; another
   expect(
     (router.state.location.state as { __peViewOpenCommandId?: string }).__peViewOpenCommandId,
   ).toBe(commandId);
-  expect(hostCalls("thread.place")).toHaveLength(1);
   // An ordinary human move clears it.
   pressPlaceId(tabB.id);
   await waitFor(() => expect(shown(router).tab).toBe("aaaaaaaa-0000-4000-8000-00000000000b"));
@@ -943,7 +929,7 @@ test("after first-Send promotion and a chat pick, a Pea open keeps one lease and
   await settle();
   act(() => host.seedThreads(["T", "U", "NEW"]));
   try {
-    await act(() => shellCommands().promote("NEW"));
+    await act(() => openSession(SessionRef.make("NEW"), true));
     await settle();
     await act(() => router.navigate({ to: "/pea", search: { thread: "NEW" } } as never));
     await settle();
@@ -1028,7 +1014,7 @@ test("N-03 typed Fans retains a newly explicit pin when its resolved target is u
   await seedPlaces([]);
   const router = await mount("/fans?fixture=layout");
   await waitFor(() => expect(places().some((tab) => tab.route === "fans")).toBe(true));
-  const pin = fixtureDocumentKey({ session: "same", openId: "same" });
+  const pin = fixtureDocumentKey("same/same");
   await act(async () => {
     const port = admittedRouterAddress(router.history),
       query = port.read();
@@ -1055,7 +1041,7 @@ test("6.1 a reopened Place keeps an exact ?target, and its URL mark witnesses it
   sessionStorage.clear();
   vi.stubGlobal("localStorage", window.localStorage);
   await seedPlaces([]);
-  const pin = fixtureDocumentKey({ session: "s1", openId: "o1" });
+  const pin = fixtureDocumentKey("s1/o1");
   // The app root's search reader and the app router's codec (router.tsx).
   const router = await mount(
     `/fans?fixture=layout&target=${encodeURIComponent(pin)}`,

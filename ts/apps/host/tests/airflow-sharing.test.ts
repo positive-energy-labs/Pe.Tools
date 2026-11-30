@@ -65,9 +65,9 @@ test.each(["coverage", "apply"] as const)(
           },
           f.saved,
         );
-      const roster = (await evaluate(fanRoster, { target: f.target.ref }, port())).data;
+      const roster = (await evaluate(fanRoster, { target: f.target.key }, port())).data;
       expect(roster.activeSlot).toBe("revit:Flow");
-      const before = (await evaluate(ductsRoster, { target: f.target.ref }, port())).data;
+      const before = (await evaluate(ductsRoster, { target: f.target.key }, port())).data;
       const cfm = (snapshot: ReturnType<typeof capture>) =>
         [...terminalFlows(snapshot, {}).flows.values()].map((t) => t.cfm);
       expect(
@@ -78,7 +78,7 @@ test.each(["coverage", "apply"] as const)(
       if (witness === "coverage") expect(cfm(before)).toEqual([100, 50, 50]);
       await evaluate(
         ductsPricing,
-        { target: f.target.ref, system: before.systems.map(({ name }) => name) },
+        { target: f.target.key, system: before.systems.map(({ name }) => name) },
         port(),
       );
       expect(f.dispatched).toContainEqual(
@@ -119,10 +119,10 @@ test.each(["coverage", "apply"] as const)(
           result: { derivedRequest: { slots: { terminalFlow: roster.activeSlot } } },
         });
       }
-      const after = (await evaluate(ductsRoster, { target: f.target.ref }, port())).data;
+      const after = (await evaluate(ductsRoster, { target: f.target.key }, port())).data;
       expect(after.slots.terminalFlow).toBe(before.slots.terminalFlow);
       expect(cfm(after)).toEqual([100, 50, 50]);
-      const fanAfter = (await evaluate(fanRoster, { target: f.target.ref }, port())).data;
+      const fanAfter = (await evaluate(fanRoster, { target: f.target.key }, port())).data;
       expect(fanAfter.activeSlot).toBe(after.slots.terminalFlow);
       expect(
         Object.values(

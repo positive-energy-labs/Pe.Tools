@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { documentKeySchema } from "./document-key.ts";
+import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
 import { pageKeySchema } from "./contribution.ts";
-import { documentRefSchema, executionTargetSchema } from "./target.ts";
+import { executionTargetSchema } from "./target.ts";
 
 /* ── Caller identity (ADR 0017 D2) ───────────────────────────────────────────────────── */
 
@@ -23,7 +23,7 @@ export const callerSchema = z.discriminatedUnion("kind", [
     login: z.string().optional(),
     device: z.string().optional(),
   }),
-  // A harness child and its shell, bound to one thread at spawn.
+  // Pea carries the run and its causal root when the host has bound the call.
   z.strictObject({
     kind: z.literal("pea"),
     context: z.string(),
@@ -63,14 +63,14 @@ export const basisSchema = z.discriminatedUnion("kind", [
     kind: z.literal("person-pin"),
     page: pageKeySchema,
     boundBy: z.literal("human"),
-    lifetime: documentRefSchema,
+    lifetime: documentActTargetSchema,
   }),
   /** Document scope is rechecked at step begin; release must survive its own close. */
   z.strictObject({
     kind: z.literal("acquisition"),
     id: z.string(),
     scope: z.discriminatedUnion("kind", [
-      z.strictObject({ kind: z.literal("document"), lifetime: documentRefSchema }),
+      z.strictObject({ kind: z.literal("document"), lifetime: documentActTargetSchema }),
       z.strictObject({ kind: z.literal("process"), session: z.string() }),
       z.strictObject({ kind: z.literal("release") }),
     ]),
@@ -80,13 +80,13 @@ export const basisSchema = z.discriminatedUnion("kind", [
     thread: z.string(),
     headRevision: z.number().int(),
     device: z.string().optional(),
-    lifetime: documentRefSchema,
+    lifetime: documentActTargetSchema,
   }),
   /** The harness access switch was Full (ADR 0021): Pea writes any open document. */
   z.strictObject({
     kind: z.literal("full-access"),
     thread: z.string(),
-    lifetime: documentRefSchema,
+    lifetime: documentActTargetSchema,
   }),
   z.strictObject({ kind: z.literal("empty-user-session"), session: z.string() }),
 ]);
@@ -114,6 +114,7 @@ export const refusalCodes = [
   "script.ungranted-documents",
   "page.unbound",
   "page.binding-not-yours",
+  "stale-fence",
   "page.use-page-door",
   "wrong-model",
 ] as const;
@@ -137,7 +138,7 @@ export const refusalSchema = z.strictObject({
   door: z.string(),
   reason: z.string(),
   remedy: z.string().optional(),
-  lifetime: documentRefSchema.optional(),
+  lifetime: documentActTargetSchema.optional(),
 });
 export type Refusal = z.infer<typeof refusalSchema>;
 
@@ -162,7 +163,7 @@ export type PageChoice = z.infer<typeof pageChoiceSchema>;
 export const pageBindingSchema = z.strictObject({
   slots: z.object({ default: pageChoiceSchema }).catchall(pageChoiceSchema),
   boundBy: z.record(z.string(), z.enum(["human", "agent"])).default({}),
-  pinLifetimes: z.record(z.string(), documentRefSchema).default({}),
+  pinLifetimes: z.record(z.string(), documentActTargetSchema).default({}),
 });
 export type PageBinding = z.infer<typeof pageBindingSchema>;
 export const unboundPage: PageBinding = {
@@ -199,7 +200,7 @@ export const pageTargetReadingSchema = z.object({
       ]),
     }),
   ]),
-  document: z.object({ session: z.string(), openId: z.string(), title: z.string() }).nullable(),
+  document: z.object({ key: documentKeySchema, title: z.string() }).nullable(),
   write: z
     .discriminatedUnion("kind", [
       z.object({ kind: z.literal("human") }),

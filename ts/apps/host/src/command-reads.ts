@@ -8,13 +8,13 @@ import { assertFresh, assertSealed } from "./document-marks.ts";
 import { readOriginalProcess } from "./native-receipts.ts";
 import { readMember, readMemberPod } from "./settings.ts";
 import { captureDirectory, listPackages } from "./packages.ts";
+import { documentCensus } from "./sdk-document-identity.ts";
 import { readMachineSession, withinLifecycleCensus } from "./machine.ts";
 import { onePackage, type AdmittedPackage } from "./packages.ts";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import type { ActionReceipt } from "@pe/agent-contracts";
-import { sameOpenFence } from "@pe/agent-contracts/target";
+import { sameOpenFence, type ActionReceipt } from "@pe/agent-contracts";
 import { refused } from "@pe/host-internal/command-executor";
 import { readBootstrapIdle, readBootstrapInstallation } from "./bootstrap.ts";
 import type { HostNativeRead } from "@pe/host-internal/native-read";
@@ -118,45 +118,32 @@ export function commandResources(
         await runPods(deps, SdkSession.resolve(bridge, { session: target.session }));
         return;
       }
-      const documents = target.key
-        ? await runPods(
-            deps,
-            Effect.flatMap(bridge.list, (sockets) =>
-              Effect.succeed(
-                sockets.flatMap((socket) =>
-                  socket.connected
-                    ? (socket.state?.openDocuments ?? [])
-                        .filter((doc) => doc.key === target.key)
-                        .map((doc) => ({ doc, session: socket.sessionId }))
-                    : [],
-                ),
-              ),
-            ),
-          )
-        : [];
-      const [match] = documents;
-      if (target.key && documents.length > 1)
-        throw refused("The document key is ambiguous", "ambiguous");
-      if (target.key && !match) throw refused("The document key is closed", "document-closed");
-      const fence = target.fence;
-      const liveFence = match?.doc.fence;
-      if (
-        target.key &&
-        (!fence ||
-          !liveFence ||
-          match?.session !== target.ref.session ||
-          !sameOpenFence(fence, liveFence) ||
-          fence.openId !== target.ref.openId)
-      )
-        throw refused("The document execution fence is stale", "stale-fence");
-      const selected = await runPods(
+      // Only first admission probes this snapshot. An exact act needs its row to be present.
+      // A key-only address still needs one row to resolve.
+      const rosters = await runPods(
         deps,
-        SdkSession.resolve(bridge, { session: target.ref.session }),
+        Effect.map(bridge.list, (sockets) =>
+          sockets
+            .filter((socket) => socket.connected)
+            .map((socket) =>
+              (socket.state?.openDocuments ?? []).filter((doc) => doc.key === target.key),
+            ),
+        ),
       );
-      const document =
-        match?.doc ?? selected.state?.openDocuments.find((doc) => doc.openId === target.ref.openId);
+      if ("fence" in target) {
+        const receiving = rosters.find((rows) =>
+          rows.some((doc) => doc.fence && sameOpenFence(doc.fence, target.fence)),
+        );
+        if (!receiving) throw refused("The document execution fence is stale", "stale-fence");
+        if (rosters.some((rows) => rows !== receiving && rows.length))
+          throw refused("Another connected Revit holds the document key", "ambiguous");
+        return target.key;
+      }
+      const documents = rosters.flat();
+      const [document] = documents;
+      if (documents.length > 1) throw refused("The document key is ambiguous", "ambiguous");
+      if (!document) throw refused("The document key is closed", "document-closed");
       if (
-        !document ||
         (needs === "project-document" && document.isFamilyDocument) ||
         (needs === "family-document" && !document.isFamilyDocument)
       )
@@ -216,8 +203,8 @@ export function commandResources(
         }
         case "document-mark":
           if ("sealed" in dependency.probe)
-            await assertSealed(deps.marks!, dependency.probe.ref, dependency.probe.sealed);
-          else assertFresh(deps.marks!, dependency.probe.ref, dependency.probe.takenAt);
+            await assertSealed(deps.marks!, dependency.probe.key, dependency.probe.sealed);
+          else assertFresh(deps.marks!, dependency.probe.key, dependency.probe.takenAt);
           return true;
         case "incarnation": {
           // One gate runs at every async boundary of an action (about nine for a script), and the SDK
@@ -237,14 +224,27 @@ export function commandResources(
                 ? withinLifecycleCensus(readProcess)
                 : readProcess())
             : dependency.probe.process;
-          if (target.kind === "document" || target.kind === "session") {
-            const id = target.kind === "document" ? target.ref.session : target.session;
-            const session = await runPods(deps, SdkSession.resolve(bridge, { session: id }));
+          if (target.kind === "document") {
+            const sockets = await runPods(deps, bridge.list);
+            if (
+              !sockets.some(
+                (socket) =>
+                  socket.connected &&
+                  socket.processId === actual.pid &&
+                  socket.processStartUtcUnixMs === Date.parse(actual.processStartUtc),
+              )
+            )
+              throw Error(
+                "Original process incarnation or document lifetime is no longer available",
+              );
+          } else if (target.kind === "session") {
+            const session = await runPods(
+              deps,
+              SdkSession.resolve(bridge, { session: target.session }),
+            );
             if (
               session.processId !== actual.pid ||
-              session.processStartUtcUnixMs !== Date.parse(actual.processStartUtc) ||
-              (target.kind === "document" &&
-                !session.state?.openDocuments.some((doc) => doc.openId === target.ref.openId))
+              session.processStartUtcUnixMs !== Date.parse(actual.processStartUtc)
             )
               throw Error(
                 "Original process incarnation or document lifetime is no longer available",
@@ -256,14 +256,14 @@ export function commandResources(
           if (dependency.probe.process) {
             const session = await readMachineSession(dependency.probe.process);
             if (!session.documents) throw Error("SDK document census unavailable");
-            return session.documents.map((doc) => doc.openId).sort();
+            return documentCensus(session.attachment?.documents ?? session.documents);
           }
           const session = await runPods(
             deps,
             SdkSession.resolve(bridge, { session: dependency.probe.session }),
           );
           if (!session.state) throw Error("Document census unavailable");
-          return session.state.openDocuments.map((doc) => doc.openId).sort();
+          return documentCensus(session.state.openDocuments);
         }
         case "directory":
           return directorySnapshot(await captureDirectory(dependency.probe.path));

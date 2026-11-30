@@ -1,374 +1,562 @@
-import { mentionWord, MENTION_KINDS } from "#/workbench/mention-kind";
-import { listOf } from "@pe/kit/lang/collection";
-// The thread's composer: fills the one `Composer` box with attachments, slash and `@` menus and
-// the pickers. Logic lives in the hooks and `useSend`.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowUp, GitFork, Paperclip, Square } from "lucide-react";
-import {
-  capabilityCatalogSchema,
-  type Capability,
-  type CapabilityCatalog,
-  type Machine,
-} from "@pe/agent-contracts";
-import { FirstOpenCard, ProviderRepair } from "#/chat/first-open";
-import { isReady } from "#/workbench/provider/providers";
-import { KeyScope, ScopeKeys, type ScopeKey } from "@pe/kit/keys";
-import { useTranscript, useWorkbench } from "#/workbench/provider";
-import { EMPTY_CHAT_DRAFT, type ChatDraft } from "#/workbench/prompt";
-import {
-  selectMessages,
-  selectRunStatus,
-  selectSkillCommands,
-} from "@pe/agent-contracts/chat-state";
-import { ListPopup } from "@pe/kit/lang/list-popup";
-import { useSend, type ChatHandle } from "#/chat/composer-head";
-import { chatReading } from "./owner-ports";
-import { Composer, ComposerFrame } from "#/components/lang/conversation";
+// Pea's composer (owner rulings 2026-11-29, c2 "one mark"): a bare box whose left cluster is attach,
+// Revit target, then provider (rightmost, so its changing width moves nothing else) and whose right
+// is one icon-only run button. Context and subagents are gauges on the box's edges; under it, one
+// mono status line (each word prefills its command) and the capture strip. "/" opens one menu of
+// the composer's commands and the engine's; each composer command opens its control at its mark.
+import { useShellNavigation, useTargetReader } from "#/shell/kernel-root";
+import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { ArrowUp, Check, CornerDownLeft, ListPlus, Paperclip, Square } from "lucide-react";
+import { documentKeySchema, type Machine } from "@pe/agent-contracts";
+import type { PeContext, SessionRef, SessionView } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
+import { listOf } from "@pe/kit/lang/collection";
+import { ShedWords } from "@pe/kit/lang/shed-words";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
-import { MentionChip } from "@pe/kit/lang/chip";
+import { FileChip, MentionChip, NarrowChip } from "@pe/kit/lang/chip";
+import { Composer, ComposerFrame } from "#/components/lang/conversation";
 import { previousOf } from "#/host/resource-state";
-import { AssetReel, referModel, threadAssets } from "./asset-reel";
-import { AttachmentChip } from "./attachment-chip";
-import { useAttachments } from "./use-attachments";
-import { useSlashMenu, type SlashCommand } from "./use-slash-menu";
+import { mentionWord } from "#/workbench/mention-kind";
+import type { ChatMessage } from "#/workbench/transcript";
+import type { ChatDraft } from "#/workbench/prompt";
+import { sessionTargets } from "#/workbench/session-reading";
+import type { useComposer } from "#/workbench/use-composer";
+import { assetCount, CaptureStrip, referModel, threadAssets } from "./capture-strip";
+import { useComposerCommands, type ComposerCommand } from "./composer-commands";
+import { ContextGauge, contextReading, SubagentGauge, subagentWord } from "./composer-gauges";
 import {
-  dropMention,
-  liveCatalog,
-  MENTION_GROUP_CAP,
-  mentionFace,
-  useMentions,
-  withText,
-} from "./use-mentions";
+  laneOf,
+  PICKER_RUNG,
+  ProviderControl,
+  traitRungs,
+  traitWord,
+  useComposerModels,
+  useProviders,
+} from "./composer-provider";
+import { RevitTarget } from "./composer-target";
+import { DocumentProposalHead } from "./proposal-head";
+import { useComposerMentions } from "./composer-mentions";
+import { chatReading, type ChatReadingHandle } from "./owner-ports";
+import { scopeChoices } from "./scope";
+import { useFileIntake } from "./use-attachments";
+import { dropMention, withText } from "./use-mentions";
 
-// N6: every visited thread mounts a composer and the machine Reading moves often; the catalog is
-// parsed once per capabilities Reading, not per composer and per machine tick.
-const parsedCatalogs = new WeakMap<object, CapabilityCatalog | undefined>();
-function parseCatalog(raw: unknown): CapabilityCatalog | undefined {
-  if (typeof raw !== "object" || raw === null) return undefined;
-  if (!parsedCatalogs.has(raw))
-    parsedCatalogs.set(raw, capabilityCatalogSchema.safeParse(raw).data);
-  return parsedCatalogs.get(raw);
-}
+const RUN = {
+  send: { label: "Send", icon: ArrowUp },
+  steer: { label: "Steer", icon: CornerDownLeft },
+  queue: { label: "Queue", icon: ListPlus },
+  stop: { label: "Stop", icon: Square },
+  save: { label: "Save", icon: Check },
+} as const;
 
-/** The route handle's Enter runs Send scoped to this draft; `work` is the box's top section (live
- * asks, edit Work), `pickers` the provider and document pickers, `state` the run's. */
-export function ThreadComposer({
+/** Which of the composer's controls is open: one at a time, each at its own mark. */
+type Opened =
+  | { kind: "picker"; rung?: number; query?: string }
+  | { kind: "document"; query?: string }
+  | { kind: "open" | "context" | "subagents" | "captures" };
+
+export function ComposerDrawing({
+  composer: { view, dispatch },
   handle,
-  pickers,
-  state,
-  work,
-  refusal,
-  initialDraft = EMPTY_CHAT_DRAFT,
-  autoFocus = false,
+  session,
+  messages,
+  remote,
+  draft: isNew,
+  noEngine = false,
+  onOpenSetup,
+  target,
+  prompt,
+  openSession,
 }: {
-  handle: ChatHandle;
-  pickers: ReactNode;
-  state?: ReactNode;
-  work?: ReactNode;
-  refusal?: string | null;
-  initialDraft?: ChatDraft;
-  /** Only the composer the page opened with takes focus; a thread switch leaves focus where it was. */
-  autoFocus?: boolean;
+  composer: ReturnType<typeof useComposer>;
+  handle: ChatReadingHandle;
+  session?: SessionView;
+  messages?: ChatMessage[];
+  remote: boolean;
+  draft: boolean;
+  noEngine?: boolean;
+  onOpenSetup?: () => void;
+  target?: string;
+  prompt?: string;
+  openSession: (ref: SessionRef) => void;
 }) {
-  const [draft, setDraft] = useState(initialDraft);
-  const {
-    providers,
-    config,
-    currentThreadId,
-    threads,
-    draft: head,
-    // SHIM: S gap 9; keep these Workbench callbacks until typed host commands share the command door.
-    cancel,
-    forkThread,
-    operationError,
-  } = useWorkbench();
-  const { providerId, isRunning, commands, assets } = useTranscript((state) => ({
-    providerId: state.providerId,
-    isRunning: selectRunStatus(state) !== "idle",
-    commands: selectSkillCommands(state),
-    assets: threadAssets(selectMessages(state)),
-  }));
-  // Loaded and none ready: the composer carries the first-open doors and Send says why it waits.
-  const noneReady = providers.list !== undefined && !providers.list.some(isReady);
-  // Some ready, but not the one this head runs on: that provider carries its own repair.
-  const headId = currentThreadId
-    ? providerId || threads.find((item) => item.id === currentThreadId)?.providerId
-    : head.providerId;
-  const unready = noneReady ? undefined : providers.list?.find((item) => item.id === headId);
-  const repairing = unready && !isReady(unready) ? unready : undefined;
-  const send = useSend(handle, draft, (sent) => {
-    setDraft((current) => (current === sent ? EMPTY_CHAT_DRAFT : current));
-  });
-  const files = useAttachments(draft, setDraft);
-  const refusedSend = operationError;
-  const slash = useSlashMenu(draft.text, commands);
+  const { editor } = view;
+  const navigation = useShellNavigation();
+  const assets = useMemo(() => (messages ? threadAssets(messages) : []), [messages]);
   const [area, setArea] = useState<HTMLTextAreaElement | null>(null);
-  // N1: focus moves on page arrival, but never off a control the person already holds. A composer
-  // that mounts late (a cold load) took focus from the bar with `autoFocus` (DRIVER-J4-COLD-HANDOFF).
-  // Arrival happens once per mount, as `autoFocus` did: a folded Pea re-shows its Activity and
-  // reruns effects, which took focus the frame was handing to a reopened pane
-  // (DRIVER-J4-WARM-REOPEN-FOCUS). The check waits a frame so the frame's focus keeper goes first.
-  const arrival = useRef(autoFocus);
-  useEffect(() => {
-    if (!arrival.current || !area) return;
-    arrival.current = false;
-    const frame = requestAnimationFrame(() => {
-      const held = document.activeElement;
-      if (!held || held === document.body) area.focus();
+  const [opened, setOpened] = useState<Opened>();
+  const openOf = (kind: Opened["kind"]) => opened?.kind === kind;
+  const toggle = (kind: Opened["kind"]) => (next: boolean) =>
+    setOpened(next ? { kind } : opened?.kind === kind ? undefined : opened);
+  // A status word prefills its command over the draft, so the draft is never lost to it.
+  const [command, setCommand] = useState<string>();
+  // Why the last typed command did not run; it clears on the next keystroke.
+  const [said, setSaid] = useState<string>();
+  const files = useFileIntake(editor.attachments.length, (files) =>
+    remote ? dispatch({ kind: "stage", files }) : undefined,
+  );
+  const draft: ChatDraft = {
+    text: editor.text,
+    mentions: [...(editor.context.mentions ?? [])],
+  };
+  const patchDraft = (next: ChatDraft, skill: string | undefined) => {
+    const { skill: _previous, ...context } = editor.context;
+    dispatch({
+      kind: "patch",
+      revision: editor.revision,
+      value: {
+        text: next.text,
+        context: { ...context, mentions: next.mentions, ...(skill ? { skill } : {}) },
+      },
     });
-    return () => cancelAnimationFrame(frame);
-  }, [area]);
-  const form = area?.form ?? null;
-  // Documents come from the live inventory, never the catalog read at mount.
-  const machine = previousOf(chatReading<Machine>(handle, "machine"));
-  const read = parseCatalog(previousOf(chatReading(handle, "capabilities")));
-  const catalog = useMemo(() => read && machine && liveCatalog(read, machine), [read, machine]);
-  const mentions = useMentions(draft, setDraft, catalog, area, slash.open);
-  const setText = (text: string) => setDraft((previous) => withText(previous, text));
-  const sendCurrent = () => void send.run();
-  const SkillIcon = MENTION_KINDS.skill.icon;
+  };
+  const models = useComposerModels(session, isNew, view.model);
+  const providers = useProviders(remote, openOf("picker"));
+  const children = session?.children ?? [];
+  const attachRefusal = !remote
+    ? "Fixture: nothing here reaches a host"
+    : view.staging
+      ? "Staging attachments"
+      : undefined;
 
-  // The composer is a key scope inside the chat pane, not a pane: its keys bind while focus is in
-  // it, and the box itself takes focus when a press lands on inert content.
-  const scope = useRef<HTMLDivElement>(null);
-  const paneOwnsFocus = () => document.activeElement === scope.current;
-  const shortcuts: ScopeKey[] = [
-    {
-      hotkey: "Enter",
-      label: "send message",
-      says: "Sends this draft. Shift+Enter adds a line.",
-      callback: () => {
-        if (paneOwnsFocus()) sendCurrent();
-      },
-      options: { preventDefault: false, stopPropagation: false },
+  const { draftTarget } = useTargetReader();
+  const machineReading = chatReading<Machine>(handle, "machine");
+  const machine = previousOf(machineReading) ?? null;
+  const request = target || !session ? draftTarget(target, machine) : null;
+  const targets: PeContext["targets"] =
+    editor.context.targets ??
+    (view.editing
+      ? undefined
+      : request
+        ? [{ request }]
+        : target
+          ? undefined
+          : sessionTargets(session));
+  const workTarget = targets?.length === 1 ? targets[0] : undefined;
+  const workKey = documentKeySchema.safeParse(workTarget?.request.key);
+  const selected = targets?.map(({ request }) => request.key) ?? [];
+  const choices = listOf(machineReading, scopeChoices);
+  const changeTargets = ({ key, title }: { key: string; title: string }) => {
+    const previous = targets ?? [];
+    const next = selected.includes(key)
+      ? previous.filter(({ request }) => request.key !== key)
+      : [...previous, { request: { kind: "document" as const, key }, label: title }];
+    dispatch({
+      kind: "patch",
+      revision: editor.revision,
+      value: { context: { ...editor.context, targets: next } },
+    });
+  };
+
+  const clearInput = () => {
+    if (command !== undefined) setCommand(undefined);
+    else patchDraft(withText(draft, ""), undefined);
+  };
+  const run = (name: ComposerCommand, query?: string) => {
+    clearInput();
+    if (name === "attach") return files.browse();
+    if (name === "stop") return dispatch({ kind: "stop" });
+    // The menu's own close runs in this press; the control opens after it, or it would close too.
+    queueMicrotask(() =>
+      setOpened(
+        name in PICKER_RUNG
+          ? { kind: "picker", rung: PICKER_RUNG[name as keyof typeof PICKER_RUNG], query }
+          : name === "document"
+            ? { kind: "document", query }
+            : { kind: name as "open" | "context" | "subagents" | "captures" },
+      ),
+    );
+  };
+  // A command is offered as the control it opens is: absent or inert, the row says why.
+  const pickerRefusal = !remote
+    ? "Fixture: nothing here reaches a host"
+    : !view.canChooseModel
+      ? "Waiting for the host"
+      : undefined;
+  const [reasoningTrait, fastTrait] = traitRungs(models.selected?.traits).map(({ trait }) => trait);
+  const traitRefusal = (trait: unknown, word: string) =>
+    pickerRefusal ??
+    (!models.selected
+      ? "Choose a model first"
+      : trait
+        ? undefined
+        : `${models.selected.label} has no ${word} choice`);
+  const slash = useComposerCommands({
+    instanceId: remote ? models.current?.instanceId : undefined,
+    text: command ?? draft.text,
+    prefilled: command !== undefined,
+    area,
+    refusals: {
+      attach: attachRefusal,
+      subagents: children.length ? undefined : "No subagents in this thread",
+      captures: assets.length ? undefined : "No captures or files in this thread",
+      stop: view.canStop ? undefined : "Nothing is running",
+      engine: pickerRefusal,
+      model: pickerRefusal,
+      reasoning: traitRefusal(reasoningTrait, "reasoning"),
+      fast: traitRefusal(fastTrait, "fast"),
     },
-    {
-      hotkey: "/",
-      label: "skill commands",
-      says: "Starts the composer skill menu from an empty draft.",
-      callback: () => {
-        if (!paneOwnsFocus()) return;
-        if (!draft.text) setText("/");
-        area?.focus();
+    // Only reached over the draft itself: a prefill offers no engine rows.
+    setText: (text, skill) => patchDraft(withText(draft, text), skill),
+    run,
+    refuse: setSaid,
+  });
+  const setDraft: Dispatch<SetStateAction<ChatDraft>> = (update) => {
+    const next = typeof update === "function" ? update(draft) : update;
+    const previous = editor.context.skill;
+    const kept =
+      previous && /^\/(\S+)/.exec(next.text.trimStart())?.[1] === previous ? previous : undefined;
+    patchDraft(next, slash.skillFor(next.text) ?? kept);
+  };
+  const mentions = useComposerMentions(
+    handle,
+    draft,
+    setDraft,
+    area,
+    slash.open || command !== undefined,
+  );
+  useEffect(() => {
+    if (prompt && !view.editing && !editor.text)
+      dispatch({ kind: "patch", revision: editor.revision, value: { text: prompt } });
+    // Apply each incoming prompt once. Clearing an accepted draft must leave it cleared.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prompt]);
+
+  const submit = (alternate: boolean) => {
+    if (command !== undefined)
+      return setSaid("A status word's command is never sent; Escape returns your draft");
+    if (!remote || view.disabled || (view.primary !== "stop" && noEngine)) return;
+    setSaid(undefined);
+    const workLink = view.primary !== "stop" && !view.editing ? navigation?.workLink() : undefined;
+    dispatch({
+      kind: "submit",
+      alternate,
+      context: {
+        ...(targets && { targets }),
+        ...(workLink && { workLinks: [workLink] }),
       },
-      options: { preventDefault: false, stopPropagation: false },
-    },
+    });
+  };
+  const prefill = (name: ComposerCommand) => {
+    const text = `/${name}`;
+    slash.reset();
+    setCommand(text);
+    requestAnimationFrame(() => {
+      area?.focus();
+      area?.setSelectionRange(text.length, text.length);
+    });
+  };
+
+  const provider = providers?.find(({ id }) => id === models.current?.instanceId);
+  const lane = laneOf(provider);
+  const words: { name: ComposerCommand; word: string; what: string }[] = [
+    { name: "context", word: contextReading(session?.usage).word, what: "Context window" },
+    { name: "subagents", word: subagentWord(children), what: "Subagents" },
+    { name: "captures", word: assetCount(assets), what: "Captures and files" },
     {
-      hotkey: "Shift+2",
-      label: "@ point at a thing",
-      says: "Starts the composer mention menu from an empty draft.",
-      callback: () => {
-        if (!paneOwnsFocus()) return;
-        if (!draft.text) {
-          setText("@");
-          mentions.onCaret(1);
-          mentions.reset();
-        }
-        area?.focus();
-      },
-      options: { preventDefault: true, stopPropagation: false },
+      name: "document",
+      word: targets?.length
+        ? (targets.map(({ label, request }) => label ?? request.key).join(", ") ?? "")
+        : "no document",
+      what: "Revit document",
     },
+    ...(lane
+      ? [
+          {
+            name: "engine" as const,
+            word: lane.short,
+            what: `${models.selected?.provider ?? "Engine"} lane`,
+          },
+        ]
+      : []),
+    ...(fastTrait
+      ? [
+          {
+            name: "fast" as const,
+            word: traitWord(models.current, fastTrait) ?? "fast",
+            what: "Fast",
+          },
+        ]
+      : []),
   ];
-
+  const editing = Boolean(view.editing);
+  const promoteTo = view.promoteTo;
+  const Run = RUN[view.primary];
   return (
-    <KeyScope id="composer" element={scope}>
-      <div
-        ref={scope}
-        data-composer-scope=""
-        tabIndex={-1}
-        className="relative flex min-w-0 flex-col outline-none"
-        onPointerDownCapture={(event) => {
-          const focusable = (event.target as HTMLElement).closest(
-            "a,button,input,select,textarea,[contenteditable='true'],[tabindex]",
-          );
-          if (!focusable || focusable === event.currentTarget)
-            event.currentTarget.focus({ preventScroll: true });
-        }}
-      >
-        <ScopeKeys keys={shortcuts} />
-        <ComposerFrame>
-          <Composer
-            // Files dropped anywhere on the box attach; a file drag over it takes the recess ground.
-            dragging={files.dragging}
-            drop={files.dropProps}
-            menus={
-              <>
-                <ListPopup<Capability>
-                  anchor="caret"
-                  caret={form}
-                  side="top"
-                  owner={area}
-                  open={mentions.open}
-                  onOpenChange={(open) => (open ? undefined : mentions.dismiss())}
-                  query={mentions.query}
-                  onCollection={mentions.bind}
-                  aria-label="Mentions"
-                  {...listOf(chatReading(handle, "capabilities"), () => mentions.rows)}
-                  keyOf={(row) => row.key}
-                  labelOf={(row) => row.title}
-                  groupOf={(row) => MENTION_KINDS[row.kind].group}
-                  groupCap={MENTION_GROUP_CAP}
-                  empty="nothing to mention"
-                  maxHeight="min(20rem, 45dvh)"
-                  onPick={mentions.pick}
-                  detail={(row) => catalog && mentionFace(row, catalog).detail}
-                  row={(row) => {
-                    const Icon = MENTION_KINDS[row.kind].icon;
-                    const face = catalog && mentionFace(row, catalog);
-                    return {
-                      lead: <Icon aria-hidden />,
-                      label: face?.title ?? row.title,
-                      aside: face?.mono ? (
-                        <span className="face-mono">{face.fact}</span>
-                      ) : (
-                        face?.fact
-                      ),
-                      title: row.key,
-                    };
-                  }}
-                />
-                <ListPopup<SlashCommand>
-                  // Above the whole composer, never over its work or text.
-                  anchor="caret"
-                  caret={form}
-                  side="top"
-                  owner={area}
-                  open={slash.open}
-                  onOpenChange={(open) => (open ? undefined : slash.dismiss())}
-                  query={slash.query}
-                  onCollection={slash.bind}
-                  aria-label="Commands"
-                  items={commands}
-                  keyOf={(command) => command.name}
-                  labelOf={(command) => command.name}
-                  filter="substring"
-                  empty="no skills in this thread"
-                  maxHeight="min(20rem, 45dvh)"
-                  onPick={(command) => setText(slash.pick(command))}
-                  // a slash command is a machine identifier — mono; what it does reads in the footer
-                  row={(command) => ({
-                    lead: <SkillIcon aria-hidden />,
-                    label: <span className="face-mono">/{command.name}</span>,
-                  })}
-                  detail={(command) => command.description}
-                />
-              </>
-            }
-            work={
-              <>
-                {work}
-                {noneReady ? <FirstOpenCard providers={providers} origin={config.origin} /> : null}
-                {repairing ? <ProviderRepair provider={repairing} providers={providers} /> : null}
-                {files.attachments.length > 0 || draft.mentions.length > 0 ? (
-                  <div className="flex flex-wrap items-end gap-1.5">
-                    {draft.mentions.map((mention) => (
-                      <MentionChip
-                        key={mention.key}
-                        label={mention.title}
-                        kind={mentionWord(mention.kind)}
-                        pointer={mention.key}
-                        facts={mention.facts}
-                        takenAt={mention.takenAt}
-                        onRemove={() => setDraft((previous) => dropMention(previous, mention.key))}
-                      />
-                    ))}
-                    {files.attachments.map((attachment, index) => (
-                      <AttachmentChip
-                        key={index}
-                        attachment={attachment}
-                        onRemove={() => files.remove(index)}
-                      />
-                    ))}
-                  </div>
-                ) : null}
-              </>
-            }
-            pickers={pickers}
-            refusal={files.refusal ?? refusedSend ?? refusal}
-            tools={
-              state || noneReady ? (
-                <>
-                  {state}
-                  {noneReady ? <span data-tone="caution">no provider is ready</span> : null}
-                </>
-              ) : null
-            }
-            fork={
-              <Button
-                label="fork"
-                icon={GitFork}
-                refusal={
-                  !currentThreadId
-                    ? "No thread to fork yet"
-                    : isRunning
-                      ? "Fork after the running turn ends"
-                      : null
-                }
-                onClick={() => void forkThread()}
+    <ComposerFrame>
+      {/* The top margin holds the context gauge's rule inside the composer's row. */}
+      <div className="relative mt-1">
+        <ContextGauge
+          usage={session?.usage}
+          open={openOf("context")}
+          onOpenChange={toggle("context")}
+        />
+        <SubagentGauge
+          children={children}
+          open={openOf("subagents")}
+          onOpenChange={toggle("subagents")}
+          onOpen={openSession}
+        />
+        <Composer
+          dragging={files.dragging}
+          drop={files.dropProps}
+          menus={
+            <>
+              {slash.menu}
+              {mentions.menu}
+            </>
+          }
+          work={
+            <>
+              <DocumentProposalHead
+                documentKey={workKey.data ?? null}
+                subject={workTarget?.label ?? "document"}
               />
-            }
-            attach={
-              <>
-                <Button
-                  icon={Paperclip}
-                  label="Attach files: images and text, 5 MB each, 10 a message"
-                  onClick={files.browse}
-                />
-                <input {...files.fileInputProps} />
-              </>
-            }
-            send={
-              isRunning ? (
-                <Button
-                  label="stop"
-                  icon={Square}
-                  refusal={!currentThreadId ? "No running thread" : null}
-                  onClick={() => void cancel()}
-                />
-              ) : (
-                <TooltipHint content={refusedSend ?? send.refusal ?? send.says}>
+              {remote && noEngine ? (
+                <div className="flex items-center justify-between gap-2" role="status">
+                  <span className="t-small text-ink-2">No engine can answer right now.</span>
+                  {onOpenSetup ? (
+                    <Button kind="quiet" label="Open setup" onClick={onOpenSetup}>
+                      Open setup
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
+              {remote && session?.queue.length ? (
+                <section aria-label="Queued messages" className="hairline-rows">
+                  {session.queueHeld ? <p role="status">Queue held until the next send</p> : null}
+                  {session.queue.map((row) => (
+                    <div key={row.id}>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <TooltipHint content={row.text || undefined}>
+                          <span className="min-w-0 flex-1 truncate">
+                            {row.text || `${row.attachments.length} attachment(s)`}
+                          </span>
+                        </TooltipHint>
+                        <Button
+                          label={`Edit queued message: ${row.text || "attachment"}`}
+                          kind="quiet"
+                          aria-disabled={editing || view.pending || view.staging}
+                          onClick={() => dispatch({ kind: "beginEdit", id: row.id })}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          label={`Promote queued message: ${row.text || "attachment"}`}
+                          kind="quiet"
+                          aria-disabled={!promoteTo || view.pending || view.editing === row.id}
+                          onClick={() => {
+                            if (promoteTo && view.editing !== row.id)
+                              dispatch({ kind: "promote", id: row.id, to: promoteTo });
+                          }}
+                        >
+                          {promoteTo?.kind === "steer" ? "Steer now" : "Send now"}
+                        </Button>
+                      </div>
+                      {view.rowError?.id === row.id ? (
+                        <p role="alert">{view.rowError.detail}</p>
+                      ) : null}
+                    </div>
+                  ))}
+                </section>
+              ) : null}
+              {editing ? (
+                <div className="flex items-center gap-2">
+                  <span>{view.consumed ? view.refusal : "Editing queued message"}</span>
+                  {view.canRecover ? (
+                    <Button
+                      label="Use as draft"
+                      kind="quiet"
+                      onClick={() => dispatch({ kind: "recoverEdit" })}
+                    >
+                      Use as draft
+                    </Button>
+                  ) : null}
                   <Button
-                    kind="commit"
-                    label={send.label}
-                    icon={ArrowUp}
-                    busy={isRunning}
-                    data-tone={refusedSend ? "caution" : undefined}
-                    aria-disabled={Boolean(send.refusal) || undefined}
-                    onClick={sendCurrent}
-                  />
-                </TooltipHint>
-              )
+                    label="Discard edit"
+                    kind="quiet"
+                    refusal={
+                      view.pending || view.staging ? "Wait for the current action" : undefined
+                    }
+                    onClick={() => dispatch({ kind: "discardEdit" })}
+                  >
+                    Discard edit
+                  </Button>
+                </div>
+              ) : null}
+              {/* The chips above the text: Revit targets, mentions, staged files. A dropped
+                    Place joins here as a pointer chip when drops land. */}
+              {targets?.length || draft.mentions.length || editor.attachments.length ? (
+                <div className="flex min-w-0 flex-wrap items-end gap-1.5">
+                  {targets?.map(({ request, label }) => (
+                    <NarrowChip
+                      key={request.key}
+                      label={label ?? request.key}
+                      title={`Pea works on ${label ?? request.key}`}
+                      onEdit={() => setOpened({ kind: "document" })}
+                      onRemove={() =>
+                        changeTargets({ key: request.key, title: label ?? request.key })
+                      }
+                    />
+                  ))}
+                  {draft.mentions.map((mention) => (
+                    <MentionChip
+                      key={mention.key}
+                      label={mention.title}
+                      kind={mentionWord(mention.kind)}
+                      pointer={mention.key}
+                      facts={mention.facts}
+                      takenAt={mention.takenAt}
+                      onRemove={() => setDraft((previous) => dropMention(previous, mention.key))}
+                    />
+                  ))}
+                  {editor.attachments.map((asset, index) => (
+                    <FileChip
+                      key={`${asset}:${index}`}
+                      name={`Attachment ${index + 1}`}
+                      title="Staged attachment"
+                      onRemove={() =>
+                        dispatch({
+                          kind: "patch",
+                          revision: editor.revision,
+                          value: {
+                            attachments: editor.attachments.filter((_, at) => at !== index),
+                          },
+                        })
+                      }
+                    />
+                  ))}
+                </div>
+              ) : null}
+            </>
+          }
+          refusal={said ?? files.refusal ?? view.error}
+          attach={
+            <>
+              <Button
+                icon={Paperclip}
+                label="Attach files"
+                refusal={attachRefusal}
+                onClick={files.browse}
+              />
+              <input {...files.fileInputProps} />
+            </>
+          }
+          tools={
+            <>
+              <RevitTarget
+                choices={choices.items}
+                status={choices.status}
+                failure={choices.failure}
+                selected={selected}
+                open={openOf("document")}
+                onOpenChange={toggle("document")}
+                bay={openOf("open")}
+                onBayChange={toggle("open")}
+                query={opened?.kind === "document" ? opened.query : undefined}
+                onPick={changeTargets}
+              />
+              {remote ? (
+                <ProviderControl
+                  catalog={models}
+                  providers={providers}
+                  disabled={!view.canChooseModel}
+                  open={openOf("picker")}
+                  onOpenChange={toggle("picker")}
+                  rung={opened?.kind === "picker" ? opened.rung : undefined}
+                  query={opened?.kind === "picker" ? opened.query : undefined}
+                  onPick={(choice) => dispatch({ kind: "chooseModel", choice })}
+                />
+              ) : null}
+            </>
+          }
+          fork={
+            // The stop slot keeps its square while nothing runs, so Stop arriving moves nothing.
+            <span className="inline-flex size-(--composer-mark)">
+              {remote && view.canStop && view.primary !== "stop" ? (
+                <Button icon={Square} label="Stop" onClick={() => dispatch({ kind: "stop" })} />
+              ) : null}
+            </span>
+          }
+          send={
+            <Button
+              kind="commit"
+              label={Run.label}
+              icon={Run.icon}
+              refusal={
+                remote
+                  ? view.primary === "stop"
+                    ? undefined
+                    : (view.refusal ??
+                      (noEngine ? "No engine can answer right now. Open setup." : undefined))
+                  : "Fixture: nothing here reaches a host"
+              }
+              // Stop stops whatever the box holds, a status word's command included.
+              onClick={(event) =>
+                remote && view.primary === "stop"
+                  ? (setSaid(undefined), dispatch({ kind: "stop" }))
+                  : submit(event.metaKey || event.ctrlKey)
+              }
+            />
+          }
+          onSend={() => submit(false)}
+          onKey={(event) => {
+            if (command !== undefined && event.key === "Escape") {
+              event.preventDefault();
+              setCommand(undefined);
+              setSaid(undefined);
+              return true;
             }
-            onSend={sendCurrent}
-            onKey={(event) => slash.onKeyDown(event) || mentions.onKeyDown(event)}
-            name="input"
-            aria-label="Message"
-            areaRef={setArea}
-            aria-autocomplete="list"
-            aria-haspopup="listbox"
-            placeholder={
-              noneReady ? "no provider is ready" : "Ask Pea; / for a skill, @ to point at a thing"
-            }
-            value={draft.text}
-            onChange={(event) => {
-              setText(event.currentTarget.value);
-              mentions.onCaret(event.currentTarget.selectionStart);
-              slash.reset();
-              mentions.reset();
-            }}
-            onSelect={(event) => mentions.onCaret(event.currentTarget.selectionStart)}
-            onPaste={files.pasteHandler}
-          />
-          <AssetReel
-            assets={assets}
-            onMention={(mention) => {
-              setDraft((previous) => referModel(previous, mention));
-              area?.focus();
-            }}
-          />
-        </ComposerFrame>
+            if (slash.onKeyDown(event)) return true;
+            if (mentions.onKeyDown(event)) return true;
+            if (event.key !== "Enter" || event.shiftKey || !(event.metaKey || event.ctrlKey))
+              return false;
+            event.preventDefault();
+            submit(true);
+            return true;
+          }}
+          name="input"
+          aria-label="Message"
+          areaRef={setArea}
+          placeholder="Ask Pea; / for commands, @ to point at a thing"
+          value={command ?? editor.text}
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            setSaid(undefined);
+            if (command !== undefined) setCommand(value || undefined);
+            else setDraft(withText(draft, value));
+            mentions.onCaret(event.currentTarget.selectionStart);
+            mentions.reset();
+            slash.reset();
+          }}
+          onSelect={(event) => mentions.onCaret(event.currentTarget.selectionStart)}
+          onPaste={files.pasteHandler}
+        />
       </div>
-    </KeyScope>
+      <div
+        className="flex h-(--item-h) min-w-0 items-center [--shed-gap:var(--gutter)] [--shed-line:var(--item-h)]"
+        role="group"
+        aria-label="Composer status"
+      >
+        <ShedWords>
+          {words.map(({ name, word, what }) => (
+            <TooltipHint key={name} content={`${what}: /${name}`}>
+              <Button
+                kind="quiet"
+                label={`${what}: ${word}, type /${name}`}
+                onClick={() => prefill(name)}
+              >
+                <span className="face-mono">{word}</span>
+              </Button>
+            </TooltipHint>
+          ))}
+        </ShedWords>
+      </div>
+      <CaptureStrip
+        assets={assets}
+        onMention={(mention) => setDraft((current) => referModel(current, mention))}
+        open={openOf("captures")}
+        onOpenChange={toggle("captures")}
+      />
+    </ComposerFrame>
   );
 }

@@ -1,29 +1,22 @@
+import { Schema } from "effect";
 import { z } from "zod";
-import { harnessEventSchema } from "./harness-thread.ts";
-import { hostLogEntrySchema } from "./host-log.ts";
+import { effectDecoder } from "@pe/host-contracts/decoders";
+import { RunRef, SessionView } from "./pea-session.ts";
+import { receiptSchema } from "./receipts.ts";
 
-/** Portable transcript snapshot. Sources retain the exact durable bytes, including tool results. */
+/** The session transcript and its Pe receipts, joined by run identity. */
 export const threadExportSchema = z.object({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.literal(2),
   kind: z.literal("pea-thread"),
   capturedAt: z.iso.datetime(),
-  threadId: z.string(),
-  lastSeq: z.number().int().nonnegative(),
-  /** Retained delivery history at this capture; full transcript bytes remain below. */
-  hostLog: z.object({
-    cursor: z.number().int().nonnegative(),
-    gap: z.boolean(),
-    entries: z.array(hostLogEntrySchema),
-  }),
-  metadata: z.record(z.string(), z.unknown()),
-  events: z.array(harnessEventSchema),
-  sources: z.array(
+  threadId: z.string().min(1),
+  session: effectDecoder(Schema.toEncoded(SessionView)),
+  runs: z.array(
     z.object({
-      path: z.enum(["meta.json", "events.jsonl"]),
-      present: z.boolean(),
-      sha256: z.string().regex(/^[0-9a-f]{64}$/),
-      bytesBase64: z.string(),
+      ref: effectDecoder(Schema.toEncoded(RunRef)),
+      receipts: z.array(receiptSchema),
     }),
   ),
+  unboundReceipts: z.array(receiptSchema),
 });
 export type ThreadExport = z.infer<typeof threadExportSchema>;

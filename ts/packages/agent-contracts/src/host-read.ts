@@ -63,7 +63,7 @@ export function hostRead<K extends string, D>(
                 target: direct?.success
                   ? direct.data
                   : bound.kind === "document"
-                    ? bound.ref
+                    ? bound.key
                     : bound,
               }
             : args,

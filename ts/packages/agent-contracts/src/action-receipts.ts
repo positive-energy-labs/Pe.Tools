@@ -9,7 +9,6 @@ import { documentKeySchema } from "./document-key.ts";
 import { guardedActSchema, holdOriginSchema } from "./guards.ts";
 export { nativeProcessSchema, type NativeProcess } from "./native-process.ts";
 import {
-  retainedDocumentRefSchema,
   retainedOriginalTargetSchema,
   retainedWorkKeySchema,
   retainedBasisSchema,
@@ -38,8 +37,6 @@ export const scriptHoldResultSchema = z.object({
     .nullish(),
 });
 export {
-  retainedDocumentRefSchema,
-  type RetainedDocumentRef,
   retainedOriginalTargetSchema,
   type RetainedOriginalTarget,
   retainedWorkKeySchema,
@@ -57,33 +54,14 @@ export const receiptTargetSchema = z.union([
 ]);
 export type ReceiptTarget = ExecutionTarget | z.infer<typeof unavailableOriginalTargetSchema>;
 export { sameReceiptWork } from "./receipt-work.ts";
-export const receiptDocumentTargetSchema = z.union([
-  executionTargetSchema.options[3],
-  z.strictObject({
-    kind: z.literal("unavailable-original"),
-    original: z.strictObject({
-      kind: z.literal("document"),
-      ref: retainedDocumentRefSchema,
-    }),
-  }),
-]);
+/** A document receipt target: the key it was admitted on, with the fence when it was an act. */
+export const receiptDocumentTargetSchema = executionTargetSchema.options[3];
 export type ReceiptDocumentTarget = z.infer<typeof receiptDocumentTargetSchema>;
-/** Captures and receipts share one read projection; neither resolves a label. */
-export function projectRetainedDocument(
-  ref: z.infer<typeof retainedDocumentRefSchema>,
-): ReceiptDocumentTarget {
-  const target = { kind: "document" as const, ref };
-  const fresh = executionTargetSchema.options[3].safeParse(target);
-  return fresh.success ? fresh.data : { kind: "unavailable-original", original: target };
-}
 export function projectReceiptTarget(original: RetainedOriginalTarget): ReceiptTarget {
   // A restored row is the target it was admitted with: its exact key and fence are the act a
-  // recovered step carries (owner ruling 5). Only an unreadable ref becomes unavailable.
+  // recovered step carries (owner ruling 5). Only a retained session incarnation is unavailable.
   const fresh = executionTargetSchema.safeParse(original);
-  if (fresh.success) return fresh.data;
-  return original.kind === "document"
-    ? projectRetainedDocument(original.ref)
-    : { kind: "unavailable-original", original };
+  return fresh.success ? fresh.data : { kind: "unavailable-original", original };
 }
 export const receiptWorkBindingSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("work"), key: workKeySchema }),
