@@ -12,6 +12,9 @@ import { fixtureNative } from "./fixture-native.ts";
 import { approvedPea } from "./callers.ts";
 import { localRead } from "@pe/host-internal/reads/local";
 import { readLocal } from "../src/local-inputs.ts";
+import { canonicalDo } from "./canonical-do-fixture.mjs";
+import { peRoutes } from "@pe/mcps/product-catalog";
+import { randomUUID } from "node:crypto";
 
 test("the bridge-free compose reader is available without catalog intent and refuses to resolve native directives", async () => {
   expect(() => localRead("pod.member.compose")).not.toThrow();
@@ -31,6 +34,9 @@ test("Pea composes a Pod member draft through actions and reads the composed res
   const native = await fixtureNative(root);
   const caller = approvedPea("compose-door");
   const door = native.actions();
+  const base = "http://compose.test";
+  const act = canonicalDo(base);
+  const actionId = randomUUID();
   const requests: { path: string; status: number }[] = [];
   try {
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
@@ -45,11 +51,13 @@ test("Pea composes a Pod member draft through actions and reads the composed res
           capabilities: buildCapabilities({ ops: [], routes: [], packages: [], skills: [] }),
         });
       if (path === "/ops") return Response.json({ operations: tsOnlyOperationCatalog });
-      const response = await door.request(request, caller);
+      const response = await (path === peRoutes["capabilities.act"].path
+        ? act(request)
+        : door.request(request, caller));
       requests.push({ path, status: response.status });
       return response;
     });
-    await withInvocationContext({ caller, hostBaseUrl: "http://compose.test" }, async () => {
+    await withInvocationContext({ caller, hostBaseUrl: base }, async () => {
       const content = JSON.stringify({
         $schema: "/schemas/settings/Example/member.json",
         width: 3,
@@ -57,6 +65,7 @@ test("Pea composes a Pod member draft through actions and reads the composed res
       const result = await peDo.execute(
         peDo.inputSchema.parse({
           key: "op:pod.member.compose",
+          actionId,
           timeoutSeconds: 30,
           input: {
             pod: "example",
@@ -72,7 +81,7 @@ test("Pea composes a Pod member draft through actions and reads the composed res
         { agent: { toolCallId: "compose-member" } },
       );
       expect(result, JSON.stringify({ result, requests })).toMatchObject({ ok: true });
-      const receipt = await readAction("compose-member", "http://compose.test");
+      const receipt = await readAction(actionId, base);
       expect(receipt).toMatchObject({
         state: "succeeded",
         result: {
@@ -82,6 +91,7 @@ test("Pea composes a Pod member draft through actions and reads the composed res
         },
       });
       expect(requests).toContainEqual({ path: "/actions", status: 200 });
+      expect(await native.journal.list()).toHaveLength(1);
       expect(requests.some((request) => request.path === "/call")).toBe(false);
     });
   } finally {
