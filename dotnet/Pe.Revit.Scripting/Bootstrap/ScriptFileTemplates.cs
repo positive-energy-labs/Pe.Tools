@@ -89,7 +89,7 @@ internal static class ScriptFileTemplates {
 
         ## Entrypoints are buttons
 
-        Every entrypoint declared in `{{ProductPathNames.PodManifestFileName}}` is a button on the Scripts tab of Revit's Do palette, with two actions: run safe (document changes discarded) and run full (kept). The palette rebuilds its list each time it is summoned, so a new entrypoint appears without restarting Revit, and it runs in-process on the Revit lane even when Pea is closed and the host is disconnected.
+        Revit's Do palette reads declared entrypoints from the connected host. On the Scripts tab, run safe to discard document changes or run full to use the declared mode (WriteTransaction when undeclared). A declared ReadOnly entrypoint discards changes in both modes.
 
         The entrypoint `name` and `description` are the button's label and subtitle; the pod `name` is the filter pill. Write all three for the practitioner who presses the button. An entrypoint with no `name` shows its raw id, and a pod whose `{{ProductPathNames.PodManifestFileName}}` fails validation shows no buttons at all.
 
@@ -99,7 +99,7 @@ internal static class ScriptFileTemplates {
 
         A run writes nothing into the pod. A pod can sit in a home that other people share, and output is never published.
 
-        `state/Runs/{{ProductPathNames.PodlessRunsDirectoryName}}/` holds the runs of scripts that came from no pod, one folder per run. `state/Runs/{{ProductPathNames.ModuleOutputDirectoryName}}/` holds the files the pod-less Do palette tasks write for you to open. `state/Runs/{{RevitScriptingStorageLocations.InlineTraceDirectoryName}}/` holds the source of each inline snippet that ran.
+        `state/Runs/{{ProductPathNames.PodlessRunsDirectoryName}}/` holds the runs of scripts that came from no pod, one folder per run. `state/Runs/{{RevitScriptingStorageLocations.InlineTraceDirectoryName}}/` holds the source of each inline snippet that ran.
 
         ## Where to work
 
@@ -157,7 +157,7 @@ internal static class ScriptFileTemplates {
         Authoring contract:
 
         - Put durable scripts under `{{ScriptingWorkspaceLayout.SourceDirectoryName}}/` as normal C# files and declare each runnable one in `{{ProductPathNames.PodManifestFileName}}` under `entrypoints`.
-        - Every declared entrypoint is a button on the Scripts tab of Revit's Do palette, with a safe action (changes discarded) and a full action (changes kept). Its `name` and `description` are the button label and subtitle, so write them for whoever presses the button. A pod whose `{{ProductPathNames.PodManifestFileName}}` fails validation shows no buttons at all.
+        - Every declared entrypoint is a row on the Scripts tab of Revit's Do palette, with a safe action (changes discarded) and a full action (uses the declared mode, or WriteTransaction if undeclared). Its `name` and `description` are the label and subtitle. The host catalog includes entrypoints from admitted Pods.
         - Outside the palette, run an entrypoint with `pea script execute --source-path src/MyScript.cs`.
         - Each entrypoint source file must contain exactly one non-abstract `PeScriptContainer`; helper `src/**/*.cs` files compile alongside but are not runnable.
         - Inline snippets may be Execute-body statements with optional leading `using` directives, or a full `PeScriptContainer` class.

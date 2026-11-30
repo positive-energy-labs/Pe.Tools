@@ -2,158 +2,194 @@ using Autodesk.Revit.Attributes;
 using Autodesk.Revit.UI;
 using Pe.App.Analytics;
 using Pe.App.Commands.Palette.CommandPalette;
-using Pe.App.Commands.Palette.ScriptPalette;
-using Pe.Revit.Scripting.Pods;
+using Pe.App.Host;
+using Pe.Revit.Global.Services.Document;
+using Pe.Revit.Loader.Documents;
 using Pe.Revit.Ui.Core;
 using Pe.Revit.Ui.Core.Services;
-using Pe.Shared.HostContracts.Scripting;
+using Pe.Revit.Ui.ViewModels;
 using Pe.Shared.StorageRuntime;
 using Serilog;
-using System.Diagnostics;
-using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Threading;
+using PaletteControl = Pe.Revit.Ui.Components.Palette;
 
 namespace Pe.App.Commands.Palette;
 
-/// <summary>
-///     The "Do" palette brings Revit commands and Pod scripts together.
-///     Tabs are type-erased over <see cref="IPaletteListItem" /> so heterogeneous item
-///     types coexist; each tab's action casts back to its own type.
-/// </summary>
 [Transaction(TransactionMode.Manual)]
 public class CmdPltCommands : IExternalCommand {
     internal const string Title = "Do";
 
-    public Result Execute(
-        ExternalCommandData commandData,
-        ref string message,
-        ElementSet elementSet
-    ) => Show(commandData.Application);
+    public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) =>
+        Show(commandData.Application);
 
     internal static Result Show(UIApplication uiapp) {
-        try {
-            // Docked palette acts like a command line: the ribbon shortcut summons + focuses it.
-            if (PaletteDock.TrySummonDocked(Title))
-                return Result.Succeeded;
-
-            var persistence = StorageClient.Default.Module(nameof(CmdPltCommands));
-
-            var commandHelper = new PostableCommandHelper(persistence);
-
-            var window = PaletteFactory.Create(Title,
-                new PaletteOptions<IPaletteListItem> {
-                    Persistence = (persistence, item => item switch {
-                        PostableCommandItem c => c.Command.Value,
-                        PodScriptTaskItem p => p.Id,
-                        _ => item.TextPrimary
-                    }),
-                    SearchConfig = SearchConfig.PrimaryAndSecondary(),
-                    Tabs = [
-                        new TabDefinition<IPaletteListItem>(
-                            "Commands",
-                            () => BuildSelectableItems(commandHelper.GetAllCommands()),
-                            new PaletteAction<IPaletteListItem> {
-                                Name = "Execute",
-                                Execute = item => {
-                                    if (item is not PostableCommandItem command) return;
-                                    var (success, error) = Revit.Global.Lib.Commands.Execute(uiapp, command.Command);
-                                    RevitReceipts.PaletteAction(ReceiptPaletteTab.Commands, success);
-                                    if (error is not null) Log.Error(error, "Palette command failed.");
-                                    if (success) commandHelper.UpdateCommandUsage(command.Command);
-                                },
-                                CanExecute = item => item is PostableCommandItem command &&
-                                                     Revit.Global.Lib.Commands.IsAvailable(uiapp, command.Command)
-                            }
-                        ),
-                        new TabDefinition<IPaletteListItem>(
-                            "Scripts",
-                            BuildPodScriptItems,
-                            new PaletteAction<IPaletteListItem> {
-                                Name = "Run — safe (changes discarded)",
-                                Execute = item => {
-                                    if (item is not PodScriptTaskItem pod) return;
-                                    RevitReceipts.PaletteAction(ReceiptPaletteTab.Scripts, mode: ReceiptPaletteMode.ReadOnly);
-                                    PodScriptRunner.Run(uiapp, pod, full: false);
-                                }
-                            },
-                            new PaletteAction<IPaletteListItem> {
-                                Name = "Run — full (can modify model)",
-                                Execute = item => {
-                                    if (item is not PodScriptTaskItem pod) return;
-                                    // A declared ReadOnly entrypoint is a read here too; the receipt says what ran.
-                                    RevitReceipts.PaletteAction(ReceiptPaletteTab.Scripts,
-                                        mode: pod.Entrypoint.RunMode(full: true) == ScriptPermissionMode.ReadOnly
-                                            ? ReceiptPaletteMode.ReadOnly : ReceiptPaletteMode.Write);
-                                    PodScriptRunner.Run(uiapp, pod, full: true);
-                                }
-                            }
-                        ) { FilterKeySelector = item => (item as PodScriptTaskItem)?.PodName ?? string.Empty }
-                    ]
-                });
-            window.Show();
-
-            return Result.Succeeded;
-        } catch (Exception ex) {
-            Log.Error(ex, "Error opening command palette.");
-            throw new InvalidOperationException($"Error opening command palette: {ex.Message}");
-        }
+        if (!PaletteDock.TrySummonDocked(Title))
+            new CatalogPalette(uiapp).Show();
+        return Result.Succeeded;
     }
 
-    /// <summary>
-    ///     Every entrypoint of every valid pod becomes a palette item. Invalid pods are skipped
-    ///     here (the CLI/agent `pod.list` surface reports their diagnostics).
-    /// </summary>
-    private static IEnumerable<IPaletteListItem> BuildPodScriptItems() =>
-        new ScriptPodPreparationService().List()
-            .OfType<PreparedPod>()
-            .SelectMany(pod => pod.Manifest.Entrypoints.Select(entrypoint => (IPaletteListItem)new PodScriptTaskItem {
-                Key = pod.Contributions.Single(row => row.Kind == "script" && row.MemberPath == entrypoint.SourcePath).Key,
-                PodId = pod.Manifest.Id,
-                WorkspaceKey = System.IO.Path.GetFileName(pod.Folder),
-                PodName = pod.Manifest.Name,
-                Entrypoint = entrypoint
-            }));
+    private sealed class CatalogPalette(UIApplication uiapp) {
+        private readonly IDocumentTracker? _documents = DocumentTrackerAccessor.Current;
+        private readonly DispatcherTimer _probe = new() { Interval = TimeSpan.FromMilliseconds(750) };
+        private CapabilityPaletteItem[] _rows = [];
+        private CapabilityTarget? _target;
+        private CancellationTokenSource? _scope;
+        private PaletteControl _palette = null!;
+        private PaletteViewModel<CapabilityPaletteItem> _viewModel = null!;
+        private bool _busy;
+        private bool _probing;
+        private long _retryAt;
 
-    private static List<IPaletteListItem> BuildSelectableItems(IEnumerable<PostableCommandItem> commandItems) {
-        var selectableItems = new List<IPaletteListItem>();
+        internal void Show() {
+            var window = PaletteFactory.Create(Title, new PaletteOptions<CapabilityPaletteItem> {
+                Persistence = (StorageClient.Default.Module(nameof(CmdPltCommands)), item => item.Key),
+                SearchConfig = SearchConfig.AllFields(),
+                Tabs = [
+                    new("Actions", () => this._rows.Where(item => item.Kind != "script"),
+                        this.Action("Run")),
+                    new("Scripts", () => this._rows.Where(item => item.Kind == "script"),
+                        this.Action("Run safe (discard changes)", "safe"),
+                        this.Action("Run full (use declared mode)", "full", ModifierKeys.Control)) {
+                        FilterKeySelector = item => item.Row.Package?.Id ?? string.Empty
+                    }
+                ]
+            });
+            this._palette = (PaletteControl)window.ContentControl!;
+            this._viewModel = (PaletteViewModel<CapabilityPaletteItem>)this._palette.DataContext;
+            this._palette.IsVisibleChanged += this.OnVisibilityChanged;
+            this._probe.Tick += this.OnProbe;
+            window.Show();
+        }
 
-        foreach (var item in commandItems) {
-            if (string.IsNullOrEmpty(item.Name) || !item.Name.Contains(';')) {
-                var normalizedItem = item;
-                if (!string.IsNullOrEmpty(item.Name) && item.Name.Contains(':')) {
-                    normalizedItem = new PostableCommandItem {
-                        Command = item.Command,
-                        Name = Regex.Replace(item.Name, ":(?! )", ": "),
-                        UsageCount = item.UsageCount,
-                        LastUsed = item.LastUsed,
-                        Shortcuts = [.. item.Shortcuts],
-                        Paths = [.. item.Paths],
-                        ImageSource = item.ImageSource
-                    };
-                }
+        private PaletteAction<CapabilityPaletteItem> Action(string name, string? mode = null,
+            ModifierKeys modifiers = ModifierKeys.None) => new() {
+            Name = name,
+            Modifiers = modifiers,
+            CanExecute = item => item.Refusal is null,
+            ExecuteOnUiAsync = item => this.ActAsync(item, mode)
+        };
 
-                selectableItems.Add(normalizedItem);
-                continue;
-            }
-
-            // Split name on semicolons and create separate items for each
-            var names = item.Name.Split(';')
-                .Select(n => n.Trim())
-                .Where(n => !string.IsNullOrEmpty(n))
-                .Select(n => Regex.Replace(n, ":(?! )", ": "));
-
-            foreach (var name in names) {
-                selectableItems.Add(new PostableCommandItem {
-                    Command = item.Command,
-                    Name = name,
-                    UsageCount = item.UsageCount,
-                    LastUsed = item.LastUsed,
-                    Shortcuts = [.. item.Shortcuts],
-                    Paths = [.. item.Paths],
-                    ImageSource = item.ImageSource
-                });
+        private void OnVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args) {
+            if ((bool)args.NewValue) {
+                this._viewModel.StatusText = "Connecting to the host…";
+                if (this._documents is not null) this._documents.ViewActivated += this.OnViewActivated;
+                this._probe.Start();
+                this.OnProbe(this, EventArgs.Empty);
+            } else {
+                this._probe.Stop();
+                if (this._documents is not null) this._documents.ViewActivated -= this.OnViewActivated;
+                this.ClearScope();
+                this._target = null;
             }
         }
 
-        return selectableItems;
+        private void OnViewActivated(TrackedDocument document, ElementId view) =>
+            this.ObserveTarget(CapabilityTarget.Capture(uiapp));
+
+        private async void OnProbe(object? sender, EventArgs args) {
+            if (this._probing) return;
+            this._probing = true;
+            try {
+                // Poll for bridge startup, reconnect, and scope changes that do not activate a view.
+                await PaletteThreading.RunRevitAsync(() => {
+                    if (this._palette.IsVisible) this.ObserveTarget(CapabilityTarget.Capture(uiapp));
+                    return true;
+                }, CancellationToken.None);
+            } catch (Exception ex) {
+                Log.Debug(ex, "Could not observe the Do palette target.");
+            } finally {
+                this._probing = false;
+            }
+        }
+
+        private void ObserveTarget(CapabilityTarget target) {
+            if (target == this._target && (this._retryAt == 0 || Environment.TickCount64 < this._retryAt)) return;
+            this.ClearScope();
+            this._target = target;
+            if (target.Session is null) {
+                this._viewModel.StatusText = "Waiting for the host to connect and identify this Revit target…";
+                return;
+            }
+
+            this._viewModel.StatusText = "Loading actions…";
+            this._scope = new();
+            var ct = this._scope.Token;
+            // HTTP must start after the Revit callback returns. The host can call back into that queue.
+            _ = this._palette.Dispatcher.InvokeAsync(() => this.LoadAsync(target, ct));
+        }
+
+        private void ClearScope() {
+            this._scope?.Cancel();
+            this._scope?.Dispose();
+            this._scope = null;
+            this._busy = false;
+            this._retryAt = 0;
+            this._rows = [];
+            this._viewModel.RefreshItems();
+        }
+
+        private async Task LoadAsync(CapabilityTarget target, CancellationToken ct) {
+            try {
+                if (ct.IsCancellationRequested) return;
+                var catalog = await CapabilityCatalogClient.FindAsync(target, ct);
+                if (!await this.IsCurrentAsync(target, ct)) return;
+                this._rows = catalog.Where(row => row.Kind is "op" or "script" or "page" or "tool" or "revit")
+                    .Select(row => new CapabilityPaletteItem(row, target, ct)).ToArray();
+                this._viewModel.RefreshItems();
+                this._viewModel.StatusText = this._rows.Length == 0 ? "No actions for this target." : string.Empty;
+            } catch (Exception ex) {
+                if (ct.IsCancellationRequested) return;
+                this._viewModel.StatusText = $"Could not load actions. {ex.Message}";
+                this._retryAt = Environment.TickCount64 + 5_000;
+                Log.Warning(ex, "Do palette catalog read failed.");
+            }
+        }
+
+        private async Task ActAsync(CapabilityPaletteItem item, string? mode) {
+            if (this._busy || this._scope is not { } scope || this._target is not { } target ||
+                item.Refusal is not null || !this._rows.Contains(item)) return;
+            this._busy = true;
+            var ct = scope.Token;
+            this._viewModel.StatusText = $"Running {item.TextPrimary}…";
+            try {
+                if (!await this.IsCurrentAsync(target, ct)) return;
+                var outcome = await CapabilityCatalogClient.ActAsync(item.Key, target, ct, mode);
+                if (!await this.IsCurrentAsync(target, ct)) return;
+                this._viewModel.StatusText = Describe(item, outcome);
+                if (item.Kind == "revit")
+                    RevitReceipts.PaletteAction(ReceiptPaletteTab.Commands, outcome.Kind == "posted");
+                if (item.Kind == "script")
+                    RevitReceipts.PaletteAction(ReceiptPaletteTab.Scripts,
+                        mode: mode != "full" || item.Row.Mode == "ReadOnly" ? ReceiptPaletteMode.ReadOnly : ReceiptPaletteMode.Write);
+            } catch (Exception ex) {
+                if (ct.IsCancellationRequested) return;
+                this._viewModel.StatusText = ex.Message;
+                Log.Warning(ex, "Do palette action failed for {CapabilityKey}", item.Key);
+            } finally {
+                if (!ct.IsCancellationRequested) this._busy = false;
+            }
+        }
+
+        private async Task<bool> IsCurrentAsync(CapabilityTarget target, CancellationToken ct) {
+            if (ct.IsCancellationRequested) return false;
+            var active = await PaletteThreading.RunRevitAsync(() => CapabilityTarget.Capture(uiapp), ct);
+            return !ct.IsCancellationRequested && this._palette.IsVisible && target == active;
+        }
+
+        private static string Describe(CapabilityPaletteItem item, CapabilityActOutcome outcome) {
+            var receipt = outcome.Result?.Receipt;
+            return outcome.Kind switch {
+                "refused" => outcome.Reason ?? "The host refused this action.",
+                "posted" => $"Posted {item.TextPrimary}.",
+                "opened" => outcome.TryOpen() ? $"Opened {item.TextPrimary}." : "Could not open the destination in the browser.",
+                "executed" when receipt is null => $"Completed {item.TextPrimary}.",
+                "executed" when (string?)receipt["state"] == "succeeded" =>
+                    $"Completed {item.TextPrimary}. Receipt {(string?)receipt["id"]}",
+                "executed" => $"{(string?)receipt["error"] ?? (string?)receipt["state"]}. Receipt {(string?)receipt["id"]}",
+                _ => "The host returned an unrecognized action outcome."
+            };
+        }
     }
 }

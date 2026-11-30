@@ -1,8 +1,6 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
-using Pe.Shared.StorageRuntime;
 using Pe.App.Commands.FamilyFoundry.FamilyFoundryUi;
-using Pe.App.Commands.Palette.CommandPalette;
 using Pe.App.Commands.Palette.FamilyPalette;
 using Pe.App.Commands.Palette.ViewPalette;
 using Pe.Revit.Tasks;
@@ -67,8 +65,6 @@ internal static class PalettePerformanceProbe {
                 await Measure("families", iteration, () => new FilteredElementCollector(doc)
                     .OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>().Select(s => new UnifiedFamilyItem(s)).ToList(),
                     "Alpha", output, verify);
-                await Measure("commands", iteration, () => new PostableCommandHelper(
-                    StorageClient.Default.Module("CmdPltCommands")).GetAllCommands(), "view", output, verify);
             }
         } finally {
             await PaletteThreading.RunRevitAsync(() => doc.Close(false), CancellationToken.None);

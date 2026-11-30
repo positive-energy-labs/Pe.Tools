@@ -31,7 +31,8 @@ public record RuntimeStatus(
 public static class HostRuntime {
     private static readonly object Sync = new();
     private static BridgeAgent? _agent;
-    internal static string? SessionId => _agent?.SessionId;
+    /// <summary>The registered host bridge session, while connected.</summary>
+    public static string? ConnectedSessionId => _agent is { IsConnected: true } agent ? agent.SessionId : null;
     private static BridgeConnectionOptions? _connectionOptions;
     private static SettingsRuntimeRegistry? _moduleRegistry;
     private static RevitTaskQueue? _revitTaskQueue;
