@@ -29,6 +29,17 @@ type NativeWindow = Window & {
     webview?: NativeWebView;
   };
 };
+declare global {
+  interface Window {
+    /** Set by the Revit WebView before any script runs (`ToolbarWebViews`). */
+    __PE_SURFACE__?: unknown;
+  }
+}
+
+/** A Revit host names its surface; every other shell is read from the route and the display mode. */
+export function revitSurface(signal: unknown): "revit-strip" | "revit-pane" | null {
+  return signal === "revit-strip" || signal === "revit-pane" ? signal : null;
+}
 
 export interface SurfaceHost {
   surface: AppSurface;
@@ -162,7 +173,9 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   const titlebarArea = native || shell === "tray" ? null : browserArea;
   const overlay = titlebarArea !== null;
   const open = useCallback(openFullWindow, []);
-  const surface: AppSurface = shell === "tray" ? "tray" : standalone || overlay ? "pwa" : "web";
+  const surface: AppSurface =
+    revitSurface(window.__PE_SURFACE__) ??
+    (shell === "tray" ? "tray" : standalone || overlay ? "pwa" : "web");
   const local = SURFACE_SHELLS[surface].routes !== "all";
   const localHref = useRouterState({ select: (state) => (local ? state.location.href : "") });
   useEffect(() => {

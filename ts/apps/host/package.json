@@ -49,6 +49,7 @@
     "@modelcontextprotocol/client": "catalog:",
     "@types/node": "^25.6.2",
     "gunshi": "^0.29.5",
+    "jsdom": "^28.1.0",
     "playwright-core": "1.60.0",
     "typescript": "^6.0.3",
     "vite-plus": "catalog:"

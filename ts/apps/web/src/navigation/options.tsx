@@ -30,7 +30,7 @@ const appearanceOptions: readonly SettingsOption[] = [
     label: "Theme",
     scope: "user",
     kind: "choice",
-    surfaces: ["web", "pwa", "tray"],
+    surfaces: ["web", "pwa", "tray", "revit-pane"],
     projections: ["quick", "form"],
     choices: [
       { value: "light", label: "Light", title: "Use the light theme" },
