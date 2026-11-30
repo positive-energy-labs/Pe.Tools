@@ -1,6 +1,6 @@
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { expect, test } from "vite-plus/test";
-import { Layer } from "effect";
+import { Effect, Layer } from "effect";
 import { HttpServer } from "effect/http";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -12,6 +12,55 @@ import { pagesRoute } from "../src/pages-route.ts";
 import { readProjectCatalogs } from "./project-home-fixture.ts";
 import { projectFixture } from "./project-home-fixture.ts";
 import { createContributionContent } from "../src/pe-routes.ts";
+import { detachedBridge, sessionView } from "./effect-test.ts";
+import { ActionJournalService } from "../src/receipt-services.ts";
+import { serveRoutes } from "./real-server.ts";
+
+test("native strip navigation serves the scoped Page while browser navigation opens Bind", async ({
+  onTestFinished,
+}) => {
+  const f = await projectFixture(false);
+  const page = join(f.project, "Pages", "strip-test");
+  await mkdir(page, { recursive: true });
+  await writeFile(join(page, "index.html"), "<title>Scoped strip Page</title>");
+  const server = await serveRoutes(
+    pagesRoute().pipe(Layer.provide(ActionJournalService.live(null))),
+    detachedBridge({
+      list: Effect.succeed([
+        sessionView({
+          sessionId: f.session,
+          connected: true,
+          state: {
+            openDocuments: [
+              { key: f.target.key, openId: "selected-open", projectHome: "Projects/Example" },
+            ],
+          },
+        }),
+      ]),
+    }),
+  );
+  onTestFinished(() => server.close());
+  const navigate = (path: string, surface?: string, session = f.session) =>
+    fetch(`${server.base}${path}?${new URLSearchParams({ target: f.target.key, session })}`, {
+      redirect: "manual",
+      headers: {
+        accept: "text/html",
+        "sec-fetch-dest": "document",
+        "sec-fetch-site": "none",
+        ...(surface && { "x-pe-surface": surface }),
+      },
+    });
+  const strip = await navigate("/pages/strip-test/", "revit-strip");
+  expect(strip.status).toBe(200);
+  expect(strip.headers.get("content-type")).toContain("text/html");
+  expect(await strip.text()).toContain("<title>Scoped strip Page</title>");
+  const browser = await navigate("/pages/strip-test/");
+  expect(browser.status).toBe(302);
+  expect(browser.headers.get("location")).toMatch(/^\/bind\?/);
+  expect((await navigate("/pages/strip-test/", "revit-strip", "closed-session")).status).toBe(404);
+  expect((await navigate("/pages/strip-test/index.html", "revit-strip")).status).toBe(302);
+  expect((await navigate("/pages/missing/", "revit-strip")).status).toBe(404);
+});
 
 test("Pages and the Catalogs reading read the target document's project home", async () => {
   const f = await projectFixture(false, () =>

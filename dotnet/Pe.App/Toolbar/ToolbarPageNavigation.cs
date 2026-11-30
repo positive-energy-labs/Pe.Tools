@@ -1,6 +1,9 @@
 namespace Pe.App.Toolbar;
 
 internal static class ToolbarPageNavigation {
+    internal static bool IsCanonicalPage(Uri destination) =>
+        destination.AbsolutePath.Split('/') is ["", "pages", { Length: > 0 }, ""];
+
     internal static bool MatchesHostedPage(Uri? source, Uri? destination) =>
         source is { IsAbsoluteUri: true } && destination is { IsAbsoluteUri: true } &&
         string.Equals(source.Scheme, destination.Scheme, StringComparison.OrdinalIgnoreCase) &&

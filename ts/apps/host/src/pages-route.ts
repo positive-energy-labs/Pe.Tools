@@ -1322,6 +1322,10 @@ export function createPagesHandler(
     if (
       request.method === "GET" &&
       request.headers.get("sec-fetch-dest") === "document" &&
+      // The native strip mounts the canonical Page beside its own control.
+      !(
+        request.headers.get("x-pe-surface") === "revit-strip" && url.pathname === `/pages/${slug}/`
+      ) &&
       (rest.length === 0 || (rest.length === 1 && rest[0] === "index.html"))
     )
       return new Response(null, {

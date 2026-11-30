@@ -6,6 +6,14 @@ namespace Pe.Shared.Tests;
 public sealed class ToolbarPageNavigationTests {
     private static readonly Uri Destination = new("http://localhost:5180/pages/foo?view=1#top");
 
+    [TestCase("/pages/Mine.Page/", true)]
+    [TestCase("/pages/project-pod--strip/?target=project-one", true)]
+    [TestCase("/bind/", false)]
+    [TestCase("/pages/", false)]
+    [TestCase("/pages/foo/index.html", false)]
+    public void Strip_navigation_marks_only_canonical_page_addresses(string path, bool expected) =>
+        Assert.That(ToolbarPageNavigation.IsCanonicalPage(new Uri(Destination, path)), Is.EqualTo(expected));
+
     [TestCase("http://localhost:5180/pages/foo/", true)]
     [TestCase("HTTP://LOCALHOST:5180/pages/foo", true)]
     [TestCase("http://localhost:5180/pages/foo?view=2#bottom", true)]
