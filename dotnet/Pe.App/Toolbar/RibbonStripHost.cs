@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using UIApplication = Autodesk.Revit.UI.UIApplication;
 
 namespace Pe.App.Toolbar;
@@ -23,6 +24,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     private readonly RibbonPanel _panel;
     private RibbonTab? _tab;
     private HwndSource? _window;
+    private RibbonHwndVisibility? _visibility;
     private DockPanel? _layout;
     private FrameworkElement? _leadingControl;
     private Uri? _destination;
@@ -64,12 +66,20 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     }
 
     internal void FitWidth() {
+        double width = StripWidth;
         if (this._destination is null && this._leadingControl is { } control) {
             control.Measure(new Size(StripWidth, StripHeight));
-            this.Width = Math.Ceiling(control.DesiredSize.Width);
-        } else {
-            this.Width = StripWidth;
+            width = Math.Ceiling(control.DesiredSize.Width);
         }
+        if (this.Width == width) return;
+        this.Width = width;
+        // Revit sizes an item's container from RibbonItem.Width only when it creates the container, so a built strip
+        // keeps its first width. Re-inserting the item makes the ribbon create a new container (and window) at this one.
+        if (this._window is null || this._panel.Source is not { } source || source.Items.IndexOf(this) is not (>= 0 and var at))
+            return;
+        this.ReleaseWindow();
+        source.Items.RemoveAt(at);
+        source.Items.Insert(at, this);
     }
 
     internal Task<bool> FocusPageAsync(UIApplication app, CapabilityTarget target, nint revitWindow) {
@@ -138,6 +148,11 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         window.RootVisual = layout;
         AddLeadingControl(layout, this._leadingControl);
         this.UpdatePage();
+        // The ribbon attaches its host for this window after this returns.
+        this._owner.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => {
+            if (this._window == window && this._visibility is null && ComponentManager.Ribbon is { } ribbon)
+                this._visibility = RibbonHwndVisibility.Adopt(ribbon, window.Handle);
+        });
         return new HandleRef(this, window.Handle);
     }
 
@@ -232,6 +247,8 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     private void ReleaseWindow() {
         var window = this._window;
         this._window = null;
+        this._visibility?.Dispose();
+        this._visibility = null;
         this.ReleasePage();
         this._layout?.Children.Clear();
         this._layout = null;
