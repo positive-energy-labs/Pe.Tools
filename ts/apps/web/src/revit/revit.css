@@ -868,6 +868,18 @@
   padding: 3px 6px;
   flex: 1;
 }
+/* A live page fills the panel body at the WebView2 strip's 68px; the page owns its own scroll. */
+.rv-panel-frame {
+  flex: 1;
+  display: flex;
+}
+.rv-panel-frame > iframe {
+  border: 0;
+  display: block;
+  width: 240px;
+  height: 68px;
+  background: transparent;
+}
 .rv-panel-title {
   text-align: center;
   padding: 3px 8px;
