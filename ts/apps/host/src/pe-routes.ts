@@ -43,7 +43,7 @@ import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { normalizePeError } from "@pe/host-contracts/pe-api";
 import type { RequestIdentity as RequestIdentityKey } from "@pe/host-internal/request-contracts";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
-import { publishPeaSkills } from "@pe/mcps";
+import { publishPeaSkills, type CapabilityCatalogSource } from "@pe/mcps";
 import {
   Demand,
   observeResources,
@@ -150,7 +150,7 @@ export interface PeRoutesOptions {
   store?: RouteDocumentStore;
   navigation?: NavigationSources;
   turnElementNames?: (request: TurnElementNamesRequest) => Promise<TurnElementNamesObservation>;
-  capabilityCatalog?: { read(scope?: HostSessionScope): Promise<CapabilityCatalog> };
+  capabilityCatalog?: Pick<CapabilityCatalogSource, "read">;
   capabilityAct?: Pick<CapabilityActPorts, "hostBaseUrl" | "script" | "pages" | "postRevit">;
   podIconPackages?: (scope: HostSessionScope) => Promise<readonly AdmittedPackage[]>;
   revitCommandIcon?: (hash: string) => Buffer | null;
@@ -606,11 +606,19 @@ export function createPeRoutes(options: PeRoutesOptions) {
         if (!parsed.success)
           return json({ error: "Invalid catalog filters", diagnostics: parsed.error.issues }, 400);
         const { session, target, sdk, ...filters } = parsed.data;
-        const catalog = await options.capabilityCatalog.read({
-          bridgeSessionId: session,
-          documentKey: target,
-          session: sdk === undefined ? undefined : sdkSessionSelectionSchema.parse(JSON.parse(sdk)),
-        });
+        const catalog = await options.capabilityCatalog.read(
+          {
+            bridgeSessionId: session,
+            documentKey: target,
+            session:
+              sdk === undefined ? undefined : sdkSessionSelectionSchema.parse(JSON.parse(sdk)),
+          },
+          Boolean(
+            session &&
+            target &&
+            /(?:^|,)\s*no-cache\s*(?:,|$)/i.test(request.headers.get("cache-control") ?? ""),
+          ),
+        );
         // Open and recent documents are rows too, so every door's one search finds them to mention.
         const capabilities = [
           ...catalog.capabilities,

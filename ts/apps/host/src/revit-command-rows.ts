@@ -45,12 +45,13 @@ export function loadRevitCommandRows(
   cache: CommandCache,
   target: RevitCommandTarget | null,
   read: NativeCall<"revit.read.commands.list">,
+  revalidate = false,
 ): Promise<Catalog> {
   if (!target) return Promise.resolve(unavailable("No active Revit document is available."));
   const { session, key, fence } = target;
   const previous = cache.entries.get(session);
   const sameTarget = previous?.target.key === key && sameOpenFence(previous.target.fence, fence);
-  if (sameTarget && previous.expires > Date.now()) return previous.catalog;
+  if (!revalidate && sameTarget && previous.expires > Date.now()) return previous.catalog;
 
   const entry: Entry = {
     target,

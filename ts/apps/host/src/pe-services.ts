@@ -532,7 +532,7 @@ function* hostPeRoutes(
       ),
       (unsubscribe) => Effect.sync(unsubscribe),
     );
-  const revitCommands = async (scope: HostSessionScope) => {
+  const revitCommands = async (scope: HostSessionScope, revalidate: boolean) => {
     if (!bridge) return { rows: [], status: "Revit is disconnected." };
     const sessions = await runCallback(bridge.list);
     const targets = sessions.flatMap((session) => {
@@ -567,13 +567,17 @@ function* hostPeRoutes(
       ? documentActTargetSchema.safeParse({ key: document.key, fence: document.fence }).data
       : undefined;
     const target = act && selected ? { ...act, session: selected.session } : null;
-    return loadRevitCommandRows(commandCache, target, (operation, input, opening) =>
-      runCallback(
-        readBridge(bridge, opening, operation, input).pipe(
-          Effect.provideService(CatalogCommand, "route:capabilities.find"),
-          Effect.map((value) => nativeResponseSchema(operation).parse(value)),
+    return loadRevitCommandRows(
+      commandCache,
+      target,
+      (operation, input, opening) =>
+        runCallback(
+          readBridge(bridge, opening, operation, input).pipe(
+            Effect.provideService(CatalogCommand, "route:capabilities.find"),
+            Effect.map((value) => nativeResponseSchema(operation).parse(value)),
+          ),
         ),
-      ),
+      revalidate,
     );
   };
   const catalog = createCapabilityCatalogSource({
