@@ -316,7 +316,8 @@ export const peDo = createTool({
             : target && { kind: "sdk-session", selection: target },
       });
       const outcome = await createPeClient(base(), fetch).call("capabilities.act", { body });
-      if (outcome.kind === "refused") return { ...refuse(key, outcome.reason), refusal: outcome };
+      if (outcome.kind === "refused")
+        return { ...refuse(key, JSON.stringify({ refusal: outcome })), refusal: outcome };
       if (outcome.kind !== "executed") return { ok: true, key, result: outcome };
       const { result } = outcome;
       if (result.kind === "immediate") return { ok: true, key, result: result.data };
