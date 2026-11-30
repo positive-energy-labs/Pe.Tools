@@ -1,7 +1,4 @@
-import {
-  fixtureDocumentKey,
-  fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { Effect } from "effect";
 import { expect, test, vi } from "vite-plus/test";
 
@@ -22,23 +19,16 @@ const process = {
   processStartUtc: new Date(start).toISOString(),
   executable: "Revit.exe",
 };
-const act = {
-  key: fixtureDocumentKey("C:/probe.rvt"),
-  fence: fixtureFence({ openId: "open-1" }),
-};
 const attachment = {
-  sessionId: "session-1",
-  sdkSessionId: "pe.app-25",
   connected: true,
   processId: process.pid,
   processStartUtcUnixMs: start,
-  state: { openDocuments: [{ openId: "open-1", ...act }] },
 };
 const resources = (sockets = [attachment]) =>
   commandResources({ list: Effect.succeed(sockets) } as never, {} as never, async () => undefined);
 const dependency = {
   kind: "incarnation",
-  probe: { target: { kind: "document", ...act, session: attachment.sessionId }, process },
+  probe: { target: { kind: "document", key: fixtureDocumentKey("C:/probe.rvt") }, process },
   expected: true,
 } as never;
 const moments = ["admit", "authorize", "consented", "turn", "prepared", "step", "dispatch"];

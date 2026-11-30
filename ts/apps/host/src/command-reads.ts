@@ -14,7 +14,7 @@ import { onePackage, type AdmittedPackage } from "./packages.ts";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { resolveDocumentAct, sameOpenFence, type ActionReceipt } from "@pe/agent-contracts";
+import { sameOpenFence, type ActionReceipt } from "@pe/agent-contracts";
 import { refused } from "@pe/host-internal/command-executor";
 import { readBootstrapIdle, readBootstrapInstallation } from "./bootstrap.ts";
 import type { HostNativeRead } from "@pe/host-internal/native-read";
@@ -206,8 +206,9 @@ export function commandResources(
         case "incarnation": {
           // One gate runs at every async boundary of an action (about nine for a script), and the SDK
           // reading spawns `pe-revit session list --pid`. The SDK proves it at the first gate and at the last
-          // one before dispatch. Between them the selected bridge attachment proves the process and
-          // exact document lifetime. A missing moment is the strongest reading.
+          // one before dispatch. Between them a connected bridge attachment with the same pid and
+          // start time proves the process incarnation for a document target.
+          // A missing moment is the strongest reading.
           const sdkProof = moment === undefined || moment === "admit" || moment === "dispatch";
           const target = dependency.probe.target;
           const readProcess = (signal?: AbortSignal) =>
@@ -222,31 +223,18 @@ export function commandResources(
                 : readProcess())
             : dependency.probe.process;
           if (target.kind === "document") {
-            if (!target.session || !("fence" in target))
-              throw refused(
-                "The document dependency lacks a bound attachment and fence",
-                "missing",
-              );
-            const session = await runPods(
-              deps,
-              SdkSession.resolve(bridge, { session: target.session }).pipe(
-                Effect.orElseSucceed(() => undefined),
-              ),
-            );
+            const sockets = await runPods(deps, bridge.list);
             if (
-              !session?.connected ||
-              session.processId !== actual.pid ||
-              session.processStartUtcUnixMs !== Date.parse(actual.processStartUtc)
+              !sockets.some(
+                (socket) =>
+                  socket.connected &&
+                  socket.processId === actual.pid &&
+                  socket.processStartUtcUnixMs === Date.parse(actual.processStartUtc),
+              )
             )
-              throw refused(
+              throw Error(
                 "Original process incarnation or document lifetime is no longer available",
               );
-            const resolution = resolveDocumentAct(
-              { key: target.key, fence: target.fence },
-              session.state?.openDocuments ?? [],
-            );
-            if (resolution.kind !== "resolved")
-              throw refused("The bound document lifetime is no longer available", resolution.kind);
           } else if (target.kind === "session") {
             const session = await runPods(
               deps,
