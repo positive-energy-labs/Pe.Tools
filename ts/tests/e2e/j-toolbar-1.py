@@ -1,57 +1,63 @@
-"""J1: three distinct tier Pages on the Pe tab, then omit one tier."""
+"""J1: a fresh unset tier shows only its gear. Choose, then clear its Page."""
 
-from toolbar_journey import main, press_renderer, until
+from importlib import import_module
+
+from toolbar_journey import main, until
 
 TIERS = ("Firm", "Project", "Mine")
 
 
-def preview_panels(page):
-    return dict(page.dom(".rv-panel", """panel => {
-        const frame = panel.querySelector("iframe");
-        const marker = frame?.contentDocument?.querySelector("[data-toolbar-witness]");
-        return [frame?.title || panel.innerText.trim(), marker?.textContent ?? null];
-    }"""))
-
-
 def fixture(j):
-    page = j.browser("browser")
-    for phase in ("all", "unset"):
-        spec = j.config[phase]
-        page.open(spec["preview"])
-        observed = until(lambda: preview_panels(page) == spec["markers"] and spec["markers"],
-                         f"{phase} tier preview")
-        j.save(phase, observed)
+    import_module("j-toolbar-8").browser(j)
+
+
+def gear_name(tier):
+    return f"{tier} toolbar settings"
+
+
+def change_tier(native, tier, menu_item):
+    with native.foreground():
+        native.press(gear_name(tier), kind="ControlType.Button", renderer=True)
+        native.press(menu_item, kind="ControlType.MenuItem", renderer=True)
+
+
+def gear_only(j, native, tier):
+    gear = until(lambda: native.controls(tier) and native.controls(gear_name(tier)),
+                 f"{tier} gear-only panel")
+    until(lambda: not j.browser_targets(tier), f"{tier} Page frame absent")
+    return gear
+
+
+def observe(j, native, markers, absent=None):
+    result = {}
+    for tier, marker in markers.items():
+        if tier == absent:
+            continue
+        assert native.controls(tier), tier
+        assert native.controls(gear_name(tier)), tier
+        page = j.browser(tier)
+        result[tier] = until(lambda: page.text("[data-toolbar-witness]") == [marker] and marker,
+                             f"{tier} Page marker")
+    return result
 
 
 def live(j):
     native = j.native()
+    expected = j.config["markers"]
+    tier = j.config["unsetTier"]
+    assert set(expected) == set(TIERS) and len(set(expected.values())) == 3 and tier in expected
     with native.foreground():
         native.press("PE TOOLS", kind="ControlType.TabItem")
-    observed = {}
-    for tier in TIERS:
-        assert native.controls(tier), f"No visible Revit panel named {tier}"
-        page = j.browser(tier)
-        marker = j.config["all"]["markers"][tier]
-        observed[tier] = until(lambda: page.text("[data-toolbar-witness]") == [marker] and marker,
-                               f"{tier} Page marker")
-        page.evidence(j.ev / f"{tier}.png")
-    assert len(set(observed.values())) == 3
-    j.save("panels", observed)
+    remaining = {other: marker for other, marker in expected.items() if other != tier}
+    assert observe(j, native, expected, tier) == remaining
+    j.save("fresh-unset", {"gear": gear_only(j, native, tier), "remaining": remaining})
 
-    unset = j.config["unset"]
-    removed = unset["tier"]
-    assert removed in TIERS and unset["markers"] == {
-        tier: value for tier, value in observed.items() if tier != removed
-    }
-    page = j.browser(removed)
-    for control in unset["controls"]:
-        press_renderer(native, page, control)
-    until(lambda: not native.controls(removed), f"{removed} Revit panel to disappear")
-    for tier, marker in unset["markers"].items():
-        assert native.controls(tier), tier
-        page = j.browser(tier)
-        assert page.text("[data-toolbar-witness]") == [marker], tier
-    j.save("after-unset", {"absent": removed, "remaining": unset["markers"]})
+    change_tier(native, tier, j.config["choosePage"])
+    j.save("all-panes", observe(j, native, expected))
+
+    change_tier(native, tier, "Clear toolbar Page")
+    assert observe(j, native, expected, tier) == remaining
+    j.save("after-clear", {"gear": gear_only(j, native, tier), "remaining": remaining})
 
 
 if __name__ == "__main__":

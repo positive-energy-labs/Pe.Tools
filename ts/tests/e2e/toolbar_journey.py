@@ -81,7 +81,7 @@ class Page:
         result = self.send("Page.navigate", url=url)
         assert not result.get("errorText"), result
 
-    def dom(self, selector, body, *, frames=True):
+    def dom(self, selector, body):
         # Same-origin frames and open shadow roots remain part of the visible surface.
         return self.read("""(() => {
           const results = [];
@@ -91,18 +91,18 @@ class Page:
             }
             for (const el of root.querySelectorAll("*")) {
               if (el.shadowRoot) visit(el.shadowRoot);
-              if (%s && el.contentDocument && el.getClientRects().length && el.checkVisibility())
+              if (el.contentDocument && el.getClientRects().length && el.checkVisibility())
                 visit(el.contentDocument);
             }
           }
           visit(document);
           return results;
-        })()""" % (json.dumps(selector), body, json.dumps(frames)))
+        })()""" % (json.dumps(selector), body))
 
     def text(self, selector):
         return self.dom(selector, "el => el.innerText ?? el.textContent")
 
-    def click(self, selector, *, frames=True):
+    def click(self, selector):
         def point():
             rows = self.dom(selector, """el => {
               if (el.matches(":disabled") || el.closest('[aria-disabled="true"], [inert]')) return null;
@@ -123,7 +123,7 @@ class Page:
                 y += fr.y + frame.clientTop;
                 node = frame;
               }
-            }""", frames=frames)
+            }""")
             assert len(rows) <= 1, f"Ambiguous browser selector: {selector}"
             return rows and rows[0]
 
@@ -163,7 +163,7 @@ class Journey:
         )
         return value
 
-    def browser(self, name):
+    def browser_targets(self, name):
         spec = self.config[name]
         port = int(spec["port"])
         require(port not in (9222, 9223, 9231), "Protected browser port")
@@ -171,18 +171,17 @@ class Journey:
             self.verify_debugger(port, spec.get("webview", False))
         pattern = re.compile(spec["target"])
 
-        def target():
-            with urlopen(f"http://127.0.0.1:{port}/json/list", timeout=3) as reply:
-                targets = json.load(reply)
-            rows = [t for t in targets if t["type"] == "page"
-                    and loopback(t["url"]) and pattern.fullmatch(t["url"])]
-            assert len(rows) <= 1, {"expected": spec["target"], "urls": [t["url"] for t in targets]}
-            return rows and rows[0]
+        with urlopen(f"http://127.0.0.1:{port}/json/list", timeout=3) as reply:
+            targets = json.load(reply)
+        return [t for t in targets if t["type"] == "page"
+                and loopback(t["url"]) and pattern.fullmatch(t["url"])]
 
-        row = until(target, f"browser target for {name} matching {pattern.pattern}")
+    def browser(self, name):
+        rows = until(lambda: self.browser_targets(name), f"browser target for {name}")
+        row, = rows
         page = Page(row)
         self.pages.append(page)
-        self.save(name, {"port": port, "id": row["id"], "url": row["url"]})
+        self.save(name, {"port": self.config[name]["port"], "id": row["id"], "url": row["url"]})
         return page
 
     def verify_debugger(self, port, webview):
@@ -343,9 +342,10 @@ class Native:
         )
         return [r for r in json.loads(reply.stdout) if r["visible"]]
 
-    def press(self, name, handle=None, kind=None):
+    def press(self, name, handle=None, kind=None, *, renderer=False):
         def find():
             rows = [r for r in self.controls(name, handle) if (not kind or r["kind"] == kind)
+                    and (not renderer or r["pid"] == self.pid)
                     and r["enabled"] and r["point"]]
             assert len(rows) <= 1, f"Ambiguous enabled native control: {name}"
             return rows and rows[0]["point"]
@@ -383,6 +383,30 @@ class Native:
         self.owned()
         return info.focus
 
+    def type_text(self, value):
+        class Keyboard(c.Structure):
+            _fields_ = [("vk", w.WORD), ("scan", w.WORD), ("flags", w.DWORD),
+                        ("time", w.DWORD), ("extra", c.c_size_t)]
+
+        class Mouse(c.Structure):
+            _fields_ = [("x", w.LONG), ("y", w.LONG), ("data", w.DWORD), ("flags", w.DWORD),
+                        ("time", w.DWORD), ("extra", c.c_size_t)]
+
+        class Payload(c.Union):
+            _fields_ = [("keyboard", Keyboard), ("mouse", Mouse)]
+
+        class Input(c.Structure):
+            _fields_ = [("kind", w.DWORD), ("data", Payload)]
+
+        raw = value.encode("utf-16-le")
+        events = [
+            Input(1, Payload(keyboard=Keyboard(0, int.from_bytes(raw[i:i + 2], "little"), flag, 0, 0)))
+            for i in range(0, len(raw), 2) for flag in (4, 6)
+        ]
+        self.owned()
+        count = self.user.SendInput(len(events), (Input * len(events))(*events), c.sizeof(Input))
+        assert count == len(events), f"Windows accepted {count} of {len(events)} keyboard events"
+
     def canvas(self):
         # A control name is preferred. A point is only for a confirmed, blank drawing area.
         canvas = self.journey.config["canvas"]
@@ -407,23 +431,6 @@ def shortcut_rows(raw, ignored=()):
     assert root.tag == "Shortcuts", root.tag
     return Counter((item.tag, tuple(sorted(item.attrib.items())), item.text)
                    for item in root if item.get("CommandId") not in ignored)
-
-
-def renderer_controls(native, page, control):
-    # A control in the authored child Page cannot stand in for renderer chrome.
-    if isinstance(control, dict):
-        return [row for row in native.controls(control["native"]) if row["pid"] == native.pid]
-    assert not page.dom("[data-toolbar-witness]", "el => el.tagName", frames=False), "Expected strip shell"
-    return page.dom(control, "el => el.tagName", frames=False)
-
-
-def press_renderer(native, page, control):
-    until(lambda: len(renderer_controls(native, page, control)) == 1, f"renderer control {control}")
-    if isinstance(control, dict):
-        with native.foreground():
-            native.press(control["native"])
-    else:
-        page.click(control, frames=False)
 
 
 @contextmanager
