@@ -28,6 +28,15 @@ import {
   type CommandExecutor,
 } from "@pe/host-internal/command-executor";
 import { scratchPageDirectory } from "./page-libraries.ts";
+import { refreshProjectContent } from "./content-roots.ts";
+import {
+  bindProjectFolder,
+  ensureProjectMarker,
+  projectFolderSchema,
+  projectHomeOperation,
+  projectMarkerPath,
+  projectMarkerStep,
+} from "./project-home-action.ts";
 import { runSdkBoundary, sdkSession, SdkSession } from "./sdk-session.ts";
 import {
   freezeScript,
@@ -87,6 +96,7 @@ const preparedGatewaySchema = z.discriminatedUnion("kind", [
     kind: z.literal("native-leaf"),
     process: nativeProcessSchema,
     sdkSession: z.string().nullish(),
+    projectFolder: projectFolderSchema.optional(),
     script: z
       .strictObject({
         sourceBundle: z.strictObject({
@@ -196,6 +206,7 @@ export function gatewayExecutor(
       let payload: z.infer<typeof preparedGatewaySchema> = { kind: "host-leaf" };
       let process: NativeProcess | undefined;
       let script: Awaited<ReturnType<typeof freezeScript>>;
+      let projectFolder: z.infer<typeof projectFolderSchema> | undefined;
       requireEligibleCaller(metadata, caller, "/actions");
       if (
         (metadata.effect === "Read" || metadata.effect === "TransactRead") &&
@@ -204,7 +215,8 @@ export function gatewayExecutor(
         throw refused("Only catalogued commands enter action admission");
       const expected =
         target &&
-        (key === "settings.tiers.write" || ("fence" in target && metadata.needs !== "nothing"))
+        (key === "settings.tiers.write" ||
+          (key !== projectHomeOperation && "fence" in target && metadata.needs !== "nothing"))
           ? { kind: "document" as const, key: target.key }
           : gatewayTarget(key, metadata.needs, session, target?.key);
       const actual = admission.target;
@@ -225,6 +237,15 @@ export function gatewayExecutor(
           probe: { target: admission.target, process },
           expected: true,
         });
+        if (key === projectHomeOperation) {
+          ctx.act();
+          try {
+            projectFolder = await bindProjectFolder(z.string().parse(admission.input.path));
+          } catch (error) {
+            throw refused(error instanceof Error ? error.message : String(error));
+          }
+          effects.push({ kind: "file", path: projectMarkerPath(projectFolder) });
+        }
         if (key === "scripting.execute") {
           script = await freezeScript(admission.input);
           if (script && admission.input.sourceBundle == null) {
@@ -410,6 +431,7 @@ export function gatewayExecutor(
             kind: "native-leaf",
             process,
             sdkSession: session?.sdkSessionId,
+            ...(projectFolder ? { projectFolder } : {}),
             ...(script ? { script } : {}),
           };
         },
@@ -429,11 +451,13 @@ export function gatewayExecutor(
         const capturedInput = capturedScript
           ? { ...admission.input, sourceBundle: capturedScript.sourceBundle }
           : admission.input;
-        const input =
-          key === "scripting.execute"
+        const projectFolder = prepared.kind === "native-leaf" ? prepared.projectFolder : undefined;
+        const input: Record<string, unknown> = projectFolder
+          ? { path: projectFolder.pointer }
+          : key === "scripting.execute"
             ? { ...capturedInput, ...scriptCallerEvidence(caller) }
             : capturedInput;
-        return execution
+        const step = execution
           .step(
             prepared.kind === "native-leaf" ? "native" : "file",
             key,
@@ -556,6 +580,28 @@ export function gatewayExecutor(
               return refusal;
             }),
           );
+        if (!projectFolder) return step;
+        return Effect.gen(function* () {
+          yield* execution.step(
+            "file",
+            projectMarkerStep,
+            { path: projectMarkerPath(projectFolder) },
+            () =>
+              io(() => ensureProjectMarker(projectFolder)).pipe(
+                Effect.mapError(
+                  (error) =>
+                    new StepFailure(
+                      error instanceof Error ? error.message : String(error),
+                      409,
+                      "refused",
+                    ),
+                ),
+              ),
+          );
+          const result = yield* step;
+          yield* io(() => refreshProjectContent(projectFolder.pointer));
+          return result;
+        });
       }),
     recover: async (step: import("@pe/agent-contracts").ActionStep, raw: unknown) => {
       const prepared = raw as z.infer<typeof preparedGatewaySchema>;

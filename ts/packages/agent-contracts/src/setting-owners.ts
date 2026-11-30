@@ -1,5 +1,6 @@
 import { schemaOf, type Domain, type Placement, type SheetBinding } from "./slots/sheet.ts";
 import { type SettingTier } from "./tiered-setting.ts";
+import { pageKeySchema } from "./contribution.ts";
 export { settingLayer } from "./slots/sheet.ts";
 
 export const NO_SHARED_ROOT =
@@ -49,3 +50,21 @@ function settingOwner(declared: readonly SettingDeclaration[]): SettingOwner {
     },
   };
 }
+
+/** Platform settings have no sheet or product route. */
+export const platformSettingOwners = {
+  toolbar: settingOwner([
+    {
+      name: "toolbar.ribbon",
+      label: "Ribbon Page",
+      default: null,
+      domain: { kind: "text", shape: pageKeySchema },
+      home: {
+        at: "setting",
+        owner: "toolbar",
+        path: ["ribbon"],
+        tiers: ["firm", "project", "user"],
+      },
+    },
+  ]),
+};

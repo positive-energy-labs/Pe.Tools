@@ -37,6 +37,7 @@ type CatalogEntry = Omit<HostOperationDefinition, "intent" | "rollsBack" | "uses
   | { readonly key: "mep.system.members" }
   | { readonly key: "op.cancel" }
   | { readonly key: "pod.member.compose" }
+  | { readonly key: "project.home.set" }
   | { readonly key: "revit.apply.command.execute" }
   | { readonly key: "revit.apply.parameter-links" }
   | { readonly key: "revit.apply.parameter-links.preview" }
@@ -983,6 +984,31 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "subject": "None",
     "touches": "Metadata",
     "effect": "Read",
+    "cardinality": "One",
+    "internal": false
+  },
+  {
+    "key": "project.home.set",
+    "displayName": "Set Project Home",
+    "costTier": "Mutation",
+    "visibility": "EscalationVisible",
+    "needs": "project-document",
+    "description": "Assign the selected shared-drive project folder to the exact open project model. Returns the stored path from Project Information.",
+    "searchTerms": [
+      "project",
+      "home",
+      "folder",
+      "toolbar"
+    ],
+    "requestExamples": [],
+    "safeDefaultRequestJson": "{}",
+    "callGuidance": [],
+    "requestSchemaJson": "{\r\n  \"$schema\": \"http://json-schema.org/draft-04/schema#\",\r\n  \"title\": \"ProjectHomeSetRequest\",\r\n  \"type\": \"object\",\r\n  \"description\": \"The host-validated folder, relative to the shared root with forward slashes.\",\r\n  \"additionalProperties\": false,\r\n  \"required\": [\r\n    \"path\"\r\n  ],\r\n  \"properties\": {\r\n    \"path\": {\r\n      \"type\": \"string\"\r\n    }\r\n  }\r\n}",
+    "responseSchemaJson": "{\r\n  \"$schema\": \"http://json-schema.org/draft-04/schema#\",\r\n  \"title\": \"ProjectHomeSetData\",\r\n  \"type\": \"object\",\r\n  \"description\": \"The stored pointer read back from Project Information and whether it changed.\",\r\n  \"additionalProperties\": false,\r\n  \"required\": [\r\n    \"path\",\r\n    \"changed\"\r\n  ],\r\n  \"properties\": {\r\n    \"path\": {\r\n      \"type\": \"string\"\r\n    },\r\n    \"changed\": {\r\n      \"type\": \"boolean\"\r\n    }\r\n  }\r\n}",
+    "actor": "any",
+    "subject": "Document",
+    "touches": "Metadata",
+    "effect": "ModelWrite",
     "cardinality": "One",
     "internal": false
   },

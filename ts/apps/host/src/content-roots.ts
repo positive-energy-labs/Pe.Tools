@@ -256,6 +256,21 @@ export async function contentRootsReady(pointer?: string | null) {
   );
 }
 
+/** A new marker supersedes cached misses and in-flight reads of that folder. */
+export async function refreshProjectContent(pointer: string) {
+  const roots = owner();
+  await roots.pending?.work;
+  if (roots.pending?.expired) {
+    roots.pending.stop.abort();
+    roots.pending = undefined;
+  }
+  roots.projects.get(pointer)?.stop.abort();
+  roots.projects.delete(pointer);
+  roots.homes.delete(pointer);
+  await contentRootsReady(pointer);
+  roots.listeners.forEach((listener) => listener());
+}
+
 /** Cache-only reads, including the startup notice's firm-home report. */
 export const contentFirmHome = (): FirmHome => owner().firm;
 export const contentRootsUnavailable = (): boolean => owner().unavailable;

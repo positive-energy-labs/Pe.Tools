@@ -338,7 +338,7 @@ internal sealed class BridgeAgent : IDisposable {
                 ran = await responseTask.ConfigureAwait(false);
             } finally {
                 // Cover prefix faults and early outcomes too, with a bounded wait for the final census.
-                if (request.OperationKey == "scripting.execute")
+                if (request.OperationKey is "scripting.execute" or "project.home.set")
                     await this._documentNotifier.RefreshAfterRunAsync(cancellationToken).ConfigureAwait(false);
             }
             if (ran is null)

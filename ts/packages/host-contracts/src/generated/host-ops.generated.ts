@@ -3727,6 +3727,27 @@ export namespace PodMemberCompose {
   }
 }
 
+/** Assign the selected shared-drive project folder to the exact open project model. Returns the stored path from Project Information. */
+export namespace ProjectHomeSet {
+  export namespace Req {
+    /**
+     * The host-validated folder, relative to the shared root with forward slashes.
+     */
+    export interface Request {
+      path: string;
+    }
+  }
+  export namespace Res {
+    /**
+     * The stored pointer read back from Project Information and whether it changed.
+     */
+    export interface Response {
+      path: string;
+      changed: boolean;
+    }
+  }
+}
+
 /** Search Revit ribbon/postable commands by name and execute one by command id — the same discovery and PostCommand machinery as the command palette. Call with searchText to list candidates without executing, then commandId to post. */
 export namespace RevitApplyCommandExecute {
   export namespace Req {
@@ -12617,6 +12638,7 @@ export interface HostOps {
   "mep.system.members": { request: MepSystemMembers.Req.Request; response: MepSystemMembers.Res.Response };
   "op.cancel": { request: OpCancel.Req.Request; response: OpCancel.Res.Response };
   "pod.member.compose": { request: PodMemberCompose.Req.Request; response: PodMemberCompose.Res.Response };
+  "project.home.set": { request: ProjectHomeSet.Req.Request; response: ProjectHomeSet.Res.Response };
   "revit.apply.command.execute": { request: RevitApplyCommandExecute.Req.Request; response: RevitApplyCommandExecute.Res.Response };
   "revit.apply.parameter-links": { request: RevitApplyParameterLinks.Req.Request; response: RevitApplyParameterLinks.Res.Response };
   "revit.apply.parameter-links.preview": { request: RevitApplyParameterLinksPreview.Req.Request; response: RevitApplyParameterLinksPreview.Res.Response };
@@ -12724,6 +12746,7 @@ export const hostOpKeys = [
   "mep.system.members",
   "op.cancel",
   "pod.member.compose",
+  "project.home.set",
   "revit.apply.command.execute",
   "revit.apply.parameter-links",
   "revit.apply.parameter-links.preview",
@@ -12831,6 +12854,7 @@ export const hostOpSafety = {
   "mep.system.members": {"costTier":"Bounded","subject":"Document","touches":"Topology","effect":"Read","cardinality":"One","internal":false},
   "op.cancel": {"costTier":"Mutation","subject":"None","touches":"Metadata","effect":"SessionWrite","cardinality":"One","internal":false},
   "pod.member.compose": {"costTier":"Cheap","subject":"None","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
+  "project.home.set": {"costTier":"Mutation","subject":"Document","touches":"Metadata","effect":"ModelWrite","cardinality":"One","internal":false},
   "revit.apply.command.execute": {"costTier":"Mutation","subject":"Document","touches":"Metadata","effect":"ModelWrite","cardinality":"One","internal":true},
   "revit.apply.parameter-links": {"costTier":"Mutation","subject":"Document","touches":"Topology","effect":"ModelWrite","cardinality":"One","internal":true},
   "revit.apply.parameter-links.preview": {"costTier":"Mutation","subject":"Document","touches":"Topology","effect":"Read","cardinality":"One","internal":false},
