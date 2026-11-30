@@ -7,6 +7,7 @@ An agent or a person drops a folder of HTML under the product home and the host 
 - 2026-11-30, a Page is a tool and its document is in its address ([ADR 0062](../../adr/0062-a-page-is-a-tool-its-document-is-in-its-address.md)); `binding.json`, the bind chip, `/bind` and person-pin consent are deleted, superseding the 2026-11-29 pin line below.
 - 2026-11-30, a Page declares `<meta name="pe-needs" content="document|project|family">`; none declared needs nothing, an unknown value reads as `document`. The shipped model Pages declare theirs.
 - 2026-11-30, every Page is served `sandbox` (opaque origin) and the host never mints the person from `Origin: null`, because with held acts the only gate a Page minted human could release one (muse spike S1). The owner kept it on 2026-11-30, reversing the 2026-11-15 queue-12 KILL of Page isolation.
+- 2026-11-30, a sandboxed Page is named by a load the host mints into each served Page document (`mintPageLoad`, `control.ts`), not by its Referer: real Chromium sends a sandboxed document's own requests with no Referer and no cookie (`page-person.browser.test.ts`). A host restart ends every load.
 - 2026-11-30, a framed Page reports a refusal to its frame (`postMessage {pe:"page", kind:"refusal"}`) and the app shows it as one alert above the frame.
 - 2026-11-29, retired Page thread bindings. A person can pin an exact open document through the Page chip under ADR 0043. Old thread bindings confer no authority.
 
