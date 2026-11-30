@@ -53,7 +53,7 @@ import { readWorkCensus, type NavigationSources } from "./navigation.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
 import { PageDoors } from "./pages-route.ts";
 import { bindPackageLifecycle } from "./package-lifecycle.ts";
-import { bindPackageScanLogger, packageScanLog, productPodsRoots } from "./packages.ts";
+import { bindPackageScanLogger, packageScanLog } from "./packages.ts";
 import { resolvePodActScript } from "./operation-script.ts";
 import { productPagesRoots, scopedPageUrl } from "./page-libraries.ts";
 import { createPluginsHandler } from "./plugins-handler.ts";
