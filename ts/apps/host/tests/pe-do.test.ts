@@ -32,7 +32,12 @@ function page(answer: Answer, { framed = false, html = "" } = {}) {
       url: url.pathname + url.search,
       body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
     });
-    return (await answer(url, init)) ?? new Response(null, { status: 404 });
+    return (
+      (await answer(url, init)) ??
+      (url.pathname === "/pages/todo/target"
+        ? Response.json({ resolution: { kind: "choose" } })
+        : new Response(null, { status: 404 }))
+    );
   };
   Object.assign(window, { Response, Headers, Request });
   Object.defineProperty(window, "crypto", { value: globalThis.crypto });
@@ -58,6 +63,23 @@ const until = async (check: () => boolean) => {
 };
 
 describe("<pe-do>", () => {
+  it("draws the catalog's Lucide glyph and falls back when the key is unknown", async () => {
+    const { document } = page((url) =>
+      url.pathname === "/pe/capabilities"
+        ? Response.json({
+            capabilities: [
+              row("op:known", { icon: { glyph: "Wrench" } }),
+              row("op:unknown", { icon: { glyph: "<svg onload='alert(1)'>" } }),
+            ],
+          })
+        : undefined,
+    );
+    document.body.innerHTML = '<pe-do key="op:known"></pe-do><pe-do key="op:unknown"></pe-do>';
+    await until(() => document.querySelectorAll('pe-do[data-state="ready"]').length === 2);
+    expect(document.querySelector('pe-do[key="op:known"] svg.lucide-wrench path')).not.toBeNull();
+    expect(document.querySelector('pe-do[key="op:unknown"] svg.lucide-zap path')).not.toBeNull();
+    expect(document.querySelector("[onload]")).toBeNull();
+  });
   it("draws the exact key's row and sends one act per press while it runs", async () => {
     const key = "script:@witness/src/Witness.cs";
     const running = Promise.withResolvers<void>();
@@ -80,7 +102,8 @@ describe("<pe-do>", () => {
     const element = document.querySelector<HTMLElement>("pe-do")!;
     const button = element.querySelector("button")!;
     await until(() => !button.disabled);
-    expect(new URL(sent[0]!.url, "http://h").searchParams.get("key")).toBe(key);
+    const find = sent.find(({ url }) => url.startsWith("/pe/capabilities?"))!;
+    expect(new URL(find.url, "http://h").searchParams.get("key")).toBe(key);
     expect(button.textContent).toBe(`Title of ${key}`);
     expect(button.title).toBe(`About ${key}`);
     expect(element.querySelector("img")!.getAttribute("src")).toBe(
@@ -133,6 +156,114 @@ describe("<pe-do>", () => {
       "refused: No Revit session is open",
     );
     expect(sent.filter(({ url }) => url === "/pages/todo/act")).toHaveLength(1);
+  });
+
+  it("a standalone declarative Revit button follows the binding across two openings", async () => {
+    const key = "revit:ID_LINE";
+    const opening = (session: string) => ({
+      kind: "document",
+      key: `C:/fixture-${session}.rvt`,
+      session,
+      fence: { incarnationId: session, openId: `open-${session}`, keyEpoch: 0 },
+    });
+    const [first, second] = [opening("s1"), opening("s2")];
+    const target = (target: ReturnType<typeof opening>) => ({
+      resolution: { kind: "resolved", target },
+    });
+    const { window, document, sent } = page((url) => {
+      if (url.pathname === "/pages/todo/target") return Response.json(target(second!));
+      if (url.pathname === "/pe/capabilities") {
+        const session = url.searchParams.get("session");
+        return Response.json({
+          capabilities: session
+            ? [row(key, { title: `Line in ${session}`, needs: "document" })]
+            : [],
+        });
+      }
+      if (url.pathname === "/pages/todo/act")
+        return Response.json({ kind: "posted", commandId: "ID_LINE" });
+    });
+    let onTarget: (value: unknown) => void = () => {
+      throw Error("No Page-target listener");
+    };
+    Object.defineProperty(window, "EventSource", {
+      value: class {
+        constructor(url: string) {
+          expect(new URL(url).pathname).toBe("/pe/resources");
+          expect(JSON.parse(new URL(url).searchParams.get("keys")!)).toEqual([
+            { kind: "page-target", slug: "todo" },
+          ]);
+          onTarget = (value) =>
+            this.onmessage?.({ data: JSON.stringify({ kind: "snapshot", value }) });
+        }
+        onmessage?: (event: { data: string }) => void;
+        close() {}
+      },
+    });
+    document.body.innerHTML = `<pe-do key="${key}"></pe-do>`;
+    const button = document.querySelector<HTMLButtonElement>("pe-do button")!;
+    await until(() => button.textContent === "Line in s2" && !button.disabled);
+    onTarget(target(first!));
+    await until(() => button.textContent === "Line in s1" && !button.disabled);
+    button.click();
+    await until(() => document.querySelector("pe-do")?.getAttribute("data-state") === "succeeded");
+    expect(sent.find(({ url }) => url === "/pages/todo/act")?.body).toMatchObject({
+      key,
+      expectedDocument: { key: first!.key, fence: first!.fence },
+    });
+  });
+
+  it("an old refusal emits its original key and leaves the replacement disabled", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const { document, sent } = page((url) => {
+      if (url.pathname === "/pe/capabilities")
+        return Response.json({
+          capabilities: [
+            row("revit:old"),
+            row("revit:new", {
+              availability: { state: "unavailable", reason: "New row disabled" },
+            }),
+          ],
+        });
+      if (url.pathname === "/pages/todo/act") return pending.promise;
+    });
+    document.body.innerHTML = '<pe-do key="revit:old"></pe-do>';
+    const element = document.querySelector<HTMLElement>("pe-do")!;
+    const button = element.querySelector("button")!;
+    await until(() => !button.disabled);
+    const event = new Promise<unknown>((resolve) =>
+      element.addEventListener("pe-do", (event) => resolve(Reflect.get(event, "detail")), {
+        once: true,
+      }),
+    );
+    button.click();
+    await until(() => sent.some(({ url }) => url === "/pages/todo/act"));
+    element.setAttribute("key", "revit:new");
+    await until(() => element.dataset.state === "refused");
+    pending.resolve(Response.json({ kind: "refused", reason: "Old refusal" }));
+    expect(await event).toMatchObject({ key: "revit:old", state: "refused", error: "Old refusal" });
+    expect(button.disabled).toBe(true);
+    expect(element.dataset.receipt).toBeUndefined();
+    expect(element.querySelector('[role="status"]')?.textContent).toBe("New row disabled");
+  });
+
+  it("ranked and exact Page catalog reads keep the same icon and availability", async () => {
+    const shared = row("op:report", {
+      icon: { glyph: "Zap" },
+      availability: { state: "unavailable", reason: "No report" },
+    });
+    const { window, document, sent } = page((url) =>
+      url.pathname === "/pe/capabilities" ? Response.json({ capabilities: [shared] }) : undefined,
+    );
+    expect(await window.eval('pe.find("report")')).toEqual([shared]);
+    document.body.innerHTML = '<pe-do key="op:report"></pe-do>';
+    await until(() => document.querySelector("pe-do")?.getAttribute("data-state") === "refused");
+    expect(document.querySelector("pe-do svg.lucide-zap")).not.toBeNull();
+    expect(document.querySelector('[role="status"]')?.textContent).toBe("No report");
+    const queries = sent
+      .filter(({ url }) => url.startsWith("/pe/capabilities?"))
+      .map(({ url }) => Object.fromEntries(new URL(url, "http://h").searchParams));
+    expect(queries).toEqual([{ query: "report" }, { key: "op:report" }]);
   });
 });
 

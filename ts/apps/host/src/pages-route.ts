@@ -34,8 +34,12 @@ import {
   pageBindingSchema,
   parseContributionKey,
   capabilityActRequestSchema,
+  defaultCapabilityIcon,
+  DO_CAPABILITY_KINDS,
   doCapabilityKindOf,
+  locateInventoryDocument,
   pageKeyOf,
+  ROUTE_DIRECTORY,
   pageChoiceSchema,
   resolveCallTarget,
   unboundPage,
@@ -57,6 +61,7 @@ import {
   type TargetResolution,
 } from "@pe/agent-contracts";
 import { z } from "zod";
+import { lucideSvg } from "@pe/kit/lucide-svg";
 import { parse, type DefaultTreeAdapterMap } from "parse5";
 import { resourceSnapshot, type DemandValue } from "@pe/runtime";
 import { RevitBridge } from "@pe/host-internal/bridge";
@@ -149,17 +154,37 @@ const asset = (name: string) => {
  * as the web app's build freezes it into its module graph.
  */
 const RUNTIME_SLOT = "/*pe:runtime*/ null";
+let glyphProjection: string | undefined;
+const pageGlyphs = () => {
+  const fallback = Object.fromEntries(
+    DO_CAPABILITY_KINDS.map((kind) => {
+      const icon = defaultCapabilityIcon(kind);
+      return [kind, "glyph" in icon ? icon.glyph : ""];
+    }),
+  );
+  const names = new Set([
+    ...Object.values(fallback),
+    ...ROUTE_DIRECTORY.map((route) => route.iconKey),
+  ]);
+  return JSON.stringify({
+    fallback,
+    assets: Object.fromEntries([...names].map((name) => [name, lucideSvg(name, 16)])),
+  });
+};
 const servedPe = () => {
   const source = asset("pe.js");
   if (!source.includes(RUNTIME_SLOT)) throw Error(`pe.js must hold one \`${RUNTIME_SLOT}\` slot`);
-  const rendered = source.replace("/*pe:client*/ null", peClientScript()).replace(
-    RUNTIME_SLOT,
-    JSON.stringify({
-      header: HOST_RUNTIME_SERVICE_HEADER,
-      query: HOST_RUNTIME_SERVICE_QUERY,
-      service: hostOwnership.serviceName,
-    }),
-  );
+  const rendered = source
+    .replace("/*pe:client*/ null", peClientScript())
+    .replace("/*pe:glyphs*/ null", () => (glyphProjection ??= pageGlyphs()))
+    .replace(
+      RUNTIME_SLOT,
+      JSON.stringify({
+        header: HOST_RUNTIME_SERVICE_HEADER,
+        query: HOST_RUNTIME_SERVICE_QUERY,
+        service: hostOwnership.serviceName,
+      }),
+    );
   const unfilled = rendered.match(/\/\*pe:[^*]+\*\/\s*null\b/);
   if (unfilled) throw Error(`Unfilled pe.js slot: ${unfilled[0]}`);
   return rendered;
@@ -288,11 +313,17 @@ function resolveSlot(
         }))
       : sessions,
   );
-  if (slot.kind === "pinned")
-    return resolveCallTarget(
+  if (slot.kind === "pinned") {
+    const resolved = resolveCallTarget(
       { needs: "document", target: { kind: "document", key: slot.key } },
       inventory,
     );
+    if (resolved.kind === "resolved" && resolved.target.kind === "document") {
+      const match = locateInventoryDocument(slot.key, inventory);
+      if (match) return { ...resolved, target: { ...resolved.target, session: match.session } };
+    }
+    return resolved;
+  }
   return { kind: "choose", reason: "missing" };
 }
 
@@ -837,8 +868,9 @@ export function createPagesHandler(
     path: "/call" | "/pe/do",
     headers: Record<string, string>,
     body: unknown,
+    boundScriptRead = false,
   ) {
-    const minted = mintPageDoor(page, slot, door, humanBound, target);
+    const minted = mintPageDoor(page, slot, door, humanBound, target, boundScriptRead);
     try {
       return await live.forward(
         path,
@@ -953,16 +985,26 @@ export function createPagesHandler(
         : resolution.target;
       const sent = capabilityActRequestSchema.safeParse({ key, input, surface, target, mode, id });
       if (!sent.success) return problem(400, "Invalid Do request");
-      // Decided here first, so a refusal names this door and nothing crosses; `/pe/do` decides
-      // again under the same slot. A safe script is a read under a person's pin; `full` may write.
-      admitPage(
+      // Script admission uses the mode resolved from the captured Pod, including for full runs.
+      if (kind !== "script")
+        admitPage(
+          slot,
+          target,
+          at,
+          false,
+          humanBound(ref) && ref ? { page, target: ref } : undefined,
+        );
+      return await cross(
+        page,
         slot,
-        target,
+        humanBound(ref),
+        ref,
         at,
-        humanBound(ref) && kind === "script" && mode !== "full",
-        humanBound(ref) && ref ? { page, target: ref } : undefined,
+        "/pe/do",
+        {},
+        sent.data,
+        kind === "script",
       );
-      return await cross(page, slot, humanBound(ref), ref, at, "/pe/do", {}, sent.data);
     } catch (error) {
       if (error instanceof Refused) return refused(error.refusal);
       throw error;

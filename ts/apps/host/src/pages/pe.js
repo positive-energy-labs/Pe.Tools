@@ -2,7 +2,7 @@
  *
  *   <script src="/pages/pe.js"></script>
  *   await pe.target();                                   // the document this page's binding names: { key, title }
- *   await pe.find("show elements");                      // the host's catalog ranked by words → [{ key, kind, title, description }]
+ *   await pe.find("show elements");                      // the host's catalog rows ranked by words
  *   await pe.read("revit.context.summary");              // run a read on the bound document; the answer is the op's response
  *   const expectedDocument = await pe.documentAct();    // capture before reading or preparing inputs for this opening
  *   await pe.do("revit.context.show-elements", { elementIds: [1234] }, expectedDocument);
@@ -257,7 +257,10 @@
     // Only a typed refusal (a door refusal, a target resolution, or an issue with a code) is the host's words alone
     // and bannered; any other 4xx or 5xx keeps its status, so an empty 404 or a polled JSON 404 never becomes a
     // blank or sticky banner.
-    const refused = Boolean(m && j && (j.refusal || j.resolution || issue?.code));
+    const discoveryRefusal = j?.code === "pod.discovery.exceeded" && j.notDispatched === true;
+    const refused = Boolean(
+      m && j && (j.refusal || j.resolution || issue?.code || discoveryRefusal),
+    );
     const error = new Error(refused ? m : `${r.status} ${r.statusText}${m ? `: ${m}` : ""}`);
     error.status = r.status;
     if (refused) {
@@ -265,7 +268,8 @@
         name: "PeRefusal",
         code: j.refusal
           ? j.refusal.code
-          : j.resolution?.reason || j.resolution?.kind || issue?.code,
+          : j.resolution?.reason || j.resolution?.kind || issue?.code || j.code,
+        notDispatched: j.notDispatched === true,
         refusal: j.refusal || null,
         resolution: j.resolution || null,
       });
@@ -334,27 +338,67 @@
     first.fence.incarnationId === second.fence.incarnationId &&
     first.fence.keyEpoch === second.fence.keyEpoch;
 
-  /**
-   * Find catalog rows by words, exactly as `pe_find` and the `@` menu do: the host's one catalog and ranker answer,
-   * in its order (`/pe/capabilities`). `kind` narrows (`op`, `script`, `page`, `skill`, `member`, ...). Rows are
-   * `{ key, kind, title, description }`; `pe.do(row.key)` runs an `op:` or `script:` row.
-   */
-  pe.find = async (words = "", { kind } = {}) => {
-    const q = new URLSearchParams({ query: words });
-    if (kind) q.set("kind", kind);
-    if (pe.doc) q.set("target", pe.doc.key);
+  const targetOf = (reading) =>
+    reading?.resolution?.kind === "resolved" ? reading.resolution.target : null;
+  const catalogListeners = new Set();
+  let catalogReading;
+  let catalogTargetRead;
+  let catalogStream;
+  const currentCatalogTarget = () => {
+    if (catalogReading !== undefined) return Promise.resolve(targetOf(catalogReading));
+    return (catalogTargetRead ??= readTarget()
+      .then((reading) => targetOf(catalogReading === undefined ? reading : catalogReading))
+      .finally(() => {
+        catalogTargetRead = undefined;
+      }));
+  };
+  const followCatalogTarget = (listener) => {
+    catalogListeners.add(listener);
+    if (!catalogStream && pe.slug && typeof EventSource === "function") {
+      const stream = new EventSource(
+        streamUrl(
+          client.url("resources.stream", {
+            query: { keys: JSON.stringify([{ kind: "page-target", slug: pe.slug }]) },
+          }),
+        ),
+      );
+      catalogStream = stream;
+      stream.onmessage = ({ data }) => {
+        if (catalogStream !== stream) return;
+        const frame = JSON.parse(data);
+        if (frame.kind !== "snapshot" && frame.kind !== "failure") return;
+        const reading = frame.value ?? null;
+        if (JSON.stringify(catalogReading) === JSON.stringify(reading)) return;
+        catalogReading = reading;
+        for (const change of catalogListeners) change();
+      };
+    }
+    return () => {
+      catalogListeners.delete(listener);
+      if (catalogListeners.size > 0) return;
+      catalogStream?.close();
+      catalogStream = undefined;
+      catalogReading = undefined;
+    };
+  };
+  const readCatalog = async (query, target) => {
     const { capabilities } = await json(
       await whenDiscovered(() =>
-        client.response("capabilities.find", { query: Object.fromEntries(q) }),
+        client.response("capabilities.find", {
+          query: {
+            ...query,
+            ...(target?.kind === "document" ? { target: target.key } : {}),
+            ...(target?.session ? { session: target.session } : {}),
+          },
+        }),
       ),
     );
-    return capabilities.map(({ key, kind, title, description }) => ({
-      key,
-      kind,
-      title,
-      description,
-    }));
+    return capabilities;
   };
+
+  /** Find the host's ranked catalog rows, including their icons and availability. */
+  pe.find = async (words = "", { kind } = {}) =>
+    readCatalog({ query: words, ...(kind ? { kind } : {}) }, await currentCatalogTarget());
 
   /** Run a read on the bound document (`/pages/<slug>/call`). A mutation is refused here by the host; use `pe.do`. */
   pe.read = async (key, request = {}, expectedDocument) =>
@@ -480,25 +524,27 @@
       if (!r.ok) return fail(r);
       scriptContent = await r.text();
     }
-    const run = { input, permissionMode: mode ?? permissionMode, timeoutSeconds };
+    const permission =
+      mode === "safe"
+        ? "ReadOnly"
+        : mode === "full"
+          ? "WriteTransaction"
+          : (mode ?? permissionMode ?? "ReadOnly");
     const row =
       scriptContent === undefined
         ? await act(
             key,
             { input, timeoutSeconds },
             expectedDocument,
-            mode === "safe" || mode === "full"
-              ? mode
-              : run.permissionMode && run.permissionMode !== "ReadOnly"
-                ? "full"
-                : "safe",
+            mode === "safe" || mode === "full" ? mode : permission === "ReadOnly" ? "safe" : "full",
           )
         : await act(
             "op:scripting.execute",
             {
-              ...run,
+              input,
+              timeoutSeconds,
               scriptContent,
-              permissionMode: run.permissionMode ?? "ReadOnly",
+              permissionMode: permission,
             },
             expectedDocument,
           );
@@ -644,7 +690,7 @@
     const ids = (changes, ...kinds) => kinds.flatMap((kind) => changes?.[kind]?.ids || []);
     const dry = { ran: false, why: null, changes: null };
     try {
-      await pe.script(script, { input, mode: "ReadOnly", timeoutSeconds, expectedDocument });
+      await pe.script(script, { input, mode: "safe", timeoutSeconds, expectedDocument });
       Object.assign(dry, { ran: true, changes: pe.lastRun?.changes ?? null });
     } catch (error) {
       if (!error.run) throw error;
@@ -771,15 +817,19 @@
       class PeDo extends HTMLElement {
         static observedAttributes = ["key"];
         #row = null;
-        #busy = false;
         #seen = 0;
+        #unfollow;
         connectedCallback() {
-          if (this.button) return;
+          this.#unfollow = followCatalogTarget(() => void this.resolve());
+          if (this.button) {
+            void this.resolve();
+            return;
+          }
           this.button = Object.assign(document.createElement("button"), { type: "button" });
           this.button.className = "pe-do";
-          this.icon = document.createElement("img");
+          this.icon = document.createElement("span");
           this.icon.className = "pe-do-icon";
-          this.icon.alt = "";
+          this.icon.setAttribute("aria-hidden", "true");
           this.label = document.createElement("span");
           this.status = Object.assign(document.createElement("span"), {
             className: "pe-do-status",
@@ -792,6 +842,10 @@
           this.button.addEventListener("click", () => void this.press());
           void this.resolve();
         }
+        disconnectedCallback() {
+          this.#unfollow?.();
+          ++this.#seen;
+        }
         attributeChangedCallback() {
           if (this.button) void this.resolve();
         }
@@ -803,16 +857,16 @@
           const key = this.getAttribute("key") ?? "";
           const seen = ++this.#seen;
           this.#row = null;
+          this.removeAttribute("aria-busy");
+          delete this.dataset.receipt;
           this.button.disabled = true;
           this.label.textContent = key;
           this.icon.hidden = true;
           this.#show("resolving", "");
-          let rows;
+          let rows, target;
           try {
-            const query = { key, ...(pe.doc ? { target: pe.doc.key } : {}) };
-            ({ capabilities: rows } = await json(
-              await whenDiscovered(() => client.response("capabilities.find", { query })),
-            ));
+            target = await currentCatalogTarget();
+            rows = await readCatalog({ key }, target);
           } catch (error) {
             if (seen === this.#seen) this.#show("refused", error.message);
             return;
@@ -824,12 +878,26 @@
               "refused",
               row ? `${key} is not an action` : `Nothing in the catalog is named ${key}`,
             );
-          this.#row = row;
+          this.#row = { row, target };
           this.label.textContent = row.title;
           this.button.title = row.description;
-          // A glyph names a Lucide icon the Page has no renderer for; the kind shows through data-kind instead.
-          this.icon.hidden = !("image" in row.icon);
-          if ("image" in row.icon) this.icon.src = row.icon.image;
+          if ("image" in row.icon) {
+            const image = Object.assign(document.createElement("img"), {
+              alt: "",
+              width: 16,
+              height: 16,
+              src: row.icon.image,
+            });
+            this.icon.replaceChildren(image);
+          } else {
+            const glyphs = /*pe:glyphs*/ null;
+            const name = Object.hasOwn(glyphs.assets, row.icon.glyph)
+              ? row.icon.glyph
+              : glyphs.fallback[row.kind];
+            // Only host-projected Lucide assets supply markup; a row can only select a key.
+            this.icon.innerHTML = glyphs.assets[name] ?? "";
+          }
+          this.icon.hidden = !this.icon.firstElementChild;
           this.dataset.kind = row.kind;
           const off = row.availability?.state === "unavailable";
           this.button.disabled = off;
@@ -839,9 +907,9 @@
           );
         }
         async press() {
-          const row = this.#row;
-          if (!row || this.#busy) return;
-          this.#busy = true;
+          if (!this.#row || this.button.disabled) return;
+          const { row, target } = this.#row;
+          const seen = this.#seen;
           this.button.disabled = true;
           this.setAttribute("aria-busy", "true");
           this.#show("running", "Running…");
@@ -849,7 +917,13 @@
           let detail;
           try {
             const input = this.input ?? JSON.parse(this.getAttribute("input") ?? "{}");
-            const expectedDocument = row.needs === "nothing" ? undefined : await pe.documentAct();
+            let expectedDocument;
+            if (row.needs !== "nothing") {
+              if (target?.kind === "document" && target.fence)
+                expectedDocument = { key: target.key, fence: target.fence };
+              else if (row.needs !== "session")
+                throw Error("The binding names no exact document opening. Bind it from the chip.");
+            }
             const receipt =
               row.kind === "script"
                 ? await act(row.key, input, expectedDocument, mode)
@@ -863,16 +937,19 @@
           } catch (error) {
             detail = { key: row.key, state: "refused", receipt: null, error: error.message };
           }
-          this.#busy = false;
-          this.removeAttribute("aria-busy");
-          this.button.disabled = false;
-          this.dataset.receipt = detail.receipt?.id ?? "";
-          this.#show(
-            detail.state,
-            detail.state === "succeeded" ? "Done" : `${detail.state}: ${detail.error ?? ""}`.trim(),
-          );
+          if (seen === this.#seen) {
+            this.removeAttribute("aria-busy");
+            this.button.disabled = false;
+            this.dataset.receipt = detail.receipt?.id ?? "";
+            this.#show(
+              detail.state,
+              detail.state === "succeeded"
+                ? "Done"
+                : `${detail.state}: ${detail.error ?? ""}`.trim(),
+            );
+            focusSettled();
+          }
           this.dispatchEvent(new CustomEvent("pe-do", { bubbles: true, detail }));
-          focusSettled();
         }
       },
     );
@@ -950,6 +1027,7 @@
       clearTimeout(retry);
       clearInterval(watchdog);
       pe.events?.close();
+      catalogStream?.close();
     },
     { once: true },
   );

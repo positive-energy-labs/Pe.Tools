@@ -9,6 +9,7 @@
     "./base.css": "./src/base.css",
     "./design-lang.css": "./src/design-lang.css",
     "./keys": "./src/keys.tsx",
+    "./lucide-svg": "./src/lucide-svg.ts",
     "./lang/artifact-frame": "./src/components/lang/artifact-frame.tsx",
     "./lang/button": "./src/components/lang/button.tsx",
     "./lang/cell": "./src/components/lang/cell.tsx",

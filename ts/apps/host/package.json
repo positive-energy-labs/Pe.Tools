@@ -32,6 +32,7 @@
     "@pe/fans-host": "workspace:*",
     "@pe/host-contracts": "workspace:*",
     "@pe/host-internal": "workspace:*",
+    "@pe/kit": "workspace:*",
     "@pe/mcps": "workspace:*",
     "@pe/rooms-contract": "workspace:*",
     "@pe/rooms-host": "workspace:*",

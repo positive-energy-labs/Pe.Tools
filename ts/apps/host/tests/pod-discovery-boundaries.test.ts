@@ -10,8 +10,10 @@ import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { capturePackage, listPackages, productPodsRoots } from "../src/packages.ts";
 import { stopPackageDiscovery } from "../src/pod-capture.ts";
-import { runPodScript } from "../src/operation-script.ts";
-import { createPagesHandler } from "../src/pages-route.ts";
+import { resolvePodActScript, runPodScript } from "../src/operation-script.ts";
+import { createPagesHandler, type PageLive } from "../src/pages-route.ts";
+import { createPeRoutes, fileRouteDocumentStore } from "../src/pe-routes.ts";
+import { callerOf } from "../src/control.ts";
 import {
   settleExit,
   callRouteOver,
@@ -132,9 +134,38 @@ test("B16: a healthy Page's act route refuses an unavailable Pod's declared scri
   const pod = await fixture();
   const controller = join(pod.pods, "controller", "pages", "hello");
   await fs.mkdir(controller, { recursive: true });
-  await fs.writeFile(join(pod.pods, "controller", "pod.json"), '{"id":"controller"}');
+  await fs.writeFile(
+    join(pod.pods, "controller", "pod.json"),
+    '{"id":"controller","entrypoints":[{"sourcePath":"Root.csx"},{"sourcePath":"pages/hello/Local.csx"}]}',
+  );
+  await fs.writeFile(join(pod.pods, "controller", "Root.csx"), "Result(1);");
+  await fs.writeFile(join(controller, "Local.csx"), "Result(2);");
   await fs.writeFile(join(controller, "index.html"), "<title>Controller</title>");
-  const forward = vi.fn(async () => Response.json({ state: "running" }, { status: 202 }));
+  const doRoute = createPeRoutes({
+    registrations: [],
+    store: fileRouteDocumentStore(stateFixture(join(pod.root, "work"))),
+    capabilityAct: {
+      hostBaseUrl: "http://127.0.0.1:9",
+      script: (key, _scope, page) => resolvePodActScript(key, page),
+      pages: async () => [],
+      postRevit: async () => {
+        throw Error("Unexpected Revit post");
+      },
+    },
+  });
+  const forward = vi.fn<PageLive["forward"]>(async (path, headers, body) => {
+    const minted = callerOf({ kind: "local" }, headers);
+    if (!("caller" in minted)) throw Error("Missing minted Page identity");
+    return actAs(minted.caller, () =>
+      doRoute.fetch(
+        new Request(`http://host${path}`, {
+          method: "POST",
+          body: JSON.stringify(body),
+        }),
+      ),
+    );
+  });
+  const expectedDocument = { key: fixtureDocumentKey("s/d"), fence: fixtureFence({ openId: "d" }) };
   const handler = createPagesHandler(
     [],
     productPodsRoots(),
@@ -145,8 +176,7 @@ test("B16: a healthy Page's act route refuses an unavailable Pod's declared scri
           documents: [
             {
               openId: "d",
-              key: fixtureDocumentKey("s/d"),
-              fence: fixtureFence({ openId: "d" }),
+              ...expectedDocument,
               title: "Fixture",
               address: "C:\\fixture.rvt",
               isFamilyDocument: false,
@@ -172,18 +202,35 @@ test("B16: a healthy Page's act route refuses an unavailable Pod's declared scri
     ),
   );
   expect(bound.status, await bound.clone().text()).toBe(200);
+  const send = (key: string) =>
+    actAs({ kind: "page", page: "page:@controller/pages/hello" }, () =>
+      handler(
+        new Request("http://host/pages/controller--hello/act", {
+          method: "POST",
+          body: JSON.stringify({ key, expectedDocument }),
+        }),
+      ),
+    );
+  for (const [path, hint] of [
+    ["pages/hello/Root.csx", "did you mean /Root.csx?"],
+    ["Local.csx", "did you mean /pages/hello/Local.csx?"],
+    ["Missing.csx", "declare Missing.csx in pod.json entrypoints."],
+  ]) {
+    expect(await (await send(`script:@controller/${path}`)).json()).toMatchObject({
+      kind: "refused",
+      code: "capability.unavailable",
+      reason: expect.stringContaining(hint),
+    });
+  }
+  forward.mockClear();
   await pod.unavailable();
-  const response = await actAs({ kind: "page", page: "page:@controller/pages/hello" }, () =>
-    handler(
-      new Request("http://host/pages/controller--hello/act", {
-        method: "POST",
-        body: JSON.stringify({ key: "script:@probe/Run.csx" }),
-      }),
-    ),
-  );
+  const response = await send("script:@probe/Run.csx");
   expect(response.status).toBe(503);
-  expect(await response.json()).toMatchObject({ code: "pod.discovery.exceeded" });
-  expect(forward).not.toHaveBeenCalled();
+  expect(await response.json()).toMatchObject({
+    code: "pod.discovery.exceeded",
+    notDispatched: true,
+  });
+  expect(forward).toHaveBeenCalledExactlyOnceWith("/pe/do", expect.any(Object), expect.any(Object));
 });
 
 test("B17: equal-length bytes with reported mtime held and ctime changed are reread", async () => {

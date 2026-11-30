@@ -1488,10 +1488,54 @@ describe("pages", () => {
     });
 
     // Slice 6. Mutants, each run red once: read `before` from the real run's ids instead of the dry run's
-    // (the deleted element has no row and the modified one no before); drop `mode: "ReadOnly"` from the
+    // (the deleted element has no row and the modified one no before); drop `mode: "safe"` from the
     // first run (the script writes twice); compare on the shown value (the 0.004 change is `unchanged`);
     // drop `expect` from the before read (the aimed element is unread); delete the array refusal (an
     // array reaches pe.script and the host is called).
+    it.each(["Result(1);\n", "./local.csx"])(
+      "pe.diff sends native permissions for inline and scratch source (%s)",
+      async (script) => {
+        const expectedDocument = {
+          key: resolved.document.key,
+          fence: fixtureFence({ openId: "s1-fixture" }),
+        };
+        const { pe, sent } = await page((url) => {
+          if (url.pathname === "/pages/todo/local.csx") return new Response("Result(1);\n");
+          if (url.pathname === "/pages/todo/act")
+            return Response.json({
+              kind: "executed",
+              result: {
+                kind: "receipt",
+                receipt: {
+                  id: "run",
+                  state: "succeeded",
+                  result: { status: "Succeeded", data: 1 },
+                },
+              },
+            });
+        });
+        await pe.diff({ script, expectedDocument });
+        expect(sent.filter(({ url }) => url.endsWith("/act")).map(({ body }) => body)).toEqual([
+          expect.objectContaining({
+            key: "op:scripting.execute",
+            expectedDocument,
+            input: expect.objectContaining({
+              scriptContent: "Result(1);\n",
+              permissionMode: "ReadOnly",
+            }),
+          }),
+          expect.objectContaining({
+            key: "op:scripting.execute",
+            expectedDocument,
+            input: expect.objectContaining({
+              scriptContent: "Result(1);\n",
+              permissionMode: "WriteTransaction",
+            }),
+          }),
+        ]);
+      },
+    );
+
     it("pe.diff dry-runs a script, runs it, and answers rows from the run's own change ids", async () => {
       const ids = (...list: number[]) => ({ ids: list, total: list.length });
       const changes = (kept: boolean) => ({
@@ -1771,8 +1815,14 @@ describe("pages", () => {
       await pe.target!();
       // The host's one ranker answers; the page keeps its order and never ranks again.
       expect(await pe.find!("x")).toEqual([
-        { key: "op:b.show", kind: "op", title: "B", description: "second by text" },
-        { key: "op:a.x", kind: "op", title: "A", description: "x x x" },
+        {
+          key: "op:b.show",
+          kind: "op",
+          title: "B",
+          description: "second by text",
+          needs: "document",
+        },
+        { key: "op:a.x", kind: "op", title: "A", description: "x x x", needs: "document" },
       ]);
       await pe.read!("revit.context.summary");
       await pe.state!({ base: {}, reduce: (state: unknown) => state });

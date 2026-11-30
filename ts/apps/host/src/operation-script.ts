@@ -9,7 +9,9 @@ import {
   isCompilerSource,
   isPackageMember,
   listPackages,
+  productPodsRoots,
 } from "./packages.ts";
+import { parseContributionKey } from "@pe/agent-contracts";
 import {
   CommandRejected,
   StepFailure,
@@ -22,8 +24,46 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { podModelSchema, wrongPodModel } from "./pod-model.ts";
-import { requirePackageEnabled } from "./package-lifecycle.ts";
-import { PackageDiscoveryExceeded, requireIndexedPackageAvailable } from "./pod-capture.ts";
+import { projectPodIds, requirePackageEnabled } from "./package-lifecycle.ts";
+import {
+  PackageDiscoveryExceeded,
+  requireIndexedPackageAvailable,
+  requireKnownPackageIdentity,
+  requirePackageAvailable,
+} from "./pod-capture.ts";
+
+/** Resolve one declared Do script and freeze its admitted source and mode together. */
+export async function resolvePodActScript(key: string, page?: string, pointer?: string | null) {
+  const ref = parseContributionKey(key);
+  if (ref?.kind !== "script") return undefined;
+  const podsRoots = productPodsRoots(pointer);
+  const listing = await listPackages({ podsRoots, packageId: ref.packageId });
+  requireKnownPackageIdentity(listing);
+  const [pod, ...duplicates] = listing.packages.filter((entry) => entry.id === ref.packageId);
+  if (pod) requirePackageAvailable(pod);
+  if (duplicates.length || pod?.diagnostics.some((issue) => issue.severity === "error"))
+    return undefined;
+  const script = pod?.contributions.find((entry) => entry.kind === "script" && entry.key === key);
+  if (!pod || !script) {
+    const pageRef = page ? parseContributionKey(page) : undefined;
+    const prefix =
+      pageRef?.kind === "page" && pageRef.packageId === ref.packageId ? `${pageRef.path}/` : "";
+    const alternate =
+      prefix && (ref.path.startsWith(prefix) ? ref.path.slice(prefix.length) : prefix + ref.path);
+    const declared =
+      alternate &&
+      pod?.contributions.some(
+        (entry) => entry.kind === "script" && entry.key === `script:@${ref.packageId}/${alternate}`,
+      );
+    const hint = declared
+      ? `did you mean /${alternate}?`
+      : `declare ${ref.path} in pod.json entrypoints.`;
+    return { problem: `${key} is no declared script of an admitted package; ${hint}` };
+  }
+  await requirePackageEnabled(pod.id, podsRoots, await projectPodIds(pointer));
+  const { sourceBundle } = await capturePackage(pod);
+  return { sourceBundle, mode: script.mode };
+}
 
 const sourceBundleSchema = z.object({
   files: z.array(z.object({ path: z.string(), bytesBase64: z.string() })),

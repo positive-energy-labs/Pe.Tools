@@ -24,7 +24,6 @@ import {
   documentKeySchema,
   documentActTargetSchema,
   sameOpenFence,
-  parseContributionKey,
 } from "@pe/agent-contracts";
 
 import { threadPresenceSchema, type ThreadPresence } from "@pe/host-contracts/pe-api";
@@ -53,14 +52,9 @@ import { hostMachineFace, machineForRead, type MachineOptions, machineSources } 
 import { readWorkCensus, type NavigationSources } from "./navigation.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
 import { observePageTarget } from "./pages-route.ts";
-import { bindPackageLifecycle, projectPodIds, requirePackageEnabled } from "./package-lifecycle.ts";
-import {
-  bindPackageScanLogger,
-  capturePackage,
-  listPackages,
-  packageScanLog,
-  productPodsRoots,
-} from "./packages.ts";
+import { bindPackageLifecycle } from "./package-lifecycle.ts";
+import { bindPackageScanLogger, packageScanLog, productPodsRoots } from "./packages.ts";
+import { resolvePodActScript } from "./operation-script.ts";
 import { productPagesRoots, scopedPageUrl } from "./page-libraries.ts";
 import { createPluginsHandler } from "./plugins-handler.ts";
 import { stopPackageDiscovery } from "./pod-capture.ts";
@@ -640,30 +634,11 @@ function* hostPeRoutes(
         );
         return row.state === "running" ? journal.wait(id) : row;
       },
-      script: async (key, scope) => {
-        const reference = parseContributionKey(key);
-        if (reference?.kind !== "script") return undefined;
+      script: async (key, scope, page) => {
         const pointer = bridge
           ? (await runPods({}, targetHomes(bridge, scope))).pointer
           : undefined;
-        const podsRoots = productPodsRoots(pointer);
-        const listing = await listPackages({ podsRoots, packageId: reference.packageId });
-        const [pod, ...duplicates] = listing.packages.filter(
-          (entry) => entry.id === reference.packageId,
-        );
-        if (
-          !pod ||
-          duplicates.length ||
-          pod.diagnostics.some((issue) => issue.severity === "error")
-        )
-          return undefined;
-        const script = pod.contributions.find(
-          (entry) => entry.key === key && entry.kind === "script",
-        );
-        if (!script) return undefined;
-        await requirePackageEnabled(pod.id, podsRoots, await projectPodIds(pointer));
-        const { sourceBundle } = await capturePackage(pod);
-        return { sourceBundle, mode: script.mode };
+        return resolvePodActScript(key, page, pointer);
       },
     },
     contributionRead: async (key, hash) => {
