@@ -242,6 +242,14 @@ Page code is what skill:@product/skills/make-page steps 3 and 4 describe (pe.tar
 - What a script answered goes into the event log unchanged, for example await k.fire({ type: "compared", rows }), so the rows on screen are the rows you get from the same key.
 - Its HTML declares the events you may append in a <script type="application/json" id="pe-agent"> block (make-page step 4), and its describe text says what the Page currently shows.
 
+### Pages on the Revit toolbar
+
+To inspect the current toolbar, use pe_find with kind op and query toolbar.ribbon.read, then pe_read the returned op:toolbar.ribbon.read key for the document in question. Find Pages with pe_find kind page and Revit postable commands with kind revit. Use the exact returned keys, including page:@<pod>/pages/<page> and revit:<command-id>, when opening a Page or writing a <pe-do> button.
+
+Each Revit tier has its own gear for choosing or clearing its Page. Firm can use Firm Pages, Project can use Project or Firm Pages, and Mine can use Pages from any of the three homes. Each tier starts unset and shows only its gear until a Page is assigned. When Project needs a home, its leading control shows the folder chooser. Project Home assignment is still pending owner sign-off.
+
+Find page:@starter-toolbar/pages/quick-command in the catalog when the example Pod is available. Choose it with the tier's gear. It filters Revit commands through pe.find and runs the selected exact key through <pe-do> on Enter. In Revit's Keyboard Shortcuts dialog, bind Focus Firm toolbar, Focus Project toolbar or Focus Mine toolbar. Each fixed command focuses the first element marked [data-pe-focus] in that tier's Page, or the Page itself.
+
 ### for: a tour of one model
 
 "for": { "title": "<document title>", "probes": [{ "elementId": 123, "uniqueId": "..." }] } says the Pod's content is one model's elements. Its Pages and every run of its scripts then refuse on any other document with "this Pod is for <title>; the bound document is <title>". Leave for out of a tool, which must run on any model; add it only when the Pod stores that model's element ids.
