@@ -39,7 +39,7 @@ const captureView = createCaptureViewTool(async (documentKey, session) => {
  * The project home of an open document, as the host resolves it from the document's pointer.
  * SHIM: borrows the host's settings-tiers read (the owner accepted the reuse, 2026-11-30) for its
  * project-tier `home`. No setting owner exists for document parses, and borrowing a real owner
- * (`toolbar`, `ducts`) would read files this caller does not need, so it names `read-document`, a
+ * would read files this caller does not need, so it names `read-document`, a
  * settings file that never exists: the read costs one missing-file probe per home. Replace it
  * with a host homes read (`targetHomes` behind a local op) when a second caller needs a document's
  * homes, or when those probes show up on a slow shared drive.

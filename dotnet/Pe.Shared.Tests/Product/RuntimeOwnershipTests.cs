@@ -164,6 +164,24 @@ namespace Pe.Revit.Tests {
             }
         }
 
+        // D13: the child resolves but the firm lookup fails. The fallback compares the two configured spellings; comparing
+        // the child's `\\?\` final path with the configured firm path accepted the firm folder as a project.
+        [Test]
+        public void An_unresolvable_firm_still_refuses_a_pointer_that_spells_the_firm_home() {
+            var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "pe-firm-mixed-" + Guid.NewGuid().ToString("N"))).FullName;
+            var firm = Directory.CreateDirectory(Path.Combine(root, "Software", ProductName)).FullName;
+            var asked = 0;
+            string? Real(string path) => string.Equals(path, firm, StringComparison.OrdinalIgnoreCase) && asked++ > 0
+                ? null
+                : ProductPathing.RealDirectory(path);
+            try {
+                var accepted = ProductPathing.AcceptProjectHome("Software", firm, ProductPathing.EntryAt, Real);
+                Assert.That(accepted.Refusal, Is.EqualTo(ProjectHomeRefusal.FirmAlias));
+            } finally {
+                Directory.Delete(root, true);
+            }
+        }
+
         private static string? Kebab(ProjectHomeRefusal? refusal) =>
             refusal is null ? null : Regex.Replace(refusal.Value.ToString(), "(?<=[a-z])(?=[A-Z])", "-").ToLowerInvariant();
 

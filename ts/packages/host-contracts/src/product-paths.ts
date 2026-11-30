@@ -248,11 +248,9 @@ const samePath = (a: string, b: string) =>
   process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 
 /** The folders from the shared drive root down to the project folder, then `Pe.Tools`. */
-function projectHomePaths(pointer: string, firm: string): string[] {
-  const base = sharedDriveRootOf(firm)!;
-  const segments = pointer.split("/");
+function projectHomePaths(base: string, segments: readonly string[]): string[] {
   const folders = segments.map((_, depth) => join(base, ...segments.slice(0, depth + 1)));
-  return [...folders, join(folders.at(-1)!, productIdentity.productName)];
+  return [...folders, join(base, ...segments, productIdentity.productName)];
 }
 
 /**
@@ -273,11 +271,12 @@ export function acceptProjectHome(
   facts: Pick<HomeFacts, "entry" | "real">,
 ): ProjectHomeAcceptance {
   if (!pointer) return refused("no-pointer");
-  if (!firm || !sharedDriveRootOf(firm)) return refused("no-firm-home");
+  const base = firm && sharedDriveRootOf(firm);
+  if (!firm || !base) return refused("no-firm-home");
   const segments = pointer.split("/");
   if (segments.some((segment) => !stableProjectSegment(segment))) return refused("invalid-pointer");
-  const paths = projectHomePaths(pointer, firm);
-  const root = insideTestRoot(paths.at(-1)!);
+  const paths = projectHomePaths(base, segments);
+  const root = insideTestRoot(join(base, ...segments, productIdentity.productName));
   for (const folder of paths.slice(0, -1)) {
     const entry = facts.entry(folder);
     if (entry === "link") return refused("outside-shared-root");
@@ -289,9 +288,10 @@ export function acceptProjectHome(
     const at = facts.real(root);
     if (!at) return refused("child-unreadable");
     // Two native real paths are canonical, so they compare exactly: lowercasing would merge
-    // distinct directories (`İ` lowers to `i` + U+0307). Only an unresolvable firm falls back to spelling.
+    // distinct directories (`İ` lowers to `i` + U+0307). An unresolvable firm falls back to the two
+    // configured spellings, never a resolved path against a configured one (forms differ: `\\?\`).
     const firmAt = facts.real(firm);
-    if (firmAt ? at === firmAt : samePath(at, firm)) return refused("firm-alias");
+    if (firmAt ? at === firmAt : samePath(root, firm)) return refused("firm-alias");
   } else if (samePath(root, firm)) return refused("firm-alias");
   const folder = facts.real(dirname(root));
   if (!folder) return refused("project-missing");
@@ -339,9 +339,11 @@ export async function acceptProjectHomeAsync(
   pointer: string | null | undefined,
   firm: string | null,
 ): Promise<ProjectHomeAcceptance> {
+  const base = firm && sharedDriveRootOf(firm);
+  const segments = pointer?.split("/") ?? [];
   const paths =
-    pointer && firm && sharedDriveRootOf(firm) && pointer.split("/").every(stableProjectSegment)
-      ? [...projectHomePaths(pointer, firm), firm]
+    pointer && firm && base && segments.every(stableProjectSegment)
+      ? [...projectHomePaths(base, segments), firm]
       : [];
   const read = await Promise.all(
     paths.map(

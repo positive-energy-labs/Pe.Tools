@@ -605,6 +605,20 @@ test("a firm path that is a junction to the project's Pe.Tools folder is never a
   expect(invoke.mock.calls.map(([op]) => op)).not.toContain("project.home.set");
 });
 
+// D13: the child resolves but the firm lookup fails; the fallback compares configured spellings.
+test("an unresolvable firm still refuses a pointer that spells the firm home", async () => {
+  const f = await fixture();
+  const paths = await import("@pe/host-contracts/product-paths");
+  const machine = paths.machineFacts();
+  let asked = 0;
+  const real = (path: string) =>
+    path.toLowerCase() === f.firm.toLowerCase() && asked++ > 0 ? null : machine.real(path);
+  expect(paths.acceptProjectHome("Standards", f.firm, { entry: machine.entry, real })).toEqual({
+    kind: "refused",
+    reason: "firm-alias",
+  });
+});
+
 // D12: the firm is a junction to one project's Pe.Tools; a sibling project whose name only
 // case-folds to the same string (`İ` vs `i` + U+0307) is a different directory and still binds.
 test("a distinct project whose name case-folds like the firm's target still binds", async () => {
