@@ -1,0 +1,202 @@
+// @vitest-environment jsdom
+/**
+ * Threads' one act, New thread, through the route chrome that turns the declaration into a press:
+ * from the open pane's foot and from the folded lip, by pointer and by keyboard, it clears the
+ * thread from the address and brings Chat into view.
+ */
+import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useSyncExternalStore } from "react";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { workFingerprintSchema } from "@pe/agent-contracts";
+import { module as chat } from "./route";
+import "./chat-drawing";
+import { mountTypedRoute } from "../shell/typed-mount";
+import { TypedChrome } from "#/frame/chrome";
+import { StandaloneBand } from "../shell/band.test-support";
+import { dockChatAddress } from "#/workbench/hosted-route";
+import { PaneActionSlots } from "../shell/contributions";
+import { SURFACE_SHELLS, type AppSurface } from "@pe/agent-contracts";
+
+const host = vi.hoisted(() => ({ surface: "web" as AppSurface }));
+vi.mock("#/navigation/surface-host", async (original) => ({
+  ...(await original<typeof import("#/navigation/surface-host")>()),
+  useSurfaceHost: () => ({
+    surface: host.surface,
+    shell: SURFACE_SHELLS[host.surface],
+    overlay: false,
+    titlebarArea: null,
+    native: false,
+    pinned: false,
+    setPinned() {},
+    hidePanel() {},
+    nativeHistory: null,
+    navigateNativeHistory() {},
+    openFullWindow: () => false,
+    navigationRefusal: null,
+  }),
+}));
+
+let href = "/pumps?fixture=navigation&thread=office";
+
+beforeEach(() => {
+  // The frame remembers the last focus module-wide and restores it after a re-arrangement; a prior
+  // test's press inside Threads would otherwise refocus Threads and keep it open. Forget it.
+  const sink = document.body.appendChild(document.createElement("input"));
+  sink.focus();
+  sink.remove();
+  window.history.replaceState({}, "", href);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem() {} });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => {
+      throw Error("Fixture must not contact the host");
+    }),
+  );
+  // A narrow Pea: the chat at its floor, Threads folded beside it.
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 480, 800),
+  );
+});
+afterEach(() => {
+  host.surface = "web";
+  href = "/pumps?fixture=navigation&thread=office";
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  window.history.replaceState({}, "", "/");
+});
+
+async function mount() {
+  let search = new URL(href, "http://pe.local").searchParams;
+  const address = dockChatAddress(
+    withTestHistory({
+      read: () => search,
+      write: (next) => {
+        search = next;
+      },
+      subscribe: () => () => {},
+    }),
+  );
+  const routeMount = mountTypedRoute(
+    chat,
+    {
+      admission: testAdmission,
+      address,
+      fixture: address.read().get("fixture"),
+      target: { kind: "host" },
+      work: { address: null },
+      custody: { current: () => true },
+    },
+    workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
+  );
+  function Panel() {
+    useSyncExternalStore(routeMount.subscribe, routeMount.revision, routeMount.revision);
+    return (
+      <StandaloneBand>
+        <PaneActionSlots>
+          <TypedChrome mount={routeMount} />
+        </PaneActionSlots>
+      </StandaloneBand>
+    );
+  }
+  const router = createRouter({
+    routeTree: createRootRoute({ component: Panel }),
+    history: createMemoryHistory({ initialEntries: [href] }),
+  });
+  await router.load();
+  render(<RouterProvider router={router} />);
+  await waitFor(() => expect(screen.getByRole("region", { name: "Chat" })).toBeTruthy(), {
+    timeout: 5000,
+  });
+  return { router, dispose: () => routeMount.dispose() };
+}
+
+const chatHidden = () =>
+  !!screen.getByRole("region", { name: "Chat", hidden: true }).closest(".hidden");
+const act = (where: HTMLElement) => within(where).getByRole("button", { name: "New thread" });
+const lip = () =>
+  screen
+    .getByRole("button", { name: /expand threads/i })
+    .closest<HTMLElement>("[data-slot=pane-lip]")!;
+
+const threadOf = (router: Awaited<ReturnType<typeof mount>>["router"]) =>
+  (router.state.location.search as { thread?: string }).thread;
+
+async function expectNewThread(router: Awaited<ReturnType<typeof mount>>["router"]) {
+  await waitFor(() => expect(threadOf(router)).toBeUndefined());
+  expect(router.state.location.state.peaCompose).toBe(true);
+  expect(chatHidden(), "Chat is in view").toBe(false);
+}
+
+test.each(["pointer", "keyboard"] as const)(
+  "New thread from the open Threads pane, by %s, clears the thread and reveals Chat",
+  async (input) => {
+    const { router, dispose } = await mount();
+    try {
+      expect(threadOf(router)).toBe("office");
+      fireEvent.click(screen.getByRole("button", { name: /expand threads/i }));
+      expect(chatHidden(), "Chat folds while Threads is open in a narrow Pea").toBe(true);
+      const press = act(screen.getByRole("region", { name: "Threads" }));
+      if (input === "pointer") fireEvent.click(press);
+      else {
+        press.focus();
+        await userEvent.setup().keyboard("{Enter}");
+      }
+      await expectNewThread(router);
+    } finally {
+      dispose();
+    }
+  },
+);
+
+test.each(["pointer", "keyboard"] as const)(
+  "New thread from the folded Threads lip, by %s, clears the thread and keeps Chat in view",
+  async (input) => {
+    const { router, dispose } = await mount();
+    try {
+      expect(chatHidden(), "a fresh narrow Pea shows Chat").toBe(false);
+      const press = act(lip());
+      if (input === "pointer") fireEvent.click(press);
+      else {
+        press.focus();
+        await userEvent.setup().keyboard(" ");
+      }
+      await expectNewThread(router);
+    } finally {
+      dispose();
+    }
+  },
+);
+
+test("the tray's idle window has one way to start a thread: Threads' act", async () => {
+  host.surface = "tray";
+  href = "/?fixture=navigation";
+  window.history.replaceState({}, "", href);
+  const { router, dispose } = await mount();
+  try {
+    await waitFor(() => expect(screen.getByLabelText("Activity")).toBeTruthy());
+    const starts = screen.getAllByRole("button", { name: /new (pea )?thread/i });
+    expect(starts.map((press) => press.getAttribute("aria-label"))).toEqual(["New thread"]);
+    fireEvent.click(starts[0]!);
+    await waitFor(() => expect(router.state.location.state.peaCompose).toBe(true));
+    expect(screen.queryByLabelText("Activity"), "composing replaces the register").toBeNull();
+  } finally {
+    dispose();
+  }
+});
