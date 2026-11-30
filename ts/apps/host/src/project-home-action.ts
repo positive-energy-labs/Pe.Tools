@@ -52,17 +52,14 @@ export async function bindProjectFolder(path: string): Promise<ProjectFolder> {
   return { shared, project, pointer };
 }
 
-function requireProjectHomeDirectory(folder: ProjectFolder) {
-  const home = homePath(folder);
-  try {
-    mkdirSync(home);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-  }
-  if (!lstatSync(home).isDirectory() || relative(home, realpathSync(home)) !== "")
+function existingProjectHomeDirectory(home: string): boolean {
+  const directory = lstatSync(home, { throwIfNoEntry: false });
+  if (!directory) return false;
+  if (!directory.isDirectory() || relative(home, realpathSync(home)) !== "")
     throw Error(
       `The project Pe.Tools folder '${home}' must be a directory inside the selected project.`,
     );
+  return true;
 }
 
 function existingProjectMarker(path: string): boolean {
@@ -73,19 +70,35 @@ function existingProjectMarker(path: string): boolean {
   return true;
 }
 
-/** The marker is an independent receipt step, so its outcome survives a failed native write. */
-export async function ensureProjectMarker(folder: ProjectFolder) {
-  const current = await bindProjectFolder(folder.pointer);
+function requireSameProjectFolder(folder: ProjectFolder, current: ProjectFolder) {
   if (
     current.shared !== folder.shared ||
     current.project !== folder.project ||
     portableProjectPath(folder.shared, realpathSync(folder.project)) !== folder.pointer
   )
     throw Error("The selected project folder moved since admission.");
-  requireProjectHomeDirectory(folder);
+}
+
+/** Refuse an existing conflict while the model pointer is still untouched. */
+export async function checkProjectMarker(folder: ProjectFolder) {
+  requireSameProjectFolder(folder, await bindProjectFolder(folder.pointer));
+  if (existingProjectHomeDirectory(homePath(folder)))
+    existingProjectMarker(projectMarkerPath(folder));
+}
+
+export async function ensureProjectMarker(folder: ProjectFolder) {
+  requireSameProjectFolder(folder, await bindProjectFolder(folder.pointer));
+  const home = homePath(folder);
+  try {
+    mkdirSync(home);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  if (!existingProjectHomeDirectory(home))
+    throw Error(`The project Pe.Tools folder '${home}' disappeared.`);
   const path = projectMarkerPath(folder);
   if (existingProjectMarker(path)) return { path, outcome: "already-present" as const };
-  const marker = markerKind.in(hostState().home({ root: homePath(folder), tier: "project" }));
+  const marker = markerKind.in(hostState().home({ root: home, tier: "project" }));
   const wrote = writeHome(marker, '{"tier":"project"}\n', null);
   if (wrote.ok) return { path, outcome: "created" as const };
   if (existingProjectMarker(path)) return { path, outcome: "already-present" as const };

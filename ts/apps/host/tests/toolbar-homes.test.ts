@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Layer } from "effect";
 import { afterEach, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { resolveDocumentAct } from "@pe/agent-contracts";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { sha256Hex } from "@pe/host-contracts/kinds";
-import { homesConfigPath, useHomesConfig } from "@pe/host-contracts/product-paths";
 import { BridgeError } from "@pe/host-internal/bridge";
 import { settingOwners } from "@pe/mcps/product-contracts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -15,7 +15,7 @@ import {
   fixtureFence,
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { readRibbonTier } from "../src/ribbon-settings.ts";
-import { bindProjectFolder, ensureProjectMarker } from "../src/project-home-action.ts";
+import * as projectHomeAction from "../src/project-home-action.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { contentHomes, contentRootsReady } from "../src/content-roots.ts";
 import { contextHeaders } from "./callers.ts";
@@ -30,8 +30,11 @@ import { serveRoutes } from "./real-server.ts";
 import { sdkSessions } from "./native-receipt-fixture.ts";
 import { SdkDriver } from "../src/sdk-session.ts";
 import { ActionJournal } from "../src/action-journal.ts";
+import { markDispatched, recordNativeTerminal, validateDispatch } from "../src/action-dispatch.ts";
 
 afterEach(() => vi.unstubAllEnvs());
+
+const { bindProjectFolder, ensureProjectMarker } = projectHomeAction;
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "pe-toolbar-"));
@@ -179,162 +182,232 @@ test("project home checks real containment and keeps valid or conflicting marker
   expect(await readFile(marker, "utf8")).toBe(authored);
 });
 
-test.each(["reopen", "close", "rekey", "other attachment", "ambiguous key"] as const)(
-  "project home refuses %s after preparation, before creating the marker directory",
-  async (change) => {
-    const f = await fixture();
-    const key = fixtureDocumentKey("fixture/toolbar");
-    const document = { key, openId: "opening", fence: fixtureFence({ openId: "opening" }) };
-    const session = sessionView({
-      ...hostOwnership,
-      connected: true,
-      sessionId: "toolbar",
-      processId: 42,
-      processStartUtcUnixMs: 1000,
-      state: { openDocuments: [document] },
-    });
-    const row = session.state!.openDocuments[0]!;
-    const reopened = { ...row, openId: "reopened", fence: fixtureFence({ openId: "reopened" }) };
-    const rekeyed = {
-      ...row,
-      key: fixtureDocumentKey("fixture/renamed"),
-      fence: { ...document.fence, keyEpoch: 1 },
-    };
-    const changedRoster = {
-      reopen: [reopened],
-      close: [],
-      rekey: [rekeyed],
-      "other attachment": [],
-      "ambiguous key": [row, reopened],
-    }[change];
-    let roster = [session];
-    const bindCommands = ActionJournal.prototype.bindCommands;
-    const binding = vi
-      .spyOn(ActionJournal.prototype, "bindCommands")
-      .mockImplementation(function (this: ActionJournal, environment) {
-        bindCommands.call(this, {
-          ...environment,
-          probe: async (dependency, moment, pass) => {
-            const current = await environment.probe(dependency, moment, pass);
-            if (moment === "prepared" && dependency.kind === "incarnation") {
-              roster = [{ ...session, state: { ...session.state!, openDocuments: changedRoster } }];
-              if (change === "other attachment")
-                roster.push({ ...session, sessionId: "other-toolbar" });
-            }
-            return current;
-          },
-        });
-      });
-    onTestFinished(() => binding.mockRestore());
-    const invoke = vi.fn((op: string) =>
-      Effect.succeed({
-        value:
-          op === "host.ops.catalog"
-            ? { operations: hostOpCatalog.filter((entry) => entry.key === "project.home.set") }
-            : { path: f.pointer, changed: true },
-        target: { session: "toolbar", document: null },
-      }),
-    );
-    const bridge = detachedBridge({ list: Effect.sync(() => roster), invoke });
-
-    await withActions(
-      f.root,
-      async (act) => {
-        expect(
-          await act(
-            "project.home.set",
-            { path: f.project },
-            { kind: "document", key, fence: document.fence },
-          ),
-        ).toMatchObject({
-          state: "failed",
-          prepared: { state: "ready" },
-          steps: [{ kind: "file", state: "failed", notDispatched: true }],
-        });
-      },
-      bridge,
-    );
-    expect(invoke.mock.calls.map(([op]) => op)).toEqual(["host.ops.catalog"]);
-    expect(await readdir(f.project)).toEqual([]);
-  },
-);
-
-test("a failed native write leaves a separate successful marker step, and retry reuses it", async () => {
-  const f = await fixture();
-  const previousConfig = homesConfigPath();
-  const config = join(f.root, "homes.json");
-  const prior = JSON.stringify({ firm: f.firm, user: f.user });
-  await writeFile(config, prior);
-  useHomesConfig(config);
-  onTestFinished(() => useHomesConfig(previousConfig));
-  await contentRootsReady(f.pointer);
-  expect(contentHomes(f.pointer).some((home) => home.tier === "project")).toBe(false);
-  const openId = "opening";
+function projectTarget() {
   const key = fixtureDocumentKey("fixture/toolbar");
-  const fence = fixtureFence({ openId });
+  const fence = fixtureFence({ openId: "opening" });
   const session = sessionView({
     ...hostOwnership,
     connected: true,
     sessionId: "toolbar",
     processId: 42,
     processStartUtcUnixMs: 1000,
-    state: { openDocuments: [{ openId, key, fence }] },
+    state: { openDocuments: [{ openId: "opening", key, fence }] },
   });
-  const marker = join(f.project, "Pe.Tools", "pe-home.json");
-  const calls: string[] = [];
+  return { target: { kind: "document" as const, key, fence }, session };
+}
+
+const projectCatalog = {
+  operations: hostOpCatalog.filter((row) => row.key === "project.home.set"),
+};
+
+test.each([
+  ["close", "after admission"],
+  ["rekey", "after admission"],
+  ["close", "after the final host roster read"],
+  ["rekey", "after the final host roster read"],
+] as const)("project home leaves no marker on %s %s", async (change, moment) => {
+  const f = await fixture();
+  const { target, session } = projectTarget();
+  const hostRoster = session.state!.openDocuments;
+  let nativeRoster = hostRoster;
+  const changeDocument = () => {
+    nativeRoster =
+      change === "close"
+        ? []
+        : hostRoster.map((row) => ({
+            ...row,
+            key: fixtureDocumentKey("fixture/renamed"),
+            fence: { ...target.fence, keyEpoch: 1 },
+          }));
+  };
+  if (moment === "after admission") {
+    const bindCommands = ActionJournal.prototype.bindCommands;
+    const binding = vi
+      .spyOn(ActionJournal.prototype, "bindCommands")
+      .mockImplementation(function (this: ActionJournal, environment) {
+        bindCommands.call(this, {
+          ...environment,
+          resolve: (key) => {
+            const executor = environment.resolve(key);
+            return {
+              ...executor,
+              bind: async (ctx) => {
+                const binding = await executor.bind(ctx);
+                return {
+                  ...binding,
+                  prepare: () => {
+                    changeDocument();
+                    return binding.prepare!();
+                  },
+                };
+              },
+            };
+          },
+        });
+      });
+    onTestFinished(() => binding.mockRestore());
+  }
+  const ensure = vi.spyOn(projectHomeAction, "ensureProjectMarker");
+  onTestFinished(() => ensure.mockRestore());
+  const native = vi.fn();
   const bridge = detachedBridge({
     list: Effect.succeed([session]),
-    invoke: (op, input, act) =>
+    invoke: (op, input, act, _session, _document, id) =>
       Effect.gen(function* () {
-        calls.push(op);
-        const target = { session: "toolbar", document: null };
-        if (op === "host.ops.catalog")
-          return {
-            value: { operations: hostOpCatalog.filter((row) => row.key === "project.home.set") },
-            target,
-          };
+        const answer = { session: "toolbar", document: null };
+        if (op === "host.ops.catalog") return { value: projectCatalog, target: answer };
         expect(op).toBe("project.home.set");
-        expect(act).toEqual({ key, fence });
         expect(input).toEqual({ path: f.pointer });
-        expect(yield* Effect.promise(() => readFile(marker, "utf8"))).toBe('{"tier":"project"}\n');
-        if (calls.filter((call) => call === op).length === 1)
-          return yield* Effect.fail(
-            new BridgeError("Project Information is read-only.", 409, { dispatched: true }),
-          );
-        return { value: { path: f.pointer, changed: true }, target };
+        expect(act).toEqual({ key: target.key, fence: target.fence });
+        expect(yield* Effect.promise(() => validateDispatch(id!))).toBeNull();
+        // The fixture's host still sees the original row, including at the last bridge check.
+        expect(resolveDocumentAct(act!, hostRoster).kind).toBe("resolved");
+        if (moment === "after the final host roster read") changeDocument();
+        native();
+        const resolution = resolveDocumentAct(act!, nativeRoster);
+        expect(resolution.kind).toBe("document-closed");
+        yield* Effect.promise(() => markDispatched(id!, "bridge"));
+        yield* Effect.promise(() => recordNativeTerminal(id!, { kind: "none" }));
+        return yield* new BridgeError("Native exact document fence refused the act.", 409, {
+          dispatched: true,
+        });
       }),
   });
   await withActions(
     f.root,
     async (act) => {
-      const assign = () =>
-        act("project.home.set", { path: f.project }, { kind: "document", key, fence });
-      expect(await assign()).toMatchObject({
-        state: "incomplete",
-        steps: [
-          { kind: "file", state: "succeeded", result: { path: marker, outcome: "created" } },
-          { kind: "native", state: "failed" },
-        ],
-      });
-      expect(await assign()).toMatchObject({
-        state: "succeeded",
-        result: { path: f.pointer, changed: true },
+      const receipt = await act("project.home.set", { path: f.project }, target);
+      expect(receipt).toMatchObject({
+        state: "failed",
+        prepared: { state: "ready" },
         steps: [
           {
-            kind: "file",
-            state: "succeeded",
-            result: { path: marker, outcome: "already-present" },
+            kind: "native",
+            state: "failed",
+            error: "Native exact document fence refused the act.",
+            transport: "bridge",
+            touched: { kind: "none" },
           },
-          { kind: "native", state: "succeeded" },
         ],
       });
     },
     bridge,
   );
-  expect(calls).toEqual(["host.ops.catalog", "project.home.set", "project.home.set"]);
-  expect(await readFile(config, "utf8")).toBe(prior);
-  expect(contentHomes(f.pointer)).toContainEqual({
-    tier: "project",
-    root: join(f.project, "Pe.Tools"),
+  expect(native).toHaveBeenCalledOnce();
+  expect(ensure).not.toHaveBeenCalled();
+  expect(await readdir(f.project)).toEqual([]);
+});
+
+test("a conflicting marker refuses before native dispatch and keeps its bytes", async () => {
+  const f = await fixture();
+  const { session, target } = projectTarget();
+  const home = join(f.project, "Pe.Tools");
+  await mkdir(home);
+  const marker = join(home, "pe-home.json");
+  const prior = '\uFEFF{ "tier": "firm" }\n';
+  await writeFile(marker, prior);
+  const invoke = vi.fn((op: string) =>
+    Effect.succeed({
+      value: op === "host.ops.catalog" ? projectCatalog : { path: f.pointer, changed: true },
+      target: { session: "toolbar", document: null },
+    }),
+  );
+  await withActions(
+    f.root,
+    async (act) => {
+      expect(await act("project.home.set", { path: f.project }, target)).toMatchObject({
+        state: "failed",
+        error: expect.stringContaining("It was kept"),
+        notDispatched: true,
+        steps: [],
+      });
+    },
+    detachedBridge({ list: Effect.succeed([session]), invoke }),
+  );
+  expect(invoke.mock.calls.map(([op]) => op)).toEqual(["host.ops.catalog"]);
+  expect(await readFile(marker, "utf8")).toBe(prior);
+});
+
+test("pointer success survives marker failure, and retry completes the marker even after close", async () => {
+  const f = await fixture();
+  const { session, target } = projectTarget();
+  const home = join(f.project, "Pe.Tools");
+  const marker = join(home, "pe-home.json");
+  const moved = join(f.shared, "moved");
+  let pointer: string | undefined;
+  let calls = 0;
+  let roster = [session];
+  const bridge = detachedBridge({
+    list: Effect.sync(() => roster),
+    invoke: (op, input, act, _session, _document, id) =>
+      Effect.gen(function* () {
+        const answer = { session: "toolbar", document: null };
+        if (op === "host.ops.catalog") return { value: projectCatalog, target: answer };
+        expect(op).toBe("project.home.set");
+        expect(act).toEqual({ key: target.key, fence: target.fence });
+        expect(input).toEqual({ path: f.pointer });
+        expect(yield* Effect.promise(() => validateDispatch(id!))).toBeNull();
+        yield* Effect.promise(() => markDispatched(id!, "bridge"));
+        const changed = pointer !== f.pointer;
+        pointer = f.pointer;
+        yield* Effect.promise(() =>
+          recordNativeTerminal(
+            id!,
+            changed
+              ? {
+                  kind: "wrote",
+                  transactions: ["set project home"],
+                  added: 0,
+                  modified: 1,
+                  deleted: 0,
+                }
+              : { kind: "none" },
+          ),
+        );
+        if (++calls <= 2) yield* Effect.promise(() => rename(f.project, moved));
+        else roster = [{ ...session, state: { ...session.state!, openDocuments: [] } }];
+        return { value: { path: pointer, changed }, target: answer };
+      }),
   });
+  await withActions(
+    f.root,
+    async (act) => {
+      const assign = () => act("project.home.set", { path: f.project }, target);
+      for (const changed of [true, false]) {
+        expect(await assign()).toMatchObject({
+          state: "incomplete",
+          effects: expect.arrayContaining([{ kind: "file", path: marker }]),
+          steps: [
+            {
+              kind: "native",
+              state: "succeeded",
+              result: { path: f.pointer, changed },
+              touched: { kind: changed ? "wrote" : "none" },
+            },
+            { kind: "file", state: "failed", input: { path: marker } },
+          ],
+        });
+        expect(pointer).toBe(f.pointer);
+        await rename(moved, f.project);
+        expect(await readdir(f.project)).toEqual([]);
+        await contentRootsReady(pointer);
+        expect(contentHomes(pointer).some((home) => home.tier === "project")).toBe(false);
+      }
+      for (const outcome of ["created", "already-present"]) {
+        roster = [session];
+        expect(await assign()).toMatchObject({
+          state: "succeeded",
+          result: { path: f.pointer, changed: false },
+          steps: [
+            { kind: "native", state: "succeeded", result: { path: f.pointer, changed: false } },
+            { kind: "file", state: "succeeded", result: { path: marker, outcome } },
+          ],
+        });
+        expect(await readFile(marker, "utf8")).toBe('{"tier":"project"}\n');
+      }
+    },
+    bridge,
+  );
+  expect(calls).toBe(4);
+  expect(contentHomes(f.pointer)).toContainEqual({ tier: "project", root: home });
 });
