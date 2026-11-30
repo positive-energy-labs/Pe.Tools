@@ -52,12 +52,15 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         this._panel.IsVisible = destination is not null || leadingControl is not null;
     }
 
-    internal async Task<bool> FocusPageAsync() {
+    internal async Task<bool> FocusPageAsync(nint revitWindow) {
         this._owner.Dispatcher.VerifyAccess();
-        if (this._tab is null || this._destination is null || !this._panel.IsVisible) return false;
+        if (this._tab is null || this._destination is null || !this._panel.IsVisible ||
+            !StripPageFocus.IsForeground(revitWindow)) return false;
         this._tab.IsActive = true;
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-        if (this._page is not { IsVisible: true } page || this._window is not { } window) return false;
+        if (!StripPageFocus.IsForeground(revitWindow) ||
+            this._tab is not { IsActive: true } || !this._panel.IsVisible ||
+            this._page is not { IsVisible: true } page || this._window is not { } window) return false;
         return await StripPageFocus.FocusPageAsync(page, window.Handle);
     }
 
@@ -99,7 +102,8 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     }
 
     private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs args) {
-        if (this._page is { IsVisible: true } page && this._window is { } window)
+        if (this._tab is { IsActive: true } && this._panel.IsVisible &&
+            this._page is { IsVisible: true } page && this._window is { } window)
             this._owner.Focus.OnWebMessageReceived(page, window.Handle, args);
     }
 

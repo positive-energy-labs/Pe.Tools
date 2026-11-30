@@ -2,6 +2,7 @@ using Autodesk.Revit.DB.Events;
 using Autodesk.Revit.DB.ExtensibleStorage;
 using Autodesk.Revit.UI;
 using Pe.App.Analytics;
+using Pe.App.Commands.PeTools;
 using Pe.App.Host;
 using Pe.App.Services.AutoTag;
 using Pe.App.Toolbar;
@@ -67,6 +68,7 @@ public sealed class AppCore : IPePayload {
             app.Idling += once;
         });
         documents.ViewActivated += (doc, viewId) => {
+            Toolbar?.Focus.ClearDrawingWindow();
             MruViewBuffer.Instance.RecordViewActivation(doc, viewId);
             // Tab coloring hooks lazily here: the docking manager only exists once a document is open.
             RevitTabColorizer.EnsureStarted();
@@ -102,6 +104,7 @@ public sealed class AppCore : IPePayload {
         const string ribbonTab = "PE TOOLS";
         ButtonRegistry.BuildRibbon(context, ribbonTab);
         Toolbar = new ToolbarWebViews(app, ribbonTab);
+        ToolbarFocusCommands.Register(context, ribbonTab);
 
         // Every palette gets the switcher for free: the UI layer reads this provider slot.
         PaletteSwitcher.Provider = () => Commands.Palette.PaletteRegistry.Entries;
