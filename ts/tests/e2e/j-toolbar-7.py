@@ -58,6 +58,22 @@ def geometry(page, selector, matches):
     return rows
 
 
+def first_match(page, selector):
+    rows = page.dom(selector, """el => {
+      const status = el.querySelector('[role="status"]');
+      return {key: el.getAttribute("key"), state: el.dataset.state,
+        receipt: el.dataset.receipt, status: status?.checkVisibility() ? status.innerText.trim() : ""};
+    }""")
+    return rows[0] if rows else None
+
+
+def settled_match(page, selector, key):
+    match = first_match(page, selector)
+    if (match and match["key"] == key and match["state"] == "succeeded"
+            and match.get("receipt") and match["status"]):
+        return match
+
+
 def live(j):
     native = j.native()
     page = j.browser("starter")
@@ -93,6 +109,8 @@ def live(j):
             j.save("filter", {"before": before, "after": after, "elapsedMs": samples,
                               "medianMs": median(samples), "geometry": geometry(page, selector, j.config["matches"])})
             assert median(samples) <= 150, samples
+            selected = first_match(page, j.config["matches"])
+            assert selected and selected["key"].startswith("revit:") and selected["state"] == "ready", selected
             assert not native.window(j.config["postedDialog"]), "Command opened before Enter"
             native.keys(["Enter"])
             dialog = until(lambda: native.window(j.config["postedDialog"]), "command posted by Enter", 3)
@@ -100,6 +118,9 @@ def live(j):
             j.save("post", native.title(dialog))
             native.keys(["Escape"])
             until(lambda: native.owned() == native.main, "drawing on modal dismissal", 3)
+            receipt = until(lambda: settled_match(page, j.config["matches"], selected["key"]),
+                            "the selected command's visible settled receipt")
+            j.save("command-receipt", receipt)
             native.visibility()
 
 
