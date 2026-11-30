@@ -66,6 +66,28 @@ public sealed class ToolbarPageNavigationTests {
         Assert.That(ToolbarPageNavigation.MatchesPane(source, target, target), Is.EqualTo(expected));
     }
 
+    [Test]
+    public void Bind_redirect_accepts_the_host_codec_link_for_a_path_with_a_line_separator() {
+        // Captured from the Host's routeAddress("bind").link for a target containing U+2028.
+        const string scope = "file%3AC%3A%2FModels%2FArea%E2%80%A8One.rvt";
+        var target = new Uri(Destination, $"/pages/foo/?target={scope}&session=S1");
+        var source = new Uri("http://localhost:5175/bind?page=%7B%22kind%22%3A%22ids%22%2C%22ids%22%3A%5B%22name%3A%5B%5C%22foo%5C%22%5D%22%5D%7D" +
+            $"&view=true&query=%7B%22target%22%3A%22{scope}%22%2C%22session%22%3A%22S1%22%7D&target={scope}");
+        Assert.That(ToolbarPageNavigation.MatchesPane(source, target, target), Is.True);
+    }
+
+    [TestCase("""{"target":"A","session":"S1","\u0073ession":"S1"}""")]
+    [TestCase("""{"target":"A","session":"S1",}""")]
+    [TestCase("""{"target":"A","session":"\uD800"}""")]
+    [TestCase("""{"target":"A","session":1}""")]
+    [TestCase("""[{"target":"A","session":"S1"}]""")]
+    public void Bind_redirect_refuses_duplicate_or_invalid_frame_scope(string query) {
+        const string page = "%7B%22kind%22%3A%22ids%22%2C%22ids%22%3A%5B%22name%3A%5B%5C%22foo%5C%22%5D%22%5D%7D";
+        var source = new Uri($"http://localhost:5175/bind?page={page}&view=true&query={Uri.EscapeDataString(query)}&target=A");
+        var target = new Uri(Destination, "/pages/foo/?target=A&session=S1");
+        Assert.That(ToolbarPageNavigation.MatchesPane(source, target, target), Is.False);
+    }
+
     [TestCase(false, false, false)]
     [TestCase(true, false, true)]
     [TestCase(false, true, true)]
