@@ -303,7 +303,11 @@ test("a landed catalog refresh that changes the list republishes a held capabili
     live = true;
     const refresh = catalog.invalidate();
     await started.promise;
-    expect(availabilityOf(await catalog.read(), native.key)).toBe("unavailable");
+    let served: string | undefined;
+    void catalog.read().then((value) => {
+      served = availabilityOf(value, native.key);
+    });
+    await vi.waitFor(() => expect(served).toBe("unavailable"));
     expect(published).toHaveLength(1);
     landed.resolve();
     await refresh;
