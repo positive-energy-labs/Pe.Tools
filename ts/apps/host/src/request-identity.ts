@@ -34,6 +34,9 @@ import {
   exchangeT3Context,
   mintBrowserContext,
   OPAQUE_ORIGIN,
+  PAGE_LOAD_HEADER,
+  PAGE_LOAD_QUERY,
+  pageLoadOf,
   REFUSAL_HEADER,
   type RoutePermission,
 } from "./control.ts";
@@ -69,20 +72,22 @@ export interface IdentityOptions {
   };
 }
 
+/** A Page's own static file: what a module script or stylesheet it imports reads, with no token. */
+const PAGE_ASSET =
+  /^\/pages\/[^/]+\/(?:[^/]+\/)*[^/]+\.(?:m?js|css|json|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|otf|wasm|txt|csv)$/i;
 /**
- * A sandboxed Page of this host (ADR 0062): an opaque origin whose Referer is a Page on one of this
- * host's own origins. Any other opaque origin is another site's sandbox. Its caller is the Page
- * or anonymous, never the person (`callerOf`).
+ * An opaque origin this host admits (ADR 0062): a live Page load this host minted, or a plain read
+ * of a Page's static file. Any other opaque origin is another site's sandbox. Either way the caller
+ * is the Page or anonymous, never the person (`callerOf`).
  */
-function ownPage(
+function opaqueAdmitted(
   headers: Readonly<Record<string, string | undefined>>,
-  origins: readonly string[],
+  path: string,
+  method: string,
 ) {
-  if (headers.origin !== OPAQUE_ORIGIN || !headers.referer) return false;
-  const referer = URL.parse(headers.referer);
-  return (
-    !!referer && origins.includes(referer.origin) && /^\/pages\/[^/]+\//.test(referer.pathname)
-  );
+  if (headers.origin !== OPAQUE_ORIGIN) return false;
+  if (pageLoadOf(headers[PAGE_LOAD_HEADER])) return true;
+  return method === "GET" && PAGE_ASSET.test(path.split("?")[0]!);
 }
 
 /** Only URL authority normalization is allowed; no credentials, path, or forwarded-host fallback. */
@@ -107,9 +112,12 @@ export async function readRequestIdentity(
   const expectedService = headers[HOST_RUNTIME_SERVICE_HEADER];
   let queryServices: string[];
   try {
-    queryServices = new URL(path, "http://127.0.0.1").searchParams.getAll(
-      HOST_RUNTIME_SERVICE_QUERY,
-    );
+    const search = new URL(path, "http://127.0.0.1").searchParams;
+    queryServices = search.getAll(HOST_RUNTIME_SERVICE_QUERY);
+    // An event stream cannot send headers: a Page's load rides its query, as the runtime does.
+    const load = search.get(PAGE_LOAD_QUERY);
+    if (headers.origin === OPAQUE_ORIGIN && load && headers[PAGE_LOAD_HEADER] === undefined)
+      headers = { ...headers, [PAGE_LOAD_HEADER]: load };
   } catch {
     return { refusal: { code: "identity.path", detail: "Request path cannot be normalized." } };
   }
@@ -183,12 +191,7 @@ export async function readRequestIdentity(
       : origin !== undefined &&
           origin !== `http://127.0.0.1:${options.port()}` &&
           origin !== options.frontendOrigin &&
-          !ownPage(
-            headers,
-            [`http://127.0.0.1:${options.port()}`, options.frontendOrigin].filter(
-              (one): one is string => one !== undefined,
-            ),
-          )
+          !opaqueAdmitted(headers, path, method)
         ? refuse("identity.origin", "Origin is not this host or its recorded checkout frontend.")
         : { principal: { kind: "local" }, headers: origin ? { origin } : {}, caller: anonymous };
   } else {
@@ -202,7 +205,7 @@ export async function readRequestIdentity(
             "identity.host",
             "Host is neither canonical loopback nor the verified sharing authority.",
           )
-        : origin !== undefined && origin !== shared.origin && !ownPage(headers, [shared.origin])
+        : origin !== undefined && origin !== shared.origin && !opaqueAdmitted(headers, path, method)
           ? refuse("identity.origin", "Origin is not the verified sharing origin.")
           : !login
             ? refuse(
@@ -480,7 +483,11 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
           countRefusal(options.telemetry, identity.refusal.code);
           return HttpServerResponse.jsonUnsafe(identity, {
             status: 403,
-            headers: { [REFUSAL_HEADER]: identity.refusal.code },
+            headers: {
+              [REFUSAL_HEADER]: identity.refusal.code,
+              // A Page reads its own refusal across its opaque origin; the body grants nothing.
+              ...(request.headers.origin === OPAQUE_ORIGIN ? pageCors : {}),
+            },
           });
         }
         if (request.method === "POST" && request.originalUrl.split("?")[0] === T3_CONTEXT_PATH) {

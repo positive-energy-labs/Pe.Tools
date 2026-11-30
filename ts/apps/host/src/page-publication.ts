@@ -26,11 +26,13 @@ export const escapeHtml = (text: string) =>
   );
 
 /** Serving and preview use the same host-minted identity without changing authored bytes. */
-export function withPageKey(html: string, page: string) {
+export function withPageKey(html: string, page: string, load?: string) {
   const icon = /<link\b[^>]*\brel=["'][^"']*\bicon\b/i.test(html)
     ? ""
     : '<link rel="icon" href="data:,">';
-  const meta = `<meta name="pe-page" content="${escapeHtml(page)}">${icon}`;
+  // The load token is this document's alone (ADR 0062 rule 7); pe.js sends it on every request.
+  const loadMeta = load ? `<meta name="pe-page-load" content="${escapeHtml(load)}">` : "";
+  const meta = `<meta name="pe-page" content="${escapeHtml(page)}">${loadMeta}${icon}`;
   const head = /<head[^>]*>/i.exec(html) ?? /^\s*<!doctype[^>]*>/i.exec(html);
   if (!head) return `${meta}${html}`;
   const end = head.index + head[0].length;

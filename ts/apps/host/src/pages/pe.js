@@ -141,7 +141,15 @@
   });
   /** A door request names the address's document, as Pea's tool calls name theirs. */
   const doorInput = (body) => pageInput(target === null ? body : { ...body, target });
-  /** `fetch` that names this page's runtime on same-origin requests; the host refuses a browser request without it. */
+  /**
+   * This document's load, which the host minted when it served it (ADR 0062 rule 7). A sandboxed Page sends no
+   * Referer and no cookie, so the load is how the host knows the request is this Page's; every request carries it.
+   */
+  const LOAD =
+    (typeof document !== "undefined" &&
+      document.querySelector?.('meta[name="pe-page-load"]')?.getAttribute("content")) ||
+    null;
+  /** `fetch` that names this page's runtime and load on same-origin requests; the host refuses a browser request without them. */
   pe.fetch = (input, init = {}) => {
     const url = new URL(
       typeof input === "string" || input instanceof URL ? input : input.url,
@@ -150,6 +158,7 @@
     if (url.origin !== location.origin) return fetch(input, init);
     const h = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined));
     h.set(RUNTIME.header, RUNTIME.service);
+    if (LOAD) h.set(RUNTIME.load.header, LOAD);
     return fetch(input, { ...init, headers: h });
   };
   const client = /*pe:client*/ null;
@@ -157,6 +166,7 @@
   const streamUrl = (path) => {
     const url = new URL(path, location.href);
     url.searchParams.set(RUNTIME.query, RUNTIME.service);
+    if (LOAD) url.searchParams.set(RUNTIME.load.query, LOAD);
     return url.href;
   };
   /** One line across the top of the page in the host's words; an empty message hides it. */

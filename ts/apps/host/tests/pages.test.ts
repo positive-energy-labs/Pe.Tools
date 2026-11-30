@@ -24,7 +24,15 @@ import {
   type PageLive,
 } from "../src/pages-route.ts";
 import { readRequestIdentity, type IdentityOptions } from "../src/request-identity.ts";
-import { admitCrossing, bindControl, callerOf, currentCaller } from "../src/control.ts";
+import {
+  admitCrossing,
+  bindControl,
+  callerOf,
+  currentCaller,
+  mintPageLoad,
+  OPAQUE_ORIGIN,
+  PAGE_LOAD_HEADER,
+} from "../src/control.ts";
 import { Refused } from "@pe/host-internal/refused";
 import { asCaller, human, pea, serviceHeaders } from "./callers.ts";
 import * as packages from "../src/packages.ts";
@@ -806,9 +814,9 @@ describe("pages", () => {
       const fromPage = callerOf(
         { kind: "local" },
         {
-          origin: "http://127.0.0.1:5180",
+          origin: OPAQUE_ORIGIN,
           ...serviceHeaders(),
-          referer: "http://127.0.0.1:5180/pages/ductkit--tour/",
+          [PAGE_LOAD_HEADER]: mintPageLoad("page:@ductkit/pages/tour", null),
         },
       );
       expect(fromPage).toEqual({ caller: { kind: "page", page: "page:@ductkit/pages/tour" } });

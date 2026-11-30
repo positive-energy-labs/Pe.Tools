@@ -51,7 +51,14 @@ import { z } from "zod";
 import { parse, type DefaultTreeAdapterMap } from "parse5";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { hostOwnership, hostState } from "./host-ownership.ts";
-import { currentCaller, mintPageDoor, refusalHeaders } from "./control.ts";
+import {
+  currentCaller,
+  mintPageDoor,
+  mintPageLoad,
+  PAGE_LOAD_HEADER,
+  PAGE_LOAD_QUERY,
+  refusalHeaders,
+} from "./control.ts";
 import { Refused } from "@pe/host-internal/refused";
 import {
   capturePackage,
@@ -140,6 +147,7 @@ const servedPe = () => {
       header: HOST_RUNTIME_SERVICE_HEADER,
       query: HOST_RUNTIME_SERVICE_QUERY,
       service: hostOwnership.serviceName,
+      load: { header: PAGE_LOAD_HEADER, query: PAGE_LOAD_QUERY },
     }),
   );
   const unfilled = rendered.match(/\/\*pe:[^*]+\*\/\s*null\b/);
@@ -431,15 +439,14 @@ export class PageState {
 
 /**
  * Every Page file is served sandboxed (ADR 0062): a Page document gets an opaque origin wherever it
- * loads, so the browser never sends it the person's cookie and it cannot script the app. Its
- * requests to the host are then cross-origin, so they keep their full Referer for the host to name
- * the Page. Same-origin Pages were not a boundary (ADR 0017 rule 7); with held acts the only gate
- * left, a Page that could pass as the person could release one, so now they are.
+ * loads, so the browser never sends it the person's cookie and it cannot script the app. Its own
+ * requests carry no Referer either (Chromium, 2026-11-30), so the host names the Page by the load it
+ * mints into each served document (`mintPageLoad`). Same-origin Pages were not a boundary (ADR 0017
+ * rule 7); with held acts the only gate left, a Page that could pass as the person could release one.
  */
 const PAGE_ISOLATION = {
   "content-security-policy":
     "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; frame-ancestors 'self'",
-  "referrer-policy": "no-referrer-when-downgrade",
 } as const;
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -593,7 +600,7 @@ export function createPagesHandler(
     );
   }
 
-  async function file(slug: string, dir: string, page: string, segments: string[]) {
+  async function file(slug: string, dir: string, page: string, segments: string[], url: URL) {
     if (!segments.every((s) => SEGMENT.test(s)))
       return problem(400, "that is not a page file path");
     const path = join(dir, ...segments);
@@ -605,9 +612,15 @@ export function createPagesHandler(
       if (within.startsWith("..") || isAbsolute(within))
         return problem(404, `no ${segments.join("/")} in page ${slug}`);
       const raw = await readFile(actual);
+      // Each served document of the Page gets its own load (ADR 0062 rule 7); a plain file gets none.
+      const target = documentKeySchema.safeParse(url.searchParams.get("target"));
       const bytes =
-        segments.length === 1 && segments[0] === "index.html"
-          ? withPageKey(raw.toString("utf8"), page)
+        extname(path).toLowerCase() === ".html"
+          ? withPageKey(
+              raw.toString("utf8"),
+              page,
+              mintPageLoad(page, target.success ? target.data : null),
+            )
           : raw;
       return new Response(bytes, {
         headers: {
@@ -969,6 +982,13 @@ export function createPagesHandler(
     if (!where) return problem(404, `no page ${slug}: no admitted package contributes it`);
     if (rest.length === 0 && !url.pathname.endsWith("/"))
       return Response.redirect(`${url.origin}/pages/${slug}/${url.search}`, 308); // relative links need the slash
+    // A Page's load names one Page (ADR 0062 rule 7): it never reaches another Page's routes.
+    if (caller.kind === "page" && caller.page !== where.key)
+      return refused({
+        code: "page.use-page-door",
+        door: url.pathname,
+        reason: `This request belongs to ${caller.page}, not ${where.key}.`,
+      });
     const state = stateOf(where);
     const verb = rest.length === 1 ? rest[0] : undefined;
     if (verb === "export" && (request.method === "GET" || request.method === "POST")) {
@@ -1093,7 +1113,7 @@ export function createPagesHandler(
       (rest.length === 0 || (rest.length === 1 && rest[0] === "index.html"))
     )
       return pagePlace(slug, url);
-    return file(slug, where.dir, where.key, rest.length ? rest : ["index.html"]);
+    return file(slug, where.dir, where.key, rest.length ? rest : ["index.html"], url);
   }
 }
 

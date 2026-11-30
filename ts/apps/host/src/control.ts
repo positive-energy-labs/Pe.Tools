@@ -177,6 +177,38 @@ export function writeTerminalContext(serviceName: string) {
 /** What a sandboxed document's requests carry as `Origin`: a Page's, since every Page is sandboxed. */
 export const OPAQUE_ORIGIN = "null";
 
+/*
+ * A Page load (ADR 0062 rule 7). Chromium sends no Referer and no cookie from a sandboxed document's
+ * own requests (real-browser probe, 2026-11-30), so a Page cannot be named by either. The host mints
+ * one record per served Page document and writes its token into that document alone; every request
+ * the Page then makes carries it (`PAGE_LOAD_HEADER`, or `PAGE_LOAD_QUERY` on an event stream). The
+ * record is a plain value so a later shell can add what it knows of the serving request.
+ */
+export type PageLoad = {
+  readonly page: string;
+  readonly target: DocumentKey | null;
+  readonly issuedAt: number;
+  readonly lifetimeMs: number;
+};
+export const PAGE_LOAD_HEADER = "x-pe-page-load";
+export const PAGE_LOAD_QUERY = "pe-page-load";
+// ponytail: one day per load, in memory; a host restart ends every load, so an open Page must reload.
+const PAGE_LOAD_LIFETIME_MS = 24 * 60 * 60 * 1000;
+const pageLoads = new Map<string, PageLoad>();
+/** Mint the load of one served Page document; its token goes into that document only. */
+export function mintPageLoad(page: string, target: DocumentKey | null, now = Date.now()) {
+  for (const [token, load] of pageLoads)
+    if (now - load.issuedAt > load.lifetimeMs) pageLoads.delete(token);
+  const token = randomBytes(24).toString("base64url");
+  pageLoads.set(token, { page, target, issuedAt: now, lifetimeMs: PAGE_LOAD_LIFETIME_MS });
+  return token;
+}
+/** The live load a token names, or null. */
+export function pageLoadOf(token: string | undefined, now = Date.now()): PageLoad | null {
+  const load = token ? pageLoads.get(token) : undefined;
+  return load && now - load.issuedAt <= load.lifetimeMs ? load : null;
+}
+
 /** The write door of a page key: the inverse of `pageKeyOf`. */
 export const pageActDoor = (page: string) => {
   const ref = parseContributionKey(page);
@@ -189,9 +221,8 @@ export const pageActDoor = (page: string) => {
 /**
  * Mint the caller from the transport. A token wins and must be one this host minted; a browser
  * may never present one. A browser needs a host-minted, transport-bound HttpOnly cookie.
- * Page Referers still act as Pages; a missing Referer is anonymous. A request from an opaque
- * origin is never the person (ADR 0062): every Page document is served sandboxed, so that is
- * what a Page's request carries, whatever Referer it names.
+ * A request from an opaque origin is a Page or no one, never the person (ADR 0062): every Page
+ * document is served sandboxed, and its requests name their Page by the load the host minted.
  */
 export function callerOf(
   principal: RequestPrincipal,
@@ -223,16 +254,12 @@ export function callerOf(
         };
   }
   const anonymous = { caller: { kind: "anonymous" } } as const;
+  if (headers.origin === OPAQUE_ORIGIN) {
+    const load = pageLoadOf(headers[PAGE_LOAD_HEADER]);
+    return load ? { caller: { kind: "page", page: load.page } } : anonymous;
+  }
   if (!browser || headers[HOST_RUNTIME_SERVICE_HEADER] === undefined || !headers.referer)
     return anonymous;
-  const path = URL.parse(headers.referer)?.pathname;
-  if (!path) return anonymous;
-  if (path === "/pages" || path.startsWith("/pages/")) {
-    const slug = /^\/pages\/([^/]+)\//.exec(path)?.[1];
-    const page = slug ? pageKeyOf(decodeURIComponent(slug)) : null;
-    return page ? { caller: { kind: "page", page } } : anonymous;
-  }
-  if (headers.origin === OPAQUE_ORIGIN) return anonymous;
   const cookie = browserCookiePair(headers)?.slice(BROWSER_CONTEXT_COOKIE.length + 1);
   const minted = cookie ? browserContexts.get(cookie) : undefined;
   return minted?.transport === transportKey(principal) ? { caller: minted.caller } : anonymous;

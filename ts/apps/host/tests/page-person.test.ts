@@ -3,10 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test } from "vite-plus/test";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { callerOf, mintBrowserContext } from "../src/control.ts";
+import {
+  callerOf,
+  mintBrowserContext,
+  mintPageLoad,
+  PAGE_LOAD_HEADER,
+  PAGE_LOAD_QUERY,
+} from "../src/control.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
 import { readRequestIdentity, type IdentityOptions } from "../src/request-identity.ts";
-import { serviceHeaders } from "./callers.ts";
+import { asCaller, serviceHeaders } from "./callers.ts";
 
 /*
  * ADR 0062 security rule: a Page request can never be the person. Pages shared the app's origin, so
@@ -17,7 +23,9 @@ import { serviceHeaders } from "./callers.ts";
  *   cookie and the Page cannot script the app;
  * - the host never mints the person from an opaque-origin request, whatever it carries.
  * Mutant, run red once (2026-11-30, before the fix): both tests below failed; the opaque request
- * with Referer `/` was minted `human`, and the Page document carried no sandbox.
+ * with Referer `/` was minted `human`, and the Page document carried no sandbox. A real Chromium
+ * then showed a sandboxed Page sends no Referer at all (page-person.browser.test.ts), so the host
+ * names a Page by the load it minted into the served document, not by its Referer.
  */
 const port = 5180;
 const base = `http://127.0.0.1:${port}`;
@@ -42,28 +50,47 @@ const options: IdentityOptions = {
   },
 };
 
-test("a request from an opaque origin is never the person, whatever Referer or cookie it carries", async () => {
-  for (const referer of [`${base}/`, `${base}/pea`, undefined]) {
+test("a request from an opaque origin is a Page by its load, or no one, never the person", async () => {
+  // No load: anonymous, whatever Referer or cookie it carries (Chromium sends neither from a Page).
+  for (const referer of [`${base}/`, `${base}/pea`, `${base}/pages/probe/`, undefined]) {
     const minted = callerOf({ kind: "local" }, sandboxed(referer));
     expect(minted, referer).toEqual({ caller: { kind: "anonymous" } });
   }
-  // The Page's own requests still name the Page, from its path (ADR 0017 D11).
-  expect(callerOf({ kind: "local" }, sandboxed(`${base}/pages/probe/?target=k`))).toEqual({
+  const load = mintPageLoad("page:@pages/probe", null);
+  const loaded = { ...sandboxed(), [PAGE_LOAD_HEADER]: load };
+  expect(callerOf({ kind: "local" }, loaded)).toEqual({
     caller: { kind: "page", page: "page:@pages/probe" },
   });
-  const admitted = await readRequestIdentity(
-    sandboxed(`${base}/pages/probe/`),
-    "/pages/probe/state",
-    options,
-  );
-  expect(admitted).toMatchObject({ caller: { kind: "page", page: "page:@pages/probe" } });
-  // An opaque origin that is not one of this host's Pages is another site's sandbox: refused.
-  const foreign = await readRequestIdentity(
-    { ...sandboxed(), referer: "https://example.com/pages/probe/" },
-    "/pages/probe/state",
-    options,
-  );
-  expect(foreign).toMatchObject({ refusal: { code: "identity.origin" } });
+  expect(await readRequestIdentity(loaded, "/pages/probe/state", options)).toMatchObject({
+    caller: { kind: "page", page: "page:@pages/probe" },
+  });
+  // An event stream carries its load in the query.
+  expect(
+    await readRequestIdentity(
+      sandboxed(),
+      `/pages/probe/events?${PAGE_LOAD_QUERY}=${load}`,
+      options,
+    ),
+  ).toMatchObject({ caller: { kind: "page", page: "page:@pages/probe" } });
+  // An opaque origin with no load is another site's sandbox: refused, except a plain read of a
+  // Page's static file (a module script it imports can carry no load), which mints no one.
+  for (const [path, method] of [
+    ["/pages/probe/state", "GET"],
+    ["/pages/probe/", "GET"],
+    ["/pages/probe/act", "POST"],
+    ["/pages/probe/app.mjs", "POST"],
+  ] as const)
+    expect(await readRequestIdentity(sandboxed(), path, options, method), path).toMatchObject({
+      refusal: { code: "identity.origin" },
+    });
+  expect(await readRequestIdentity(sandboxed(), "/pages/probe/app.mjs", options)).toMatchObject({
+    caller: { kind: "anonymous" },
+  });
+  // A load expires.
+  const old = mintPageLoad("page:@pages/probe", null, Date.now() - 25 * 60 * 60 * 1000);
+  expect(callerOf({ kind: "local" }, { ...sandboxed(), [PAGE_LOAD_HEADER]: old })).toEqual({
+    caller: { kind: "anonymous" },
+  });
 });
 
 const cleanup: string[] = [];
@@ -94,7 +121,24 @@ test("every Page document is served sandboxed, so the browser gives it an opaque
     expect(policy, path).not.toContain("allow-same-origin");
     expect(policy, path).not.toContain("allow-top-navigation");
     expect(policy, path).not.toContain("allow-popups-to-escape-sandbox");
-    // A cross-origin request keeps its full Referer, so the host can still name the Page.
-    expect(response.headers.get("referrer-policy"), path).toBe("no-referrer-when-downgrade");
   }
+  // Each served document holds its own load, minted for its address's target.
+  const loadOf = async (path: string) =>
+    /<meta name="pe-page-load" content="([^"]+)">/.exec(
+      await (
+        await handle(new Request(`http://host${path}`, { headers: { "sec-fetch-dest": "iframe" } }))
+      ).text(),
+    )?.[1];
+  const [one, two] = [await loadOf("/pages/probe/?target=a"), await loadOf("/pages/probe/")];
+  expect(one).toBeTruthy();
+  expect(one).not.toBe(two);
+  // A load names one Page: another Page's routes refuse it.
+  await mkdir(join(root, "Pages", "other"), { recursive: true });
+  await writeFile(join(root, "Pages", "other", "index.html"), "<title>Other</title>");
+  const elsewhere = await asCaller(
+    { kind: "page", page: "page:@pages/probe" },
+    handle,
+  )(new Request("http://host/pages/other/state"));
+  expect(elsewhere.status).toBe(403);
+  expect(await elsewhere.json()).toMatchObject({ refusal: { code: "page.use-page-door" } });
 });
