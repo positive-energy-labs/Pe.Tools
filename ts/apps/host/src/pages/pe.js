@@ -394,9 +394,9 @@
       catalogReading = undefined;
     };
   };
-  // The last row any catalog read returned for a key, with the target it answered for. A `<pe-do>` built from a
-  // `pe.find` answer shows that row at once instead of a blank button until its own read returns. Bounded by the catalog.
-  const knownRows = new Map();
+  // The target each catalog answer was read for, by row object. A `<pe-do>` handed a `pe.find` row (its `row`
+  // property) checks its row still answers the current opening. Weak: an answer nobody holds is not kept.
+  const answeredFor = new WeakMap();
   const readCatalog = async (query, target) => {
     const { capabilities } = await json(
       await whenDiscovered(() =>
@@ -409,7 +409,7 @@
         }),
       ),
     );
-    for (const row of capabilities) knownRows.set(row.key, { row, target });
+    for (const row of capabilities) answeredFor.set(row, target);
     return capabilities;
   };
 
@@ -934,6 +934,7 @@
       class PeDo extends HTMLElement {
         static observedAttributes = ["key"];
         #row = null;
+        #seed = null;
         #seen = 0;
         #unfollow;
         #pressChanged = (id, settledRow) => {
@@ -963,9 +964,16 @@
           this.button.addEventListener("click", () => void this.press());
           void this.resolve();
         }
+        /** A row from a `pe.find` answer: shown at once and in place, with no read of its own, while it answers the
+         * current opening. The page hands in each newer answer; a button removed and mounted again reads afresh. */
+        set row(row) {
+          this.#seed = row;
+          if (this.button && this.isConnected) void this.resolve();
+        }
         disconnectedCallback() {
           pressListeners.delete(this.#pressChanged);
           this.#unfollow?.();
+          this.#seed = null;
           this.#row = null;
           ++this.#seen;
         }
@@ -991,26 +999,24 @@
         async resolve() {
           const key = this.getAttribute("key") ?? "";
           const seen = ++this.#seen;
-          if (!this.#row || this.#row.id !== pressKey(key, targetOf(catalogReading))) {
+          const seed = this.#seed?.key === key && answeredFor.has(this.#seed) ? this.#seed : null;
+          if (seed && DO_KINDS.includes(seed.kind)) this.#render(seed, answeredFor.get(seed));
+          else if (!this.#row || this.#row.id !== pressKey(key, targetOf(catalogReading))) {
             this.#row = null;
             delete this.dataset.receipt;
-            const known = knownRows.get(key);
-            if (known && DO_KINDS.includes(known.row.kind)) this.#render(known.row, known.target);
-            else {
-              this.button.disabled = true;
-              this.label.textContent = key;
-              this.icon.hidden = true;
-              this.#show("resolving", "");
-            }
+            this.button.disabled = true;
+            this.label.textContent = key;
+            this.icon.hidden = true;
+            this.#show("resolving", "");
           }
           let rows, target;
           try {
             target = await currentCatalogTarget();
-            // A row an answer already carried for this target needs no read of its own.
-            const known = knownRows.get(key);
+            if (seen !== this.#seen) return;
+            // A seed read for this opening is the answer; any other opening reads the catalog.
             rows =
-              known && pressKey(key, known.target) === pressKey(key, target)
-                ? [known.row]
+              seed && pressKey(key, answeredFor.get(seed)) === pressKey(key, target)
+                ? [seed]
                 : await readCatalog({ key }, target);
           } catch (error) {
             if (seen === this.#seen) this.#refuse(error.message);
@@ -1026,18 +1032,24 @@
         }
         #render(row, target) {
           const id = pressKey(row.key, target);
-          this.#row =
-            this.#row?.id === id ? Object.assign(this.#row, { row }) : { row, target, id };
+          if (this.#row?.id === id) Object.assign(this.#row, { row });
+          else {
+            this.#row = { row, target, id };
+            delete this.dataset.receipt;
+          }
           this.label.textContent = row.title;
           this.button.title = row.description;
+          // A newer answer updates the button in place: an unchanged icon is not rebuilt, so it does not flicker.
           if ("image" in row.icon) {
-            const image = Object.assign(document.createElement("img"), {
-              alt: "",
-              width: 16,
-              height: 16,
-              src: row.icon.image,
-            });
-            this.icon.replaceChildren(image);
+            if (this.icon.firstElementChild?.getAttribute("src") !== row.icon.image)
+              this.icon.replaceChildren(
+                Object.assign(document.createElement("img"), {
+                  alt: "",
+                  width: 16,
+                  height: 16,
+                  src: row.icon.image,
+                }),
+              );
           } else {
             const glyphs = /*pe:glyphs*/ null;
             const name = Object.hasOwn(glyphs.assets, row.icon.glyph)

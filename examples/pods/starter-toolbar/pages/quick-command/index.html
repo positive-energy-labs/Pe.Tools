@@ -45,20 +45,25 @@
     if (options[selected]) input.setAttribute("aria-activedescendant", options[selected].id);
     else input.removeAttribute("aria-activedescendant");
   };
-  // Runs the highlighted match only when it answers the current words and is ready.
+  // Usable matches answer the current words and are on screen now: `:popover-open` is read at the moment of choosing,
+  // since a close changes it at once while its `toggle` event comes later.
+  const usable = () => shown === asked && list.matches(":popover-open");
+  // Runs the highlighted match only when the matches are usable and it is ready.
   const run = () => {
     const command = list.children[selected]?.querySelector("pe-do");
-    if (shown !== asked || command?.dataset.state !== "ready") return false;
+    if (!usable() || command?.dataset.state !== "ready") return false;
     armed = 0;
     void command.press();
     return true;
   };
-  // Each match is the shared <pe-do>, so title, icon, availability, busy and receipt are the catalog's own.
-  // A match still in the new answer keeps its element, so typing updates the list in place.
+  // Each match is the shared <pe-do>, handed its row from this answer, so title, icon, availability, busy and
+  // receipt are the catalog's own with no read per row. A match still in the new answer keeps its element and stays
+  // connected (a removed element forgets its row and a running press), so typing updates the list in place.
   const show = (rows, note = "") => {
     const kept = new Map([...list.children].map((option) => [option.firstElementChild.getAttribute("key"), option]));
-    list.replaceChildren(...rows.map((row, n) => {
+    const options = rows.map((row, n) => {
       let option = kept.get(row.key);
+      kept.delete(row.key);
       if (!option) {
         option = document.createElement("li");
         option.setAttribute("role", "option");
@@ -68,7 +73,15 @@
       }
       option.id = `match-${n}`;
       return option;
-    }));
+    });
+    for (const gone of kept.values()) gone.remove();
+    options.forEach((option, n) => {
+      const at = list.children[n] ?? null;
+      if (option === at) return;
+      if (option.isConnected && list.moveBefore) list.moveBefore(option, at);
+      else list.insertBefore(option, at);
+    });
+    rows.forEach((row, n) => (options[n].firstElementChild.row = row));
     // The combobox keeps the keyboard: the buttons answer clicks but are not Tab stops.
     for (const button of list.querySelectorAll("pe-do > button")) button.tabIndex = -1;
     list.togglePopover(rows.length > 0);
@@ -79,9 +92,10 @@
   };
   // A match that becomes ready runs an Enter pressed before it was.
   new MutationObserver(() => armed === asked && run()).observe(list, { subtree: true, attributeFilter: ["data-state"] });
-  // Revit closes the dropdown when the keyboard leaves the strip. Hidden matches are forgotten, so Enter can never run
-  // one the person cannot see; coming back to the words asks again.
-  list.addEventListener("toggle", (event) => {
+  // Revit closes the dropdown when the keyboard leaves the strip. Hidden matches are forgotten at once (beforetoggle
+  // runs as the close starts; toggle is queued for later), so Enter can never run one the person cannot see; coming
+  // back to the words asks again.
+  list.addEventListener("beforetoggle", (event) => {
     const open = event.newState === "open";
     input.setAttribute("aria-expanded", String(open));
     if (open || !list.children.length) return;
@@ -92,6 +106,8 @@
   });
   // An Enter held for an answer is dropped when the keyboard leaves: it never runs on matches nobody is watching.
   input.addEventListener("blur", () => (armed = 0));
+  // A click chooses like Enter: an out-of-date or hidden match does not run.
+  list.addEventListener("click", (event) => usable() || event.stopPropagation(), true);
   input.addEventListener("focus", () => {
     if (input.value.trim().length >= 2 && !list.children.length) input.dispatchEvent(new Event("input"));
   });

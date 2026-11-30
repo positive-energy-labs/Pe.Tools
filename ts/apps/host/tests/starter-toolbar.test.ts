@@ -34,6 +34,7 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
   const slow = Promise.withResolvers<void>();
   const pending = Promise.withResolvers<void>();
   const held = Promise.withResolvers<void>();
+  const stale = Promise.withResolvers<void>();
   let exactLookups = 0;
   const acts: unknown[] = [];
   const native: unknown[] = [];
@@ -58,6 +59,7 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
       if (url.searchParams.get("query") === "wa") await slow.promise;
       if (url.searchParams.get("query") === "wal") await pending.promise;
       if (url.searchParams.get("query") === "wi") await held.promise;
+      if (url.searchParams.get("query") === "wind") await stale.promise;
       return Response.json({ capabilities: rows });
     }
     if (url.pathname.endsWith("/act")) {
@@ -74,18 +76,23 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
   Object.assign(window, { chrome: { webview: { postMessage: (m: unknown) => native.push(m) } } });
   // Chromium keeps document focus when a field blurs; JSDOM reports none, so model the browser.
   document.hasFocus = () => true;
-  // JSDOM has no popover API; model togglePopover(force) and its toggle event.
+  // JSDOM has no popover API. Model the HTML standard's order: beforetoggle fires at once, the state (and
+  // :popover-open) changes at once, and the toggle event is queued for a later task.
   const shownPopovers = new Set<Element>();
   window.HTMLElement.prototype.togglePopover = function (this: HTMLElement, force?: boolean) {
     const open = force ?? !shownPopovers.has(this);
     if (open !== shownPopovers.has(this)) {
+      const newState = open ? "open" : "closed";
+      this.dispatchEvent(Object.assign(new window.Event("beforetoggle"), { newState }));
       if (open) shownPopovers.add(this);
       else shownPopovers.delete(this);
-      this.dispatchEvent(
-        Object.assign(new window.Event("toggle"), { newState: open ? "open" : "closed" }),
-      );
+      setTimeout(() => this.dispatchEvent(Object.assign(new window.Event("toggle"), { newState })));
     }
     return open;
+  };
+  const matches = window.Element.prototype.matches;
+  window.Element.prototype.matches = function (this: Element, selector: string) {
+    return selector === ":popover-open" ? shownPopovers.has(this) : matches.call(this, selector);
   };
   const dropdown = () => shownPopovers.has(document.querySelector("#matches")!);
   window.eval(pageLibrary("/pages/pe.js")!);
@@ -157,11 +164,23 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
   ]);
   expect(input.hasAttribute("aria-activedescendant")).toBe(false);
 
+  // A click on a match the newer words have not answered yet does nothing: the old rows only hold the place.
+  input.focus();
+  type("win");
+  await until(() => titles().length === 2 && dropdown());
+  type("wind");
+  document.querySelector<HTMLElement>("#matches pe-do > button")!.click();
+  await new Promise((ok) => setTimeout(ok, 20));
+  expect(acts).toHaveLength(2);
+  stale.resolve();
+  await new Promise((ok) => setTimeout(ok, 20));
+
   // D1: when Revit drops the dropdown (pe.js closes the popover), its hidden matches are forgotten, so Enter
   // cannot run one the person no longer sees; coming back to the words asks again.
   input.focus();
   type("wa");
   await until(() => titles().length === 2);
+  // The close is checked when Enter is pressed, before its toggle event arrives.
   list.togglePopover(false);
   expect([titles(), input.getAttribute("aria-expanded"), input.value]).toEqual([[], "false", "wa"]);
   key("Enter");
@@ -189,4 +208,15 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
   ]);
   expect(acts).toHaveLength(2);
   expect(exactLookups).toBe(0);
+
+  // D2 freshness: a plain <pe-do> reads the catalog whenever it is mounted; found rows are not a Page-wide cache.
+  const plain = document.createElement("pe-do");
+  plain.setAttribute("key", "revit:ID_WALL");
+  document.body.append(plain);
+  await until(() => plain.dataset.state === "ready");
+  plain.remove();
+  Object.assign(rows[0], { availability: { state: "unavailable", reason: "Not in this view" } });
+  document.body.append(plain);
+  await until(() => plain.dataset.state === "refused");
+  expect(exactLookups).toBe(2);
 });
