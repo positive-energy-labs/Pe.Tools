@@ -3,9 +3,18 @@ import { useSyncExternalStore } from "react";
 export type ThemeMode = "light" | "dark" | "auto";
 const decode = (value: string | null): ThemeMode =>
   value === "light" || value === "dark" ? value : "auto";
+// The Revit pane copies Revit: Pe.App sets its WebView's preferred color scheme to Revit's theme, so there the theme is
+// always "auto" and no saved or chosen theme applies. Inferred from the host: the tray marks its WebView with ?shell=,
+// and the Revit pane is the only other WebView that hosts this app. The boot script in __root.tsx repeats this check.
+export const followsRevit = () =>
+  typeof window !== "undefined" &&
+  !!(window as { chrome?: { webview?: unknown } }).chrome?.webview &&
+  !new URLSearchParams(window.location.search).has("shell");
 function storedMode(): ThemeMode {
   try {
-    return typeof window === "undefined" ? "auto" : decode(window.localStorage.getItem("theme"));
+    return typeof window === "undefined" || followsRevit()
+      ? "auto"
+      : decode(window.localStorage.getItem("theme"));
   } catch {
     return "auto";
   }
@@ -27,6 +36,7 @@ function applyTheme() {
 }
 const notify = () => listeners.forEach((listener) => listener());
 export function writeTheme(next: ThemeMode) {
+  if (followsRevit()) return;
   mode = next;
   try {
     window.localStorage.setItem("theme", next);
