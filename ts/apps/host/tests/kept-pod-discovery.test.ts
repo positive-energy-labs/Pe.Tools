@@ -460,55 +460,42 @@ test("a changed signature leaves the old request running but cannot publish its 
   ).toEqual(newer);
 });
 
-test.each(["target", "export"])(
-  "a slow %s GET keeps its own rules after discovery answers",
-  async (verb) => {
-    const { pods } = await reviewedPod();
-    const entered = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const actualExport = pageExport.exportPage;
-    if (verb === "export")
-      vi.spyOn(pageExport, "exportPage").mockImplementation(async (input) => {
-        entered.resolve();
-        await release.promise;
-        return actualExport(input);
-      });
-    const bridge = detachedBridge({
-      list:
-        verb === "target"
-          ? Effect.promise(async () => {
-              entered.resolve();
-              await release.promise;
-              return [];
-            })
-          : Effect.succeed([]),
+// `GET /pages/<slug>/target` was deleted with Page bindings (ADR 0062); export is the slow GET left.
+test("a slow export GET keeps its own rules after discovery answers", async () => {
+  const { pods } = await reviewedPod();
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const actualExport = pageExport.exportPage;
+  vi.spyOn(pageExport, "exportPage").mockImplementation(async (input) => {
+    entered.resolve();
+    await release.promise;
+    return actualExport(input);
+  });
+  const server = await serveRoutes(
+    pagesRoute(
+      () => [],
+      () => pods,
+    ).pipe(Layer.provide(ActionJournalService.live(null))),
+    detachedBridge({ list: Effect.succeed([]) }),
+  );
+  let response: Promise<Response> | undefined;
+  try {
+    let answered = false;
+    response = fetch(`${server.base}/pages/review--tour/export`).then((r) => {
+      answered = true;
+      return r;
     });
-    const server = await serveRoutes(
-      pagesRoute(
-        () => [],
-        () => pods,
-      ).pipe(Layer.provide(ActionJournalService.live(null))),
-      bridge,
-    );
-    let response: Promise<Response> | undefined;
-    try {
-      let answered = false;
-      response = fetch(`${server.base}/pages/review--tour/${verb}`).then((r) => {
-        answered = true;
-        return r;
-      });
-      await entered.promise;
-      await new Promise((resolve) => setTimeout(resolve, 5_100));
-      expect(answered).toBe(false);
-      release.resolve();
-      expect((await response).status).toBe(200);
-    } finally {
-      release.resolve();
-      await response;
-      await server.close();
-    }
-  },
-);
+    await entered.promise;
+    await new Promise((resolve) => setTimeout(resolve, 5_100));
+    expect(answered).toBe(false);
+    release.resolve();
+    expect((await response).status).toBe(200);
+  } finally {
+    release.resolve();
+    await response;
+    await server.close();
+  }
+});
 
 test("lifecycle does not stamp an older in-flight scan with the current disk signature", async () => {
   const { root, pods, page } = await reviewedPod();

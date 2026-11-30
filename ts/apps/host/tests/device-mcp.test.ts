@@ -24,6 +24,12 @@ test("a paired device writes the document it names, its saves stay held, and old
   };
   const lifetime = { key: fixtureDocumentKey("document"), fence: fixtureFence({ openId: "D" }) };
   expect(admitCrossing(caller, { kind: "document", ...lifetime }, "/actions")).toBeNull();
+  // An MCP client no person paired carries no device: it reads, and every write is refused.
+  const unpaired: Caller = { kind: "external-mcp", context: "external", label: "Unpaired" };
+  expect(() => admitCrossing(unpaired, { kind: "document", ...lifetime }, "/actions")).toThrow(
+    "pairs it",
+  );
+  expect(() => admitScript(unpaired, lifetime, "/actions", true)).toThrow("pairs it");
   // A ReadOnly run on a named document is a read; a write run's footprint is that document alone.
   expect(admitScript(caller, lifetime, "/actions", true)).toEqual([]);
   expect(admitScript(caller, lifetime, "/actions", false)).toEqual([

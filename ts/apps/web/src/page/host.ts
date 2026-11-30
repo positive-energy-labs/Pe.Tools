@@ -1,4 +1,5 @@
 import * as contracts from "./contract.ts";
+import { pagesOf } from "./pages-of.ts";
 import { body } from "@pe/host-internal/read-graph";
 import { resources } from "@pe/host-internal/builtin-read-handles";
 
@@ -9,6 +10,6 @@ export const reads = {
     const catalog = (await ctx.read(resources.capabilities, {
       kind: "capabilities",
     })) as CapabilityCatalog;
-    return { pages: contracts.pagesOf(catalog) };
+    return { pages: pagesOf(catalog) };
   }),
 };

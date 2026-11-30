@@ -532,9 +532,11 @@ export const readsOnly = (key: string, input: unknown): boolean => {
 };
 
 /** Who may run a ReadOnly script on `target` without write authority. A Page reads as Pea does (ADR 0062). */
+/** An MCP client a person paired in Sharing settings: it carries the device it was paired as. */
+export const pairedDevice = (caller: Caller) => caller.kind === "external-mcp" && !!caller.device;
 const readConsent = (caller: Caller, target?: Named): boolean =>
   caller.kind === "human" ||
-  ((caller.kind === "pea" || caller.kind === "page" || caller.kind === "external-mcp") && !!target);
+  ((caller.kind === "pea" || caller.kind === "page" || pairedDevice(caller)) && !!target);
 export const consentedRead = (
   caller: Caller,
   key: string,
@@ -572,11 +574,12 @@ export function admitCrossing(
     );
   if (caller.kind === "human") return { kind: "human" };
   // A paired device names its target per call and is admitted as Pea is (ADR 0062, owner ruling 4).
-  if (caller.kind === "service")
+  // An MCP client a person never paired reads only.
+  if (caller.kind === "service" || (caller.kind === "external-mcp" && !pairedDevice(caller)))
     throw refuse(
       "grant.context-cannot-hold",
       door,
-      `Refused at ${door}: service callers have no product write authority.`,
+      `Refused at ${door}: ${caller.kind === "service" ? "service callers have no product write authority" : "an MCP client writes only once a person pairs it in Sharing settings"}.`,
     );
   if (
     destination.kind === "host" ||

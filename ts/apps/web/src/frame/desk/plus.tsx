@@ -6,7 +6,7 @@ import { routeAddress, type CapabilityCatalog } from "@pe/agent-contracts";
 import { nameOf } from "@pe/web-kernel/route/typed-route";
 import { previousOf, useReading } from "#/host/resource-state";
 import { useShellLine } from "#/shell/line-scope";
-import { pagesOf } from "#/page/contract";
+import { pagesOf } from "#/page/pages-of";
 import { toolRefusal, type DeskDoc } from "./model";
 
 /** A builtin tool, or a Pod Page (ADR 0062: a Page is a tool; its slug is the subject it opens on). */

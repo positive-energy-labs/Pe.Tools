@@ -55,6 +55,7 @@ import {
   currentCaller,
   mintPageDoor,
   mintPageLoad,
+  pairedDevice,
   PAGE_LOAD_HEADER,
   PAGE_LOAD_QUERY,
   refusalHeaders,
@@ -743,7 +744,11 @@ export function createPagesHandler(
     caller: Caller,
   ) {
     const at = `/pages/${slug}/${verb}`;
-    if (caller.kind === "anonymous" || caller.kind === "service")
+    if (
+      caller.kind === "anonymous" ||
+      caller.kind === "service" ||
+      (caller.kind === "external-mcp" && !pairedDevice(caller))
+    )
       return refused(
         caller.kind === "anonymous"
           ? { code: "context.missing", door: at, reason: `Refused at ${at}: no caller context.` }
