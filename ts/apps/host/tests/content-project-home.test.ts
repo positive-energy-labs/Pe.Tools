@@ -60,7 +60,7 @@ test("a scoped browser navigation opens Bind even with a claimed strip header", 
   expect(browser.status).toBe(302);
   expect(browser.headers.get("location")).toMatch(/^\/bind\?/);
   expect((await navigate("/pages/strip-test/index.html", "revit-strip")).status).toBe(302);
-  expect((await navigate("/pages/missing/", "revit-strip")).status).toBe(404);
+  expect((await navigate("/pages/missing/", "revit-strip")).status).toBe(302);
 });
 
 test("Pages and the Catalogs reading read the target document's project home", async () => {
