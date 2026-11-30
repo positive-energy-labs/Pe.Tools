@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { oneName, routeAddress } from "@pe/agent-contracts";
-import type { RouteViewMount } from "@pe/agent-contracts";
+import type { RouteViewMount, RouteViewOpenIntent } from "@pe/agent-contracts";
 import { ViewDeliveryBroker } from "./route-view-store.ts";
 
 const wire = (value: string) => JSON.stringify(value);
@@ -169,27 +169,32 @@ describe("mounted route view custody", () => {
         } as never,
       },
     ]);
-    let link: string | undefined;
+    const intents: RouteViewOpenIntent[] = [];
     store.subscribe((value) => {
-      if (value.type === "route-view-open") link = value.link;
+      if (value.type === "route-view-open") intents.push(value);
     });
     const page = routeAddress("page");
     const subject = page.agent.write({ page: oneName("report") });
     expect(store.open("page", { thread: "t", target: "chadds", subject })).toMatchObject({
       ok: true,
     });
-    expect(page.read(Object.fromEntries(new URL(link!, "http://x").searchParams))).toMatchObject({
+    expect(intents[0]).toHaveProperty("subject", true);
+    expect(
+      page.read(Object.fromEntries(new URL(intents[0]!.link, "http://x").searchParams)),
+    ).toMatchObject({
       page: { page: oneName("report") },
       carry: { target: "chadds" },
     });
-    link = undefined;
+    expect(store.open("page", { thread: "t", target: "chadds" })).toMatchObject({ ok: true });
+    expect(intents).toHaveLength(2);
+    expect(intents[1]).not.toHaveProperty("subject");
     for (const [route, bad] of [
       ["page", { page: "not json" }],
       ["page", { nope: "x" }],
       ["acme-fans", { fan: JSON.stringify({ kind: "ids", ids: [7] }) }],
     ] as const)
       expect(store.open(route, { thread: "t", subject: bad }), route).toMatchObject({ ok: false });
-    expect(link).toBeUndefined();
+    expect(intents).toHaveLength(2);
   });
 
   it("refuses ambiguity and only acknowledges the rendered patch on the exact context", async () => {

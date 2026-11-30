@@ -139,6 +139,8 @@ export type RouteViewOpen = z.infer<typeof routeViewOpenSchema>;
 export const routeViewOpenedSchema = z.strictObject({
   thread: z.string().min(1).max(256),
   link: z.string().startsWith("/").max(8192),
+  /** The link carries an explicit subject. */
+  subject: z.literal(true).optional(),
   facing: routeFacingSchema.optional(),
 });
 export type RouteViewOpenIntent = z.infer<typeof routeViewOpenedSchema> & {
