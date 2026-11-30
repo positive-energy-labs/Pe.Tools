@@ -1,16 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { normalize } from "node:path";
-import {
-  Clock,
-  Context,
-  DateTime,
-  Effect,
-  FiberSet,
-  Result,
-  Schema,
-  type Scope,
-  Stream,
-} from "effect";
+import { Clock, DateTime, Effect, FiberSet, Result, Schema, type Scope, Stream } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import {
   SessionRef,
@@ -57,11 +47,6 @@ export interface EngineOptions {
     Scope.Scope
   >;
 }
-
-// Update the thread head before T3 can run tools against it.
-export const SetSendTargets = Context.Reference<
-  (session: SessionRef, initial: boolean) => Effect.Effect<void, unknown>
->("T3Engine.SetSendTargets", { defaultValue: () => () => Effect.void });
 
 type Observed<T> = (value: T | { readonly error: string }) => void;
 type SessionUpdate = { readonly snapshot: SessionView } | Extract<ViewChange, { kind: "item" }>;
@@ -560,7 +545,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         });
       attachments.push(attachment);
     }
-    const { skill, ...context } = input.context;
+    const { skill, viewer, ...context } = input.context;
     const invokedSkill = skill && /^\/(\S+)/.exec(input.text.trimStart())?.[1] === skill;
     const hasMentions = Boolean(context.mentions?.length);
     const hasContext = Object.values(context).some((entries) => entries.length > 0);
@@ -581,7 +566,12 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       version: 1,
       contextId: messageId,
       label: "Pea context",
-      payload: { ...context, ...(invokedSkill ? { skill } : {}), assetRefs: input.attachments },
+      payload: {
+        ...context,
+        ...(viewer && { viewer }),
+        ...(invokedSkill ? { skill } : {}),
+        assetRefs: input.attachments,
+      },
     });
     if (hasMentions && JSON.stringify(record.payload).length > 64_000)
       return yield* new ActUnavailable({
@@ -589,11 +579,12 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         detail: "The mentioned context exceeds the message limit",
       });
     // T3 expands the referenced record for the model. The Pe view restores the human's draft.
-    const providerText = hasMentions
+    const messageText = hasMentions
       ? [input.text.trim() ? text : "", Wire.contextReference(messageId)]
           .filter(Boolean)
           .join("\n\n")
       : text;
+    const providerText = viewer ? `${messageText}\n\n${Wire.viewerNote(viewer)}` : messageText;
     return { text: providerText, attachments, context: { version: 1, records: [record] } };
   });
   const observeSession = (session: SessionRef, emit: Observed<SessionUpdate>) => {
@@ -953,7 +944,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           unavailableModel(catalog, current.modelSelection, "This model is no longer offered"),
         );
     }
-    const setTargets = yield* SetSendTargets;
     const message = { messageId, ...(yield* prepareMessage(input, messageId, current)) };
     if (!input.session) {
       const project = yield* ensureProject();
@@ -990,7 +980,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         if (problem) return refuse("refused", problem);
       }
       const initialMessage = yield* wireJson(message);
-      yield* setTargets(session, true);
       const launched = yield* rpc["orchestration.launchThread"]({
         commandId,
         threadId: session,
@@ -1015,7 +1004,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       dispatchMode: { type: "start_immediately" },
     });
     if (stops.has(session)) return refuse("refused", "Pea is still stopping. Wait before sending.");
-    yield* setTargets(session, false);
     yield* dispatch(command);
     return sent(session, messageId, yield* view(session));
   });

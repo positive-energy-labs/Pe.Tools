@@ -142,12 +142,7 @@ export const refusalSchema = z.strictObject({
 });
 export type Refusal = z.infer<typeof refusalSchema>;
 
-/**
- * D10: what one slot of a Page targets. `thread` follows that thread's targets (and writes the
- * documents a human added to it); `pinned` names one exact open lifetime; `none` writes nothing.
- */
 export const pageChoiceSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("thread"), thread: z.string().min(1) }),
   z.strictObject({ kind: z.literal("pinned"), key: documentKeySchema }),
   z.strictObject({ kind: z.literal("none") }),
 ]);
@@ -155,7 +150,7 @@ export type PageChoice = z.infer<typeof pageChoiceSchema>;
 
 /**
  * A Page's binding record, host-written to `binding.json` in the Page's machine-state folder
- * (never in the Page's own folder: a binding names a thread, and a home holds no ids). Named slots let a
+ * (never in the Page's own folder: a binding names a local document). Named slots let a
  * cross-document report bind several documents later; wave 1 builds and renders `default` only.
  * `boundBy` names who set each slot: a human's pin consents to the Page's writes on that
  * document (ADR 0043). A slot with no entry was not bound by a human.
@@ -173,11 +168,7 @@ export const unboundPage: PageBinding = {
 };
 
 /** What a write from a Page's slot would do now, decided as its act door decides. */
-export type PageWrite =
-  | { kind: "human" }
-  | { kind: "pea" }
-  | { kind: "thread"; thread: string }
-  | { kind: "read"; refusal: Refusal };
+export type PageWrite = { kind: "human" } | { kind: "pea" } | { kind: "read"; refusal: Refusal };
 /** `GET /pages/<slug>/target`: one slot, resolved against the live Revits. Never a guess. */
 export const pageTargetReadingSchema = z.object({
   page: z.string(),
@@ -205,7 +196,6 @@ export const pageTargetReadingSchema = z.object({
     .discriminatedUnion("kind", [
       z.object({ kind: z.literal("human") }),
       z.object({ kind: z.literal("pea") }),
-      z.object({ kind: z.literal("thread"), thread: z.string() }),
       z.object({ kind: z.literal("read"), refusal: refusalSchema }),
     ])
     .nullable(),

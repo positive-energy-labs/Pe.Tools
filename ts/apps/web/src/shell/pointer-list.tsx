@@ -70,7 +70,7 @@ export function PointerCite({
   useEffect(() => {
     setAll([]);
     return thread
-      ? readings.subscribe({ kind: "thread-head", thread }, (frame) => {
+      ? readings.subscribe({ kind: "thread-pointers", thread }, (frame) => {
           if (frame.kind !== "snapshot") return;
           const parsed = pointers.safeParse(frame.value);
           if (parsed.success) setAll(parsed.data.pointers);

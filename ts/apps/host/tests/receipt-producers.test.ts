@@ -60,7 +60,6 @@ test("real HTTP feedback retains content and caller before body; diagnostics can
       moveState: async () => false,
       setState: async () => {},
     },
-    heads: { observe: () => () => {} },
     telemetry,
   });
   const server = createServer();

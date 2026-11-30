@@ -117,9 +117,6 @@ async function fixture(telemetry?: ReceiptExporter) {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const login = new Headers(init?.headers).get("tailscale-user-login");
     seen.push({ path: url.pathname, login });
-    // An external MCP client holds no thread in wave 1: its own scope is absent.
-    if (url.pathname === "/pe/scope/self")
-      return Response.json({ error: "no thread" }, { status: 404 });
     if (url.pathname === "/pe/capabilities")
       return Response.json({
         at: new Date(0).toISOString(),

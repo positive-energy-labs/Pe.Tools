@@ -1,3 +1,4 @@
+import type { ActionJournal } from "./action-journal.ts";
 import type { RevitDetailElements } from "@pe/host-contracts/generated";
 import { z } from "zod";
 import {
@@ -17,7 +18,7 @@ import {
 
 const TURN_ELEMENT_NAMES_OPERATION = "revit.detail.elements";
 
-/** Dispatch only this declared read to the pinned key. Fail closed on closure or replacement. */
+/** Dispatch this read to the exact evidenced lifetime. Fail closed on closure or replacement. */
 export type TurnElementNamesNativeRead = (
   operation: typeof TURN_ELEMENT_NAMES_OPERATION,
   request: RevitDetailElements.Req.Request,
@@ -41,7 +42,7 @@ const nativeNamesSchema = z.object({
     .array(z.object({ code: z.string(), severity: z.enum(["Info", "Warning", "Error"]) }))
     .max(TURN_ELEMENT_NAMES_LIMIT),
 });
-// A pinned target is one exact open lifetime of its key.
+// Join by key and exact opening.
 const targetKey = (target: DocumentActTarget) =>
   JSON.stringify([
     target.key,
@@ -57,33 +58,29 @@ const snapshotKey = (snapshot: TurnElementNamesSnapshot) =>
     [...new Set(snapshot.targets.map(targetKey))].sort(),
   ]);
 
-/**
- * Resolve only new ids. The thread owner serializes reads and persists the returned observation
- * before publishing it, then passes that observation as `previous` on the next read. No cache,
- * transcript or writable Work lives here; old observations never consult today's model again.
- */
+/** Resolve new IDs within the exact lifetimes evidenced for this turn. */
 export async function readTurnElementNames(
-  pinned: TurnElementNamesSnapshot,
+  evidence: TurnElementNamesSnapshot,
   input: TurnElementNamesRequest,
   readNative: TurnElementNamesNativeRead,
   previous?: TurnElementNamesObservation,
 ): Promise<TurnElementNamesObservation> {
-  // Parsing copies caller-owned objects before the first await, including the pinned target set.
-  const snapshot = turnElementNamesSnapshotSchema.parse(pinned);
+  // Parsing copies caller-owned objects before the first await, including the document evidence.
+  const snapshot = turnElementNamesSnapshotSchema.parse(evidence);
   const request = turnElementNamesRequestSchema.parse(input);
   if (request.thread !== snapshot.thread || request.turnId !== snapshot.turnId)
-    throw new Error("Element names must use this turn's pinned targets");
+    throw new Error("Element names must use this turn's document evidence");
   const prior = previous ? turnElementNamesObservationSchema.parse(previous) : undefined;
   if (prior && snapshotKey(prior.snapshot) !== snapshotKey(snapshot))
     throw new Error("Element name observations cannot be rebound to another turn or document");
   const entries = new Map<number, TurnElementName>();
   for (const entry of prior?.entries ?? []) {
-    if (entries.has(entry.elementId)) throw new Error("Duplicate pinned element name");
+    if (entries.has(entry.elementId)) throw new Error("Duplicate retained element name");
     if (
       entry.state === "resolved" &&
       !snapshot.targets.some((target) => targetKey(target) === targetKey(entry.target))
     )
-      throw new Error("Pinned element name is outside the turn's targets");
+      throw new Error("Retained element name is outside the turn's targets");
     entries.set(entry.elementId, entry);
   }
   const ids = [...new Set(request.ids)].filter((id) => !entries.has(id));
@@ -95,7 +92,7 @@ export async function readTurnElementNames(
   const unresolved = (reason: Extract<TurnElementName, { state: "unresolved" }>["reason"]) => {
     for (const elementId of ids) entries.set(elementId, { state: "unresolved", elementId, reason });
   };
-  if (!snapshot.complete) unresolved("targets-unpinned");
+  if (!snapshot.complete) unresolved("evidence-incomplete");
   else if (!targets.length) unresolved("no-targets");
   else if (ids.length) {
     const batches = await Promise.all(
@@ -156,4 +153,36 @@ export async function readTurnElementNames(
       }
   }
   return { snapshot, observedAt: new Date().toISOString(), entries: [...entries.values()] };
+}
+
+/** Only the turn's confirmed native reads and dispatched document actions can name a lifetime. */
+export async function readJournalTurnElementNames(
+  journal: Pick<ActionJournal, "turnReceipts">,
+  request: TurnElementNamesRequest,
+  readNative: TurnElementNamesNativeRead,
+): Promise<TurnElementNamesObservation> {
+  const receipts = await journal.turnReceipts(request.thread, request.turnId);
+  const targets = new Map<string, DocumentActTarget>();
+  for (const { body } of receipts) {
+    const target =
+      body.kind === "document-read"
+        ? body.target
+        : body.kind === "action" &&
+            body.value.target.kind === "document" &&
+            "fence" in body.value.target &&
+            body.value.steps.some((step) => step.kind === "native" && step.state === "succeeded")
+          ? { key: body.value.target.key, fence: body.value.target.fence }
+          : null;
+    if (target) targets.set(targetKey(target), target);
+  }
+  return readTurnElementNames(
+    {
+      thread: request.thread,
+      turnId: request.turnId,
+      targets: [...targets.values()].slice(0, 32),
+      complete: targets.size <= 32,
+    },
+    request,
+    readNative,
+  );
 }

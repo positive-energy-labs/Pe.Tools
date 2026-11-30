@@ -8,19 +8,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  emptyThreadHead,
-  address,
-  type Caller,
-  type DocumentActTarget,
-  type ThreadHead,
-} from "@pe/agent-contracts";
+import { address, type Caller, type DocumentActTarget } from "@pe/agent-contracts";
 import {
   admitCrossing,
   originOf,
   bindControl,
   callerOf,
-  live,
   admitScript,
   mintPageDoor,
   consentedRead,
@@ -45,18 +38,8 @@ const docB: DocumentActTarget = {
 const pea: Caller = { kind: "pea", context: "c1", thread: "t1" };
 const act = (target: DocumentActTarget) => ({ kind: "document" as const, ...target });
 
-/** A head whose targets a human added at `revision`. */
-const headWith = (lifetimes: DocumentActTarget[], revision = 3): ThreadHead => ({
-  targets: lifetimes.map((ref) => ({
-    request: { kind: "document", key: ref.key },
-    admission: { lifetime: ref, revision, at: "2026-10-12T12:00:00.000Z", via: "local" },
-  })),
-  revision,
-});
-
 test("Pea scripts do not borrow authority from thread targets; their target is their footprint", () => {
   bind(acquiredCopy);
-  heads.t1 = headWith([docA]);
   expect(admitScript(pea, docA, "/actions", false)).toEqual([{ kind: "document", key: docA.key }]);
   expect(admitScript(pea, docA, "/actions", true)).toEqual([]);
 });
@@ -68,8 +51,6 @@ test("Pea scripts do not borrow authority from thread targets; their target is t
 // target.session }`, which is what authority over every open document meant.
 test("a script needs authority over its target alone, whatever else is open beside it", () => {
   bind();
-  bindControl({ deviceThread: (device) => (device === "d1" ? "t1" : null) });
-  heads.t1 = headWith([docA]);
   // The second document open in the same Revit: nobody granted it to anyone.
   const sibling: DocumentActTarget = {
     key: fixtureDocumentKey("sibling"),
@@ -86,7 +67,7 @@ test("a script needs authority over its target alone, whatever else is open besi
   try {
     const identity = callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: minted.token });
     if ("refusal" in identity) throw Error(identity.refusal.detail);
-    for (const caller of [identity.caller, device]) {
+    for (const caller of [identity.caller]) {
       const footprint = admitScript(caller, docA, "/actions", false);
       expect(footprint).toEqual([{ kind: "document", key: docA.key }]);
       // The journal's own check of the footprint it was handed, before dispatch.
@@ -103,14 +84,11 @@ test("a script needs authority over its target alone, whatever else is open besi
       "grant.required",
     );
     // An external device's ReadOnly run stays a write.
-    expect(admitScript(device, docA, "/actions", true)).toEqual([
-      { kind: "document", key: docA.key },
-    ]);
+    expect(() => admitScript(device, docA, "/actions", true)).toThrow("read-only");
   } finally {
     minted.retire();
   }
 });
-let heads: Record<string, ThreadHead> = {};
 /** Pea acquired one copy in Revit "P"; a user document opened there later is not acquired. */
 const acquiredCopy = (ref: DocumentActTarget) =>
   ref.fence.incarnationId === "P" && ref.fence.openId === "copy" ? "acq-copy" : null;
@@ -134,36 +112,10 @@ test("a script run is a read only when its mode is known to be ReadOnly", () => 
 
 test("Pea capability stays independent of thread targets", () => {
   bind();
-  heads.t1 = headWith([docA]);
   expect(admitCrossing(pea, { kind: "document", key: docA.key }, "/actions")).toBeNull();
   expect(admitCrossing(pea, { kind: "document", key: docB.key }, "/actions")).toBeNull();
   expect(admitCrossing(pea, { kind: "session", session: "S2" }, "/actions")).toBeNull();
-  heads.t1 = emptyThreadHead;
   expect(admitCrossing(pea, { kind: "document", key: docA.key }, "/actions")).toBeNull();
-});
-
-test("external device target removal revokes its own transport exception", async () => {
-  bind();
-  bindControl({ deviceThread: () => "t1" });
-  heads.t1 = headWith([docA]);
-  const external: Caller = { kind: "external-mcp", context: "m", label: "device", device: "d1" };
-  const basis = admitCrossing(external, act(docA), "/actions");
-  heads.t1 = emptyThreadHead;
-  expect((await live(basis))?.refusal.code).toBe("grant.revoked");
-});
-
-test("an external MCP device writes only its thread's human-added targets", () => {
-  bindControl({
-    heads: (thread) => heads[thread] ?? emptyThreadHead,
-    deviceThread: (device) => (device === "d1" ? "t1" : null),
-  });
-  heads.t1 = headWith([docA]);
-  const mcp: Caller = { kind: "external-mcp", context: "m", label: "MCP", device: "d1" };
-  expect(admitCrossing(mcp, act(docA), "/actions")).toMatchObject({
-    kind: "grant",
-    device: "d1",
-  });
-  expect(refusal(() => admitCrossing(mcp, act(docB), "/actions"))).toBe("grant.required");
 });
 
 test("a human Page pin consents only to the exact minted document lifetime", () => {
@@ -246,7 +198,6 @@ test("an agent Page pin cannot borrow a person's write consent", () => {
 });
 const bind = (acquired: (ref: DocumentActTarget) => string | null = () => null) =>
   bindControl({
-    heads: (thread) => heads[thread] ?? emptyThreadHead,
     acquired,
     acquiredSession: (session) => (acquired === acquiredCopy && session === "P" ? "acq-P" : null),
   });
@@ -261,23 +212,10 @@ const refusal = (run: () => unknown) => {
 };
 
 afterEach(() => {
-  heads = {};
   bindControl({
-    heads: null,
     acquired: () => null,
     acquiredSession: () => null,
-    deviceThread: undefined,
   });
-});
-
-test("re-adding a target cannot revive an external device's older admission", async () => {
-  bind();
-  bindControl({ deviceThread: () => "t1" });
-  heads.t1 = headWith([docA]);
-  const external: Caller = { kind: "external-mcp", context: "m", label: "device", device: "d1" };
-  const basis = admitCrossing(external, act(docA), "/actions");
-  heads.t1 = headWith([docA], 5);
-  expect((await live(basis))?.refusal.code).toBe("grant.revoked");
 });
 
 /**

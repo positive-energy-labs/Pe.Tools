@@ -186,17 +186,6 @@ test("the scope, Page and route-state doors carry their caller through the real 
     expect(answer.code, answer.text).not.toBe("human.only");
   };
   try {
-    // PUT /pe/scope/:thread: a human sets any thread's targets; anonymous never does.
-    const none = { targets: [], expectedRevision: 0 };
-    expect((await at("PUT", "/pe/scope/t-doors", {}, none)).code).toBe("context.missing");
-    const scoped = await at("PUT", "/pe/scope/t-doors", human, none);
-    expect(scoped.status, scoped.text).toBe(200);
-    // PUT /pe/scope/self: Pea's own thread comes from its context, never a path.
-    const self = await at("PUT", "/pe/scope/self", pea, {
-      ...none,
-      expectedRevision: JSON.parse(scoped.text).head.revision,
-    });
-    expect(self.status, self.text).toBe(200);
     // PUT /pe/pages/:slug/binding: a person binds; a Page never binds itself.
     const binding = "/pe/pages/carriage/binding";
     expect((await at("PUT", binding, {}, { kind: "none" })).code).toBe("context.missing");

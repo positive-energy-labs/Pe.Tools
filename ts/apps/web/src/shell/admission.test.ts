@@ -415,7 +415,7 @@ test("the engine emits the captured TRANSITION replay through the runtime trace 
   });
   try {
     const fields = { plan: "plan-a", focus: "focus-a" };
-    let state = load(claim(start(address(null, fields))), fields);
+    let state = load(claim(start(address(a, fields))), fields);
     state = inventory(state, cut([aDoc, bDoc]));
     state = load(claim(pick(state, b)), {});
     state = load(claim(pick(state, a)), fields);

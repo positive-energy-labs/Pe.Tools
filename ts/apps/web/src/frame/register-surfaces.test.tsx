@@ -264,7 +264,7 @@ test("a delivered tray card remains unread on the Desk until the row is opened",
     mount();
     expect(screen.queryByRole("button", { name: row.what })).toBeNull();
     await act(async () =>
-      shell.project([], { directory: [], rows: [row], delivery: { tray: true, looking: [] } }),
+      shell.project({ directory: [], rows: [row], delivery: { tray: true, looking: [] } }),
     );
     await waitFor(() => expect(delivered).toHaveBeenCalledExactlyOnceWith(row));
     expect(screen.getByRole("complementary", { name: "The desk" })).toBeTruthy();

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { ResourceConnectionOwner } from "./request-services.ts";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { readSessionScope } from "./sdk-session.ts";
-import { Context, Deferred, Effect, Option, Schema } from "effect";
+import { Deferred, Effect, Option, Schema } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
   BRIDGE_PATH,
@@ -52,14 +52,8 @@ export type IdentityResult =
       readonly caller: Caller;
       readonly setCookie?: string;
       readonly device?: string;
-      readonly canSetSendTargets?: true;
     }
   | { readonly refusal: { readonly code: AdmissionRefusalCode; readonly detail: string } };
-
-export const SendScopeWriter = Context.Reference<Extract<Caller, { kind: "human" }> | undefined>(
-  "RequestIdentity.SendScopeWriter",
-  { defaultValue: () => undefined },
-);
 
 export interface IdentityOptions {
   readonly devices?: Devices;
@@ -335,13 +329,6 @@ export async function readRequestIdentity(
               }
             : undefined,
         );
-        // Send has human permission; its optional scope write also needs remote administration.
-        if (
-          result.caller.kind === "human" &&
-          (!isRemote || share?.allowRemoteAdministration === true) &&
-          matchPeRoute(method, pathname)?.id === "agent-session.send"
-        )
-          result = { ...result, canSetSendTargets: true };
       } catch (error) {
         if (!(error instanceof Refused)) throw error;
         result = refuse(error.refusal.code, error.refusal.reason);
@@ -506,12 +493,6 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
           door === "agent-settings.act" ||
           door === "actions.read";
         const run = Effect.provideService(handler, RequestIdentity, admitted).pipe(
-          Effect.provideService(
-            SendScopeWriter,
-            identity.canSetSendTargets && identity.caller.kind === "human"
-              ? identity.caller
-              : undefined,
-          ),
           Effect.provideService(
             ResourceConnectionOwner,
             (identity.headers.cookie ?? identity.headers[HOST_CONTEXT_HEADER])

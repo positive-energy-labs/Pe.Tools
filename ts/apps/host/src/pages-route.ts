@@ -38,8 +38,6 @@ import {
   pageKeyOf,
   pageChoiceSchema,
   resolveCallTarget,
-  headRequests,
-  emptyThreadHead,
   unboundPage,
   readingKey,
   type ReadingFrame,
@@ -73,8 +71,6 @@ import {
   readsOnly,
   refusalHeaders,
   documentAcquisition,
-  threadHead,
-  subscribeHeads,
   emitPagePinRevoke,
 } from "./control.ts";
 import { Refused } from "@pe/host-internal/refused";
@@ -227,6 +223,7 @@ export type LiveSession = { session: string; documents: readonly LiveDocument[] 
 /** What the page doors need from the running host; tests hand in their own. */
 export type PageLive = {
   sessions(): Promise<readonly LiveSession[]>;
+  subscribeInventory?(notify: () => void): () => void;
   /** One POST into this host's own `/call` or `/actions`, carrying the minted page-door context. */
   forward(
     path: "/call" | "/actions",
@@ -294,11 +291,6 @@ function resolveSlot(
         }))
       : sessions,
   );
-  if (slot.kind === "thread") {
-    const targets = headRequests(threadHead(slot.thread) ?? emptyThreadHead);
-    if (targets.length > 1) return { kind: "choose", reason: "several-targets" };
-    return resolveCallTarget({ needs: "document", target: targets[0] }, inventory);
-  }
   if (slot.kind === "pinned")
     return resolveCallTarget(
       { needs: "document", target: { kind: "document", key: slot.key } },
@@ -314,7 +306,7 @@ const originOf = (caller: Caller) =>
 const unboundRefusal = (door: string): Refusal => ({
   code: "page.unbound",
   door,
-  reason: `Refused at ${door}: this Page has no target. Bind it to a thread or pin a document from the chip.`,
+  reason: `Refused at ${door}: this Page has no target. Pin a document from the chip.`,
 });
 
 /**
@@ -370,7 +362,7 @@ export class PageState {
     });
     return job;
   }
-  /** A binding names a thread or a document as data in the file, never in its path. */
+  /** A binding names a document as data in the file, never in its path. */
   binding(): PageBinding {
     return this.stored("binding.json", pageBindingSchema, unboundPage);
   }
@@ -802,12 +794,7 @@ export function createPagesHandler(
           false,
           samePin(binding.pinLifetimes.default, ref) && ref ? { page, target: ref } : undefined,
         );
-        write =
-          basis?.kind === "person-pin"
-            ? { kind: "human" }
-            : basis?.kind === "grant"
-              ? { kind: "thread", thread: basis.thread }
-              : { kind: "pea" };
+        write = basis?.kind === "person-pin" ? { kind: "human" } : { kind: "pea" };
       } catch (error) {
         if (!(error instanceof Refused)) throw error;
         write = { kind: "read", refusal: error.refusal };
@@ -888,7 +875,7 @@ export function createPagesHandler(
     });
     const binding = state.binding();
     const slot = binding.slots.default;
-    // A person's pin consents to its resolved document (ADR 0043); thread bindings need a human-added target.
+    // A person's pin consents to its resolved document (ADR 0043).
     const humanBound = (ref: DocumentActTarget | null) =>
       samePin(binding.pinLifetimes.default, ref);
     try {
@@ -1040,11 +1027,7 @@ export function createPagesHandler(
         return undefined;
       }),
     );
-    if (!parsed.success)
-      return problem(
-        400,
-        "a binding is { kind: thread, thread } | { kind: pinned, key } | { kind: none }",
-      );
+    if (!parsed.success) return problem(400, "a binding is { kind: pinned, key } | { kind: none }");
     const slot = parsed.data;
     if (caller.kind === "anonymous")
       return refused({
@@ -1090,8 +1073,7 @@ export function createPagesHandler(
   }
 
   /**
-   * The `page-target` Reading: this Page's target now, and again when a thread head or its binding
-   * moves. The SPA's chip follows it on its one Readings stream, never on a stream of its own.
+   * The `page-target` Reading: this Page's target now, and again when its binding moves. The SPA's chip follows it on its one Readings stream, never on a stream of its own.
    */
   const observeTarget = (
     slug: string,
@@ -1126,7 +1108,7 @@ export function createPagesHandler(
         );
       };
       stops = [
-        subscribeHeads(() => send()),
+        live.subscribeInventory?.(() => send()) ?? (() => {}),
         stateOf(where).hear((event) => {
           if (event === "binding") send();
         }),
@@ -1380,6 +1362,18 @@ export const pagesRoute = (
       const base = `http://127.0.0.1:${address._tag === "UnixPathAddress" ? 0 : address.port}`;
       const bridge = Option.getOrUndefined(yield* Effect.serviceOption(RevitBridge));
       const live: PageLive = {
+        subscribeInventory:
+          bridge &&
+          ((notify) =>
+            bridge.subscribe((event) => {
+              if (
+                event.kind === "connected" ||
+                event.kind === "disconnected" ||
+                (event.kind === "state-sync" &&
+                  (event.openedDocuments?.length || event.closedDocuments?.length))
+              )
+                notify();
+            })),
         sessions: async () =>
           bridge
             ? (await runSdkBoundary(bridge.list)).flatMap((s) =>

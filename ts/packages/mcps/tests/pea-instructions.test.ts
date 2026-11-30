@@ -1,9 +1,9 @@
-import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey, fixtureFence } from "../../agent-contracts/tests/document-fixture.ts";
 import { machineFixture } from "../../agent-contracts/tests/machine-fixture.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { createHash } from "node:crypto";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { emptyThreadHead, type CaptureDisclosure, type ThreadHead } from "@pe/agent-contracts";
+import { type CaptureDisclosure } from "@pe/agent-contracts";
 import { checkoutRootFrom } from "@pe/host-contracts/service-identity";
 import { createPeaMcpServer } from "../src/server.ts";
 import { fakeRuntimeHost } from "./runtime-host-fixture.ts";
@@ -13,11 +13,9 @@ test("one MCP connection discovers session and target changes without startup co
   fakeRuntimeHost("http://127.0.0.1:9");
   // A harness child: the host minted its context at spawn, so its own scope answers.
   vi.stubEnv("PE_CONTEXT", "test-context");
-  let head: ThreadHead = emptyThreadHead;
   let machine = machineFixture();
   const fetch = vi.fn(async (input: string | URL | Request) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
-    if (url.pathname === "/pe/scope/self") return Response.json({ thread: "t1", ...head });
     if (url.pathname === "/pe/capabilities")
       return Response.json({
         at: new Date().toISOString(),
@@ -44,35 +42,15 @@ test("one MCP connection discovers session and target changes without startup co
     };
     const first = await discover();
     expect(first).toMatchObject({
-      target: null,
-      revision: 0,
       machine,
       source: { dirty: expect.any(Boolean) },
     });
     expect(first.source.root).toBe(checkoutRootFrom(import.meta.dirname));
     expect(first.source.sha).toMatch(/^[0-9a-f]{40}$/);
     machine = machineFixture([{ session: "s1", documents: null }]);
-    expect(await discover()).toMatchObject({ target: null, machine });
-    for (const [index, openId] of ["a", "b"].entries()) {
-      head = {
-        targets: [
-          {
-            request: { kind: "document", key: fixtureDocumentKey(openId) },
-            admission: null,
-          },
-        ],
-        revision: index + 1,
-      };
-      expect(await discover()).toMatchObject({
-        target: head.targets[0]!.request,
-        targets: [head.targets[0]!.request],
-        revision: head.revision,
-        defaultDocument: fixtureDocumentKey(openId),
-        machine,
-      });
-    }
+    expect(await discover()).toMatchObject({ machine });
     machine = machineFixture();
-    expect(await discover()).toMatchObject({ target: head.targets[0]!.request, machine });
+    expect(await discover()).toMatchObject({ machine });
   } finally {
     await client.close();
     await server.close();
@@ -85,7 +63,6 @@ test("capture_view refuses a missing target and sends a document key to native r
   fakeRuntimeHost("http://127.0.0.1:9");
   // A harness child: the host minted its context at spawn, so its own scope answers.
   vi.stubEnv("PE_CONTEXT", "test-context");
-  let head: ThreadHead = emptyThreadHead;
   const paths: string[] = [];
   const image = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -99,7 +76,6 @@ test("capture_view refuses a missing target and sends a document key to native r
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     paths.push(url.pathname);
-    if (url.pathname === "/pe/scope/self") return Response.json({ thread: "capture", ...head });
     if (url.pathname === "/ops")
       return Response.json({
         operations: [
@@ -121,6 +97,26 @@ test("capture_view refuses a missing target and sends a document key to native r
       return imageResponse();
     }
     expect(url.pathname).toBe("/call");
+    const operation = JSON.parse(typeof init?.body === "string" ? init.body : "{}").key;
+    if (operation === "bridge.sessions.list")
+      return Response.json({
+        sessions: [
+          {
+            sessionId: "selected-session",
+            connected: true,
+            openDocuments: [
+              {
+                openId: "selected-open",
+                fence: fixtureFence({ openId: "selected-open" }),
+                key: fixtureDocumentKey("selected-session/selected-open"),
+                title: "Selected",
+                isActive: false,
+                projectHome: null,
+              },
+            ],
+          },
+        ],
+      });
     const headers = new Headers(init?.headers);
     expect(headers.get("x-pe-document-key")).toBe(
       encodeURIComponent(fixtureDocumentKey("selected-session/selected-open")),
@@ -153,27 +149,19 @@ test("capture_view refuses a missing target and sends a document key to native r
     await server.connect(serverTransport);
     await client.connect(clientTransport);
     {
-      head = emptyThreadHead;
       paths.length = 0;
       const result = await client.callTool({ name: "capture_view", arguments: {} });
       expect(result.isError).toBe(true);
-      expect(JSON.stringify(result.content)).toContain("requires one exact open document");
-      expect(paths).toEqual(["/pe/scope/self"]);
+      expect(JSON.stringify(result.content)).toContain("documentKey");
+      expect(paths).toEqual([]);
     }
-    head = {
-      targets: [
-        {
-          request: {
-            kind: "document",
-            key: fixtureDocumentKey("selected-session/selected-open"),
-          },
-          admission: null,
-        },
-      ],
-      revision: head.revision + 1,
-    };
     paths.length = 0;
-    const captured = await client.callTool({ name: "capture_view", arguments: {} });
+    const capture = () =>
+      client.callTool({
+        name: "capture_view",
+        arguments: { documentKey: fixtureDocumentKey("selected-session/selected-open") },
+      });
+    const captured = await capture();
     expect(captured.isError, JSON.stringify(captured.content)).not.toBe(true);
     const content = captured.content as Array<{
       type: string;
@@ -187,19 +175,19 @@ test("capture_view refuses a missing target and sends a document key to native r
     expect(content[0]?.text).not.toContain(image.toString("base64"));
     expect(content[1]?.mimeType).toBe("image/png");
     expect(Buffer.from(content[1]?.data ?? "", "base64").equals(image)).toBe(true);
-    expect(paths).toEqual(["/pe/scope/self", "/ops", "/call", capturePath]);
+    expect(paths).toEqual(["/call", "/ops", "/call", capturePath]);
     for (const invalid of ["https://foreign.test/image.png", "/captures/../secret.png"]) {
       returnedCapturePath = invalid;
       paths.length = 0;
-      const result = await client.callTool({ name: "capture_view", arguments: {} });
+      const result = await capture();
       expect(result.isError).toBe(true);
       expect(JSON.stringify(result.content)).toContain("invalid capture URL");
-      expect(paths.every((path) => path === "/pe/scope/self" || path === "/call")).toBe(true);
+      expect(paths.every((path) => path === "/call" || path === "/ops")).toBe(true);
     }
     returnedCapturePath = capturePath;
     reportedSize = defaultReadImageMaxBytes + 1;
     paths.length = 0;
-    const oversized = await client.callTool({ name: "capture_view", arguments: {} });
+    const oversized = await capture();
     expect(oversized.isError).toBe(true);
     expect(JSON.stringify(oversized.content)).toContain("5MB limit");
     expect(paths).not.toContain(capturePath);
@@ -210,7 +198,7 @@ test("capture_view refuses a missing target and sends a document key to native r
       () => new Response(new Uint8Array([1]), { headers: { "content-type": "image/png" } }),
     ]) {
       imageResponse = response;
-      const result = await client.callTool({ name: "capture_view", arguments: {} });
+      const result = await capture();
       expect(result.isError).toBe(true);
       expect(JSON.stringify(result.content)).toContain(capturePath);
       expect((result.content as Array<{ type: string }>).map((part) => part.type)).toEqual([
@@ -230,13 +218,13 @@ test("capture_view refuses a missing target and sends a document key to native r
         }),
         { headers: { "content-type": "image/png" } },
       );
-    const streamed = await client.callTool({ name: "capture_view", arguments: {} });
+    const streamed = await capture();
     expect(streamed.isError).toBe(true);
     expect(JSON.stringify(streamed.content)).toContain("5MB limit");
     expect(cancelled).toBe(true);
     refused = true;
     paths.length = 0;
-    const refusal = await client.callTool({ name: "capture_view", arguments: {} });
+    const refusal = await capture();
     expect(refusal.isError).toBe(true);
     expect(JSON.stringify(refusal.content)).toContain("capture_view refused: 7: PhaseHidden");
     expect(paths).not.toContain(capturePath);

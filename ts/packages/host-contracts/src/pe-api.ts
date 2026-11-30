@@ -135,10 +135,7 @@ export type PeApiSchemas = Record<
   | "shellActSchema"
   | "shellActResultSchema"
   | "pluginStatusSchema"
-  | "threadHeadSchema"
   | "threadExportSchema"
-  | "putTargetSchema"
-  | "putTargetResultSchema"
   | "capabilityCatalogSchema"
   | "threadWorkSnapshotSchema"
   | "sessionSendInput"
@@ -190,9 +187,6 @@ export type PeApiSchemas = Record<
 export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
   const schema = <Key extends keyof S>(key: Key): S[Key] => schemas[key];
   const pluginStatusSchema = schemas.pluginStatusSchema as S["pluginStatusSchema"];
-  const threadHeadSchema = schemas.threadHeadSchema as S["threadHeadSchema"];
-  const putTargetSchema = schemas.putTargetSchema as S["putTargetSchema"];
-  const putTargetResultSchema = schemas.putTargetResultSchema as S["putTargetResultSchema"];
   const capabilityCatalogSchema = schemas.capabilityCatalogSchema as S["capabilityCatalogSchema"];
   const routeViewSchema = schemas.routeViewSchema as S["routeViewSchema"];
   const routeViewSetSchema = schemas.routeViewSetSchema as S["routeViewSetSchema"];
@@ -495,24 +489,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "read",
       "asset",
     ),
-    "scope.get": route(
-      "GET",
-      "/pe/scope/:id",
-      none,
-      threadHeadSchema.and(z.object({ thread: z.string().optional() })),
-      "read",
-      "threads",
-      "read",
-    ),
-    "scope.set": route(
-      "PUT",
-      "/pe/scope/:id",
-      putTargetSchema,
-      putTargetResultSchema,
-      "human-or-pea",
-      "threads",
-      "grant",
-    ),
     "thread-work.get": route(
       "GET",
       "/pe/thread-work",
@@ -736,15 +712,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "admin",
     ),
     "device.revoke": route("DELETE", "/pe/share/devices/:id", none, ok, "human", "share", "admin"),
-    "device.bind": route(
-      "PUT",
-      "/pe/share/devices/:id",
-      z.strictObject({ thread: z.string().min(1).nullable() }),
-      ok,
-      "human",
-      "share",
-      "admin",
-    ),
     "device.claim": route(
       "POST",
       "/pe/pair",

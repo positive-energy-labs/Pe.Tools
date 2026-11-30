@@ -380,6 +380,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     readOptions: { version?: string; refresh?: string },
     role: "acquire" | "validate" | "join" | "beyond" | "none",
     document: HostSessionInventory["Service"]["document"],
+    onRead?: Parameters<typeof retainedNativeRead>[3]["onRead"],
   ) =>
     Effect.gen(function* () {
       const nested = yield* Effect.try({
@@ -403,7 +404,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                 problem: "recording.context",
               }),
       });
-      return yield* retainedNativeRead(owner, input, readOptions, { document, basis }).pipe(
+      return yield* retainedNativeRead(owner, input, readOptions, { document, basis, onRead }).pipe(
         Effect.onExit(() => sealed(nested)),
         Effect.ensuring(nested.close),
         Effect.provideService(CurrentInputConsumption, nested),
@@ -1070,7 +1071,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
               });
             }),
           );
-        })(observeResources(workspace, undefined, retainedResource, work))(reading, publish, after);
+        })(observeResources(workspace, retainedResource, work))(reading, publish, after);
         return () => {
           released = true;
           release();
@@ -1336,6 +1337,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
   const retainedCall = (
     raw: NativeReadInput,
     readOptions: { version?: string; refresh?: string },
+    onRead?: Parameters<typeof retainedNativeRead>[3]["onRead"],
   ) =>
     Effect.gen(function* () {
       raw = { ...raw, scope: JSON.parse(JSON.stringify(raw.scope)) };
@@ -1369,6 +1371,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
           readOptions,
           "acquire",
           inventory.document,
+          onRead,
         );
         if (
           writer &&

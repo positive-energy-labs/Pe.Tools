@@ -199,6 +199,7 @@ import {
   type ActionStep,
   type Basis,
   type Caller,
+  type DocumentActTarget,
   type DocumentKey,
   sameOpenFence,
   type ActionReceipt,
@@ -803,6 +804,21 @@ export class ActionJournal implements ReceiptReader {
       return id;
     });
   }
+  async turnReceipts(thread: string, turn: string): Promise<Receipt[]> {
+    await this.loadOnce();
+    await this.tail;
+    const id = this.mappings.get(JSON.stringify(["turn", `${thread}:${turn}`]));
+    const threadId = this.mappings.get(JSON.stringify(["thread", thread]));
+    if (!id || !threadId) return [];
+    return structuredClone(
+      [...this.receipts.values()].filter(
+        ({ join, body }) =>
+          join.threadId === threadId &&
+          join.turnId === id &&
+          (body.kind === "action" || body.kind === "document-read"),
+      ),
+    );
+  }
   private callerJoin(caller?: Caller): Partial<ReceiptJoin> {
     return caller?.kind === "pea"
       ? {
@@ -812,6 +828,25 @@ export class ActionJournal implements ReceiptReader {
           }),
         }
       : {};
+  }
+  async recordTurnDocumentRead(
+    caller: Extract<Caller, { kind: "pea" }>,
+    target: DocumentActTarget,
+  ) {
+    const { run } = caller;
+    if (!run) return;
+    await this.serial(async () => {
+      const id = this.mapped("turn-document-read", canonicalRouteInput([run, target]));
+      if (this.receipts.has(id)) return;
+      await this.appendFact(
+        {
+          body: { kind: "document-read", target, run },
+          join: { requestId: randomUUID(), ...this.callerJoin(caller) },
+          stamp: this.stamp(),
+        },
+        { id, at: new Date(this.now()).toISOString() },
+      );
+    });
   }
   async callerReceiptJoin(caller?: Caller): Promise<Partial<ReceiptJoin>> {
     if (caller?.kind !== "pea") return {};

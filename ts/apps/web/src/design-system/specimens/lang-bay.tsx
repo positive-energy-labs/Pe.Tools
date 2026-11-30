@@ -36,7 +36,7 @@ const LINKS: Connection[] = [
     strong: true,
     band: 0.6,
     label: <span data-tone="commit">Hospital-MEP.rvt</span>,
-    title: "a cable to a document a thread targets",
+    title: "a selected document connection",
   },
   {
     key: "pea",

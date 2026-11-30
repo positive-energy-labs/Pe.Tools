@@ -125,12 +125,12 @@ async function fixture(withPage = false) {
     submit,
     apply,
     send: (body: unknown, actor: Caller = caller) => post(body, actor),
-    async bindPage() {
+    async bindPage(bound = true) {
       const response = await post.request(
         new Request("http://host/pe/pages/probe/binding", {
           method: "PUT",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ kind: "thread", thread: "safety-page" }),
+          body: JSON.stringify(bound ? { kind: "pinned", key: selectedAct.key } : { kind: "none" }),
         }),
       );
       expect(response.status, await response.clone().text()).toBe(200);
@@ -207,21 +207,6 @@ test.each([false, true])(
   "R8 Page trust after a suspended preparation: revoked=%s",
   async (revoke) => {
     const f = await fixture(true);
-    let targets = [f.target];
-    bindControl({
-      heads: () => ({
-        revision: 1,
-        targets: targets.map((ref) => ({
-          request: { kind: "document" as const, key: f.key.target },
-          admission: {
-            lifetime: { key: ref.key, fence: ref.fence },
-            revision: 1,
-            at: "2026-11-08T05:00:00.000Z",
-            via: "local" as const,
-          },
-        })),
-      }),
-    });
     let release = () => {};
     const hold = new Promise<void>((resolve) => {
       release = resolve;
@@ -244,7 +229,7 @@ test.each([false, true])(
       await vi.waitFor(async () =>
         expect(held, JSON.stringify(await f.native.journal.list(undefined, apply.id))).toBe(true),
       );
-      if (revoke) targets = [];
+      if (revoke) await f.bindPage(false);
       release();
       const receipt = await f.native.journal.wait(apply.id);
       expect(receipt, JSON.stringify(receipt)).toMatchObject(
@@ -257,7 +242,6 @@ test.each([false, true])(
       );
     } finally {
       release();
-      bindControl({ heads: null });
       await f.close();
     }
   },
@@ -596,28 +580,15 @@ test("C6 a bridge connect settles a lost reply's row with one SDK read and no se
 
 test("E9 a queued Page command loses authority before its first effect", async () => {
   const f = await fixture(true);
-  let targets = [f.target],
-    release = () => {};
+  let release = () => {};
   const hold = new Promise<void>((resolve) => {
     release = resolve;
   });
-  bindControl({
-    heads: () => ({
-      revision: 1,
-      targets: targets.map((ref) => ({
-        request: { kind: "document" as const, key: f.key.target },
-        admission: {
-          lifetime: { key: ref.key, fence: ref.fence },
-          revision: 1,
-          at: "2026-11-08T05:00:00.000Z",
-          via: "local" as const,
-        },
-      })),
-    }),
-  });
   let stop = () => {};
+  let pin: import("@pe/agent-contracts").DocumentActTarget | null = f.target;
   try {
     await f.bindPage();
+    bindControl({ pagePin: async () => pin });
     withRoomsSheet(f.workspace);
     f.native.select("fresh-rooms.write");
     const rooms = { ...f.key, route: "rooms" };
@@ -663,7 +634,7 @@ test("E9 a queued Page command loses authority before its first effect", async (
         receipt.body.value.id === first.id &&
         receipt.body.value.state === "succeeded"
       )
-        targets = [];
+        pin = null;
     });
     release();
     expect(await f.native.journal.wait(first.id)).toMatchObject({ state: "succeeded" });
@@ -677,7 +648,6 @@ test("E9 a queued Page command loses authority before its first effect", async (
   } finally {
     stop();
     release();
-    bindControl({ heads: null });
     await f.close();
   }
 });

@@ -83,19 +83,13 @@ export async function readThreadWork(
       ),
       works: (census?.works ?? []).flatMap((work) => {
         if (work.state !== "ready" || work.unfinished === 0 || !context) return [];
-        const scope = work.scope;
-        const links = context.works.filter(({ key }) => workKey(key) === work.id);
-        const matches = context.documents.filter(
-          (doc) =>
-            links.some((link) => link.documentId === doc.id) ||
-            (scope.binding === "document" && doc.key === scope.target),
-        );
-        const explicit = links.length > 0;
-        if (!matches.length && !explicit) return [];
+        const link = context.works.find(({ key }) => workKey(key) === work.id);
+        if (!link) return [];
+        const document = context.documents.find(({ id }) => id === link.documentId);
         return [
           {
             id: work.id,
-            documentId: matches.length === 1 && matches[0]!.name !== null ? matches[0]!.id : null,
+            documentId: document?.name ? document.id : null,
             route: work.route,
             intent: work.title,
             unfinished: work.unfinished,

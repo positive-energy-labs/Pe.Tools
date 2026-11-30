@@ -278,7 +278,6 @@ describe("the Pea lane", () => {
   const run = (turn: string, phase: string, startedAt?: string, endedAt?: string) => ({
     ref: { thread, turn },
     phase,
-    documentKeys: [document],
     ...(startedAt ? { startedAt } : {}),
     ...(endedAt ? { endedAt } : {}),
   });
@@ -303,24 +302,9 @@ describe("the Pea lane", () => {
   const pea = (timeline: ShellTimeline) =>
     timeline.events.flatMap((event) => (event.kind === "pea-run" ? [event] : []));
 
-  it("shows each started run of a session that targets the document as a span with its own ending", () => {
+  it("omits runs without a document receipt", () => {
     const rows = pea(projectShellTimeline(document, [], [], [{ view }]));
-    expect(rows.map(({ run, phase, endedAt }) => [run.turn, phase, endedAt !== null])).toEqual([
-      ["done", "completed", true],
-      ["stopped", "cancelled", true],
-      ["cut", "interrupted", true],
-      ["broke", "failed", true],
-      ["open", "running", false],
-    ]);
-    expect(rows[1]).toMatchObject({
-      lane: "pea",
-      at: Date.parse("2026-11-28T10:01:00Z"),
-      endedAt: Date.parse("2026-11-28T10:01:05Z"),
-      run: { thread, turn: "stopped" },
-      actor: { kind: "pea", thread, run: { thread, turn: "stopped" } },
-      target: { kind: "thread", thread },
-      label: "Balance the ducts",
-    });
+    expect(rows).toEqual([]);
   });
 
   it("places a run on another document only when a receipt there names it", () => {
@@ -385,7 +369,33 @@ describe("the Pea lane", () => {
     shelf: "active",
     autoSettle: true,
   });
-  function openLane(readSession: SessionEnginePort["readSession"]) {
+  const readEvidence = (turn: string, key = document, session = thread): HostLogEntry => {
+    const at = "2026-11-28T10:04:01.000Z";
+    return {
+      id: 1,
+      at,
+      event: {
+        kind: "receipt",
+        receipt: {
+          schema: 1,
+          id: crypto.randomUUID(),
+          revision: 1,
+          at,
+          stamp: null,
+          join: { requestId: crypto.randomUUID() },
+          body: {
+            kind: "document-read",
+            run: { thread: session, turn },
+            target: {
+              key,
+              fence: { incarnationId: "s", openId: "o", keyEpoch: 0 },
+            },
+          },
+        },
+      },
+    };
+  };
+  function openLane(readSession: SessionEnginePort["readSession"], entries: HostLogEntry[] = []) {
     const directory = stateFixture(mkdtempSync(join(tmpdir(), "pe-timeline-")));
     return Effect.gen(function* () {
       const peaSessions = peaSessionPort();
@@ -431,7 +441,7 @@ describe("the Pea lane", () => {
         evaluation: "test",
         origin: () => null,
         revision: () => 0,
-        shellLog: { read: () => ({ entries: [] }) } as never,
+        shellLog: { read: () => ({ entries }) } as never,
         peaSessions,
       });
       return {
@@ -439,16 +449,6 @@ describe("the Pea lane", () => {
         read: (key = document) =>
           Effect.promise(async () =>
             pea((await port.take("shell-timeline", { document: key })) as ShellTimeline),
-          ),
-        target: (key: typeof document) =>
-          host.sessions.heads.set(
-            thread,
-            {
-              expectedRevision: host.sessions.heads.read(thread).revision,
-              targets: [{ request: { kind: "document", key } }],
-            },
-            actor,
-            "timeline-test",
           ),
         subscribe: peaSessions.subscribe,
       };
@@ -460,45 +460,39 @@ describe("the Pea lane", () => {
     );
   }
 
-  effectTest("the production binding keeps the submitted document after retargeting", () =>
-    Effect.gen(function* () {
-      let current = view;
-      const host = yield* openLane(() => Effect.sync(() => current));
-      expect(yield* host.read()).toEqual([]);
-      expect(host.target(document).ok).toBe(true);
-      let announced = 0;
-      const release = host.subscribe(() => announced++);
-      yield* Effect.addFinalizer(() => Effect.sync(release));
-      yield* host.publish(row);
-      yield* Effect.yieldNow;
-      expect(announced).toBe(1);
-      expect((yield* host.read()).some(({ run }) => run.turn === "open")).toBe(true);
-      expect(host.target(other).ok).toBe(true);
-      expect((yield* host.read()).some(({ run }) => run.turn === "open")).toBe(true);
-      expect(yield* host.read(other)).toEqual([]);
-      expect(announced).toBe(1);
-      const original = view.runs[0]!;
-      current = {
-        ...view,
-        runs: [
-          ...view.runs,
-          { ...original, ref: { ...original.ref, turn: "retargeted" }, documentKeys: [other] },
-          { ...original, ref: { ...original.ref, turn: "untargeted" }, documentKeys: [] },
-        ],
-      };
-      yield* host.publish({
-        ...row,
-        updatedAt: Schema.decodeUnknownSync(Schema.DateTimeUtcFromString)("2026-11-28T10:05:00Z"),
-      });
-      expect((yield* host.read(other)).map(({ run }) => run.turn)).toEqual(["retargeted"]);
-      expect((yield* host.read()).map(({ run }) => run.turn)).toEqual([
-        "done",
-        "stopped",
-        "cut",
-        "broke",
-        "open",
-      ]);
-    }),
+  effectTest(
+    "the production binding leaves runs without document receipts outside the document timeline",
+    () =>
+      Effect.gen(function* () {
+        let current = view;
+        const host = yield* openLane(() => Effect.sync(() => current));
+        expect(yield* host.read()).toEqual([]);
+        let announced = 0;
+        const release = host.subscribe(() => announced++);
+        yield* Effect.addFinalizer(() => Effect.sync(release));
+        yield* host.publish(row);
+        yield* Effect.yieldNow;
+        expect(announced).toBe(1);
+        expect((yield* host.read()).some(({ run }) => run.turn === "open")).toBe(false);
+        expect((yield* host.read()).some(({ run }) => run.turn === "open")).toBe(false);
+        expect(yield* host.read(other)).toEqual([]);
+        expect(announced).toBe(1);
+        const original = view.runs[0]!;
+        current = {
+          ...view,
+          runs: [
+            ...view.runs,
+            { ...original, ref: { ...original.ref, turn: "retargeted" } },
+            { ...original, ref: { ...original.ref, turn: "untargeted" } },
+          ],
+        };
+        yield* host.publish({
+          ...row,
+          updatedAt: Schema.decodeUnknownSync(Schema.DateTimeUtcFromString)("2026-11-28T10:05:00Z"),
+        });
+        expect((yield* host.read(other)).map(({ run }) => run.turn)).toEqual([]);
+        expect(yield* host.read()).toEqual([]);
+      }),
   );
 
   effectTest(
@@ -509,18 +503,16 @@ describe("the Pea lane", () => {
         const host = yield* openLane(() =>
           Effect.suspend(() => (++attempts === 1 ? Effect.fail("offline") : Effect.succeed(view))),
         );
-        expect(host.target(document).ok).toBe(true);
         yield* host.publish(row);
         yield* TestClock.adjust("2 seconds");
         expect(attempts).toBe(2);
-        expect((yield* host.read()).some(({ run }) => run.turn === "open")).toBe(true);
+        expect((yield* host.read()).some(({ run }) => run.turn === "open")).toBe(false);
       }),
   );
 
   effectTest("a cold production binding reads runs in an archived session", () =>
     Effect.gen(function* () {
-      const host = yield* openLane(() => Effect.succeed(view));
-      expect(host.target(document).ok).toBe(true);
+      const host = yield* openLane(() => Effect.succeed(view), [readEvidence("done")]);
       yield* host.publish({ ...row, archived: true });
       yield* Effect.yieldNow;
       expect((yield* host.read()).some(({ run }) => run.turn === "done")).toBe(true);
@@ -532,11 +524,13 @@ describe("the Pea lane", () => {
       let offline = false;
       let current = view;
       let attempts = 0;
-      const host = yield* openLane(() =>
-        Effect.suspend(() => {
-          attempts++;
-          return offline ? Effect.fail("offline") : Effect.succeed(current);
-        }),
+      const host = yield* openLane(
+        () =>
+          Effect.suspend(() => {
+            attempts++;
+            return offline ? Effect.fail("offline") : Effect.succeed(current);
+          }),
+        [readEvidence("open")],
       );
       yield* host.publish(row);
       const open = () =>
@@ -605,8 +599,15 @@ describe("the Pea lane", () => {
     }).snapshot();
     expect(snapshot.runs[0]?.phase).toBe("rolled_back");
     expect(snapshot.runs[0]?.endedAt).toBeUndefined();
-    expect(pea(projectShellTimeline(document, [], [], [{ view: snapshot }]))).toMatchObject([
-      { phase: "rolled_back", endedAt: null },
-    ]);
+    expect(
+      pea(
+        projectShellTimeline(
+          document,
+          [],
+          [readEvidence(original!.id, document, snapshot.ref)],
+          [{ view: snapshot }],
+        ),
+      ),
+    ).toMatchObject([{ phase: "rolled_back", endedAt: null }]);
   });
 });

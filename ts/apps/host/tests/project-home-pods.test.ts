@@ -133,10 +133,10 @@ test("the pointer a call reads is its target document's, from the bridge's open-
   expect(await of("one")).toEqual({ pointer });
   expect(await of("two")).toEqual({ pointer: null });
   expect(await of("shared")).toEqual({});
-  // ADR 0060: a key two sessions hold is ambiguous even with a session in scope.
+  // ADR 0060: an explicit session narrows a duplicate key to that session before checking ambiguity.
   expect(
     await settle(targetHomes(bridge, { bridgeSessionId: "second", documentKey: "shared" })),
-  ).toEqual({});
+  ).toEqual({ pointer: null });
   expect(await of("offline")).toEqual({});
   const decode = Schema.decodeUnknownSync(bridgeDocumentSnapshotSchema);
   const snapshot = {

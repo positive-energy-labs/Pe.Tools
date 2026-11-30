@@ -2,7 +2,7 @@
  * for Connectors. Lifecycle verbs and arming details stay with their owning Work. */
 import { unsaved } from "@pe/agent-contracts";
 import { useState, type ReactNode } from "react";
-import type { MachineAccess, MachineAttachmentDocument, MachineSession } from "@pe/agent-contracts";
+import type { MachineAccess, MachineSession } from "@pe/agent-contracts";
 
 import { ArtifactFrame } from "@pe/kit/lang/artifact-frame";
 import { FactChip } from "@pe/kit/lang/chip";
@@ -48,27 +48,8 @@ const persistenceOf = (document: SessionDocument) =>
       ? "cloud"
       : "local";
 
-type TargetedDocument = MachineAttachmentDocument & {
-  access: Extract<MachineAccess, { kind: "target" }>;
-};
-
-/**
- * The documents a human added to a thread here, from the host's `access` projection and nothing
- * else: no head is read in the browser. Keyed by the product socket's own document (its bridge
- * title), since an SDK document id is a different namespace and is never guessed from a title.
- */
-const targetsOf = (session: MachineSession): TargetedDocument[] =>
-  (session.attachment?.documents ?? []).filter(
-    (document): document is TargetedDocument => document.access.kind === "target",
-  );
-
-const accessSays = (access: Exclude<MachineAccess, { kind: "read" }>) =>
-  access.kind === "pea"
-    ? "Pea's own Revit: Pea may write this document"
-    : `you added this document to thread "${access.label}"`;
-
 /** The `Connectors` anchor of one held document. */
-export const docKey = (document: SessionDocument, anchor: string) =>
+const docKey = (document: SessionDocument, anchor: string) =>
   `doc:${JSON.stringify([anchor, document.key ?? document.path])}`;
 
 function shapeWords(session: MachineSession) {
@@ -113,7 +94,7 @@ interface SessionViewProps {
 export function SessionRow({ session, facts, anchor, verbs, strip }: SessionViewProps) {
   const documents = session.documents;
   const active = documents?.find((document) => document.isActive) ?? documents?.[0];
-  const words = [...shapeWords(session), ...targetsOf(session).map((g) => g.title)];
+  const words = shapeWords(session);
   return (
     <div className="flex flex-col" data-key={anchor} aria-label={titleOf(facts)}>
       <Row
@@ -154,8 +135,8 @@ export function heldRowParts(document: SessionDocument, access?: MachineAccess):
     meta:
       access && access.kind !== "read" ? (
         <>
-          <TooltipHint content={accessSays(access)}>
-            <span data-tone="done">{access.kind === "pea" ? "Pea's" : "in a thread"}</span>
+          <TooltipHint content="Pea acquired this document">
+            <span data-tone="done">Pea's</span>
           </TooltipHint>
           {persistenceOf(document)}
         </>
@@ -188,7 +169,6 @@ export function SessionCard({
   const documents = session.documents;
   const outsideScope =
     session.row.execution?.allowed !== true && facts.phase !== "gone" && facts.phase !== "failed";
-  const targets = targetsOf(session);
   const keyOfDocument = (document: SessionDocument) => docKey(document, anchor);
   const empty = outsideScope
     ? {
@@ -208,25 +188,11 @@ export function SessionCard({
               : "check the session’s status",
         }
       : { message: "no document open", exit: "open a document into it from the table" };
-  type Item =
-    | { kind: "document"; document: SessionDocument }
-    | { kind: "target"; target: TargetedDocument };
   const [state, setState] = useState(emptyListState);
-  const list = useList<Item>({
-    items: [
-      ...(documents ?? []).map((document): Item => ({ kind: "document", document })),
-      ...targets.map((target): Item => ({ kind: "target", target })),
-    ],
-    keyOf: (item) =>
-      item.kind === "document"
-        ? keyOfDocument(item.document)
-        : `target:${item.target.key ?? item.target.title}`,
-    search: (item) => ({
-      text:
-        item.kind === "document"
-          ? [item.document.title, item.document.path]
-          : [item.target.title, item.target.access.label],
-    }),
+  const list = useList({
+    items: documents ?? [],
+    keyOf: keyOfDocument,
+    search: (document) => ({ text: [document.title, document.path] }),
     state: {
       ...state,
       ...(selectedDocument !== undefined
@@ -244,18 +210,11 @@ export function SessionCard({
             null,
         );
     },
-    onPick: (item) => {
-      if (item.kind === "document") {
-        if (onDocumentPick)
-          onDocumentPick(keyOfDocument(item.document) === selectedDocument ? null : item.document);
-        else if (documentDetail)
-          setState((prior) => ({
-            ...prior,
-            open: prior.open.includes(keyOfDocument(item.document))
-              ? []
-              : [keyOfDocument(item.document)],
-          }));
-      }
+    onPick: (document) => {
+      const key = keyOfDocument(document);
+      if (onDocumentPick) onDocumentPick(key === selectedDocument ? null : document);
+      else if (documentDetail)
+        setState((prior) => ({ ...prior, open: prior.open.includes(key) ? [] : [key] }));
     },
   });
   return (
@@ -273,29 +232,15 @@ export function SessionCard({
       headTrail={verbs}
     >
       <div className="flex flex-col py-1" aria-label="documents">
-        {documents === null && targets.length > 0 ? <p role="status">{empty.message}</p> : null}
         <ListView
           list={list}
           aria-label="documents"
           empty={empty}
-          row={(item) =>
-            item.kind === "document"
-              ? {
-                  ...(documentParts?.(item.document) ?? heldRowParts(item.document)),
-                  "data-key": keyOfDocument(item.document),
-                }
-              : {
-                  lines: 2,
-                  label: item.target.title,
-                  sub: item.target.access.label,
-                  title: accessSays(item.target.access),
-                }
-          }
-          detail={
-            documentDetail
-              ? (item) => (item.kind === "document" ? documentDetail(item.document) : null)
-              : undefined
-          }
+          row={(document) => ({
+            ...(documentParts?.(document) ?? heldRowParts(document)),
+            "data-key": keyOfDocument(document),
+          })}
+          detail={documentDetail}
         />
         {children}
       </div>

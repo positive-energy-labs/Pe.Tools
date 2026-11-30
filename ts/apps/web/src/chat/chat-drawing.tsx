@@ -38,7 +38,7 @@ function sessionStorageForTab() {
 }
 
 export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
-  const { ref, open, target, prompt, turn, composing } = useSessionAddress();
+  const { ref, open, prompt, turn, composing } = useSessionAddress();
   const router = useRouter();
   const compact = useSurfaceHost().shell.mount === "compact";
   const { remote } = useEnvironmentAccess();
@@ -198,7 +198,6 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
                 noEngine={noEngine}
                 onOpenSetup={() => open()}
                 openSession={open}
-                target={typeof target === "string" ? target : undefined}
                 prompt={typeof prompt === "string" ? prompt : undefined}
               />
             )}

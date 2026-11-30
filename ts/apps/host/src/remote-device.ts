@@ -11,9 +11,10 @@ import { read as readFile, writeState, stateKind, type StoredFile } from "@pe/ho
 import { Refused } from "@pe/host-internal/refused";
 import { hostOwnership } from "./host-ownership.ts";
 
+// The stored row decoder drops retired thread bindings and keeps the device credential.
 const persistedSchema = z.strictObject({
   environmentId: z.uuid(),
-  sessions: z.array(deviceSessionSchema.extend({ digest: z.string() })),
+  sessions: z.array(deviceSessionSchema.strip().extend({ digest: z.string() })),
 });
 export const devicesKind = stateKind({
   schema: persistedSchema,
@@ -105,7 +106,6 @@ export function createDevices(
         lastSeenAt: null,
         transports: [transport],
         login,
-        thread: null,
       });
       save({ ...state, sessions: [...state.sessions, { ...session, digest: digest(token) }] });
       pending = undefined;
@@ -141,17 +141,8 @@ export function createDevices(
       save({
         ...state,
         sessions: state.sessions.map((row) =>
-          row.id === id ? { ...row, revokedAt: new Date(now()).toISOString(), thread: null } : row,
+          row.id === id ? { ...row, revokedAt: new Date(now()).toISOString() } : row,
         ),
-      });
-    },
-    bind(id: string, thread: string | null) {
-      const session = active(id);
-      if (session.audience !== "mcp")
-        throw denied("device.pairing", "Only an MCP device binds a thread.");
-      save({
-        ...state,
-        sessions: state.sessions.map((row) => (row.id === id ? { ...row, thread } : row)),
       });
     },
   };

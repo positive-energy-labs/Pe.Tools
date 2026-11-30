@@ -85,7 +85,6 @@ export const TOOL_TITLES: Record<string, string> = {
   pe_find: "Find a capability",
   pe_read: "Read",
   pe_do: "Do",
-  target_set: "Propose the default Target",
   pe_feedback: "Report a tooling defect",
   read_image: "Look at an image",
   read_document: "Read a document",

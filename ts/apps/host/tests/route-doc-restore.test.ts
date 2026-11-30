@@ -67,7 +67,6 @@ async function fixture() {
     store,
     registrations: [{ spec }],
     timelineReceipts: noReceipts,
-    heads: { observe: () => () => {} },
   });
   const events: RouteWorkspaceEvent[] = [];
   app.workspace.subscribeUncaptured((event) => {

@@ -234,7 +234,7 @@ test("JZ Plan route switch: Ducts reads preserve the Fans seal; changed Work sta
         ).ok,
       ).toBe(true);
     const work = createWorkFeedClient(
-      { subscribe: observeResources(j.host.workspace, { observe: () => () => {} }), dirty() {} },
+      { subscribe: observeResources(j.host.workspace), dirty() {} },
       {
         write: (key, write) =>
           j.host.workspace.write(
@@ -518,7 +518,7 @@ async function journey(recorded: Parameters<typeof fixture>[1] = {}) {
     },
   };
   const work = createWorkFeedClient(
-    { subscribe: observeResources(host.workspace, { observe: () => () => {} }), dirty() {} },
+    { subscribe: observeResources(host.workspace), dirty() {} },
     {
       write: (key, write) =>
         host.workspace.write(
@@ -821,7 +821,7 @@ async function compareSystemAnswers() {
     ]),
   );
   const work = createWorkFeedClient(
-    { subscribe: observeResources(host.workspace, { observe: () => () => {} }), dirty() {} },
+    { subscribe: observeResources(host.workspace), dirty() {} },
     {
       write: (key, write) =>
         host.workspace.write(
@@ -1290,7 +1290,7 @@ test("JX4 Families apply readback cannot overwrite a newer manual read or certif
     ).toBe(latest!.id);
     broken = false;
     const door = createWorkFeedClient(
-      { subscribe: observeResources(workspace, { observe: () => () => {} }), dirty() {} },
+      { subscribe: observeResources(workspace), dirty() {} },
       {
         write: (key, write) =>
           workspace.write(key, key.route, { kind: "human", via: "local" }, write, async () => []),

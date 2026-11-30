@@ -133,6 +133,10 @@ const draftOf = (source: Pick<TurnItem, "text" | "attachments" | "context">) => 
   const record = contextOf(source);
   const { assetRefs, ...context } = record?.payload ?? {};
   let text = source.text ?? "";
+  if (context.viewer) {
+    const suffix = `\n\n${Wire.viewerNote(context.viewer)}`;
+    if (text.endsWith(suffix)) text = text.slice(0, -suffix.length);
+  }
   if (record && context.mentions?.length) {
     const reference = Wire.contextReference(record.contextId);
     if (text === reference) text = "";
@@ -457,12 +461,9 @@ export class ThreadView {
         ...(modelSelection.options ? { options: modelSelection.options } : {}),
       },
       runs: runs.map((run) => {
-        // The original user message is also available by id when its turn item is hidden.
-        const targets = contextOf(this.messages.get(run.userMessageId))?.payload.targets;
         return {
           ref: runRef(ref, run.id),
           phase: phase(run.status),
-          ...(targets?.length ? { documentKeys: targets.map(({ request }) => request.key) } : {}),
           ...(run.startedAt ? { startedAt: run.startedAt } : {}),
           // T3 v0.1.13 replaces completedAt with the rewind time when it rolls a run back.
           ...(run.completedAt && run.status !== "rolled_back" ? { endedAt: run.completedAt } : {}),

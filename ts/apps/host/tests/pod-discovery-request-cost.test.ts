@@ -488,7 +488,6 @@ test("a named contribution read sees edited script bytes before the inventory ca
         moveState: async () => false,
         setState: async () => {},
       },
-      heads: { observe: () => () => {} },
       contributionRead: content.member,
     });
     const read = () =>

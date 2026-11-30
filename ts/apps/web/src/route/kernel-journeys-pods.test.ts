@@ -205,7 +205,6 @@ async function sendFeedbackWhileDeliveryWaits() {
       moveState: async () => false,
       setState: async () => {},
     },
-    heads: { observe: () => () => {} },
     telemetry,
   });
   const post = (path: string, body?: unknown) =>

@@ -63,11 +63,6 @@ export function sessionMessages(session: SessionView | undefined): ChatMessage[]
       running: run?.phase === "starting" || run?.phase === "running" || run?.phase === "waiting",
       ...(item.kind === "user" && {
         mentions: item.context.mentions,
-        target:
-          item.context.targets
-            ?.map(({ label }) => label)
-            .filter(Boolean)
-            .join(", ") || undefined,
         attachmentCount: item.attachments.length,
       }),
     };

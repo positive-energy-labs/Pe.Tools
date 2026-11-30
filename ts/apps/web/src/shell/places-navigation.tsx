@@ -48,13 +48,13 @@ import { useKernel, useKernelRouteTarget } from "./kernel-scope";
 import { appAtomRegistry } from "./owner";
 import { admittedHref, admittedRouterAddress } from "./typed-address";
 
-const threadIds = z.object({ heads: z.array(z.object({ id: z.string() })) });
+const threadIds = z.object({ directory: z.array(z.object({ id: z.string() })) });
 
 function knowsThread(frame: ShellFrame | undefined, thread: string) {
   const threads = frame?.cut?.Threads.outcome;
   return (
     threads?.kind === "success" &&
-    threadIds.safeParse(threads.value).data?.heads.some(({ id }) => id === thread) === true
+    threadIds.safeParse(threads.value).data?.directory.some(({ id }) => id === thread) === true
   );
 }
 

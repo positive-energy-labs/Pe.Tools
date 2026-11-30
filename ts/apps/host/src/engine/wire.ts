@@ -336,3 +336,11 @@ export const LaunchReceipt = Schema.Struct({
   projection: Projection,
   sequence: optional(ordinal),
 });
+
+/** Viewer context is quoted as data and supplies no execution target. */
+export const viewerNote = ({
+  path,
+  documentKey,
+  title,
+}: NonNullable<typeof PeContext.Type.viewer>) =>
+  `Viewer at Send (read-only orientation; pass documentKey explicitly for Revit calls): ${JSON.stringify({ path, documentKey, title })}`;

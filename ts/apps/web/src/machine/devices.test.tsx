@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { DeviceSettings } from "./devices";
 
@@ -22,14 +21,9 @@ vi.mock("#/host/pe-client", () => ({
 
 afterEach(cleanup);
 
-test("the device thread field takes focus and accepts typing on click", async () => {
-  const user = userEvent.setup();
-  render(<DeviceSettings refusal={null} remoteUrl={null} allowRemoteAdministration={false} />);
-  await user.click(await screen.findByText("Bind a thread"));
-  const field = screen.getByRole("textbox", { name: "Thread for Fixture MCP" });
-  expect(fireEvent.mouseDown(field)).toBe(true);
-  await user.click(field);
-  expect(document.activeElement).toBe(field);
-  await user.keyboard("fixture-thread");
-  expect((field as HTMLInputElement).value).toBe("fixture-thread");
+test("paired MCP devices show read-only access without a thread picker", async () => {
+  render(<DeviceSettings refusal={null} remoteUrl={null} />);
+  expect(await screen.findByText("Fixture MCP")).toBeTruthy();
+  expect(screen.getByText("Read only")).toBeTruthy();
+  expect(screen.queryByText("Bind a thread")).toBeNull();
 });

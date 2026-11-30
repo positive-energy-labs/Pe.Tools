@@ -50,7 +50,6 @@ describe("the declared host door", () => {
     expect(matchPeRoute("DELETE", "/pe/plugins/pod:sample")).toBeUndefined();
     expect(peRoutes["plugins.list"].permission).toBe("read");
     expect(peRoutes["thread.export"].permission).toBe("read");
-    expect(peRoutes["scope.set"].permission).toBe("grant");
     expect(peRoutes["page.act"].principal).toBe("human-or-page");
   });
 });

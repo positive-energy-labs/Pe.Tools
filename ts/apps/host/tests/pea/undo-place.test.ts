@@ -3,7 +3,6 @@ import {
   fixtureFence,
 } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, test, vi } from "vite-plus/test";
-import { emptyThreadHead } from "@pe/agent-contracts";
 import { machineFixture } from "../../../../packages/agent-contracts/tests/machine-fixture.ts";
 import { buildCapabilities } from "../../../../packages/mcps/src/pea/capabilities.ts";
 import { peDo } from "../../../../packages/mcps/src/pea/capability-tools.ts";
@@ -38,13 +37,6 @@ test("Pea undo falls back to its owner when the Place read returns non-JSON", as
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-    if (url.pathname === "/pe/scope/self")
-      return Response.json({
-        ...emptyThreadHead,
-        thread: "t1",
-        revision: 4,
-        targets: [{ request: { kind: "document", key }, admission: null }],
-      });
     if (body?.key === "bridge.sessions.list")
       return Response.json({
         sessions: [
@@ -96,6 +88,7 @@ test("Pea undo falls back to its owner when the Place read returns non-JSON", as
     const undone = await peDo.execute!(
       {
         key: "route:fans.history",
+        documentKey: ref,
         input: { direction: "undo" },
         expectedRevision: 4,
         timeoutSeconds: 30,

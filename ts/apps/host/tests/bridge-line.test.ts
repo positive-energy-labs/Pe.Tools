@@ -117,7 +117,7 @@ for (const change of ["unpin", "same-session repin"] as const)
       );
       const h = yield* harness.pipe(Effect.provideService(ActionJournalService, journal));
       yield* Effect.addFinalizer(() => Scope.close(h.bridgeScope, Exit.void));
-      const stop = bindRevoke(journal, h.bridge);
+      const stop = bindRevoke(h.bridge);
       yield* Effect.addFinalizer(() => Effect.sync(stop));
       yield* Effect.promise(async () => {
         await mkdir(join(directory, "Pages", "pin"), { recursive: true });

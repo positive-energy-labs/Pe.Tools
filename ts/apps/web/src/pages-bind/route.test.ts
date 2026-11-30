@@ -22,7 +22,6 @@ test("slice 10 bind: the Page is a name SubjectRef subject from the Page roster;
   });
   expect(spec.sheet).toBeUndefined();
   const options = spec.subject!.options({
-    threads: [],
     inventory: [] as never,
     pages: [
       { slug: "chadds-duct-readiness", title: "Duct readiness" },

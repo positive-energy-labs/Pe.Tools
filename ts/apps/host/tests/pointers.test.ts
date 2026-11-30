@@ -1,11 +1,11 @@
-import { sessionMetadataOwner } from "../src/session-metadata.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 import { peDo, buildCapabilities } from "@pe/mcps";
 import { withInvocationContext } from "@pe/runtime/context";
-import { resourceResponse, observeResources, RouteWorkspace } from "@pe/runtime";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
+import { resourceResponse } from "@pe/runtime";
+import { readingKey } from "@pe/agent-contracts";
+import { resourceSnapshot } from "@pe/runtime/resource-stream";
 import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
 import { subjectCode } from "@pe/agent-contracts/subject-ref";
 import { tsOnlyOperationCatalog } from "@pe/mcps/product-operations";
@@ -14,7 +14,7 @@ import { approvedPea } from "./callers.ts";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { pointerThread, threadPointerPort } from "../src/thread-pointers.ts";
+import { openThreadPointers, pointerThread, threadPointerPort } from "../src/thread-pointers.ts";
 
 let root = "";
 beforeAll(async () => {
@@ -24,31 +24,29 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
 const id = "thread:delegated-task:fixture";
-const open = () =>
-  sessionMetadataOwner(stateFixture(join(root, "sessions")), undefined, (ref) => ref === id);
+const open = () => openThreadPointers(stateFixture(join(root, "sessions")), (ref) => ref === id);
 
 // Mutant: classify pointers.point as a raw Read again. The real /call refuses it with 409.
-test("Pea points at a families type through the action door and the next head stream frame carries it", async () => {
+test("Pea points at a families type through the action door and the next pointer stream frame carries it", async () => {
   const threads = await open();
   const native = await fixtureNative(join(root, "point-door"));
   const abort = new AbortController();
   try {
     const caller = approvedPea(id);
-    const door = native.actions({}, undefined, { pointers: threads.pointers });
+    const door = native.actions({}, undefined, { pointers: threads });
     const stream = resourceResponse(
       new Request(
         `http://host/pe/resources?keys=${encodeURIComponent(
-          JSON.stringify([{ kind: "thread-head", thread: id }]),
+          JSON.stringify([{ kind: "thread-pointers", thread: id }]),
         )}`,
         { signal: abort.signal },
       ),
-      observeResources(
-        new RouteWorkspace({
-          registrations: [],
-          store: fileRouteDocumentStore(stateFixture(join(root, "pointer-work"))),
-        }),
-        threads.heads,
-      ),
+      (request, publish) =>
+        request.kind === "thread-pointers"
+          ? threads.observe(request.thread, (value) =>
+              publish(resourceSnapshot(readingKey(request), value)),
+            )
+          : () => {},
     );
     const reader = stream.body!.getReader();
     let buffer = "";
@@ -81,8 +79,6 @@ test("Pea points at a families type through the action door and the next head st
           capabilities: buildCapabilities({ ops: [], routes: [], packages: [], skills: [] }),
         });
       if (path === "/ops") return Response.json({ operations: tsOnlyOperationCatalog });
-      if (path === "/pe/scope/self")
-        return Response.json({ thread: id, ...threads.heads.read(id) });
       const response = await door.request(request, caller);
       requests.push({ path, status: response.status });
       return response;
@@ -113,7 +109,7 @@ test("Pea points at a families type through the action door and the next head st
     expect(await next()).toMatchObject({
       value: { pointers: [expect.objectContaining({ route: "families", label: "Return type" })] },
     });
-    const [pointer] = threads.pointers.read(id).pointers;
+    const [pointer] = threads.read(id).pointers;
     expect(pointer).toBeDefined();
     expect(await run("op:pointers.dismiss", { id: pointer!.id }, "dismiss")).toMatchObject({
       ok: true,
@@ -139,46 +135,39 @@ test("Pea points at a families type through the action door and the next head st
   }
 });
 
-test("standalone heads stream empty pointers without admitting pointer mutations", async () => {
+test("unknown sessions stream empty pointers without admitting pointer mutations", async () => {
   const threads = await open();
   const frames: unknown[] = [];
-  const stop = threads.heads.observe("standalone", (frame) => frames.push(frame.value));
+  const stop = threads.observe("standalone", (frame) =>
+    frames.push("value" in frame && frame.value),
+  );
   try {
     await Promise.resolve();
-    expect(frames).toEqual([{ targets: [], revision: 0, pointers: [] }]);
-    expect(
-      threads.heads.set(
-        "standalone",
-        { targets: [], expectedRevision: 0 },
-        { kind: "human", via: "local" },
-        "scope.set",
-      ).ok,
-    ).toBe(true);
-    expect(frames.at(-1)).toEqual({ targets: [], revision: 1, pointers: [] });
-    expect(() => threads.pointers.read("standalone")).toThrow("Unknown session");
+    expect(frames).toEqual([{ threadId: "standalone", pointers: [] }]);
+    expect(() => threads.read("standalone")).toThrow("Unknown session");
     expect(() =>
-      threads.pointers.point("standalone", {
+      threads.point("standalone", {
         route: "pumps",
         target: {},
         label: "missing",
       }),
     ).toThrow("Unknown session");
-    expect(() => threads.pointers.dismiss("standalone", "missing")).toThrow("Unknown session");
+    expect(() => threads.dismiss("standalone", "missing")).toThrow("Unknown session");
   } finally {
     stop();
   }
 });
 
-test("a pointer lives in session metadata: it survives a host reload and leaves only by dismissal", async () => {
+test("a pointer lives in the pointer store: it survives a host reload and leaves only by dismissal", async () => {
   const first = await open();
   const heads: unknown[] = [];
-  const stop = first.heads.observe(id, (frame) => heads.push(frame.value.pointers));
+  const stop = first.observe(id, (frame) => heads.push("value" in frame && frame.value.pointers));
   await Promise.resolve();
   expect(heads).toEqual([[]]);
-  // The call route reaches session metadata only through the injected port.
+  // The call route reaches pointers only through the injected port.
   const port = threadPointerPort();
   expect(() => port.read(id)).toThrow(/unavailable/);
-  port.bind(first.pointers);
+  port.bind(first);
   const pea = { kind: "pea", thread: id } as never;
   port.point(pointerThread(pea, "another-thread"), {
     route: "pumps",
@@ -189,7 +178,7 @@ test("a pointer lives in session metadata: it survives a host reload and leaves 
   stop();
 
   const second = await open();
-  port.bind(second.pointers);
+  port.bind(second);
   const [pointer] = port.read(pointerThread({ kind: "human" } as never, id)).pointers;
   expect(pointer).toMatchObject({
     route: "pumps",
@@ -197,14 +186,16 @@ test("a pointer lives in session metadata: it survives a host reload and leaves 
     target: { selected: '["UniqueId:u-7"]' },
   });
   const dismissed: unknown[] = [];
-  const release = second.heads.observe(id, (frame) => dismissed.push(frame.value.pointers));
+  const release = second.observe(id, (frame) =>
+    dismissed.push("value" in frame && frame.value.pointers),
+  );
   await Promise.resolve();
   port.dismiss(id, pointer!.id);
   expect(dismissed.at(-1)).toEqual([]);
   release();
 
   const third = await open();
-  expect(third.pointers.read(id).pointers).toEqual([]);
+  expect(third.read(id).pointers).toEqual([]);
   expect(() => pointerThread({ kind: "human" } as never, undefined)).toThrow(/thread/);
   expect(() => pointerThread({ kind: "anonymous" } as never, id)).toThrow();
 });

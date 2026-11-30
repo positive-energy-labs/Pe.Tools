@@ -1,16 +1,9 @@
 // @vitest-environment jsdom
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
-import {
-  address,
-  emptyThreadHead,
-  pageChoiceSchema,
-  type SessionTargetRow,
-  type PageTargetReading,
-} from "@pe/agent-contracts";
+import { pageChoiceSchema, type PageTargetReading } from "@pe/agent-contracts";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 
-vi.mock("../machine/bay", () => ({ useThreadSummaries: () => null }));
 vi.mock("#/host/resource-state", () => ({
   useInventory: () => ({ state: "absent" }),
   previousOf: () => undefined,
@@ -31,7 +24,6 @@ test.each(["Chadds_detached.rvt", null])(
         slug="pdrop--tour"
         back="/bind"
         reading={null}
-        threads={[]}
         documents={[{ title: "Chadds detached", address, key: ref, revit: "Revit 2025" }]}
         outcome={null}
         onBind={onBind}
@@ -62,39 +54,13 @@ const reading: PageTargetReading = {
     },
   },
 };
-const thread = (id: string, title: string): SessionTargetRow => ({
-  session: {
-    ref: id,
-    root: id,
-    title,
-    phase: "idle",
-    kind: "thread",
-    archived: false,
-    pinned: false,
-    shelf: "active",
-    autoSettle: true,
-    updatedAt: "2026-11-26T00:00:00.000Z",
-  },
-  head: {
-    ...emptyThreadHead,
-    targets: [
-      {
-        request: { kind: "document", key: fixtureDocumentKey(address(MODEL)) },
-        label: "Project A MEP",
-        admission: null,
-      },
-    ],
-  },
-});
-
-test("the picker shows what the host resolved and binds a thread, a pin, or nothing", () => {
+test("the picker shows what the host resolved and binds a document", () => {
   const onBind = vi.fn();
   const screen = render(
     <BindPicker
       back="/bind?view=true"
       slug="pdrop--tour"
       reading={reading}
-      threads={[thread("t-duct-1", "Duct loss walk")]}
       documents={[
         {
           title: "Project A MEP",
@@ -116,9 +82,6 @@ test("the picker shows what the host resolved and binds a thread, a pin, or noth
   expect(screen.getByText("Bind page:@pdrop/pages/tour")).toBeTruthy();
   // Two Revits and no binding: the picker says choose, never a document.
   expect(screen.getByText("choose: ambiguous")).toBeTruthy();
-  expect(screen.getAllByText("read")).toHaveLength(2); // the Page, and the ungranted thread
-  fireEvent.click(screen.getByText("Duct loss walk"));
-  expect(onBind).toHaveBeenLastCalledWith({ kind: "thread", thread: "t-duct-1" });
   fireEvent.click(screen.getAllByText("Project A MEP").at(-1)!);
   expect(onBind).toHaveBeenLastCalledWith({
     kind: "pinned",

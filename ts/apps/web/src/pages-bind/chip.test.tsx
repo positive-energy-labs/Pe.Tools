@@ -29,13 +29,13 @@ import { PageBindingChip } from "../navigation/chip";
 const writes: PageTargetReading = {
   page: "page:@pages/todo",
   slot: "default",
-  binding: { kind: "thread", thread: "t" },
+  binding: { kind: "pinned", key: fixtureDocumentKey("S/A") },
   resolution: {
     kind: "resolved",
     target: { kind: "document", key: fixtureDocumentKey("S/A") },
   },
   document: { key: fixtureDocumentKey("S/A"), title: "MEP" },
-  write: { kind: "thread", thread: "t" },
+  write: { kind: "human" },
 };
 async function renderChip(entry = "/") {
   vi.stubGlobal("scrollTo", vi.fn());
@@ -53,7 +53,7 @@ afterEach(() => {
 });
 /** The bind link carries the Page as its subject: one `name` SubjectRef, `name:["todo"]` (slice 10). */
 const PAGE = "%7B%22kind%22%3A%22ids%22%2C%22ids%22%3A%5B%22name%3A%5B%5C%22todo%5C%22%5D%22%5D%7D";
-test("ADR 0021: a thread slot that writes names its document; no clock, no revoke control", async () => {
+test("a Page pin names its document and preserves the viewer URL in its Bind link", async () => {
   await renderChip("/?target=project%3Aclinic&work=work-a");
   expect(stream.requests).toEqual([{ kind: "page-target", slug: "todo" }]);
   act(() => stream.send({ kind: "snapshot", key: "k", value: writes }));

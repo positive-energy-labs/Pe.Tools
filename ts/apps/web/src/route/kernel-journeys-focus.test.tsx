@@ -833,7 +833,7 @@ test("JZ Fans undo after apply: public write journey leaves an honest toolbar re
     expect(body.ok, JSON.stringify(body)).toBe(true);
     return body;
   };
-  const read = observeResources(f.saved, undefined, f.observeHostResource);
+  const read = observeResources(f.saved, f.observeHostResource);
   const connected = createWorkFeedClient(
     { subscribe: read, dirty() {} },
     {

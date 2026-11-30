@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
+import { cleanup, render, waitFor } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import {
   createMemoryHistory,
@@ -95,10 +95,7 @@ test.each(["/pumps?fixture=scene", "/pipe-systems?fixture=navigation"])(
       );
       expect(fetch).not.toHaveBeenCalled();
       expect(mount.value().publication?.origin).toMatchObject({ kind: "fixture" });
-      fireEvent.click(await page.findByRole("button", { name: "Choose the Revit document" }));
-      const picker = await page.findByRole("listbox", { name: "Revit document" });
-      expect(within(picker).getByRole("option", { name: "Operations Demo.rvt" })).toBeTruthy();
-      fireEvent.keyDown(picker, { key: "Escape" });
+      expect(page.queryByRole("button", { name: "Choose the Revit document" })).toBeNull();
       expect(await page.findByText("Is Branch B2 sized right?")).toBeTruthy();
       expect(page.getByRole("button", { name: "Send" }).getAttribute("aria-disabled")).toBe("true");
       const next = address.read();

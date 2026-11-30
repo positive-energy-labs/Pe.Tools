@@ -1,10 +1,19 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import {
+  keptStateKind,
+  read,
+  writeState,
+  type StateRoot,
+  type StateDirectory,
+} from "@pe/host-contracts/kinds";
+import type { DemandValue } from "../../../packages/runtime/src/demand.ts";
 import type { HostInputContext } from "./input-context.ts";
 import type { Caller, Pointer, Pointers } from "@pe/agent-contracts";
 
 /**
  * The pointer surface (ADR 0030 rule 10), injected into the call route. Session
- * metadata lives in session-metadata.json; this is the port the pe-routes layer binds
- * once T3 sessions can be observed, so the sibling call-route layer holds no second list.
+ * is bound by the host once the session roster is available.
  */
 export interface ThreadPointers {
   read(threadId: string): Pointers;
@@ -18,7 +27,7 @@ export function threadPointerPort(inputs?: HostInputContext["Service"]) {
   };
   let bound: ThreadPointers | null = null;
   const owner = () => {
-    if (!bound) throw Error("Thread pointers are unavailable until session metadata has loaded.");
+    if (!bound) throw Error("Thread pointers are unavailable until the session roster has loaded.");
     return bound;
   };
   return {
@@ -40,4 +49,76 @@ export function pointerThread(caller: Caller, named: string | undefined): string
   if (caller.kind === "pea") return caller.thread;
   if (caller.kind === "human" && named) return named;
   throw Error("Pointers belong to a thread: name it, or call from Pea's thread.");
+}
+
+const pointer = z.object({
+  id: z.string(),
+  route: z.string(),
+  target: z.union([z.string(), z.record(z.string(), z.string())]),
+  label: z.string(),
+  at: z.string(),
+});
+
+const pointerStore = keptStateKind({
+  place: () => "Thread pointers",
+  schema: z.record(z.string(), z.array(pointer)),
+  segments: () => ["thread-pointers.json"],
+});
+
+export function openThreadPointers(
+  root: StateRoot | StateDirectory,
+  knownSession: (id: string) => boolean,
+) {
+  const file = pointerStore.in(root);
+  const saved = read(file);
+  const rows = new Map(saved.kind === "ok" ? Object.entries(saved.value) : []);
+  const listeners = new Map<string, Set<(value: DemandValue<Pointers>) => void>>();
+  const current = (threadId: string): Pointers => ({
+    threadId,
+    pointers: rows.get(threadId) ?? [],
+  });
+  const checked = (id: string) => {
+    if (!knownSession(id)) throw Error("Unknown session");
+    return current(id);
+  };
+  const set = (id: string, next: z.output<typeof pointer>[]) => {
+    if (saved.kind === "kept") throw Error("Thread pointers are unreadable. Their file was kept.");
+    writeState(file, JSON.stringify(Object.fromEntries([...rows, [id, next]])));
+    rows.set(id, next);
+    const value = current(id);
+    listeners.get(id)?.forEach((listener) => listener({ value }));
+    return value;
+  };
+  return {
+    read: checked,
+    point(id: string, input: Omit<Pointer, "id" | "at">) {
+      const value = checked(id);
+      return value.pointers.some(
+        ({ route, target, label }) =>
+          route === input.route &&
+          JSON.stringify(target) === JSON.stringify(input.target) &&
+          label === input.label,
+      )
+        ? value
+        : set(id, [
+            ...value.pointers,
+            { ...input, id: randomUUID(), at: new Date().toISOString() },
+          ]);
+    },
+    dismiss(id: string, pointerId: string) {
+      const value = checked(id);
+      const next = value.pointers.filter(({ id }) => id !== pointerId);
+      return next.length === value.pointers.length ? value : set(id, next);
+    },
+    observe(id: string, listener: (value: DemandValue<Pointers>) => void) {
+      const watching = listeners.get(id) ?? new Set();
+      watching.add(listener);
+      listeners.set(id, watching);
+      listener({ value: current(id) });
+      return () => {
+        watching.delete(listener);
+        if (!watching.size) listeners.delete(id);
+      };
+    },
+  };
 }

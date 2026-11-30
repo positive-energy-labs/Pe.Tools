@@ -821,8 +821,6 @@ export const makeDispatcher = (ports: DispatchPorts) =>
               const act = job.act;
               const local = Ref.getUnsafe(session.state).openDocuments;
               const matching = local.filter((row) => row.key === act.key);
-              if (matching.length > 1)
-                return refuse("ambiguous: more than one open document holds this key");
               const anotherProcess =
                 job.namedSession === undefined &&
                 [...Ref.getUnsafe(sessions).values()].some(
@@ -832,8 +830,6 @@ export const makeDispatcher = (ports: DispatchPorts) =>
                     Ref.getUnsafe(candidate.state).openDocuments.some((row) => row.key === act.key),
                 );
               if (anotherProcess && matching.length) {
-                if (!job.writes)
-                  return refuse("ambiguous: more than one open document holds this key");
                 waitForFleet = fleetChanged;
                 return (refusedAtSend = fleetDeferred);
               }

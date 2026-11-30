@@ -10,7 +10,6 @@ export const reads = {
       kind: "capabilities",
     })) as CapabilityCatalog;
     return {
-      threads: await ctx.read(resources.threads, { kind: "threads" }),
       inventory: await ctx.read(resources.inventory, { kind: "inventory" }),
       // A Page row's open URL is `/pages/<slug>/`; the slug is what `page.bind` and the Page chip name.
       pages: catalog.capabilities.flatMap((row) => {

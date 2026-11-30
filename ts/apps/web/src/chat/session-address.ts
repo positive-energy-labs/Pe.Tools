@@ -26,5 +26,5 @@ export function useSessionAddress() {
     typeof search.thread === "string" && search.thread ? SessionRef.make(search.thread) : undefined;
   const open = (session?: SessionRef, replace = false) =>
     void navigate({ ...sessionDestination(session), replace });
-  return { ref, open, composing, target: search.target, prompt: search.prompt, turn: search.turn };
+  return { ref, open, composing, prompt: search.prompt, turn: search.turn };
 }

@@ -15,7 +15,6 @@ test("saved scene bytes remain available with no native registrations, and integ
       moveState: async () => false,
       setState: async () => {},
     },
-    heads: { observe: () => () => {} },
   });
   const bytes = Buffer.from("PSC1 durable capture");
   const id = createHash("sha256").update(bytes).digest("hex");

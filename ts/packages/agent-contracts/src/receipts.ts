@@ -1,3 +1,4 @@
+import { documentActTargetSchema } from "./document-key.ts";
 import { z } from "zod";
 import { documentKeySchema } from "./document-key.ts";
 import {
@@ -203,6 +204,11 @@ export const receiptBodySchema = z.discriminatedUnion("kind", [
     kind: z.literal("native"),
     verdict: nativeVerdictSchema,
     localRef: exactSdkReceiptRefSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("document-read"),
+    target: documentActTargetSchema,
+    run: z.strictObject({ thread: z.string(), turn: z.string() }),
   }),
   // No writer: the session engine is the one record of runs. Kept so retained journals decode.
   z.strictObject({

@@ -3,16 +3,8 @@ import { documentActTargetSchema, sameOpenFence } from "@pe/agent-contracts";
 import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
 import { refused } from "@pe/host-internal/command-executor";
 
-/**
- * The host remembers the exact opening an agent last read. Pea is keyed by thread and an external
- * MCP by context. A write's submitted fence must agree with this evidence at dispatch.
- */
-const agentOf = (caller: Caller): string | undefined =>
-  caller.kind === "pea"
-    ? `pea:${caller.thread}`
-    : caller.kind === "external-mcp"
-      ? `external-mcp:${caller.context}`
-      : undefined;
+/** Pea writes must match the exact opening its thread last read. */
+const agentOf = (caller: Caller) => (caller.kind === "pea" ? caller.thread : undefined);
 
 // ponytail: process-lifetime map, one row per (agent, document); evict on thread end if it grows.
 const lastRead = new Map<string, OpenFence>();
@@ -35,8 +27,8 @@ export function openAct(
     : undefined;
 }
 
-/** The last confirmed read may establish a grant basis, but never replaces an admitted act. */
-export function lastReadAct(caller: Caller, key: DocumentActTarget["key"]): DocumentActTarget {
+/** A write must match the opening last confirmed by a read. */
+function lastReadAct(caller: Caller, key: DocumentActTarget["key"]): DocumentActTarget {
   const agent = agentOf(caller);
   const fence = agent ? lastRead.get(slot(agent, { key })) : undefined;
   if (!fence) throw refused("Read this document before writing it", "read-set");

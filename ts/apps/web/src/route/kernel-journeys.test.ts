@@ -17,7 +17,7 @@ async function journey() {
   const host = await fixture(true);
   const first = await host.send(0, []);
   const work = createWorkFeedClient(
-    { subscribe: observeResources(host.workspace, { observe: () => () => {} }), dirty() {} },
+    { subscribe: observeResources(host.workspace), dirty() {} },
     {
       write: (key, write) =>
         host.workspace.write(

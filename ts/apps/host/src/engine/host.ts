@@ -60,8 +60,7 @@ export function readSessionItems(view: SessionView, before: string | null) {
 }
 
 function sessionSnapshot(key: string, snapshot: SessionView) {
-  const latestTargets = snapshot.items.findLast((item) => item.kind === "user")?.context.targets;
-  const value = encodeView({ ...snapshot, items: [], ...(latestTargets && { latestTargets }) });
+  const value = encodeView({ ...snapshot, items: [] });
   const budget = READING_MAX_FRAME_BYTES - jsonBytes({ kind: "snapshot", key, value }) - 256;
   return { ...value, ...recentItems(snapshot.items, snapshot.items.length, budget) };
 }

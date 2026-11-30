@@ -1,62 +1,14 @@
 # Agent glossary
 
-Terms for how a chat thread targets Revit and how Pea learns what it can do. Code identifiers are
-verbatim; `packages/agent-contracts/src/scope.ts` and `capability.ts` are the authority.
+Terms for document selection and capability discovery. The contracts live in `packages/agent-contracts/src/target.ts` and `capability.ts`.
 
 ## Targeting
 
-**Scope**:
-What the user chose for a chat thread. One of two states: `none`, or `document` with an optional
-`pin`. `scopeSchema` in `scope.ts`. A Scope never holds a derived value and never names a session
-on its own.
-_Avoid_: Target, world, binding, selector, turn scope, session scope.
-
-**Head**:
-The one record the host keeps per chat thread: a Scope plus its revision. The chip row at the top
-of the chat renders it and is its only human writer. `headSchema`.
-_Avoid_: Scope row, thread scope, ScopeRevision.
-
-**Revision**:
-The counter on a Head. Every write carries `expectedRevision`; a write that read an older revision
-is refused as `stale` and returns the current Head. Not a history.
-_Avoid_: Version, etag.
-
 **Turn**:
-Everything between a user message being admitted and Pea's final answer, including every tool
-call and approval. A turn copies the Head at admission and keeps it until it ends.
-_Avoid_: Run, block, message, step.
+One admitted message and its run. The viewer note records what the person was looking at when they pressed Send.
 
-**Pin**:
-The session id on a `document` Scope that breaks a tie when two sessions hold the document. It
-counts only while that session is a holder; otherwise the document rules run. It is not a scope.
-_Avoid_: Pinned scope, explicit session, forced target, claim.
-
-**Resolution**:
-What the fleet says about a Scope right now, computed on every call and never stored.
-`resolveScope` in `scope.ts` returns `resolved`, `unheld`, `ambiguous`, or `unchosen`. Each kind
-names one recovery verb.
-_Avoid_: Resolved scope, head state, target resolution, gone, nothing.
-
-**Via**:
-The field on `resolved` that says what chose the session: `only` (one Revit running), `holder`
-(the one session holding the document), or `pin` (the user's tiebreak).
-_Avoid_: Derived, defaulted, chosen.
-
-**Unheld**:
-The Resolution when the chosen document is open in no connected session. It carries `eligible`,
-the sessions of the document's year: open into the one, pin one of several, start the year when
-none.
-_Avoid_: Dangling, absent, no-match.
-
-**Ambiguous**:
-The Resolution when two or more sessions hold the chosen document. The head offers each holder;
-pressing one pins it.
-_Avoid_: Conflict, collision.
-
-**Unchosen**:
-The Resolution when nothing is chosen and the fleet has zero or several sessions. The user picks a
-document. Two idle Revits never resolve by a silent pick.
-_Avoid_: Nothing, empty, gone.
+**Document key**:
+The explicit `documentKey` on a document call. When more than one connected Revit holds that key, the caller supplies `session` to resolve the ambiguity.
 
 **Eligible**:
 A session whose Revit year equals the document's saved year. A file opens only in its own year;
@@ -76,7 +28,7 @@ _Avoid_: Target, before/after stamp.
 
 **Fleet**:
 The set of connected Revit sessions and the document each has active, as the host reports it.
-`FleetSession` is the shape `resolveScope` reads; each session carries its Revit year.
+Each session carries its Revit year.
 _Avoid_: World, topology, bridge sessions.
 
 **Custody**:
@@ -99,7 +51,7 @@ _Avoid_: Manifest, map (the map is the compressed view of the catalog).
 
 **Door**:
 A Pea tool that reaches the catalog: `pe_find` ranks it, `pe_read` runs an entry with
-`mutates: false`, `pe_do` runs any entry and is approval gated. No door takes a target input.
+`mutates: false`, and `pe_do` runs queries and commands. Document calls carry an explicit key.
 _Avoid_: Verb, endpoint.
 
 **Actor**:

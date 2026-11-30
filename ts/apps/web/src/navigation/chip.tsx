@@ -7,18 +7,12 @@ import { TooltipHint } from "@pe/kit/lang/tooltip";
 
 /**
  * The document's name is the visible consent (ADR 0021), so every write a person consented to names
- * it and says whose consent it is: a document added to the bound thread, or a person's own pin
- * (ADR 0043). `pea` writes a document Pea acquired, which no person consented to, and `read` writes
+ * it and says whose consent it is (ADR 0043). `pea` writes a document Pea acquired, which no person consented to, and `read` writes
  * nothing; both keep the bare kind.
  */
 function writeConsent(write: PageTargetReading["write"]): { hint: string; unnamed: string } | null {
   if (!write) return null;
   switch (write.kind) {
-    case "thread":
-      return {
-        hint: "A person added this document to the bound thread; this Page may write it.",
-        unnamed: "thread document",
-      };
     case "human":
       return {
         hint: "You pinned this document; this Page may write it.",

@@ -28,7 +28,6 @@ test("one / list: composer commands first, then the engine's; a composer word sh
   ]);
   expect(rows.map(({ name }) => name)).toEqual([
     "attach",
-    "document",
     "open",
     "engine",
     "model",

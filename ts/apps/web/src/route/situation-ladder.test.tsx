@@ -99,7 +99,7 @@ test("a person's pick in a tool with a chat selected writes only that tool's ?ta
   act(() => ladder!.levels[1]!.pick(fixtureDocumentKey("b")));
   expect(choose).toHaveBeenCalledTimes(1);
   expect(choose.mock.calls[0]![0]).toBe(fixtureDocumentKey("b"));
-  // Pushed (a named move), and no thread-head or target call reaches the host.
+  // Pushed (a named move), and no thread-pointers or target call reaches the host.
   expect(choose.mock.calls[0]![1]).toBeUndefined();
   expect(call).not.toHaveBeenCalled();
 });

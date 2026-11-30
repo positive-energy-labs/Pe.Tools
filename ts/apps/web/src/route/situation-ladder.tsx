@@ -118,8 +118,6 @@ export function useDocumentLadder(
     lost: lost != null,
     refusal: null,
     hosted,
-    /** No pin: the fallback to the machine's sole user document; said quietly in the sentence. */
-    autoBound: handle.targetProvenance?.source === "sole-document" && bound != null,
     levels: hosted
       ? []
       : [
@@ -209,7 +207,6 @@ export function LadderPicker({
         open={open}
         onOpenChange={onOpenChange}
       />
-      {ladder.autoBound ? <span className="text-ink-2"> (the only open document)</span> : null}
     </>
   );
 }

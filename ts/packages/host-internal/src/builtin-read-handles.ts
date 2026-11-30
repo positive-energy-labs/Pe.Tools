@@ -17,7 +17,6 @@ const resource = <O extends z.ZodType>(output: O) => ({
 export const resources = {
   machine: resource(chatValue.shape.machine),
   capabilities: resource(chatValue.shape.capabilities),
-  threads: resource(openData.shape.threads),
   inventory: resource(bindData.shape.inventory),
   recents: resource(openData.shape.recents),
   catalog: resource(opsData.shape.catalog),

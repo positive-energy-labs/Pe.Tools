@@ -22,7 +22,7 @@ export const routeDirectory: readonly {key: string; product?: string; directory:
       "path": "/bind",
       "title": "Bind",
       "category": "Start / open work",
-      "blurb": "Bind a Page to a document or thread"
+      "blurb": "Bind a Page to a document"
     }
   },
   {

@@ -161,24 +161,18 @@ async function openRoute(thread, turn) {
   );
   if (binding.status !== 200) throw Error(`Run exchange returned ${binding.status}`);
   const auth = { "x-pe-context": binding.value.context };
-  const scope = await request("/pe/scope/self", undefined, auth);
-  if (scope.status !== 200 || !scope.value.thread) throw Error("Missing own conversation");
   const route = "/pe/route-view/pods";
-  const opened = await request(`${route}/open`, { thread: scope.value.thread }, auth);
+  const opened = await request(`${route}/open`, { thread: "self" }, auth);
   if (opened.status !== 200) throw Error(`Open returned ${opened.status}`);
   const end = Date.now() + 12_000;
   while (Date.now() < end) {
-    const read = await request(
-      `${route}?thread=${encodeURIComponent(scope.value.thread)}`,
-      undefined,
-      auth,
-    );
+    const read = await request(`${route}?thread=self`, undefined, auth);
     if (read.status === 200 && read.value.openCommandId === opened.value.commandId) {
       const { instance, mountEpoch, revision } = read.value;
       const applied = await request(
         `${route}/set`,
         {
-          thread: scope.value.thread,
+          thread: "self",
           instance,
           mountEpoch,
           revision,
