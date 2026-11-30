@@ -149,9 +149,6 @@ export type PeApiSchemas = Record<
   | "sessionSendOutcome"
   | "sessionCancelOutcome"
   | "sessionForkOutcome"
-  | "sessionEditQueuedInput"
-  | "sessionPromoteQueuedInput"
-  | "sessionQueueOutcome"
   | "sessionOrganizeInput"
   | "sessionOrganizeOutcome"
   | "sessionStageAssetInput"
@@ -465,24 +462,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "/pe/agent-sessions/set-model",
       schemas.sessionSetModelInput,
       schemas.sessionSetModelOutcome,
-      "human",
-      "pe",
-      "human",
-    ),
-    "agent-session.edit-queued": route(
-      "POST",
-      "/pe/agent-sessions/edit-queued",
-      schemas.sessionEditQueuedInput,
-      schemas.sessionQueueOutcome,
-      "human",
-      "pe",
-      "human",
-    ),
-    "agent-session.promote-queued": route(
-      "POST",
-      "/pe/agent-sessions/promote-queued",
-      schemas.sessionPromoteQueuedInput,
-      schemas.sessionQueueOutcome,
       "human",
       "pe",
       "human",

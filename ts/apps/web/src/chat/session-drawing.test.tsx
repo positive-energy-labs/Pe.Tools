@@ -14,7 +14,6 @@ import { readingKey, threadSearchDefault } from "@pe/agent-contracts";
 import {
   AgentModels,
   ItemRef,
-  QueuedRef,
   SessionItemUpdate,
   SessionRef,
   SessionRow,
@@ -38,7 +37,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("T3 pane picks models, sends, edits the queue, and reopens the parent's draft", async () => {
+test("T3 pane picks models, stops busy work, and reopens the parent's draft", async () => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -50,7 +49,6 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
   const parent = SessionRef.make("parent");
   const child = SessionRef.make("child");
   const run = { thread: parent, turn: "first-run" };
-  const queued = QueuedRef.make("queued");
   const original = { instanceId: "instance-one", model: "first-model" };
   const alternate = { instanceId: "instance-two", model: "other-model" };
   const models: AgentModels["models"] = [
@@ -102,12 +100,10 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
     lineage: { root: parent },
     model: { provider: "fixture", ...original },
     runs: [],
-    queue: [],
     items: [],
     children: [],
     background: [],
     delivery: { busy: false },
-    queueHeld: false,
     ...extra,
   });
   const sessions = new Map([
@@ -222,9 +218,9 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
       publish({ model: { provider: "fixture", ...choice } });
       return { ok: true, value: choice };
     }
-    if (id === "agent-session.send" && body.mode === "auto") {
+    if (id === "agent-session.send") {
       publish({
-        delivery: { busy: true, steerBlocked: false, run },
+        delivery: { busy: true, run },
         runs: [{ ref: run, phase: "running" }],
         children,
         background: [{ id: "task", title: "Review", phase: "waiting" }],
@@ -246,19 +242,10 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
       });
       return { ok: true, value: { session: parent, run } };
     }
-    if (id === "agent-session.send" && body.mode === "queue") {
-      publish({
-        runs: [
-          { ref: run, phase: "running" },
-          { ref: { thread: parent, turn: queued }, phase: "queued" },
-        ],
-        queue: [{ id: queued, text: body.text, attachments: [], context: {} }],
-      });
-      return { ok: true, value: { session: parent, queued } };
-    }
-    if (id === "agent-session.edit-queued") {
-      publish({ queue: [{ id: queued, text: body.text, attachments: [], context: {} }] });
-      return { ok: true, value: null };
+    if (id === "agent-session.cancel") {
+      expect(body).toEqual({ session: parent, run });
+      publish({ delivery: { busy: false }, runs: [{ ref: run, phase: "interrupted" }] });
+      return { ok: true, value: { stopped: [run] } };
     }
     throw Error(`Unexpected door ${id}`);
   });
@@ -346,23 +333,15 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
     expect(screen.getByText("Review").nextElementSibling?.textContent).toBe("waiting");
     await waitFor(() => expect((message as HTMLTextAreaElement).value).toBe(""));
 
-    fireEvent.change(message, { target: { value: "Second message" } });
-    expect(screen.getByRole("button", { name: "Steer" })).toBeTruthy();
-    fireEvent.keyDown(message, { key: "Enter", ctrlKey: true });
-    fireEvent.keyUp(message, { key: "Control" });
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Edit queued message: Second message" }),
-    );
-    expect(screen.getAllByRole("status").some((status) => status.textContent === "running")).toBe(
-      true,
-    );
-    await waitFor(() => expect((message as HTMLTextAreaElement).value).toBe("Second message"));
-    fireEvent.change(message, { target: { value: "Revised queued message" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findByRole("button", { name: "Edit queued message: Revised queued message" });
-    await waitFor(() => expect((message as HTMLTextAreaElement).value).toBe(""));
-
     fireEvent.change(message, { target: { value: "Unsent parent draft" } });
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    fireEvent.keyDown(message, { key: "Enter" });
+    fireEvent.keyDown(message, { key: "Enter", ctrlKey: true });
+    expect(door.mock.calls.filter(([id]) => id === "agent-session.send")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await screen.findByRole("button", { name: "Send" });
+    expect((message as HTMLTextAreaElement).value).toBe("Unsent parent draft");
     fireEvent.click(
       await screen.findByRole("button", { name: /^Subagents: \d+ subagents, \d+ running$/ }),
     );
@@ -425,8 +404,7 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
     expect(door.mock.calls.map(([id]) => id).filter((id) => id !== "agent-settings.get")).toEqual([
       "agent-session.set-model",
       "agent-session.send",
-      "agent-session.send",
-      "agent-session.edit-queued",
+      "agent-session.cancel",
       "agent-session.send",
     ]);
   } finally {
@@ -457,11 +435,9 @@ test("running thread and pending/failed first send keep composer and Stop when n
     title: "Running thread",
     lineage: { root: runningThread },
     model: { provider: "codex", ...initialModel },
-    delivery: { busy: true, steerBlocked: false, run },
+    delivery: { busy: true, run },
     runs: [{ ref: run, phase: "running" }],
     items: [],
-    queue: [],
-    queueHeld: false,
     children: [],
     background: [],
   };

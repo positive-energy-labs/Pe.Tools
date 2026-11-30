@@ -120,8 +120,6 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
       fork: (input) => dispatch((owner) => owner.handle.fork(input)),
       setModel: (input) => dispatch((owner) => owner.handle.setModel(input)),
       organize: (input) => dispatch((owner) => owner.handle.organize(input)),
-      editQueued: (input) => dispatch((owner) => owner.handle.editQueued(input)),
-      promoteQueued: (input) => dispatch((owner) => owner.handle.promoteQueued(input)),
     },
     assets: { stage: (input) => Effect.suspend(() => ready?.assets.stage(input) ?? unavailable) },
     observeRoster: (emit) => observe(emit, (owner) => owner.observeRoster(emit)),

@@ -204,8 +204,6 @@ export const Run = Schema.Struct({
   userMessageId: id,
   startedAt: Schema.NullOr(date),
   completedAt: Schema.NullOr(date),
-  queuePosition: optional(Schema.NullOr(ordinal)),
-  queueHeld: optional(Schema.Boolean),
   delegatedTaskId: optional(id),
   providerThreadId: nullableId,
   activeAttemptId: nullableId,
@@ -225,8 +223,6 @@ export const Message = Schema.Struct({
   text: Schema.String,
   context: optional(context),
   attachments: Schema.Array(Attachment),
-  delegatedCompletion: optional(Schema.Unknown),
-  notification: optional(Schema.Unknown),
 });
 export const TurnItem = Schema.Struct({
   id,
@@ -266,24 +262,13 @@ export const ProviderSession = Schema.Struct({
   id,
   driver: id,
   status: Schema.Literals(["starting", "ready", "running", "waiting", "stopped", "error"]),
-  capabilities: Schema.Struct({
-    turns: Schema.Struct({
-      supportsActiveSteering: Schema.Boolean,
-      supportsInterrupt: Schema.Boolean,
-      supportsSteeringByInterruptRestart: Schema.Boolean,
-      activeSteeringAcceptsAttachments: optional(Schema.Boolean),
-      activeSteeringDuringCompaction: optional(Schema.Boolean),
-    }),
-  }),
 });
 export const ProviderThread = Schema.Struct({
   id,
   driver: id,
   pendingBackgroundTasks: optional(Schema.Array(Background)),
-  providerSessionId: nullableId,
   appThreadId: Schema.NullOr(SessionRef),
   status: Schema.String,
-  firstRunOrdinal: Schema.NullOr(ordinal),
   nativeThreadRef: Schema.NullOr(NativeRef),
   forkedFrom: optional(
     Schema.NullOr(Schema.Struct({ providerThreadId: id, providerTurnId: optional(id) })),

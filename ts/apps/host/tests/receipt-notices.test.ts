@@ -48,8 +48,6 @@ const view = (row: SessionRow, reason?: string, reply?: string) => {
     model: { provider: "codex", model: "fixture" },
     runs: [{ ref: run, phase: row.phase, ...(reason ? { reason } : {}) }],
     delivery: { busy: false },
-    queueHeld: false,
-    queue: [],
     children: [],
     background: [],
     items: reply ? [{ kind: "assistant", ref: "reply", run, text: reply, streaming: false }] : [],

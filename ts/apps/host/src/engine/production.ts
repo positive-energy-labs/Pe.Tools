@@ -15,7 +15,8 @@ import {
   registerT3ProviderHomes,
   type InferenceRoute,
 } from "../t3-provider-homes.ts";
-import { builtInClaude, managedClaude, openEngine } from "./engine.ts";
+import { openEngine } from "./engine.ts";
+import { builtInClaude, managedClaude } from "./provider-ids.ts";
 import { attachRunBinding } from "./run-binding.ts";
 import { nativeClaudeBin, withClaudeSetup } from "./claude-setup.ts";
 import { codexOnPath, resolveCodexBinary, withCodexSetup } from "./codex-setup.ts";

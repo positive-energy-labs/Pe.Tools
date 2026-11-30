@@ -19,8 +19,6 @@ test("the transcript sends ordered updates and opens long chats within the frame
     model: { provider: "codex", model: "fixture" },
     runs: [],
     delivery: { busy: false },
-    queueHeld: false,
-    queue: [],
     items: [entry("initial")],
     children: [],
     background: [],

@@ -388,22 +388,6 @@ function hostRouteAxes(
     "agent-session.fork": axes("Session", "One", ["Metadata"], "SessionWrite", "Bounded", []),
     "agent-session.set-model": axes("Session", "One", ["Metadata"], "SessionWrite", "Bounded", []),
     "agent-session.organize": axes("Session", "One", ["Metadata"], "SessionWrite", "Bounded", []),
-    "agent-session.edit-queued": axes(
-      "Session",
-      "One",
-      ["Metadata"],
-      "SessionWrite",
-      "Bounded",
-      [],
-    ),
-    "agent-session.promote-queued": axes(
-      "Session",
-      "One",
-      ["Metadata", "Topology", "Geometry"],
-      "ModelWrite",
-      "Mutation",
-      ["route:agent-session.send"],
-    ),
     "agent-session.stage-asset": axes(
       "Session",
       "One",

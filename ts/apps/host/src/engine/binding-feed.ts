@@ -60,7 +60,6 @@ export class BindingProjection {
     private readonly session: SessionRef,
     private readonly publish: (event: RunBindingEvent) => void,
     private readonly child: (id: SessionRef, parent: Ref, active: boolean) => void,
-    private readonly startDocuments: (run: Run) => void,
   ) {}
 
   private lineage(thread: Thread) {
@@ -118,7 +117,6 @@ export class BindingProjection {
       nativeThread?.nativeThreadRef?.nativeId;
     const codexTurn =
       turn?.nativeTurnRef?.driver === "codex" ? turn.nativeTurnRef.nativeId : undefined;
-    this.startDocuments(run);
     this.publish({
       kind: "run",
       ref: { thread: this.session, turn: run.id },

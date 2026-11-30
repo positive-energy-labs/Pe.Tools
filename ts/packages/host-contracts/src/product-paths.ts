@@ -15,6 +15,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, isAbsolute } from "node:path";
 import { z } from "zod";
 import { productIdentity, productPathNames } from "./contracts/product.ts";
+import manifest from "../../../../product.payloads.json" with { type: "json" };
 import { homesConfigSchema, type HomesConfig } from "./homes-config.ts";
 export {
   homesConfigSchema,
@@ -22,6 +23,8 @@ export {
   type HomesConfig,
   type HomesStatus,
 } from "./homes-config.ts";
+
+export const t3Payload = manifest.payloads.find(({ name }) => name === "t3")!;
 
 const userShellFolders =
   "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";

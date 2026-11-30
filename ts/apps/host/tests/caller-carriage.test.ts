@@ -159,7 +159,7 @@ test("administration doors refuse every principal except a human", async () => {
       `${host.base}/pe/agent-sessions/send`,
       "POST",
       token(host.terminal),
-      { draftRevision: "fixture", text: "hello", attachments: [], context: {}, mode: "auto" },
+      { draftRevision: "fixture", text: "hello", attachments: [], context: {} },
     );
     expect(JSON.parse(pending.text)).toMatchObject({ ok: false, refusal: "unavailable" });
     expect((await send(`${host.base}/pe/agent-settings`, "GET", token(host.terminal))).status).toBe(

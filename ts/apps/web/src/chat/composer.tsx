@@ -5,7 +5,7 @@
 // the composer's commands and the engine's; each composer command opens its control at its mark.
 import { useShellNavigation, useTargetReader } from "#/shell/kernel-root";
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
-import { ArrowUp, Check, CornerDownLeft, ListPlus, Paperclip, Square } from "lucide-react";
+import { ArrowUp, Paperclip, Square } from "lucide-react";
 import { documentKeySchema, type Machine } from "@pe/agent-contracts";
 import type { PeContext, SessionRef, SessionView } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
@@ -42,10 +42,7 @@ import { dropMention, withText } from "./use-mentions";
 
 const RUN = {
   send: { label: "Send", icon: ArrowUp },
-  steer: { label: "Steer", icon: CornerDownLeft },
-  queue: { label: "Queue", icon: ListPlus },
   stop: { label: "Stop", icon: Square },
-  save: { label: "Save", icon: Check },
 } as const;
 
 /** Which of the composer's controls is open: one at a time, each at its own mark. */
@@ -124,13 +121,7 @@ export function ComposerDrawing({
   const request = target || !session ? draftTarget(target, machine) : null;
   const targets: PeContext["targets"] =
     editor.context.targets ??
-    (view.editing
-      ? undefined
-      : request
-        ? [{ request }]
-        : target
-          ? undefined
-          : sessionTargets(session));
+    (request ? [{ request }] : target ? undefined : sessionTargets(session));
   const workTarget = targets?.length === 1 ? targets[0] : undefined;
   const workKey = documentKeySchema.safeParse(workTarget?.request.key);
   const selected = targets?.map(({ request }) => request.key) ?? [];
@@ -151,10 +142,13 @@ export function ComposerDrawing({
     if (command !== undefined) setCommand(undefined);
     else patchDraft(withText(draft, ""), undefined);
   };
+  const stop = () => {
+    if (view.stopRun) dispatch({ kind: "stop", run: view.stopRun });
+  };
   const run = (name: ComposerCommand, query?: string) => {
     clearInput();
     if (name === "attach") return files.browse();
-    if (name === "stop") return dispatch({ kind: "stop" });
+    if (name === "stop") return stop();
     // The menu's own close runs in this press; the control opens after it, or it would close too.
     queueMicrotask(() =>
       setOpened(
@@ -189,7 +183,7 @@ export function ComposerDrawing({
       attach: attachRefusal,
       subagents: children.length ? undefined : "No subagents in this thread",
       captures: assets.length ? undefined : "No captures or files in this thread",
-      stop: view.canStop ? undefined : "Nothing is running",
+      stop: view.stopRun ? undefined : "Nothing is running",
       engine: pickerRefusal,
       model: pickerRefusal,
       reasoning: traitRefusal(reasoningTrait, "reasoning"),
@@ -215,21 +209,20 @@ export function ComposerDrawing({
     slash.open || command !== undefined,
   );
   useEffect(() => {
-    if (prompt && !view.editing && !editor.text)
+    if (prompt && !editor.text)
       dispatch({ kind: "patch", revision: editor.revision, value: { text: prompt } });
     // Apply each incoming prompt once. Clearing an accepted draft must leave it cleared.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prompt]);
 
-  const submit = (alternate: boolean) => {
+  const submit = () => {
     if (command !== undefined)
       return setSaid("A status word's command is never sent; Escape returns your draft");
-    if (!remote || view.disabled || (view.primary !== "stop" && noEngine)) return;
+    if (!remote || view.primary !== "send" || view.disabled || noEngine) return;
     setSaid(undefined);
-    const workLink = view.primary !== "stop" && !view.editing ? navigation?.workLink() : undefined;
+    const workLink = navigation?.workLink();
     dispatch({
       kind: "submit",
-      alternate,
       context: {
         ...(targets && { targets }),
         ...(workLink && { workLinks: [workLink] }),
@@ -278,8 +271,6 @@ export function ComposerDrawing({
         ]
       : []),
   ];
-  const editing = Boolean(view.editing);
-  const promoteTo = view.promoteTo;
   const Run = RUN[view.primary];
   return (
     <ComposerFrame>
@@ -319,68 +310,6 @@ export function ComposerDrawing({
                       Open setup
                     </Button>
                   ) : null}
-                </div>
-              ) : null}
-              {remote && session?.queue.length ? (
-                <section aria-label="Queued messages" className="hairline-rows">
-                  {session.queueHeld ? <p role="status">Queue held until the next send</p> : null}
-                  {session.queue.map((row) => (
-                    <div key={row.id}>
-                      <div className="flex min-w-0 items-center gap-2">
-                        <TooltipHint content={row.text || undefined}>
-                          <span className="min-w-0 flex-1 truncate">
-                            {row.text || `${row.attachments.length} attachment(s)`}
-                          </span>
-                        </TooltipHint>
-                        <Button
-                          label={`Edit queued message: ${row.text || "attachment"}`}
-                          kind="quiet"
-                          aria-disabled={editing || view.pending || view.staging}
-                          onClick={() => dispatch({ kind: "beginEdit", id: row.id })}
-                        >
-                          Edit
-                        </Button>
-                        <Button
-                          label={`Promote queued message: ${row.text || "attachment"}`}
-                          kind="quiet"
-                          aria-disabled={!promoteTo || view.pending || view.editing === row.id}
-                          onClick={() => {
-                            if (promoteTo && view.editing !== row.id)
-                              dispatch({ kind: "promote", id: row.id, to: promoteTo });
-                          }}
-                        >
-                          {promoteTo?.kind === "steer" ? "Steer now" : "Send now"}
-                        </Button>
-                      </div>
-                      {view.rowError?.id === row.id ? (
-                        <p role="alert">{view.rowError.detail}</p>
-                      ) : null}
-                    </div>
-                  ))}
-                </section>
-              ) : null}
-              {editing ? (
-                <div className="flex items-center gap-2">
-                  <span>{view.consumed ? view.refusal : "Editing queued message"}</span>
-                  {view.canRecover ? (
-                    <Button
-                      label="Use as draft"
-                      kind="quiet"
-                      onClick={() => dispatch({ kind: "recoverEdit" })}
-                    >
-                      Use as draft
-                    </Button>
-                  ) : null}
-                  <Button
-                    label="Discard edit"
-                    kind="quiet"
-                    refusal={
-                      view.pending || view.staging ? "Wait for the current action" : undefined
-                    }
-                    onClick={() => dispatch({ kind: "discardEdit" })}
-                  >
-                    Discard edit
-                  </Button>
                 </div>
               ) : null}
               {/* The chips above the text: Revit targets, mentions, staged files. A dropped
@@ -469,14 +398,6 @@ export function ComposerDrawing({
               ) : null}
             </>
           }
-          fork={
-            // The stop slot keeps its square while nothing runs, so Stop arriving moves nothing.
-            <span className="inline-flex size-(--composer-mark)">
-              {remote && view.canStop && view.primary !== "stop" ? (
-                <Button icon={Square} label="Stop" onClick={() => dispatch({ kind: "stop" })} />
-              ) : null}
-            </span>
-          }
           send={
             <Button
               kind="commit"
@@ -484,21 +405,22 @@ export function ComposerDrawing({
               icon={Run.icon}
               refusal={
                 remote
-                  ? view.primary === "stop"
-                    ? undefined
-                    : (view.refusal ??
-                      (noEngine ? "No engine can answer right now. Open setup." : undefined))
+                  ? (view.refusal ??
+                    (view.primary === "send" && noEngine
+                      ? "No engine can answer right now. Open setup."
+                      : undefined))
                   : "Fixture: nothing here reaches a host"
               }
               // Stop stops whatever the box holds, a status word's command included.
-              onClick={(event) =>
-                remote && view.primary === "stop"
-                  ? (setSaid(undefined), dispatch({ kind: "stop" }))
-                  : submit(event.metaKey || event.ctrlKey)
-              }
+              onClick={() => {
+                if (remote && view.primary === "stop") {
+                  setSaid(undefined);
+                  stop();
+                } else submit();
+              }}
             />
           }
-          onSend={() => submit(false)}
+          onSend={submit}
           onKey={(event) => {
             if (command !== undefined && event.key === "Escape") {
               event.preventDefault();
@@ -511,7 +433,7 @@ export function ComposerDrawing({
             if (event.key !== "Enter" || event.shiftKey || !(event.metaKey || event.ctrlKey))
               return false;
             event.preventDefault();
-            submit(true);
+            submit();
             return true;
           }}
           name="input"

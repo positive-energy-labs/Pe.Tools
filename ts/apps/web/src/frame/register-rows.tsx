@@ -119,7 +119,6 @@ function ResumeThread({ id, title, onSent }: { id: string; title: string; onSent
           text,
           attachments,
           context,
-          mode: "queue",
         });
         if (!outcome.ok) throw Error(outcome.detail);
         onSent();

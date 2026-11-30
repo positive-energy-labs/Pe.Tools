@@ -188,7 +188,6 @@ effectTest("publishes and sends the first gateway model and refuses a stale stor
       draftRevision: "first",
       text: "Hello",
       attachments: [],
-      mode: "auto",
       context: {},
     } as const;
     expect(yield* engine.handle.send({ ...draft, session })).toEqual({
@@ -231,7 +230,6 @@ effectTest("no applied gateway reproduces the original catalog and send default"
         draftRevision: "direct",
         attachments: [],
         context: {},
-        mode: "auto",
       }),
     ).toMatchObject({ ok: true });
     expect(launch).toHaveBeenCalledExactlyOnceWith(
@@ -303,7 +301,6 @@ effectTest("recovers an accepted first send after a lost reply and a failed gate
       draftRevision: "retry",
       attachments: [],
       context: {},
-      mode: "auto",
     } as const;
     launch.mockImplementationOnce((input: unknown) => {
       const { threadId, initialMessage } = Schema.decodeUnknownSync(
@@ -371,7 +368,6 @@ effectTest("keeps the entire saved eligible gateway choice as the catalog and la
         draftRevision: "saved",
         attachments: [],
         context: {},
-        mode: "auto",
       }),
     ).toMatchObject({ ok: true });
     expect(launch).toHaveBeenCalledWith(expect.objectContaining({ modelSelection: saved }));

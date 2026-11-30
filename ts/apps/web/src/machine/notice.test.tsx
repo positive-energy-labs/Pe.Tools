@@ -23,8 +23,6 @@ vi.mock(import("#/workbench/session-reading"), async (original) => {
     model: { provider: "fixture", model: "fixture" },
     runs: [],
     items: [],
-    queue: [],
-    queueHeld: false,
     children: [],
     background: [],
     delivery: { busy: false },
@@ -157,7 +155,6 @@ test("the card sends and stops a reply through its typed thread action", async (
     session: "t1",
     draftRevision: expect.any(String),
     text: "Please review the remaining pipe.",
-    mode: "auto",
     attachments: [],
     context: {},
   });

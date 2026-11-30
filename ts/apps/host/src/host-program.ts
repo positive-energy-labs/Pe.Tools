@@ -2,7 +2,6 @@ import { makeHostPeRoutes } from "./pe-services.ts";
 import { AgentSettingsDoor, makeAgentSettingsDoor } from "./engine/agent-settings.ts";
 import { EngineUnavailable, startHostEngine } from "./engine/background.ts";
 import { Option, Stream } from "effect";
-import { RunDocumentContext, type RunDocuments } from "./engine/engine.ts";
 import { HttpRouter, HttpServer } from "effect/http";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { CaptureStore } from "./observation-store.ts";
@@ -452,13 +451,8 @@ export const peRoutesLayer = (
       const runs = yield* RunRegistry;
       const inputs = Option.getOrUndefined(yield* Effect.serviceOption(HostInputContext));
       // A recording reads its own inputs and never connects to the machine's session store.
-      const documents = yield* Deferred.make<RunDocuments>();
       const starting =
-        inputs && inputs.lane.kind !== "live"
-          ? undefined
-          : yield* startHostEngine(hostBaseUrl).pipe(
-              Effect.provideService(RunDocumentContext, Deferred.await(documents)),
-            );
+        inputs && inputs.lane.kind !== "live" ? undefined : yield* startHostEngine(hostBaseUrl);
       const engine = starting?.engine;
       const mount = makeHostPeRoutes(
         hostBaseUrl,
@@ -500,7 +494,6 @@ export const peRoutesLayer = (
           )
         : mount;
       // Scoped: the layer closes with this one, which stops its poll and unsets the host face.
-      yield* Deferred.succeed(documents, sessions.runDocuments);
       const machineContext = yield* Layer.build(
         MachineOwner.layer(machineSpec.sources, machineSpec.options),
       );
