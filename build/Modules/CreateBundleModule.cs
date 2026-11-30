@@ -34,6 +34,9 @@ public sealed class CreateBundleModule(IOptions<BuildOptions> buildOptions) : Mo
             .Order()
             .ToArray();
         revitYears.ShouldNotBeEmpty("No Revit years were found to create a bundle.");
+        var desktopYears = matrix.PackConfigurations.Select(ResolveRevitYear).ToArray();
+        if (revitYears.Except(desktopYears).Any())
+            throw new InvalidOperationException($"Desktop packaging supports Revit {string.Join(", ", desktopYears)}.");
 
         Directory.CreateDirectory(layout.Artifacts.BundlePackagesRoot);
         var bundleZipPath = Path.Combine(layout.Artifacts.BundlePackagesRoot, $"{appAssemblyName}.bundle.zip");
@@ -43,12 +46,9 @@ public sealed class CreateBundleModule(IOptions<BuildOptions> buildOptions) : Mo
         if (File.Exists(bundleZipPath))
             File.Delete(bundleZipPath);
 
-        // A -p year list can only travel %3B-escaped (raw ; is MSB1006), and SDK <= beta.98
-        // item-splits break on the escaped form (one mega-year, Configuration=Release.R2023;2024;…).
-        // Multi-year here always means the full matrix, which Directory.Build.props already
-        // declares with cleanly splitting semicolons — so only pass a single narrowed year.
-        (string, string?)[] yearProperties = revitYears.Length == 1
-            ? [("PeRevitYears", revitYears[0].ToString())]
+        // The SDK requires the default year to be in the matrix for this isolated package build.
+        (string, string?)[] narrowedDefault = revitYears.Length == 1
+            ? [("PeDefaultRevitYear", revitYears[0].ToString())]
             : [];
         await BuildDotNetCli.BuildTargetQuietAsync(
             context,
@@ -59,7 +59,8 @@ public sealed class CreateBundleModule(IOptions<BuildOptions> buildOptions) : Mo
                 ("PeIsolatedBuild", "true"),
                 ("DeployAddin", "false"),
                 ("LaunchRevit", "false"),
-                .. yearProperties,
+                ("PeRevitYears", string.Join(";", revitYears)),
+                .. narrowedDefault,
                 ("PePublishStagingRoot", publishStagingRoot),
                 ("PeBundleStagingDir", bundleStagingDir),
                 ("PeBundleZipPath", bundleZipPath),
