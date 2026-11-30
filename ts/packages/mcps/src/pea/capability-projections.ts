@@ -6,6 +6,7 @@ import {
   admittedRouteEntries,
   routeAddress,
   routeFacingSchema,
+  settingsRouteState,
   viewRoutes,
   ROUTE_DIRECTORY,
   agentFields,
@@ -195,12 +196,13 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
 
 function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
   const scopeHint = "Read the current Work before editing it with its revision.";
+  const needs = spec.route === settingsRouteState.route ? "nothing" : "document";
   const read: Capability = {
     key: `route:${spec.route}`,
     kind: "route-doc",
     title: spec.title,
     description: `Read the ${spec.title} document you co-edit with the user: current doc, revision, handle and host route graph with real field and verb input schemas. Pass input {schema: true} only when you need its JSON Schema. ${spec.description} ${scopeHint}`,
-    needs: "nothing",
+    needs,
     effect: "query",
     mutates: false,
     principal: capabilityPrincipals(false),
@@ -214,7 +216,7 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
     title: `${spec.title}: edit`,
     description: `Edit shared Work with expectedRevision from the read. Each cell holds one staged edit; either author may replace it and the last writer wins, shown with its author. Attribution and host evidence are host-owned. Omit value to delete an authored key. To take back your own edit, use route:${spec.route}.history, never a null or cleared value. ${spec.finds?.join(" ") ?? ""} ${scopeHint}`,
     finds: spec.finds ? [...spec.finds] : undefined,
-    needs: "nothing",
+    needs,
     effect: "command",
     mutates: true,
     principal: capabilityPrincipals(true),
@@ -235,7 +237,7 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
     title: `${spec.title}: undo or redo`,
     description: `Undo or redo your own last step through the host Timeline, the door the user's Undo uses for theirs: undo restores what your step changed (no null placeholders) as one new revision, and redo puts it back. It never takes the user's step. Refuses, writing nothing, when a Revit write already consumed the step, when its values changed elsewhere, or when you have no step left. ${scopeHint}`,
     finds: ["undo", "redo", "revert", "take back", "roll back edit"],
-    needs: "nothing",
+    needs,
     effect: "command",
     mutates: true,
     principal: capabilityPrincipals(true),

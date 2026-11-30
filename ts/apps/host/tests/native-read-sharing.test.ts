@@ -266,11 +266,13 @@ for (const supersedes of ["queued", "at-claim"] as const)
         markBridgeDispatched: async () => {},
         recordBridgeQueue: async () => {},
       });
+      const key = fixtureDocumentKey("S6-document");
       const session = yield* dispatcher.register({
         sessionId: "plans",
         processId: 42,
         processStartUtcUnixMs: 1000,
-        state: sessionView({ connected: true }).state!,
+        state: sessionView({ connected: true, state: { openDocuments: [{ key, openId: "open" }] } })
+          .state!,
         connection: {
           epoch: 1,
           send: (frame) => Queue.offer(sends, frame.request!).pipe(Effect.asVoid),
@@ -314,7 +316,7 @@ for (const supersedes of ["queued", "at-claim"] as const)
           "rooms.roster",
           {},
           "plans",
-          { kind: "none" },
+          { kind: "key", key },
           id,
           demand,
           undefined,
@@ -712,7 +714,7 @@ effectTest("entry, joiner, encoded key and result bounds refuse without duplicat
 );
 
 effectTest(
-  "the host resolve door canonicalizes admitted input, resolves an implicit document and advances on journal acceptance",
+  "the host resolve door canonicalizes admitted input, resolves the supplied document and advances on journal acceptance",
   () =>
     Effect.gen(function* () {
       let accepted: (() => void) | undefined;
@@ -826,7 +828,11 @@ effectTest(
           ),
       );
       yield* Effect.addFinalizer(() => Effect.promise(() => web.dispose()));
-      const resolve = (input: object, operationKey = "revit.detail.space-scene") =>
+      const resolve = (
+        input: object,
+        operationKey = "revit.detail.space-scene",
+        documentKey?: string,
+      ) =>
         Effect.promise(async () => {
           const response = await web.handler(
             new Request("http://host/pe/reads/resolve", {
@@ -838,23 +844,30 @@ effectTest(
               RequestIdentity,
               admittedRequestIdentity(
                 { kind: "human", via: "local" },
-                { bridgeSessionId: "session" },
+                { bridgeSessionId: "session", documentKey },
               ),
             ),
           );
           return { status: response.status, body: await response.json() };
         });
-      const first = yield* resolve({ elementIds: [3, 2], contextRepresentation: "overview" });
+      const input = { elementIds: [3, 2], contextRepresentation: "overview" };
+      expect((yield* resolve(input)).status).toBe(409);
+      const resolveDocument = (input: Record<string, unknown>) =>
+        resolve(input, undefined, "C:/model.rvt");
+      const first = yield* resolveDocument(input);
       expect(first.status, JSON.stringify(first.body)).toBe(200);
       expect(first.body.openDocumentLifetime).toMatchObject({ fence: { openId: "open-a" } });
       expect(first.body.processIncarnation).toEqual({ pid: process.pid, startedAt: 1000 });
       expect(first.body.normalizedInput).toBe(
         '{"contextRepresentation":"overview","elementIds":[3,2]}',
       );
-      const reordered = yield* resolve({ contextRepresentation: "overview", elementIds: [3, 2] });
+      const reordered = yield* resolveDocument({
+        contextRepresentation: "overview",
+        elementIds: [3, 2],
+      });
       expect(reordered.body).toEqual(first.body);
       accepted!();
-      const afterWrite = yield* resolve({ elementIds: [3, 2], contextRepresentation: "overview" });
+      const afterWrite = yield* resolveDocument(input);
       expect(afterWrite.body.freshnessGeneration).not.toBe(first.body.freshnessGeneration);
       expect((yield* resolve({}, "missing.operation")).status).toBe(409);
       // The GET route reads by library path, the stored `$schema` form, so it shares a /call that passes it.
@@ -876,7 +889,7 @@ effectTest(
               RequestIdentity,
               admittedRequestIdentity(
                 anonymous ? { kind: "anonymous" } : { kind: "human", via: "local" },
-                { bridgeSessionId: "session" },
+                { bridgeSessionId: "session", documentKey: fixtureDocumentKey("C:/model.rvt") },
               ),
             ),
           ),
@@ -1121,7 +1134,12 @@ test("retained /fans acquisition admits every caller and keeps miss, refresh and
       expect(first.headers.get("x-pe-reading-reused")).toBe("false");
       expect(first.headers.get("x-pe-native-request-id")).toBe(nativeIds[before]);
       const version = first.headers.get(NATIVE_BODY_VERSION_HEADER)!;
-      const next = await post(key, human, { [NATIVE_BODY_VERSION_HEADER]: version }, "dev");
+      const next = await post(
+        key,
+        human,
+        { [NATIVE_BODY_VERSION_HEADER]: version },
+        key === "ducts.tables" ? "dev" : "bridge-a",
+      );
       expect(next.status, await next.clone().text()).toBe(200);
       expect(next.headers.get("x-pe-native-request-id")).toBe(nativeIds[before]);
       expect(next.headers.get("x-pe-resolved-session")).toBe("bridge-a");

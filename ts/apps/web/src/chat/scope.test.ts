@@ -12,7 +12,7 @@ const { frame } = createShellKernel({
 const pinsDocument = (pin?: string | null) => parseTarget(pin) !== null;
 const pinnedDocument = (inventory: ReturnType<typeof machineInventory>, pin?: string) => {
   const key = parseTarget(pin);
-  const result = frame.target(frame.view(), { needs: "document", inventory, key, sole: null });
+  const result = frame.target(frame.view(), { needs: "document", inventory, key });
   return key && result.kind === "resolved" ? { kind: "document", key } : null;
 };
 

@@ -16,10 +16,14 @@ export async function readScheduleCapture<K extends ScheduleReadKey>(
   input: Record<string, unknown>,
   target: DocumentKey | undefined,
   base = "",
+  session?: string,
 ): Promise<ScheduleResult<K>> {
   const response = await fetch(`${base}/schedules/readings`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      ...(session ? { "x-pe-bridge-session-id": session } : {}),
+    },
     body: JSON.stringify({ key, input, target }),
   });
   const value = await response.json();

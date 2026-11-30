@@ -127,3 +127,13 @@ test.each([
   await expect(host.execute("--document-key", key)).rejects.toThrow(message);
   expect(host.admitted).toHaveLength(0);
 });
+
+test("the CLI constrains an ambiguous key to the explicitly named session", async () => {
+  const host = fixtureHost([row("s"), row("other")]);
+  await host.execute("--document-key", key, "--bridge-session-id", "other");
+  expect(host.admitted[0]?.target).toEqual({ kind: "document", key, fence, session: "other" });
+  await expect(
+    host.execute("--document-key", key, "--bridge-session-id", "closed"),
+  ).rejects.toThrow(/document-closed/);
+  expect(host.admitted).toHaveLength(1);
+});

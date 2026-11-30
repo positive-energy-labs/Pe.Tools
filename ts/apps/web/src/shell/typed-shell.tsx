@@ -272,7 +272,9 @@ function TypedPlace({
                 : (target.bindingLost?.sentence ??
                   (target.several
                     ? "Several documents are open; choose one."
-                    : "Document unavailable; choose an exact document again."))}
+                    : target.resolution.kind === "choose" && target.resolution.reason === "missing"
+                      ? "Choose an open document."
+                      : "Document unavailable; choose an exact document again."))}
             </p>
           )}
         </>

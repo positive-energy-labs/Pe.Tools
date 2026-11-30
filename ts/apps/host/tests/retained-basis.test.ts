@@ -714,6 +714,7 @@ test("foreign native binding, corrupt basis target/version and missing basis ref
       await expect(
         run(
           conflictOwner.read(retainedCallSubject(input), Effect.die("must not acquire"), {
+            namedSession: input.scope.bridgeSessionId,
             source: { revision: "conflicting-original" },
           }),
         ),

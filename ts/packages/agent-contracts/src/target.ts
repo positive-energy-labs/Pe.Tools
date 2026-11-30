@@ -18,7 +18,9 @@ export { documentKeySchema, type DocumentKey } from "./document-key.ts";
 export const sameOpenFence = (a: OpenFence, b: OpenFence): boolean =>
   a.incarnationId === b.incarnationId && a.openId === b.openId && a.keyEpoch === b.keyEpoch;
 
-type RosterIdentity = Pick<BridgeStateSnapshot["openDocuments"][number], "key" | "fence">;
+type RosterIdentity = Pick<BridgeStateSnapshot["openDocuments"][number], "key" | "fence"> & {
+  session?: string;
+};
 type Resolution<T> =
   | { readonly kind: "resolved"; readonly document: T }
   | Exclude<DocumentResolution, { kind: "resolved" }>;
@@ -27,8 +29,11 @@ type Resolution<T> =
 export function resolveDocumentKey<T extends RosterIdentity>(
   key: DocumentKey,
   roster: readonly T[],
+  session?: string,
 ): Resolution<T> {
-  const [document, duplicate] = roster.filter((row) => row.key === key);
+  const [document, duplicate] = roster.filter(
+    (row) => row.key === key && (session === undefined || row.session === session),
+  );
   if (!document) return { kind: "document-closed" };
   if (duplicate) return { kind: "ambiguous" };
   return { kind: "resolved", document };
@@ -36,10 +41,10 @@ export function resolveDocumentKey<T extends RosterIdentity>(
 
 /** Resolve an act against the same cut and require its exact lifetime and key epoch. */
 export function resolveDocumentAct<T extends RosterIdentity>(
-  target: DocumentActTarget,
+  target: DocumentActTarget & { session?: string },
   roster: readonly T[],
 ): Resolution<T> {
-  const result = resolveDocumentKey(target.key, roster);
+  const result = resolveDocumentKey(target.key, roster, target.session);
   if (result.kind !== "resolved") return result;
   const { fence } = result.document;
   return fence && sameOpenFence(fence, target.fence) ? result : { kind: "stale-fence" };
@@ -87,6 +92,7 @@ export function bridgeSessionFor(
 export const documentRequestSchema = z.strictObject({
   kind: z.literal("document"),
   key: documentKeySchema,
+  session: z.string().min(1).optional(),
 });
 export type DocumentRequest = z.infer<typeof documentRequestSchema>;
 
@@ -113,9 +119,9 @@ const inventoryDocument = z.strictObject({
 });
 
 // ADR 0060: an address is the key alone; an act carries the key and its exact open lifetime.
-// The Revit session is never named here: it is the one roster row whose key matches.
+// A caller can constrain either to one bridge session.
 const documentExecutionTarget = z.union([
-  z.strictObject({ kind: z.literal("document"), ...exactIdentity }),
+  documentRequestSchema.extend(exactIdentity),
   documentRequestSchema,
 ]);
 
@@ -175,24 +181,17 @@ export type TargetResolution =
         | "ambiguous";
     };
 
-/**
- * Callers retain the request for recovery; this function never chooses another session. An
- * explicit call target wins; with none, a thread with exactly one target uses it and a thread with
- * several refuses (`several-targets`): a write names one. Whether the call may write the resolved
- * document is admission's question (`admitCrossing`), not this one's.
- */
+/** The caller names a document. Admission separately decides whether it may write. */
 export function resolveCallTarget(
   call: Exclude<CallTarget, { needs: "session" }>,
-  targets: readonly DocumentRequest[],
   inventory: TargetInventory,
 ): TargetResolution {
   if (call.needs === "nothing") return { kind: "resolved", target: { kind: "host" } };
-  if (!call.target && targets.length > 1) return { kind: "choose", reason: "several-targets" };
-  const request = call.target ?? targets[0];
+  const request = call.target;
   if (!request) return { kind: "choose", reason: "missing" };
-  const result = resolveInventoryDocument(request.key, inventory);
+  const result = resolveInventoryDocument(request.key, inventory, request.session);
   if (result.kind !== "resolved" || result.target.kind !== "document") return result;
-  const document = locateInventoryDocument(request.key, inventory)?.doc;
+  const document = locateInventoryDocument(request.key, inventory, request.session)?.doc;
   if (
     (call.needs === "family-document" && document?.kind !== "family") ||
     (call.needs === "project-document" && document?.kind !== "project")
@@ -202,11 +201,11 @@ export function resolveCallTarget(
 }
 
 /** Every roster row that holds this key, with the session that reported it. */
-const inventoryMatches = (key: DocumentKey, inventory: TargetInventory) =>
+const inventoryMatches = (key: DocumentKey, inventory: TargetInventory, named?: string) =>
   inventory.kind !== "ready"
     ? []
     : Object.entries(inventory.sessions).flatMap(([session, observation]) =>
-        observation.kind === "ready"
+        (named === undefined || session === named) && observation.kind === "ready"
           ? observation.values.filter((doc) => doc.key === key).map((doc) => ({ session, doc }))
           : [],
       );
@@ -215,8 +214,12 @@ const inventoryMatches = (key: DocumentKey, inventory: TargetInventory) =>
  * The one roster row a key names, with its session. Null when no row or more than one holds the
  * key: a duplicate is never settled by first match (ADR 0060).
  */
-export function locateInventoryDocument(key: DocumentKey, inventory: TargetInventory) {
-  const matches = inventoryMatches(key, inventory);
+export function locateInventoryDocument(
+  key: DocumentKey,
+  inventory: TargetInventory,
+  session?: string,
+) {
+  const matches = inventoryMatches(key, inventory, session);
   return matches.length === 1 ? matches[0]! : null;
 }
 
@@ -224,11 +227,16 @@ export function locateInventoryDocument(key: DocumentKey, inventory: TargetInven
 export function resolveInventoryDocument(
   key: DocumentKey,
   inventory: TargetInventory,
+  session?: string,
 ): TargetResolution {
   if (inventory.kind !== "ready") return inventory;
-  const matches = inventoryMatches(key, inventory);
+  const matches = inventoryMatches(key, inventory, session);
   if (matches.length > 1) return { kind: "choose", reason: "ambiguous" };
-  const unread = Object.values(inventory.sessions).find(
+  const observed =
+    session === undefined
+      ? Object.values(inventory.sessions)
+      : [inventory.sessions[session]].filter((row) => row !== undefined);
+  const unread = observed.find(
     (observation): observation is Exclude<typeof observation, { kind: "ready" }> =>
       observation.kind !== "ready",
   );
@@ -236,7 +244,15 @@ export function resolveInventoryDocument(
   const match = matches[0];
   if (match && !match.doc.fence) return { kind: "checking" };
   return match?.doc.fence
-    ? { kind: "resolved", target: { kind: "document", key, fence: match.doc.fence } }
+    ? {
+        kind: "resolved",
+        target: {
+          kind: "document",
+          key,
+          fence: match.doc.fence,
+          ...(session === undefined ? {} : { session }),
+        },
+      }
     : { kind: "choose", reason: "document-closed" };
 }
 

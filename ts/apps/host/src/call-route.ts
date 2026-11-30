@@ -1,4 +1,4 @@
-import { documentKeySchema } from "@pe/agent-contracts";
+import { documentKeySchema, sameOpenFence } from "@pe/agent-contracts";
 import { recordRead } from "./read-fences.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { hostOffer } from "./host-ownership.ts";
@@ -210,13 +210,6 @@ function callRoutes(
     return offer;
   };
   const owner = () => operations;
-  // ADR 0029 read admission resolves implicit targets before sharing. The command
-  // gateway still requires an exact id; no unresolved selector reaches dispatch.
-  const admittedKey = (session: SdkSession | undefined, explicit: string | null | undefined) => {
-    if (explicit !== undefined) return explicit;
-    const active = session?.state?.openDocuments.filter((document) => document.isActive) ?? [];
-    return active.length === 1 ? active[0]!.key : undefined;
-  };
   const post = operationCallRoute((req) => {
     let captureId: string | undefined;
     let admissionRequestId: string = randomUUID();
@@ -265,6 +258,7 @@ function callRoutes(
       let scope: HostSessionScope = identity.scope;
       if (
         entry.canonicalSession &&
+        !scope.documentKey &&
         scope.bridgeSessionId &&
         !(entry.reading && composition?.retainedRead)
       ) {
@@ -290,10 +284,8 @@ function callRoutes(
       }
 
       if (entry.reading && composition?.retainedRead) {
-        const retained = scope.documentKey ? yield* (yield* SdkSession).resolve(scope) : undefined;
-        const retainedScope = retained ? { ...scope, bridgeSessionId: retained.sessionId } : scope;
         const response = yield* composition.retainedRead(
-          { key, input: request ?? {}, scope: retainedScope },
+          { key, input: request ?? {}, scope },
           readingBasisHeaders(req.headers),
         );
         recordOperation(
@@ -356,12 +348,7 @@ function callRoutes(
         if (!isTsOnlyOperationKey(key)) {
           const target = yield* Effect.try({
             try: () =>
-              gatewayTarget(
-                key,
-                definition.needs,
-                resolvedSession,
-                admittedKey(resolvedSession, documentKey) ?? undefined,
-              ),
+              gatewayTarget(key, definition.needs, resolvedSession, documentKey ?? undefined),
             catch: (error) => error,
           });
           // gatewayTarget answers a document from the resolved session's own roster row.
@@ -391,8 +378,9 @@ function callRoutes(
             input: request ?? {},
             scope: {
               ...scope,
-              bridgeSessionId: bridgeSessionId!,
+              bridgeSessionId: documentKey ? scope.bridgeSessionId : bridgeSessionId,
               documentKey: documentKey ?? undefined,
+              documentFence: admittedAct?.fence,
             },
           },
           readingBasisHeaders(req.headers),
@@ -435,7 +423,11 @@ function callRoutes(
           ? yield* Effect.gen(function* () {
               const target = documentKeySchema.parse(documentKey);
               const sessions = yield* SdkSession;
-              const readScope = { ...scope, bridgeSessionId, documentKey: target };
+              const readScope = {
+                ...scope,
+                documentKey: target,
+                documentFence: admittedAct?.fence,
+              };
               const selected = Effect.map(sessions.resolve(readScope), (session) =>
                 session.state?.openDocuments.find((doc) => doc.key === target),
               );
@@ -475,7 +467,12 @@ function callRoutes(
                 const input = {
                   key,
                   input: request ?? {},
-                  scope: { ...scope, bridgeSessionId, documentKey: documentKey ?? undefined },
+                  scope: {
+                    ...scope,
+                    bridgeSessionId: documentKey ? scope.bridgeSessionId : bridgeSessionId,
+                    documentKey: documentKey ?? undefined,
+                    documentFence: admittedAct?.fence,
+                  },
                 };
                 const read = readNativeCall(key, input.input, input.scope);
                 const captured = composition?.nativeBody
@@ -517,6 +514,7 @@ function callRoutes(
                     bridge,
                     {
                       // /call admits only consented read-only scripts; the act pins the open it reads.
+                      session: scope.bridgeSessionId,
                       act:
                         admittedAct ??
                         (yield* new BridgeError(scriptNeedsDocument, 409, { notDispatched: true })),
@@ -849,9 +847,13 @@ function callRoutes(
     Effect.gen(function* () {
       if (raw === undefined) return undefined;
       const key = yield* Effect.try(() => documentKeySchema.parse(raw));
-      // Resolving proves the key names one open document now; the reading then goes by the key.
-      yield* (yield* SdkSession).resolve({ documentKey: key });
-      return key;
+      const { scope } = yield* RequestIdentity;
+      const selected = yield* (yield* SdkSession).resolve({ ...scope, documentKey: key });
+      if (!selected.document)
+        return yield* new BridgeError("Exact open document is unavailable", 409, {
+          notDispatched: true,
+        });
+      return { ...selected.document, session: scope.bridgeSessionId };
     });
   const familyDoor = requireHostMount("*", "/family/readings", "Reading");
   const familyReadings = HttpRouter.add(familyDoor.method, familyDoor.path, (req) =>
@@ -1532,16 +1534,25 @@ export const retainedNativeRead = Effect.fn("Call.retainedNative")(function* (
     processIncarnation: admitted.processIncarnation,
     openDocumentLifetime: admitted.openDocumentLifetime,
   };
+  const namedSession = input.scope.documentKey ? input.scope.bridgeSessionId : undefined;
   const shared = yield* owner
     .read(
       subject,
       Effect.gen(function* () {
         let ranOn: DocumentActTarget | null = null;
-        const answer = yield* native.read(input).pipe(
-          Effect.provideService(NativeReadRecorder, (act) => {
-            ranOn = act;
-          }),
-        );
+        const answer = yield* native
+          .read({
+            ...input,
+            admittedFence:
+              "fence" in target.openDocumentLifetime
+                ? target.openDocumentLifetime.fence
+                : undefined,
+          })
+          .pipe(
+            Effect.provideService(NativeReadRecorder, (act) => {
+              ranOn = act;
+            }),
+          );
         if (canonicalRouteInput(answer.actualTarget) !== canonicalRouteInput(target))
           return yield* new InvalidRead({
             message: "Retained response changed its admitted target",
@@ -1553,7 +1564,18 @@ export const retainedNativeRead = Effect.fn("Call.retainedNative")(function* (
         // target metadata. A live hit did not consume another inventory row to record for this child.
         const capturedTarget = basis?.recorded?.target;
         const document =
-          !capturedTarget && "key" in actual ? yield* source.document(actual.key) : undefined;
+          !capturedTarget && "key" in actual
+            ? yield* source.document(actual.key, namedSession)
+            : undefined;
+        if (
+          document &&
+          (!document.fence || !("fence" in actual) || !sameOpenFence(document.fence, actual.fence))
+        )
+          return yield* new InvalidRead({
+            message: "The retained document opening changed after dispatch",
+            status: 409,
+            problem: "read.target",
+          });
         const nativeTakingId = basis ? yield* basis.link(answer) : undefined;
         return {
           value: answer.value,
@@ -1571,6 +1593,7 @@ export const retainedNativeRead = Effect.fn("Call.retainedNative")(function* (
       }),
       {
         ...options,
+        namedSession,
         ...(basis
           ? {
               source: {
@@ -1588,9 +1611,20 @@ export const retainedNativeRead = Effect.fn("Call.retainedNative")(function* (
           : Effect.fail(error),
       ),
     );
+  if (
+    ("fence" in target.openDocumentLifetime &&
+      (!shared.target.ranOn ||
+        !sameOpenFence(shared.target.ranOn.fence, target.openDocumentLifetime.fence))) ||
+    (namedSession !== undefined && shared.target.session !== namedSession)
+  )
+    return yield* new InvalidRead({
+      message: "Retained response belongs to another document opening",
+      status: 409,
+      problem: "read.target",
+    });
   if (basis && shared.reused) yield* basis.consume(shared, target);
   yield* Effect.try({
-    try: () => owner.assertCurrent(subject, shared.version),
+    try: () => owner.assertCurrent(subject, shared.version, namedSession),
     catch: retainedReadFailure,
   });
   if (!replaying && shared.ranOn) {

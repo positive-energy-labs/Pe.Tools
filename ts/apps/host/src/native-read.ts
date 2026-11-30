@@ -24,13 +24,13 @@ export const HostNativeReadLive = Layer.effect(
     // Admission is per call: a shared flight never lends one caller another's permission.
     const admit = Effect.fn("HostNativeRead.admit")(function* (request: NativeReadInput) {
       const definition = yield* admitNativeCaller(request.key);
-      const session = yield* sessions.resolve(request.scope);
-      // The explicit document, else the session's one active document; gatewayTarget refuses the rest.
-      const active = session.state?.openDocuments.filter((document) => document.isActive) ?? [];
-      const key =
-        session.document?.key ?? (active.length === 1 ? (active[0]?.key ?? undefined) : undefined);
+      const session = yield* sessions.resolve(
+        request.admittedFence
+          ? { ...request.scope, documentFence: request.admittedFence }
+          : request.scope,
+      );
       const target = yield* admitted(() =>
-        gatewayTarget(request.key, definition.needs, session, key),
+        gatewayTarget(request.key, definition.needs, session, session.document?.key),
       );
       // gatewayTarget answers a document only as the key with its full fence.
       const lifetime =
@@ -89,7 +89,7 @@ export const HostNativeReadLive = Layer.effect(
                   request.waitForRetirement,
                   request.demand,
                   request.label,
-                  request.scope.documentFence,
+                  request.scope.bridgeSessionId,
                 )
                 .pipe(
                   Effect.provideService(

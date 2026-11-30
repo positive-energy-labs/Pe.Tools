@@ -3,7 +3,6 @@ import {
   documentLineageEventSchema,
   machineInventory,
   placesFileSchema,
-  resolveCallTarget,
   locateInventoryDocument,
   resolveInventoryDocument,
   shellDomains,
@@ -53,15 +52,13 @@ type TargetInput = Readonly<{
   needs?: "session" | "project" | "family" | "document";
   seed?: { target?: ExecutionTarget };
   key: DocumentKey | null;
-  sole: DocumentRequest | null;
   inventory: TargetInventory;
 }>;
 
-function resolveTarget({ needs, seed, key, sole, inventory }: TargetInput): TargetResolution {
+function resolveTarget({ needs, seed, key, inventory }: TargetInput): TargetResolution {
   if (seed || !needs) return { kind: "resolved", target: seed?.target ?? { kind: "host" } };
-  const result = key
-    ? resolveInventoryDocument(key, inventory)
-    : resolveCallTarget({ needs: "document" }, sole ? [sole] : [], inventory);
+  if (!key) return { kind: "choose", reason: "missing" };
+  const result = resolveInventoryDocument(key, inventory);
   if (result.kind !== "resolved" || result.target.kind !== "document") return result;
   // The session is the one roster row that holds the key; resolution already refused a duplicate.
   const located = locateInventoryDocument(result.target.key, inventory);

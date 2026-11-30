@@ -28,7 +28,7 @@ afterEach(cleanup);
 test("target reads outside the shell wait for frame custody", () => {
   function Detached() {
     const reader = useTargetReader();
-    const target = reader.target({ key: null, sole: null, inventory: { kind: "checking" } });
+    const target = reader.target({ key: null, inventory: { kind: "checking" } });
     return <output>{target.kind}</output>;
   }
   expect(render(<Detached />).getByRole("status").textContent).toBe("checking");

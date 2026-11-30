@@ -57,7 +57,7 @@ effectTest(
           { requestId: "write-1" },
           null,
           undefined,
-          { kind: "active" },
+          { kind: "none" },
           undefined,
         ),
       );
@@ -81,7 +81,7 @@ effectTest("the same Stop with the bridge gone still says no Revit session is co
         { requestId: "write-1" },
         null,
         undefined,
-        { kind: "active" },
+        { kind: "none" },
         undefined,
       ),
     );

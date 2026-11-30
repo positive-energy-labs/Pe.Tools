@@ -169,6 +169,7 @@ export async function recoverAction(
   target: ExecutionTarget | DocumentKey | undefined,
   base = "",
   waitMs = Infinity,
+  session?: string,
 ): Promise<ActionReceipt | DetachedAction | undefined> {
   const slot = retentionKey(base, id, null);
   const pending = getRetained(slot);
@@ -185,8 +186,14 @@ export async function recoverAction(
   }
   const script = retainedScriptIntent(key, input, original.input);
   if (script) ({ key, input } = script);
+  if (target === undefined && original.target.kind === "document")
+    throw Error("Target choose: missing. Pass the original documentKey to recover this action.");
   if (typeof target === "string") {
-    if (original.target.kind !== "document" || original.target.key !== target)
+    if (
+      original.target.kind !== "document" ||
+      original.target.key !== target ||
+      (session !== undefined && original.target.session !== session)
+    )
       throw Error(`Action '${id}' already holds a different intent or target document key`);
     target = original.target;
   }
@@ -220,6 +227,7 @@ export async function runSemanticAction(
       target?.kind === "document" ? target.key : target,
       base,
       waitMs,
+      target?.kind === "document" ? target.session : undefined,
     );
     if (recovered) return recovered;
   }

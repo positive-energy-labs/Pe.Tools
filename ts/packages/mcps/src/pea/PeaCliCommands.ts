@@ -272,13 +272,11 @@ export class PeaCliCommands {
         const intent = await readCapabilityIntent(key, context);
         if (intent.door === "call" && !intent.mutates) {
           // Operation reads keep `/call`'s enriched result, so --verbosity still means something.
-          // A keyed read sends the key alone; the host derives the session from its roster row.
           const result = await new HostRpcCaller({
             hostBaseUrl: context.hostBaseUrl,
             documentKey: context.documentKey,
-            bridgeSessionId: context.documentKey
-              ? undefined
-              : (intent.session ?? context.bridgeSessionId),
+            bridgeSessionId:
+              context.bridgeSessionId ?? (context.documentKey ? undefined : intent.session),
           }).callOperation(key, request, parseOperationVerbosity(ctx.values.verbosity));
           console.log(JSON.stringify(result, null, 2));
           return;
@@ -519,14 +517,11 @@ export class PeaCliCommands {
     const bridgeSessionId = asOptionalString(values.bridgeSessionId);
     const documentKey = firstNonBlank(values.documentKey);
     if (!documentKey) return { hostBaseUrl, bridgeSessionId };
-    if (bridgeSessionId)
-      throw new Error(
-        "Pass --document-key or --bridge-session-id, not both: the key's roster row names its session.",
-      );
     return {
       hostBaseUrl,
       documentKey,
-      resolveTarget: () => resolveDocumentScope(documentKey, { hostBaseUrl }),
+      bridgeSessionId,
+      resolveTarget: () => resolveDocumentScope(documentKey, { hostBaseUrl, bridgeSessionId }),
     };
   }
 
@@ -585,8 +580,7 @@ const commonArgs = {
   },
   bridgeSessionId: {
     type: "string",
-    description:
-      "Revit session for a command that names no document. A document command takes --document-key instead.",
+    description: "Exact Revit session. Pair with --document-key to disambiguate an open document.",
   },
   workspace: {
     type: "string",

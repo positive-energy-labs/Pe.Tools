@@ -146,6 +146,8 @@ export type RetainedBody = {
 export type RetainedReadOptions = {
   version?: string;
   refresh?: string;
+  /** Separates explicit session selections of the same document key. */
+  namedSession?: string;
   /** Decoded host source evidence, never an HTTP version header. */
   source?: {
     readonly revision?: string;
@@ -176,9 +178,12 @@ export class RetainedReadings {
     },
   ) {}
 
-  private entry(raw: RetainedRequest): Entry {
+  private entry(raw: RetainedRequest, namedSession?: string): Entry {
     const request = retainedSubject(raw);
-    const key = readingKey(request);
+    const key =
+      namedSession === undefined
+        ? readingKey(request)
+        : canonicalRouteInput([request, namedSession]);
     const existing = this.entries.get(key);
     if (existing) {
       existing.used = Date.now();
@@ -282,7 +287,10 @@ export class RetainedReadings {
     >,
     options: RetainedReadOptions = {},
   ) {
-    const entry = yield* Effect.try({ try: () => this.entry(request), catch: retainedFailure });
+    const entry = yield* Effect.try({
+      try: () => this.entry(request, options.namedSession),
+      catch: retainedFailure,
+    });
     const original = options.source?.revision;
     if (original !== undefined) {
       if (options.refresh !== undefined)
@@ -327,7 +335,8 @@ export class RetainedReadings {
       // The native reply names the lifetime it ran on; its key must be the one this body is kept under.
       if (
         scope.target
-          ? result.target.ranOn?.key !== scope.target
+          ? result.target.ranOn?.key !== scope.target ||
+            (options.namedSession !== undefined && result.target.session !== options.namedSession)
           : result.target.session !== scope.session
       )
         return yield* refused("Native response did not confirm the exact requested document");
@@ -398,8 +407,8 @@ export class RetainedReadings {
     );
   });
 
-  assertCurrent(request: RetainedRequest, version: string): void {
-    if (this.entry(request).body?.version !== version)
+  assertCurrent(request: RetainedRequest, version: string, namedSession?: string): void {
+    if (this.entry(request, namedSession).body?.version !== version)
       throw refused("Retained response was invalidated before publication");
   }
 }

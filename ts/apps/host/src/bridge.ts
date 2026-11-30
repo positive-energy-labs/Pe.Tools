@@ -128,7 +128,7 @@ export function readBridge<A = unknown>(
       input,
       target.key && target.fence ? { key: target.key, fence: target.fence } : null,
       target.session,
-      target.key ? { kind: "key", key: target.key } : { kind: "none" },
+      target.key ? { kind: "key", key: target.key, session: target.session } : { kind: "none" },
       requestId,
     )
     .pipe(

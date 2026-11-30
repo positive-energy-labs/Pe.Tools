@@ -62,7 +62,6 @@ test.each([
         needs: "document",
         target: { kind: "document", key },
       },
-      [],
       {
         kind: "ready",
         sessions: {

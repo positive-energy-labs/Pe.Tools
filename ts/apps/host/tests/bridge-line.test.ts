@@ -269,7 +269,7 @@ effectTest(
           { requestId: runningA.requestId },
           null,
           undefined,
-          { kind: "active" },
+          { kind: "none" },
           undefined,
         ),
       );
@@ -929,7 +929,7 @@ effectTest("duplicate ids and oversized encoded items cannot replace or retain a
         { requestId: "queued-id" },
         null,
         undefined,
-        { kind: "active" },
+        { kind: "none" },
         undefined,
       ),
     );
@@ -1057,7 +1057,7 @@ effectTest("a cancelled queued handle settles never-dispatched without an answer
       { requestId: "handle-b" },
       null,
       undefined,
-      { kind: "active" },
+      { kind: "none" },
       undefined,
     );
     expect(yield* b.terminal).toBe("never-dispatched");
@@ -1070,4 +1070,46 @@ effectTest("a cancelled queued handle settles never-dispatched without an answer
     yield* h.answer(held.requestId);
     yield* Fiber.join(a);
   }),
+);
+
+effectTest(
+  "a named document dispatch checks the exact fence and refuses when that session closes",
+  () =>
+    Effect.gen(function* () {
+      const first = yield* connectTestBridge(42);
+      const second = yield* connectTestBridge(43);
+      const { bridge, target } = first;
+      const { key, fence, session } = target;
+      const omitted = yield* Effect.exit(
+        bridge.invoke("revit.detail.elements", {}, null, session, { kind: "none" }, undefined),
+      );
+      expect(failure(omitted)).toMatchObject({ message: expect.stringContaining("missing") });
+      const call = (act: typeof target.fence | undefined, named?: string) =>
+        bridge.invoke(
+          "revit.detail.elements",
+          {},
+          act ? { key, fence: act } : null,
+          named,
+          { kind: "key", key, session: named },
+          undefined,
+        );
+      expect(failure(yield* Effect.exit(call(undefined)))).toMatchObject({
+        message: expect.stringContaining("ambiguous"),
+      });
+      expect(
+        failure(yield* Effect.exit(call(fixtureFence({ openId: "replacement" }), session))),
+      ).toMatchObject({
+        message: expect.stringContaining("stale-fence"),
+      });
+      const reading = yield* Effect.forkScoped(call(fence, session));
+      const sent = (yield* Queue.take(first.outgoing)).request!;
+      expect(sent).toMatchObject({ targetDocumentKey: key, targetDocumentFence: fence });
+      yield* Queue.offer(first.incoming, response(sent.requestId));
+      expect((yield* Fiber.join(reading)).target.session).toBe(session);
+      yield* Fiber.interrupt(first.connection);
+      expect(failure(yield* Effect.exit(call(fence, session)))).toMatchObject({
+        message: expect.stringContaining("document-closed"),
+      });
+      expect(yield* Queue.size(second.outgoing)).toBe(0);
+    }).pipe(Effect.provide(RevitBridgeLive)),
 );

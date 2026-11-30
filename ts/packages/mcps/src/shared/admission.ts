@@ -17,6 +17,7 @@ import {
   type DocumentExecutionTarget,
   type ExecutionTarget,
   type ActionNeed,
+  type CapabilityNeeds,
 } from "@pe/agent-contracts";
 import {
   commands,
@@ -105,13 +106,13 @@ export async function readCapabilityIntent(
 
 /**
  * Resolve a document address to its exact act against the host's live roster (ADR 0060). The
- * caller names the key only; session, open id and fence are read here and never typed by a caller.
+ * Caller supplies a key and can narrow it to an exact bridge session. The roster supplies the fence.
  * The host repeats the fence check on the Revit thread, so this is selection, not the guard.
  */
-export async function resolveDocumentScope(
+export async function resolveOpenDocument(
   documentKey: string,
-  context: Pick<AdmissionContext, "hostBaseUrl" | "timeoutMs">,
-): Promise<HostSessionScope> {
+  context: Pick<AdmissionContext, "hostBaseUrl" | "timeoutMs" | "bridgeSessionId">,
+) {
   const key = documentKeySchema.parse(documentKey);
   const { sessions } = await new HostRpcCaller({
     hostBaseUrl: context.hostBaseUrl,
@@ -127,34 +128,58 @@ export async function resolveDocumentScope(
           key: documentKeySchema.safeParse(document.key).data ?? null,
           fence: document.fence ?? null,
           session: session.sessionId,
+          isFamilyDocument: document.isFamilyDocument,
         })),
       ),
+    context.bridgeSessionId,
   );
   if (resolution.kind === "ambiguous")
     throw Error(
-      `Document key '${key}' is ambiguous: more than one open document reports it. Close one; there is no first match.`,
+      `Document key '${key}' is ambiguous: more than one open document reports it. Pass session from pe_find to choose one Revit session.`,
     );
   if (resolution.kind !== "resolved")
     throw Error(
       `Document key '${key}' is ${resolution.kind}: no open document reports it. Read open keys with \`pea find --kind document\`.`,
     );
-  const { session, fence } = resolution.document;
+  return { ...resolution.document, key };
+}
+
+export async function resolveDocumentScope(
+  documentKey: string,
+  context: Pick<AdmissionContext, "hostBaseUrl" | "timeoutMs" | "bridgeSessionId">,
+  needs?: CapabilityNeeds,
+): Promise<HostSessionScope> {
+  const { key, fence, isFamilyDocument } = await resolveOpenDocument(documentKey, context);
+  if (
+    (needs === "project-document" && isFamilyDocument) ||
+    (needs === "family-document" && !isFamilyDocument)
+  )
+    throw Error("Target choose: wrong-document-kind");
   if (!fence)
     throw Error(
       `Document key '${key}' is open but its roster row has no fence yet. Retry when the roster reports one.`,
     );
-  return { bridgeSessionId: session, documentKey: key, documentFence: fence };
+  return { bridgeSessionId: context.bridgeSessionId, documentKey: key, documentFence: fence };
+}
+
+/** Every document capability uses this check before its execution door. */
+export function requireDocumentKey(needs: string, key: string | undefined): void {
+  if (needs !== "nothing" && needs !== "session" && !documentKeySchema.safeParse(key).success)
+    throw Error("Target choose: missing. Pass documentKey from pe_find.");
 }
 
 /** The document a context names: its key, and its fence once the roster published one. */
 function contextDocument(
-  context: Pick<AdmissionContext, "documentKey" | "documentFence">,
+  context: Pick<AdmissionContext, "documentKey" | "documentFence" | "bridgeSessionId">,
 ): DocumentExecutionTarget | undefined {
   const key = documentKeySchema.safeParse(context.documentKey).data;
   if (!key) return undefined;
-  return context.documentFence
-    ? { kind: "document", key, fence: context.documentFence }
-    : { kind: "document", key };
+  const request = {
+    kind: "document" as const,
+    key,
+    ...(context.bridgeSessionId ? { session: context.bridgeSessionId } : {}),
+  };
+  return context.documentFence ? { ...request, fence: context.documentFence } : request;
 }
 /** ADR 0060: a command is an act, and an act names its exact open lifetime. A key alone refuses. */
 function requireAct(key: string, target: ExecutionTarget): ExecutionTarget {
@@ -186,7 +211,11 @@ export async function runCapability(
   if (Object.hasOwn(actionControls, key))
     return controlAction(key as ActionControlKey, input, context.hostBaseUrl);
   // Decode the exposed command contract before recovery, prerequisite reads or admission.
-  if (Object.hasOwn(commands, key)) input = commands[key as SemanticActionKey].input.parse(input);
+  if (Object.hasOwn(commands, key)) {
+    const command = commands[key as SemanticActionKey];
+    requireDocumentKey(command.needs, context.documentKey);
+    input = command.input.parse(input);
+  }
   if (context.actionId && (!intent || intent.door === "command")) {
     // A retry is matched to its original by the frozen document key, never by a current lifetime.
     const recovered = await recoverAction(
@@ -196,15 +225,23 @@ export async function runCapability(
       documentKeySchema.safeParse(context.documentKey).data,
       context.hostBaseUrl,
       context.timeoutMs ?? 30_000,
+      context.bridgeSessionId,
     );
     if (recovered) return context.receipt ? recovered : actionResult(recovered);
   }
   intent ??= await readCapabilityIntent(key, context);
   if (context.resolveTarget) context = { ...context, ...(await context.resolveTarget(intent)) };
+  requireDocumentKey(intent.needs, context.documentKey);
   const held = contextDocument(context);
   const documentKey = held?.key;
   if (intent.door === "schedule-read")
-    return readScheduleCapture(key as ScheduleReadKey, input, documentKey, context.hostBaseUrl);
+    return readScheduleCapture(
+      key as ScheduleReadKey,
+      input,
+      documentKey,
+      context.hostBaseUrl,
+      context.bridgeSessionId,
+    );
   if (intent.door === "family-read") {
     const { scope, ...value } = input;
     return readFamilyCapture(
@@ -213,6 +250,7 @@ export async function runCapability(
       workKeySchema.parse(scope),
       documentKey,
       context.hostBaseUrl,
+      context.bridgeSessionId,
     );
   }
   if (intent.door === "instances-read") {
@@ -231,7 +269,11 @@ export async function runCapability(
     return response.json();
   }
   if (intent.door === "call") {
-    const host = caller({ ...context, bridgeSessionId: context.bridgeSessionId ?? intent.session });
+    const host = caller({
+      ...context,
+      bridgeSessionId:
+        context.bridgeSessionId ?? (context.documentKey ? undefined : intent.session),
+    });
     return context.receipt
       ? host.callOperation(key, input)
       : host.call(key as never, (Object.keys(input).length ? input : undefined) as never);
@@ -277,10 +319,13 @@ export async function runCapability(
       context.timeoutMs ?? 30_000,
     );
   } else {
-    const session =
-      intent.session ??
-      context.bridgeSessionId ??
-      (isTsOnlyOperationKey(key) ? undefined : (await caller(context).catalog()).bridgeSessionId);
+    const session = context.documentKey
+      ? context.bridgeSessionId
+      : (context.bridgeSessionId ??
+        intent.session ??
+        (isTsOnlyOperationKey(key)
+          ? undefined
+          : (await caller(context).catalog()).bridgeSessionId));
     action = await submitAction(
       {
         id,

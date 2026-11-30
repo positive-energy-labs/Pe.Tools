@@ -39,7 +39,7 @@ const rosterOf = (session: string, openId: string, key = fixtureDocumentKey("cli
     }),
 });
 
-test("pea script execute resolves its document key to the exact act at the real roster", async () => {
+test("pea script execute dispatches only to the named session when two sessions hold the key", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-cli-readonly-open-"));
   const native = await fixtureNative(dir, "retained-script-Succeeded", "retained-host-ops-catalog");
   onTestFinished(async () => {
@@ -50,6 +50,7 @@ test("pea script execute resolves its document key to the exact act at the real 
     await rm(dir, { recursive: true, force: true });
   });
   const socket = await native.connect();
+  const duplicate = await native.connect({}, 43);
   native.reportTouched("scripting.execute", { kind: "none" });
   const post = native.actions();
   const base = fakeRuntimeHost();
@@ -77,25 +78,28 @@ test("pea script execute resolves its document key to the exact act at the real 
         kind: "document",
         key: fixtureDocumentKey("C:/model.rvt"),
         fence: fixtureFence({ openId: socket.target.fence.openId }),
+        session: socket.target.session,
       });
     }
     return post.request(request, { kind: "human", via: "cli" });
   });
   vi.spyOn(console, "log").mockImplementation(() => {});
   const command = new PeaCliCommands({ hostBaseUrl: base }).scriptCommand();
-  await cli(
-    [
-      "execute",
-      "--script-content",
-      "WriteLine(1);",
-      "--permission-mode",
-      "ReadOnly",
-      "--document-key",
-      fixtureDocumentKey("C:/model.rvt"),
-    ],
-    command,
-    { subCommands: command.subCommands },
-  );
+  const args = [
+    "execute",
+    "--script-content",
+    "WriteLine(1);",
+    "--permission-mode",
+    "ReadOnly",
+    "--document-key",
+    socket.target.key,
+  ];
+  const invoke = (...extra: string[]) =>
+    cli([...args, ...extra], command, { subCommands: command.subCommands });
+  await expect(invoke()).rejects.toThrow(/ambiguous/);
+  await expect(invoke("--bridge-session-id", "closed")).rejects.toThrow(/document-closed/);
+  await invoke("--bridge-session-id", socket.target.session);
+  expect(socket.target.session).not.toBe(duplicate.target.session);
   const [receipt] = await native.journal.list();
   expect(receipt?.state, JSON.stringify(receipt)).toBe("succeeded");
   expect(native.calls.map(({ key }) => key)).toContain("scripting.execute");

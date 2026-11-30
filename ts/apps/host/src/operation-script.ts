@@ -37,11 +37,11 @@ export const scriptNeedsDocument =
 export function runPodScript(
   bridge: RevitBridge["Service"],
   /** The run's exact act: its key says where, its fence says which open lifetime. */
-  target: { act: import("@pe/agent-contracts").DocumentActTarget },
+  target: { act: import("@pe/agent-contracts").DocumentActTarget; session?: string },
   input: Record<string, unknown>,
   requestId: string,
 ) {
-  const step = { key: target.act.key, act: target.act };
+  const step = { key: target.act.key, act: target.act, session: target.session };
   return Effect.gen(function* () {
     const captured =
       input.sourcePath != null

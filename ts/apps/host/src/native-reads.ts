@@ -62,7 +62,7 @@ export class NativeReads extends Context.Service<
       waitForRetirement?: boolean,
       demand?: ReadingDemand,
       label?: string,
-      fence?: DocumentActTarget["fence"],
+      namedSession?: string,
     ) => Effect.Effect<NativeAnswer<A>, DoorFailure>;
     readonly state: (owner: RequestIdentityData) => CausalTerminalState;
     readonly settle: (owner: RequestIdentityData) => Effect.Effect<CausalTerminalState>;
@@ -103,18 +103,18 @@ export class NativeReads extends Context.Service<
         waitForRetirement = false,
         demand?: ReadingDemand,
         label?: string,
-        fence?: DocumentActTarget["fence"],
+        namedSession?: string,
       ) {
         const recorder = yield* NativeReadRecorder;
         const descriptor = read.descriptor;
         const lifetime = descriptor.openDocumentLifetime;
-        // The admitted lifetime names its key; the dispatcher finds the open on the roster.
+        // The dispatcher checks the exact admitted opening at send time.
         const selection: BridgeDocument =
           "key" in lifetime
-            ? { kind: "key", key: lifetime.key, ...(fence && { fence }) }
+            ? { kind: "key", key: lifetime.key, fence: lifetime.fence, session: namedSession }
             : { kind: "none" };
         const identity = canonicalJson(
-          Schema.decodeUnknownSync(Schema.Json)([descriptor, documentKey, fence ?? null]),
+          Schema.decodeUnknownSync(Schema.Json)([descriptor, documentKey, namedSession ?? null]),
         );
         if (Buffer.byteLength(identity) > limits.keyBytes)
           return yield* busy("Native read identity exceeds its byte bound");

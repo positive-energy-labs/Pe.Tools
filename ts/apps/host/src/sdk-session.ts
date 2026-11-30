@@ -82,14 +82,16 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
 ) {
   const documentKey = scope.documentKey;
   const matchesDocument = (doc: NonNullable<BridgeSessionView["state"]>["openDocuments"][number]) =>
-    doc.key === documentKey &&
-    (!scope.documentFence || (!!doc.fence && sameOpenFence(doc.fence, scope.documentFence)));
+    doc.key === documentKey;
   const socketsAtAdmission = yield* bridge.list;
   const keyed =
     documentKey === undefined
       ? []
       : socketsAtAdmission.flatMap((socket) =>
-          socket.connected && socket.sessionId && !runtimeOwnerRejection(hostOwnership, socket)
+          socket.connected &&
+          socket.sessionId &&
+          (scope.bridgeSessionId === undefined || socket.sessionId === scope.bridgeSessionId) &&
+          !runtimeOwnerRejection(hostOwnership, socket)
             ? (socket.state?.openDocuments ?? [])
                 .filter(matchesDocument)
                 .map((doc) => ({ sessionId: socket.sessionId, doc }))
@@ -98,9 +100,11 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
   const [match] = keyed;
   if (keyed.length > 1) return yield* refuse("ambiguous");
   if (documentKey !== undefined && !match) return yield* refuse("document-closed");
-  if (match && scope.bridgeSessionId && match.sessionId !== scope.bridgeSessionId)
-    return yield* refuse("document-closed");
-  // The session is the one roster row that holds the key (ADR 0060); no caller names an open.
+  if (
+    scope.documentFence &&
+    (!match?.doc.fence || !sameOpenFence(match.doc.fence, scope.documentFence))
+  )
+    return yield* refuse("stale-fence: the document opening changed before admission");
   const bridgeSessionId = match?.sessionId ?? scope.bridgeSessionId;
   const target =
     scope.session === undefined ? undefined : sdkSessionTargetSchema.parse(scope.session);
@@ -234,7 +238,12 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
     return yield* refuse("The exact bridge attachment no longer matches the SDK process", envelope);
   // The lifetime admitted above is still the one the key names in the resolved process.
   const open = match ? socket.state?.openDocuments.filter(matchesDocument) : undefined;
-  if (match && (open?.length !== 1 || open[0]!.openId !== match.doc.openId))
+  if (
+    match &&
+    (open?.length !== 1 ||
+      open[0]!.openId !== match.doc.openId ||
+      (match.doc.fence && (!open[0]!.fence || !sameOpenFence(match.doc.fence, open[0]!.fence))))
+  )
     return yield* refuse("The exact product document lifetime is no longer open", envelope);
   cache.set(key, { resolved, sessionId: socket.sessionId! });
   return {

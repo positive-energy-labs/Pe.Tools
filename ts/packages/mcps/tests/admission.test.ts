@@ -316,16 +316,29 @@ test("pe_do replays the original receipt without catalog or target discovery and
     receipt({
       id: "attempt",
       key: "scripting.execute",
-      target: destination,
+      target: { ...destination, session: "original" },
       input: { scriptContent: "x" },
     }),
   );
-  expect(
-    await call(peDo, { key: "op:scripting.execute", input: { scriptContent: "x" } }),
-  ).toMatchObject({ ok: true });
+  const input = { key: "op:scripting.execute", input: { scriptContent: "x" } };
+  expect(await call(peDo, input)).toMatchObject({
+    isError: true,
+    content: expect.stringContaining("missing"),
+  });
+  expect(await call(peDo, { ...input, documentKey: ref, session: "original" })).toMatchObject({
+    ok: true,
+  });
+  expect(await call(peDo, { ...input, documentKey: ref, session: "another" })).toMatchObject({
+    isError: true,
+    content: expect.stringContaining("target"),
+  });
   expect(posts).toEqual([]);
   expect(
-    await call(peDo, { key: "op:scripting.execute", input: { scriptContent: "changed" } }),
+    await call(peDo, {
+      key: "op:scripting.execute",
+      documentKey: ref,
+      input: { scriptContent: "changed" },
+    }),
   ).toMatchObject({
     isError: true,
     content: expect.stringContaining("different intent or target"),
@@ -414,7 +427,7 @@ test("semantic recovery normalizes declared defaults before reading a later thre
     input: selected,
   });
   const { posts, reads } = host(original);
-  const recover = (input: Record<string, unknown>, override?: unknown) =>
+  const recover = (input: Record<string, unknown>, override: unknown = target) =>
     withInvocationContext(
       { hostBaseUrl: "http://admission.test", headers: { "x-pe-context": "later-turn" } },
       () =>
@@ -463,10 +476,16 @@ test("a canonical script replays its captured manifest identity and sourcePath w
   });
   const before = JSON.stringify(prior);
   const { posts, reads } = host(prior);
-  expect(await call(peDo, { key: "script:@shelf-test/src/Census.cs" })).toMatchObject({ ok: true });
+  expect(
+    await call(peDo, { key: "script:@shelf-test/src/Census.cs", documentKey: ref }),
+  ).toMatchObject({ ok: true });
   expect(posts).toEqual([]);
-  await expect(call(peDo, { key: "script:@other/src/Census.cs" })).rejects.toThrow("conflicts");
-  await expect(call(peDo, { key: "script:@shelf-test/src/Other.cs" })).rejects.toThrow("conflicts");
+  await expect(
+    call(peDo, { key: "script:@other/src/Census.cs", documentKey: ref }),
+  ).rejects.toThrow("conflicts");
+  await expect(
+    call(peDo, { key: "script:@shelf-test/src/Other.cs", documentKey: ref }),
+  ).rejects.toThrow("conflicts");
   expect(posts).toHaveLength(0);
   expect(new Set(reads)).toEqual(new Set(["/actions"]));
   expect(JSON.stringify(prior)).toBe(before);
@@ -593,7 +612,7 @@ test("a fans handle runs the losses preflight: it reads both Works at its docume
     runCapability(
       "sheet.plan",
       { work },
-      { hostBaseUrl: "http://preflight.test", receipt: true },
+      { hostBaseUrl: "http://preflight.test", receipt: true, documentKey: ref },
       { door: "command", mutates: false, needs: "project-document" },
     ),
   ).rejects.toThrow("before preview (503)");

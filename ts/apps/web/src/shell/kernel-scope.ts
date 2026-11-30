@@ -1,5 +1,5 @@
 import type { BridgeSessionListEntry } from "@pe/host-contracts/operation-types";
-import type { DocumentRequest, Machine, ExecutionTarget, Reading } from "@pe/agent-contracts";
+import type { Machine, ExecutionTarget, Reading } from "@pe/agent-contracts";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { createContext, useContext, useMemo, useRef, useSyncExternalStore } from "react";
 import {
@@ -12,7 +12,7 @@ import {
 import { peReadings } from "#/host/resource-stream";
 import { parseTarget } from "#/route/target-codec";
 import { useOwned } from "./owner";
-import { readSoleTarget, type createShellKernel, type ShellFrame } from "./kernel";
+import type { createShellKernel, ShellFrame } from "./kernel";
 
 type ShellKernel = ReturnType<typeof createShellKernel>;
 type KernelScope = ShellKernel & {
@@ -65,47 +65,26 @@ export function useKernelRouteTarget(
     registry,
     inventory,
   ) ?? { state: "absent" };
-  const machineAtom = useMemo(
-    () => (seed || target ? null : readingAtom<Machine>({ kind: "machine" }, peReadings)),
-    [seed, target],
-  );
-  const machineResult = useOwned(registry, machineAtom);
   const lastInventory = useRef<ReturnType<typeof targetInventory>>({ kind: "checking" });
   const inventoryView = retainTargetInventory(
     targetInventory(inventoryResult),
     lastInventory.current,
   );
   lastInventory.current = inventoryView;
-  const lastSole = useRef<DocumentRequest | null>(null);
-  const held = readSoleTarget(
-    machineResult ? (previousOf(machineResult) ?? null) : null,
-    lastSole.current,
-    inventoryView,
-  );
-  const sole = target || seed ? null : held.request;
-  lastSole.current = sole;
-  // With no pin and more than one document open, no census can make one of them the sole
-  // document: the person must choose, so nothing is pending.
   const several =
     !target &&
-    !sole &&
     inventoryView.kind === "ready" &&
     Object.values(inventoryView.sessions).reduce(
       (count, session) => count + (session.kind === "ready" ? session.values.length : 0),
       0,
     ) > 1;
-  const busy =
-    !seed &&
-    !several &&
-    (inventoryResult.state !== "ready" ||
-      (!target && (held.busy || machineResult?.state !== "ready")));
+  const busy = !seed && !!target && inventoryResult.state !== "ready";
   const chosen = parseTarget(target);
   const { target: readTarget } = useTargetReader();
   const resolution = readTarget({
     needs: manifest.needs,
     seed,
     key: chosen,
-    sole,
     inventory: inventoryView,
   });
 
