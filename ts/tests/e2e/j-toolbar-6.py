@@ -2,7 +2,7 @@
 
 import re
 from xml.etree import ElementTree
-from toolbar_journey import main, protected_shortcuts, until
+from toolbar_journey import accept, main, protected_shortcuts, require, until
 
 
 def assign_focus_shortcut(j, native):
@@ -46,13 +46,32 @@ def receipt(j, page):
 
 def live(j):
     native = j.native()
-    page = j.browser("strip")
     selector = "[data-pe-focus]"
-    assert len(page.dom(selector, "el => el.tagName")) == 1
-    assert not any(j.config["result"] in row for row in page.text(j.config["receipt"]))
+    spec = j.config["strip"]
+    port = int(spec["port"])
+    require(spec.get("webview"), "J6 requires the owned Revit WebView2 debugger")
+
+    def debugger_listening():
+        return any(row["port"] == port for row in accept.listeners())
+
     with protected_shortcuts(j) as (_, original):
         assert_free(j, original)
         assign_focus_shortcut(j, native)
+        tabs = [row for row in native.controls("PE TOOLS") if row["kind"] == "ControlType.TabItem"]
+        require(len(tabs) == 1 and tabs[0]["selected"] is False and not debugger_listening(),
+                "Use a fresh Revit session with PE TOOLS unselected and its WebView2 debugger not started")
+        j.save("before-first-shortcut", {"tab": tabs[0], "debuggerListening": False})
+        with native.foreground():
+            drawing = native.canvas()
+            native.keys(j.config["focusShortcut"]["keys"])
+            until(debugger_listening, "first shortcut starts the strip WebView2")
+            page = j.browser("strip")
+            until(lambda: focused(page, selector), "first shortcut focuses the cold Page", 5)
+            first_focus = native.focus()
+            assert first_focus and first_focus != drawing, "Keyboard focus stayed in the drawing"
+            j.save("cold-focus", {"drawingHwnd": drawing, "inputHwnd": first_focus})
+
+        assert not any(j.config["result"] in row for row in page.text(j.config["receipt"]))
         with native.foreground():
             drawing = native.canvas()
             native.keys(j.config["focusShortcut"]["keys"])
