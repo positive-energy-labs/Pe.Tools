@@ -13,9 +13,20 @@
     list.replaceChildren();
     output.value = "";
     try {
-      await pe.target();
+      const queries = new URLSearchParams(location.search);
+      if (queries.has("revit")) {
+        await pe.target();
+        list.dataset.binding = "document";
+      } else {
+        const target = await pe.target().catch((error) => {
+          if (error.name !== "PeTargetRefusal" || error.code !== "missing") throw error;
+          return null;
+        });
+        if (target) throw new Error("Expected an unbound Page");
+        list.dataset.binding = "none";
+      }
       for (const [kind, phrase] of new URLSearchParams(location.search)) {
-        if (!["revit", "route", "page"].includes(kind)) continue;
+        if (!["revit", "route", "page", "script"].includes(kind)) continue;
         for (const row of await pe.find(phrase, { kind })) {
           const li = document.createElement("li");
           li.dataset.key = row.key;
@@ -25,7 +36,9 @@
           button.onclick = async () => {
             output.value = "";
             try {
-              output.value = JSON.stringify(await pe.do(row.key, {}, await pe.documentAct()));
+              const target =
+                kind === "revit" || kind === "script" ? await pe.documentAct() : undefined;
+              output.value = JSON.stringify(await pe.do(row.key, {}, target));
             } catch (error) {
               output.value = String(error);
             }

@@ -15,6 +15,7 @@ $result = @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $conditio
     $clickable = $_.TryGetClickablePoint([ref] $point)
     [pscustomobject] @{
         kind = $current.ControlType.ProgrammaticName
+        pid = $current.ProcessId
         enabled = $current.IsEnabled
         visible = -not $current.IsOffscreen
         point = if ($clickable) { @( [int] $point.X, [int] $point.Y ) }

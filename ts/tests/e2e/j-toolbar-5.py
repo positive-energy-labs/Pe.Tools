@@ -33,34 +33,40 @@ def bind(j, native, item):
 
 
 def xml_bindings(j, before, after, items, label):
-    rows = list(ElementTree.fromstring(after))
+    added = shortcut_rows(after) - shortcut_rows(before)
     target_ids = []
     for item in items:
-        encoded = item["key"].encode().hex().upper()
-        target_rows = [row for row in rows if encoded in row.get("CommandId", "").upper()]
-        assert len(target_rows) == 1, {"target": item["key"], "rows": [r.attrib for r in target_rows]}
-        attrib = target_rows[0].attrib
-        assert attrib.get("Shortcuts") == item["shortcut"], attrib
+        target_rows = [dict(attrs) for (_, attrs, _), count in added.items() for _ in range(count)
+                       if dict(attrs).get("Shortcuts") == item["shortcut"]]
+        assert len(target_rows) == 1, {"target": item["key"], "rows": target_rows}
+        attrib = target_rows[0]
         target_ids.append(attrib["CommandId"])
     old = shortcut_rows(before, target_ids)
     new = shortcut_rows(after, target_ids)
     j.save(label, {"ids": target_ids, "otherCount": new.total(),
                    "lost": list((old - new).items()), "gained": list((new - old).items())})
     assert new == old, "INTEGRITY HOLD: unrelated shortcut rows changed"
+    return target_ids
 
 
 def dispatch(j, native, items, phase):
     observed = {}
+    for item in items:
+        assert not native.controls(j.config["paneTitle"]), "Destination pane starts closed"
+        with native.foreground():
+            native.canvas()
+            native.keys(item["shortcut"])
+        until(lambda: native.controls(j.config["paneTitle"]), "shortcut opens destination pane")
+        pane = j.browser(item["destination"])
+        marker = until(lambda: pane.text("[data-toolbar-witness]") == [item["marker"]]
+                       and item["marker"], f"{item['title']} Page in the pane")
+        observed[item["key"]] = marker
+        pane.evidence(j.ev / f"{phase}-{item['shortcut']}.png")
+        with native.foreground():
+            native.press(j.config["hidePane"])
+        until(lambda: not native.controls(j.config["paneTitle"]), "destination pane hides")
     with native.foreground():
         native.canvas()
-        for item in items:
-            assert not any(native.window(other["dialog"]) for other in items)
-            native.keys(item["shortcut"])
-            dialog = until(lambda: native.window(item["dialog"]), f"actual {item['title']} dialog", 3)
-            assert native.owned() == dialog
-            observed[item["key"]] = native.title(dialog)
-            native.keys(["Escape"])
-            until(lambda: native.owned() == native.main, "drawing after shortcut dispatch", 3)
         native.visibility()
     assert len(set(observed.values())) == len(items), observed
     j.save(phase, {"pid": native.pid, "dispatch": observed})
@@ -69,9 +75,9 @@ def dispatch(j, native, items, phase):
 def live(j):
     items = j.config["items"]
     assert len(items) == 2
-    for field in ("key", "shortcut", "dialog"):
+    for field in ("key", "shortcut", "destination", "marker"):
         assert len({item[field] for item in items}) == 2, field
-    assert all(item["key"].startswith("revit:") and re.fullmatch("[A-Z]{2}", item["shortcut"])
+    assert all(item["key"].startswith("page:@") and re.fullmatch("[A-Z]{2}", item["shortcut"])
                for item in items)
     native = j.native()
     with protected_shortcuts(j) as (profile, original):
@@ -81,12 +87,12 @@ def live(j):
                        for item in items for key in occupied), "Use two free two-key bindings"
         for i, item in enumerate(items):
             bind(j, native, item)
-            xml_bindings(j, original, profile.read_bytes(), items[:i + 1], f"after-add-{i + 1}")
+            saved_ids = xml_bindings(j, original, profile.read_bytes(), items[:i + 1], f"after-add-{i + 1}")
         dispatch(j, native, items, "before-cold-start")
         native = j.restart()
         # Native keys come first. Do not open discovery, the palette, or the shortcuts dialog.
         dispatch(j, native, list(reversed(items)), "after-cold-start")
-        xml_bindings(j, original, profile.read_bytes(), items, "after-cold-xml")
+        assert xml_bindings(j, original, profile.read_bytes(), items, "after-cold-xml") == saved_ids
 
 
 if __name__ == "__main__":
