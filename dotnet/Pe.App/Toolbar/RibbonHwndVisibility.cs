@@ -9,7 +9,8 @@ namespace Pe.App.Toolbar;
 // Revit's ribbon (AdWindows PanelListScrollViewer.OnScrollChanged) hides every HwndHost whose rect is not inside the
 // panel scroller, but builds both rects from a screen-pixel origin plus a DIP size. Above 100% display scale the
 // scroller's rect shrinks while host origins do not, so every strip window reads "outside" and is Hidden for good.
-// This re-runs Revit's own containment rule in one unit (DIPs, scroller coordinates) whenever Revit sets Hidden, so a
+// This re-runs Revit's own containment rule in one unit (DIPs, scroller coordinates) whenever Revit sets Hidden, and
+// after each layout pass (a tab shown again keeps the Hidden it got while off screen, so no value change fires). A
 // strip really scrolled out of the panel stays hidden and one inside it shows.
 internal sealed class RibbonHwndVisibility : IDisposable {
     private static readonly DependencyPropertyDescriptor Visibility =
@@ -19,6 +20,7 @@ internal sealed class RibbonHwndVisibility : IDisposable {
     private RibbonHwndVisibility(HwndHost host) {
         this._host = host;
         Visibility.AddValueChanged(host, this.OnVisibilityChanged);
+        host.LayoutUpdated += this.OnVisibilityChanged;
         this.OnVisibilityChanged(host, EventArgs.Empty);
     }
 
@@ -65,5 +67,8 @@ internal sealed class RibbonHwndVisibility : IDisposable {
         }
     }
 
-    public void Dispose() => Visibility.RemoveValueChanged(this._host, this.OnVisibilityChanged);
+    public void Dispose() {
+        Visibility.RemoveValueChanged(this._host, this.OnVisibilityChanged);
+        this._host.LayoutUpdated -= this.OnVisibilityChanged;
+    }
 }
