@@ -437,9 +437,37 @@
       throw Object.assign(new Error(outcome.reason), { refusal: outcome });
     if (outcome.kind === "opened") {
       if (canOpen()) {
-        if (surface === "revit-strip" && outcome.destination.kind === "tool")
-          window.open(outcome.destination.href, "_blank", "noopener");
-        else (surface === "web" ? window.top : window).location.assign(outcome.destination.href);
+        if (surface === "revit-strip") {
+          const native = window.top === window && window.chrome?.webview;
+          const id = crypto.randomUUID();
+          const opened =
+            native &&
+            (await new Promise((resolve) => {
+              const finish = (ok) => {
+                clearTimeout(timer);
+                native.removeEventListener("message", reply);
+                resolve(ok);
+              };
+              const reply = ({ data }) => {
+                if (data?.kind === "pe.pane-opened" && data.id === id) finish(data.opened === true);
+              };
+              const timer = setTimeout(() => finish(false), 22000);
+              native.addEventListener("message", reply);
+              try {
+                native.postMessage({
+                  kind: "pe.pane-open",
+                  id,
+                  key,
+                  href: outcome.destination.href,
+                });
+              } catch {
+                finish(false);
+              }
+            }));
+          if (!opened) throw Error("The Revit pane could not open this destination.");
+        } else {
+          (surface === "web" ? window.top : window).location.assign(outcome.destination.href);
+        }
       }
       return { state: "succeeded", result: outcome };
     }

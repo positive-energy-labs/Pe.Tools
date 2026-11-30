@@ -19,6 +19,7 @@ internal sealed class ToolbarWebViews : IDisposable {
     private readonly Lazy<Task<CoreWebView2Environment>> _environment;
     private readonly Dictionary<HomeTier, RibbonStripHost> _strips;
     private readonly ToolbarContent _content;
+    private UIApplication? _app;
     private CancellationTokenSource? _focus;
     private bool _disposed;
 
@@ -47,6 +48,8 @@ internal sealed class ToolbarWebViews : IDisposable {
     internal Dispatcher Dispatcher { get; } = Dispatcher.CurrentDispatcher;
     internal RibbonStripHost Strip(HomeTier tier) => this._strips[tier];
     internal bool IsContentTarget(CapabilityTarget target) => this._content.IsTarget(target);
+    internal (UIApplication App, CapabilityTarget Target)? Opening =>
+        this._app is { } app && this._content.Target is { Session: not null } target ? (app, target) : null;
 
     internal CancellationToken BeginFocus() {
         this.CancelFocus();
@@ -80,6 +83,7 @@ internal sealed class ToolbarWebViews : IDisposable {
 
     private void ObserveDrawingFocus(object? sender, IdlingEventArgs args) {
         if (sender is UIApplication app) {
+            this._app = app;
             this.Focus.ObserveDrawingWindow(app);
             this._content.Observe(app);
         }
@@ -107,6 +111,7 @@ internal sealed class ToolbarPageView : WebView2 {
     private bool _configured;
     private bool _ready;
     private bool _navigating;
+    private bool _redirected;
     private bool _disposed;
 
     internal ToolbarPageView(ToolbarWebViews owner, string surface) {
@@ -116,6 +121,7 @@ internal sealed class ToolbarPageView : WebView2 {
     }
 
     private bool IsStrip => this._surface == "revit-strip";
+    internal ulong NavigationVersion { get; private set; }
 
     internal void Navigate(Uri destination) {
         this.Dispatcher.VerifyAccess();
@@ -138,9 +144,11 @@ internal sealed class ToolbarPageView : WebView2 {
     internal event Action<bool>? NavigationSettled;
 
     internal bool IsReadyFor(Uri destination) =>
-        this._ready && ToolbarPageNavigation.MatchesDestination(this.Source, destination);
+        this._ready && ToolbarPageNavigation.MatchesDestination(
+            this.IsStrip ? this.Source : this._destination, destination);
 
     private void NavigateToDestination(Uri destination) {
+        this.NavigationVersion++;
         this._navigationId = null;
         this._ready = false;
         this._navigating = true;
@@ -184,6 +192,13 @@ internal sealed class ToolbarPageView : WebView2 {
     }
 
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args) {
+        if (this.IsStrip && (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var source) ||
+                             !this.MatchesCurrentPage(source))) {
+            args.Cancel = true;
+            return;
+        }
+        this.NavigationVersion++;
+        this._redirected = args.IsRedirected && this._navigationId == args.NavigationId;
         this._navigationId = args.NavigationId;
         this._ready = false;
         this._navigating = true;
@@ -193,8 +208,9 @@ internal sealed class ToolbarPageView : WebView2 {
         if (args.NavigationId != this._navigationId) return;
         this._navigationId = null;
         this._navigating = false;
-        this._ready = args.IsSuccess && (!this.IsStrip || args.HttpStatusCode < 400) &&
-            this.MatchesCurrentPage(this.Source);
+        this._ready = args.IsSuccess && args.HttpStatusCode < 400 &&
+            (this.IsStrip ? this.MatchesCurrentPage(this.Source) :
+                ToolbarPageNavigation.MatchesPane(this.Source, this._destination, this._redirected, PeRoutes.Bind.Path));
         this.NavigationSettled?.Invoke(this._ready);
     }
 

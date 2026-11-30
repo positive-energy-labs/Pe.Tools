@@ -17,6 +17,14 @@ internal static class ToolbarPageNavigation {
     internal static bool MatchesDestination(Uri? source, Uri? destination) =>
         source is not null && destination is not null && MatchesHostedPage(source, destination) &&
         source.Query == destination.Query && source.Fragment == destination.Fragment;
+
+    internal static bool MatchesPane(Uri? source, Uri? destination, bool redirected, string pageShellPath) =>
+        source is { IsAbsoluteUri: true } && destination is { IsAbsoluteUri: true } &&
+        source.Scheme == destination.Scheme && source.IdnHost == destination.IdnHost &&
+        // The source host redirects its SPA requests to its own dev frontend on another loopback port.
+        (source.Port == destination.Port || (redirected && source.IsLoopback)) &&
+        (source.PathAndQuery == destination.PathAndQuery && source.Fragment == destination.Fragment ||
+         (redirected && source.AbsolutePath == pageShellPath && IsCanonicalPage(destination)));
 }
 
 internal sealed class ToolbarFocusRequest(Uri destination) {

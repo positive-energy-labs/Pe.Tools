@@ -80,6 +80,7 @@ import { actCapability, actRefusal, type CapabilityActPorts } from "./capability
 import { catalogCommandContext } from "@pe/host-internal/catalog-command-context";
 import {
   appRouteByKey,
+  appRouteMount,
   builtinViewRoute,
   isDoToolRoute,
   routeAddress,
@@ -544,6 +545,13 @@ export function createPeRoutes(options: PeRoutesOptions) {
               : work.admittedRoutes().find((entry) => entry.key === route);
           },
           open: async (destination, sent, principal) => {
+            if (sent.surface === "revit-strip" && principal.kind !== "pea") {
+              const builtin =
+                destination.kind === "page"
+                  ? appRouteByKey("bind")
+                  : appRouteByKey(destination.route);
+              if (builtin && !appRouteMount(builtin.path, "revit-pane")) return false;
+            }
             if (principal.kind !== "pea")
               return (
                 (principal.kind === "human" || principal.kind === "page") &&

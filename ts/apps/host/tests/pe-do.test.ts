@@ -282,10 +282,6 @@ describe("<pe-do>", () => {
     expect(element.dataset.receipt).toBeUndefined();
     expect(element.querySelector('[role="status"]')?.textContent).toBe("New row disabled");
     expect.soft(opened).toEqual([]);
-    if (result.kind === "opened") {
-      expect(await window.eval('pe.do("route:new.open")')).toEqual(result);
-      expect(opened).toEqual(["/tool"]);
-    }
   });
 
   it("ranked and exact Page catalog reads keep the same icon and availability", async () => {

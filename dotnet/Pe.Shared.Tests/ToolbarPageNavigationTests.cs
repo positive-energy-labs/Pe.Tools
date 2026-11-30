@@ -26,6 +26,18 @@ public sealed class ToolbarPageNavigationTests {
     public void Hosted_page_identity(string source, bool expected) =>
         Assert.That(ToolbarPageNavigation.MatchesHostedPage(new Uri(source), Destination), Is.EqualTo(expected));
 
+    [TestCase("/pages/foo/?target=A&session=S1", "/bind?view=true", true, true)]
+    [TestCase("/settings?target=A", "/settings?target=A", false, true)]
+    [TestCase("/settings?target=A", "/settings?target=B", true, false)]
+    [TestCase("/settings?target=A", "http://localhost:5175/settings?target=A", true, true)]
+    [TestCase("/settings?target=A", "http://localhost:5175/settings?target=A", false, false)]
+    [TestCase("/settings?target=A", "/bind?view=true", true, false)]
+    [TestCase("/pages/foo/?target=A&session=S1", "http://elsewhere.test/bind?view=true", true, false)]
+    public void Pane_load_must_match_the_destination_or_its_hosted_page_shell(
+        string destination, string loaded, bool redirected, bool expected) =>
+        Assert.That(ToolbarPageNavigation.MatchesPane(new Uri(Destination, loaded), new Uri(Destination, destination), redirected, "/bind"),
+            Is.EqualTo(expected));
+
     [TestCase(false, false, false)]
     [TestCase(true, false, true)]
     [TestCase(false, true, true)]
