@@ -107,6 +107,7 @@ internal sealed class ToolbarPageView : WebView2 {
     private readonly ToolbarWebViews _owner;
     private readonly string _surface;
     private Uri? _destination;
+    private Uri? _navigationStart;
     private ulong? _navigationId;
     private bool _configured;
     private bool _ready;
@@ -129,7 +130,10 @@ internal sealed class ToolbarPageView : WebView2 {
             throw new ArgumentException("Expected an absolute HTTP or HTTPS URL.", nameof(destination));
         if (this.IsStrip && !ToolbarPageNavigation.IsCanonicalPage(destination))
             throw new ArgumentException("Expected a canonical hosted Page URL.", nameof(destination));
-        if (ToolbarPageNavigation.ShouldSkipNavigation(destination, this._destination, this._ready, this._navigating)) return;
+        if (this.IsStrip
+            ? ToolbarPageNavigation.ShouldSkipNavigation(destination, this._destination, this._ready, this._navigating)
+            : this.IsReadyFor(destination) ||
+              (this._navigating && ToolbarPageNavigation.MatchesPane(this._navigationStart, destination, null))) return;
         this._destination = destination;
         this.NavigateToDestination(destination);
     }
@@ -143,13 +147,17 @@ internal sealed class ToolbarPageView : WebView2 {
 
     internal event Action<bool>? NavigationSettled;
 
+    // Same-document SPA moves change Core.Source without settling another navigation.
     internal bool IsReadyFor(Uri destination) =>
-        this._ready && ToolbarPageNavigation.MatchesDestination(
-            this.IsStrip ? this.Source : this._destination, destination);
+        this._ready && (this.IsStrip ? ToolbarPageNavigation.MatchesDestination(this.Source, destination) :
+            Uri.TryCreate(this.CoreWebView2?.Source, UriKind.Absolute, out var current) &&
+            ToolbarPageNavigation.MatchesPane(current, destination, this._redirected ? this._navigationStart : null));
 
     private void NavigateToDestination(Uri destination) {
         this.NavigationVersion++;
         this._navigationId = null;
+        this._navigationStart = destination;
+        this._redirected = false;
         this._ready = false;
         this._navigating = true;
         try {
@@ -192,13 +200,14 @@ internal sealed class ToolbarPageView : WebView2 {
     }
 
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args) {
-        if (this.IsStrip && (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var source) ||
-                             !this.MatchesCurrentPage(source))) {
+        Uri.TryCreate(args.Uri, UriKind.Absolute, out var source);
+        if (this.IsStrip && !this.MatchesCurrentPage(source)) {
             args.Cancel = true;
             return;
         }
         this.NavigationVersion++;
         this._redirected = args.IsRedirected && this._navigationId == args.NavigationId;
+        if (!this._redirected) this._navigationStart = args.IsRedirected ? null : source;
         this._navigationId = args.NavigationId;
         this._ready = false;
         this._navigating = true;
@@ -209,9 +218,9 @@ internal sealed class ToolbarPageView : WebView2 {
         this._navigationId = null;
         this._navigating = false;
         this._ready = args.IsSuccess && args.HttpStatusCode < 400 &&
-            (this.IsStrip ? this.MatchesCurrentPage(this.Source) :
-                ToolbarPageNavigation.MatchesPane(this.Source, this._destination, this._redirected, PeRoutes.Bind.Path));
-        this.NavigationSettled?.Invoke(this._ready);
+            (!this.IsStrip || this.MatchesCurrentPage(this.Source));
+        this.NavigationSettled?.Invoke(this.IsStrip ? this._ready :
+            this._destination is { } destination && this.IsReadyFor(destination));
     }
 
     protected override void Dispose(bool disposing) {
