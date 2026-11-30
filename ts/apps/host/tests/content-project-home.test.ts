@@ -16,7 +16,7 @@ import { detachedBridge, sessionView } from "./effect-test.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { serveRoutes } from "./real-server.ts";
 
-test("native strip navigation serves the scoped Page while browser navigation opens Bind", async ({
+test("a scoped browser navigation opens Bind even with a claimed strip header", async ({
   onTestFinished,
 }) => {
   const f = await projectFixture(false);
@@ -40,26 +40,27 @@ test("native strip navigation serves the scoped Page while browser navigation op
     }),
   );
   onTestFinished(() => server.close());
-  const navigate = (path: string, surface?: string, session = f.session) =>
-    fetch(`${server.base}${path}?${new URLSearchParams({ target: f.target.key, session })}`, {
-      redirect: "manual",
-      headers: {
-        accept: "text/html",
-        "sec-fetch-dest": "document",
-        "sec-fetch-site": "none",
-        ...(surface && { "x-pe-surface": surface }),
+  const navigate = (path: string, surface?: string) =>
+    fetch(
+      `${server.base}${path}?${new URLSearchParams({ target: f.target.key, session: f.session })}`,
+      {
+        redirect: "manual",
+        headers: {
+          accept: "text/html",
+          "sec-fetch-dest": "document",
+          "sec-fetch-site": "none",
+          ...(surface && { "x-pe-surface": surface }),
+        },
       },
-    });
+    );
   const strip = await navigate("/pages/strip-test/", "revit-strip");
-  expect(strip.status).toBe(200);
-  expect(strip.headers.get("content-type")).toContain("text/html");
-  expect(await strip.text()).toContain("<title>Scoped strip Page</title>");
+  expect(strip.status).toBe(302);
+  expect(strip.headers.get("location")).toMatch(/^\/bind\?/);
   const browser = await navigate("/pages/strip-test/");
   expect(browser.status).toBe(302);
   expect(browser.headers.get("location")).toMatch(/^\/bind\?/);
-  expect((await navigate("/pages/strip-test/", "revit-strip", "closed-session")).status).toBe(404);
   expect((await navigate("/pages/strip-test/index.html", "revit-strip")).status).toBe(302);
-  expect((await navigate("/pages/missing/", "revit-strip")).status).toBe(404);
+  expect((await navigate("/pages/missing/", "revit-strip")).status).toBe(302);
 });
 
 test("Pages and the Catalogs reading read the target document's project home", async () => {

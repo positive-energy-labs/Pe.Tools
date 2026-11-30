@@ -1,4 +1,5 @@
 import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
+import { nativeViewClaim, nativeViewHeader } from "./page-native-view.ts";
 import { createHash } from "node:crypto";
 import { ResourceConnectionOwner } from "./request-services.ts";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
@@ -216,6 +217,13 @@ export async function readRequestIdentity(
       "The bridge, SDK shutdown, window and share switch are local-only.",
     );
   if ("principal" in result) {
+    const view = nativeViewClaim(headers[nativeViewHeader]);
+    if (
+      view &&
+      (result.principal.kind !== "local" ||
+        (view.origin !== `http://${host}` && view.origin !== options.frontendOrigin))
+    )
+      return refuse("identity.origin", "The native Page source is outside this host's frontend.");
     const credential = deviceCredential(headers);
     const publicNavigation =
       navigation &&

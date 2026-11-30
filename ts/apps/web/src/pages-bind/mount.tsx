@@ -68,6 +68,8 @@ export function BindBody({ ctx }: { ctx: BindContext }) {
       setBinding(false);
     }
   };
+  const query = new URLSearchParams(page.query).toString();
+  const frameSrc = `/pages/${encodeURIComponent(slug)}/${query ? `?${query}` : ""}${page.fragment ? `#${page.fragment}` : ""}`;
   if (page.view)
     return (
       <>
@@ -82,10 +84,11 @@ export function BindBody({ ctx }: { ctx: BindContext }) {
           onBind={() => ctx.page.pose({ view: false }, "named")}
         />
         <iframe
+          key={frameSrc}
           data-page-viewer=""
           className="size-full flex-1"
           title={`Page ${slug}`}
-          src={`/pages/${encodeURIComponent(slug)}/?${new URLSearchParams(page.query)}${page.fragment ? `#${page.fragment}` : ""}`}
+          src={frameSrc}
         />
       </>
     );

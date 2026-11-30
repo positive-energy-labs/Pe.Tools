@@ -565,11 +565,12 @@ export function admitCrossing(
       destination.kind === "document" &&
       admitted.readConsent !== null &&
       sameRef(admitted.readConsent, destination);
+    if (reads) return null;
     return admitPage(
       admitted.slot,
       destination,
       admitted.door,
-      reads,
+      false,
       admitted.personPin ? { page: caller.page, target: admitted.personPin } : undefined,
     );
   }
@@ -660,6 +661,7 @@ export function mintPageDoor(
   humanBound: boolean,
   target: DocumentActTarget | null,
   boundScriptRead = false,
+  nativeRead: DocumentActTarget | null = null,
 ) {
   const caller: Caller = { kind: "page", page };
   const token = randomBytes(24).toString("base64url");
@@ -668,7 +670,8 @@ export function mintPageDoor(
     slot,
     door,
     // A declared rollback script can read a pinned opening even after its acquisition ends.
-    readConsent: (humanBound || boundScriptRead) && slot.kind === "pinned" ? target : null,
+    readConsent:
+      nativeRead ?? ((humanBound || boundScriptRead) && slot.kind === "pinned" ? target : null),
     personPin: humanBound && slot.kind === "pinned" ? target : null,
   });
   return {

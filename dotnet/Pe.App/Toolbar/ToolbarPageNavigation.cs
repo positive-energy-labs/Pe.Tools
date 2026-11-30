@@ -35,6 +35,14 @@ internal static class ToolbarPageNavigation {
         (source.PathAndQuery == destination.PathAndQuery && source.Fragment == destination.Fragment ||
          (MatchesOrigin(redirectedFrom, destination) && MatchesBindPage(source, destination)));
 
+    internal static bool MatchesPaneFrame(Uri shell, Uri frame) =>
+        MatchesOrigin(shell, frame) && MatchesBindPage(shell, frame);
+
+    internal static bool IsMountedPaneFrame(Uri frame, string proof, ulong version, ulong current, JObject? mounted) =>
+        version == current && (string?)mounted?["proof"] == proof &&
+        Uri.TryCreate((string?)mounted?["source"], UriKind.Absolute, out var source) &&
+        MatchesOrigin(source, frame) && source.PathAndQuery == frame.PathAndQuery;
+
     private static bool MatchesBindPage(Uri source, Uri destination) {
         if (source.AbsolutePath != Bind.Path || !IsCanonicalPage(destination) || source.Fragment != destination.Fragment ||
             ReadQuery(source) is not { } shell || ReadQuery(destination) is not { } expected) return false;
@@ -73,6 +81,9 @@ internal sealed class ToolbarFocusRequest(Uri destination) {
     private readonly TaskCompletionSource<bool> _readiness = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal Uri Destination { get; } = destination;
     internal Task<bool> Ready => this._readiness.Task;
+
+    internal static bool CanRestoreDrawing(bool foreground, nint webView, nint focused, Func<nint, nint, bool> isChild) =>
+        foreground && webView != 0 && (focused == webView || isChild(webView, focused));
 
     internal void Observe(Uri? current, bool available, bool ready) {
         if (!available || !ToolbarPageNavigation.MatchesDestination(current, this.Destination))

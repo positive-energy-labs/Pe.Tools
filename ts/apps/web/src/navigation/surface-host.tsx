@@ -26,19 +26,26 @@ import {
 import { useTitlebarArea } from "#/frame/measure";
 type NativeWindow = Window & {
   chrome?: {
-    webview?: NativeWebView;
+    webview?: NativeWebView & {
+      postMessage(message: { kind: "pe.focus-return" | "pe.pane-frame"; proof: string }): void;
+    };
   };
 };
-declare global {
-  interface Window {
-    /** Set by the Revit WebView before any script runs (`ToolbarWebViews`). */
-    __PE_SURFACE__?: unknown;
-  }
-}
-
-/** A Revit host names its surface; every other shell is read from the route and the display mode. */
-export function revitSurface(signal: unknown): "revit-strip" | "revit-pane" | null {
-  return signal === "revit-strip" || signal === "revit-pane" ? signal : null;
+function mountedPaneFrame() {
+  const frames = document.querySelectorAll<HTMLIFrameElement>("iframe[data-page-viewer]");
+  if (frames.length !== 1) return;
+  const frame = frames[0]!;
+  const doc = frame.contentDocument;
+  if (
+    frame.closest("[hidden], [inert]") ||
+    doc?.readyState !== "complete" ||
+    frame.src.split("#")[0] !== doc.URL.split("#")[0]
+  )
+    return;
+  const proof = doc.querySelector<HTMLMetaElement>(
+    'meta[name="pe-native-view"][data-surface="revit-pane"]',
+  )?.content;
+  if (proof) return { frame, proof };
 }
 
 export interface SurfaceHost {
@@ -141,13 +148,37 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   const browserArea = useTitlebarArea();
   const [pinned, syncPinned] = useState(false);
   const [native, setNative] = useState(false);
-  const [explicitSurface, setExplicitSurface] = useState<ReturnType<typeof revitSurface>>(null);
+  const [pane, setPane] = useState(false);
   const [nativeHistory, setNativeHistory] = useState<SurfaceHost["nativeHistory"]>(null);
   useEffect(() => {
     const webview = (window as NativeWindow).chrome?.webview;
     setNative(!!webview);
-    setExplicitSurface(revitSurface(window.__PE_SURFACE__));
+    const observeFrame = (event?: Event) => {
+      if (event && !(event.target instanceof HTMLIFrameElement)) return;
+      const mounted = mountedPaneFrame();
+      if (mounted) webview?.postMessage({ kind: "pe.pane-frame", proof: mounted.proof });
+    };
+    const relayFocus = (event: MessageEvent) => {
+      if (event.origin !== location.origin || event.data?.kind !== "pe.focus-return") return;
+      const mounted = mountedPaneFrame();
+      if (
+        mounted &&
+        event.source === mounted.frame.contentWindow &&
+        event.data.proof === mounted.proof
+      )
+        webview?.postMessage({ kind: "pe.focus-return", proof: mounted.proof });
+    };
     const syncNative = ({ data }: NativeMessageEvent) => {
+      if (
+        typeof data === "object" &&
+        data &&
+        "kind" in data &&
+        data.kind === "pe.pane-frame" &&
+        "proof" in data &&
+        data.proof &&
+        data.proof === mountedPaneFrame()?.proof
+      )
+        setPane(true);
       const parsed = nativeMessageSchema.safeParse(data);
       if (!parsed.success) return;
       if (parsed.data.type === "navigation-request") {
@@ -162,6 +193,11 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
       if (parsed.data.type === "panel-state") syncPinned(parsed.data.pinned);
     };
     webview?.addEventListener("message", syncNative);
+    if (webview) {
+      document.addEventListener("load", observeFrame, true);
+      window.addEventListener("message", relayFocus);
+      observeFrame();
+    }
     postRendererMessage(webview, { type: "chrome-ready" });
     const media = matchMedia("(display-mode: standalone)");
     const syncMode = () => setStandalone(media.matches);
@@ -169,14 +205,21 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
     media.addEventListener("change", syncMode);
     return () => {
       webview?.removeEventListener("message", syncNative);
+      document.removeEventListener("load", observeFrame, true);
+      window.removeEventListener("message", relayFocus);
       media.removeEventListener("change", syncMode);
     };
   }, []);
   const titlebarArea = native || shell === "tray" ? null : browserArea;
   const overlay = titlebarArea !== null;
   const open = useCallback(openFullWindow, []);
-  const surface: AppSurface =
-    explicitSurface ?? (shell === "tray" ? "tray" : standalone || overlay ? "pwa" : "web");
+  const surface: AppSurface = pane
+    ? "revit-pane"
+    : shell === "tray"
+      ? "tray"
+      : standalone || overlay
+        ? "pwa"
+        : "web";
   const local = SURFACE_SHELLS[surface].routes !== "all";
   const localHref = useRouterState({ select: (state) => (local ? state.location.href : "") });
   useEffect(() => {

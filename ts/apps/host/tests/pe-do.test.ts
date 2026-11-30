@@ -358,14 +358,25 @@ describe("Page focus return", () => {
     expect(native).toHaveLength(2);
   });
 
-  it("a framed Page tells its same-origin parent, never native", () => {
-    const { window, document, native, parent } = page(() => undefined, { framed: true });
-    document.body.dispatchEvent(
-      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-    );
-    expect(native).toEqual([]);
-    expect(parent).toEqual([
-      { message: { kind: "pe.focus-return" }, origin: "http://127.0.0.1:5180" },
-    ]);
-  });
+  it.each([false, true])(
+    "a framed Page tells its same-origin parent (admitted: %s)",
+    (admitted) => {
+      const { window, document, native, parent } = page(() => undefined, {
+        framed: true,
+        html: admitted
+          ? '<meta name="pe-native-view" data-surface="revit-pane" content="signed">'
+          : "",
+      });
+      document.body.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+      expect(native).toEqual([]);
+      expect(parent).toEqual([
+        {
+          message: { kind: "pe.focus-return", ...(admitted ? { proof: "signed" } : {}) },
+          origin: "http://127.0.0.1:5180",
+        },
+      ]);
+    },
+  );
 });

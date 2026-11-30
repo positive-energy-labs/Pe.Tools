@@ -28,18 +28,30 @@ internal sealed class WebViewPaneHost(ToolbarWebViews owner) : IDockablePaneProv
         using (var pane = application.GetDockablePane(PaneId))
             if (!pane.IsShown()) pane.Show();
         if (this._page is null) {
-            this._page = new ToolbarPageView(owner, "revit-pane");
+            this._page = new ToolbarPageView(owner);
             this._root.Children.Add(this._page);
         }
         var page = this._page;
-        if (page.IsReadyFor(destination)) return true;
-        var mounted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        void Settled(bool ready) => mounted.TrySetResult(ready);
+        var isPage = ToolbarPageNavigation.IsCanonicalPage(destination);
+        var target = owner.Opening?.Target;
+        bool CurrentTarget() => !isPage || (target is not null && owner.IsContentTarget(target));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var settled = new TaskCompletionSource<ulong?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Settled(bool ready) => settled.TrySetResult(ready ? page.NavigationVersion : null);
         page.NavigationSettled += Settled;
         try {
-            page.Navigate(destination);
-            return await mounted.Task.WaitAsync(TimeSpan.FromSeconds(10)) &&
-                !this._disposed && page.IsReadyFor(destination);
+            if (page.IsReadyFor(destination) && (!isPage || await page.HasMountedPage().WaitAsync(timeout.Token)))
+                return CurrentTarget();
+            if (this._disposed || !CurrentTarget()) return false;
+            page.Navigate(destination, reloadPage: isPage);
+            if (await settled.Task.WaitAsync(timeout.Token) is not { } version) return false;
+            while (page.NavigationVersion == version && page.IsReadyFor(destination) && CurrentTarget()) {
+                if (!isPage || await page.HasMountedPage().WaitAsync(timeout.Token)) return CurrentTarget();
+                await Task.Delay(100, timeout.Token);
+            }
+            return false;
+        } catch (OperationCanceledException) when (timeout.IsCancellationRequested) {
+            return false;
         } finally {
             page.NavigationSettled -= Settled;
         }

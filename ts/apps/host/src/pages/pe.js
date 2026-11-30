@@ -120,7 +120,7 @@
   }
   /*pe:offline-state:end*/
 
-  // The serving host writes `{ header, query, service }` here (pages-route), so the page names the runtime that
+  // The serving host writes its request markers here, so the page names the runtime that
   // served it, like the web app's `hostFetch`: a host that later takes over the port refuses this copy.
   const RUNTIME = /*pe:runtime*/ null;
   if (!RUNTIME) throw new Error("pe.js was not served by a Pe host; load it from /pages/pe.js");
@@ -153,6 +153,15 @@
     return fetch(input, { ...init, headers: h });
   };
   const client = /*pe:client*/ null;
+  const nativeView =
+    typeof document === "undefined"
+      ? null
+      : document.querySelector?.('meta[name="pe-native-view"]');
+  const nativeProof = nativeView?.getAttribute("content");
+  const nativeRequest = nativeProof
+    ? { headers: { [RUNTIME.nativeViewHeader]: nativeProof } }
+    : undefined;
+  const pageResponse = (door, body) => client.response(door, pageInput(body), nativeRequest);
   // EventSource cannot send headers: the runtime rides the query, as the web app's `runtimeStreamUrl` does.
   const streamUrl = (path) => {
     const url = new URL(path, location.href);
@@ -289,9 +298,7 @@
 
   /** The host's reading of this page's default slot: binding, resolution, document, and what a write would do. */
   const readTarget = async () => {
-    const reading = await json(
-      await whenDiscovered(() => client.response("page.target", pageInput())),
-    );
+    const reading = await json(await whenDiscovered(() => pageResponse("page.target")));
     pe.doc = reading.document;
     return reading;
   };
@@ -311,9 +318,9 @@
     const reading = await readTarget();
     if (reading.resolution.kind === "resolved") return pe.doc;
     const code = reading.resolution.reason || reading.resolution.kind;
+    const guidance = nativeProof ? "Reopen the Revit Page." : "Bind it from the chip.";
     const error = new Error(
-      reading.resolution.message ||
-        `pe.target: this page's binding names no one document (${code}). Bind it from the chip.`,
+      reading.resolution.message || `pe.target: this Page names no document (${code}). ${guidance}`,
     );
     Object.assign(error, { name: "PeTargetRefusal", code, resolution: reading.resolution });
     banner(error.message);
@@ -361,7 +368,10 @@
       const stream = new EventSource(
         streamUrl(
           client.url("resources.stream", {
-            query: { keys: JSON.stringify([{ kind: "page-target", slug: pe.slug }]) },
+            query: {
+              keys: JSON.stringify([{ kind: "page-target", slug: pe.slug }]),
+              [RUNTIME.nativeViewQuery]: nativeProof || undefined,
+            },
           }),
         ),
       );
@@ -405,39 +415,26 @@
 
   /** Run a read on the bound document (`/pages/<slug>/call`). A mutation is refused here by the host; use `pe.do`. */
   pe.read = async (key, request = {}, expectedDocument) =>
-    json(
-      await whenDiscovered(() =>
-        client.response("page.call", pageInput({ key, request, expectedDocument })),
-      ),
-    );
+    json(await whenDiscovered(() => pageResponse("page.call", { key, request, expectedDocument })));
 
   /** One act as this page (`/pages/<slug>/act`), waited until its receipt settles; answers the settled row. */
   const act = async (key, input, expectedDocument, mode, canOpen = () => true) => {
-    // Native WebViews set the window signal before Page scripts run. Shells can pass ?surface=.
-    const declared = window.__PE_SURFACE__ ?? new URLSearchParams(location.search).get("surface");
-    const surface = ["revit-strip", "revit-pane", "web", "pwa", "tray"].includes(declared)
-      ? declared
-      : "web";
     const outcome = await json(
       await sendAct(() =>
-        client.response(
-          "page.act",
-          pageInput({
-            key,
-            input,
-            expectedDocument,
-            mode,
-            surface,
-            id: crypto.randomUUID(),
-          }),
-        ),
+        pageResponse("page.act", {
+          key,
+          input,
+          expectedDocument,
+          mode,
+          id: crypto.randomUUID(),
+        }),
       ),
     );
     if (outcome.kind === "refused")
       throw Object.assign(new Error(outcome.reason), { refusal: outcome });
     if (outcome.kind === "opened") {
       if (canOpen()) {
-        if (surface === "revit-strip") {
+        if (nativeProof && nativeView.getAttribute("data-surface") === "revit-strip") {
           const native = window.top === window && window.chrome?.webview;
           const id = crypto.randomUUID();
           const opened =
@@ -466,7 +463,7 @@
             }));
           if (!opened) throw Error("The Revit pane could not open this destination.");
         } else {
-          (surface === "web" ? window.top : window).location.assign(outcome.destination.href);
+          window.top.location.assign(outcome.destination.href);
         }
       }
       return { state: "succeeded", result: outcome };
@@ -494,7 +491,7 @@
     if (key.includes(":") && !key.startsWith("op:"))
       return act(key, input, expectedDocument, undefined, canOpen);
     const r = await whenDiscovered(() =>
-      client.response("page.call", pageInput({ key, request: input, expectedDocument })),
+      pageResponse("page.call", { key, request: input, expectedDocument }),
     );
     if (r.ok) return { state: "succeeded", result: await json(r) };
     const wire = await r.json().catch(() => null);
@@ -792,7 +789,7 @@
    * Focus (toolbar contract 8). A click that does not type hands the keyboard back to Revit's drawing, so the
    * next shortcut (VV) reaches the model. A top-level WebView Page tells its native host; a framed Page tells its
    * same-origin parent, which forwards only messages from a frame it hosts. Native checks the sender, that Revit
-   * is foreground and that focus is still in its strip, so another app's window is never touched; in a browser
+   * is foreground and that focus is still in its WebView, so another app's window is never touched; in a browser
    * the message has no listener. A click on a field (or inside `[data-pe-keep-focus]`) keeps focus in the Page;
    * a keyboard flow returns with Escape, or when a `<pe-do>` settles while nothing editable holds focus.
    */
@@ -811,13 +808,18 @@
   /** Hand the keyboard back to the host's drawing window, when one is listening. */
   pe.focusReturn = () => {
     if (window.top === window) window.chrome?.webview?.postMessage({ kind: FOCUS_RETURN });
-    else window.parent.postMessage({ kind: FOCUS_RETURN }, location.origin);
+    else
+      window.parent.postMessage(
+        { kind: FOCUS_RETURN, ...(nativeProof ? { proof: nativeProof } : {}) },
+        location.origin,
+      );
   };
   const focusSettled = () => {
     if (document.hasFocus?.() && !keepsFocus(document.activeElement)) pe.focusReturn();
   };
   if (typeof document !== "undefined" && document.addEventListener) {
     window.addEventListener("message", (event) => {
+      if (nativeView?.getAttribute("data-surface") === "revit-pane") return;
       if (event.origin !== location.origin || event.data?.kind !== FOCUS_RETURN) return;
       if ([...document.querySelectorAll("iframe")].some((f) => f.contentWindow === event.source))
         pe.focusReturn();
