@@ -62,7 +62,7 @@ test("the Page skills name every door in the pe.js header", async () => {
   expect(doors).toContain("reading");
   const taught = skill("make-page") + skill("build-pod");
   for (const door of doors) expect(taught, `pe.${door}`).toContain(`pe.${door}`);
-  expect(skill("make-page")).toContain("no pe.js door reads another Page's log");
+  expect(skill("make-page")).toContain("No pe.js door reads another Page's log");
 });
 
 // Documentation is bundled without a host-source dependency. Compare its words with the owning
@@ -72,6 +72,7 @@ test("Page skills carry the source contract, not just door names", async () => {
   const plain = (text: string) => text.replace(/`/g, "").replace(/\s+/g, " ").trim();
   const taught = plain(skill("make-page") + skill("build-pod"));
   // Mutants: an exported pe.untaught = async () => {}, or a changed script option/default.
+  const lower = taught.toLowerCase();
   for (const [, door] of pe.matchAll(/pe\.(\w+) = (?:async )?\(/g)) {
     if (["kernel", "describe"].includes(door!)) continue; // explicit retired refusals
     expect(taught, `exported pe.${door}`).toContain(`pe.${door}`);
@@ -83,16 +84,17 @@ test("Page skills carry the source contract, not just door names", async () => {
   const stateOptions = pe.match(/const (\{ reduce, base, render .*? \}) = options/)![1]!;
   expect(taught).toContain(stateOptions);
   // Mutants: change the documented target shape, refusal, or script result contract.
-  for (const marker of ["The document this page's binding names, as the host", "Run C# in Revit"]) {
+  // A Page's document is its address's (ADR 0062): the pe.target and pe.doc comments are taught as written.
+  for (const marker of [
+    "The document of this Page's address:",
+    "The document key of this Page's address",
+    "Run C# in Revit",
+  ]) {
     const start = pe.indexOf(marker);
     expect(start, marker).toBeGreaterThanOrEqual(0);
     const comment = plain(pe.slice(start, pe.indexOf("*/", start)).replace(/^\s*\* ?/gm, ""));
     if (marker.startsWith("Run C#")) {
       expect(taught).toContain(comment.slice(comment.indexOf("input is one JSON object")));
-    } else expect(taught).toContain(comment);
+    } else expect(lower).toContain(comment.toLowerCase());
   }
-  const shape = pe.match(/The bound document `(.*?)`, after `pe.target\(\)`/)![1]!;
-  expect(plain(skill("make-page"))).toContain(
-    `pe.doc: The bound document ${shape}, after pe.target().`,
-  );
 });

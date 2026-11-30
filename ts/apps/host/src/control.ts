@@ -210,7 +210,7 @@ export function pageLoadOf(token: string | undefined, now = Date.now()): PageLoa
 }
 
 /** The write door of a page key: the inverse of `pageKeyOf`. */
-export const pageActDoor = (page: string) => {
+const pageActDoor = (page: string) => {
   const ref = parseContributionKey(page);
   if (ref?.kind !== "page") throw Error(`'${page}' is not a Page key`);
   return ref.packageId === "pages"
@@ -424,7 +424,6 @@ const sources: Sources = {
 };
 /** Bound at boot: acquisition evidence and the run registry. */
 export const bindControl = (bound: Partial<Sources>) => void Object.assign(sources, bound);
-export const documentAcquisition = (lifetime: DocumentActTarget) => sources.acquired(lifetime);
 export const subscribeRunChanges = (listener: () => void) =>
   sources.runs?.subscribe(listener) ?? (() => {});
 export const assertRunAdmission = (origin: Origin) => {

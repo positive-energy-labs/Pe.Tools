@@ -132,7 +132,7 @@
     /** The whole record of the last script run: `{ status, diagnostics, output, artifacts, data, … }`. */
     lastRun: null,
   };
-  /** The document key of this Page's address (ADR 0062), or null. It never changes while the Page runs. */
+  /** The document key of this Page's address (the target in its URL), or null for a Page opened on no document; every door request sends it. */
   const target = new URLSearchParams(location.search).get("target");
   Object.defineProperty(pe, "doc", { value: target, enumerable: true });
   const pageInput = (body) => ({
@@ -312,7 +312,7 @@
     return body;
   };
 
-  /** The address's document as the host resolves it now: `{ title, kind }`, or null when the Page names none. */
+  /** The document of this Page's address: `{ title, kind }`, or null. */
   pe.target = async () => {
     if (target === null) return null;
     const { document } = await pe.read("revit.context.summary");
