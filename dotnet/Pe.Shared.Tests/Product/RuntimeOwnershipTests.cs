@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -71,24 +72,33 @@ namespace Pe.Revit.Tests {
         private static IEnumerable<TestCaseData> StateTreeRows() => Rows("stateTree", 3);
 
         // The same table TS codes to. Every disk fact is injected, so no row reads this machine's drives.
-        // No home reads a marker: the firm folder and the pointer's project folder need only exist.
+        // No home reads a marker (ADR 0063); the project home is AcceptProjectHome over the row's entries.
         [TestCaseSource(nameof(HomeRows))]
         public void Homes_match_the_shared_fixture(JsonElement row) {
             var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
             string? Text(string name) => row.GetProperty(name).GetString()?.Replace("%DOCUMENTS%", documents);
             string[] Texts(JsonElement list) => list.EnumerateArray().Select(item => item.GetString()!.Replace("%DOCUMENTS%", documents)).ToArray();
             var existing = Texts(row.GetProperty("existing"));
+            var files = Texts(row.GetProperty("files"));
             var links = row.GetProperty("links").EnumerateObject().Select(link => link.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            // The TS twin (factsOf) reads the same columns the same way: a folder above a listed one exists too.
+            HomeEntry EntryOf(string path) =>
+                links.Contains(path) ? HomeEntry.Link
+                : files.Contains(path) ? HomeEntry.File
+                : existing.Any(folder => folder == path || folder.StartsWith(path + "\\", StringComparison.Ordinal)) ? HomeEntry.Directory
+                : HomeEntry.Missing;
 
             var homes = ProductPathing.Homes(
                 row.GetProperty("productHome").GetString(), row.GetProperty("sharedRoot").GetString(),
                 directory => existing.Contains(directory),
-                links.Contains,
+                EntryOf,
                 row.GetProperty("pointer").GetString());
+            var refusal = ProductPathing.AcceptProjectHome(row.GetProperty("pointer").GetString(), homes.Firm, EntryOf).Refusal;
 
             Assert.Multiple(() => {
                 Assert.That(homes.User, Is.EqualTo(Text("user")), "user");
                 Assert.That(homes.Project, Is.EqualTo(Text("project")), "project");
+                Assert.That(Kebab(refusal), Is.EqualTo(Text("refusal")), "refusal");
                 Assert.That(homes.Firm, Is.EqualTo(Text("firm")), "firm");
                 Assert.That(homes.SharedDriveRoot, Is.EqualTo(Text("sharedDriveRoot")), "sharedDriveRoot");
                 Assert.That(homes.List, Is.EqualTo(Texts(row.GetProperty("homes"))), "homes");
@@ -97,6 +107,9 @@ namespace Pe.Revit.Tests {
                 Assert.That(homes.FirmKeysPath, Is.EqualTo(Text("firmKeys")), "firmKeys");
             });
         }
+
+        private static string? Kebab(ProjectHomeRefusal? refusal) =>
+            refusal is null ? null : Regex.Replace(refusal.Value.ToString(), "(?<=[a-z])(?=[A-Z])", "-").ToLowerInvariant();
 
         // Freeze shape 7: every homes folder sits under <state root>\state, the one folder an MSI upgrade keeps.
         // Mutant, run red once: hang Runs off the state root's parent (`RunsPath` from `this.RootPath` to

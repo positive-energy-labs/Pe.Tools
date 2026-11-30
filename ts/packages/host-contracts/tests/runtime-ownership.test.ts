@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { productInstallLayout } from "../src/contracts/product.ts";
 import {
+  acceptProjectHome,
   documentsUserRoot,
   firmHome,
   firmKeysPath,
@@ -42,8 +43,10 @@ const fixture = JSON.parse(
     productHome: string | null;
     sharedRoot: string | null;
     existing: string[];
+    files: string[];
     links: Record<string, string>;
     pointer: string | null;
+    refusal: string | null;
     user: string;
     project: string | null;
     firm: string | null;
@@ -89,16 +92,22 @@ test.each(fixture.stateRoots)("state root: $name", (row) => {
   }
 });
 
-const factsOf = (row: (typeof fixture.homes)[number]): HomeFacts => ({
-  exists: (folder) => row.existing.includes(folder),
-  // A folder's real path replaces a link prefix with its target; the C# twin refuses the link.
-  real: (folder) =>
-    Object.entries(row.links).reduce(
-      (path, [link, target]) =>
-        path === link || path.startsWith(`${link}\\`) ? target + path.slice(link.length) : path,
-      folder,
-    ),
-});
+// The C# twin (RuntimeOwnershipTests.EntryOf) reads the same columns the same way.
+const factsOf = (row: (typeof fixture.homes)[number]): HomeFacts => {
+  const entry = (path: string) =>
+    path in row.links
+      ? "link"
+      : row.files.includes(path)
+        ? "file"
+        : row.existing.some((folder) => folder === path || folder.startsWith(`${path}\\`))
+          ? "directory"
+          : "missing";
+  return {
+    exists: (folder) => row.existing.includes(folder),
+    entry,
+    real: (folder) => (entry(folder) === "directory" ? folder : null),
+  };
+};
 
 test.each(fixture.homes)("homes: $name", (row) => {
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", row.productHome ?? undefined);
@@ -111,6 +120,8 @@ test.each(fixture.homes)("homes: $name", (row) => {
   expect(list.map((home) => home.root)).toEqual(row.homes.map(at));
   expect(of("user")).toBe(at(row.user));
   expect(of("project")).toBe(row.project);
+  const accepted = acceptProjectHome(row.pointer, firmHome(facts).root, facts);
+  expect(accepted.kind === "refused" ? accepted.reason : null).toBe(row.refusal);
   expect(of("firm")).toBe(row.firm);
   expect(firmHome(facts).root).toBe(row.firm);
   expect(sharedDriveRoot(facts)).toBe(row.sharedDriveRoot);

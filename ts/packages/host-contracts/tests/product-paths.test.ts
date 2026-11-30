@@ -46,7 +46,9 @@ test("under a test run no content home may resolve outside the temp directory", 
     delete process.env[homeVariable];
     expect(() => userRoot()).toThrow("Test isolation"); // the unset override is the real Documents home
     process.env[productPathNames.sharedRootVariable] = "S:\Pe.Tools";
-    expect(() => firmHome({ exists: () => true, real: (path) => path })).toThrow("Test isolation");
+    expect(() =>
+      firmHome({ exists: () => true, real: (path) => path, entry: () => "missing" }),
+    ).toThrow("Test isolation");
   } finally {
     delete process.env[productPathNames.sharedRootVariable];
     if (original === undefined) delete process.env[homeVariable];
@@ -66,7 +68,11 @@ test("firm resolution uses Settings, else the literal default folder", async () 
   const prior = homesConfigPath();
   const chosen = join(root, "firm");
   let present = new Set([defaultFirmHome]);
-  const facts = { exists: (path: string) => present.has(path), real: (path: string) => path };
+  const facts = {
+    exists: (path: string) => present.has(path),
+    real: (path: string) => path,
+    entry: () => "missing" as const,
+  };
   try {
     useHomesConfig(file);
     expect(firmHome(facts).root).toBe(defaultFirmHome);
@@ -100,6 +106,7 @@ test("homes.json names the user home; a homes.json that does not validate is rep
   const facts = {
     exists: (path: string) => path === defaultFirmHome,
     real: (path: string) => path,
+    entry: () => "missing" as const,
   };
   try {
     useHomesConfig(file);

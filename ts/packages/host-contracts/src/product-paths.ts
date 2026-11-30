@@ -9,9 +9,9 @@
  * names, accepted only when that project folder exists; no file inside it decides.
  */
 import { execFile, execFileSync } from "node:child_process";
-import { stat, realpath } from "node:fs/promises";
+import { lstat, stat, realpath } from "node:fs/promises";
 import { promisify } from "node:util";
-import { readFileSync, statSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, statSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, isAbsolute, sep } from "node:path";
 import { productIdentity, productPathNames } from "./contracts/product.ts";
@@ -127,12 +127,23 @@ export function documentsUserRoot(): string {
 export type HomeTier = "user" | "project" | "firm";
 export type Home = { readonly tier: HomeTier; readonly root: string };
 
+/** What one path is, read without following a link at that path. */
+export type HomeEntry = "missing" | "directory" | "file" | "link" | "unreadable";
+
 /** What the resolver reads from the machine. A test, and the fixture shared with C#, supply their own. */
 export type HomeFacts = {
+  /** The firm home rule: the folder is a directory, links followed. */
   readonly exists: (folder: string) => boolean;
-  /** The folder's path with every link resolved; null when it cannot be resolved. */
+  /** The entry at a path itself (a junction or symlink is `link`, never followed). */
+  readonly entry: (path: string) => HomeEntry;
+  /** The folder's canonical path with every link resolved; null when it cannot be resolved. */
   readonly real: (folder: string) => string | null;
 };
+
+const entryOf = (info: { isSymbolicLink(): boolean; isDirectory(): boolean }): HomeEntry =>
+  info.isSymbolicLink() ? "link" : info.isDirectory() ? "directory" : "file";
+const failedEntry = (error: unknown): HomeEntry =>
+  missingHomePath(error) ? "missing" : "unreadable";
 
 export const machineFacts = (): HomeFacts => ({
   exists: (folder) => {
@@ -142,6 +153,13 @@ export const machineFacts = (): HomeFacts => ({
       return statSync(folder).isDirectory();
     } catch {
       return false;
+    }
+  },
+  entry: (path) => {
+    try {
+      return entryOf(lstatSync(path));
+    } catch (error) {
+      return failedEntry(error);
     }
   },
   real: (folder) => {
@@ -196,77 +214,137 @@ const stableProjectSegment = (segment: string) =>
   !segment.endsWith(".") &&
   !/[\\:<>"|?*\p{Cc}]/u.test(segment);
 
+/** Why a pointer names no project home. The C# twin (`ProductPathing.ProjectHomeRefusal`) names the same set. */
+export type ProjectHomeRefusal =
+  | "no-pointer"
+  | "no-firm-home"
+  | "invalid-pointer"
+  | "project-missing"
+  | "outside-shared-root"
+  | "child-file"
+  | "child-link"
+  | "child-unreadable"
+  | "firm-alias";
+
 /**
- * The project home a model's pointer names: `<shared drive root>\<pointer>\Pe.Tools`, accepted
- * only when the project folder `<shared drive root>\<pointer>` exists and is really there: its real
- * path is the pointer under the shared drive root's real path, so no link along the way leads out.
- * The pointer is the only source of truth (ADR 0063: no marker file is read). It is model data, so
- * it is untrusted: anything else is unbound, never a throw. `Pe.Tools` itself need not exist yet
- * (the first write into the home creates it); when it exists, its real path must be
- * `<pointer>/Pe.Tools` under the same root, so the home folder is no link out either.
+ * Whether a pointer names a project home. `root` is `<shared drive root>\<pointer>\Pe.Tools`;
+ * `identity` is its canonical path (the real project folder plus `Pe.Tools`), which exists before
+ * the child does and stays the same once it is created.
  */
+export type ProjectHomeAcceptance =
+  | { readonly kind: "bound"; readonly root: string; readonly identity: string }
+  | { readonly kind: "refused"; readonly reason: ProjectHomeRefusal };
+
+const refused = (reason: ProjectHomeRefusal): ProjectHomeAcceptance => ({
+  kind: "refused",
+  reason,
+});
+const samePath = (a: string, b: string) =>
+  process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+
+/** Every path {@link acceptProjectHome} reads, so an async reader can gather them first. */
+function projectHomePaths(pointer: string, firm: string): string[] {
+  const base = sharedDriveRootOf(firm)!;
+  const segments = pointer.split("/");
+  const folders = segments.map((_, depth) => join(base, ...segments.slice(0, depth + 1)));
+  return [...folders, join(folders.at(-1)!, productIdentity.productName)];
+}
+
+/**
+ * THE project-home rule (ADR 0063), the one owner every caller goes through: the picker before
+ * the native pointer write, every read resolver, the settings write door and the settings
+ * identity. The pointer is the only source of truth, and it is untrusted model data:
+ * - it is a relative path of stable segments under the shared drive root (the firm home's grandparent);
+ * - every folder from the root down to the project folder is a real directory, not a link;
+ * - `Pe.Tools` is absent (the first write creates it) or a real directory, never a file, a link
+ *   (dangling or not) or an unreadable entry;
+ * - it is not the firm home.
+ * Never throws: every failure is a named refusal.
+ */
+export function acceptProjectHome(
+  pointer: string | null | undefined,
+  firm: string | null,
+  facts: Pick<HomeFacts, "entry" | "real">,
+): ProjectHomeAcceptance {
+  if (!pointer) return refused("no-pointer");
+  if (!firm || !sharedDriveRootOf(firm)) return refused("no-firm-home");
+  const segments = pointer.split("/");
+  if (segments.some((segment) => !stableProjectSegment(segment))) return refused("invalid-pointer");
+  const paths = projectHomePaths(pointer, firm);
+  const root = insideTestRoot(paths.at(-1)!);
+  for (const folder of paths.slice(0, -1)) {
+    const entry = facts.entry(folder);
+    if (entry === "link") return refused("outside-shared-root");
+    if (entry !== "directory") return refused("project-missing");
+  }
+  const child = facts.entry(root);
+  if (child !== "missing" && child !== "directory") return refused(`child-${child}` as const);
+  if (samePath(root, firm)) return refused("firm-alias");
+  const folder = facts.real(dirname(root));
+  if (!folder) return refused("project-missing");
+  return { kind: "bound", root, identity: join(folder, productIdentity.productName) };
+}
+
+/** What a person reads when {@link acceptProjectHome} refuses `pointer`: the picker and every reader. */
+export function projectHomeRefusalText(
+  reason: ProjectHomeRefusal,
+  pointer?: string | null,
+): string {
+  const named = `No project home: the model names "${pointer}"`;
+  switch (reason) {
+    case "no-pointer":
+      return "No project home: this model names none, or no model is the target.";
+    case "no-firm-home":
+      return `${named} relative to the shared drive root, which cannot be resolved because no firm home was found.`;
+    case "invalid-pointer":
+      return `${named}, which is not a folder path under the shared drive root.`;
+    case "project-missing":
+      return `${named}, and no such project folder exists under the shared drive root.`;
+    case "outside-shared-root":
+      return `${named}, and a link on the way leads out of the shared drive root.`;
+    case "child-file":
+    case "child-link":
+    case "child-unreadable":
+      return `${named}, and its ${productIdentity.productName} entry is ${{ "child-file": "a file", "child-link": "a link", "child-unreadable": "unreadable" }[reason]}; it must be a plain folder or absent.`;
+    case "firm-alias":
+      return `${named}, and its ${productIdentity.productName} folder is the firm home.`;
+  }
+}
+
+/** {@link acceptProjectHome} against this machine, with the firm home as resolved now. */
+export const projectHomeAcceptance = (
+  pointer: string | null | undefined,
+  facts?: HomeFacts,
+): ProjectHomeAcceptance =>
+  acceptProjectHome(pointer, firmHome(facts).root, facts ?? machineFacts());
+
+/** {@link acceptProjectHome} with its facts read asynchronously first; any read failure is a refusal. */
+export async function acceptProjectHomeAsync(
+  pointer: string | null | undefined,
+  firm: string | null,
+): Promise<ProjectHomeAcceptance> {
+  const paths =
+    pointer && firm && sharedDriveRootOf(firm) && pointer.split("/").every(stableProjectSegment)
+      ? projectHomePaths(pointer, firm)
+      : [];
+  const read = await Promise.all(
+    paths.map(async (path) => {
+      const entry = await lstat(path).then(entryOf, failedEntry);
+      const real = entry === "directory" ? await realpath(path).catch(() => null) : null;
+      return [path, { entry, real }] as const;
+    }),
+  );
+  const known = new Map(read);
+  return acceptProjectHome(pointer, firm, {
+    entry: (path) => known.get(path)?.entry ?? "missing",
+    real: (path) => known.get(path)?.real ?? null,
+  });
+}
+
+/** The project home a model's pointer names, or null; see {@link acceptProjectHome}. */
 export function projectHome(pointer: string | null | undefined, facts?: HomeFacts): string | null {
-  const firm = firmHome(facts).root;
-  const root = projectCandidate(pointer, firm);
-  if (!root) return null;
-  const { exists, real } = facts ?? machineFacts();
-  const folder = dirname(insideTestRoot(root));
-  const base = real(sharedDriveRootOf(firm)!);
-  // `Pe.Tools` need not exist yet; when it does, it must not be a link out either.
-  return exists(folder) &&
-    reallyAt(pointer!, base, real(folder)) &&
-    (!exists(root) || reallyAt(homePointer(pointer!), base, real(root)))
-    ? root
-    : null;
-}
-
-/** The home folder's own pointer: the project pointer plus its `Pe.Tools` child. */
-const homePointer = (pointer: string) => `${pointer}/${productIdentity.productName}`;
-
-/**
- * The real project folder is the pointer under the real shared drive root (the rule
- * `bindProjectFolder` applies when the pointer is set). Windows paths compare without case, as the
- * C# twin does.
- */
-function reallyAt(pointer: string, base: string | null, folder: string | null): boolean {
-  const found = base && folder && portableProjectPath(base, folder);
-  return (
-    !!found &&
-    (process.platform === "win32"
-      ? found.toLowerCase() === pointer.toLowerCase()
-      : found === pointer)
-  );
-}
-
-/** The async form of the project-folder check; any read failure is unbound, as for the firm home. */
-async function projectFolderAt(pointer: string, firm: string, root: string): Promise<boolean> {
-  const folder = dirname(root);
-  const read = (path: string) => realpath(path).catch(() => null);
-  const directory = (path: string) =>
-    stat(path).then(
-      (info) => info.isDirectory(),
-      () => false,
-    );
-  const [present, base, real, homePresent, home] = await Promise.all([
-    directory(folder),
-    read(sharedDriveRootOf(firm)!),
-    read(folder),
-    directory(root),
-    read(root),
-  ]);
-  return (
-    present &&
-    reallyAt(pointer, base, real) &&
-    (!homePresent || reallyAt(homePointer(pointer), base, home))
-  );
-}
-
-function projectCandidate(pointer: string | null | undefined, firm: string | null): string | null {
-  const base = sharedDriveRootOf(firm);
-  const segments = pointer?.split("/") ?? [];
-  if (!base || !segments.length || segments.some((segment) => !stableProjectSegment(segment)))
-    return null;
-  return join(base, ...segments, productIdentity.productName);
+  const accepted = projectHomeAcceptance(pointer, facts);
+  return accepted.kind === "bound" ? accepted.root : null;
 }
 
 /** Cold document binding uses the already resolved firm home; it never probes drives. */
@@ -276,11 +354,9 @@ export async function resolveProjectHome(
   signal?: AbortSignal,
 ): Promise<string | null> {
   signal?.throwIfAborted();
-  const root = projectCandidate(pointer, firm);
-  if (!root) return null;
-  const present = await projectFolderAt(pointer, firm!, root);
+  const accepted = await acceptProjectHomeAsync(pointer, firm);
   signal?.throwIfAborted();
-  return present ? root : null;
+  return accepted.kind === "bound" ? accepted.root : null;
 }
 
 export type HomesInput = {
@@ -374,10 +450,6 @@ export async function resolveHomes(
     }
     return path;
   };
-  const projectFolder = async (pointer: string, firm: string, root: string) => {
-    const path = dirname(await check(root));
-    return track(path, () => projectFolderAt(pointer, firm, root));
-  };
   const override = toldHome("user")?.path;
   if (!override && !cached) {
     cached =
@@ -417,9 +489,13 @@ export async function resolveHomes(
   const result = new Map<string, Home[]>();
   await Promise.all(
     ["", ...pointers].map(async (pointer) => {
-      const candidate = projectCandidate(pointer, firm);
-      const project =
-        candidate && (await projectFolder(pointer, firm!, candidate)) ? candidate : null;
+      const accepted =
+        pointer && firm
+          ? await track(join(sharedDriveRootOf(firm) ?? firm, pointer), () =>
+              acceptProjectHomeAsync(pointer, firm),
+            )
+          : null;
+      const project = accepted?.kind === "bound" ? await check(accepted.root) : null;
       result.set(pointer, [
         { tier: "user", root: user },
         ...(project ? [{ tier: "project" as const, root: project }] : []),

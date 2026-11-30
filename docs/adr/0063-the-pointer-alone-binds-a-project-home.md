@@ -8,7 +8,13 @@ A project home needed two facts to agree: the model's `_PE_ProjectHome` pointer 
 
 ## Decision
 
-1. **The document's pointer is the only source of truth.** The project home is `<shared drive root>\<pointer>\Pe.Tools`. It is bound when the pointer is a valid relative path, the project folder `<shared drive root>\<pointer>` exists, and that folder is really there: its real path is the pointer under the shared drive root's real path, so no junction or symlink on the way leads out (TS compares real paths; C# refuses any reparse point on the way down). When `Pe.Tools` exists, the same holds for it: its real path is `<pointer>/Pe.Tools` under the root. Like the firm home's check, any failure to read the folder leaves it unbound. `Pe.Tools` itself need not exist; the first write into the home creates it. No file in the folder is read to decide.
+1. **The document's pointer is the only source of truth, judged by one rule.** The project home is `<shared drive root>\<pointer>\Pe.Tools`. One function decides it, `acceptProjectHome` in `ts/packages/host-contracts/src/product-paths.ts`, mirrored by `ProductPathing.AcceptProjectHome` in C# and asserted by both from `runtime-ownership.fixture.json`. It binds when:
+   - the pointer is a relative path of stable segments;
+   - every folder from the shared drive root down to the project folder exists and is a directory, not a junction or symlink;
+   - `Pe.Tools` is absent (the first write into the home creates it) or a directory, never a file, a link (dangling or not) or an unreadable entry;
+   - and `Pe.Tools` is not the firm home.
+
+   Otherwise it returns a named refusal (`no-pointer`, `no-firm-home`, `invalid-pointer`, `project-missing`, `outside-shared-root`, `child-file`, `child-link`, `child-unreadable`, `firm-alias`), and `projectHomeRefusalText` gives its words. The picker runs it before the native pointer write, so a selection the readers would refuse is never written. Every read resolver, the settings write door and the project settings identity use it too. No file in the folder is read to decide.
 2. **No home has a marker.** `homeMarkerFileName`, `markerTier` and `HomeFacts.marker` are deleted in TS, and `HomeMarkerFileName` and `MarkerTier` in C#. The shared fixture (`runtime-ownership.fixture.json`) loses its `markers` table.
 3. **Setting the project home writes only the pointer.** `project.home.set` is a native write under the exact document fence. It takes the same process-incarnation check as other native operations, and its target must be exactly one held opening of a project document, which is stricter than the generic document target. It writes nothing into the project folder.
 4. **No caller finds a project from a file's location.** `projectHomeAbove` is deleted. A caller names its target: `read_document` takes an optional `documentKey`, and its parse is kept in that document's project home when the file's real path is inside that project folder, else in this machine's state. A parse never crosses into another project's home.
@@ -21,3 +27,5 @@ A project home needed two facts to agree: the model's `_PE_ProjectHome` pointer 
 - The partial-success state and the race between two binders are gone with the marker write.
 - Not closed: a folder swapped for a link between the resolve and a later write. The parent had the same window; the full fix is a real-path check inside the write door (homes ledger, Owed).
 - `read_document` without a `documentKey` never shares its parse with the project, even for a file inside a project folder.
+- The project settings identity (`projectSettingsHomeId`) is the hash of the accepted project folder's real path plus `Pe.Tools`. It exists before `Pe.Tools` does, so a fresh project is ready for its first toolbar choice, and it is unchanged once that write creates the folder.
+- The rule reads the disk synchronously in the sync resolvers (`lstat` per segment, `realpath` once), so a hung project drive blocks a request the same way a hung firm drive does (pods ledger, O-HOMES).

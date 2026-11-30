@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Layer } from "effect";
@@ -50,7 +50,10 @@ async function fixture() {
 
 async function withActions(
   root: string,
-  run: (act: (key: string, input: unknown, target?: unknown) => Promise<unknown>) => Promise<void>,
+  run: (
+    act: (key: string, input: unknown, target?: unknown) => Promise<unknown>,
+    base: string,
+  ) => Promise<void>,
   bridge = detachedBridge(),
 ) {
   const journal = journalAt(join(root, "journal.jsonl"), Date.now);
@@ -70,7 +73,7 @@ async function withActions(
       });
       expect(response.status, await response.clone().text()).toBeLessThan(300);
       return journal.wait(id);
-    });
+    }, server.base);
   } finally {
     await server.close();
     await journal.close();
@@ -386,4 +389,180 @@ test("a project whose Pe.Tools folder is a junction stays unbound", async () => 
   expect(
     (await paths.resolveHomes([f.pointer])).get(f.pointer)!.some((home) => home.tier === "project"),
   ).toBe(false);
+});
+
+// D8/D9: the one rule (acceptProjectHome) answers every read form and the picker alike. A missing
+// child binds; an entry the first write could not use, or the firm home itself, never does.
+test.each([
+  ["no Pe.Tools folder yet (control)", async () => {}, null],
+  [
+    "Pe.Tools is a file",
+    async (f: Awaited<ReturnType<typeof fixture>>) => writeFile(join(f.project, "Pe.Tools"), ""),
+    "a file",
+  ],
+  [
+    "Pe.Tools is a dangling junction",
+    async (f: Awaited<ReturnType<typeof fixture>>) => {
+      const gone = join(f.root, "gone");
+      await mkdir(gone);
+      await symlink(gone, join(f.project, "Pe.Tools"), "junction");
+      await rm(gone, { recursive: true });
+    },
+    "a link",
+  ],
+] as const)("a project where %s: reads and the picker agree", async (_name, arrange, refusal) => {
+  const f = await fixture();
+  await arrange(f);
+  const paths = await import("@pe/host-contracts/product-paths");
+  const home = refusal ? null : join(f.project, "Pe.Tools");
+  expect(paths.projectHome(f.pointer)).toBe(home);
+  expect(await paths.resolveProjectHome(f.pointer, f.firm)).toBe(home);
+  expect(
+    (await paths.resolveHomes([f.pointer])).get(f.pointer)!.find((h) => h.tier === "project")
+      ?.root ?? null,
+  ).toBe(home);
+  if (refusal) await expect(bindProjectFolder(f.project)).rejects.toThrow(refusal);
+  else expect(await bindProjectFolder(f.project)).toEqual({ pointer: f.pointer });
+});
+
+test("a pointer whose Pe.Tools folder is the firm home is no project home", async () => {
+  const f = await fixture();
+  const paths = await import("@pe/host-contracts/product-paths");
+  expect(paths.projectHome("Standards")).toBeNull();
+  expect(await paths.resolveProjectHome("Standards", f.firm)).toBeNull();
+  expect(
+    (await paths.resolveHomes(["Standards"])).get("Standards")!.map((home) => home.root),
+  ).toEqual([f.user, f.firm]);
+  await expect(bindProjectFolder(join(f.shared, "Standards"))).rejects.toThrow("is the firm home");
+});
+
+test.each([
+  ["Pe.Tools is a file", (f: Awaited<ReturnType<typeof fixture>>) => f.project, "a file"],
+  [
+    "it names the firm home",
+    (f: Awaited<ReturnType<typeof fixture>>) => join(f.shared, "Standards"),
+    "is the firm home",
+  ],
+] as const)(
+  "a selection refused because %s never reaches the pointer write",
+  async (_name, select, text) => {
+    const f = await fixture();
+    await writeFile(join(f.project, "Pe.Tools"), "");
+    const { session, target } = projectTarget();
+    const invoke = vi.fn((op: string) =>
+      Effect.succeed({
+        value: op === "host.ops.catalog" ? projectCatalog : null,
+        target: { session: "toolbar", document: null },
+      }),
+    );
+    await withActions(
+      f.root,
+      async (act) => {
+        expect(await act("project.home.set", { path: select(f) }, target)).toMatchObject({
+          state: "failed",
+          error: expect.stringContaining(text),
+        });
+      },
+      detachedBridge({ list: Effect.succeed([session]), invoke }),
+    );
+    expect(invoke.mock.calls.map(([op]) => op)).not.toContain("project.home.set");
+  },
+);
+
+// D7: the settings identity comes from the accepted project folder, so a fresh project (no
+// Pe.Tools yet) is ready for its first toolbar choice, and the id holds once the write creates it.
+test("a clean project selection reaches a ready ribbon and saves its first Page", async () => {
+  const f = await fixture();
+  const firmPage = "page:@pages/firm";
+  await mkdir(join(f.firm, "Pages", "firm"), { recursive: true });
+  await writeFile(join(f.firm, "Pages", "firm", "index.html"), "<title>firm</title>");
+  const { session, target } = projectTarget();
+  const opening = session.state!.openDocuments![0]! as { projectHome?: string };
+  const invoke = vi.fn(
+    (
+      op: string,
+      input: unknown,
+      _act: unknown,
+      _session: unknown,
+      _document: unknown,
+      id?: string,
+    ) =>
+      Effect.gen(function* () {
+        const answer = { session: "toolbar", document: null };
+        if (op === "host.ops.catalog") return { value: projectCatalog, target: answer };
+        expect(op).toBe("project.home.set");
+        expect(input).toEqual({ path: f.pointer });
+        yield* Effect.promise(() => markDispatched(id!, "bridge"));
+        opening.projectHome = f.pointer; // The native write stores the pointer on the model.
+        yield* Effect.promise(() =>
+          recordNativeTerminal(id!, {
+            kind: "wrote",
+            transactions: ["set project home"],
+            added: 0,
+            modified: 1,
+            deleted: 0,
+          }),
+        );
+        return { value: { path: f.pointer, changed: true }, target: answer };
+      }),
+  );
+  await withActions(
+    f.root,
+    async (act, base) => {
+      const ribbon = async () => {
+        const response = await fetch(`${base}/call`, {
+          method: "POST",
+          headers: {
+            ...contextHeaders(),
+            "content-type": "application/json",
+            "x-pe-bridge-session-id": "toolbar",
+            "x-pe-document-key": encodeURIComponent(target.key),
+            "x-pe-document-fence": encodeURIComponent(JSON.stringify(target.fence)),
+          },
+          body: JSON.stringify({
+            key: "toolbar.ribbon.read",
+            request: { picker: { tier: "project", keys: [firmPage] } },
+          }),
+        });
+        expect(response.status, await response.clone().text()).toBe(200);
+        return response.json() as Promise<{
+          projectHome: string;
+          projectSettingsHomeId: string | null;
+          tiers: { tier: string; key: string | null; sha256: string | null }[];
+          eligible?: string[];
+        }>;
+      };
+      expect(await ribbon()).toMatchObject({ projectHome: "needs-folder" });
+      expect(await act("project.home.set", { path: f.project }, target)).toMatchObject({
+        state: "succeeded",
+      });
+      expect(await readdir(f.project)).toEqual([]);
+      const ready = await ribbon();
+      expect(ready).toMatchObject({
+        projectHome: "ready",
+        projectSettingsHomeId: expect.stringMatching(/^[0-9a-f]{64}$/),
+        eligible: [firmPage],
+      });
+      expect(
+        await act(
+          "settings.tiers.write",
+          {
+            owner: "toolbar",
+            tier: "project",
+            path: ["ribbon"],
+            value: firmPage,
+            expectedSha256: null,
+            expectedHomeId: ready.projectSettingsHomeId,
+          },
+          target,
+        ),
+      ).toMatchObject({ state: "succeeded" });
+      const saved = join(f.project, "Pe.Tools", "Settings", "toolbar.json");
+      expect(JSON.parse(await readFile(saved, "utf8"))).toMatchObject({ ribbon: firmPage });
+      const after = await ribbon();
+      expect(after.projectSettingsHomeId).toBe(ready.projectSettingsHomeId);
+      expect(after.tiers.find((tier) => tier.tier === "project")).toMatchObject({ key: firmPage });
+    },
+    detachedBridge({ list: Effect.sync(() => [session]), invoke }),
+  );
 });

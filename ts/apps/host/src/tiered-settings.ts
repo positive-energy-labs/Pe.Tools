@@ -1,4 +1,8 @@
-import { readSettingTiers, readTier, settingsHomeId } from "@pe/host-internal/settings-files";
+import {
+  projectSettingsHomeId,
+  readSettingTiers,
+  readTier,
+} from "@pe/host-internal/settings-files";
 import { settingOwners } from "@pe/mcps/product-contracts";
 /**
  * Tiered settings (ADR 0037 rule 8; homes MAP slice 6b): `Settings/<owner>.json` in the user home,
@@ -285,7 +289,7 @@ export function writeSettingTier(
     };
   const read = readTier(request.tier, request.owner, context.pointer);
   if (request.owner === "toolbar" && request.tier === "project") {
-    const homeId = settingsHomeId(read.home);
+    const homeId = projectSettingsHomeId(context.pointer);
     if (!homeId || homeId !== request.expectedHomeId)
       return {
         ok: false,

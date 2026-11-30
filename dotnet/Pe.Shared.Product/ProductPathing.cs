@@ -5,6 +5,19 @@ namespace Pe.Shared.Product;
 /// <summary>A content home's tier (ADR 0037).</summary>
 public enum HomeTier { User, Project, Firm }
 
+/// <summary>What one path is, read without following a link at that path (TS <c>HomeEntry</c>).</summary>
+public enum HomeEntry { Missing, Directory, File, Link, Unreadable }
+
+/// <summary>Why a pointer names no project home; TS <c>ProjectHomeRefusal</c> spells the same set in kebab case.</summary>
+public enum ProjectHomeRefusal {
+    NoPointer, NoFirmHome, InvalidPointer, ProjectMissing, OutsideSharedRoot, ChildFile, ChildLink, ChildUnreadable, FirmAlias,
+}
+
+/// <summary>A bound project home (<see cref="Root" />) or the named reason there is none.</summary>
+public sealed record ProjectHomeAcceptance(string? Root, ProjectHomeRefusal? Refusal) {
+    internal static ProjectHomeAcceptance Refuse(ProjectHomeRefusal reason) => new(null, reason);
+}
+
 /// <summary>
 ///     The resolved homes. <see cref="List" /> is the read order <c>[user, project, firm]</c>. Project is null for
 ///     an unbound model and firm for a machine with no firm home; both must work.
@@ -96,44 +109,67 @@ public static class ProductPathing {
     public static ProductHomes Homes(string? pointer = null) => Homes(
         ToldHome(ProductPathNames.ProductHomeVariable, ChosenHomes().User),
         ToldHome(ProductPathNames.SharedRootVariable, ChosenHomes().Firm),
-        Directory.Exists, IsLink, pointer);
+        Directory.Exists, EntryAt, pointer);
 
     /// <summary>
-    ///     Settings, else the literal default when present. The project home is bound by the pointer alone and only
-    ///     when its project folder (the home's parent) exists and no folder on the way down from the shared drive
-    ///     root, nor the Pe.Tools home folder itself, is a link (junction or symlink), so the home cannot lead out of
-    ///     the root; no file in it is read.
-    ///     The TS twin compares real paths instead; both refuse a pointer through a link.
+    ///     Settings, else the literal default when present. The project home is whatever
+    ///     <see cref="AcceptProjectHome" /> binds; no file in it is read.
     /// </summary>
     public static ProductHomes Homes(string? productHome, string? sharedRoot,
-        Func<string, bool> exists, Func<string, bool> isLink, string? pointer) {
+        Func<string, bool> exists, Func<string, HomeEntry> entry, string? pointer) {
         var user = string.IsNullOrWhiteSpace(productHome) ? DocumentsUserRoot : Path.GetFullPath(productHome!.Trim());
         var candidate = string.IsNullOrWhiteSpace(sharedRoot) ? ProductPathNames.DefaultFirmHome : Path.GetFullPath(sharedRoot!.Trim());
         if (!exists(candidate)) return new ProductHomes(user, null, null, null);
         var sharedDriveRoot = Path.GetDirectoryName(Path.GetDirectoryName(candidate) ?? string.Empty);
-        var project = ProjectHome(sharedDriveRoot, pointer);
-        var segments = pointer?.Split('/') ?? Array.Empty<string>();
-        var bound = project is not null && exists(Path.GetDirectoryName(project)!) && !Enumerable.Range(1, segments.Length)
-            .Any(depth => isLink(Path.Combine(new[] { sharedDriveRoot! }.Concat(segments.Take(depth)).ToArray())))
-            // The Pe.Tools child too, once it exists (IsLink reads a missing folder as a link).
-            && !(exists(project) && isLink(project));
-        return new ProductHomes(user, bound ? project : null, candidate, sharedDriveRoot);
+        return new ProductHomes(user, AcceptProjectHome(pointer, candidate, entry).Root, candidate, sharedDriveRoot);
     }
 
-    private static bool IsLink(string folder) {
-        try { return (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0; }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { return true; }
-    }
-
-    // The stored pointer is a forward-slash path relative to the shared drive root, with no drive letter (freeze shape 4).
-    private static string? ProjectHome(string? sharedDriveRoot, string? pointer) {
-        if (string.IsNullOrEmpty(sharedDriveRoot) || string.IsNullOrWhiteSpace(pointer)) return null;
+    /// <summary>
+    ///     The project-home rule (ADR 0063), the twin of TS <c>acceptProjectHome</c> and asserted by the same fixture
+    ///     rows: the pointer is stable segments under the shared drive root (the firm home's grandparent); every
+    ///     folder from there down to the project folder is a directory and no link; <c>Pe.Tools</c> is absent (the
+    ///     first write creates it) or a directory, never a file, a link (dangling or not) or unreadable; and it is not
+    ///     the firm home. Checks run in that order, so both twins name the same refusal.
+    /// </summary>
+    public static ProjectHomeAcceptance AcceptProjectHome(string? pointer, string? firm, Func<string, HomeEntry> entry) {
+        if (string.IsNullOrEmpty(pointer)) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.NoPointer);
+        var sharedDriveRoot = string.IsNullOrEmpty(firm) ? null : Path.GetDirectoryName(Path.GetDirectoryName(firm) ?? string.Empty);
+        if (string.IsNullOrEmpty(sharedDriveRoot)) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.NoFirmHome);
         var segments = pointer!.Split('/');
         // The TS twin's rule (stableProjectSegment): no blank, padded or dot-ended segment, no invalid name character.
-        return segments.Any(segment => segment.Length == 0 || segment != segment.Trim() || segment.EndsWith(".")
-                || segment.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-            ? null
-            : Path.Combine(new[] { sharedDriveRoot! }.Concat(segments).Concat(new[] { ProductIdentity.ProductName }).ToArray());
+        if (segments.Any(segment => segment.Length == 0 || segment != segment.Trim() || segment.EndsWith(".")
+                || segment.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
+            return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.InvalidPointer);
+        foreach (var depth in Enumerable.Range(1, segments.Length)) {
+            var folder = entry(Path.Combine(new[] { sharedDriveRoot! }.Concat(segments.Take(depth)).ToArray()));
+            if (folder == HomeEntry.Link) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.OutsideSharedRoot);
+            if (folder != HomeEntry.Directory) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.ProjectMissing);
+        }
+        var root = Path.Combine(new[] { sharedDriveRoot! }.Concat(segments).Concat(new[] { ProductIdentity.ProductName }).ToArray());
+        var child = entry(root);
+        if (child is not (HomeEntry.Missing or HomeEntry.Directory))
+            return ProjectHomeAcceptance.Refuse(child switch {
+                HomeEntry.File => ProjectHomeRefusal.ChildFile,
+                HomeEntry.Link => ProjectHomeRefusal.ChildLink,
+                _ => ProjectHomeRefusal.ChildUnreadable,
+            });
+        return string.Equals(Path.GetFullPath(root), Path.GetFullPath(firm!), StringComparison.OrdinalIgnoreCase)
+            ? ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.FirmAlias)
+            : new ProjectHomeAcceptance(root, null);
+    }
+
+    /// <summary>The entry at a path itself, a link never followed; only a missing entry reads as missing.</summary>
+    private static HomeEntry EntryAt(string path) {
+        try {
+            var attributes = File.GetAttributes(path);
+            return (attributes & FileAttributes.ReparsePoint) != 0 ? HomeEntry.Link
+                : (attributes & FileAttributes.Directory) != 0 ? HomeEntry.Directory
+                : HomeEntry.File;
+        } catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) {
+            return HomeEntry.Missing;
+        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+            return HomeEntry.Unreadable;
+        }
     }
 
     private static bool IsAtOrUnder(string path, string root) =>

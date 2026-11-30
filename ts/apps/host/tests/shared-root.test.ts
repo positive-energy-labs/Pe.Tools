@@ -45,7 +45,7 @@ import { writeZip } from "../src/pod-transfer.ts";
 import { importPod } from "./pod-import.ts";
 import { peaMcpServer } from "../src/t3-provider-homes.ts";
 
-// ADR 0037: the user home always, the firm home after it, each proven by its marker. A test names
+// ADR 0037: the user home always, the firm home after it. A test names
 // its firm home with the dev override; the probe that finds one with no variable is H1, in
 // host-contracts `product-paths.test.ts`.
 let user: string;

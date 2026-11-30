@@ -11,7 +11,7 @@ import { productPathNames } from "@pe/host-contracts/contracts";
 import type { HostSessionScope, TsOnlyRequest } from "@pe/host-contracts/operation-types";
 import { rosterRow, type RevitBridge } from "@pe/host-internal/bridge";
 import { LocalOpError } from "@pe/host-internal/local-error";
-import { readTier, settingsHomeId } from "@pe/host-internal/settings-files";
+import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
 import { contentHomes, contentRootsReady } from "./content-roots.ts";
 import { listPackages, productPodsRoots } from "./packages.ts";
 import { requirePackageEnabled } from "./package-lifecycle.ts";
@@ -77,7 +77,7 @@ export async function readRibbonTier(
   scratch?: () => Promise<PageDescriptor[]>,
 ) {
   const file = readTier(tier, "toolbar", pointer);
-  const read = { ...file, homeId: tier === "project" ? settingsHomeId(file.home) : null };
+  const read = { ...file, homeId: tier === "project" ? projectSettingsHomeId(pointer) : null };
   const { json } = read;
   const key = json && typeof json === "object" && "ribbon" in json ? (json.ribbon ?? null) : null;
   if (read.error)

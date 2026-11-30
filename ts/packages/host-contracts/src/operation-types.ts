@@ -562,7 +562,7 @@ export const hostProbeDataSchema = Schema.Struct({
       }),
     ),
   ),
-  // Null with a firm home. Otherwise where the host looked, or the folders refused for holding two firm markers.
+  // Null with a firm home. Otherwise where the host looked.
   firmHomeNotice: Schema.optional(Schema.NullOr(Schema.String)),
 });
 

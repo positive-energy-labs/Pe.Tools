@@ -1,10 +1,11 @@
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { SETTING_TIERS, type SettingTier, type SettingTierRead } from "@pe/agent-contracts";
 import {
   firmHome,
   noFirmHomeText,
-  projectHome,
+  projectHomeAcceptance,
+  projectHomeRefusalText,
   sharedDriveRoot,
   userRoot,
 } from "@pe/host-contracts/product-paths";
@@ -12,14 +13,13 @@ import { productPathNames } from "@pe/host-contracts/contracts";
 import { sha256Hex } from "@pe/host-contracts/kinds";
 import { firmOwner } from "./reads/door.ts";
 
-/** Bind a settings read to the resolved home even when Settings/<owner>.json is absent. */
-export function settingsHomeId(home: string | null): string | null {
-  if (home === null) return null;
-  try {
-    return sha256Hex(`settings-home\0${realpathSync.native(home)}`);
-  } catch {
-    return null;
-  }
+/**
+ * The project settings home's identity, from the accepted home's canonical path: it exists before
+ * the first write creates `Pe.Tools` and stays the same afterwards. Null when the pointer is refused.
+ */
+export function projectSettingsHomeId(pointer: string | null | undefined): string | null {
+  const accepted = projectHomeAcceptance(pointer);
+  return accepted.kind === "bound" ? sha256Hex(`settings-home\0${accepted.identity}`) : null;
 }
 
 export function tierHome(
@@ -37,19 +37,11 @@ export function tierHome(
       ? { home: firm.root, name: basename(drive ?? firm.root) }
       : { home: null, name: null, notFound: noFirmHomeText(firm) };
   }
-  const home = projectHome(pointer);
+  const accepted = projectHomeAcceptance(pointer);
   // Pe's files sit in one child folder of the folder the humans use; that folder is the name.
-  if (home) return { home, name: basename(dirname(home)) };
-  return {
-    home: null,
-    name: null,
-    notFound:
-      pointer && sharedDriveRoot() === null
-        ? `No project home: the model names "${pointer}" relative to the shared drive root, which cannot be resolved because no firm home was found.`
-        : pointer
-          ? `No project home: the model names "${pointer}", and no such project folder exists under the shared drive root.`
-          : "No project home: this model names none, or no model is the target.",
-  };
+  return accepted.kind === "bound"
+    ? { home: accepted.root, name: basename(dirname(accepted.root)) }
+    : { home: null, name: null, notFound: projectHomeRefusalText(accepted.reason, pointer) };
 }
 
 /**
