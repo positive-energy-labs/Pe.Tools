@@ -111,7 +111,8 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
                 <span className="truncate">{session.title}</span>
               </span>
             ) : (
-              (session?.title ?? (ref ? "Reading thread" : "New thread"))
+              // An unsent draft is no thread yet, so it has no title.
+              (session?.title ?? (ref ? "Reading thread" : null))
             )}
           </span>
           {phase ? <span role="status">{phase}</span> : null}

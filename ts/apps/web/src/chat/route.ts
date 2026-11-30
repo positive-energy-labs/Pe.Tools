@@ -7,7 +7,7 @@ import { field, read, hostRead } from "@pe/agent-contracts/route";
 import { route } from "@pe/web-kernel/route";
 import { draw } from "@pe/web-kernel/route/draw";
 import { Plus } from "lucide-react";
-import { COMPOSER_PANE_FLOOR } from "./composer-floor.ts";
+import { CHAT_READING_WIDTH, COMPOSER_PANE_FLOOR } from "./composer-floor.ts";
 import { newThreadAddress } from "./session-address.ts";
 
 const THREADS_WIDTH = 300;
@@ -66,13 +66,14 @@ export const module = route({
   },
 });
 
-/** Folded Threads beside the chat: its lip (`--control-h`) and the seam (`--gutter`). ponytail: the
- * kit's default tokens; the compact density's 20 px lip only leaves 4 px spare. */
-const THREADS_LIP = 24 + 8;
-
-/** RouteDock retains this ordinary route at /pea. Its floor is the chat at the composer's floor
- * beside folded Threads, so Chat is the pane that shows whenever only one fits, and the tracks
- * never outgrow the dock. It opens wide enough for Threads at its width beside the chat. */
+/** RouteDock retains this ordinary route at /pea. It holds the chat at the composer's floor (the
+ * shell adds the lip of every other pane, folded), so Chat is the pane that shows whenever only one
+ * fits. It opens wide enough for Threads at its width beside the chat, and on a wider window grows
+ * the chat toward its reading width. */
 export const router = {
-  dock: { floor: COMPOSER_PANE_FLOOR + THREADS_LIP, size: THREADS_WIDTH + COMPOSER_PANE_FLOOR },
+  dock: {
+    floor: COMPOSER_PANE_FLOOR,
+    size: THREADS_WIDTH + COMPOSER_PANE_FLOOR,
+    upTo: THREADS_WIDTH + CHAT_READING_WIDTH,
+  },
 } as const;

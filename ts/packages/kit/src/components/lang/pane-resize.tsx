@@ -164,6 +164,8 @@ interface PaneSizeSpec {
 export interface PaneSolved {
   mode: "fit" | "stack" | "rail";
   size?: number;
+  /** The frame's floor for the sized side: a resize under it folds, as the frame would. */
+  floor?: number;
   folded: PaneSide | null;
 }
 
@@ -505,7 +507,7 @@ export function PaneSplit({
   const spec = resize ?? NO_RESIZE;
   const own = spec.target === "start" ? startMinimum : endMinimum;
   const other = spec.target === "start" ? endMinimum : startMinimum;
-  const ownOpen = Math.max(spec.minSize, own.open);
+  const ownOpen = Math.max(spec.minSize, own.open, solved?.floor ?? 0);
   // An explicit opposite floor lets that branch yield internally before this seam folds it.
   const otherOpen = spec.minOtherSize ?? Math.max(spec.minSize, other.open);
   const ownCompact = Math.max(spec.minSize, own.compact);

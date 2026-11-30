@@ -40,7 +40,12 @@ export interface GraphLayoutViewProps {
 }
 /** The part of a frame solution the graph draws, by declared split id. */
 export type GraphSolution = Readonly<{
-  splits: Readonly<Record<string, { mode: "fit" | "stack" | "rail"; sizes: readonly number[] }>>;
+  splits: Readonly<
+    Record<
+      string,
+      { mode: "fit" | "stack" | "rail"; sizes: readonly number[]; minimums: readonly number[] }
+    >
+  >;
   folded: readonly string[];
 }>;
 export type GraphFrameAct =
@@ -272,7 +277,10 @@ export function GraphLayoutView({
         const split = solution.splits[node];
         const side = folds[id]?.collapsed ?? null;
         const mode = side ? "rail" : split?.mode === "stack" ? "stack" : "fit";
-        return [id, { mode, size: split?.sizes[index], folded: side } as const];
+        return [
+          id,
+          { mode, size: split?.sizes[index], floor: split?.minimums[index], folded: side } as const,
+        ];
       }),
     );
   // Focus is interaction history: the frame keeps the side reached for last open under pressure.

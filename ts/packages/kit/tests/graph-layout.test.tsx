@@ -371,7 +371,10 @@ test("a split that declares no floor holds the kit floor on both sides", () => {
 test("a frame's splits and its routes' splits each fold a side to a lip the seam holds", () => {
   const frame = {
     solution: {
-      splits: { working: { mode: "rail", sizes: [320] }, review: { mode: "fit", sizes: [8] } },
+      splits: {
+        working: { mode: "rail", sizes: [320], minimums: [320] },
+        review: { mode: "fit", sizes: [8], minimums: [8] },
+      },
       folded: ["plan"],
     },
     dispatch: () => {},
@@ -460,7 +463,10 @@ test("a lip press inside an open pane reaches no pane", () => {
   const dispatch = vi.fn();
   const frame = {
     solution: {
-      splits: { working: { mode: "rail", sizes: [320] }, review: { mode: "rail", sizes: [8] } },
+      splits: {
+        working: { mode: "rail", sizes: [320], minimums: [320] },
+        review: { mode: "rail", sizes: [8], minimums: [8] },
+      },
       folded: ["plan", "inbox"],
     },
     dispatch,

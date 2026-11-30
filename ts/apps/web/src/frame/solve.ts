@@ -57,11 +57,14 @@ const extentOf = (axis: Axis, size: number, cross: number): Extent =>
   axis === "width" ? { width: size, height: cross } : { width: cross, height: size };
 const at = (list: readonly number[], index: number) => list[index] ?? 0;
 
-/** The declared floor of a split's child along the split's axis, as kit's PaneSplit reads it. */
-function declaredFloor(split: Split, index: number) {
+/** The declared floor of a split's child along the split's axis: kit's PaneSplit's, and the sized
+ * side's declared lips at the measured rail and seam. */
+function declaredFloor(split: Split, index: number, measured: Measured) {
   const own = split.minSize ?? SPLIT_FLOOR[split.axis === "h" ? "horizontal" : "vertical"];
   const sized = split.sized === "start" ? 0 : split.children.length - 1;
-  return index === sized ? own : (split.minOtherSize ?? own);
+  return index === sized
+    ? own + (split.lips ?? 0) * (measured.rail + measured.gutter)
+    : (split.minOtherSize ?? own);
 }
 
 /** A declared rail can fold a group. Implicit rails belong only to individual panes. */
@@ -110,7 +113,7 @@ function minimumExtent(
         ? measured.rail
         : 0
       : Math.max(
-          axis === along(node) && declared ? declaredFloor(node, index) : 0,
+          axis === along(node) && declared ? declaredFloor(node, index, measured) : 0,
           minimumExtent(child, axis, open, measured, declared),
         ),
   );
@@ -136,7 +139,7 @@ export function holdsBeside(split: Split, index: number, measured: Measured) {
   const child = split.children[index];
   const id = child && child.kind !== "gate" ? child.id : "";
   return (
-    Math.max(declaredFloor(split, index), measured.minimums[id]?.[axis] ?? 0) +
+    Math.max(declaredFloor(split, index, measured), measured.minimums[id]?.[axis] ?? 0) +
       (measured.rail + measured.gutter) * (split.children.length - 1) <=
     measured.viewport[axis]
   );
@@ -260,7 +263,7 @@ function layout(
   const minimums = node.children.map((child, index) =>
     folded[index]
       ? measured.rail
-      : Math.max(declaredFloor(node, index), minimumExtent(child, axis, open, measured)),
+      : Math.max(declaredFloor(node, index, measured), minimumExtent(child, axis, open, measured)),
   );
   const need = minimums.reduce((sum, size) => sum + size, 0) + measured.gutter * (n - 1);
   const mode: SplitMode = folded.some(Boolean) ? "rail" : need > total ? "stack" : "fit";
@@ -280,10 +283,10 @@ function layout(
     const rest = visible.filter((index) => index !== sized);
     if (!folded[sized] && rest.length) {
       const ceiling = available - rest.reduce((sum, index) => sum + at(minimums, index), 0);
-      const wanted = Math.min(
-        node.maxSize ?? Infinity,
-        Math.round(pose.sizes[node.id] ?? node.size),
-      );
+      const opening = node.grow
+        ? Math.min(node.grow.upTo, Math.max(node.size, node.grow.share * total))
+        : node.size;
+      const wanted = Math.min(node.maxSize ?? Infinity, Math.round(pose.sizes[node.id] ?? opening));
       sizes[sized] = Math.max(at(minimums, sized), Math.min(ceiling, wanted));
       share(sizes, minimums, rest, available - at(sizes, sized));
     } else share(sizes, minimums, visible, available);
