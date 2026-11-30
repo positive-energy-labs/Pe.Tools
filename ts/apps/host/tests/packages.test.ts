@@ -45,7 +45,7 @@ test("a Page's .state folder in a Pod is stale debris, never a member", () => {
     "Pages/x/.state/a.json",
     "pages/x/.state/events.jsonl",
     "pages/x/.state/snapshot.json",
-    "pages/x/.state/events.jsonl",
+    "pages/x/.state/kept.json",
     "pages/x/.state/exports/abc.html",
   ])
     expect(isPackageMember(path), path).toBe(false);
@@ -75,7 +75,7 @@ test("one snapshot lists and captures every authored byte, excluding authority a
     // Page state is machine state (homes freeze shape 7): a pod carries none of it.
     "pages/tour/.state/events.jsonl",
     "pages/tour/.state/snapshot.json",
-    "pages/tour/.state/events.jsonl",
+    "pages/tour/.state/kept.json",
     "pages/tour/.state/grants.json",
     "node_modules/a",
     ".env",

@@ -100,7 +100,7 @@ const mixed = {
   }),
   "src/Census.cs": "public sealed class Census : PeScriptContainer { }",
   "pages/tour/index.html": "<title>Tour</title>",
-  "pages/tour/.state/events.jsonl": '{"default":{}}',
+  "pages/tour/.state/kept.json": '{"default":{}}',
   "settings/checks.json": "{}",
   "output/run-1/receipt.json": "{}",
 };
@@ -232,7 +232,7 @@ test("export vendors, ports the project, closes captures; import into a renamed 
   const archived = exported.members.map((m) => m.path);
   expect(archived).toContain(`captures/${sha}.png`);
   expect(archived).toContain(`captures/${sha}.json`);
-  expect(archived.filter((p) => /binding\.json|^output\/|imported\.json/.test(p))).toEqual([]);
+  expect(archived.filter((p) => /kept.json|^output\/|imported\.json/.test(p))).toEqual([]);
   // Deterministic bytes: the same pod exports to the same archive hash.
   const again = await exportPod(
     { pod: "ducts", archivePath: join(root, "out", "again.zip") },
@@ -265,7 +265,7 @@ test("export vendors, ports the project, closes captures; import into a renamed 
   expect(await read("PeScripts.csproj")).toContain('<Using Include="My.Namespace" />');
   expect(await read("pages/tour/shots.md")).toContain(sha);
   await expect(read("pages/tour/.state/events.jsonl")).rejects.toThrow();
-  await expect(read("pages/tour/.state/events.jsonl")).rejects.toThrow();
+  await expect(read("pages/tour/.state/kept.json")).rejects.toThrow();
   // The import record is machine state, keyed by pod id beside this owner's Pods root: nothing
   // machine-derived lands in the pod, and no machine path is stored (homes freeze shape 6).
   await expect(read("imported.json")).rejects.toThrow();
@@ -347,8 +347,8 @@ const manifest = JSON.stringify({ schemaVersion: 2, id: "evil", entrypoints: [] 
 test.each([
   [
     "a host-owned binding",
-    { "pod.json": manifest, "pages/p/.state/events.jsonl": "{}" },
-    /never carry 'pages\/p\/\.state\/binding\.json'/,
+    { "pod.json": manifest, "pages/p/.state/kept.json": "{}" },
+    /never carry 'pages\/p\/\.state\/kept.json'/,
   ],
   ["runtime output", { "pod.json": manifest, "output/r/receipt.json": "{}" }, /never carry/],
   ["traversal", { "pod.json": manifest, "../outside.txt": "x" }, /Pod archive refused/],
@@ -388,7 +388,7 @@ test("pod.promote moves a scratch Page into a new Pod byte for byte, unbound, an
   await mkdir(join(pages, "notes", ".state"), { recursive: true });
   await writeFile(join(pages, "notes", "index.html"), html);
   await writeFile(join(pages, "notes", ".state", "events.jsonl"), '{"seq":1}\n');
-  await writeFile(join(pages, "notes", ".state", "events.jsonl"), "{}");
+  await writeFile(join(pages, "notes", ".state", "kept.json"), "{}");
 
   const promoted = await act("pod.promote", { page: "notes", id: "my-notes" });
 
@@ -398,11 +398,11 @@ test("pod.promote moves a scratch Page into a new Pod byte for byte, unbound, an
   expect(await readFile(join(inPod, "index.html"), "utf8")).toBe(html);
   // No Page state travels: it is machine state, and a stale `.state` folder is debris.
   await expect(readFile(join(inPod, ".state", "events.jsonl"))).rejects.toThrow();
-  await expect(readFile(join(inPod, ".state", "events.jsonl"))).rejects.toThrow();
+  await expect(readFile(join(inPod, ".state", "kept.json"))).rejects.toThrow();
   expect(await readFile(join(pages, "notes", ".state", "events.jsonl"), "utf8")).toBe(
     '{"seq":1}\n',
   );
-  expect(await readFile(join(pages, "notes", ".state", "events.jsonl"), "utf8")).toBe("{}");
+  expect(await readFile(join(pages, "notes", ".state", "kept.json"), "utf8")).toBe("{}");
   // One Page, one home: the scratch copy is gone, and the debris the Pod refused is still there to read.
   await expect(readFile(join(pages, "notes", "index.html"))).rejects.toThrow();
   // A promote that cannot install removes nothing.

@@ -396,7 +396,7 @@ it("freezes a supplied snapshot without reading disk and rejects ambiguous or au
     ["src/A.cs", "src/a.cs"],
     ["src/A.cs", "Src/B.cs"],
     ["src", "src/A.cs"],
-    ["pages/tour/.state/events.jsonl"],
+    ["pages/tour/.state/kept.json"],
     ["src/../A.cs"],
   ]) {
     await expect(

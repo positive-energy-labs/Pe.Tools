@@ -342,7 +342,7 @@ test("boot refuses an undeclared Pages route", async () => {
           ),
         ),
       ),
-      "Undeclared host route: PUT /pe/pages/:slug/unsealed",
+      "Undeclared host route: POST /pe/pages/:slug/unsealed",
     );
   } finally {
     Reflect.deleteProperty(httpRoutes, added);
