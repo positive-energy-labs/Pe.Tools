@@ -1,4 +1,5 @@
 import { Effect, Schema } from "effect";
+import { capabilityKindSchema } from "./capability.ts";
 
 export const SessionRef = Schema.NonEmptyString.pipe(Schema.brand("SessionRef"));
 export type SessionRef = typeof SessionRef.Type;
@@ -29,17 +30,7 @@ const DateTime = Schema.DateTimeUtcFromString;
 
 const mention = Schema.Struct({
   key: Schema.NonEmptyString,
-  kind: Schema.Literals([
-    "op",
-    "route-doc",
-    "route-command",
-    "script",
-    "page",
-    "skill",
-    "member",
-    "document",
-    "recent",
-  ]),
+  kind: Schema.Literals(capabilityKindSchema.options),
   title: Schema.String,
   facts: Schema.Record(
     Schema.String,

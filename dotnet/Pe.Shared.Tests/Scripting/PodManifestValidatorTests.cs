@@ -48,6 +48,27 @@ public sealed class PodManifestValidatorTests {
         Assert.That(result.Manifest!.Id, Is.EqualTo("connector-audit"));
         Assert.That(result.Manifest.Version, Is.EqualTo("1.0.0"));
         Assert.That(result.Manifest.Entrypoints.Single().SourcePath, Is.EqualTo("src/Main.cs"));
+        Assert.That(result.Manifest.Entrypoints.Single().Icon, Is.Null);
+    }
+
+    [TestCase("assets/run.png", true)]
+    [TestCase("../run.png", false)]
+    [TestCase("assets/../run.png", false)]
+    [TestCase("/assets/run.png", false)]
+    [TestCase("C:/assets/run.png", false)]
+    [TestCase("https://example.org/run.png", false)]
+    [TestCase("//example.org/run.png", false)]
+    public void Entrypoint_icons_must_name_portable_members(string icon, bool accepted) {
+        var manifest = $$"""
+            {"schemaVersion":2,"id":"example","name":"Example","version":"1",
+             "entrypoints":[{"sourcePath":"src/Main.cs","icon":"{{icon}}"}]}
+            """;
+        var result = PodManifestValidator.ValidateJson(manifest);
+        Assert.That(result.Success, Is.EqualTo(accepted));
+        if (accepted)
+            Assert.That(result.Manifest!.Entrypoints.Single().Icon, Is.EqualTo(icon));
+        else
+            Assert.That(result.Diagnostics.Select(diagnostic => diagnostic.Message), Has.Some.Contain("icon"));
     }
 
     [Test]

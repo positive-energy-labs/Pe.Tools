@@ -3,6 +3,7 @@ import { linkedCatalog } from "./product-catalog.generated.ts";
 import {
   discoveryMachine,
   capabilityPrincipals,
+  defaultCapabilityIcon,
   capabilityRecentSchema,
   type Machine,
   type Capability,
@@ -71,10 +72,12 @@ export function buildCapabilities(sources: CapabilitySources): Capability[] {
     ...[...linkedCatalog().entries.values()].flatMap((entry): Capability[] => {
       const row = entry.discovery;
       if (!row) return [];
+      const kind = row.key.startsWith("route:") ? "route-command" : "op";
       return [
         {
           ...row,
-          kind: row.key.startsWith("route:") ? "route-command" : "op",
+          kind,
+          icon: defaultCapabilityIcon(kind),
           needs: row.needs as Capability["needs"],
           effect: row.effect === "command" ? "command" : "query",
           mutates: row.effect === "command",

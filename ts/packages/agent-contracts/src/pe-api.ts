@@ -405,6 +405,7 @@ function hostRouteAxes(
     "capabilities.find": axes("Session", "One", ["Metadata"], "SessionWrite", "Expensive", [
       "host.ops.catalog",
     ]),
+    "capabilities.act": axes("Document", "One", ["Metadata"], "ModelWrite", "Expensive", []),
     "contributions.read": axes("None", "One", ["Metadata"], "SessionWrite", "Expensive", []),
     "blobs.put": axes("None", "One", ["Metadata"], "SessionWrite", "Bounded", []),
     "family.spec": axes("None", "One", ["Metadata"], "Read", "Cheap", []),

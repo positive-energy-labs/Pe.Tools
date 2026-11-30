@@ -11,6 +11,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
   address,
   documentRows,
+  defaultCapabilityIcon,
   familiesRouteState,
   type CapabilityCatalog,
 } from "@pe/agent-contracts";
@@ -529,6 +530,7 @@ test.each([false, true])(
         listed.capabilities.push({
           key,
           kind: "page",
+          icon: defaultCapabilityIcon("page"),
           title: "Todo",
           description: "",
           needs: "nothing",
@@ -539,7 +541,6 @@ test.each([false, true])(
           input: {},
           principal: ["human", "pea"],
           package: { id: "pages", path: "todo/index.html", sha256: "a".repeat(64) },
-          projection: { openUrl: "/pages/todo/" },
         });
         return Response.json(listed);
       }

@@ -121,7 +121,6 @@ export type PackageDiagnostic = z.infer<typeof packageDiagnosticSchema>;
 
 /** Host-derived navigation metadata cannot grant execution authority. */
 export const capabilityProjectionSchema = z.strictObject({
-  openUrl: z.string().min(1).optional(),
   pane: z.string().min(1).optional(),
 });
 export type CapabilityProjection = z.infer<typeof capabilityProjectionSchema>;
@@ -165,13 +164,19 @@ export const contributionProjectionSchema = z
     title: z.string(),
     description: z.string(),
     projection: capabilityProjectionSchema.optional(),
+    /** The optional icon declared on a script entrypoint in pod.json. */
+    icon: packageMemberPathSchema.optional(),
     /** A script's declared mode. `ReadOnly` makes its row a read; absent, the caller chooses. */
     mode: scriptModeSchema.optional(),
   })
   .refine(({ key, sourcePath }) => {
     const reference = parseContributionKey(key);
     return reference !== null && contributionSourcePath(reference) === sourcePath;
-  }, "Entry bytes do not match the contribution key");
+  }, "Entry bytes do not match the contribution key")
+  .refine(
+    ({ key, icon }) => icon === undefined || parseContributionKey(key)?.kind === "script",
+    "Only script entrypoints declare a Pod icon",
+  );
 export type ContributionProjection = z.infer<typeof contributionProjectionSchema>;
 
 export function contributionSourcePath(reference: ContributionReference): string {

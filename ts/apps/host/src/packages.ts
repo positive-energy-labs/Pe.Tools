@@ -3,13 +3,15 @@ import {
   contributionKey,
   packageIdSchema,
   packageMemberPathSchema,
+  defaultCapabilityIcon,
+  type CapabilityIcon,
   type ContributionKind,
   scriptModeSchema,
   type ScriptMode,
 } from "@pe/agent-contracts";
 import type { Dirent } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import type { ScriptingExecute } from "@pe/host-contracts/generated";
 import type { MemberIssue } from "@pe/host-contracts/operation-types";
 import { productPathNames } from "@pe/host-contracts/contracts";
@@ -18,6 +20,7 @@ export { isCompilerSource, isCompilerInput } from "@pe/host-contracts/script-rev
 import { contentHomes, contentRootsReady, ContentHomeUnavailable } from "./content-roots.ts";
 import { shippedPodUpdateRefusals } from "./shipped-pod-status.ts";
 import { podModelSchema, type PodModel } from "./pod-model.ts";
+import { PAGE_MEDIA } from "./page-artifacts.ts";
 import { logPackageDiscovery as scanLog } from "./pod-discovery-log.ts";
 import {
   observedPackageDirectories,
@@ -51,6 +54,7 @@ export type PackageEntrypoint = {
   description: string | null;
   /** Declared, it is every door's default, and `ReadOnly` refuses a write mode (contract C1). */
   mode: ScriptMode | null;
+  icon?: string;
 };
 export type PackageMember = {
   path: string;
@@ -66,6 +70,7 @@ export type PackageContribution = {
   name: string;
   description: string | null;
   mode?: ScriptMode;
+  icon?: string;
 };
 export type AdmittedPackage = {
   /** Last known admission for discovery only; byte-serving boundaries refuse until recovery. */
@@ -114,6 +119,51 @@ export function isPackageMember(path: string): boolean {
     !parts.some((part) => debris.has(part)) &&
     !parts.some((part) => part === ".env" || part.startsWith(".env.") || part === "context.token")
   );
+}
+
+export const imageMediaType = (path: string) => {
+  const media = PAGE_MEDIA[extname(path).toLowerCase()];
+  return media?.startsWith("image/") ? media : undefined;
+};
+
+const podIconUrl = (id: string, member: PackageMember) =>
+  `/pe/pod-icons/${id}/${member.sha256}/${member.path.split("/").map(encodeURIComponent).join("/")}`;
+
+export function scriptCapabilityIcon(
+  pod: AdmittedPackage,
+  row: PackageContribution,
+): CapabilityIcon {
+  const member = row.icon && pod.members.find((one) => one.path === row.icon);
+  return member ? { image: podIconUrl(pod.id, member) } : defaultCapabilityIcon("script");
+}
+
+/** Serves only declared icons from the request's admitted Pod scope. */
+export function podIconResponse(pathname: string, packages: readonly AdmittedPackage[]): Response {
+  const id = /^\/pe\/pod-icons\/([^/]+)\//.exec(pathname)?.[1];
+  const [pod, ...duplicates] = packages.filter((one) => one.id === id);
+  if (
+    pod &&
+    !duplicates.length &&
+    !pod.discoveryFailure &&
+    !pod.diagnostics.some((d) => d.severity === "error")
+  ) {
+    const member = pod.members.find(
+      (one) =>
+        podIconUrl(pod.id, one) === pathname &&
+        pod.entrypoints.some((entry) => entry.icon === one.path),
+    );
+    const media = member && imageMediaType(member.path);
+    if (member && media)
+      return new Response(Buffer.from(member.bytes), {
+        headers: {
+          "content-type": media,
+          "cache-control": "private, no-cache",
+          "x-content-type-options": "nosniff",
+          "content-security-policy": "default-src 'none'; sandbox",
+        },
+      });
+  }
+  return new Response(null, { status: 404 });
 }
 /** Kind follows the admitted path; declaration exposes a script but does not authorize it. */
 export function kindOfMember(
@@ -541,7 +591,7 @@ export async function readPackageDirectory(
     try {
       if (
         Object.keys(entry).some(
-          (key) => !["sourcePath", "name", "description", "mode"].includes(key),
+          (key) => !["sourcePath", "name", "description", "mode", "icon"].includes(key),
         )
       )
         throw Error("Unknown entrypoint field; sourcePath is its identity");
@@ -554,11 +604,18 @@ export async function readPackageDirectory(
       const mode = scriptModeSchema.nullish().safeParse(entry.mode);
       if (!mode.success)
         throw Error(`${path}: mode must be ReadOnly, WriteTransaction or NoTransaction`);
+      const icon = entry.icon === undefined ? undefined : packageMemberPathSchema.parse(entry.icon);
+      if (
+        icon !== undefined &&
+        (!imageMediaType(icon) || !members.some((member) => member.path === icon))
+      )
+        throw Error(`${path}: icon '${icon}' must be an admitted image member`);
       entrypoints.push({
         sourcePath: path,
         name: typeof entry.name === "string" ? entry.name : null,
         description: typeof entry.description === "string" ? entry.description : null,
         mode: mode.data ?? null,
+        ...(icon === undefined ? {} : { icon }),
       });
       if (!members.some((member) => member.path === path))
         diagnostics.push(
@@ -586,6 +643,7 @@ export async function readPackageDirectory(
           name: entry?.name ?? path.split("/").at(-1)!,
           description: entry?.description ?? null,
           ...(entry?.mode ? { mode: entry.mode } : {}),
+          ...(entry?.icon ? { icon: entry.icon } : {}),
         },
       ];
     } catch (error) {

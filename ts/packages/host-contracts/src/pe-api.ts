@@ -137,6 +137,9 @@ export type PeApiSchemas = Record<
   | "pluginStatusSchema"
   | "threadExportSchema"
   | "capabilityCatalogSchema"
+  | "capabilityFindQuerySchema"
+  | "capabilityActRequestSchema"
+  | "capabilityActOutcomeSchema"
   | "threadWorkSnapshotSchema"
   | "sessionSendInput"
   | "sessionCancelInput"
@@ -187,7 +190,15 @@ export type PeApiSchemas = Record<
 export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
   const schema = <Key extends keyof S>(key: Key): S[Key] => schemas[key];
   const pluginStatusSchema = schemas.pluginStatusSchema as S["pluginStatusSchema"];
-  const capabilityCatalogSchema = schemas.capabilityCatalogSchema as S["capabilityCatalogSchema"];
+  const capabilityFindRoute = route(
+    "GET",
+    "/pe/capabilities",
+    none,
+    schemas.capabilityCatalogSchema as S["capabilityCatalogSchema"],
+    "read",
+    "pe",
+    "read",
+  );
   const routeViewSchema = schemas.routeViewSchema as S["routeViewSchema"];
   const routeViewSetSchema = schemas.routeViewSetSchema as S["routeViewSetSchema"];
   const routeViewAckSchema = schemas.routeViewAckSchema as S["routeViewAckSchema"];
@@ -516,14 +527,21 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "pe",
       "read",
     ),
-    "capabilities.find": route(
-      "GET",
-      "/pe/capabilities",
-      none,
-      capabilityCatalogSchema,
-      "read",
+    "capabilities.find": {
+      ...capabilityFindRoute,
+      input: capabilityFindRoute.input.refine(
+        ({ query }) => schemas.capabilityFindQuerySchema.safeParse(query).success,
+        { path: ["query"], message: "Invalid catalog filters" },
+      ),
+    },
+    "capabilities.act": route(
+      "POST",
+      "/pe/do",
+      schemas.capabilityActRequestSchema as S["capabilityActRequestSchema"],
+      schemas.capabilityActOutcomeSchema as S["capabilityActOutcomeSchema"],
+      "caller",
       "pe",
-      "read",
+      "caller",
     ),
     "contributions.read": route("GET", "/pe/contributions", none, object, "read", "pe", "read"),
     "family.spec": route(

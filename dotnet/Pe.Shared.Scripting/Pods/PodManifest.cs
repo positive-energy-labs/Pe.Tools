@@ -41,7 +41,8 @@ public sealed record PodEntrypoint(
     string? Name,
     string? Description,
     // Declared, it is the default for every door, and ReadOnly refuses a caller's write mode (contract C1).
-    ScriptPermissionMode? Mode = null
+    ScriptPermissionMode? Mode = null,
+    string? Icon = null
 ) {
     /// <summary>
     ///     The mode a person's run takes. Safe is always ReadOnly. Full is the declared mode, so an entrypoint
@@ -77,7 +78,8 @@ public static class PodManifestValidator {
         "sourcePath",
         "name",
         "description",
-        "mode"
+        "mode",
+        "icon"
     };
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
@@ -262,8 +264,18 @@ public static class PodManifestValidator {
                 else
                     diagnostics.Add(ScriptDiagnosticFactory.Error(DiagnosticStage, $"pod.json entrypoints[{index}] mode must be ReadOnly, WriteTransaction or NoTransaction."));
             }
+            string? icon = null;
+            if (obj["icon"] is { } iconToken) {
+                try {
+                    if (iconToken.Type != JTokenType.String)
+                        throw new ArgumentException("Expected a string.");
+                    icon = ScriptPodSourceNormalizer.ValidateMemberPath(iconToken.Value<string>()!);
+                } catch (ArgumentException ex) {
+                    diagnostics.Add(ScriptDiagnosticFactory.Error(DiagnosticStage, $"pod.json entrypoints[{index}] icon must be a portable Pod member path. {ex.Message}"));
+                }
+            }
             if (sourcePath is not null)
-                entrypoints.Add(new PodEntrypoint(sourcePath, name, description, mode));
+                entrypoints.Add(new PodEntrypoint(sourcePath, name, description, mode, icon));
         }
 
         return entrypoints;

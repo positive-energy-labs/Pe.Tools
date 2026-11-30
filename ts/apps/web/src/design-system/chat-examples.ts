@@ -13,6 +13,7 @@ import {
   documentKeySchema,
   contributionSourcePath,
   documentRows,
+  defaultCapabilityIcon,
   parseContributionKey,
   mentionOf,
   mentionToken,
@@ -307,6 +308,7 @@ function row(
   return {
     key,
     kind,
+    icon: defaultCapabilityIcon(kind),
     title,
     description,
     needs: kind === "op" || kind === "script" ? "document" : "nothing",

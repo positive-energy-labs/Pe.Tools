@@ -222,7 +222,7 @@ test("one admitted content snapshot publishes exact skill bytes and retains froz
     });
     const script = catalog.capabilities.find((c) => c.key === "script:@shelf-test/src/Census.cs")!;
     const page = catalog.capabilities.find((c) => c.key === "page:@shelf-test/pages/tour")!;
-    expect(page.projection).toEqual({ openUrl: "/pages/shelf-test--tour/", pane: "page" });
+    expect(page.projection).toEqual({ pane: "page" });
     expect(catalog.diagnostics).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -248,6 +248,12 @@ test("one admitted content snapshot publishes exact skill bytes and retains froz
       findCapabilities(catalog.capabilities, { query: "Shelf", kind: "page", limit: 3 }),
     );
     expect(filtered.diagnostics).toEqual(catalog.diagnostics);
+    const exact = await (
+      await app.fetch(
+        new Request(`http://local/pe/capabilities?key=${encodeURIComponent(page.key)}`),
+      )
+    ).json();
+    expect(exact.capabilities).toEqual([page]);
     expect((await app.fetch(new Request("http://local/pe/capabilities?kind=pod"))).status).toBe(
       400,
     );
