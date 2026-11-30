@@ -1,38 +1,23 @@
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.UI;
+using Pe.App.Host;
 using Pe.App.Toolbar;
-using Pe.Revit.Loader;
 using Pe.Shared.Product;
 using Serilog;
 
 namespace Pe.App.Commands.PeTools;
 
 internal static class ToolbarFocusCommands {
-    internal static void Register(PePayloadContext context, string tabName) {
-        var panel = context.Application.CreateRibbonPanel(tabName, "Toolbar focus");
-        PushButtonData Bind<TCommand>(string title) where TCommand : IExternalCommand {
-            var type = typeof(TCommand);
-            var key = type.FullName!;
-            var target = context.Commands.Bind(key, type);
-            return new PushButtonData(key, title, target.AssemblyPath, target.ClassName);
-        }
-
-        _ = panel.AddStackedItems(
-            Bind<CmdFocusFirmToolbar>("Focus Firm toolbar"),
-            Bind<CmdFocusProjectToolbar>("Focus Project toolbar"),
-            Bind<CmdFocusMineToolbar>("Focus Mine toolbar"));
-    }
-
     internal static Result Execute(UIApplication app, HomeTier tier) {
         if (AppCore.Toolbar is not { } toolbar) return Result.Cancelled;
         toolbar.Focus.ObserveDrawingWindow(app);
-        FocusAsync(toolbar.Strip(tier), app.MainWindowHandle);
+        FocusAsync(toolbar.Strip(tier), app, CapabilityTarget.Capture(app), app.MainWindowHandle);
         return Result.Succeeded;
     }
 
-    private static async void FocusAsync(RibbonStripHost strip, nint revitWindow) {
+    private static async void FocusAsync(RibbonStripHost strip, UIApplication app, CapabilityTarget target, nint revitWindow) {
         try {
-            if (!await strip.FocusPageAsync(revitWindow))
+            if (!await strip.FocusPageAsync(app, target, revitWindow))
                 Log.Debug("Revit toolbar Page was unavailable for keyboard focus");
         } catch (Exception error) {
             Log.Debug(error, "Could not focus the Revit toolbar");

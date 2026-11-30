@@ -658,6 +658,22 @@ export const settingsTiersDataSchema = Schema.Struct({
     }),
   ),
 });
+export const ribbonReadRequestSchema = Schema.Struct({
+  picker: Schema.optional(Schema.Struct({ tier: settingTier, keys: Schema.Array(Schema.String) })),
+});
+export const ribbonReadDataSchema = Schema.Struct({
+  projectHome: Schema.Literals(["no-project", "needs-folder", "ready"]),
+  tiers: Schema.Array(
+    Schema.Struct({
+      tier: settingTier,
+      key: Schema.NullOr(Schema.String),
+      href: Schema.NullOr(Schema.String),
+      refusal: Schema.NullOr(Schema.String),
+      sha256: Schema.NullOr(Schema.String),
+    }),
+  ),
+  eligible: Schema.optional(Schema.Array(Schema.String)),
+});
 export const settingsTiersWriteRequestSchema = Schema.Struct({
   owner: Schema.String,
   tier: settingTier,
@@ -678,6 +694,7 @@ export const settingsTiersWrittenSchema = Schema.Struct({
 });
 
 export const builtinLocalSchemas = {
+  "toolbar.ribbon.read": { request: ribbonReadRequestSchema, response: ribbonReadDataSchema },
   "settings.tiers.read": {
     request: settingsTiersReadRequestSchema,
     response: settingsTiersDataSchema,

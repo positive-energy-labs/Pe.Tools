@@ -30,4 +30,33 @@ public sealed class ToolbarPageNavigationTests {
     public void Changes_to_query_or_fragment_are_explicit_navigation(string target) =>
         Assert.That(ToolbarPageNavigation.ShouldSkipNavigation(new Uri(target), Destination, ready: true, navigating: false),
             Is.False);
+
+    [Test]
+    public async Task Cold_focus_waits_for_the_captured_page_to_be_ready() {
+        var focus = new ToolbarFocusRequest(Destination);
+        focus.Observe(Destination, available: true, ready: false);
+        Assert.That(focus.Ready.IsCompleted, Is.False);
+        focus.Observe(Destination, available: true, ready: true);
+        Assert.That(await focus.Ready, Is.True);
+    }
+
+    [TestCase("http://localhost:5180/pages/bar?view=1#top", true)]
+    [TestCase("http://localhost:5180/pages/foo?view=2#top", true)]
+    [TestCase("http://localhost:5180/pages/foo?view=1#top", false)]
+    public async Task New_destination_or_hidden_tier_retires_pending_focus(string current, bool available) {
+        var focus = new ToolbarFocusRequest(Destination);
+        focus.Observe(new Uri(current), available, ready: false);
+        focus.Observe(Destination, available: true, ready: true);
+        Assert.That(await focus.Ready, Is.False);
+    }
+
+    [Test]
+    public void Newer_focus_cancels_the_older_wait_even_if_its_page_becomes_ready() {
+        using var newer = new CancellationTokenSource();
+        var focus = new ToolbarFocusRequest(Destination);
+        var older = focus.Ready.WaitAsync(newer.Token);
+        newer.Cancel();
+        focus.Observe(Destination, available: true, ready: true);
+        Assert.CatchAsync<OperationCanceledException>(async () => await older);
+    }
 }

@@ -104,7 +104,6 @@ public sealed class AppCore : IPePayload {
         const string ribbonTab = "PE TOOLS";
         ButtonRegistry.BuildRibbon(context, ribbonTab);
         Toolbar = new ToolbarWebViews(app, ribbonTab);
-        ToolbarFocusCommands.Register(context, ribbonTab);
 
         // Every palette gets the switcher for free: the UI layer reads this provider slot.
         PaletteSwitcher.Provider = () => Commands.Palette.PaletteRegistry.Entries;

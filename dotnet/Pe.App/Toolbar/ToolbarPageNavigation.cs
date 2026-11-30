@@ -9,6 +9,24 @@ internal static class ToolbarPageNavigation {
         source.AbsolutePath.TrimEnd('/') == destination.AbsolutePath.TrimEnd('/');
 
     internal static bool ShouldSkipNavigation(Uri target, Uri? destination, bool ready, bool navigating) =>
-        (ready || navigating) && destination is not null && MatchesHostedPage(target, destination) &&
-        target.Query == destination.Query && target.Fragment == destination.Fragment;
+        (ready || navigating) && MatchesDestination(target, destination);
+
+    internal static bool MatchesDestination(Uri? source, Uri? destination) =>
+        source is not null && destination is not null && MatchesHostedPage(source, destination) &&
+        source.Query == destination.Query && source.Fragment == destination.Fragment;
+}
+
+internal sealed class ToolbarFocusRequest(Uri destination) {
+    private readonly TaskCompletionSource<bool> _readiness = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal Uri Destination { get; } = destination;
+    internal Task<bool> Ready => this._readiness.Task;
+
+    internal void Observe(Uri? current, bool available, bool ready) {
+        if (!available || !ToolbarPageNavigation.MatchesDestination(current, this.Destination))
+            this.Cancel();
+        else if (ready)
+            this._readiness.TrySetResult(true);
+    }
+
+    internal void Cancel() => this._readiness.TrySetResult(false);
 }
