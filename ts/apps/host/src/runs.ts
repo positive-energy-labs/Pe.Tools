@@ -235,6 +235,7 @@ function receiptRow(
   { revision, action: receipt }: NoticeSources["receipts"][number],
   now: number,
   hold: ReturnType<typeof receiptHold>,
+  threadLink: string | null,
 ): NoticeDraft | null {
   const pin = receipt.basis?.kind === "person-pin" ? receipt.basis : null;
   const who = pin ? `Page ${pin.page}, as the person who pinned it` : callerWord(receipt.caller);
@@ -253,10 +254,14 @@ function receiptRow(
           where: who,
           says: resultHeld?.held ?? heldRefusal?.message ?? null,
           at: receipt.startedAt,
-          url: origin ? routeAddress("chat").link({}, { thread: origin.threadId }) : null,
-          ...(origin
+          url: threadLink,
+          ...(threadLink
             ? {}
-            : { refusal: "Nothing to open: do this in Revit or the web app yourself" }),
+            : {
+                refusal: origin
+                  ? "The original chat is unavailable"
+                  : "Nothing to open: do this in Revit or the web app yourself",
+              }),
         };
   // A known refusal is not a human hold and reads as stale or refused, with its reason. An incomplete act
   // whose last step was refused still waits on the person, because its earlier steps changed
@@ -392,6 +397,7 @@ function identify(
 }
 
 export function buildRuns(sources: NoticeSources, now: number): RegisterRow[] {
+  const threads = new Set<string>(sources.threads.map(({ ref }) => ref));
   const rows: RegisterRow[] = [
     ...(sources.machine ? attention(sources.machine) : []).map((line) =>
       identify({
@@ -416,7 +422,10 @@ export function buildRuns(sources: NoticeSources, now: number): RegisterRow[] {
       const hold = receiptHold(receipt.action);
       const caller = receipt.action.caller;
       const threadId = hold.origin?.threadId ?? (caller.kind === "pea" ? caller.thread : null);
-      const parent = receiptRow(receipt, now, hold);
+      const origin = hold.origin?.threadId;
+      const threadLink =
+        origin && threads.has(origin) ? routeAddress("chat").link({}, { thread: origin }) : null;
+      const parent = receiptRow(receipt, now, hold, threadLink);
       return [
         ...(parent ? [identify(parent, receipt, threadId)] : []),
         ...nativeTouchedRows(receipt.action).map((row) => identify(row, receipt, threadId)),

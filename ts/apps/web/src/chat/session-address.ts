@@ -1,13 +1,15 @@
 import { useNavigate, useRouterState, type HistoryState } from "@tanstack/react-router";
 import { SessionRef } from "@pe/agent-contracts/pea-session";
+import { useCallback } from "react";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
     peaCompose?: boolean;
+    peaMissingChat?: boolean;
   }
 }
 
-const sessionDestination = (session?: SessionRef) => ({
+const sessionDestination = (session?: SessionRef, missing = false) => ({
   to: "." as const,
   search: (previous: Record<string, unknown>) => ({
     ...previous,
@@ -15,16 +17,35 @@ const sessionDestination = (session?: SessionRef) => ({
     turn: undefined,
     prompt: undefined,
   }),
-  state: (previous: HistoryState) => ({ ...previous, peaCompose: !session }),
+  state: (previous: HistoryState) => ({
+    ...previous,
+    peaCompose: !session,
+    peaMissingChat: missing,
+  }),
 });
 
 export function useSessionAddress() {
   const navigate = useNavigate();
   const search = useRouterState({ select: (state) => state.location.search });
   const composing = useRouterState({ select: (state) => state.location.state.peaCompose === true });
+  const missing = useRouterState({
+    select: (state) => state.location.state.peaMissingChat === true,
+  });
   const ref =
     typeof search.thread === "string" && search.thread ? SessionRef.make(search.thread) : undefined;
   const open = (session?: SessionRef, replace = false) =>
     void navigate({ ...sessionDestination(session), replace });
-  return { ref, open, composing, prompt: search.prompt, turn: search.turn };
+  const replaceMissing = useCallback(
+    () => void navigate({ ...sessionDestination(undefined, true), replace: true }),
+    [navigate],
+  );
+  return {
+    ref,
+    open,
+    composing,
+    missing,
+    replaceMissing,
+    prompt: search.prompt,
+    turn: search.turn,
+  };
 }

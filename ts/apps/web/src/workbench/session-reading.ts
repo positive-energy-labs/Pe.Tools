@@ -52,6 +52,13 @@ const family = Atom.family((session: SessionRef) =>
     const release = peReadings.subscribe(request, (frame) => {
       switch (frame.kind) {
         case "snapshot": {
+          if (frame.value === null) {
+            if (!frame.stale) {
+              clearTimeout(timeout);
+              publish({ state: "absent" });
+            }
+            return;
+          }
           const decoded = decodeSession(frame.value);
           if (decoded._tag === "None" || decoded.value.ref !== session) {
             clearTimeout(timeout);

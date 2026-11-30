@@ -4,13 +4,15 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { RegistryContext } from "@effect/atom-react";
 import {
   createMemoryHistory,
+  createRoute,
   createRootRoute,
   createRouter,
+  Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
 import { DateTime, Schema } from "effect";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { readingKey, threadSearchDefault } from "@pe/agent-contracts";
+import { readingKey, routeAddress, threadSearchDefault } from "@pe/agent-contracts";
 import {
   AgentModels,
   ItemRef,
@@ -24,6 +26,7 @@ import { PaneActionSlots, usePaneActionSlot } from "#/shell/contributions";
 import { ChatDrawing, ThreadsDrawing } from "./chat-drawing";
 import { CHAT_SEEDS } from "../design-system/chat-examples";
 import { resetAgentSettingsStoreForTests } from "#/machine/agent-settings";
+import { useDestination } from "#/navigation/state";
 
 const door = vi.hoisted(() => vi.fn());
 vi.mock("#/host/pe-client", () => ({ peClient: { call: door } }));
@@ -31,11 +34,125 @@ vi.mock("#/machine/os-notices", () => ({ useThreadPresence() {} }));
 
 afterEach(() => {
   cleanup();
+  door.mockReset();
   resetAgentSettingsStoreForTests();
   sessionStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+test.each(["saved address", "saved Settings address", "held action link"])(
+  "a missing chat from a %s opens a new draft",
+  async (source) => {
+    const thread = "retired-chat";
+    const link = routeAddress("chat").link({}, { thread });
+    const model = { instanceId: "codex", model: "fixture" };
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+      },
+    );
+    door.mockResolvedValue({
+      spec: { source: { tag: "fixture", commit: "fixture" }, general: [], drivers: [] },
+      values: {},
+      instances: [],
+      providers: [
+        {
+          id: model.instanceId,
+          driver: "codex",
+          label: "Codex",
+          displayName: "Codex",
+          mark: "codex",
+          enabled: true,
+          installed: true,
+          status: "Ready",
+          values: {},
+          environment: [],
+          inference: { credential: "firm-key", gateway: null, pending: false },
+        },
+      ],
+    });
+    const stream = vi.spyOn(peReadings, "subscribe").mockImplementation((request, accept) => {
+      const key = readingKey(request);
+      if (request.kind === "agent-session") accept({ key, kind: "snapshot", value: null });
+      if (request.kind === "agent-models")
+        accept({
+          key,
+          kind: "snapshot",
+          value: {
+            defaultModel: model,
+            models: [{ ...model, provider: "Codex", label: "Fixture", enabled: true }],
+          },
+        });
+      return () => {};
+    });
+    const root = createRootRoute({
+      validateSearch: (raw) => ({
+        thread: typeof raw.thread === "string" ? raw.thread : undefined,
+      }),
+      component: () => {
+        const go = useDestination();
+        return (
+          <>
+            <button onClick={() => go(link)}>Open held action chat</button>
+            <Outlet />
+          </>
+        );
+      },
+    });
+    const chatPane = () => (
+      <PaneActionSlots>
+        <ChatDrawing
+          ctx={{
+            value: { state: "ready", value: CHAT_SEEDS.attach.readings },
+          }}
+        />
+      </PaneActionSlots>
+    );
+    const start =
+      source === "saved Settings address"
+        ? `/settings?thread=${thread}`
+        : source === "saved address"
+          ? link
+          : "/pea";
+    const router = createRouter({
+      routeTree: root.addChildren(
+        ["/pea", "/settings"].map((path) =>
+          createRoute({ getParentRoute: () => root, path, component: chatPane }),
+        ),
+      ),
+      history: createMemoryHistory({ initialEntries: [start] }),
+    });
+    const registry = AtomRegistry.make();
+    try {
+      render(
+        <RegistryContext.Provider value={registry}>
+          <RouterProvider router={router} />
+        </RegistryContext.Provider>,
+      );
+      if (source === "held action link") {
+        fireEvent.click(await screen.findByRole("button", { name: "Open held action chat" }));
+      }
+      const notice = await screen.findByText(
+        "This chat is unavailable, so Pea opened a new draft.",
+      );
+      expect(notice).toBeTruthy();
+      expect(router.state.location.pathname).toBe(new URL(start, "http://localhost").pathname);
+      expect(router.state.location.search.thread).toBeUndefined();
+      expect(await screen.findByRole("textbox", { name: "Message" })).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(
+        stream.mock.calls.filter(([request]) => request.kind === "agent-session"),
+      ).toHaveLength(1);
+    } finally {
+      cleanup();
+      registry.dispose();
+    }
+  },
+);
 
 test("T3 pane picks models, stops busy work, and reopens the parent's draft", async () => {
   vi.stubGlobal(

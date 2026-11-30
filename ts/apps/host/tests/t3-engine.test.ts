@@ -9,7 +9,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 import { expect, vi } from "vite-plus/test";
 import { z } from "zod";
-import { bindWork, documentKeySchema, threadExportSchema } from "@pe/agent-contracts";
+import { bindWork, documentKeySchema, readingKey, threadExportSchema } from "@pe/agent-contracts";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { T3_CONTEXT_SECRET_VARIABLE } from "@pe/runtime/context";
@@ -408,6 +408,53 @@ effectTest("the host refuses a pending question once with zero or two transcript
   }),
 );
 
+effectTest("a missing chat publishes absence once without opening a transcript subscription", () =>
+  Effect.gen(function* () {
+    const fixture = yield* Effect.tryPromise(() =>
+      readFile(new URL("./fixtures/t3-engine/v0.1.13.ndjson", import.meta.url), "utf8"),
+    );
+    const shell = Schema.decodeUnknownSync(chunk)(JSON.parse(fixture.split("\n")[0]!));
+    const roster = Schema.decodeUnknownSync(ShellFrame)(shell.values[0]);
+    const error = {
+      _tag: "OrchestrationV2GetThreadProjectionError",
+      message: "Failed to get thread projection",
+      cause: { name: "ProjectionStoreThreadNotFoundError" },
+    };
+    const subscribe = vi.fn(() => Stream.fail(error));
+    const get = vi.fn(() => Effect.fail(error));
+    type T3 = Effect.Success<ReturnType<typeof connectT3>>;
+    const rpc: Partial<T3> = {
+      "orchestration.subscribeShell": () => Stream.make(roster).pipe(Stream.concat(Stream.never)),
+      "orchestration.getArchivedShellSnapshot": () =>
+        Effect.succeed({ snapshotSequence: 0, threads: [] }),
+      "orchestration.subscribeThread": subscribe,
+      "orchestration.getThreadProjection": get as T3["orchestration.getThreadProjection"],
+    };
+    const stub = vi.spyOn(Rpc, "connectT3").mockReturnValueOnce(Effect.succeed(rpc as T3));
+    yield* Effect.addFinalizer(() => Effect.sync(() => void stub.mockRestore()));
+    const engine = yield* openEngineOnSidecar(
+      { baseDir: "", workspaceRoot: "" },
+      { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined },
+    );
+    const request = { kind: "agent-session", session: SessionRef.make("retired-chat") } as const;
+    const publish = vi.fn();
+    const release = observeEngine(engine, request, publish);
+    yield* Effect.addFinalizer(() => Effect.sync(() => release?.()));
+    yield* TestClock.adjust("3 seconds");
+    expect(publish.mock.calls).toEqual([
+      [
+        {
+          key: readingKey(request),
+          kind: "snapshot",
+          value: null,
+        },
+      ],
+    ]);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(subscribe).not.toHaveBeenCalled();
+  }),
+);
+
 effectTest("v0.1.13 shell, thread and turn frames decode and reduce to Pe session state", () =>
   Effect.gen(function* () {
     const text = yield* Effect.tryPromise(() =>
@@ -549,6 +596,24 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
     ),
   );
 });
+
+effectTest(
+  "the pinned sidecar confirms a missing chat through the transcript reading",
+  () =>
+    isolatedEngine((engine) =>
+      Effect.gen(function* () {
+        const result = yield* Deferred.make<unknown>();
+        const release = observeEngine(
+          engine,
+          { kind: "agent-session", session: SessionRef.make("retired-chat") },
+          (frame) => Deferred.doneUnsafe(result, Effect.succeed(frame)),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(() => release?.()));
+        expect(yield* Deferred.await(result)).toMatchObject({ kind: "snapshot", value: null });
+      }),
+    ),
+  30_000,
+);
 
 effectTest(
   "the pinned sidecar projects managed Codex and preserves untouched environment secrets",

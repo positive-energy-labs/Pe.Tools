@@ -169,7 +169,10 @@ test.each([false, true])(
     const action = await journal.wait(id);
     expect(action).toMatchObject({ state: "succeeded", result });
     const now = Date.parse(action.startedAt);
-    const rows = buildRuns({ ...none, receipts: [{ revision: 1, action }] }, now);
+    const rows = buildRuns(
+      { ...none, threads: [thread(origin.threadId, "idle")], receipts: [{ revision: 1, action }] },
+      now,
+    );
     expect(rows).toMatchObject([
       {
         key: `action:${id}`,
@@ -207,7 +210,9 @@ test("a retained guard refusal carries the guard's identity through to its one n
     }),
   );
   expect(action.refusal).toMatchObject({ identity });
-  const rows = buildRuns({ ...none, receipts: [{ revision: 1, action }] }, NOW);
+  const sources = { ...none, receipts: [{ revision: 1, action }] };
+  expect(buildRuns(sources, NOW)).toMatchObject([{ verb: "held", url: null }]);
+  const rows = buildRuns({ ...sources, threads: [thread(origin.threadId, "idle")] }, NOW);
   expect(rows).toMatchObject([
     { verb: "held", url: routeAddress("chat").link({}, { thread: origin.threadId }) },
   ]);

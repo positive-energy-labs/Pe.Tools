@@ -1,4 +1,4 @@
-import { useContext, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { RegistryContext } from "@effect/atom-react";
 import { useRouter } from "@tanstack/react-router";
 import { type SessionRef, type SessionView } from "@pe/agent-contracts/pea-session";
@@ -38,7 +38,7 @@ function sessionStorageForTab() {
 }
 
 export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
-  const { ref, open, prompt, turn, composing } = useSessionAddress();
+  const { ref, open, prompt, turn, composing, missing, replaceMissing } = useSessionAddress();
   const router = useRouter();
   const compact = useSurfaceHost().shell.mount === "compact";
   const { remote } = useEnvironmentAccess();
@@ -59,6 +59,10 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
     }),
   );
   const reading = useSession(ref);
+  useEffect(() => {
+    if (remote && ref && reading.state === "absent" && router.state.location.search.thread === ref)
+      replaceMissing();
+  }, [remote, ref, reading.state, router, replaceMissing]);
   const session = previousOf(reading);
   const { parent, parentTitle = "Parent session" } = session?.lineage ?? {};
   const key = ref ? { session: ref } : newDraft;
@@ -155,6 +159,9 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
         >
           {forkError?.ref === ref && forkError ? <p role="alert">{forkError.message}</p> : null}
           {reading.state === "failed" ? <p role="alert">{reading.message}</p> : null}
+          {!ref && missing ? (
+            <p role="status">This chat is unavailable, so Pea opened a new draft.</p>
+          ) : null}
           {reading.state === "loading" && !shown.current ? (
             <Work pending label="Opening thread…" />
           ) : null}
