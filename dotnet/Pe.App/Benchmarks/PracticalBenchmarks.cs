@@ -1,6 +1,4 @@
 using Pe.Shared.Product;
-using Autodesk.Revit.DB.Events;
-using Autodesk.Revit.UI;
 using Pe.App.Commands.FamilyFoundry;
 using Pe.Revit.Extensions.FamDocument;
 using Pe.Revit.Extensions.FamDocument.SetValue;
@@ -13,8 +11,6 @@ using Pe.Revit.SettingsRuntime.Json;
 using Pe.Shared.StorageRuntime;
 using System.Diagnostics;
 using System.IO;
-using System.Reflection;
-using System.Runtime.InteropServices;
 
 namespace Pe.App.Benchmarks;
 
@@ -34,70 +30,6 @@ internal static class PracticalBenchmarks {
 
     private const string ParameterAssignmentPathsBenchmarkName =
         "Parameter_assignment_paths_can_repeat_on_staged_family_document";
-
-    public static PracticalBenchmarkRunResult RunAll(
-        UIApplication uiApplication,
-        OutputStorage taskOutput,
-        Action<string>? log = null
-    ) {
-        if (uiApplication == null)
-            throw new ArgumentNullException(nameof(uiApplication));
-        if (taskOutput == null)
-            throw new ArgumentNullException(nameof(taskOutput));
-
-        log ??= Console.WriteLine;
-        BenchmarkArtifactWriter.WriteReadme(taskOutput);
-
-        var runOutput = taskOutput.TimestampedSubDir("practical-benchmarks");
-        var metadata = CreateRunMetadata(uiApplication, runOutput);
-        _ = BenchmarkArtifactWriter.WriteRunMetadata(runOutput, metadata);
-        using var warningSuppression = SuppressWarningsForBenchmarkRun(uiApplication.Application, log);
-
-        var entries = new List<BenchmarkRunSummaryEntry>(4);
-        RunSingle(
-            PracticalBenchmarkDefinitions.FamilyFoundryRoundtrip,
-            FamilyFoundryRoundtripBenchmarkName,
-            () => RunFamilyFoundryRoundtrip(
-                uiApplication.Application,
-                log: log),
-            metadata,
-            runOutput,
-            entries,
-            log);
-        RunSingle(
-            PracticalBenchmarkDefinitions.LoadedFamiliesMatrix,
-            LoadedFamiliesMatrixBenchmarkName,
-            () => RunLoadedFamiliesMatrix(
-                uiApplication.Application,
-                log: log),
-            metadata,
-            runOutput,
-            entries,
-            log);
-        RunSingle(
-            PracticalBenchmarkDefinitions.FamilyFoundryMigratorQueue,
-            FamilyFoundryMigratorQueueBenchmarkName,
-            () => RunFamilyFoundryMigratorQueue(
-                uiApplication.Application,
-                log: log),
-            metadata,
-            runOutput,
-            entries,
-            log);
-        RunSingle(
-            PracticalBenchmarkDefinitions.ParameterAssignmentPaths,
-            ParameterAssignmentPathsBenchmarkName,
-            () => RunParameterAssignmentPaths(
-                uiApplication.Application,
-                log: log),
-            metadata,
-            runOutput,
-            entries,
-            log);
-
-        _ = BenchmarkArtifactWriter.WriteRunSummary(runOutput, metadata, entries);
-        return new PracticalBenchmarkRunResult(runOutput.DirectoryPath, entries);
-    }
 
     public static BenchmarkLoopResult<FamilyRoundtripBenchmarkResult> RunFamilyFoundryRoundtrip(
         Autodesk.Revit.ApplicationServices.Application application,
@@ -358,53 +290,6 @@ internal static class PracticalBenchmarks {
             log);
     }
 
-    private static void RunSingle<TResult>(
-        BenchmarkDefinition definition,
-        string benchmarkName,
-        Func<BenchmarkLoopResult<TResult>> run,
-        BenchmarkRunMetadataArtifact metadata,
-        OutputStorage runOutput,
-        ICollection<BenchmarkRunSummaryEntry> entries,
-        Action<string> log
-    ) {
-        log($"Running benchmark '{definition.DisplayName}'...");
-
-        try {
-            var summary = run();
-            entries.Add(BenchmarkArtifactWriter.WriteBenchmarkResult(runOutput, definition, benchmarkName, metadata,
-                summary));
-        } catch (Exception ex) {
-            entries.Add(
-                BenchmarkArtifactWriter.WriteBenchmarkFailure(runOutput, definition, benchmarkName, metadata, ex));
-            log($"[{definition.Id}] FAILED: {ex.Message}");
-        }
-    }
-
-    private static BenchmarkRunMetadataArtifact
-        CreateRunMetadata(UIApplication uiApplication, OutputStorage runOutput) {
-        var assemblyVersion = typeof(PracticalBenchmarks).Assembly
-                                  .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-                              ?? typeof(PracticalBenchmarks).Assembly.GetName().Version?.ToString()
-                              ?? "Unknown";
-
-        return new BenchmarkRunMetadataArtifact(
-            Path.GetFileName(runOutput.DirectoryPath),
-            DateTimeOffset.UtcNow,
-            runOutput.DirectoryPath,
-            "Task Palette > Run Practical Benchmarks",
-            assemblyVersion,
-            uiApplication.Application.VersionNumber,
-            Environment.MachineName,
-            RuntimeInformation.OSDescription,
-            "Install the matching Pe.Tools MSI before running these benchmarks.",
-            [
-                PracticalBenchmarkDefinitions.FamilyFoundryRoundtrip.Id,
-                PracticalBenchmarkDefinitions.LoadedFamiliesMatrix.Id,
-                PracticalBenchmarkDefinitions.FamilyFoundryMigratorQueue.Id,
-                PracticalBenchmarkDefinitions.ParameterAssignmentPaths.Id
-            ]);
-    }
-
     private static OutputStorage CreateTemporaryWorkingOutput(string benchmarkName) {
         var shortSegment = SanitizePathSegment(benchmarkName);
         if (shortSegment.Length > 24)
@@ -475,36 +360,6 @@ internal static class PracticalBenchmarks {
         } finally {
             CloseDocument(familyDocument);
         }
-    }
-
-    private static IDisposable SuppressWarningsForBenchmarkRun(
-        Autodesk.Revit.ApplicationServices.Application application,
-        Action<string> log
-    ) {
-        void OnFailuresProcessing(object? _, FailuresProcessingEventArgs args) {
-            var accessor = args.GetFailuresAccessor();
-            if (accessor == null)
-                return;
-
-            var warningMessages = accessor.GetFailureMessages()
-                .Where(message => message.GetSeverity() == FailureSeverity.Warning)
-                .ToList();
-            if (warningMessages.Count == 0)
-                return;
-
-            foreach (var warningMessage in warningMessages) {
-                var description = warningMessage.GetDescriptionText();
-                if (!string.IsNullOrWhiteSpace(description))
-                    log($"Suppressed Revit warning: {description}");
-
-                accessor.DeleteWarning(warningMessage);
-            }
-
-            args.SetProcessingResult(FailureProcessingResult.Continue);
-        }
-
-        application.FailuresProcessing += OnFailuresProcessing;
-        return new DelegateDisposable(() => application.FailuresProcessing -= OnFailuresProcessing);
     }
 
     private static string ResolveGenericModelTemplatePath(Autodesk.Revit.ApplicationServices.Application application) {
@@ -793,15 +648,6 @@ internal static class PracticalBenchmarks {
             }
 
             return FailureProcessingResult.Continue;
-        }
-    }
-
-    private sealed class DelegateDisposable(Action dispose) : IDisposable {
-        private Action? _dispose = dispose;
-
-        public void Dispose() {
-            var action = Interlocked.Exchange(ref this._dispose, null);
-            action?.Invoke();
         }
     }
 }

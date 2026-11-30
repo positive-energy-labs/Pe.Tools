@@ -2,8 +2,7 @@ using Autodesk.Revit.Attributes;
 using Autodesk.Revit.UI;
 using Pe.App.Analytics;
 using Pe.App.Commands.Palette.CommandPalette;
-using Pe.App.Commands.Palette.TaskPalette;
-using Pe.App.Tasks;
+using Pe.App.Commands.Palette.ScriptPalette;
 using Pe.Revit.Scripting.Pods;
 using Pe.Revit.Ui.Core;
 using Pe.Revit.Ui.Core.Services;
@@ -16,8 +15,7 @@ using System.Text.RegularExpressions;
 namespace Pe.App.Commands.Palette;
 
 /// <summary>
-///     The "Do" palette: every verb in one place. Commands (ribbon/postable) and Tasks
-///     (registered code snippets) are tabs of the same palette — they are the same intent.
+///     The "Do" palette brings Revit commands and Pod scripts together.
 ///     Tabs are type-erased over <see cref="IPaletteListItem" /> so heterogeneous item
 ///     types coexist; each tab's action casts back to its own type.
 /// </summary>
@@ -29,9 +27,9 @@ public class CmdPltCommands : IExternalCommand {
         ExternalCommandData commandData,
         ref string message,
         ElementSet elementSet
-    ) => Show(commandData.Application, 0);
+    ) => Show(commandData.Application);
 
-    internal static Result Show(UIApplication uiapp, int defaultTabIndex) {
+    internal static Result Show(UIApplication uiapp) {
         try {
             // Docked palette acts like a command line: the ribbon shortcut summons + focuses it.
             if (PaletteDock.TrySummonDocked(Title))
@@ -45,12 +43,10 @@ public class CmdPltCommands : IExternalCommand {
                 new PaletteOptions<IPaletteListItem> {
                     Persistence = (persistence, item => item switch {
                         PostableCommandItem c => c.Command.Value,
-                        TaskItem t => $"task:{t.Id}",
                         PodScriptTaskItem p => p.Id,
                         _ => item.TextPrimary
                     }),
                     SearchConfig = SearchConfig.PrimaryAndSecondary(),
-                    DefaultTabIndex = defaultTabIndex,
                     Tabs = [
                         new TabDefinition<IPaletteListItem>(
                             "Commands",
@@ -68,30 +64,6 @@ public class CmdPltCommands : IExternalCommand {
                                                      Revit.Global.Lib.Commands.IsAvailable(uiapp, command.Command)
                             }
                         ),
-                        new TabDefinition<IPaletteListItem>(
-                            "Tasks",
-                            () => {
-                                // Refresh registry on collection so hot-reloaded tasks appear
-                                TaskInitializer.RegisterAllTasks();
-                                return TaskRegistry.Instance.GetAll()
-                                    .Select(tuple => new TaskItem { Id = tuple.Id, Task = tuple.Task });
-                            },
-                            new PaletteAction<IPaletteListItem> {
-                                Name = "Execute",
-                                Execute = item => {
-                                    if (item is not TaskItem task) return;
-                                    try {
-                                        Log.Information("Executing task: {TaskName}", task.Task.Name);
-                                        task.Task.Execute(uiapp);
-                                        Log.Information("Task completed: {TaskName}", task.Task.Name);
-                                        RevitReceipts.PaletteAction(ReceiptPaletteTab.Tasks, ok: true);
-                                    } catch (Exception ex) {
-                                        Log.Error(ex, "Task failed: {TaskName}", task.Task.Name);
-                                        RevitReceipts.PaletteAction(ReceiptPaletteTab.Tasks, ok: false);
-                                    }
-                                }
-                            }
-                        ) { FilterKeySelector = item => (item as TaskItem)?.Task.Category ?? string.Empty },
                         new TabDefinition<IPaletteListItem>(
                             "Scripts",
                             BuildPodScriptItems,

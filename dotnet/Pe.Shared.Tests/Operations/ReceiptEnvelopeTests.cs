@@ -47,7 +47,9 @@ public sealed class ReceiptEnvelopeTests {
     [Test]
     public void Posted_command_is_not_execution_success() {
         var body = ReceiptEventIds.Palette(ReceiptPaletteTab.Commands, true, null);
-        Assert.That((string?)body["counters"]?["outcome"], Is.EqualTo("incomplete"));
+        Assert.That(body["counters"], Is.EqualTo(JObject.Parse("""
+            { "palette":"do", "tab":"commands", "itemKind":"command", "outcome":"incomplete" }
+            """)));
     }
 
     [Test]

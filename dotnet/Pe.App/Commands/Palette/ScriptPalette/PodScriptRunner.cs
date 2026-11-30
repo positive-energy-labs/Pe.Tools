@@ -4,7 +4,7 @@ using Pe.Revit.Scripting.Pods;
 using Pe.Shared.HostContracts.Scripting;
 using Serilog;
 
-namespace Pe.App.Commands.Palette.TaskPalette;
+namespace Pe.App.Commands.Palette.ScriptPalette;
 
 /// <summary>
 ///     Runs a pod entrypoint from the palette through the same scripting pipeline the bridge

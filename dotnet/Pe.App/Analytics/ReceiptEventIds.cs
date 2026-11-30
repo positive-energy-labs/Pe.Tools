@@ -18,13 +18,11 @@ internal static class ReceiptEventIds {
         var counters = new JObject {
             ["palette"] = "do",
             ["tab"] = tab.ToString().ToLowerInvariant(),
-            ["itemKind"] = tab switch {
-                ReceiptPaletteTab.Commands => "command", ReceiptPaletteTab.Tasks => "task", _ => "script",
-            },
+            ["itemKind"] = tab == ReceiptPaletteTab.Commands ? "command" : "script",
         };
         // PostCommand only queues intent; scripts have not run yet. Neither certifies execution success.
-        if (ok.HasValue && tab != ReceiptPaletteTab.Scripts)
-            counters["outcome"] = !ok.Value ? "failed" : tab == ReceiptPaletteTab.Commands ? "incomplete" : "succeeded";
+        if (ok.HasValue && tab == ReceiptPaletteTab.Commands)
+            counters["outcome"] = ok.Value ? "incomplete" : "failed";
         if (mode.HasValue) counters["mode"] = mode == ReceiptPaletteMode.ReadOnly ? "read-only" : "write";
         return Usage(PaletteAction, counters);
     }
@@ -36,7 +34,7 @@ internal static class ReceiptEventIds {
     };
 }
 
-internal enum ReceiptPaletteTab { Commands, Tasks, Scripts }
+internal enum ReceiptPaletteTab { Commands, Scripts }
 internal enum ReceiptPaletteMode { ReadOnly, Write }
 
 /// <summary>No durable delivery queue. An unavailable host costs at most 64 pending facts.</summary>

@@ -3,12 +3,11 @@ using Pe.Revit.Ui.Core;
 using Pe.Shared.HostContracts.Scripting;
 using Color = System.Windows.Media.Color;
 
-namespace Pe.App.Commands.Palette.TaskPalette;
+namespace Pe.App.Commands.Palette.ScriptPalette;
 
 /// <summary>
-///     A pod entrypoint surfaced as a palette item. Unlike compiled <see cref="ITask" />s,
-///     these come from user-authored scripting workspaces (pod.json) and run through the
-///     scripting pipeline: policy analysis, compilation, and a host-owned transaction/rollback guard.
+///     An entrypoint from a Pod manifest, surfaced in the Scripts tab.
+///     Execution uses the scripting pipeline for policy analysis, compilation, and transactions.
 /// </summary>
 public sealed class PodScriptTaskItem : IPaletteListItem {
     public required string Key { get; init; }

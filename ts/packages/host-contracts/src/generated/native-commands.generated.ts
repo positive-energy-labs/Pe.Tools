@@ -25,7 +25,6 @@ export const commandCodes = [
   "CmdPltMruViews",
   "CmdPltSchedules",
   "CmdPltSheets",
-  "CmdPltTasks",
   "CmdPltViews",
   "CmdPltViewsOnly",
   "CmdPodsWeb",
