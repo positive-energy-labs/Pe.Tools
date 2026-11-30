@@ -26,6 +26,10 @@ type Entry = {
   expires: number;
   catalog: Promise<Catalog>;
   icons: Map<string, Buffer>;
+  /** Set once the read answers rows. */
+  ready?: true;
+  /** The previous answer, served while this refresh is in flight. */
+  stale?: Promise<Catalog>;
 };
 
 const REFRESH_MS = 5_000;
@@ -51,12 +55,18 @@ export function loadRevitCommandRows(
   const { session, key, fence } = target;
   const previous = cache.entries.get(session);
   const sameTarget = previous?.target.key === key && sameOpenFence(previous.target.fence, fence);
-  if (!revalidate && sameTarget && previous.expires > Date.now()) return previous.catalog;
+  if (!revalidate && sameTarget && previous.expires > Date.now())
+    return previous.ready ? previous.catalog : (previous.stale ?? previous.catalog);
+  // A list read costs Revit about a second, so the last good answer for this same opening is served, however long ago
+  // it expired, while one refresh runs (P057; owner: show optimistic, then update). Its availability is as old as that
+  // answer until the refresh lands. An opening change, disconnect or invalidate drops it; `revalidate` still waits.
+  const served = !revalidate && sameTarget && previous.ready ? previous.catalog : undefined;
 
   const entry: Entry = {
     target,
     expires: Infinity,
     icons: sameTarget ? previous.icons : new Map(),
+    ...(served ? { stale: served } : {}),
     catalog: Promise.resolve().then(async () => {
       const displaced = () => cache.entries.get(session) !== entry;
       const stale = () =>
@@ -68,6 +78,7 @@ export function loadRevitCommandRows(
         const icons = new Map<string, Buffer>();
         const catalog = projectRows(data, session, icons);
         entry.icons = icons;
+        entry.ready = true;
         return catalog;
       } catch (error) {
         entry.icons = new Map();
@@ -87,7 +98,7 @@ export function loadRevitCommandRows(
     if (cache.entries.size <= MAX_SESSIONS) break;
     cache.entries.delete(oldest);
   }
-  return entry.catalog;
+  return served ?? entry.catalog;
 }
 
 function projectRows(data: List["response"], session: string, icons: Entry["icons"]): Catalog {

@@ -111,3 +111,27 @@ test("a same-opening refresh supersedes an unfinished command read", async () =>
   expect(await first).toMatchObject({ kind: "unavailable", rows: [] });
   expect(loadRevitCommandRows(cache, opening, () => old.promise)).toBe(refresh);
 });
+
+test("an expired list for the same opening answers at once while one refresh runs (P057)", async () => {
+  vi.useFakeTimers();
+  try {
+    const cache = createRevitCommandCache();
+    const next = Promise.withResolvers<ListData>();
+    const read = vi
+      .fn<() => Promise<ListData>>()
+      .mockResolvedValueOnce(list(wall))
+      .mockReturnValueOnce(next.promise);
+    const first = await loadRevitCommandRows(cache, target("a"), read);
+    vi.advanceTimersByTime(5_001);
+    expect(await loadRevitCommandRows(cache, target("a"), read)).toBe(first);
+    expect(await loadRevitCommandRows(cache, target("a"), read)).toBe(first);
+    expect(read).toHaveBeenCalledTimes(2);
+    next.resolve(list({ ...wall, canPost: false }));
+    await cache.entries.get("a")!.catalog;
+    const refreshed = await loadRevitCommandRows(cache, target("a"), read);
+    expect(refreshed.rows[0]?.availability).not.toEqual({ state: "available" });
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});

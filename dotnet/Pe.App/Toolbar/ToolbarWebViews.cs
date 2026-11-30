@@ -318,6 +318,9 @@ internal sealed class ToolbarPageView : WebView2 {
     }
 
     protected override void Dispose(bool disposing) {
+        // WPF disposes every HwndHost again when Revit's dispatcher shuts down, from a handler list captured before
+        // this view was released; CoreWebView2 throws once the base is disposed, and that throw crashed Revit on close.
+        if (this._disposed) return;
         this._disposed = true;
         this._ready = false;
         this._navigating = false;
