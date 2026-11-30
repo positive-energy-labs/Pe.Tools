@@ -32,85 +32,78 @@
   const why = document.getElementById("why");
 
   /*
-   * One state, changed only by `on(event)`. An event for older words (an answer or a press with an older `query`) or
-   * an older dropdown opening (`opening`, from pe.shown) changes nothing, so no late answer, receipt or close can undo
-   * newer typing.
-   *   idle: no matches            searching: `query` asked; older matches hold the place but cannot be chosen
-   *   open: matches answer `query`, usable once `opening` says the person can see them (over the canvas in Revit)
-   *   running: `run` presses one key, made at one query and opening; only a run still current clears the line
-   *   closed: Revit dropped the dropdown; its matches are forgotten, and coming back to the words asks again
-   * The highlight is a command key: it stays on that command while it is in the matches, else the first available.
+   * One state, changed only by on(event):
+   *   query: the newest words asked (an id)       answer: { query, rows, note }, the newest answer received
+   *   highlight: a command key                    held: the query an Enter waits for (0 = none)
+   * Enter runs the highlighted match of the current words' answer. While that answer is pending, Enter is held and
+   * runs when it arrives, unless blur, Escape or another keystroke comes first. An answer for older words changes
+   * nothing. The list closes when the box loses focus, so a list that is off screen has no keyboard to choose from it.
+   * Each run is its <pe-do>'s own; the page records only the words a press was admitted at, and a success clears
+   * the line only if the words are still those.
    */
-  let state = { query: 0, answered: 0, words: "", rows: [], note: "", highlight: null, opening: 0, held: 0, run: null };
+  let state = { query: 0, words: "", answer: { query: 0, rows: [], note: "" }, highlight: null, held: 0 };
+  const admitted = new Map(); // command key → the query its press was admitted at
   const available = (row) => !!row && row.availability?.state !== "unavailable";
-  const usable = (s) => s.answered === s.query && s.opening > 0 && s.rows.length > 0;
-  const forget = (s, more = {}) => ({
-    ...s, query: s.query + 1, answered: s.query + 1, rows: [], note: "", highlight: null, opening: 0, held: 0, ...more,
-  });
-  const press = (s, key) => {
-    const run = { key, query: s.query, opening: s.opening };
-    return available(s.rows.find((row) => row.key === key))
-      ? [{ ...s, highlight: key, held: 0, run }, [{ press: run }]]
-      : [{ ...s, held: 0 }, []];
+  const answered = (s) => s.answer.query === s.query;
+  const cleared = (s, words = s.words) => {
+    const query = s.query + 1;
+    return { query, words, answer: { query, rows: [], note: "" }, highlight: null, held: 0 };
   };
-  // A held Enter runs once the matches answering its words are on screen.
-  const settle = (s) => (s.held && s.held === s.query && usable(s) ? press(s, s.highlight) : [s, []]);
+  const ask = (s, words) =>
+    // The catalog ignores one-letter words.
+    words.length < 2
+      ? [cleared(s, words), []]
+      : [{ ...s, query: s.query + 1, words, held: 0 }, [{ search: s.query + 1, words }]];
   const reduce = (s, e) => {
     switch (e.type) {
-      case "input": {
-        // The catalog ignores one-letter words.
-        if (e.words.length < 2) return [forget(s, { words: e.words }), []];
-        const next = { ...s, query: s.query + 1, words: e.words, held: 0 };
-        return [next, [{ search: next.query, words: e.words }]];
-      }
+      case "input":
+      case "focus": // coming back asks again, even with older matches on screen
+        return ask(s, e.words);
       case "answer": {
         if (e.query !== s.query) return [s, []];
         const kept = e.rows.some((row) => row.key === s.highlight);
         const highlight = kept ? s.highlight : (e.rows.find(available)?.key ?? null);
-        return settle({ ...s, answered: e.query, rows: e.rows, note: e.note, highlight, opening: e.rows.length ? s.opening : 0 });
+        const next = { ...s, answer: { query: e.query, rows: e.rows, note: e.note }, highlight, held: 0 };
+        return s.held === e.query && highlight ? [next, [{ press: highlight }]] : [next, []];
       }
-      case "shown":
-        return e.opening && s.rows.length && !s.opening ? settle({ ...s, opening: e.opening }) : [s, []];
-      case "closed":
-        return s.rows.length ? [forget(s), []] : [s, []];
       case "move": {
-        if (!s.rows.length) return [s, []];
-        const at = s.rows.findIndex((row) => row.key === s.highlight);
-        const next = at < 0 ? (e.by > 0 ? 0 : s.rows.length - 1) : (at + e.by + s.rows.length) % s.rows.length;
-        return [{ ...s, highlight: s.rows[next].key }, []];
+        // Any other keystroke drops a held Enter.
+        const { rows } = s.answer;
+        if (!rows.length) return [{ ...s, held: 0 }, []];
+        const at = rows.findIndex((row) => row.key === s.highlight);
+        const next = at < 0 ? (e.by > 0 ? 0 : rows.length - 1) : (at + e.by + rows.length) % rows.length;
+        return [{ ...s, highlight: rows[next].key, held: 0 }, []];
       }
       case "enter":
-        if (usable(s)) return s.highlight ? press(s, s.highlight) : [s, []];
+        if (answered(s)) return s.highlight ? [s, [{ press: s.highlight }]] : [s, []];
         return s.words.length >= 2 ? [{ ...s, held: s.query }, []] : [s, []];
       case "click":
-        return usable(s) ? press(s, e.key) : [s, []];
+        return answered(s) ? [{ ...s, highlight: e.key }, [{ press: e.key }]] : [s, []];
       case "blur":
-        return s.held ? [{ ...s, held: 0 }, []] : [s, []];
+        return [cleared(s), []];
       case "escape":
-        return [forget(s, { words: "" }), [{ clear: true }]];
-      case "receipt": {
-        if (s.run !== e.run) return [s, []];
-        const current = e.run.query === s.query && e.run.opening === s.opening;
-        // A run that succeeded clears the line and hands the keyboard to the drawing, unless newer typing owns it.
-        return e.state === "succeeded" && current
-          ? [forget(s, { words: "", run: null }), [{ clear: true }, { focusReturn: true }]]
-          : [{ ...s, run: null }, []];
-      }
+        return [cleared(s, ""), [{ clear: true }]];
+      case "succeeded":
+        return e.query === s.query ? [cleared(s, ""), [{ clear: true }, { focusReturn: true }]] : [s, []];
       default:
         return [s, []];
     }
   };
 
-  let closing = false; // inside the list's own close: forget its matches, do not close it again
   const option = (key) => [...list.children].find((el) => el.getAttribute("key") === key);
+  // The line under the box. ponytail: one note today; per-source catalog status renders here too.
+  const renderStatus = (s) => {
+    why.value = s.answer.note;
+  };
   let made = 0;
-  // Each match is the shared <pe-do> as an option, handed its row from this answer: title, icon, availability,
+  // Each match is the shared <pe-do> as an option, handed its row from the answer: title, icon, availability,
   // refusal and receipt are the catalog's own, with no read per row. A match still in the answer keeps its element,
-  // connected (a removed element forgets its row and a running press), so typing updates the list in place.
+  // connected (a removed element forgets its row and its receipt), so typing updates the list in place.
   const render = () => {
     const s = state;
+    const { rows } = s.answer;
     const kept = new Map([...list.children].map((el) => [el.getAttribute("key"), el]));
-    const options = s.rows.map((row) => {
+    const options = rows.map((row) => {
       let el = kept.get(row.key);
       kept.delete(row.key);
       if (!el) {
@@ -127,17 +120,16 @@
       if (el.isConnected && list.moveBefore) list.moveBefore(el, at);
       else list.insertBefore(el, at);
     });
-    s.rows.forEach((row, n) => (options[n].row = row));
+    rows.forEach((row, n) => (options[n].row = row));
     for (const el of options) el.setAttribute("aria-selected", String(el.getAttribute("key") === s.highlight));
     const highlighted = s.highlight && option(s.highlight);
     if (highlighted) input.setAttribute("aria-activedescendant", highlighted.id);
     else input.removeAttribute("aria-activedescendant");
-    list.toggleAttribute("aria-busy", s.answered !== s.query);
-    input.setAttribute("aria-expanded", String(s.rows.length > 0));
-    why.value = s.note;
-    const was = list.matches(":popover-open");
-    if (!closing) list.togglePopover(s.rows.length > 0);
-    if (!was && s.rows.length) pe.shown(list).then((opening) => on({ type: "shown", opening }));
+    if (answered(s)) list.removeAttribute("aria-busy");
+    else list.setAttribute("aria-busy", "true");
+    input.setAttribute("aria-expanded", String(rows.length > 0));
+    renderStatus(s);
+    list.togglePopover(rows.length > 0);
   };
   const effect = (fx) => {
     if (fx.search)
@@ -148,12 +140,7 @@
         }),
         (error) => on({ type: "answer", query: fx.search, rows: [], note: error.message }),
       );
-    if (fx.press) {
-      const run = fx.press;
-      const el = option(run.key);
-      const pressed = el?.dataset.state === "ready" ? el.press() : Promise.resolve(null);
-      pressed.then((detail) => on({ type: "receipt", run, state: detail?.state ?? null }));
-    }
+    if (fx.press && option(fx.press)?.press()) admitted.set(fx.press, state.query);
     if (fx.clear) input.value = "";
     if (fx.focusReturn) pe.focusReturn();
   };
@@ -166,6 +153,8 @@
   }
 
   input.addEventListener("input", () => on({ type: "input", words: input.value.trim() }));
+  input.addEventListener("focus", () => on({ type: "focus", words: input.value.trim() }));
+  input.addEventListener("blur", () => on({ type: "blur" }));
   input.addEventListener("keydown", (event) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -175,26 +164,18 @@
       on({ type: "enter" });
     } else if (event.key === "Escape") on({ type: "escape" }); // not prevented: pe.js returns the keyboard to the drawing
   });
-  // An Enter held for an answer is dropped when the keyboard leaves: it never runs on matches nobody is watching.
-  input.addEventListener("blur", () => on({ type: "blur" }));
-  // Coming back to words whose matches were dropped asks again.
-  input.addEventListener("focus", () => {
-    if (state.words.length >= 2 && !state.rows.length) on({ type: "input", words: input.value.trim() });
-  });
-  // Revit closes the dropdown when the keyboard leaves the strip; beforetoggle runs as the close starts.
-  list.addEventListener("beforetoggle", (event) => {
-    if (event.newState !== "closed") return;
-    closing = true;
-    try {
-      on({ type: "closed" });
-    } finally {
-      closing = false;
-    }
-  });
-  // A pointer chooses through the same path as Enter: the option's own click handler does not run.
+  // Choosing with the pointer keeps the keyboard in the box (so it is not a blur) and takes the same path as Enter.
+  list.addEventListener("mousedown", (event) => event.preventDefault());
   list.addEventListener("click", (event) => {
     event.stopPropagation();
     const el = event.target.closest?.("pe-do");
     if (el) on({ type: "click", key: el.getAttribute("key") });
   }, true);
+  // A run that succeeded clears the line and hands the keyboard to the drawing, if the words are still the ones it
+  // was admitted at; a refusal or failure stays on its row.
+  list.addEventListener("pe-do", ({ detail }) => {
+    const query = admitted.get(detail.key);
+    admitted.delete(detail.key);
+    if (detail.state === "succeeded" && query !== undefined) on({ type: "succeeded", query });
+  });
 </script>

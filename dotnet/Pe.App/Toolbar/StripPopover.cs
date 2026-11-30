@@ -13,6 +13,7 @@ namespace Pe.App.Toolbar;
 // A child of Revit's main frame, not an owned popup: keyboard focus may only sit in the active window or its children,
 // so a popup would take activation from Revit; a child also moves and minimizes with Revit with no tracking code.
 internal sealed class StripPopover {
+    internal const int StripHeight = 68; // DIPs: the strip slot; a popover reaching no further fits it
     private const double MaxHeight = 320; // DIPs, so the canvas below stays mostly visible.
     private const int ChildClipped = 0x46000000; // WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, shown after placing
     private static readonly nint Top = 0;
@@ -77,19 +78,14 @@ internal sealed class StripPopover {
         }
     }
 
-    // Gives `webViewWindow` the keyboard, so a lift or drop keeps the Page's caret. Never takes the OS foreground:
-    // SetFocus activates the window's top-level parent, so it runs only while that Revit window is already the
-    // foreground app, checked at the last moment (the owner types in other apps while Revit works).
-    internal static bool KeepFocus(nint webViewWindow) =>
-        KeepFocus(webViewWindow, window => GetAncestor(window, 2 /* GA_ROOT */), GetForegroundWindow, SetFocus);
-
-    // The decision with its Win32 calls passed in, so a test can drive it without a real foreground window.
-    internal static bool KeepFocus(nint webViewWindow, Func<nint, nint> root, Func<nint> foreground,
-        Func<nint, nint> setFocus) {
-        var revit = root(webViewWindow);
-        if (revit == 0 || foreground() != revit) return false;
-        _ = setFocus(webViewWindow);
-        return true;
+    // The lift is level-triggered: each extent the Page sends replaces the last, and it applies only while the strip is
+    // on screen and the Page holds the keyboard. Anything else returns the Page to its slot. A placement after which the
+    // Page no longer holds the keyboard is refused (dropped), never repaired by taking focus. Whether it is lifted.
+    internal static bool Apply(double height, bool onScreen, Func<bool> holdsKeyboard, Func<double, bool> place,
+        Action drop) {
+        if (height > StripHeight && onScreen && holdsKeyboard() && place(height) && holdsKeyboard()) return true;
+        drop();
+        return false;
     }
 
     // Re-anchor to the strip slot's current screen origin and width, in the frame's client coordinates.
@@ -136,11 +132,6 @@ internal sealed class StripPopover {
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(nint window);
 
-    [DllImport("user32.dll")]
-    private static extern nint GetForegroundWindow();
-
-    [DllImport("user32.dll")]
-    private static extern nint SetFocus(nint window);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

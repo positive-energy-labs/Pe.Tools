@@ -37,24 +37,24 @@ const until = async (check: () => boolean) => {
   for (let i = 0; i < 200 && !check(); i++) await new Promise((ok) => setTimeout(ok, 5));
   expect(check()).toBe(true);
 };
-const settle = () => new Promise((ok) => setTimeout(ok, 60));
+const settle = () => new Promise((ok) => setTimeout(ok, 30));
 
 /**
- * The exact Page and pe.js in JSDOM. `strip` adds the Revit strip marker, so pe.js speaks the popover protocol to
- * `native` and the Page's matches are visible only when native says so. `gate(query)` holds that search's answer and
- * `actGate` holds act replies until released.
+ * The exact Page and pe.js in JSDOM. `gate(query)` holds that search's answer, `only(query, ...ids)` narrows it,
+ * and `holdActs()` holds act replies until released.
  */
-function quickCommand({ strip = false } = {}) {
+function quickCommand() {
   const rows = [row("ID_WALL", "Wall"), row("ID_WINDOW", "Window")];
   const gates = new Map<string, PromiseWithResolvers<void>>();
+  const picks = new Map<string, string[]>();
   let actGate: PromiseWithResolvers<void> | null = null;
   let exactLookups = 0;
+  const searches: string[] = [];
   const acts: { key: string }[] = [];
-  const dom = new JSDOM(
-    (strip ? '<meta name="pe-native-view" content="admitted" data-surface="revit-strip">' : "") +
-      source.slice(0, source.lastIndexOf("<script>")),
-    { url: "http://127.0.0.1:5180/pages/starter/", runScripts: "outside-only" },
-  );
+  const dom = new JSDOM(source.slice(0, source.lastIndexOf("<script>")), {
+    url: "http://127.0.0.1:5180/pages/starter/",
+    runScripts: "outside-only",
+  });
   const { window } = dom;
   const { document } = window;
   window.fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -68,8 +68,12 @@ function quickCommand({ strip = false } = {}) {
         return Response.json({ capabilities: rows.filter((r) => r.key === key) });
       }
       expect(url.searchParams.get("kind")).toBe("revit");
-      await gates.get(url.searchParams.get("query") ?? "")?.promise;
-      return Response.json({ capabilities: structuredClone(rows) });
+      const query = url.searchParams.get("query") ?? "";
+      searches.push(query);
+      await gates.get(query)?.promise;
+      const only = picks.get(query);
+      const answer = only ? rows.filter((r) => only.includes(r.key)) : rows;
+      return Response.json({ capabilities: structuredClone(answer) });
     }
     if (url.pathname.endsWith("/act")) {
       const body = JSON.parse(String(init.body));
@@ -85,48 +89,25 @@ function quickCommand({ strip = false } = {}) {
       this.sent.push(message);
     },
   });
-  class ResizeObserver {
-    observe() {}
-    unobserve() {}
-  }
-  Object.assign(window, {
-    Response,
-    Headers,
-    Request,
-    ResizeObserver,
-    chrome: { webview: native },
-  });
+  Object.assign(window, { Response, Headers, Request, chrome: { webview: native } });
   Object.defineProperty(window, "crypto", { value: globalThis.crypto });
   // Chromium keeps document focus when a field blurs; JSDOM reports none, so model the browser.
   document.hasFocus = () => true;
-  // JSDOM has no popover API. Model the HTML standard's order: beforetoggle fires at once, the state (and
-  // :popover-open) changes at once, and the toggle event is queued for a later task.
+  // JSDOM has no popover API: model togglePopover(force) and :popover-open.
   const shown = new Set<Element>();
   window.HTMLElement.prototype.togglePopover = function (this: HTMLElement, force?: boolean) {
     const open = force ?? !shown.has(this);
-    if (open !== shown.has(this)) {
-      const newState = open ? "open" : "closed";
-      this.dispatchEvent(Object.assign(new window.Event("beforetoggle"), { newState }));
-      if (open) shown.add(this);
-      else shown.delete(this);
-      setTimeout(() => this.dispatchEvent(Object.assign(new window.Event("toggle"), { newState })));
-    }
+    if (open) shown.add(this);
+    else shown.delete(this);
     return open;
-  };
-  window.HTMLElement.prototype.hidePopover = function (this: HTMLElement) {
-    this.togglePopover(false);
-  };
-  const matches = window.Element.prototype.matches;
-  window.Element.prototype.matches = function (this: Element, selector: string) {
-    return selector === ":popover-open" ? shown.has(this) : matches.call(this, selector);
   };
   window.eval(pageLibrary("/pages/pe.js")!);
   window.eval(source.slice(source.lastIndexOf("<script>") + 8, source.lastIndexOf("</script>")));
 
   const input = document.querySelector<HTMLInputElement>("[data-pe-focus]")!;
   const list = document.querySelector<HTMLElement>("#matches")!;
-  list.getBoundingClientRect = () => ({ bottom: 240 }) as DOMRect;
   const options = () => [...list.querySelectorAll<HTMLElement>("pe-do")];
+  const option = (id: string) => options().find((el) => el.getAttribute("key") === `revit:${id}`)!;
   return {
     window,
     document,
@@ -134,12 +115,18 @@ function quickCommand({ strip = false } = {}) {
     list,
     rows,
     acts,
-    native,
+    searches,
     lookups: () => exactLookups,
     gate(query: string) {
       const held = Promise.withResolvers<void>();
       gates.set(query, held);
       return held;
+    },
+    only(query: string, ...ids: string[]) {
+      picks.set(
+        query,
+        ids.map((id) => `revit:${id}`),
+      );
     },
     holdActs() {
       actGate = Promise.withResolvers<void>();
@@ -153,6 +140,8 @@ function quickCommand({ strip = false } = {}) {
       input.dispatchEvent(new window.KeyboardEvent("keydown", { key: name, bubbles: true }));
     },
     options,
+    option,
+    status: (id: string) => option(id)?.querySelector(".pe-do-status")?.textContent,
     titles: () => options().map((el) => el.querySelector("span:nth-child(2)")?.textContent),
     selected: () =>
       options()
@@ -161,10 +150,6 @@ function quickCommand({ strip = false } = {}) {
     open: () => shown.has(list),
     ran: () => acts.map((act) => act.key),
     focusReturns: () => native.sent.filter((m) => m.kind === "pe.focus-return").length,
-    extents: () => native.sent.filter((m) => m.kind === "pe.strip-extent"),
-    answer(kind: "pe.strip-shown" | "pe.strip-collapsed", generation: unknown) {
-      native.dispatchEvent(new window.MessageEvent("message", { data: { kind, generation } }));
-    },
   };
 }
 
@@ -188,11 +173,10 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
   expect(page.titles()).toEqual(["Wall", "Window"]);
   expect(page.list.querySelector("img")?.getAttribute("src")).toBe("/pe/revit-icons/ID_WALL.png");
 
-  // Arrow keys move the highlight; Enter runs it once the matches are visible.
-  await settle();
+  // Arrow keys move the highlight; Enter runs it.
   page.key("ArrowDown");
   expect(page.selected()).toEqual(["revit:ID_WINDOW"]);
-  expect(page.input.getAttribute("aria-activedescendant")).toBe(page.options()[1].id);
+  expect(page.input.getAttribute("aria-activedescendant")).toBe(page.option("ID_WINDOW").id);
   page.key("Enter");
   await until(() => page.acts.length === 1);
   expect(page.acts[0]).toMatchObject({
@@ -203,119 +187,182 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
   await until(() => page.input.value === "");
   expect([page.options(), page.open(), page.focusReturns()]).toEqual([[], false, 1]);
 
-  // D3: Enter while the newest answer is pending is held, then runs on that answer once it is visible.
-  const pending = page.gate("wal");
-  page.input.focus();
-  page.type("wal");
-  page.key("Enter");
-  expect(page.ran()).toEqual(["revit:ID_WINDOW"]);
-  pending.resolve();
-  await until(() => page.acts.length === 2);
-  expect(page.ran()).toEqual(["revit:ID_WINDOW", "revit:ID_WALL"]);
-  await until(() => page.input.value === "");
-
   // Escape clears the line; pe.js returns the keyboard to the drawing.
-  page.input.focus();
   page.type("wa");
   await until(() => page.options().length === 2);
   page.key("Escape");
   expect([page.input.value, page.options(), page.open()]).toEqual(["", [], false]);
-  expect(page.focusReturns()).toBe(3);
-  expect(page.acts).toHaveLength(2);
-  expect(page.lookups()).toBe(0);
+  expect(page.focusReturns()).toBe(2);
+  expect([page.acts.length, page.lookups()]).toEqual([1, 0]);
   page.window.close();
 });
 
-it("D1: a closed or out-of-date list cannot be chosen, by Enter or by a click", async () => {
+it("Enter during a newer pending search waits for its answer, and blur or another keystroke drops it", async () => {
   const page = quickCommand();
+  page.only("wa", "ID_WALL");
+  page.only("win", "ID_WINDOW");
   page.input.focus();
   page.type("wa");
-  await until(() => page.options().length === 2);
-  await settle();
-  // The close is checked when Enter is pressed, before its toggle event arrives.
-  page.list.togglePopover(false);
-  expect([page.options(), page.input.getAttribute("aria-expanded"), page.input.value]).toEqual([
-    [],
-    "false",
-    "wa",
-  ]);
+  await until(() => page.titles().join() === "Wall");
+  // The newer words are pending while Wall is still on screen: Enter waits, then runs the newer answer.
+  const pending = page.gate("win");
+  page.type("win");
+  expect(page.list.getAttribute("aria-busy")).toBe("true");
   page.key("Enter");
   await settle();
   expect(page.acts).toHaveLength(0);
-  // Coming back to the words asks again.
-  page.input.blur();
-  page.input.focus();
-  await until(() => page.options().length === 2 && page.open());
-  await settle();
-
-  // A click on rows the newer words have not answered yet does nothing: the old rows only hold the place.
-  const newer = page.gate("win");
-  page.type("win");
-  page.options()[0].click();
-  await settle();
-  expect(page.acts).toHaveLength(0);
-  newer.resolve();
-  await settle();
-  // A click on a current, visible row runs it through the same path as Enter.
-  page.options()[1].click();
+  pending.resolve();
   await until(() => page.acts.length === 1);
   expect(page.ran()).toEqual(["revit:ID_WINDOW"]);
-
-  // A held Enter is dropped when the keyboard leaves before the answer.
+  expect(page.list.hasAttribute("aria-busy")).toBe(false);
   await until(() => page.input.value === "");
+
+  // Blur drops a held Enter.
   const held = page.gate("wi");
   page.input.focus();
   page.type("wi");
   page.key("Enter");
   page.input.blur();
   held.resolve();
+  await settle();
+  // Another keystroke drops it too.
+  const again = page.gate("wal");
+  page.input.focus();
+  page.type("wal");
+  page.key("Enter");
+  page.key("ArrowDown");
+  again.resolve();
   await until(() => page.options().length === 2);
   await settle();
   expect(page.acts).toHaveLength(1);
   page.window.close();
 });
 
-it("review-popover-3 #1: on a Revit strip a held Enter waits until Revit shows the matches over the canvas", async () => {
-  const page = quickCommand({ strip: true });
-  const pending = page.gate("wal");
+it("review-popover-4 #1: blur closes the list, and focusing again searches the current words", async () => {
+  const page = quickCommand();
   page.input.focus();
-  page.type("wal");
-  page.key("Enter");
-  pending.resolve();
-  await until(() => page.options().length === 2 && page.extents().length > 0);
-  await settle();
-  // Open in the page and its extent sent, but not yet placed by Revit: nothing runs.
-  const [extent] = page.extents();
-  expect(extent).toMatchObject({ height: 240, generation: expect.any(Number) });
-  expect(page.acts).toHaveLength(0);
-  // An answer for another opening changes nothing.
-  page.answer("pe.strip-shown", (extent.generation as number) + 1);
-  await settle();
-  expect(page.acts).toHaveLength(0);
-  page.answer("pe.strip-shown", extent.generation);
-  await until(() => page.acts.length === 1);
-  expect(page.ran()).toEqual(["revit:ID_WALL"]);
-  page.window.close();
-});
-
-it("review-popover-3 #1: when Revit refuses to show the matches, the held Enter never runs", async () => {
-  const page = quickCommand({ strip: true });
-  const pending = page.gate("wal");
-  page.input.focus();
-  page.type("wal");
-  page.key("Enter");
-  pending.resolve();
-  await until(() => page.extents().length > 0);
-  page.answer("pe.strip-collapsed", page.extents()[0].generation);
+  page.type("wall");
+  await until(() => page.options().length === 2);
+  page.input.blur();
   expect([page.open(), page.options()]).toEqual([false, []]);
+  // An answer still in flight at blur is dropped, and refocus asks again even with older matches gone or shown.
+  const late = page.gate("win");
+  page.input.focus();
+  page.type("win");
+  page.input.blur();
+  late.resolve();
   await settle();
-  expect(page.acts).toHaveLength(0);
-  // The Page's own close after Revit's refusal needs no answer from Revit.
-  expect(page.extents()).toHaveLength(1);
+  expect([page.open(), page.options()]).toEqual([false, []]);
+  const before = page.searches.length;
+  page.input.focus();
+  await until(() => page.searches.length === before + 1);
+  await until(() => page.open() && page.options().length === 2);
+  expect(page.input.value).toBe("win");
+  // Choosing with the pointer keeps the keyboard in the box.
+  const down = new page.window.MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  page.option("ID_WALL").dispatchEvent(down);
+  expect(down.defaultPrevented).toBe(true);
   page.window.close();
 });
 
-it("review-popover-3 #2: a refreshed answer keeps the highlighted command", async () => {
+it("review-popover-4 #3: a second Enter while a run is in flight is not admitted and the first receipt still counts", async () => {
+  const page = quickCommand();
+  page.input.focus();
+  page.type("wall");
+  await until(() => page.options().length === 2);
+  const reply = page.holdActs();
+  page.key("Enter");
+  await until(() => page.acts.length === 1);
+  page.key("Enter");
+  await settle();
+  expect([page.acts.length, page.option("ID_WALL").dataset.state]).toEqual([1, "running"]);
+  reply.resolve();
+  // The first run succeeded at the same words: the line clears and the keyboard goes to the drawing.
+  await until(() => page.input.value === "");
+  expect([page.open(), page.focusReturns()]).toEqual([false, 1]);
+  page.window.close();
+});
+
+it("review-popover-4 #4: a Done row presses again, and a success for older words leaves newer typing", async () => {
+  const page = quickCommand();
+  page.input.focus();
+  page.type("wa");
+  await until(() => page.options().length === 2);
+  const reply = page.holdActs();
+  page.key("Enter");
+  await until(() => page.acts.length === 1);
+  page.type("wal");
+  await until(() => !page.list.hasAttribute("aria-busy"));
+  reply.resolve();
+  await until(() => page.status("ID_WALL") === "Done");
+  expect([page.input.value, page.open(), page.focusReturns()]).toEqual(["wal", true, 0]);
+  expect(page.option("ID_WALL").getAttribute("aria-disabled")).toBe("false");
+  page.key("Enter");
+  await until(() => page.acts.length === 2);
+  expect(page.ran()).toEqual(["revit:ID_WALL", "revit:ID_WALL"]);
+  page.window.close();
+});
+
+it("review-popover-4 #6: a refused row shows its current reason after a refresh", async () => {
+  const page = quickCommand();
+  page.rows[0].availability = { state: "unavailable", reason: "Requires a plan view" };
+  page.input.focus();
+  page.type("wa");
+  await until(() => page.status("ID_WALL") === "Requires a plan view");
+  page.rows[0].availability = { state: "unavailable", reason: "Requires a different editing mode" };
+  page.type("wal");
+  await until(() => !page.list.hasAttribute("aria-busy"));
+  const wall = page.option("ID_WALL");
+  expect(page.status("ID_WALL")).toBe("Requires a different editing mode");
+  expect(page.document.getElementById(wall.getAttribute("aria-describedby")!)?.textContent).toBe(
+    "Requires a different editing mode",
+  );
+  page.window.close();
+});
+
+it("an unavailable match is a disabled option carrying its reason, and runs by neither Enter nor click", async () => {
+  const page = quickCommand();
+  page.rows[0].availability = { state: "unavailable", reason: "Not in a schedule view" };
+  page.input.focus();
+  page.type("wa");
+  await until(() => page.options().length === 2);
+  const wall = page.option("ID_WALL");
+  expect([wall.getAttribute("role"), wall.getAttribute("aria-disabled")]).toEqual([
+    "option",
+    "true",
+  ]);
+  expect(wall.getAttribute("aria-label")).toBe("Wall");
+  expect(page.option("ID_WINDOW").getAttribute("aria-disabled")).toBe("false");
+  // The first available match is highlighted; a click on the unavailable one selects it but does not run it.
+  expect(page.selected()).toEqual(["revit:ID_WINDOW"]);
+  wall.click();
+  expect(page.selected()).toEqual(["revit:ID_WALL"]);
+  page.key("Enter");
+  await settle();
+  expect(page.acts).toHaveLength(0);
+  // A click on an available match runs it through the same path as Enter.
+  page.option("ID_WINDOW").click();
+  await until(() => page.acts.length === 1);
+  expect(page.ran()).toEqual(["revit:ID_WINDOW"]);
+  page.window.close();
+});
+
+it("a click on rows the newer words have not answered does nothing", async () => {
+  const page = quickCommand();
+  page.input.focus();
+  page.type("wa");
+  await until(() => page.options().length === 2);
+  const newer = page.gate("win");
+  page.type("win");
+  page.option("ID_WALL").click();
+  await settle();
+  expect(page.acts).toHaveLength(0);
+  newer.resolve();
+  await settle();
+  page.window.close();
+});
+
+it("a refreshed answer keeps the highlighted command", async () => {
   const page = quickCommand();
   page.input.focus();
   page.type("wi");
@@ -327,79 +374,10 @@ it("review-popover-3 #2: a refreshed answer keeps the highlighted command", asyn
   await until(() => page.titles()[1] === "Window: Placed");
   expect(page.selected()).toEqual(["revit:ID_WINDOW"]);
   // Only when the highlighted command leaves the matches does the highlight go to the first available one.
-  page.rows.splice(1, 1);
+  page.only("wind", "ID_WALL");
   page.type("wind");
   await until(() => page.options().length === 1);
   expect(page.selected()).toEqual(["revit:ID_WALL"]);
-  page.window.close();
-});
-
-it("review-popover-3 #2: a receipt for an earlier query does not clear newer typing", async () => {
-  const page = quickCommand();
-  page.input.focus();
-  page.type("wa");
-  await until(() => page.options().length === 2);
-  await settle();
-  const reply = page.holdActs();
-  page.key("Enter");
-  await until(() => page.acts.length === 1);
-  page.type("win");
-  await until(() => page.list.getAttribute("aria-busy") === null);
-  reply.resolve();
-  await until(() => page.options()[0].dataset.state === "succeeded");
-  await settle();
-  expect([page.input.value, page.open(), page.options().length, page.focusReturns()]).toEqual([
-    "win",
-    true,
-    2,
-    0,
-  ]);
-  page.window.close();
-});
-
-it("review-popover-3 #3: a late collapse for an earlier opening does not close a newer one", async () => {
-  const page = quickCommand({ strip: true });
-  page.input.focus();
-  page.type("wa");
-  await until(() => page.extents().length === 1);
-  const first = page.extents()[0].generation;
-  page.answer("pe.strip-shown", first);
-  // The Page closes its own list (one letter), then opens a newer one before Revit's late collapse arrives.
-  page.type("w");
-  expect(page.extents()[1]).toEqual({ kind: "pe.strip-extent", height: 0, generation: first });
-  page.type("wa");
-  await until(() => page.extents().length === 3);
-  expect(page.extents()[2].generation).not.toBe(first);
-  page.answer("pe.strip-collapsed", first);
-  await settle();
-  expect([page.open(), page.options().length, page.input.value]).toEqual([true, 2, "wa"]);
-  page.window.close();
-});
-
-it("review-popover-3 #4: an unavailable match is a disabled option carrying its reason", async () => {
-  const page = quickCommand();
-  page.rows[0].availability = { state: "unavailable", reason: "Not in a schedule view" };
-  page.input.focus();
-  page.type("wa");
-  await until(() => page.options().length === 2);
-  await settle();
-  const [wall, window] = page.options();
-  expect([wall.getAttribute("role"), wall.getAttribute("aria-disabled")]).toEqual([
-    "option",
-    "true",
-  ]);
-  expect(wall.getAttribute("aria-label")).toBe("Wall");
-  const reason = page.document.getElementById(wall.getAttribute("aria-describedby")!);
-  expect(reason?.textContent).toBe("Not in a schedule view");
-  expect(window.getAttribute("aria-disabled")).toBe("false");
-  // The first available match is highlighted; the unavailable one runs neither by Enter nor by a click.
-  expect(page.selected()).toEqual(["revit:ID_WINDOW"]);
-  wall.click();
-  page.key("ArrowUp");
-  expect(page.selected()).toEqual(["revit:ID_WALL"]);
-  page.key("Enter");
-  await settle();
-  expect(page.acts).toHaveLength(0);
   page.window.close();
 });
 

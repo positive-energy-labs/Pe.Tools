@@ -844,130 +844,63 @@
   }
 
   /*
-   * Popover openings. An opening runs from the first open `popover` element to the last one closing, and has a
-   * generation, minted as it starts (`beforetoggle`, which runs before the element shows; `toggle` is queued for
-   * later). `pe.shown(popover)` resolves with that generation once the person can actually see the opening, or 0 if
-   * it ends first, so a Page acts only on what is on screen. In a browser or pane that is one painted frame later.
-   *
-   * On a Revit strip the WebView is a child of Revit's ribbon and clipped at the strip's edge. While the Page holds
-   * the keyboard and an opening reaches below the strip, native lifts this same WebView (no reload) into a taller
-   * window over the canvas, down to the lowest open popover (at most 320px), and drops it back when none reaches
-   * below or the keyboard leaves. Every extent message carries the opening's generation; native answers it with
-   * "pe.strip-shown" once placed or "pe.strip-collapsed" when it refuses or drops, and an answer for any other
-   * generation is ignored, so a late answer never closes or shows a newer opening. A Page's own close tells native
-   * through the extent and needs no answer. While lifted, the root keeps the strip's height, so a Page laid out in %
-   * of it (not vh) does not move.
+   * Strip popovers. A strip WebView is a child of Revit's ribbon and clipped at the strip's edge. A strip Page shows a
+   * dropdown with the HTML `popover` attribute and nothing else. This runtime tells native how far the open popovers
+   * reach (0 when none is open) whenever that changes; native applies the latest value only while this Page holds
+   * the keyboard, lifting this same WebView (no reload) into a taller window over the canvas, at most 320px. There are
+   * no replies: a close always starts here, from the Page losing focus (a canvas click, another tab, Alt+Tab), which
+   * closes its open popovers and so reports 0. While lifted, the root keeps the strip's height, so a Page laid out in
+   * % of it (not vh) does not move.
    */
-  const openPopovers = new Set();
-  const visibility = new Set();
-  let opening = 0;
-  let minted = 0;
-  let visible = 0;
-  const settleVisibility = () => visibility.forEach((check) => check());
-  let strip;
-  document.addEventListener(
-    "beforetoggle",
-    (event) => {
-      const el = event.target;
-      if (!(el instanceof Element) || !el.hasAttribute("popover")) return;
-      if (event.newState === "open") {
-        if (!openPopovers.size) opening = ++minted;
-        openPopovers.add(el);
-        if (strip) strip.opened(el);
-        else {
-          // ponytail: two frames is "painted" in a browser; JSDOM has no animation frames.
-          const frame = window.requestAnimationFrame ?? ((then) => setTimeout(then, 16));
-          const mine = opening;
-          frame(() =>
-            frame(() => {
-              if (opening !== mine) return;
-              visible = mine;
-              settleVisibility();
-            }),
-          );
-        }
-      } else if (openPopovers.delete(el)) {
-        if (strip) strip.closed(el);
-        if (!openPopovers.size) {
-          strip?.ended(opening);
-          opening = visible = 0;
-        }
-      }
-      settleVisibility();
-    },
-    true,
-  );
-  /** Resolves with the opening's generation once `popover` is open and visible to the person (on a Revit strip: once
-   * Revit has placed it over the canvas), or 0 if it closes, Revit refuses it, or a newer opening replaces it. */
-  pe.shown = (popover) =>
-    new Promise((resolve) => {
-      const mine = opening;
-      const check = () => {
-        const done =
-          opening !== mine || !openPopovers.has(popover) ? 0 : visible === mine ? mine : -1;
-        if (done < 0) return;
-        visibility.delete(check);
-        resolve(done);
-      };
-      if (!mine || !openPopovers.has(popover)) return resolve(0);
-      visibility.add(check);
-      check();
-    });
-
   if (
     window.top === window &&
     nativeView?.getAttribute("data-surface") === "revit-strip" &&
     window.chrome?.webview
   ) {
     const native = window.chrome.webview;
+    const open = new Set();
     const root = document.documentElement.style;
     let reach = 0;
-    let told = 0; // the generation the last extent was sent for
-    let dropped = 0; // an opening native closed, which needs no extent back
-    let height = innerHeight;
+    let strip = innerHeight;
     const pin = () => {
-      const lifted = reach > height && innerHeight > height;
-      if (!lifted) height = innerHeight;
+      const lifted = reach > strip && innerHeight > strip;
+      if (!lifted) strip = innerHeight;
       for (const property of ["height", "min-height", "max-height"])
-        if (lifted) root.setProperty(property, `${height}px`, "important");
+        if (lifted) root.setProperty(property, `${strip}px`, "important");
         else root.removeProperty(property);
     };
     const report = () => {
-      if (!opening) return;
       const bottom = Math.ceil(
-        Math.max(0, ...[...openPopovers].map((el) => el.getBoundingClientRect().bottom)),
+        Math.max(0, ...[...open].map((el) => el.getBoundingClientRect().bottom)),
       );
-      if (bottom === reach && told === opening) return;
-      reach = bottom;
-      told = opening;
-      native.postMessage({ kind: "pe.strip-extent", height: bottom, generation: opening });
-    };
-    let sizes; // made at the first opening: a Page that never opens a popover needs none
-    strip = {
-      opened: (el) => (sizes ??= new ResizeObserver(report)).observe(el),
-      closed: (el) => sizes?.unobserve(el),
-      ended: (generation) => {
-        reach = 0;
-        if (generation !== dropped && told === generation)
-          native.postMessage({ kind: "pe.strip-extent", height: 0, generation });
-      },
+      if (bottom !== reach)
+        native.postMessage({ kind: "pe.strip-extent", height: (reach = bottom) });
     };
     addEventListener("resize", () => {
       pin();
       report();
     });
-    // The element's box exists once it shows, which `toggle` follows.
-    document.addEventListener("toggle", report, true);
-    native.addEventListener("message", ({ data }) => {
-      if (!opening || data?.generation !== opening) return;
-      if (data.kind === "pe.strip-shown") {
-        visible = opening;
-        settleVisibility();
-      } else if (data.kind === "pe.strip-collapsed") {
-        dropped = opening;
-        for (const el of [...openPopovers]) el.hidePopover();
-      }
+    addEventListener("blur", () => {
+      for (const el of [...open]) el.hidePopover();
     });
+    let sizes; // made at the first open popover: a Page that never opens one needs none
+    document.addEventListener(
+      "toggle",
+      (event) => {
+        const el = event.target;
+        if (!(el instanceof Element) || !el.hasAttribute("popover")) return;
+        sizes ??= new ResizeObserver(report);
+        if (event.newState === "open") {
+          open.add(el);
+          sizes.observe(el);
+        } else {
+          open.delete(el);
+          sizes.unobserve(el);
+        }
+        report();
+      },
+      true,
+    );
   }
 
   const DO_KINDS = ["op", "script", "page", "tool", "revit"];
@@ -1000,6 +933,7 @@
       class PeDo extends HTMLElement {
         static observedAttributes = ["key"];
         #row = null;
+        #receipt = null; // the last run's outcome, display only: the next press replaces it
         #seed = null;
         #seen = 0;
         #unfollow;
@@ -1036,7 +970,7 @@
             this.button.append(this.icon, this.label);
             this.append(this.button, this.status);
           }
-          this.button.addEventListener("click", () => void this.press());
+          this.button.addEventListener("click", () => this.press());
           void this.resolve();
         }
         /** A row from a `pe.find` answer: shown at once and in place, with no read of its own, while it answers the
@@ -1067,10 +1001,11 @@
           const busy = pendingPresses.has(id);
           const off = row.availability?.state === "unavailable";
           this.#disable(busy || off);
-          this.#show(
-            busy ? "running" : off ? "refused" : "ready",
-            busy ? "Running…" : off ? (row.availability.reason ?? "Unavailable") : "",
-          );
+          // Availability is the current row's, every time; a receipt shows only while the row can run again.
+          if (busy) this.#show("running", "Running…");
+          else if (off) this.#show("refused", row.availability.reason ?? "Unavailable");
+          else if (this.#receipt) this.#show(this.#receipt.state, this.#receipt.text);
+          else this.#show("ready", "");
         }
         async resolve() {
           const key = this.getAttribute("key") ?? "";
@@ -1108,14 +1043,10 @@
         }
         #render(row, target) {
           const id = pressKey(row.key, target);
-          // The same opening keeps its status (ready, running, or a receipt) unless the row's availability changed.
-          const stands =
-            this.#row?.id === id &&
-            this.#row.row.availability?.state === row.availability?.state &&
-            this.dataset.state !== "resolving";
           if (this.#row?.id === id) Object.assign(this.#row, { row });
           else {
             this.#row = { row, target, id };
+            this.#receipt = null;
             delete this.dataset.receipt;
           }
           this.label.textContent = row.title;
@@ -1142,7 +1073,7 @@
           }
           this.icon.hidden = !this.icon.firstElementChild;
           this.dataset.kind = row.kind;
-          if (!stands) this.#ready();
+          this.#ready();
         }
         #refuse(message) {
           this.#row = null;
@@ -1150,15 +1081,22 @@
           delete this.dataset.receipt;
           this.#show("refused", message);
         }
-        /** Runs the action; resolves with its outcome (`{ key, state, receipt, error }`, also sent as the `pe-do`
-         * event), or null when it cannot start (not ready, disabled or already running). */
-        async press() {
-          if (!this.isConnected || !this.#row || this.#disabled()) return null;
+        /** Starts the action unless it is unresolved, unavailable or already running, and answers whether it started.
+         * The outcome (`{ key, state, receipt, error }`) is the bubbling `pe-do` event, shown here until the next
+         * press; a finished or failed action can run again. */
+        press() {
+          if (!this.isConnected || !this.#row) return false;
           const opening = this.#row;
+          if (opening.row.availability?.state === "unavailable" || pendingPresses.has(opening.id))
+            return false;
+          pendingPresses.set(opening.id, opening);
+          this.#receipt = null;
+          notifyPress(opening.id);
+          void this.#run(opening);
+          return true;
+        }
+        async #run(opening) {
           const { row, target, id } = opening;
-          if (pendingPresses.has(id)) return null;
-          pendingPresses.set(id, opening);
-          notifyPress(id);
           const isCurrent = () =>
             this.isConnected &&
             this.#row === pendingPresses.get(id) &&
@@ -1190,28 +1128,23 @@
           const current = isCurrent();
           pendingPresses.delete(id);
           if (current) {
-            this.#disable(false);
             this.dataset.receipt = detail.receipt?.id ?? "";
-            this.#show(
-              detail.state,
-              detail.state === "succeeded"
-                ? "Done"
-                : `${detail.state}: ${detail.error ?? ""}`.trim(),
-            );
+            this.#receipt = {
+              state: detail.state,
+              text:
+                detail.state === "succeeded"
+                  ? "Done"
+                  : `${detail.state}: ${detail.error ?? ""}`.trim(),
+            };
+            this.#ready();
             focusSettled();
           }
           notifyPress(id, current ? opening : undefined);
           this.dispatchEvent(new CustomEvent("pe-do", { bubbles: true, detail }));
-          return detail;
         }
         #disable(off) {
           if (this.button === this) this.setAttribute("aria-disabled", String(off));
           else this.button.disabled = off;
-        }
-        #disabled() {
-          return this.button === this
-            ? this.getAttribute("aria-disabled") === "true"
-            : this.button.disabled;
         }
       },
     );

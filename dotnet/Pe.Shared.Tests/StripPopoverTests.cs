@@ -22,24 +22,48 @@ public sealed class StripPopoverTests {
         Assert.That(page.Parent, Is.SameAs(slot));
     }
 
-    // review-popover-2/3: keeping the Page's keyboard after a lift or drop must never take the foreground from the app
-    // the owner is typing in. SetFocus activates the window's top-level parent, so it may only run while that Revit
-    // window is already the foreground app. The Win32 calls are passed in: a real window in a test process can
-    // become the foreground itself.
+    // design-popover rule 1 and 7: the lift is level-triggered. Each extent replaces the last and applies only while the
+    // strip is on screen and the Page holds the keyboard (probed at apply time); otherwise the Page goes to its slot.
     [Test]
-    public void Keeping_focus_never_takes_the_foreground() {
-        const nint revit = 10, page = 11, other = 20;
-        var focused = new List<nint>();
-        nint Give(nint window) {
-            focused.Add(window);
-            return 0;
-        }
+    public void The_lift_applies_only_the_latest_extent_and_only_while_the_Page_holds_the_keyboard() {
+        var log = new List<string>();
+        var focused = true;
+        bool Apply(double height, bool onScreen = true) => StripPopover.Apply(height, onScreen, () => focused,
+            reach => {
+                log.Add($"place {reach}");
+                return true;
+            }, () => log.Add("drop"));
 
-        Assert.That(StripPopover.KeepFocus(page, _ => revit, () => other, Give), Is.False);
-        Assert.That(StripPopover.KeepFocus(page, _ => 0, () => 0, Give), Is.False);
-        Assert.That(focused, Is.Empty);
+        Assert.That(Apply(240), Is.True);
+        Assert.That(Apply(300), Is.True);
+        Assert.That(Apply(0), Is.False);
+        Assert.That(Apply(60), Is.False); // fits the strip
+        Assert.That(Apply(240, onScreen: false), Is.False); // another ribbon tab
+        focused = false;
+        Assert.That(Apply(240), Is.False);
+        Assert.That(log, Is.EqualTo(new[] { "place 240", "place 300", "drop", "drop", "drop", "drop" }));
+    }
 
-        Assert.That(StripPopover.KeepFocus(page, _ => revit, () => revit, Give), Is.True);
-        Assert.That(focused, Is.EqualTo(new[] { page }));
+    // design-popover rule 7: a placement that lost the keyboard is refused (dropped), never repaired by taking focus.
+    [Test]
+    public void A_lift_that_loses_the_keyboard_is_refused() {
+        var log = new List<string>();
+        var focused = true;
+        var lifted = StripPopover.Apply(240, true, () => focused, reach => {
+            focused = false; // the move took the keyboard away
+            log.Add($"place {reach}");
+            return true;
+        }, () => log.Add("drop"));
+
+        Assert.That(lifted, Is.False);
+        Assert.That(log, Is.EqualTo(new[] { "place 240", "drop" }));
+    }
+
+    // A placement Windows refused is not a lift.
+    [Test]
+    public void A_placement_Windows_refused_drops_back() {
+        var log = new List<string>();
+        Assert.That(StripPopover.Apply(240, true, () => true, _ => false, () => log.Add("drop")), Is.False);
+        Assert.That(log, Is.EqualTo(new[] { "drop" }));
     }
 }
