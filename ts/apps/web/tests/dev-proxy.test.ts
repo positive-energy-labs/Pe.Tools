@@ -125,7 +125,13 @@ test("borrowed frontend forwards reads with host origin and refuses mutations be
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const root = mkdtempSync(join(tmpdir(), "pe-borrowed-proxy-"));
-  const forwarded: { url?: string; origin?: string; referer?: string; body: string }[] = [];
+  const forwarded: {
+    url?: string;
+    origin?: string;
+    referer?: string;
+    load?: string;
+    body: string;
+  }[] = [];
   const backend = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
@@ -133,6 +139,7 @@ test("borrowed frontend forwards reads with host origin and refuses mutations be
       url: req.url,
       origin: req.headers.origin,
       referer: req.headers.referer,
+      ...(req.headers["x-pe-page-load"] ? { load: String(req.headers["x-pe-page-load"]) } : {}),
       body,
     });
     res.end("read");
@@ -201,6 +208,23 @@ test("borrowed frontend forwards reads with host origin and refuses mutations be
       url: "/pe/resource-subscriptions?connection=owned",
       body,
     });
+    // A Page's read keeps its opaque origin: the host names a Page only by `Origin: null` and its
+    // load, and the app's origin here would turn the Page into an anonymous browser request.
+    // Mutant, run red once (2026-11-30): the borrowed branch forwarded the host's origin.
+    const page = await fetch(`${origin}/pages/probe/state`, {
+      headers: {
+        origin: "null",
+        "x-pe-page-load": "load-token",
+        "x-pe-runtime-service": checkoutServiceName(),
+      },
+    });
+    expect(page.status).toBe(200);
+    expect(forwarded.at(-1)).toMatchObject({
+      url: "/pages/probe/state",
+      origin: "null",
+      load: "load-token",
+    });
+    expect(forwarded.at(-1)!.referer).toBeUndefined();
   } finally {
     await vite.close();
     backend.close();

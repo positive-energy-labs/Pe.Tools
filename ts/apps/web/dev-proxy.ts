@@ -239,7 +239,10 @@ async function checkoutMiddleware(
           ].includes(key)
         )
           headers.set(key, value);
-      headers.set("origin", new URL(target!).origin);
+      // The app's own reads cross as the host's origin; a Page's keep `Origin: null`, which with
+      // its load is how the host names a Page (ADR 0062 rule 7). Rewriting it would make the Page
+      // an anonymous browser request, and a person-shaped one if a Page ever carried a cookie.
+      headers.set("origin", req.headers.origin === "null" ? "null" : new URL(target!).origin);
       if (req.headers.referer)
         headers.set("referer", new URL(new URL(req.headers.referer).pathname, target).href);
       res.setTimeout(0);
