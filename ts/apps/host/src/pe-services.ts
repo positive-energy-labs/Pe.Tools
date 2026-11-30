@@ -29,7 +29,7 @@ import {
 import { threadPresenceSchema, type ThreadPresence } from "@pe/host-contracts/pe-api";
 import { matchPeRoute } from "@pe/mcps/product-catalog";
 import { createCapabilityCatalogSource, createRouteRegistrations } from "@pe/mcps";
-import { Effect, FiberSet } from "effect";
+import { Effect, FiberSet, Option } from "effect";
 import { readBridge } from "./bridge.ts";
 import {
   createRevitCommandCache,
@@ -51,7 +51,7 @@ import { hostMachineFace, machineForRead, type MachineOptions, machineSources } 
 
 import { readWorkCensus, type NavigationSources } from "./navigation.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
-import { observePageTarget } from "./pages-route.ts";
+import { PageDoors } from "./pages-route.ts";
 import { bindPackageLifecycle } from "./package-lifecycle.ts";
 import { bindPackageScanLogger, packageScanLog, productPodsRoots } from "./packages.ts";
 import { resolvePodActScript } from "./operation-script.ts";
@@ -113,6 +113,7 @@ function* hostPeRoutes(
   );
   yield* Effect.addFinalizer(() => Effect.promise(flushPackageScanLog));
   const journal = yield* ActionJournalService;
+  const pages = Option.getOrUndefined(yield* Effect.serviceOption(PageDoors));
   const marks = yield* HostDocumentMarks;
   const pictures = yield* PictureCaptureStore;
   const inputContext = yield* Effect.serviceOption(HostInputContext);
@@ -645,6 +646,7 @@ function* hostPeRoutes(
       await content.read();
       return content.member(key, hash);
     },
+    observePageTarget: pages?.observe,
     observeHostResource: (request, publish, after) =>
       observeEngine(engine, request, publish) ??
       (request.kind === "thread-pointers"
@@ -652,7 +654,6 @@ function* hostPeRoutes(
             publish(resourceSnapshot(readingKey(request), value)),
           )
         : undefined) ??
-      observePageTarget(request, publish) ??
       hostObserve(request, publish, after),
     markReadings: markReadings(marks, (ref, key, at) =>
       ref
