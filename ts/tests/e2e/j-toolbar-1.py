@@ -26,7 +26,7 @@ def fixture(j):
 def live(j):
     native = j.native()
     with native.foreground():
-        native.press("Pe", kind="ControlType.TabItem")
+        native.press("PE TOOLS", kind="ControlType.TabItem")
     observed = {}
     for tier in TIERS:
         assert native.controls(tier), f"No visible Revit panel named {tier}"
