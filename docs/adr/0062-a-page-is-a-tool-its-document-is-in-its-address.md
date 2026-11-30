@@ -16,7 +16,7 @@ The muse spike also found that Pages were served on the app's own origin. A Page
 4. **A Page declares its need.** `<meta name="pe-needs" content="none|document|project|family">`. A Page that declares nothing needs nothing. An unknown value reads as `document`. The need rides the Page's `pe_find` row as `pageNeeds`.
 5. **The opener fills the document.** Whoever opens a Page with no target records the sole open document into its Place. The host keeps no sole-document record.
 6. **One log per Page, stamped per document.** Each event row carries `document`: the Place's target, or null.
-7. **A Page is never the person.** Every Page document is served with CSP `sandbox` and without `allow-same-origin`, so it has an opaque origin and sends no cookie. The host never mints `human` from `Origin: null`. It admits `Origin: null` only with a Referer on one of its own `/pages/<slug>/` paths. A framed Page reports a refusal to its frame with `postMessage({pe: "page", kind: "refusal", …})`, and the app shows it.
+7. **A Page is never the person.** Every Page document is served with CSP `sandbox` and without `allow-same-origin`, so it has an opaque origin and sends no cookie. The host never mints `human` from `Origin: null`. A sandboxed document's own requests carry no Referer and no cookie in Chromium, so the host names the Page by a load it mints when it serves each Page document (a plain record of Page, target, issue time and lifetime) and writes into that document alone. An opaque request is the Page its live load names, or no one; without a load it is refused, except a plain read of a Page's static file. A load never reaches another Page's routes. A framed Page reports a refusal to its frame with `postMessage({pe: "page", kind: "refusal", …})`, and the app shows it.
 8. **`view.open` takes a target and a subject.** For a builtin, the subject is its lease patch, so the open link lands on both in one step.
 
 ## Consequences
@@ -25,4 +25,5 @@ The muse spike also found that Pages were served on the app's own origin. A Page
 - A Page cannot share the app's storage or cookies. Its state lives behind its host doors.
 - A paired MCP device names its target on every call and is admitted as Pea is, at a Page door too (owner ruling 4). That replaces main's interim read-only rule from the dissolved thread grant (`d7d0b131`).
 - Moving a Page Place from one document to another is the generic tool move, not a Page feature.
-- Proof is in `page-target.test.ts`, `page-person.test.ts` (run red before the fix), `route-view-store.test.ts` and `page/mount.test.tsx`. A real Revit write through a Page is recorded in the pages ledger.
+- Proof is in `page-target.test.ts`, `page-person.test.ts` and `page-person.browser.test.ts` (each run red before its fix; the browser test records the headers that reach the host), `route-view-store.test.ts` and `page/mount.test.tsx`.
+- A host restart ends every load, so an open Page must reload. A real Revit write through a Page is recorded in the pages ledger.
