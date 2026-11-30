@@ -24,7 +24,7 @@ import { scriptCallerEvidence } from "./guards.ts";
 import { NATIVE_BODY_VERSION_HEADER } from "@pe/agent-contracts";
 import { readingBasisHeaders } from "@pe/mcps/product-contracts";
 import { receiptsForWork } from "@pe/agent-contracts";
-import { commandTool } from "@pe/mcps/product-actions";
+import { commands, commandTool } from "@pe/mcps/product-actions";
 import type { Caller, DocumentActTarget } from "@pe/agent-contracts";
 import { ADMISSION_RESEND_HEADER, actionAdmissionSchema, workKeySchema } from "@pe/agent-contracts";
 import { addressSchema, actionStatusSchema } from "@pe/agent-contracts";
@@ -770,7 +770,10 @@ function callRoutes(
       const row = yield* Effect.tryPromise({
         try: () => {
           const input = actionAdmissionSchema.parse(body);
-          const refusal = commandLeafRefusal(input.key, undefined);
+          // A registered journal command can share its key with an Internal native leaf.
+          const refusal = Object.hasOwn(commands, input.key)
+            ? null
+            : commandLeafRefusal(input.key, undefined);
           if (refusal)
             throw new CommandRejected({
               kind: "domain",
