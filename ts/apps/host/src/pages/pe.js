@@ -394,6 +394,9 @@
       catalogReading = undefined;
     };
   };
+  // The last row any catalog read returned for a key, with the target it answered for. A `<pe-do>` built from a
+  // `pe.find` answer shows that row at once instead of a blank button until its own read returns. Bounded by the catalog.
+  const knownRows = new Map();
   const readCatalog = async (query, target) => {
     const { capabilities } = await json(
       await whenDiscovered(() =>
@@ -406,6 +409,7 @@
         }),
       ),
     );
+    for (const row of capabilities) knownRows.set(row.key, { row, target });
     return capabilities;
   };
 
@@ -990,15 +994,24 @@
           if (!this.#row || this.#row.id !== pressKey(key, targetOf(catalogReading))) {
             this.#row = null;
             delete this.dataset.receipt;
-            this.button.disabled = true;
-            this.label.textContent = key;
-            this.icon.hidden = true;
-            this.#show("resolving", "");
+            const known = knownRows.get(key);
+            if (known && DO_KINDS.includes(known.row.kind)) this.#render(known.row, known.target);
+            else {
+              this.button.disabled = true;
+              this.label.textContent = key;
+              this.icon.hidden = true;
+              this.#show("resolving", "");
+            }
           }
           let rows, target;
           try {
             target = await currentCatalogTarget();
-            rows = await readCatalog({ key }, target);
+            // A row an answer already carried for this target needs no read of its own.
+            const known = knownRows.get(key);
+            rows =
+              known && pressKey(key, known.target) === pressKey(key, target)
+                ? [known.row]
+                : await readCatalog({ key }, target);
           } catch (error) {
             if (seen === this.#seen) this.#refuse(error.message);
             return;
@@ -1009,7 +1022,10 @@
             return this.#refuse(
               row ? `${key} is not an action` : `Nothing in the catalog is named ${key}`,
             );
-          const id = pressKey(key, target);
+          this.#render(row, target);
+        }
+        #render(row, target) {
+          const id = pressKey(row.key, target);
           this.#row =
             this.#row?.id === id ? Object.assign(this.#row, { row }) : { row, target, id };
           this.label.textContent = row.title;
