@@ -631,6 +631,9 @@ async function dispatch(
   switch (row.kind) {
     case "op":
       throw Error("Operation capabilities use the shared invocation adapter");
+    case "tool":
+    case "revit":
+      throw Error(`This Pea door does not handle ${row.key}.`);
     case "document":
     case "recent": {
       // Reading a document pointer is its mention: the facts a first hop needs, read now.
@@ -639,13 +642,10 @@ async function dispatch(
     }
     case "page": {
       if (input.target) throw Error("A Page shelf takes no Revit target override.");
-      if (!row.projection?.openUrl)
-        throw Error("Page open URL unavailable from its host descriptor.");
-      const open = new URL(row.projection.openUrl, base());
-      if (open.origin !== new URL(base()).origin)
-        throw Error("Page descriptor has a foreign origin.");
+      const slug = pageSlugOf(row.key);
+      if (slug === null) throw Error(`Invalid Page key '${row.key}'.`);
       const client = createPeClient(base(), fetch);
-      const params = { slug: decodeURIComponent(open.pathname.split("/")[2]!) };
+      const params = { slug };
       const read = async (response: Response) => ({
         ok: response.ok,
         result: await response.json(),

@@ -1,6 +1,7 @@
 import {
   AppWindow,
   Cog,
+  Command,
   FileCode,
   FileJson,
   FileText,
@@ -8,6 +9,7 @@ import {
   PanelsTopLeft,
   Sparkles,
   SquareTerminal,
+  Wrench,
   type LucideIcon,
 } from "lucide-react";
 import type { CapabilityKind } from "@pe/agent-contracts";
@@ -21,6 +23,8 @@ export const MENTION_KINDS: Record<
   recent: { group: "Recent", word: "recent", icon: History },
   skill: { group: "Skills", word: "skill", icon: Sparkles },
   page: { group: "Pages", word: "page", icon: AppWindow },
+  tool: { group: "Tools", word: "tool", icon: Wrench },
+  revit: { group: "Revit commands", word: "Revit command", icon: Command },
   "route-doc": { group: "Route plugins", word: "route", icon: PanelsTopLeft },
   "route-command": { group: "Commands", word: "command", icon: SquareTerminal },
   op: { group: "Ops", word: "op", icon: Cog },

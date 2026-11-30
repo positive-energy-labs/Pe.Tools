@@ -25,8 +25,8 @@ import {
   isCanonicalSlug,
   parseContributionKey,
   packageProjectionSchema,
-  capabilityKindSchema,
-  capabilityNeedsSchema,
+  capabilityFindQuerySchema,
+  defaultCapabilityIcon,
   findCapabilities,
   hostAuthoredRefusal,
   type Capability,
@@ -469,13 +469,14 @@ export function createPeRoutes(options: PeRoutesOptions) {
       const scope = workKey(url, "", "read");
       if (scope instanceof Response) return scope;
       try {
-        const query = url.searchParams;
+        const parsed = capabilityFindQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+        if (!parsed.success)
+          return json({ error: "Invalid catalog filters", diagnostics: parsed.error.issues }, 400);
+        const { session, target, sdk, ...filters } = parsed.data;
         const catalog = await options.capabilityCatalog.read({
-          bridgeSessionId: query.get("session") ?? undefined,
-          documentKey: query.get("target") ?? undefined,
-          session: query.has("sdk")
-            ? sdkSessionSelectionSchema.parse(JSON.parse(query.get("sdk")!))
-            : undefined,
+          bridgeSessionId: session,
+          documentKey: target,
+          session: sdk === undefined ? undefined : sdkSessionSelectionSchema.parse(JSON.parse(sdk)),
         });
         // Open and recent documents are rows too, so every door's one search finds them to mention.
         const capabilities = [
@@ -483,34 +484,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
           ...documentRows(catalog),
           ...recentRows(catalog),
         ];
-        const filtering = ["query", "kind", "needs", "mutates", "limit"].some((name) =>
-          query.has(name),
-        );
-        const mutates = query.get("mutates");
-        if (mutates !== null && mutates !== "true" && mutates !== "false")
-          return json({ error: "mutates must be true or false" }, 400);
-        const filters = z
-          .object({
-            query: z.string().optional(),
-            kind: capabilityKindSchema.optional(),
-            needs: capabilityNeedsSchema.optional(),
-            limit: z.coerce.number().int().min(1).max(500).optional(),
-          })
-          .safeParse({
-            query: query.get("query") ?? undefined,
-            kind: query.get("kind") ?? undefined,
-            needs: query.get("needs") ?? undefined,
-            limit: query.get("limit") ?? undefined,
-          });
-        if (!filters.success)
-          return json({ error: "Invalid catalog filters", diagnostics: filters.error.issues }, 400);
         return json({
           ...catalog,
-          capabilities: filtering
-            ? findCapabilities(capabilities, {
-                ...filters.data,
-                ...(mutates !== null ? { mutates: mutates === "true" } : {}),
-              })
+          capabilities: Object.keys(filters).length
+            ? findCapabilities(capabilities, filters)
             : capabilities,
         });
       } catch (error) {
@@ -871,6 +848,7 @@ export function createContributionContent(options: {
         return {
           key: p.key!,
           kind: "page",
+          icon: defaultCapabilityIcon("page"),
           title: p.title,
           description: "Page shared state and binding.",
           needs: "nothing",
@@ -881,7 +859,7 @@ export function createContributionContent(options: {
           source: "pages",
           rank: 1,
           package: { id: "pages", path: `${ref.path}/index.html`, sha256: p.entry.sha256 },
-          projection: { openUrl: p.openUrl!, pane: "page" },
+          projection: { pane: "page" },
         };
       });
   }
@@ -923,9 +901,7 @@ export function createContributionContent(options: {
           };
         }),
     ];
-    const pageProjections = new Map(
-      descriptors.map((p) => [p.key, { openUrl: p.openUrl!, pane: "page" }]),
-    );
+    const pageProjections = new Map(descriptors.map((p) => [p.key, { pane: "page" }]));
     const packages = admitted.map((pod) =>
       packageProjectionSchema.parse({
         id: pod.id,

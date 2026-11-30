@@ -2,6 +2,7 @@ import { z } from "zod";
 import { scriptSourceRevision } from "@pe/host-contracts/script-revision";
 import {
   capabilityPrincipals,
+  defaultCapabilityIcon,
   nativePrincipals,
   admittedRouteEntries,
   routeAddress,
@@ -32,6 +33,7 @@ export function podCapabilities(): Capability[] {
         ([key, entry]): Capability => ({
           key: `op:${key}`,
           kind: "op",
+          icon: defaultCapabilityIcon("op"),
           title: entry.says,
           description: entry.says,
           needs: entry.needs,
@@ -75,6 +77,7 @@ export function dynamicCapabilityProvider(sources: CapabilitySources): Capabilit
         (key): Capability => ({
           key: `route:${key}`,
           kind: "route-doc",
+          icon: defaultCapabilityIcon("route-doc"),
           title: key,
           description: `Read the current ${key} route graph, field schemas and verb input schemas from the host.`,
           needs: "nothing",
@@ -103,6 +106,7 @@ export function opRow(op: OpsCatalogEntry): Capability {
   return {
     key: `op:${op.key}`,
     kind: "op",
+    icon: defaultCapabilityIcon("op"),
     title: op.displayName ?? op.key,
     description: [op.description ?? "", ...(op.callGuidance ?? [])].filter(Boolean).join(" "),
     // [Op(Finds = ...)] is the op's search vocabulary; without it "point at" or "highlight" never reach the op.
@@ -147,6 +151,7 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
     {
       key: `route:${route}.view`,
       kind: "route-command",
+      icon: defaultCapabilityIcon("route-command"),
       title: `${title} visible view`,
       description: `Read the ${title} page associated with this conversation in the person's browser: its keys (${keys.join(", ")}; settable: ${sets.join(", ")}) with their current values, the identity of what is shown, and the facts it derives. ${policy} Returns instance, mountEpoch, and revision for ${`route:${route}.set-view`}. If two panes are open, pass an instance from the ambiguity result. No Revit read.`,
       finds: [lower, "visible", "page", ...finds],
@@ -161,6 +166,7 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
     {
       key: `route:${route}.set-view`,
       kind: "route-command",
+      icon: defaultCapabilityIcon("route-command"),
       title: `Set ${title} visible view`,
       description: `${policy} For a mounted view, read route:${route}.view first, then pass its instance, mountEpoch, and revision. To explicitly open this tool in the browser showing this conversation, omit all three; the call waits for that command's rendered view and uses its revision, or returns applied: false if none mounts. With facing (tutorial or settings) the open shows the tool's Tutorial or its settings in front of it; facing alone sets nothing and returns the opened view. Browser Places and saved Work remain independent of the conversation. Pass a nonempty subset of ${sets.join(", ")}${words ? ` or ${Object.keys(words.shape).join(", ")}` : ""}. The browser acknowledges an applied render before this returns.`,
       finds: [lower, "filter", "visible", "page", ...finds],
@@ -200,6 +206,7 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
   const read: Capability = {
     key: `route:${spec.route}`,
     kind: "route-doc",
+    icon: defaultCapabilityIcon("route-doc"),
     title: spec.title,
     description: `Read the ${spec.title} document you co-edit with the user: current doc, revision, handle and host route graph with real field and verb input schemas. Pass input {schema: true} only when you need its JSON Schema. ${spec.description} ${scopeHint}`,
     needs,
@@ -213,6 +220,7 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
   const edit: Capability = {
     key: `route:${spec.route}.edit`,
     kind: "route-doc",
+    icon: defaultCapabilityIcon("route-doc"),
     title: `${spec.title}: edit`,
     description: `Edit shared Work with expectedRevision from the read. Each cell holds one staged edit; either author may replace it and the last writer wins, shown with its author. Attribution and host evidence are host-owned. Omit value to delete an authored key. To take back your own edit, use route:${spec.route}.history, never a null or cleared value. ${spec.finds?.join(" ") ?? ""} ${scopeHint}`,
     finds: spec.finds ? [...spec.finds] : undefined,
@@ -234,6 +242,7 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
   const history: Capability = {
     key: `route:${spec.route}.history`,
     kind: "route-doc",
+    icon: defaultCapabilityIcon("route-doc"),
     title: `${spec.title}: undo or redo`,
     description: `Undo or redo your own last step through the host Timeline, the door the user's Undo uses for theirs: undo restores what your step changed (no null placeholders) as one new revision, and redo puts it back. It never takes the user's step. Refuses, writing nothing, when a Revit write already consumed the step, when its values changed elsewhere, or when you have no step left. ${scopeHint}`,
     finds: ["undo", "redo", "revert", "take back", "roll back edit"],
@@ -263,6 +272,7 @@ function packageRows(pod: PackageProjection): Capability[] {
       return {
         key: entry.key,
         kind: reference.kind,
+        icon: defaultCapabilityIcon(reference.kind),
         title: entry.title,
         description:
           entry.description ||
@@ -310,6 +320,7 @@ function skillRow(skill: SkillSnapshot): Capability {
   return {
     key: skill.key,
     kind: "skill",
+    icon: defaultCapabilityIcon("skill"),
     title: skill.name,
     description: /^description:\s*(.+)$/m.exec(skill.content)?.[1]?.trim() ?? "",
     needs: "nothing",

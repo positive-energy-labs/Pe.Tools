@@ -39,7 +39,7 @@ const pod: PackageProjection = {
       sourcePath: "pages/tour/index.html",
       title: "Duct tour",
       description: "Duct loss tour",
-      projection: { openUrl: "/pages/host-projected/", pane: "page" },
+      projection: { pane: "page" },
     },
     {
       key: "skill:@snowdon-ducts/skills/duct-loss",
@@ -202,7 +202,7 @@ test("a ReadOnly entrypoint is a read Pea runs with pe_read, with its input, and
   });
 });
 
-test("Page shelf follows its projected URL and never borrows the Page action door", async () => {
+test("Page shelf derives its slug from the canonical key and uses the event and binding doors", async () => {
   fakeRuntimeHost("http://127.0.0.1:9");
   vi.stubEnv("PE_CONTEXT", "");
   const paths: string[] = [];
@@ -238,7 +238,7 @@ test("Page shelf follows its projected URL and never borrows the Page action doo
     },
     undefined,
   );
-  expect(paths).toContain("/pages/host-projected/events");
-  expect(paths).toContain("/pe/pages/host-projected/binding");
+  expect(paths).toContain("/pages/snowdon-ducts--tour/events");
+  expect(paths).toContain("/pe/pages/snowdon-ducts--tour/binding");
   expect(paths.some((p) => p.endsWith("/act") || p.endsWith("/call"))).toBe(false);
 });

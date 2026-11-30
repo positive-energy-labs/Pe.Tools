@@ -3,7 +3,7 @@ import { discoveryMachine, discoveryMachineSchema } from "./discovery-machine.ts
 /**
  * Capability — the ONE row type every pea door reads. Ops, route documents, route commands,
  * pod buttons, and skills project into this shape; `pe_find` ranks it, `pe_read` runs the
- * non-mutating rows, `pe_do` runs any row. There are no visibility tiers: ranking and the
+ * non-mutating rows, and Do has five actionable kinds. Ranking and the
  * `needs` filter replace hiding.
  */
 import { z } from "zod";
@@ -36,8 +36,16 @@ export function capabilityPrincipals(
       : ["human", "pea", "page", "external-mcp"];
 }
 
+export const DO_CAPABILITY_KINDS = ["op", "script", "page", "tool", "revit"] as const;
+export type DoCapabilityKind = (typeof DO_CAPABILITY_KINDS)[number];
+const doCapabilityKindSchema = z.enum(DO_CAPABILITY_KINDS);
+export const isDoCapabilityKind = (kind: string): kind is DoCapabilityKind =>
+  doCapabilityKindSchema.safeParse(kind).success;
+
 export const capabilityKindSchema = z.enum([
   "op",
+  "tool",
+  "revit",
   "route-doc",
   "route-command",
   ...contributionKindSchema.options,
@@ -46,6 +54,53 @@ export const capabilityKindSchema = z.enum([
 ]);
 export type CapabilityKind = z.infer<typeof capabilityKindSchema>;
 
+export const revitCommandKey = (commandId: string) => `revit:${commandId}` as const;
+export const routeOpenKey = (tool: string) => `route:${tool}.open` as const;
+
+/** Ribbon command IDs are opaque and case-sensitive. Only the prefix belongs to the key codec. */
+export function doCapabilityKindOf(key: string): DoCapabilityKind | null {
+  const reference = parseContributionKey(key);
+  if (reference?.kind === "page" || reference?.kind === "script") return reference.kind;
+  if (/^op:[A-Za-z0-9][A-Za-z0-9._-]*$/.test(key)) return "op";
+  const route = parseRouteKey(key);
+  if (route?.member === "open" && isCanonicalSlug(route.route)) return "tool";
+  if (key.startsWith("revit:")) {
+    const id = key.slice("revit:".length);
+    if (id && id === id.trim() && !/[\u0000-\u001f\u007f]/u.test(id)) return "revit";
+  }
+  return null;
+}
+export const doCapabilityKeySchema = z
+  .string()
+  .refine((key) => doCapabilityKindOf(key) !== null, "Expected a canonical Do key");
+
+export const capabilityAssetPathSchema = z
+  .string()
+  .regex(/^\/(?!\/)[^\\\u0000-\u0020\u007f]*$/u, "Expected a same-origin path");
+export const capabilityIconSchema = z.union([
+  z.strictObject({ glyph: z.string().min(1) }),
+  z.strictObject({ image: capabilityAssetPathSchema }),
+]);
+export type CapabilityIcon = z.infer<typeof capabilityIconSchema>;
+
+const defaultGlyph = {
+  op: "Zap",
+  script: "FileCode",
+  page: "PanelTop",
+  tool: "Wrench",
+  revit: "Command",
+  "route-doc": "FileText",
+  "route-command": "MousePointer2",
+  skill: "BookOpen",
+  member: "File",
+  document: "Building2",
+  recent: "History",
+} satisfies Record<CapabilityKind, string>;
+
+export const defaultCapabilityIcon = (kind: CapabilityKind): CapabilityIcon => ({
+  glyph: defaultGlyph[kind],
+});
+
 export { capabilityNeedsSchema, type CapabilityNeeds } from "./capability-needs.ts";
 
 export const capabilitySchema = z
@@ -53,6 +108,7 @@ export const capabilitySchema = z
     /** Compiled keys retain their grammar; packaged keys use the contribution codec. */
     key: z.string().min(1),
     kind: capabilityKindSchema,
+    icon: capabilityIconSchema,
     title: z.string(),
     /** Search words, ranked like capability keys. */
     finds: z.array(z.string()).optional(),
@@ -84,6 +140,11 @@ export const capabilitySchema = z
   })
   .strict()
   .superRefine((row, ctx) => {
+    if ((row.kind === "tool" || row.kind === "revit") && doCapabilityKindOf(row.key) !== row.kind)
+      ctx.addIssue({
+        code: "custom",
+        message: "Do capability must name its canonical kind and key",
+      });
     const packaged = contributionKindSchema.safeParse(row.kind).success;
     const reference = parseContributionKey(row.key);
     if (
@@ -168,12 +229,29 @@ export function parseRouteKey(key: string): { route: string; member?: string } |
 }
 
 export interface CapabilityQuery {
+  key?: string;
   query?: string;
   kind?: CapabilityKind;
   needs?: CapabilityNeeds;
   mutates?: boolean;
   limit?: number;
 }
+
+/** Serialized query parameters on GET /pe/capabilities. */
+export const capabilityFindQuerySchema = z.object({
+  key: z.string().min(1).optional(),
+  query: z.string().optional(),
+  kind: capabilityKindSchema.optional(),
+  needs: capabilityNeedsSchema.optional(),
+  mutates: z
+    .enum(["true", "false"])
+    .transform((value) => value === "true")
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(500).optional(),
+  target: z.string().optional(),
+  session: z.string().optional(),
+  sdk: z.string().optional(),
+});
 
 /** Rank rows for a query. Pure and deterministic; ties break on rank, then key. */
 export function findCapabilities(
@@ -186,6 +264,7 @@ export function findCapabilities(
     .filter((term) => term.length > 1);
   const filtered = rows.filter(
     (row) =>
+      (query.key === undefined || row.key === query.key) &&
       (query.kind === undefined || row.kind === query.kind) &&
       (query.needs === undefined ||
         row.needs === query.needs ||

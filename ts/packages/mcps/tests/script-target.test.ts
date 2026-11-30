@@ -68,7 +68,7 @@ test.each(["read", "do"])(
               sourcePath: "pages/compare/index.html",
               title: "Compare",
               description: "",
-              projection: { openUrl: "/pages/demo--compare/", pane: "page" },
+              projection: { pane: "page" },
             },
           ],
         },

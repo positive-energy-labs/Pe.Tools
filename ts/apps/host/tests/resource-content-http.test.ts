@@ -276,6 +276,7 @@ test("a catalog read during startup settles current: other owners' content is no
   const page = {
     key: "page:@pages/shipped",
     kind: "page" as const,
+    icon: { glyph: "PanelTop" },
     title: "Shipped",
     description: "Page shared state and binding.",
     needs: "nothing" as const,
@@ -286,7 +287,7 @@ test("a catalog read during startup settles current: other owners' content is no
     source: "pages",
     rank: 1,
     package: { id: "pages", path: "shipped/index.html", sha256: "0".repeat(64) },
-    projection: { openUrl: "/pages/shipped/", pane: "page" as const },
+    projection: { pane: "page" },
   };
   let imported = false;
   const catalog = createCapabilityCatalogSource({
