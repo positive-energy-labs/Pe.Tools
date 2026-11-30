@@ -6,7 +6,7 @@ EXTENDS Integers, Sequences, FiniteSets
 
 CONSTANTS MaxEpoch, Drift
 ASSUME MaxEpoch \in Nat /\ MaxEpoch >= 1
-ASSUME Drift \in {"none", "stale_roster", "draw_raw", "sole_fallback",
+ASSUME Drift \in {"none", "stale_roster", "draw_raw",
                   "delete_on_retarget", "traversal_restore", "overwrite",
                   "truncation_order", "reseed_claimed", "dedup_push", "dedup_replace", "picker_drops_owned",
                   "skip_inactive_rekey", "copy_on_fork", "skip_first_seed",
@@ -44,14 +44,7 @@ Entry(i, p, pl, f, s) == [id |-> i, pin |-> p, plan |-> pl, focus |-> f,
 Claimed(e) == e.key \in Keys
 Url == hist[cursor]
 Bound == admKey # NONE /\ admEntry = Url.id
-ResolveTarget(soleFallback) ==
-  IF Url.pin \in docs THEN Url.pin
-  ELSE IF Url.pin # NONE THEN
-         IF soleFallback /\ Cardinality(docs) = 1
-         THEN CHOOSE d \in docs : TRUE ELSE NONE
-  ELSE IF Cardinality(docs) = 1 THEN CHOOSE d \in docs : TRUE
-  ELSE NONE
-Resolved == ResolveTarget(Drift = "sole_fallback")
+Resolved == IF Url.pin \in docs THEN Url.pin ELSE NONE
 AdmittedPlan == IF Bound /\ roster = "ready" /\ ValidP(Url.plan, admKey)
                 THEN Url.plan ELSE NONE
 AdmittedFocus == IF Bound /\ roster = "ready" /\ ValidF(Url.focus, admKey)
@@ -91,14 +84,15 @@ Init ==
   /\ pend = [active |-> FALSE, cause |-> "other"]
   /\ pLaterA = FALSE /\ pushRequest = NoPush
 \* Directed scope (rounds 1-2): one entry already carrying plan/focus A.
-InitOneEntry ==
-  /\ docs = {"A"} /\ hist = <<Entry(1, NONE, "A", "A", NONE)>>
+InitEntry(pin) ==
+  /\ docs = {"A"} /\ hist = <<Entry(1, pin, "A", "A", pin)>>
   /\ cursor = 1 /\ nextId = 2 /\ epoch = 0 /\ admKey = NONE /\ admEntry = 0
   /\ roster = "idle" /\ pendEpoch = -1 /\ staleEpoch = -1
   /\ drawnPlan = NONE /\ drawnFocus = NONE /\ place = Place0
   /\ workHome = NONE /\ workLive = FALSE
   /\ pend = [active |-> TRUE, cause |-> "retarget"]
   /\ pLaterA = FALSE /\ pushRequest = NoPush
+InitOneEntry == InitEntry(NONE)
 OneEntry == Len(hist) = 1
 \* Bound the stack and number of minted tokens by state, independent of TLC's
 \* exploration order. The navigation configs also sample address and open inputs.
@@ -373,8 +367,7 @@ TypeOK == docs \subseteq Keys /\ Len(hist) \in 1..3 /\ cursor \in 1..Len(hist)
   /\ workHome \in Keys \cup {NONE} /\ workLive \in BOOLEAN
   /\ pend.active \in BOOLEAN /\ pend.cause \in Causes
   /\ pLaterA \in BOOLEAN /\ (pushRequest = NoPush \/ pushRequest \in AddressDomain)
-SoleResolves == (Url.pin = NONE /\ Cardinality(docs) = 1) => Resolved \in docs
-PinAuthorityExact == (Bound /\ Url.pin # NONE) => admKey = Url.pin
+PinAuthorityExact == Bound => Url.pin \in docs /\ admKey = Url.pin
 NoForeignDraw ==
   (drawnPlan # NONE => Bound /\ roster = "ready" /\ ValidP(drawnPlan, admKey))
   /\ (drawnFocus # NONE => Bound /\ ValidF(drawnFocus, admKey))
@@ -442,10 +435,11 @@ RekeyAtomicStep ==
        => /\ SaveAsWorkConserved /\ place'["A"] = Slot0
           /\ Len(hist') = Len(hist) /\ cursor' = cursor
           /\ \A i \in 1..Len(hist) : EntryRekeyed(hist[i], hist'[i])
-          /\ (place["A"].plan # NONE =>
-               place'["C"].plan = (IF place["C"].plan = NONE \/ pLaterA
-                                   THEN place["A"].plan ELSE place["C"].plan))
-          /\ (place["A"].focus # NONE => place'["C"].focus = place["A"].focus) ]_vars
+          /\ place'["C"].plan =
+               (IF place["A"].plan # NONE /\ (place["C"].plan = NONE \/ pLaterA)
+                THEN place["A"].plan ELSE place["C"].plan)
+          /\ place'["C"].focus =
+               (IF place["C"].focus = NONE THEN place["A"].focus ELSE place["C"].focus) ]_vars
 
 ForkStartsEmpty ==
   [][ ("A" \in docs /\ "C" \notin docs /\ docs' = docs \cup {"C"} /\ FreshC)
