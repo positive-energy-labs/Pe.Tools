@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Toolbar preview</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/pages/pe.css">
+<link rel="stylesheet" href="/pages/revit.css">
+<script src="/pages/pe.js"></script>
+<script src="/pages/revit.js"></script>
+</head>
+<body>
+<!-- A preview only: it reads the same toolbar setting the Revit strip renders and changes nothing. -->
+<main style="padding: 16px 20px 48px">
+  <h1>Toolbar preview</h1>
+  <p class="muted">What the PE TOOLS tab shows for this Page's document. Choose each tier's Page with its gear in Revit.</p>
+  <div id="ribbon"></div>
+  <ul id="notes" class="muted"></ul>
+</main>
+<script>
+  const titles = { firm: "Firm", project: "Project", user: "Mine" };
+  (async () => {
+    const { projectHome, tiers } = await pe.read("toolbar.ribbon.read", {});
+    // Mirrors the native strip (dotnet/Pe.App/Toolbar/ToolbarContent.cs Render): a Project with no
+    // home shows only its folder chooser; every other tier shows its gear, then its Page when one is set.
+    const panels = ["firm", "project", "user"].map((tier) => tiers.find((row) => row.tier === tier)).map(({ tier, href }) => {
+      const choosing = tier === "project" && projectHome === "needs-folder";
+      const text = titles[tier];
+      return {
+        text,
+        items: [choosing ? { label: "Choose this project's folder", glyph: "⌂" } : { label: "", glyph: "⚙" }],
+        ...(href && !choosing ? { frame: { src: href, title: `${text} toolbar` } } : {}),
+      };
+    });
+    ribbon.innerHTML = rv.render({ t: "ribbon", tabs: ["Systems", "Annotate", "View", "Manage", "Add-Ins", "PE TOOLS"], selected: "PE TOOLS", panels });
+    notes.replaceChildren(
+      ...tiers.filter(({ refusal }) => refusal).map(({ tier, refusal }) =>
+        Object.assign(document.createElement("li"), { textContent: `${titles[tier]}: ${refusal}` })),
+    );
+  })().catch((error) => {
+    // pe.read already shows the host's binding and admission refusals.
+    if (error.name !== "PeRefusal") notes.textContent = error.message;
+  });
+</script>
+</body>
+</html>
