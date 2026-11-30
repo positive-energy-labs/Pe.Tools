@@ -5,15 +5,15 @@
  *
  * User and firm homes come from Settings (`homes.json`), with dev/test environment isolation.
  * The user default is the Documents known folder. The firm default is one literal folder,
- * accepted only when it exists. Only project homes require a `pe-home.json` marker.
+ * accepted only when it exists. The project home is the folder the target document's pointer
+ * names, accepted only when that project folder exists; no file inside it decides.
  */
 import { execFile, execFileSync } from "node:child_process";
-import { readFile, stat, realpath } from "node:fs/promises";
+import { stat, realpath } from "node:fs/promises";
 import { promisify } from "node:util";
 import { readFileSync, statSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, isAbsolute, sep } from "node:path";
-import { z } from "zod";
 import { productIdentity, productPathNames } from "./contracts/product.ts";
 import manifest from "../../../../product.payloads.json" with { type: "json" };
 import { homesConfigSchema, type HomesConfig } from "./homes-config.ts";
@@ -127,23 +127,9 @@ export function documentsUserRoot(): string {
 export type HomeTier = "user" | "project" | "firm";
 export type Home = { readonly tier: HomeTier; readonly root: string };
 
-const markerSchema = z.strictObject({ tier: z.enum(["user", "project", "firm"]) });
-
-/** The tier a marker's text proves: exactly `{"tier": ...}` and nothing else (a byte order mark is not content). */
-export function markerTier(text: string | null): HomeTier | null {
-  if (text === null) return null;
-  try {
-    const marker = markerSchema.safeParse(JSON.parse(text.replace(/^\uFEFF/, "")));
-    return marker.success ? marker.data.tier : null;
-  } catch {
-    return null;
-  }
-}
-
 /** What the resolver reads from the machine. A test, and the fixture shared with C#, supply their own. */
 export type HomeFacts = {
   readonly exists: (folder: string) => boolean;
-  readonly marker: (folder: string) => string | null;
 };
 
 export const machineFacts = (): HomeFacts => ({
@@ -154,13 +140,6 @@ export const machineFacts = (): HomeFacts => ({
       return statSync(folder).isDirectory();
     } catch {
       return false;
-    }
-  },
-  marker: (folder) => {
-    try {
-      return readFileSync(join(folder, productPathNames.homeMarkerFileName), "utf8");
-    } catch {
-      return null;
     }
   },
 });
@@ -210,14 +189,14 @@ const stableProjectSegment = (segment: string) =>
 
 /**
  * The project home a model's pointer names: `<shared drive root>\<pointer>\Pe.Tools`, accepted
- * only when its marker reads `project`. The pointer is model data, so it is untrusted: anything
+ * only when the project folder `<shared drive root>\<pointer>` exists. The pointer is the only
+ * source of truth (ADR 0062: no marker file is read). It is model data, so it is untrusted: anything
  * but a forward-slash relative path that stays inside the shared drive root is unbound, never a throw.
+ * `Pe.Tools` itself need not exist yet; the first write into the home creates it.
  */
 export function projectHome(pointer: string | null | undefined, facts?: HomeFacts): string | null {
   const root = projectCandidate(pointer, firmHome(facts).root);
-  return root && markerTier((facts ?? machineFacts()).marker(insideTestRoot(root))) === "project"
-    ? root
-    : null;
+  return root && (facts ?? machineFacts()).exists(dirname(insideTestRoot(root))) ? root : null;
 }
 
 function projectCandidate(pointer: string | null | undefined, firm: string | null): string | null {
@@ -237,27 +216,15 @@ export async function resolveProjectHome(
   signal?.throwIfAborted();
   const root = projectCandidate(pointer, firm);
   if (!root) return null;
-  const text = await readFile(join(root, productPathNames.homeMarkerFileName), {
-    encoding: "utf8",
-    signal,
-  }).catch((error) => {
-    if (missingHomePath(error)) return null;
-    throw error;
-  });
-  return markerTier(text) === "project" ? root : null;
-}
-
-/**
- * The project home a file sits in: the nearest folder above it that is a project home, or holds
- * one as its `Pe.Tools` child (freeze shape 4). For a caller with a file and no target document
- * (a document parse in an MCP child, a Pod's own folder); null when the file is in no project.
- */
-export function projectHomeAbove(path: string, facts: HomeFacts = machineFacts()): string | null {
-  for (let dir = resolve(path); ; dir = dirname(dir)) {
-    for (const home of [dir, join(dir, productIdentity.productName)])
-      if (markerTier(facts.marker(home)) === "project") return insideTestRoot(home);
-    if (dirname(dir) === dir) return null;
-  }
+  const present = await stat(dirname(root)).then(
+    (info) => info.isDirectory(),
+    (error) => {
+      if (missingHomePath(error)) return false;
+      throw error;
+    },
+  );
+  signal?.throwIfAborted();
+  return present ? root : null;
 }
 
 export type HomesInput = {
@@ -278,9 +245,7 @@ export function homes(input: HomesInput = {}): Home[] {
   ];
 }
 
-/**
- * How a home was found. Only the project home requires a marker.
- */
+/** How a home was found. */
 export type HomeFound = "documents" | "override" | "config" | "pointer" | "default";
 export type FoundHome = Home & { readonly found: HomeFound };
 
@@ -358,11 +323,11 @@ export async function resolveHomes(
     }
     return path;
   };
-  const marker = async (root: string) => {
-    const path = join(await check(root), productPathNames.homeMarkerFileName);
+  const projectFolder = async (root: string) => {
+    const path = dirname(await check(root));
     return optional(
-      track(path, () => readFile(path, { encoding: "utf8", signal: options.signal })),
-      null,
+      track(path, () => stat(path).then((info) => info.isDirectory())),
+      false,
     );
   };
   const override = toldHome("user")?.path;
@@ -405,8 +370,7 @@ export async function resolveHomes(
   await Promise.all(
     ["", ...pointers].map(async (pointer) => {
       const candidate = projectCandidate(pointer, firm);
-      const project =
-        candidate && markerTier(await marker(candidate)) === "project" ? candidate : null;
+      const project = candidate && (await projectFolder(candidate)) ? candidate : null;
       result.set(pointer, [
         { tier: "user", root: user },
         ...(project ? [{ tier: "project" as const, root: project }] : []),

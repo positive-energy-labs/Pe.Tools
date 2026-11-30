@@ -34,7 +34,7 @@ import { markDispatched, recordNativeTerminal, validateDispatch } from "../src/a
 
 afterEach(() => vi.unstubAllEnvs());
 
-const { bindProjectFolder, ensureProjectMarker } = projectHomeAction;
+const { bindProjectFolder } = projectHomeAction;
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "pe-toolbar-"));
@@ -84,7 +84,6 @@ test("the ribbon reads each tier alone, refuses invisible or missing Pages, and 
   expect(toolbar.accepts(["ribbon"], "firm", "firm")).toBe(false);
 
   const f = await fixture();
-  await ensureProjectMarker(await bindProjectFolder(f.project));
   const projectHome = join(f.project, "Pe.Tools");
   for (const [name, home] of Object.entries({ firm: f.firm, project: projectHome, user: f.user })) {
     const page = join(home, "Pages", name);
@@ -157,29 +156,16 @@ test("the ribbon reads each tier alone, refuses invisible or missing Pages, and 
   });
 });
 
-test("project home checks real containment and keeps valid or conflicting markers", async () => {
+test("project home binding checks real containment and writes nothing", async () => {
   const f = await fixture();
   const outside = join(f.root, "outside");
   await mkdir(outside);
   await symlink(outside, join(f.shared, "linked"), "junction");
   await expect(bindProjectFolder(outside)).rejects.toThrow("under the shared drive root");
   await expect(bindProjectFolder("linked")).rejects.toThrow("under the shared drive root");
-  const folder = await bindProjectFolder(f.project);
-  expect(folder.pointer).toBe(f.pointer);
-  const home = join(f.project, "Pe.Tools");
-  await symlink(outside, home, "junction");
-  await expect(ensureProjectMarker(folder)).rejects.toThrow("must be a directory inside");
-  await expect(readFile(join(outside, "pe-home.json"))).rejects.toMatchObject({ code: "ENOENT" });
-  await rename(home, join(f.project, "linked-home"));
-  await mkdir(home);
-  const marker = join(home, "pe-home.json");
-  await writeFile(marker, '{"tier":"firm"}');
-  await expect(ensureProjectMarker(folder)).rejects.toThrow("It was kept");
-  expect(await readFile(marker, "utf8")).toBe('{"tier":"firm"}');
-  const authored = '\uFEFF{ "tier": "project" }\n';
-  await writeFile(marker, authored);
-  expect(await ensureProjectMarker(folder)).toEqual({ path: marker, outcome: "already-present" });
-  expect(await readFile(marker, "utf8")).toBe(authored);
+  expect(await bindProjectFolder(f.project)).toEqual({ pointer: f.pointer });
+  expect(await bindProjectFolder(f.pointer)).toEqual({ pointer: f.pointer });
+  expect(await readdir(f.project)).toEqual([]);
 });
 
 function projectTarget() {
@@ -205,209 +191,163 @@ test.each([
   ["rekey", "after admission"],
   ["close", "after the final host roster read"],
   ["rekey", "after the final host roster read"],
-] as const)("project home leaves no marker on %s %s", async (change, moment) => {
-  const f = await fixture();
-  const { target, session } = projectTarget();
-  const hostRoster = session.state!.openDocuments;
-  let nativeRoster = hostRoster;
-  const changeDocument = () => {
-    nativeRoster =
-      change === "close"
-        ? []
-        : hostRoster.map((row) => ({
-            ...row,
-            key: fixtureDocumentKey("fixture/renamed"),
-            fence: { ...target.fence, keyEpoch: 1 },
-          }));
-  };
-  if (moment === "after admission") {
-    const bindCommands = ActionJournal.prototype.bindCommands;
-    const binding = vi
-      .spyOn(ActionJournal.prototype, "bindCommands")
-      .mockImplementation(function (this: ActionJournal, environment) {
-        bindCommands.call(this, {
-          ...environment,
-          resolve: (key) => {
-            const executor = environment.resolve(key);
-            return {
-              ...executor,
-              bind: async (ctx) => {
-                const binding = await executor.bind(ctx);
-                return {
-                  ...binding,
-                  prepare: () => {
-                    changeDocument();
-                    return binding.prepare!();
-                  },
-                };
-              },
-            };
-          },
+] as const)(
+  "a refused pointer write on %s %s leaves the project folder untouched",
+  async (change, moment) => {
+    const f = await fixture();
+    const { target, session } = projectTarget();
+    const hostRoster = session.state!.openDocuments;
+    let nativeRoster = hostRoster;
+    const changeDocument = () => {
+      nativeRoster =
+        change === "close"
+          ? []
+          : hostRoster.map((row) => ({
+              ...row,
+              key: fixtureDocumentKey("fixture/renamed"),
+              fence: { ...target.fence, keyEpoch: 1 },
+            }));
+    };
+    if (moment === "after admission") {
+      const bindCommands = ActionJournal.prototype.bindCommands;
+      const binding = vi
+        .spyOn(ActionJournal.prototype, "bindCommands")
+        .mockImplementation(function (this: ActionJournal, environment) {
+          bindCommands.call(this, {
+            ...environment,
+            resolve: (key) => {
+              const executor = environment.resolve(key);
+              return {
+                ...executor,
+                bind: async (ctx) => {
+                  const binding = await executor.bind(ctx);
+                  return {
+                    ...binding,
+                    prepare: () => {
+                      changeDocument();
+                      return binding.prepare!();
+                    },
+                  };
+                },
+              };
+            },
+          });
         });
-      });
-    onTestFinished(() => binding.mockRestore());
-  }
-  const ensure = vi.spyOn(projectHomeAction, "ensureProjectMarker");
-  onTestFinished(() => ensure.mockRestore());
-  const native = vi.fn();
-  const bridge = detachedBridge({
-    list: Effect.succeed([session]),
-    invoke: (op, input, act, _session, _document, id) =>
+      onTestFinished(() => binding.mockRestore());
+    }
+    const native = vi.fn();
+    const bridge = detachedBridge({
+      list: Effect.succeed([session]),
+      invoke: (op, input, act, _session, _document, id) =>
+        Effect.gen(function* () {
+          const answer = { session: "toolbar", document: null };
+          if (op === "host.ops.catalog") return { value: projectCatalog, target: answer };
+          expect(op).toBe("project.home.set");
+          expect(input).toEqual({ path: f.pointer });
+          expect(act).toEqual({ key: target.key, fence: target.fence });
+          expect(yield* Effect.promise(() => validateDispatch(id!))).toBeNull();
+          // The fixture's host still sees the original row, including at the last bridge check.
+          expect(resolveDocumentAct(act!, hostRoster).kind).toBe("resolved");
+          if (moment === "after the final host roster read") changeDocument();
+          native();
+          const resolution = resolveDocumentAct(act!, nativeRoster);
+          expect(resolution.kind).toBe("document-closed");
+          yield* Effect.promise(() => markDispatched(id!, "bridge"));
+          yield* Effect.promise(() => recordNativeTerminal(id!, { kind: "none" }));
+          return yield* new BridgeError("Native exact document fence refused the act.", 409, {
+            dispatched: true,
+          });
+        }),
+    });
+    await withActions(
+      f.root,
+      async (act) => {
+        const receipt = await act("project.home.set", { path: f.project }, target);
+        expect(receipt).toMatchObject({
+          state: "failed",
+          prepared: { state: "ready" },
+          steps: [
+            {
+              kind: "native",
+              state: "failed",
+              error: "Native exact document fence refused the act.",
+              transport: "bridge",
+              touched: { kind: "none" },
+            },
+          ],
+        });
+      },
+      bridge,
+    );
+    expect(native).toHaveBeenCalledOnce();
+    expect(await readdir(f.project)).toEqual([]);
+  },
+);
+
+test("the pointer alone binds the project home: the act writes no file and ignores a stray marker", async () => {
+  const f = await fixture();
+  const { session, target } = projectTarget();
+  const home = join(f.project, "Pe.Tools");
+  // A folder from before ADR 0062 may still hold a marker of any tier: it is left alone and unread.
+  await mkdir(home);
+  const stray = join(home, "pe-home.json");
+  const prior = '{ "tier": "firm" }\n';
+  await writeFile(stray, prior);
+  const invoke = vi.fn(
+    (
+      op: string,
+      input: unknown,
+      _act: unknown,
+      _session: unknown,
+      _document: unknown,
+      id?: string,
+    ) =>
       Effect.gen(function* () {
         const answer = { session: "toolbar", document: null };
         if (op === "host.ops.catalog") return { value: projectCatalog, target: answer };
         expect(op).toBe("project.home.set");
         expect(input).toEqual({ path: f.pointer });
-        expect(act).toEqual({ key: target.key, fence: target.fence });
         expect(yield* Effect.promise(() => validateDispatch(id!))).toBeNull();
-        // The fixture's host still sees the original row, including at the last bridge check.
-        expect(resolveDocumentAct(act!, hostRoster).kind).toBe("resolved");
-        if (moment === "after the final host roster read") changeDocument();
-        native();
-        const resolution = resolveDocumentAct(act!, nativeRoster);
-        expect(resolution.kind).toBe("document-closed");
         yield* Effect.promise(() => markDispatched(id!, "bridge"));
-        yield* Effect.promise(() => recordNativeTerminal(id!, { kind: "none" }));
-        return yield* new BridgeError("Native exact document fence refused the act.", 409, {
-          dispatched: true,
-        });
+        yield* Effect.promise(() =>
+          recordNativeTerminal(id!, {
+            kind: "wrote",
+            transactions: ["set project home"],
+            added: 0,
+            modified: 1,
+            deleted: 0,
+          }),
+        );
+        return { value: { path: f.pointer, changed: true }, target: answer };
       }),
-  });
-  await withActions(
-    f.root,
-    async (act) => {
-      const receipt = await act("project.home.set", { path: f.project }, target);
-      expect(receipt).toMatchObject({
-        state: "failed",
-        prepared: { state: "ready" },
-        steps: [
-          {
-            kind: "native",
-            state: "failed",
-            error: "Native exact document fence refused the act.",
-            transport: "bridge",
-            touched: { kind: "none" },
-          },
-        ],
-      });
-    },
-    bridge,
-  );
-  expect(native).toHaveBeenCalledOnce();
-  expect(ensure).not.toHaveBeenCalled();
-  expect(await readdir(f.project)).toEqual([]);
-});
-
-test("a conflicting marker refuses before native dispatch and keeps its bytes", async () => {
-  const f = await fixture();
-  const { session, target } = projectTarget();
-  const home = join(f.project, "Pe.Tools");
-  await mkdir(home);
-  const marker = join(home, "pe-home.json");
-  const prior = '\uFEFF{ "tier": "firm" }\n';
-  await writeFile(marker, prior);
-  const invoke = vi.fn((op: string) =>
-    Effect.succeed({
-      value: op === "host.ops.catalog" ? projectCatalog : { path: f.pointer, changed: true },
-      target: { session: "toolbar", document: null },
-    }),
   );
   await withActions(
     f.root,
     async (act) => {
       expect(await act("project.home.set", { path: f.project }, target)).toMatchObject({
-        state: "failed",
-        error: expect.stringContaining("It was kept"),
-        notDispatched: true,
-        steps: [],
+        state: "succeeded",
+        result: { path: f.pointer, changed: true },
+        steps: [{ kind: "native", state: "succeeded", touched: { kind: "wrote" } }],
       });
     },
     detachedBridge({ list: Effect.succeed([session]), invoke }),
   );
-  expect(invoke.mock.calls.map(([op]) => op)).toEqual(["host.ops.catalog"]);
-  expect(await readFile(marker, "utf8")).toBe(prior);
+  expect(invoke.mock.calls.map(([op]) => op)).toEqual(["host.ops.catalog", "project.home.set"]);
+  expect(await readdir(home)).toEqual(["pe-home.json"]);
+  expect(await readFile(stray, "utf8")).toBe(prior);
+  await contentRootsReady(f.pointer);
+  expect(contentHomes(f.pointer)).toContainEqual({ tier: "project", root: home });
 });
 
-test("pointer success survives marker failure, and retry completes the marker even after close", async () => {
+test("a pointer naming no existing project folder stays unbound", async () => {
   const f = await fixture();
-  const { session, target } = projectTarget();
-  const home = join(f.project, "Pe.Tools");
-  const marker = join(home, "pe-home.json");
-  const moved = join(f.shared, "moved");
-  let pointer: string | undefined;
-  let calls = 0;
-  let roster = [session];
-  const bridge = detachedBridge({
-    list: Effect.sync(() => roster),
-    invoke: (op, input, act, _session, _document, id) =>
-      Effect.gen(function* () {
-        const answer = { session: "toolbar", document: null };
-        if (op === "host.ops.catalog") return { value: projectCatalog, target: answer };
-        expect(op).toBe("project.home.set");
-        expect(act).toEqual({ key: target.key, fence: target.fence });
-        expect(input).toEqual({ path: f.pointer });
-        expect(yield* Effect.promise(() => validateDispatch(id!))).toBeNull();
-        yield* Effect.promise(() => markDispatched(id!, "bridge"));
-        const changed = pointer !== f.pointer;
-        pointer = f.pointer;
-        yield* Effect.promise(() =>
-          recordNativeTerminal(
-            id!,
-            changed
-              ? {
-                  kind: "wrote",
-                  transactions: ["set project home"],
-                  added: 0,
-                  modified: 1,
-                  deleted: 0,
-                }
-              : { kind: "none" },
-          ),
-        );
-        if (++calls <= 2) yield* Effect.promise(() => rename(f.project, moved));
-        else roster = [{ ...session, state: { ...session.state!, openDocuments: [] } }];
-        return { value: { path: pointer, changed }, target: answer };
-      }),
+  await contentRootsReady("Projects/Missing");
+  expect(contentHomes("Projects/Missing").some((home) => home.tier === "project")).toBe(false);
+  await contentRootsReady("../Test");
+  expect(contentHomes("../Test").some((home) => home.tier === "project")).toBe(false);
+  await contentRootsReady(f.pointer);
+  expect(contentHomes(f.pointer)).toContainEqual({
+    tier: "project",
+    root: join(f.project, "Pe.Tools"),
   });
-  await withActions(
-    f.root,
-    async (act) => {
-      const assign = () => act("project.home.set", { path: f.project }, target);
-      for (const changed of [true, false]) {
-        expect(await assign()).toMatchObject({
-          state: "incomplete",
-          effects: expect.arrayContaining([{ kind: "file", path: marker }]),
-          steps: [
-            {
-              kind: "native",
-              state: "succeeded",
-              result: { path: f.pointer, changed },
-              touched: { kind: changed ? "wrote" : "none" },
-            },
-            { kind: "file", state: "failed", input: { path: marker } },
-          ],
-        });
-        expect(pointer).toBe(f.pointer);
-        await rename(moved, f.project);
-        expect(await readdir(f.project)).toEqual([]);
-        await contentRootsReady(pointer);
-        expect(contentHomes(pointer).some((home) => home.tier === "project")).toBe(false);
-      }
-      for (const outcome of ["created", "already-present"]) {
-        roster = [session];
-        expect(await assign()).toMatchObject({
-          state: "succeeded",
-          result: { path: f.pointer, changed: false },
-          steps: [
-            { kind: "native", state: "succeeded", result: { path: f.pointer, changed: false } },
-            { kind: "file", state: "succeeded", result: { path: marker, outcome } },
-          ],
-        });
-        expect(await readFile(marker, "utf8")).toBe('{"tier":"project"}\n');
-      }
-    },
-    bridge,
-  );
-  expect(calls).toBe(4);
-  expect(contentHomes(f.pointer)).toContainEqual({ tier: "project", root: home });
 });

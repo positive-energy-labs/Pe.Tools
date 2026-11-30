@@ -1,5 +1,5 @@
 {
-  "$comment": "One table, three resolvers: C# ProductPathing (Pe.Shared.Tests RuntimeOwnershipTests), TS host-contracts (runtime-ownership.test.ts), PowerShell Resolve-ProductRuntimeRoot (tools/tests/host-state-isolation.ps1, stateRoots only). Frozen by docs/features/homes/MAP.md freeze shapes 1 to 4 and 7. stateRoots: the machine state root, unchanged; sharedRoot there is the firm-home fence. markers: the text of a pe-home.json and the tier it proves, null when it proves none. homes: pure resolution of the home list [user, project, firm] from injected facts. productHome and sharedRoot are the two environment overrides; existing is the set of folders that exist; markerFiles maps a folder to the text of its pe-home.json; pointer is data.path of the model's project-home blob. %DOCUMENTS% is the machine's Documents known folder. The firm home is sharedRoot when it is non-blank, else the literal default folder, and only when that folder exists. No marker is read for it, and a chosen folder that does not exist never falls back to the default. sharedDriveRoot is the firm home's grandparent. The project home is <sharedDriveRoot>\\<pointer>\\Pe.Tools, accepted only when its marker reads project. stateTree: every homes folder sits under the state root's state\\ folder. podlessRuns is where a run with no pod writes. trayLaunches: TS trayOwnerArguments emits argv; C# Pe.Host.Tray Program.ParseOwner must accept it.",
+  "$comment": "One table, three resolvers: C# ProductPathing (Pe.Shared.Tests RuntimeOwnershipTests), TS host-contracts (runtime-ownership.test.ts), PowerShell Resolve-ProductRuntimeRoot (tools/tests/host-state-isolation.ps1, stateRoots only). Frozen by docs/features/homes/MAP.md freeze shapes 2 to 4 and 7. stateRoots: the machine state root, unchanged; sharedRoot there is the firm-home fence. homes: pure resolution of the home list [user, project, firm] from injected facts. productHome and sharedRoot are the two environment overrides; existing is the set of folders that exist; pointer is data.path of the model's project-home blob. %DOCUMENTS% is the machine's Documents known folder. The firm home is sharedRoot when it is non-blank, else the literal default folder, and only when that folder exists. A chosen folder that does not exist never falls back to the default. sharedDriveRoot is the firm home's grandparent. The project home is <sharedDriveRoot>\\<pointer>\\Pe.Tools, accepted only when the project folder <sharedDriveRoot>\\<pointer> exists; no home reads a marker file (ADR 0062). stateTree: every homes folder sits under the state root's state\\ folder. podlessRuns is where a run with no pod writes. trayLaunches: TS trayOwnerArguments emits argv; C# Pe.Host.Tray Program.ParseOwner must accept it.",
   "stateRoots": [
     {
       "name": "a dev owner under the user content root refuses",
@@ -162,65 +162,12 @@
       "error": "absolute owner root"
     }
   ],
-  "markers": [
-    {
-      "name": "user",
-      "text": "{\"tier\":\"user\"}",
-      "tier": "user"
-    },
-    {
-      "name": "project",
-      "text": "{\"tier\":\"project\"}",
-      "tier": "project"
-    },
-    {
-      "name": "firm",
-      "text": "{\"tier\":\"firm\"}",
-      "tier": "firm"
-    },
-    {
-      "name": "whitespace and a trailing newline are not content",
-      "text": "{\r\n  \"tier\" : \"firm\"\r\n}\r\n",
-      "tier": "firm"
-    },
-    {
-      "name": "a byte order mark is not content",
-      "text": "\ufeff{\"tier\":\"firm\"}",
-      "tier": "firm"
-    },
-    {
-      "name": "an unknown tier proves nothing",
-      "text": "{\"tier\":\"admin\"}",
-      "tier": null
-    },
-    {
-      "name": "tier is case-sensitive",
-      "text": "{\"tier\":\"Firm\"}",
-      "tier": null
-    },
-    {
-      "name": "a second field proves nothing: the marker holds tier and nothing else",
-      "text": "{\"tier\":\"firm\",\"id\":\"pe\"}",
-      "tier": null
-    },
-    {
-      "name": "an empty file proves nothing",
-      "text": "",
-      "tier": null
-    },
-    {
-      "name": "not JSON proves nothing",
-      "text": "tier: firm",
-      "tier": null
-    }
-  ],
   "homes": [
     {
       "name": "default present",
       "productHome": "C:\\User\\Pe.Tools",
       "sharedRoot": null,
       "existing": ["G:\\Shared drives\\PE Team Folder\\04 PE Software Files\\Pe.Tools"],
-      "markerFiles": {},
       "pointer": null,
       "user": "C:\\User\\Pe.Tools",
       "project": null,
@@ -239,7 +186,6 @@
       "productHome": "C:\\User\\Pe.Tools",
       "sharedRoot": null,
       "existing": [],
-      "markerFiles": {},
       "pointer": null,
       "user": "C:\\User\\Pe.Tools",
       "project": null,
@@ -255,7 +201,6 @@
       "productHome": "C:\\User\\Pe.Tools",
       "sharedRoot": "D:\\Firm\\Software\\Pe.Tools",
       "existing": ["D:\\Firm\\Software\\Pe.Tools"],
-      "markerFiles": {},
       "pointer": null,
       "user": "C:\\User\\Pe.Tools",
       "project": null,
@@ -271,7 +216,6 @@
       "productHome": "C:\\User\\Pe.Tools",
       "sharedRoot": "D:\\Firm\\Software\\Pe.Tools",
       "existing": ["G:\\Shared drives\\PE Team Folder\\04 PE Software Files\\Pe.Tools"],
-      "markerFiles": {},
       "pointer": null,
       "user": "C:\\User\\Pe.Tools",
       "project": null,
@@ -283,13 +227,10 @@
       "firmKeys": null
     },
     {
-      "name": "project marker retained",
+      "name": "a pointer to an existing project folder binds with no marker",
       "productHome": "C:\\User\\Pe.Tools",
       "sharedRoot": "D:\\Firm\\Software\\Pe.Tools",
-      "existing": ["D:\\Firm\\Software\\Pe.Tools"],
-      "markerFiles": {
-        "D:\\Firm\\Projects\\One\\Pe.Tools": "{\"tier\":\"project\"}"
-      },
+      "existing": ["D:\\Firm\\Software\\Pe.Tools", "D:\\Firm\\Projects\\One"],
       "pointer": "Projects/One",
       "user": "C:\\User\\Pe.Tools",
       "project": "D:\\Firm\\Projects\\One\\Pe.Tools",
@@ -300,6 +241,36 @@
         "D:\\Firm\\Projects\\One\\Pe.Tools",
         "D:\\Firm\\Software\\Pe.Tools"
       ],
+      "firmSettings": "D:\\Firm\\Software\\Pe.Tools\\Settings",
+      "firmPreferences": "D:\\Firm\\Software\\Pe.Tools\\Settings\\preferences.json",
+      "firmKeys": "D:\\Firm\\Software\\Pe.Tools\\keys.json"
+    },
+    {
+      "name": "a pointer to a missing project folder stays unbound",
+      "productHome": "C:\\User\\Pe.Tools",
+      "sharedRoot": "D:\\Firm\\Software\\Pe.Tools",
+      "existing": ["D:\\Firm\\Software\\Pe.Tools"],
+      "pointer": "Projects/One",
+      "user": "C:\\User\\Pe.Tools",
+      "project": null,
+      "firm": "D:\\Firm\\Software\\Pe.Tools",
+      "sharedDriveRoot": "D:\\Firm",
+      "homes": ["C:\\User\\Pe.Tools", "D:\\Firm\\Software\\Pe.Tools"],
+      "firmSettings": "D:\\Firm\\Software\\Pe.Tools\\Settings",
+      "firmPreferences": "D:\\Firm\\Software\\Pe.Tools\\Settings\\preferences.json",
+      "firmKeys": "D:\\Firm\\Software\\Pe.Tools\\keys.json"
+    },
+    {
+      "name": "a pointer that climbs out of the shared drive root stays unbound",
+      "productHome": "C:\\User\\Pe.Tools",
+      "sharedRoot": "D:\\Firm\\Software\\Pe.Tools",
+      "existing": ["D:\\Firm\\Software\\Pe.Tools", "D:\\Projects\\One", "D:\\Firm\\Projects\\One"],
+      "pointer": "../Projects/One",
+      "user": "C:\\User\\Pe.Tools",
+      "project": null,
+      "firm": "D:\\Firm\\Software\\Pe.Tools",
+      "sharedDriveRoot": "D:\\Firm",
+      "homes": ["C:\\User\\Pe.Tools", "D:\\Firm\\Software\\Pe.Tools"],
       "firmSettings": "D:\\Firm\\Software\\Pe.Tools\\Settings",
       "firmPreferences": "D:\\Firm\\Software\\Pe.Tools\\Settings\\preferences.json",
       "firmKeys": "D:\\Firm\\Software\\Pe.Tools\\keys.json"

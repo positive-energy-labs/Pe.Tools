@@ -1,6 +1,6 @@
 import { HostRpcCaller } from "../shared/host-rpc-caller.js";
 import { readImage } from "../shared/read-image.ts";
-import { readDocument } from "../shared/read-document.ts";
+import { createReadDocumentTool } from "../shared/read-document.ts";
 import { createCaptureViewTool } from "../shared/capture-view.ts";
 import { diagram } from "../shared/diagram.ts";
 import { revitDocsFetch, revitDocsSearch } from "../shared/revit-docs.ts";
@@ -33,6 +33,18 @@ const captureView = createCaptureViewTool(async (documentKey, session) => {
   const hostBaseUrl = peaHostBaseUrl();
   const scope = await resolveDocumentScope(documentKey, { hostBaseUrl, bridgeSessionId: session });
   return new HostRpcCaller({ hostBaseUrl, ...scope });
+});
+
+// ponytail: the host's tiers read is the one door that resolves a target document's homes; the
+// owner names a settings file this caller never reads. A dedicated homes read replaces it if a
+// second caller needs one.
+const readDocument = createReadDocumentTool(async (documentKey) => {
+  const hostBaseUrl = peaHostBaseUrl();
+  const scope = await resolveDocumentScope(documentKey, { hostBaseUrl });
+  const { tiers } = await new HostRpcCaller({ hostBaseUrl, ...scope }).call("settings.tiers.read", {
+    owner: "read_document",
+  });
+  return tiers.find((tier) => tier.tier === "project")?.home ?? null;
 });
 
 /**

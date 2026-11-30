@@ -11,8 +11,9 @@ export const parsedPagesSchema = z.strictObject({
 });
 export type ParsedPages = z.infer<typeof parsedPagesSchema>;
 
-/** The derived store of the project home `file` (or the first of `near`) sits in; else this machine's. */
-export const parseStore = (...near: string[]): DerivedDir => derivedFor(runtimeRoot(), ...near);
+/** The derived store of the named project home; else this machine's. */
+export const parseStore = (project: string | null): DerivedDir =>
+  derivedFor(runtimeRoot(), project);
 
 /**
  * A hosted parse's identity. The tier and the pages are part of what was derived, so they are part

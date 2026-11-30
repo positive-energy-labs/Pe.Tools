@@ -39,7 +39,6 @@ test("toolbar read projects only eligible Pages in the exact opening's homes", a
     await mkdir(join(home, "Settings"), { recursive: true });
     await mkdir(join(home, "Pages", tier), { recursive: true });
     await writeFile(join(home, "Pages", tier, "index.html"), `<title>${tier}</title>`);
-    if (tier !== "user") await writeFile(join(home, "pe-home.json"), JSON.stringify({ tier }));
   }
   const set = (home: string, ribbon: unknown) =>
     writeFile(join(home, "Settings", "toolbar.json"), JSON.stringify({ ribbon }));
@@ -154,11 +153,9 @@ test.each([null, '{"ribbon":"page:@pages/firm"}'])(
     const page = join(firm, "Pages", "firm");
     await mkdir(page, { recursive: true });
     await writeFile(join(page, "index.html"), "<title>Firm</title>");
-    await writeFile(join(firm, "pe-home.json"), '{"tier":"firm"}');
     for (const name of ["a", "b"]) {
       const home = join(root, name, "Pe.Tools");
       await mkdir(join(home, "Settings"), { recursive: true });
-      await writeFile(join(home, "pe-home.json"), '{"tier":"project"}');
       if (prior) await writeFile(join(home, "Settings", "toolbar.json"), prior);
     }
     const fence = fixtureFence({ openId: "opening" });

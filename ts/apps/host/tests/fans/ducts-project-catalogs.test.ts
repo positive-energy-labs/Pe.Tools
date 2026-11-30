@@ -41,7 +41,6 @@ test("a losses plan on an incomplete fan calc is refused with the claim's reason
     [user, "user"],
   ]) {
     await mkdir(home!, { recursive: true });
-    await writeFile(join(home!, "pe-home.json"), JSON.stringify({ tier }));
   }
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", user);

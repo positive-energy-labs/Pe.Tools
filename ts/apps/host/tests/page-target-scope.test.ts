@@ -53,7 +53,6 @@ test("Project Page target Readings use the scope of each subscription", async ()
     projects.map(async (home, i) => {
       const slug = `project-${i}`;
       await mkdir(join(home, "Pages", slug), { recursive: true });
-      await writeFile(join(home, "pe-home.json"), '{"tier":"project"}');
       await writeFile(join(home, "Pages", slug, "index.html"), `<title>${slug}</title>`);
       const query = new URLSearchParams({
         target: i ? other.key : f.target.key,

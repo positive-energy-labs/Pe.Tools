@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace Pe.Shared.Product;
 
-/// <summary>The tier a home's marker proves (homes freeze shape 1).</summary>
+/// <summary>A content home's tier (ADR 0037).</summary>
 public enum HomeTier { User, Project, Firm }
 
 /// <summary>
@@ -18,7 +18,8 @@ public sealed record ProductHomes(string User, string? Project, string? Firm, st
 
 /// <summary>
 ///     The product's path rules: the three content homes of ADR 0037 (user, project, firm) and the machine state
-///     root. Only a project home requires a <c>pe-home.json</c> marker; the user home always exists.
+///     root. A project home is the folder the model's pointer names when that project folder exists (ADR 0062:
+///     no marker file); the user home always exists.
 ///     The TS twin is host-contracts product-paths.ts / service-identity.ts; all assert runtime-ownership.fixture.json.
 /// </summary>
 public static class ProductPathing {
@@ -91,30 +92,24 @@ public static class ProductPathing {
     public static string DocumentsUserRoot =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), ProductIdentity.ProductName);
 
-    // "Tier and nothing else" (freeze shape 1) is a whole-text match, so a marker with a second field proves nothing.
-    private static readonly Regex Marker = new(@"\A\s*\{\s*""tier""\s*:\s*""(user|project|firm)""\s*\}\s*\z", RegexOptions.CultureInvariant);
-
-    /// <summary>The tier a <c>pe-home.json</c> proves; null when its text proves none. A byte order mark is not content.</summary>
-    public static HomeTier? MarkerTier(string? text) =>
-        Marker.Match((text ?? string.Empty).TrimStart('﻿')) is { Success: true } match
-            ? match.Groups[1].Value switch { "user" => HomeTier.User, "project" => HomeTier.Project, _ => HomeTier.Firm }
-            : null;
-
     /// <summary>This machine's homes, read from disk. <paramref name="pointer" /> is the open model's project-home path.</summary>
     public static ProductHomes Homes(string? pointer = null) => Homes(
         ToldHome(ProductPathNames.ProductHomeVariable, ChosenHomes().User),
         ToldHome(ProductPathNames.SharedRootVariable, ChosenHomes().Firm),
-        Directory.Exists, MarkerText, pointer);
+        Directory.Exists, pointer);
 
-    /// <summary>Settings, else the literal default when present. Markers apply only to project homes.</summary>
+    /// <summary>
+    ///     Settings, else the literal default when present. The project home is bound by the pointer alone and only
+    ///     when its project folder (the home's parent) exists; no file in it is read.
+    /// </summary>
     public static ProductHomes Homes(string? productHome, string? sharedRoot,
-        Func<string, bool> exists, Func<string, string?> markerText, string? pointer) {
+        Func<string, bool> exists, string? pointer) {
         var user = string.IsNullOrWhiteSpace(productHome) ? DocumentsUserRoot : Path.GetFullPath(productHome!.Trim());
         var candidate = string.IsNullOrWhiteSpace(sharedRoot) ? ProductPathNames.DefaultFirmHome : Path.GetFullPath(sharedRoot!.Trim());
         if (!exists(candidate)) return new ProductHomes(user, null, null, null);
         var sharedDriveRoot = Path.GetDirectoryName(Path.GetDirectoryName(candidate) ?? string.Empty);
         var project = ProjectHome(sharedDriveRoot, pointer);
-        return new ProductHomes(user, project is not null && MarkerTier(markerText(project)) == HomeTier.Project ? project : null,
+        return new ProductHomes(user, project is not null && exists(Path.GetDirectoryName(project)!) ? project : null,
             candidate, sharedDriveRoot);
     }
 
@@ -126,12 +121,6 @@ public static class ProductPathing {
                 || segment.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             ? null
             : Path.Combine(new[] { sharedDriveRoot! }.Concat(segments).Concat(new[] { ProductIdentity.ProductName }).ToArray());
-    }
-
-    private static string? MarkerText(string home) {
-        var marker = Path.Combine(home, ProductPathNames.HomeMarkerFileName);
-        try { return File.Exists(marker) ? File.ReadAllText(marker) : null; }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { return null; }
     }
 
     private static bool IsAtOrUnder(string path, string root) =>

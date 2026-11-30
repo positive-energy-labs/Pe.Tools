@@ -45,7 +45,6 @@ async function liveHost(
   };
   // The firm file lives in the firm home (ADR 0037): give this host a marked one to watch.
   const firmHome = await mkdtemp(join(tmpdir(), "pe-firm-"));
-  await writeFile(join(firmHome, "pe-home.json"), `{"tier":"firm"}`);
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", firmHome);
   const inputRoot = dirname(firmRootPath()!);
   const roster = nativeResponseSchema("ducts.snapshot.roster").parse({

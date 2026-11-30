@@ -221,7 +221,6 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "pe-late-pod-"));
   firm = join(root, "04 PE Software Files", "Pe.Tools");
   await mkdir(firm, { recursive: true });
-  await writeFile(join(firm, "pe-home.json"), '{"tier":"firm"}');
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", join(root, "user"));
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
   vi.stubEnv("LOCALAPPDATA", join(root, "machine"));

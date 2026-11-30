@@ -31,12 +31,8 @@ import { scratchPageDirectory } from "./page-libraries.ts";
 import { refreshProjectContent } from "./content-roots.ts";
 import {
   bindProjectFolder,
-  checkProjectMarker,
-  ensureProjectMarker,
   projectFolderSchema,
   projectHomeOperation,
-  projectMarkerPath,
-  projectMarkerStep,
 } from "./project-home-action.ts";
 import { runSdkBoundary, sdkSession, SdkSession } from "./sdk-session.ts";
 import {
@@ -65,7 +61,7 @@ import { productLocal } from "./product-executors.generated.ts";
 import { type HostSessionScope } from "@pe/host-contracts/operation-types";
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { isTsOnlyOperationKey, tsOnlyOperationSchemas } from "@pe/mcps/product-operations";
-import { ActionIncomplete, checkFailure } from "./action-journal.ts";
+import { checkFailure } from "./action-journal.ts";
 import { type ActionExecution, type AttemptHost } from "@pe/host-internal/action-execution";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { gatewayTarget, operationDefinition, requireEligibleCaller } from "./gateway-catalog.ts";
@@ -235,26 +231,24 @@ export function gatewayExecutor(
           session.processStartUtcUnixMs ?? NaN,
           sdk,
         );
+        consumes.push({
+          kind: "incarnation",
+          probe: {
+            target: session.document
+              ? { kind: "document", ...session.document, session: session.sessionId }
+              : admission.target,
+            process,
+          },
+          expected: true,
+        });
         if (key === projectHomeOperation) {
-          // The native fence owns the pointer write. The marker can finish after the model closes.
+          // The native fence owns the pointer write, and the pointer alone binds the home (ADR 0062).
           ctx.act();
           try {
             projectFolder = await bindProjectFolder(z.string().parse(admission.input.path));
           } catch (error) {
             throw refused(error instanceof Error ? error.message : String(error));
           }
-          effects.push({ kind: "file", path: projectMarkerPath(projectFolder) });
-        } else {
-          consumes.push({
-            kind: "incarnation",
-            probe: {
-              target: session.document
-                ? { kind: "document", ...session.document, session: session.sessionId }
-                : admission.target,
-              process,
-            },
-            expected: true,
-          });
         }
         if (key === "scripting.execute") {
           script = await freezeScript(admission.input);
@@ -597,32 +591,7 @@ export function gatewayExecutor(
           );
         if (!projectFolder) return step;
         return Effect.gen(function* () {
-          yield* io(() => checkProjectMarker(projectFolder)).pipe(
-            Effect.mapError(
-              (error) =>
-                new StepFailure(
-                  error instanceof Error ? error.message : String(error),
-                  409,
-                  "refused",
-                ),
-            ),
-          );
           const result = yield* step;
-          yield* execution.step(
-            "file",
-            projectMarkerStep,
-            { path: projectMarkerPath(projectFolder) },
-            () =>
-              io(() => ensureProjectMarker(projectFolder)).pipe(
-                Effect.mapError(
-                  (error) =>
-                    new ActionIncomplete(
-                      error instanceof Error ? error.message : String(error),
-                      result,
-                    ),
-                ),
-              ),
-          );
           yield* io(() => refreshProjectContent(projectFolder.pointer));
           return result;
         });

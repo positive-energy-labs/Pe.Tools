@@ -5,6 +5,7 @@ import { PNG } from "pngjs";
 import { productScratchPath } from "@pe/host-contracts/service-identity";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 import z from "zod";
+import { documentKeySchema, type DocumentKey } from "@pe/agent-contracts";
 import { derivedKey, writeDerivedIn } from "@pe/host-contracts/kinds";
 import {
   llamaParser,
@@ -49,6 +50,11 @@ const inputSchema = z.object({
     .optional()
     .describe(
       "Keep only a page region: the fraction cut away from each side, e.g. {top: 0.55, bottom: 0.2} keeps the band between 55% and 80% of the page height. Applies to the text and the render, and the render is sharper (200 dpi). Not available with parser: llamaparse.",
+    ),
+  documentKey: documentKeySchema
+    .optional()
+    .describe(
+      "The open model (key from pe_find) whose project home keeps this parse, so everyone on that project reuses it. Omit for a file that belongs to no open model: the parse is kept on this machine only.",
     ),
   parser: z
     .enum(["liteparse", "llamaparse"])
@@ -110,7 +116,16 @@ function cropPng(
   return PNG.sync.write(out);
 }
 
-export async function runReadDocument(raw: ReadDocumentInput): Promise<ReadDocumentResult> {
+/** A document's project home, from its pointer; null when the model names none. */
+export type ProjectHomeOf = (documentKey: DocumentKey) => Promise<string | null>;
+
+const noHost: ProjectHomeOf = () =>
+  Promise.reject(Error("read_document: no host is bound to resolve the document's project home."));
+
+export async function runReadDocument(
+  raw: ReadDocumentInput,
+  projectHomeOf: ProjectHomeOf = noHost,
+): Promise<ReadDocumentResult> {
   const input = inputSchema.parse(raw);
   const file = path.resolve(input.path);
   const stats = await fs.stat(file).catch(() => undefined);
@@ -150,7 +165,7 @@ ${full.slice(0, MAX_TEXT_CHARS)}`,
   const hosted = input.parser === "llamaparse";
   if (hosted && input.crop)
     throw new Error("read_document: crop is not available with parser: llamaparse.");
-  const store = parseStore(file);
+  const store = parseStore(input.documentKey ? await projectHomeOf(input.documentKey) : null);
   const key = derivedKey(
     bytes,
     hosted
@@ -238,28 +253,29 @@ ${full.slice(0, MAX_TEXT_CHARS)}`,
   return { text: `${header}\n\n${text}${note}`, images, ...(warnings.length ? { warnings } : {}) };
 }
 
-export const readDocument = createTool({
-  id: "read_document",
-  description: [
-    "Read a project document on disk (PDF spec sheet, schedule, submittal, drawing set; .xlsx and .docx directly, including docx review comments). Local text extraction makes no network requests and does not run OCR. Pages without extracted text are reported; use image: true to view scans. Read-only; the file is never modified and renders go to a product scratch folder named in the result.",
-    "Method: take the text first to LOCATE the value (spatial text keeps table columns aligned), then pass image: true with the same pages, and crop when you only need one schedule or chart, to READ it. The text layer loses red strike-throughs, revision clouds, symbols and chart lines, so a number read from text alone is not verified until you have seen the page.",
-    "parser: llamaparse is LlamaCloud's read of the same pages. The call sends the file without asking, posts a notice, and keeps the result. Use it for a page the local text garbled, not by default.",
-    "Not for Revit model facts; use pe_find for those.",
-  ].join("\n"),
-  inputSchema,
-  execute: runReadDocument,
-  toModelOutput: (output) => {
-    const result = output as ReadDocumentResult;
-    return {
-      type: "content",
-      value: [
-        { type: "text", text: result.text },
-        ...result.images.map((image) => ({
-          type: "media",
-          data: image.data,
-          mediaType: image.mediaType,
-        })),
-      ],
-    };
-  },
-});
+export const createReadDocumentTool = (projectHomeOf: ProjectHomeOf) =>
+  createTool({
+    id: "read_document",
+    description: [
+      "Read a project document on disk (PDF spec sheet, schedule, submittal, drawing set; .xlsx and .docx directly, including docx review comments). Local text extraction makes no network requests and does not run OCR. Pages without extracted text are reported; use image: true to view scans. Read-only; the file is never modified and renders go to a product scratch folder named in the result.",
+      "Method: take the text first to LOCATE the value (spatial text keeps table columns aligned), then pass image: true with the same pages, and crop when you only need one schedule or chart, to READ it. The text layer loses red strike-throughs, revision clouds, symbols and chart lines, so a number read from text alone is not verified until you have seen the page.",
+      "parser: llamaparse is LlamaCloud's read of the same pages. The call sends the file without asking, posts a notice, and keeps the result. Use it for a page the local text garbled, not by default.",
+      "Not for Revit model facts; use pe_find for those.",
+    ].join("\n"),
+    inputSchema,
+    execute: (input: ReadDocumentInput) => runReadDocument(input, projectHomeOf),
+    toModelOutput: (output) => {
+      const result = output as ReadDocumentResult;
+      return {
+        type: "content",
+        value: [
+          { type: "text", text: result.text },
+          ...result.images.map((image) => ({
+            type: "media",
+            data: image.data,
+            mediaType: image.mediaType,
+          })),
+        ],
+      };
+    },
+  });

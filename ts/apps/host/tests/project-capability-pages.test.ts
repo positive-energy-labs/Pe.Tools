@@ -27,7 +27,6 @@ test.each([false, true])(
       [project, "project"],
     ]) {
       await mkdir(home!, { recursive: true });
-      await writeFile(join(home!, "pe-home.json"), JSON.stringify({ tier }));
     }
     await mkdir(join(project, "Pages", "project-page"), { recursive: true });
     await writeFile(
@@ -151,7 +150,6 @@ test("the live HTTP catalog serves Page, Pod script and Revit command icons", as
     [
       firm,
       {
-        "pe-home.json": '{"tier":"firm"}',
         "Pages/scratch/index.html": '<title>Scratch</title><link rel="icon" href="mark.svg">',
         "Pages/scratch/mark.svg": svg,
       },

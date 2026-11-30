@@ -406,10 +406,9 @@ test("a timed-out refresh is retired for one working replacement and cannot late
   }
 });
 
-test("a known firm refresh checks its folder without reading markers or listing directories", async () => {
+test("a known firm refresh checks its folder without reading files or listing directories", async () => {
   const { root, firm } = await rootsFixture();
   await mkdir(firm);
-  await writeFile(join(firm, "pe-home.json"), '{"tier":"firm"}');
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
   const access = vi.spyOn(asyncFilesystem, "access"),
     list = vi.spyOn(asyncFilesystem, "readdir");
@@ -417,9 +416,7 @@ test("a known firm refresh checks its folder without reading markers or listing 
   expect((await paths.resolveHomes([])).get("")).toEqual(snapshot(root, firm).get(""));
   expect(access).not.toHaveBeenCalled();
   expect(list).not.toHaveBeenCalled();
-  expect(
-    read.mock.calls.filter(([path]) => String(path) === join(firm, "pe-home.json")),
-  ).toHaveLength(0);
+  expect(read).not.toHaveBeenCalled();
 });
 
 test("Page, lifecycle and omitted-roots requests use one async snapshot and never call the sync resolver", async () => {
@@ -468,7 +465,6 @@ test("one 30 second background resolution picks up a late firm home for both Pod
     await owner.ready;
     expect(productPodsRoots()).toEqual([join(root, "Pods")]);
     await mkdir(firm);
-    await writeFile(join(firm, "pe-home.json"), '{"tier":"firm"}');
     await vi.advanceTimersByTimeAsync(contentRootsRefreshMs - 1);
     expect(productPagesRoots()).toEqual([join(root, "Pages")]);
     expect(resolve).toHaveBeenCalledOnce();

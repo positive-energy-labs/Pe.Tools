@@ -67,35 +67,21 @@ namespace Pe.Revit.Tests {
             return rows.Select(row => new TestCaseData(row).SetName($"{section}: {row.GetProperty("name").GetString()}"));
         }
 
-        private static IEnumerable<TestCaseData> MarkerRows() => Rows("markers", 10);
         private static IEnumerable<TestCaseData> HomeRows() => Rows("homes", 5);
         private static IEnumerable<TestCaseData> StateTreeRows() => Rows("stateTree", 3);
 
-        // Mutant, run red once: accept any tier text (`(user|project|firm)` to `(\w+)`) fails "an unknown tier proves nothing".
-        [TestCaseSource(nameof(MarkerRows))]
-        public void Marker_tier_matches_the_shared_fixture(JsonElement row) {
-            HomeTier? expected = row.GetProperty("tier").GetString() switch {
-                "user" => HomeTier.User, "project" => HomeTier.Project, "firm" => HomeTier.Firm, _ => null
-            };
-            Assert.That(ProductPathing.MarkerTier(row.GetProperty("text").GetString()), Is.EqualTo(expected));
-        }
-
         // The same table TS codes to. Every disk fact is injected, so no row reads this machine's drives.
-        // Firm folders need no marker; project folders still do.
+        // No home reads a marker: the firm folder and the pointer's project folder need only exist.
         [TestCaseSource(nameof(HomeRows))]
         public void Homes_match_the_shared_fixture(JsonElement row) {
             var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
             string? Text(string name) => row.GetProperty(name).GetString()?.Replace("%DOCUMENTS%", documents);
             string[] Texts(JsonElement list) => list.EnumerateArray().Select(item => item.GetString()!.Replace("%DOCUMENTS%", documents)).ToArray();
-            Dictionary<string, T> Map<T>(string name, Func<JsonElement, T> value) => row.GetProperty(name).EnumerateObject()
-                .ToDictionary(entry => entry.Name, entry => value(entry.Value), StringComparer.OrdinalIgnoreCase);
             var existing = Texts(row.GetProperty("existing"));
-            var markers = Map("markerFiles", text => text.GetString());
 
             var homes = ProductPathing.Homes(
                 row.GetProperty("productHome").GetString(), row.GetProperty("sharedRoot").GetString(),
                 directory => existing.Contains(directory),
-                home => markers.TryGetValue(home, out var text) ? text : null,
                 row.GetProperty("pointer").GetString());
 
             Assert.Multiple(() => {

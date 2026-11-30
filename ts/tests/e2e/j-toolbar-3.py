@@ -59,14 +59,13 @@ def live(j):
             until(lambda: not native.window(j.config["folderDialog"]), "folder dialog closes")
         until(lambda: native.controls(gear) and not native.controls(chooser),
               "chooser collapses to the Project gear")
-        marker_file = folder / "Pe.Tools" / "pe-home.json"
-        until(marker_file.exists, "project marker file")
-        marker = json.loads(marker_file.read_text(encoding="utf-8-sig"))
-        assert marker == {"tier": "project"}, marker
-        pointer = read_pointer(probe)
+        # ADR 0062: the model's pointer alone binds the project home; the act writes no file there.
         expected = j.config["portablePaths"][i]
+        pointer = read_pointer(probe)
         assert pointer == expected and folder.as_posix().endswith("/" + expected), pointer
-        j.save(f"project-{i + 1}", {"pointer": pointer, "marker": str(marker_file)})
+        stray = folder / "Pe.Tools" / "pe-home.json"
+        assert not stray.exists(), f"the act wrote a marker file: {stray}"
+        j.save(f"project-{i + 1}", {"pointer": pointer, "folder": str(folder)})
 
 
 if __name__ == "__main__":

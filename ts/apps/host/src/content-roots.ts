@@ -256,7 +256,7 @@ export async function contentRootsReady(pointer?: string | null) {
   );
 }
 
-/** A new marker supersedes cached misses and in-flight reads of that folder. */
+/** A newly written pointer supersedes cached misses and in-flight reads of that folder. */
 export async function refreshProjectContent(pointer: string) {
   const roots = owner();
   await roots.pending?.work;

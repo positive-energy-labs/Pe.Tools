@@ -47,7 +47,6 @@ async function fixture() {
     await fs.rm(root, { recursive: true, force: true });
   });
   await fs.mkdir(join(directory, "pages", "hello"), { recursive: true });
-  await fs.writeFile(join(home, "pe-home.json"), '{"tier":"user"}');
   await fs.writeFile(
     join(directory, "pod.json"),
     JSON.stringify({ id: "probe", entrypoints: [{ sourcePath: "Run.csx", mode: "ReadOnly" }] }),

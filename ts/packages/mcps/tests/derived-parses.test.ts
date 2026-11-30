@@ -1,6 +1,7 @@
 /**
  * Homes slice 9 falsifier (ADR 0037 rule 6, JOURNEYS J2, end-gate targets 5 and 13): a parse is
- * stored once in the project home and a second person finds it by hash.
+ * stored once in the project home and a second person finds it by hash. The project home is the
+ * one the caller's explicit `documentKey` points at (ADR 0062); a file's location never decides.
  *
  * Mutant that turns the first test red: in `src/shared/read-document.ts` replace
  * `readDerivedJson(store, key, parsedPagesSchema)` with `null` (person B then parses again, and a
@@ -25,6 +26,7 @@ import { stateTree } from "@pe/host-contracts/service-identity";
 import { withInvocationContext } from "@pe/runtime/context";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 import { runReadDocument } from "../src/shared/read-document.ts";
+import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 
 const parses = vi.hoisted(() => ({ count: 0 }));
 vi.mock("@llamaindex/liteparse", async (importOriginal) => {
@@ -67,12 +69,21 @@ function onePagePdf(...lines: string[]): Buffer {
 }
 
 let dir: string;
+let home: string;
 let derived: string;
 let file: string;
+const documentKey = fixtureDocumentKey("fixture/project-x");
 /** A person is a user home; under the override the machine state root sits in its `.local-state`. */
 const become = (person: "a" | "b") => vi.stubEnv("PE_TOOLS_PRODUCT_HOME", join(dir, person));
+/** The host's answer for a document: its pointer's project home; any other key has none. */
+const resolved: string[] = [];
 const read = (input: Parameters<typeof runReadDocument>[0]) =>
-  withInvocationContext({ hostBaseUrl: "http://host.test" }, () => runReadDocument(input));
+  withInvocationContext({ hostBaseUrl: "http://host.test" }, () =>
+    runReadDocument(input, async (key) => {
+      resolved.push(key);
+      return key === documentKey ? home : null;
+    }),
+  );
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 /** End-gate target 5: the files in a derived folder whose name does not match their bytes. */
 const mismatched = (folder: string) =>
@@ -84,10 +95,9 @@ const mismatched = (folder: string) =>
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "derived-parses-"));
-  const home = join(dir, "Project X", "Pe.Tools");
+  home = join(dir, "Project X", "Pe.Tools");
   mkdirSync(join(dir, "Project X", "Submittals"), { recursive: true });
-  mkdirSync(home, { recursive: true });
-  writeFileSync(join(home, "pe-home.json"), JSON.stringify({ tier: "project" }));
+  resolved.length = 0;
   derived = join(home, "Derived");
   file = join(dir, "Project X", "Submittals", "muas-1.pdf");
   writeFileSync(file, onePagePdf("MUAS-1 EXTERNAL STATIC 1.25 IN WG"));
@@ -121,21 +131,23 @@ test("person A parses a document once; person B, same project home, parses nothi
 
   become("a");
   const rootA = runtimeRoot();
-  const first = await read({ path: file, pages: "1" });
+  const first = await read({ path: file, pages: "1", documentKey });
   expect(first.text).toContain("1.25 IN WG");
   expect(parses.count).toBe(1);
   // Re-parsing per call is gone for the same person too.
-  await read({ path: file, pages: "1" });
+  await read({ path: file, pages: "1", documentKey });
   expect(parses.count).toBe(1);
-  expect((await read({ path: file, pages: "1", parser: "llamaparse" })).text).not.toMatch(/^Held/);
+  expect(
+    (await read({ path: file, pages: "1", parser: "llamaparse", documentKey })).text,
+  ).not.toMatch(/^Held/);
   expect(uploads()).toBe(1);
 
   become("b");
   expect(runtimeRoot()).not.toBe(rootA);
-  const second = await read({ path: file, pages: "1" });
+  const second = await read({ path: file, pages: "1", documentKey });
   expect(second.text).toBe(first.text);
   expect(parses.count).toBe(1);
-  const hosted = await read({ path: file, pages: "1", parser: "llamaparse" });
+  const hosted = await read({ path: file, pages: "1", parser: "llamaparse", documentKey });
   expect(hosted.text).toContain("--- page 1 ---\nHOSTED 1.25 IN WG");
   expect(uploads()).toBe(1);
 
@@ -148,7 +160,7 @@ test("person A parses a document once; person B, same project home, parses nothi
 
 test("a derived file whose name does not match its bytes is refused and skipped with one notice, and its bytes are kept", async () => {
   become("a");
-  await read({ path: file, pages: "1" });
+  await read({ path: file, pages: "1", documentKey });
   const [name] = readdirSync(derived);
   const forged = JSON.stringify({
     totalPages: 1,
@@ -158,11 +170,11 @@ test("a derived file whose name does not match its bytes is refused and skipped 
   expect(mismatched(derived)).toEqual([name]);
 
   become("b");
-  const again = await read({ path: file, pages: "1" });
+  const again = await read({ path: file, pages: "1", documentKey });
   expect(again.text).not.toContain("FORGED");
   expect(again.text).toContain("1.25 IN WG");
   expect(parses.count).toBe(2);
-  await read({ path: file, pages: "1" });
+  await read({ path: file, pages: "1", documentKey });
   expect(parses.count).toBe(2);
   const notices = storedNotices(stateTree(runtimeRoot()));
   expect(notices.map((n) => [n.class, n.path, n.sha256])).toEqual([
@@ -193,16 +205,12 @@ test("with no project home the parse lands under the machine state root, never t
   expect(machine.split(sep)).not.toContain("scratch");
 });
 
-// M6: accepting any marked tier as a project would write into this firm home.
-test("a PDF in a firm home derives only into machine state", async () => {
+// M6: walking up from the file would write into this project's home without a target.
+test("a file inside a project folder read with no documentKey derives only into machine state", async () => {
   become("a");
-  const firm = join(dir, "firm");
-  mkdirSync(firm);
-  writeFileSync(join(firm, "pe-home.json"), JSON.stringify({ tier: "firm" }));
-  const pdf = join(firm, "sheet.pdf");
-  writeFileSync(pdf, onePagePdf("FIRM SHEET"));
-  expect((await read({ path: pdf, pages: "1" })).text).toContain("FIRM SHEET");
-  expect(existsSync(join(firm, "Derived"))).toBe(false);
+  expect((await read({ path: file, pages: "1" })).text).toContain("1.25 IN WG");
+  expect(resolved).toEqual([]);
+  expect(existsSync(derived)).toBe(false);
   expect(readdirSync(join(runtimeRoot(), "state", "Derived"))).toHaveLength(1);
 });
 
@@ -210,8 +218,8 @@ test("a PDF in a firm home derives only into machine state", async () => {
 test("page selections of the same PDF keep distinct text and derived files", async () => {
   become("a");
   writeFileSync(file, onePagePdf("FIRST SHEET", "SECOND SHEET"));
-  const first = await read({ path: file, pages: "1" });
-  const second = await read({ path: file, pages: "2" });
+  const first = await read({ path: file, pages: "1", documentKey });
+  const second = await read({ path: file, pages: "2", documentKey });
   expect(first.text).toContain("FIRST SHEET");
   expect(second.text).toContain("SECOND SHEET");
   expect(second.text).not.toBe(first.text);

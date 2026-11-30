@@ -24,13 +24,7 @@ export async function projectFixture(
   closes.push(() => rm(root, { recursive: true, force: true }));
   const firm = join(root, "04 PE Software Files", "Pe.Tools");
   const project = join(root, "Projects", "Example", "Pe.Tools");
-  for (const [home, tier] of [
-    [firm, "firm"],
-    [project, "project"],
-  ]) {
-    await mkdir(home!, { recursive: true });
-    await writeFile(join(home!, "pe-home.json"), JSON.stringify({ tier }));
-  }
+  for (const home of [firm, project]) await mkdir(home, { recursive: true });
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", join(root, "user"));
   const pod = join(project, "Pods", "project-only");

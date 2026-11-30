@@ -5,11 +5,11 @@ Canonical language for content homes, tiered values, guards and secrets ([ADR 00
 ## Places
 
 **Home**:
-A folder that holds authored content. A project home carries the marker file `pe-home.json`; the firm and user homes carry none. The folder name is its display name.
+A folder that holds authored content. No home carries a marker file: the project home is the folder the model's pointer names ([ADR 0062](../../adr/0062-the-pointer-alone-binds-a-project-home.md)). The folder name is its display name.
 _Avoid_: root, drawer, place, shared root; "home" for the T3 home, the product home override or the agent's working directory
 
 **Tier**:
-The one field of the marker: `user`, `project` or `firm`. It says whose content the home holds.
+`user`, `project` or `firm`. It says whose content the home holds, and comes from how the home was found, never from a file in it.
 _Avoid_: scope, level, layer (a layer is a value tier)
 
 **Firm home**:

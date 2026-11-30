@@ -9,7 +9,6 @@ import {
   firmKeysPath,
   firmSettingsDir,
   homes,
-  markerTier,
   sharedDriveRoot,
   type Home,
   type HomeFacts,
@@ -91,13 +90,8 @@ test.each(fixture.stateRoots)("state root: $name", (row) => {
   }
 });
 
-test.each(fixture.markers)("marker: $name", (row) => {
-  expect(markerTier(row.text)).toBe(row.tier);
-});
-
 const factsOf = (row: (typeof fixture.homes)[number]): HomeFacts => ({
   exists: (folder) => row.existing.includes(folder),
-  marker: (folder) => row.markerFiles[folder] ?? null,
 });
 
 test.each(fixture.homes)("homes: $name", (row) => {

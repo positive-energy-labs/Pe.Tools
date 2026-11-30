@@ -38,8 +38,6 @@ export const productPathNames = {
   sharedRootVariable: "PE_TOOLS_SHARED_ROOT",
   /** Under the machine state root's `state` folder: the firm and user homes chosen in Settings. */
   homesConfigFileName: "homes.json",
-  /** A project home proves itself with this file: `{"tier":"project"}`. */
-  homeMarkerFileName: "pe-home.json",
   catalogsDirectoryName: "Catalogs",
   /**
    * A home's tiered values, `Settings/<owner>.json`. Not `settingsDirectoryName`: that is a pod's
