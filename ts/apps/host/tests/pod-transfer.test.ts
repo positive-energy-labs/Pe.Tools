@@ -381,7 +381,7 @@ test("an entry that inflates past its declared size is refused (decompression bo
   ).rejects.toThrow(/does not inflate within its declared size/);
 });
 
-test("pod.promote moves a scratch Page into a new Pod byte for byte, unbound, and keeps what the Pod did not take", async () => {
+test("pod.promote moves a scratch Page into a new Pod byte for byte and keeps what the Pod did not take", async () => {
   expect(commandTable["pod.promote"]).toMatchObject({ effect: "SessionWrite", via: "command" });
   const pages = join(root, "Documents", "Pe.Tools", "Pages");
   const html = "<!doctype html><title>Notes</title><script src=/pages/pe.js></script>";

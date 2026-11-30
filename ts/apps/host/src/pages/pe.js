@@ -187,7 +187,8 @@
   /**
    * The host's refusal, word for word; the latest one. Framed in the app (ADR 0062, the Page frame
    * contract), the Page posts it to the app, which shows it beside the Page's document; standing
-   * alone, it draws one banner across the top. The Page has an opaque origin, so the post names none.
+   * alone, it draws one banner across the top. The serving URL gives the app origin even when the
+   * Page's own origin is opaque.
    */
   const framed = typeof window !== "undefined" && !!window.parent && window.parent !== window;
   const banner = (message, refusal) => {
@@ -202,7 +203,7 @@
         reason: message,
         ...(refusal?.remedy ? { remedy: refusal.remedy } : {}),
       },
-      "*",
+      new URL(location.href).origin,
     );
   };
   /**

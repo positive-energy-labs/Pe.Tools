@@ -310,14 +310,28 @@ test("a Page's event stream closes when its load expires", async () => {
   expect(await Promise.race([ended, late])).toBe("closed");
 });
 
-test("a Page declares what it needs; none declared needs nothing, a misspelt need asks for a document", async () => {
+test.each([
+  // Mutant, run red once (2026-11-30): the old regex misses the reversed attribute order.
+  ["reordered attributes", "family", '<meta content="family" name="pe-needs">'],
+  // Mutant, run red once (2026-11-30): the old regex reads a declaration inside a comment.
+  ["a commented declaration", "none", '<!-- <meta name="pe-needs" content="family"> -->'],
+  // Baseline passed (2026-11-30): a title alone has no declaration.
+  ["only a title", "none", "<title>Plain</title>"],
+])("a Page with %s declares %s", async (_scenario, expected, html) => {
+  const root = await mkdtemp(join(tmpdir(), "pe-page-needs-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "probe"));
+  await writeFile(join(root, "probe", "index.html"), html);
+  expect((await scratchPageDescriptors(root)).map((page) => page.needs)).toEqual([expected]);
+});
+
+test("a Page declares what it needs; a misspelt need asks for a document", async () => {
   const root = await mkdtemp(join(tmpdir(), "pe-page-needs-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   const declared: Record<string, string> = {
-    plain: "<title>Plain</title>",
     doc: '<meta name="pe-needs" content="document">',
     proj: "<meta name='pe-needs' content=' project '>",
-    fam: '<META NAME="pe-needs" CONTENT="family">',
+    fam: '<META NAME="PE-NEEDS" CONTENT="FaMiLy">',
     none: '<meta name="pe-needs" content="none">',
     typo: '<meta name="pe-needs" content="famly">',
   };
@@ -329,7 +343,6 @@ test("a Page declares what it needs; none declared needs nothing, a misspelt nee
     (await scratchPageDescriptors(root)).map((page) => [page.slug, page.needs]),
   );
   expect(needs).toEqual({
-    plain: "none",
     doc: "document",
     proj: "project",
     fam: "family",
