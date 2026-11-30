@@ -40,7 +40,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         this._tab = tab;
     }
 
-    // A control without a Page supports the Project folder chooser. With neither, the panel is hidden.
+    // Without a Page, the panel fits the native gear or Project folder chooser.
     // The control occupies a native column independent of the web content.
     internal void SetContent(Uri? destination, FrameworkElement? leadingControl) {
         this._owner.Dispatcher.VerifyAccess();
@@ -53,8 +53,18 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         if (!ToolbarPageNavigation.MatchesDestination(destination, this._destination))
             this._focus?.Cancel();
         this._destination = destination;
+        this.FitWidth();
         this.UpdatePage();
         this._panel.IsVisible = destination is not null || leadingControl is not null;
+    }
+
+    internal void FitWidth() {
+        if (this._destination is null && this._leadingControl is { } control) {
+            control.Measure(new Size(StripWidth, StripHeight));
+            this.Width = Math.Ceiling(control.DesiredSize.Width);
+        } else {
+            this.Width = StripWidth;
+        }
     }
 
     internal Task<bool> FocusPageAsync(UIApplication app, CapabilityTarget target, nint revitWindow) {
@@ -116,7 +126,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         this.ReleaseWindow();
         var parameters = new HwndSourceParameters(this.Id) {
             ParentWindow = parent.Handle, WindowStyle = ChildVisibleWindow,
-            Width = StripWidth, Height = StripHeight
+            Width = (int)this.Width, Height = StripHeight
         };
         var window = this._window = new HwndSource(parameters);
         var layout = this._layout = new DockPanel { Height = StripHeight };
