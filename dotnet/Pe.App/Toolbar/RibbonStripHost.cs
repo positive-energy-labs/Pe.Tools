@@ -31,6 +31,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     private ToolbarPageView? _page;
     private ToolbarFocusRequest? _focus;
     private StripPopover? _popover;
+    private readonly StripPopover.LatestExtent _extent;
     private bool _removed;
 
     internal RibbonStripHost(ToolbarWebViews owner, string title, string tier) {
@@ -41,6 +42,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         var source = new RibbonPanelSource { Id = $"Pe.Tools.Toolbar.{title}", Title = title };
         source.Items.Add(this);
         this._panel = new RibbonPanel { Source = source, IsVisible = false };
+        this._extent = new StripPopover.LatestExtent(apply => owner.Dispatcher.BeginInvoke(apply), this.ApplyExtent);
     }
 
     internal ToolbarPageView? Page => this._page;
@@ -140,6 +142,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     // until it settles, so the old Page could no longer close it. The slot takes the WebView back first; no focus moves.
     // Raised inside WebView2's navigation callbacks, so nothing may escape it.
     private void OnNavigationAccepted() {
+        this._extent.Clear();
         try {
             this.Drop();
         } catch (Exception error) {
@@ -210,31 +213,14 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         JObject message;
         try { message = JObject.Parse(args.WebMessageAsJson); }
         catch (JsonReaderException) { return; }
-        // The slot's own window, not the Page's view: a lifted view stays visible after the ribbon hides its slot.
-        var window = this._tab is { IsActive: true } && this._panel.IsVisible && this._window is { } strip &&
-            StripPopover.SlotShown(strip.Handle) ? strip : null;
         if (message["kind"] is JValue { Value: "pe.strip-extent" }) {
-            var height = message["height"] is JValue { Type: JTokenType.Integer or JTokenType.Float } reach ? (double)reach : 0;
-            // Level-triggered, no reply: this latest height applies only while the strip is on screen and the Page
-            // holds the keyboard; otherwise the Page is in its slot. A close always starts in the Page (its blur).
-            // This handler is async void: nothing may escape it, and a failed lift always ends with the Page in its slot.
-            try {
-                var outcome = StripPopover.Apply(height, window is not null, () => StripPageFocus.HoldsKeyboard(page.Handle),
-                    reach => this.Place(page, window!.Handle, reach), () => StripPopover.KeepFocus(page.Handle),
-                    () => this.Drop());
-                if (outcome is not (StripPopover.Outcome.Lifted or StripPopover.Outcome.Fits))
-                    Log.Debug("Toolbar lift refused: {Outcome} (extent {Height})", outcome, height);
-            } catch (Exception error) {
-                Log.Warning(error, "Could not lift the toolbar Page over the canvas");
-                try {
-                    this.Drop();
-                } catch (Exception again) {
-                    Log.Warning(again, "Could not return the toolbar Page to its ribbon slot");
-                }
-            }
+            // Level-triggered, no reply: only the latest height counts, applied once the dispatcher gets to it.
+            this._extent.Report(message["height"] is JValue { Type: JTokenType.Integer or JTokenType.Float } reach
+                ? (double)reach
+                : 0);
             return;
         }
-        if (window is null) return;
+        if (this.VisibleStrip() is not { } window) return;
         if (message["kind"] is JValue { Value: "pe.focus-return" }) {
             // The WebView's own window, not the strip's: a lifted Page lives in the popover window.
             this._owner.Focus.OnWebMessageReceived(page, page.Handle, args);
@@ -277,6 +263,37 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         }
     }
 
+    // The slot's own window while it is on screen, not the Page's view: a lifted view stays visible after the ribbon
+    // hides its slot.
+    private HwndSource? VisibleStrip() =>
+        this._tab is { IsActive: true } && this._panel.IsVisible && this._window is { } strip &&
+        StripPopover.SlotShown(strip.Handle) ? strip : null;
+
+    // The Page's latest height, with the strip and focus as they are now: it applies only while the strip is on
+    // screen and the current Page holds the keyboard; otherwise the Page is in its slot. A close always starts in the
+    // Page (its blur). Runs from the dispatcher: nothing may escape it, and a failed lift ends with the Page in its slot.
+    private void ApplyExtent(double height) {
+        try {
+            if (this._page is not { CoreWebView2: { } core } page || !page.IsCurrentPage(core.Source)) {
+                this.Drop(); // a document still loading has no popovers of its own
+                return;
+            }
+            var window = this.VisibleStrip();
+            var outcome = StripPopover.Apply(height, window is not null,
+                () => StripPageFocus.HoldsKeyboard(page.Handle), reach => this.Place(page, window!.Handle, reach),
+                () => StripPopover.KeepFocus(page.Handle), () => this.Drop());
+            if (outcome is not (StripPopover.Outcome.Lifted or StripPopover.Outcome.Fits))
+                Log.Debug("Toolbar lift refused: {Outcome} (extent {Height})", outcome, height);
+        } catch (Exception error) {
+            Log.Warning(error, "Could not lift the toolbar Page over the canvas");
+            try {
+                this.Drop();
+            } catch (Exception again) {
+                Log.Warning(again, "Could not return the toolbar Page to its ribbon slot");
+            }
+        }
+    }
+
     // pe.js reports how far the Page's open popovers reach (CSS px = DIPs). While the Page holds the keyboard and that is
     // below the strip, the same WebView is lifted into a taller window over the canvas; otherwise it drops back.
     // Lifts the Page over the canvas `height` DIPs tall, or resizes the lift; whether Windows placed it. The move can
@@ -308,6 +325,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         popover.Drop(slot);
         if (slot is null) return;
         slot.LastChildFill = true;
+        // KeepFocus checks Revit is in front first; see its comment for the check-then-act boundary.
         if (held && !StripPageFocus.HoldsKeyboard(page!.Handle)) _ = StripPopover.KeepFocus(page.Handle);
     }
 

@@ -81,10 +81,33 @@ internal sealed class StripPopover {
     // What decided one extent: lifted, or the check that returned the Page to its slot.
     internal enum Outcome { Lifted, Fits, StripHidden, NoKeyboard, PlacementRefused, KeyboardLost }
 
+    // The Page's latest extent (design rule 1). Each report replaces the height and queues at most one apply; the
+    // apply reads the height when it runs, so a report already replaced (a close after an open) never lifts anything.
+    internal sealed class LatestExtent(Action<Action> queue, Action<double> apply) {
+        private double _height;
+        private bool _queued;
+
+        internal void Report(double height) {
+            this._height = height;
+            if (this._queued) return;
+            this._queued = true;
+            queue(() => {
+                this._queued = false;
+                apply(this._height);
+            });
+        }
+
+        // A new document starts with nothing open.
+        internal void Clear() => this._height = 0;
+    }
+
     // The lift is level-triggered: each extent the Page sends replaces the last, and it applies only while the strip is
     // on screen and the Page holds the keyboard. Anything else returns the Page to its slot. Moving the WebView between
     // windows takes its keyboard (seen live in Revit 2025), so a Page that held it before the move gets it back through
     // `keepFocus`, which never takes the OS foreground; if it cannot, the lift is refused.
+    // Each focus check is instantaneous: the keyboard can leave just after the last one, and Apply still answers
+    // Lifted. That is by design (level-triggered, eventually consistent): the host subscribes the Page's LostFocus
+    // before the move, so a loss after the last check drops the lift from that handler.
     internal static Outcome Apply(double height, bool onScreen, Func<bool> holdsKeyboard, Func<double, bool> place,
         Func<bool> keepFocus, Action drop) {
         var outcome = height <= StripHeight ? Outcome.Fits
@@ -104,6 +127,9 @@ internal sealed class StripPopover {
         KeepFocus(webViewWindow, window => GetAncestor(window, 2 /* GA_ROOT */), GetForegroundWindow, SetFocus);
 
     // The decision with its Win32 calls passed in, so a test drives it without a real foreground window.
+    // Check-then-act, unavoidably: another app can come to the front between the foreground read and SetFocus. The
+    // boundary that still holds is Windows' foreground lock: a background process cannot take the foreground, and
+    // SetFocus on Revit's own UI thread does not bring Revit in front of the app the person is using.
     internal static bool KeepFocus(nint webViewWindow, Func<nint, nint> root, Func<nint> foreground,
         Func<nint, nint> setFocus) {
         var revit = root(webViewWindow);

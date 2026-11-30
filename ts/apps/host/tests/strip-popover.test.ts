@@ -31,6 +31,8 @@ test("a strip Page reports how far its open popovers reach, and closes them itse
       window.dispatchEvent(new window.Event("resize"));
     };
     const pinned = () => window.document.documentElement.style.getPropertyValue("min-height");
+    let focused = true; // JSDOM reports no focus; model the focused strip Page
+    window.document.hasFocus = () => focused;
     window.eval(pageLibrary("/pages/pe.js")!);
     const menu = window.document.getElementById("menu")!;
     let reach = 239.4;
@@ -53,6 +55,7 @@ test("a strip Page reports how far its open popovers reach, and closes them itse
     expect(sent().at(-1)).toEqual({ kind: "pe.strip-extent", height: 300 });
 
     // Losing focus (a canvas click, another tab, Alt+Tab) closes the Page's popovers, which reports 0.
+    focused = false;
     window.dispatchEvent(new window.Event("blur"));
     expect(menu.hidePopover).toHaveBeenCalledOnce();
     expect(observed.has(menu)).toBe(false);
@@ -66,5 +69,65 @@ test("a strip Page reports how far its open popovers reach, and closes them itse
     expect(sent()).toHaveLength(3);
   } finally {
     window.close();
+  }
+});
+
+// review-popover-6 #4: the browser queues a popover's toggle event, so a Page can lose focus between showing a popover
+// and that event. Blur closes every open popover, registered or not, and an open that arrives unfocused is closed,
+// so an unfocused Page never reports a positive height.
+test("blur closes a popover whose toggle has not arrived, and a toggle-open while unfocused never reports a height", () => {
+  // "after": the toggle was queued before the blur; "refocused": and arrives once focus is back. "unfocused": a popover
+  // shown after the Page lost focus.
+  for (const order of ["before", "after", "refocused", "unfocused"] as const) {
+    const { window } = new JSDOM(
+      '<meta name="pe-native-view" content="admitted" data-surface="revit-strip"><div id="menu" popover="manual"></div>',
+      {
+        url: "http://127.0.0.1:5180/pages/toolbar/?target=A&session=S1",
+        runScripts: "outside-only",
+      },
+    );
+    try {
+      const heights: number[] = [];
+      const native = Object.assign(new window.EventTarget(), {
+        postMessage: (message: { kind: string; height: number }) => heights.push(message.height),
+      });
+      Object.assign(window, {
+        chrome: { webview: native },
+        ResizeObserver: class {
+          observe() {}
+          unobserve() {}
+        },
+        Response,
+        Headers,
+        Request,
+      });
+      Object.defineProperty(window, "crypto", { value: globalThis.crypto });
+      let focused = true;
+      window.document.hasFocus = () => focused;
+      window.eval(pageLibrary("/pages/pe.js")!);
+      const menu = window.document.getElementById("menu")!;
+      let open = true; // showPopover has run; its toggle event is queued
+      menu.getBoundingClientRect = () => ({ bottom: open ? 240 : 0 }) as DOMRect;
+      const toggle = (newState: string) =>
+        menu.dispatchEvent(Object.assign(new window.Event("toggle"), { newState }));
+      menu.hidePopover = () => {
+        if (!open) return;
+        open = false;
+        toggle("closed"); // in the browser, queued; here, at once
+      };
+
+      if (order === "before") toggle("open");
+      if (order === "unfocused") open = false;
+      focused = false;
+      window.dispatchEvent(new window.Event("blur"));
+      if (order === "unfocused") open = true; // a late answer shows the list
+      if (order === "refocused") focused = true;
+      if (order !== "before") toggle("open"); // the queued event arrives after the blur
+
+      expect({ order, open, last: heights.at(-1) ?? 0 }).toEqual({ order, open: false, last: 0 });
+      expect(heights).toEqual(order === "before" ? [240, 0] : []);
+    } finally {
+      window.close();
+    }
   }
 });

@@ -24,9 +24,44 @@ public sealed class StripPopoverTests {
         Assert.That(page.Parent, Is.SameAs(slot));
     }
 
-    // design-popover rule 1 and 7: the lift is level-triggered. Each extent replaces the last and applies only while the
-    // strip is on screen and the Page holds the keyboard (probed at apply time); otherwise the Page goes to its slot,
-    // and the outcome names the check that sent it there.
+    // design-popover rule 1 (review-popover-6 #3): the height applied is the latest the Page reported, read when the
+    // queued apply runs, never the one carried by the message that queued it. A Page that reported 240 and then closed
+    // (0) before the dispatcher got to either is not lifted, and many reports in one turn apply once.
+    [Test]
+    public void Extents_reported_before_the_apply_runs_apply_once_at_the_latest_height() {
+        var queued = new List<Action>();
+        var log = new List<string>();
+        var extent = new StripPopover.LatestExtent(queued.Add, height => StripPopover.Apply(height, true, () => true,
+            reach => {
+                log.Add($"place {reach}");
+                return true;
+            }, () => true, () => log.Add("drop")));
+
+        extent.Report(240);
+        extent.Report(0);
+        Assert.That(queued, Has.Count.EqualTo(1));
+        queued[0]();
+        Assert.That(log, Is.EqualTo(new[] { "drop" }), "no lift for a Page already closed");
+
+        queued.Clear();
+        log.Clear();
+        extent.Report(240);
+        extent.Report(300);
+        queued.Single()();
+        Assert.That(log, Is.EqualTo(new[] { "place 300" }));
+
+        // A navigation forgets the old document's height before an apply queued for it runs.
+        queued.Clear();
+        log.Clear();
+        extent.Report(240);
+        extent.Clear();
+        queued.Single()();
+        Assert.That(log, Is.EqualTo(new[] { "drop" }));
+    }
+
+    // design-popover rule 1 and 7: the lift is level-triggered. Each extent applies only while the strip is on screen
+    // and the Page holds the keyboard (probed at apply time); otherwise the Page goes to its slot, and the outcome
+    // names the check that sent it there.
     [Test]
     public void The_lift_applies_only_the_latest_extent_and_only_while_the_Page_holds_the_keyboard() {
         var log = new List<string>();
@@ -38,13 +73,12 @@ public sealed class StripPopoverTests {
             }, () => throw new AssertionException("the keyboard never left"), () => log.Add("drop"));
 
         Assert.That(Apply(240), Is.EqualTo(StripPopover.Outcome.Lifted));
-        Assert.That(Apply(300), Is.EqualTo(StripPopover.Outcome.Lifted));
         Assert.That(Apply(0), Is.EqualTo(StripPopover.Outcome.Fits));
         Assert.That(Apply(60), Is.EqualTo(StripPopover.Outcome.Fits)); // fits the strip
         Assert.That(Apply(240, onScreen: false), Is.EqualTo(StripPopover.Outcome.StripHidden)); // another ribbon tab
         focused = false;
         Assert.That(Apply(240), Is.EqualTo(StripPopover.Outcome.NoKeyboard));
-        Assert.That(log, Is.EqualTo(new[] { "place 240", "place 300", "drop", "drop", "drop", "drop" }));
+        Assert.That(log, Is.EqualTo(new[] { "place 240", "drop", "drop", "drop", "drop" }));
     }
 
     // design-popover rule 7 (amended after the review-5 live run): moving the WebView takes its keyboard. While Revit

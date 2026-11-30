@@ -880,8 +880,10 @@
       pin();
       report();
     });
+    // Every popover, not only those whose toggle event has arrived (the browser queues it): hiding a closed one is a
+    // no-op.
     addEventListener("blur", () => {
-      for (const el of [...open]) el.hidePopover();
+      for (const el of document.querySelectorAll("[popover]")) el.hidePopover();
     });
     let sizes; // made at the first open popover: a Page that never opens one needs none
     document.addEventListener(
@@ -889,6 +891,11 @@
       (event) => {
         const el = event.target;
         if (!(el instanceof Element) || !el.hasAttribute("popover")) return;
+        // An open that arrives after the Page lost focus (its toggle was queued before the blur) closes again.
+        if (event.newState === "open" && !document.hasFocus()) {
+          el.hidePopover();
+          return;
+        }
         sizes ??= new ResizeObserver(report);
         if (event.newState === "open") {
           open.add(el);
