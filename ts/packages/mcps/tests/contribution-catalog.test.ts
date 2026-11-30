@@ -171,7 +171,12 @@ test("a ReadOnly entrypoint is a read Pea runs with pe_read, with its input, and
   for (const tool of [peRead, peDo])
     expect(
       await tool.execute(
-        { key: check, input: { permissionMode: "WriteTransaction" }, timeoutSeconds: 30 },
+        {
+          key: check,
+          input: { permissionMode: "WriteTransaction" },
+          documentKey: fixtureDocumentKey("document"),
+          timeoutSeconds: 30,
+        },
         undefined,
       ),
     ).toMatchObject({ ok: false, content: expect.stringMatching(/declared ReadOnly in pod.json/) });

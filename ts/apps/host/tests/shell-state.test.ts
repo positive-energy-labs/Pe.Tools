@@ -81,7 +81,7 @@ test("a failed Save As persist emits an abort without a lineage commit", async (
   const stop = setRuntimeTraceSink((event) => events.push(event));
   try {
     await expect(
-      shell.ingest(roster(toKey, [lineage]), async (_moves, install) => install([])),
+      shell.ingest(roster(toKey, [lineage]), async (_moves, install) => install()),
     ).rejects.toThrow("persist failed");
     expect(events.filter((event) => event.kind === "shell-lineage")).toMatchObject([
       { applying: true },
@@ -157,7 +157,7 @@ test("Save As publishes the destination and fields in one commit, once", async (
           fields: { note: "early" },
         }),
       ).toEqual({ kind: "refused", reason: "closed" });
-      finish([]);
+      finish();
     });
     expect(
       shell.dispatch(
@@ -229,7 +229,7 @@ test("Save As publishes the destination and fields in one commit, once", async (
     expect(closePlace(shell, edited)).toMatchObject({ kind: "place-closed", next: other });
     expect(closePlace(shell, other)).toMatchObject({ kind: "place-closed", next: null });
     expect(places(shell).places).toEqual([]);
-    shell.project([], {
+    shell.project({
       rows: [
         {
           key: "receipt",
@@ -316,7 +316,7 @@ test("Save As persists its chain and merges parked writes in the same cut across
     await shell.ingest(roster(toKey, [lineage]), (moves, finish) => {
       expect(moves).toEqual([lineage]);
       expect(frames).toHaveLength(at);
-      finish([]);
+      finish();
     });
     expect(frames.at(-1)?.frames.map(({ domain }) => domain)).toEqual(["Inventory", "Places"]);
     expect(shell.read().Inventory.outcome).toMatchObject({ value: { saveAs: [lineage] } });
@@ -331,7 +331,7 @@ test("Save As persists its chain and merges parked writes in the same cut across
     };
     await shell.ingest(snapshot, (moves, finish) => {
       expect(moves).toEqual([second]);
-      finish([]);
+      finish();
     });
     const cold = openShellState(root);
     await cold.ingest({ ...snapshot, lineage: [] });
@@ -373,14 +373,14 @@ test("a Place edit replaying its old URL cannot undo either Save As hop", async 
   expect(enroll(shell, { ...tab, link: link(fromKey, "main") }).kind).toBe("place-saved");
   const start = frames.length;
 
-  await shell.ingest(roster(toKey, [lineage]), (_, finish) => finish([]));
+  await shell.ingest(roster(toKey, [lineage]), (_, finish) => finish());
   expect(places(shell).places).toEqual([{ ...tab, link: link(toKey, "main") }]);
   expect(write(fromKey, "level-2").kind).toBe("place-saved");
   expect(places(shell).places).toEqual([{ ...tab, link: link(toKey, "level-2") }]);
 
   await shell.ingest(
     { ...roster(), documents: [{ key: finalKey, fence: finalFence }], lineage: [lineage, second] },
-    (_, finish) => finish([]),
+    (_, finish) => finish(),
   );
   expect(write(fromKey, "level-3").kind).toBe("place-saved");
   const published = frames
@@ -570,7 +570,7 @@ test("inventory moves invalidate derived readings and the prior census input sta
     threadId: null,
     delivery: "ask" as const,
   };
-  shell.project([], {
+  shell.project({
     rows: [stale],
     directory: [],
     delivery: { tray: false, looking: [] },
@@ -584,8 +584,19 @@ test("inventory moves invalidate derived readings and the prior census input sta
 
 test("Register seen cursor and selected conversation are host-owned", () => {
   const shell = owner();
-  shell.project([{ id: "thread" }], {
-    directory: [],
+  shell.project({
+    directory: [
+      {
+        id: "thread",
+        route: "chat",
+        label: "Thread",
+        context: "",
+        state: "idle",
+        revision: 0,
+        url: "/chat?thread=thread",
+        reason: null,
+      },
+    ],
     delivery: { tray: false, looking: [] },
     rows: [
       {

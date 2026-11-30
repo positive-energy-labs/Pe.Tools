@@ -14,18 +14,12 @@ import type { AdmittedRoutes } from "./shell-place-intent.ts";
 import type { ShellVector } from "../../../packages/agent-contracts/src/shell-state.ts";
 import { settleOnce } from "@pe/runtime/obligation";
 import type { Receipt } from "@pe/agent-contracts";
-import {
-  addressSchema,
-  discoveryMachine,
-  documentActTargetSchema,
-  documentKeySchema,
-  putTargetSchema,
-} from "@pe/agent-contracts";
+import { readingKey, routeAddress, discoveryMachine, documentKeySchema } from "@pe/agent-contracts";
 
 import { threadPresenceSchema, type ThreadPresence } from "@pe/host-contracts/pe-api";
 import { matchPeRoute } from "@pe/mcps/product-catalog";
 import { createCapabilityCatalogSource, createRouteRegistrations } from "@pe/mcps";
-import { Cause, Effect, Exit, FiberSet, Scheduler } from "effect";
+import { Effect, FiberSet } from "effect";
 import { existsSync, unwatchFile, watchFile } from "node:fs";
 import { note, notices as storedNotices, sha256Hex } from "@pe/host-contracts/kinds";
 import { RevitBridge } from "@pe/host-internal/bridge";
@@ -55,13 +49,21 @@ import { makeInstalledUpdateReader } from "./update-route.ts";
 import { createContributionContent, createPeRoutes, type HostWork } from "./pe-routes.ts";
 import type { SessionEnginePort } from "./engine/background.ts";
 import { observeEngine, readSessionItems } from "./engine/host.ts";
-import { activeSession, sessionMetadataOwner } from "./session-metadata.ts";
+import { openThreadPointers } from "./thread-pointers.ts";
+import { openThreadWork } from "./thread-work-context.ts";
+import { readJournalTurnElementNames } from "./turn-element-names.ts";
+import { resourceSnapshot } from "@pe/runtime/resource-stream";
 import { threadHistory } from "./thread-history.ts";
 import { exportThread } from "./thread-export.ts";
-import { callerThread, currentCaller, requireHuman } from "./control.ts";
+import { callerThread, currentCaller } from "./control.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
-import { Refused } from "@pe/host-internal/refused";
-import { SessionRef, type SessionRow, type SessionView } from "@pe/agent-contracts/pea-session";
+import {
+  isActiveRun,
+  SessionRef,
+  SendInput,
+  type SessionRow,
+  type SessionView,
+} from "@pe/agent-contracts/pea-session";
 import { DateTime, Schedule, Schema } from "effect";
 import { AgentSettingsDoor } from "./engine/agent-settings.ts";
 
@@ -121,44 +123,8 @@ function* hostPeRoutes(
   bindPackageLifecycle(content.lifecycle);
   const admittedRoutes: AdmittedRoutes = () => routes.workspace.admittedRoutes();
   let rows: readonly SessionRow[] = [];
-  const sessions = sessionMetadataOwner(
-    hostState(),
-    (request) => {
-      if (!bridge) return null;
-      // This cached observation feeds synchronous thread bookkeeping. Drain the scoped
-      // fiber inline so a large roster can yield without returning a partial snapshot.
-      const fiber = forkCallback(bridge.list, { scheduler: new Scheduler.MixedScheduler("sync") });
-      fiber.currentDispatcher.flush();
-      const exit = fiber.pollUnsafe();
-      if (!exit) {
-        fiber.interruptUnsafe();
-        throw new Error("Cached bridge directory suspended");
-      }
-      if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
-      const matches = exit.value.flatMap(({ connected, sessionId, state }) =>
-        connected && sessionId
-          ? (state?.openDocuments ?? []).flatMap((doc) => {
-              const address = addressSchema.safeParse(doc.address).data ?? null;
-              return doc.key === request.key
-                ? [
-                    {
-                      address,
-                      lifetime:
-                        documentActTargetSchema.safeParse({ key: doc.key, fence: doc.fence })
-                          .data ?? null,
-                      key: documentKeySchema.safeParse(doc.key).data ?? null,
-                      name: doc.title,
-                    },
-                  ]
-                : [];
-            })
-          : [],
-      );
-      return matches.length === 1 ? (matches[0] ?? null) : null;
-    },
-    (ref) => rows.some((row) => row.ref === ref),
-    admittedRoutes,
-  );
+  const pointers = openThreadPointers(hostState(), (id) => rows.some(({ ref }) => ref === id));
+  const threadWork = openThreadWork(hostState(), admittedRoutes);
   if (engine) {
     const previousArchive = hostState().retiredConversations;
     if (existsSync(previousArchive)) {
@@ -172,7 +138,7 @@ function* hostPeRoutes(
       });
     }
   }
-  hostWork?.pointers?.bind(sessions.pointers);
+  hostWork?.pointers?.bind(pointers);
   let rosterReady = false;
   const roster = () => rows;
   const sessionViews = new Map<SessionRef, SessionView>();
@@ -210,30 +176,15 @@ function* hostPeRoutes(
       );
     if (route?.id === "thread.export")
       return exportThread(await readSession(decodeSession(id)), telemetry.journal);
-    if (route?.id === "scope.get")
-      return Response.json({
-        ...(named === "self" ? { thread: id } : {}),
-        ...sessions.heads.read(id),
-      });
-    if (route?.id !== "scope.set") return new Response(null, { status: 404 });
-    if (caller.kind === "pea" && caller.thread !== id)
-      throw new Refused({
-        code: "context.foreign-thread",
-        door: url.pathname,
-        reason: "Pea can set the target of its own session only.",
-      });
-    if (caller.kind !== "pea") requireHuman(caller, url.pathname, "setting a thread head");
-    if (caller.kind !== "human" && caller.kind !== "pea")
-      return new Response(null, { status: 403 });
-    const input = putTargetSchema.safeParse(await request.json().catch(() => null));
-    if (!input.success) return Response.json({ error: "Invalid scope" }, { status: 400 });
-    const result = sessions.heads.set(id, input.data, caller, url.pathname);
-    return Response.json(result, { status: result.ok ? 200 : 409 });
+    return new Response(null, { status: 404 });
   };
   const navigationSources: NavigationSources = {
-    contexts: () => sessions.workContexts(roster()),
+    contexts: () =>
+      [...roster()]
+        .sort((a, b) => DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt))
+        .map(({ ref }) => ({ threadId: ref, context: threadWork.context(ref) })),
     subscribe: (notify) => {
-      const releaseMetadata = sessions.subscribe(notify);
+      const releaseMetadata = threadWork.subscribe(notify);
       const releaseRoster = engine?.observeRoster(notify);
       const releaseBridge = bridge?.subscribe(notify);
       return () => {
@@ -268,11 +219,9 @@ function* hostPeRoutes(
   };
   const shell = openShellState(hostState(), admittedRoutes);
   const inventoryInput: { current?: object; committed?: object } = {};
-  let headInput = {};
   type Census = {
     inputs: Partial<ShellVector>;
     roster: object | undefined;
-    heads: object;
     value: NonNullable<NoticeSources["machine"]>;
   };
   let committedMachine: Census | undefined;
@@ -280,12 +229,10 @@ function* hostPeRoutes(
   let pendingMachine: Census | undefined;
   // A census still describes the shell when nothing it read moved since.
   const holds = (census: Census) =>
-    shell.matches(census.inputs) &&
-    census.roster === inventoryInput.current &&
-    census.heads === headInput;
+    shell.matches(census.inputs) && census.roster === inventoryInput.current;
   const censusInputs = () => {
     const current = shell.read();
-    return { Inventory: current.Inventory.basis, Threads: current.Threads.basis };
+    return { Inventory: current.Inventory.basis };
   };
   const receipts = new Map<string, NoticeSources["receipts"][number]>();
   let works:
@@ -323,9 +270,18 @@ function* hostPeRoutes(
       },
       now,
     );
-    shell.project(sessions.shellSnapshot(snapshot), {
+    shell.project({
       rows,
-      directory: sessions.directory(snapshot),
+      directory: snapshot.slice(0, 200).map((row) => ({
+        id: row.ref,
+        route: "chat",
+        label: row.title.slice(0, 300),
+        context: "",
+        state: row.phase,
+        revision: 0,
+        url: routeAddress("chat").link({}, { thread: row.ref }),
+        reason: null,
+      })),
       delivery: {
         tray: [...beats.values()].some((beat) => beat.thread === null),
         looking: [...new Set([...beats.values()].flatMap((beat) => beat.thread ?? []))].sort(),
@@ -447,10 +403,6 @@ function* hostPeRoutes(
           }
           changed();
         }) ?? (() => {}),
-        sessions.subscribe(() => {
-          headInput = {};
-          changed();
-        }),
         routes.workspace.subscribeUncaptured(readWorks),
         // Keep the Machine owner observing its inputs even when no surface is mounted.
         hostMachineFace.observe(() => {}),
@@ -499,21 +451,16 @@ function* hostPeRoutes(
   };
   // The owner itself is built by the caller's scope (`MachineOwner.layer`); routes reach it late-bound.
   const machineSpec = {
-    sources: machineSources(journal, bridge, update, share, {
-      targets: () => sessions.targets(roster()),
-      subscribe: sessions.subscribe,
-    }),
+    sources: machineSources(journal, bridge, update, share),
     options: {
       yearsState: hostState().directory("host", hostOwnership.serviceName),
       shellPublication: () => {
         const inputs = censusInputs();
         const roster = inventoryInput.committed;
-        const heads = headInput;
         return (value) => {
-          if (!shell.matches(inputs) || roster !== inventoryInput.current || heads !== headInput)
-            return;
+          if (!shell.matches(inputs) || roster !== inventoryInput.current) return;
           // The Register publisher commits Machine and its rows together.
-          pendingMachine = { inputs: { Inventory: inputs.Inventory }, roster, heads, value };
+          pendingMachine = { inputs: { Inventory: inputs.Inventory }, roster, value };
           changed();
         };
       },
@@ -529,7 +476,7 @@ function* hostPeRoutes(
         ),
       automaticUpdates:
         hostOwnership.lane === "installed"
-          ? { peaActive: () => !rosterReady || roster().some(activeSession) }
+          ? { peaActive: () => !rosterReady || roster().some(({ phase }) => isActiveRun(phase)) }
           : undefined,
     } satisfies MachineOptions,
   };
@@ -565,9 +512,8 @@ function* hostPeRoutes(
     ...(hostWork
       ? {}
       : { store: fileRouteDocumentStore(stateScope(hostState(), hostState().work)) }),
-    heads: sessions.heads,
     turnElementNames: (request) =>
-      sessions.readTurnElementNames(request, (operation, input, ref) => {
+      readJournalTurnElementNames(journal, request, (operation, input, ref) => {
         if (!bridge) return Promise.reject(new Error("No Revit bridge is available"));
         return runCallback(
           bridge.invoke(
@@ -575,7 +521,7 @@ function* hostPeRoutes(
             input,
             null,
             undefined,
-            { kind: "key", key: ref.key },
+            { kind: "key", key: ref.key, fence: ref.fence },
             undefined,
           ),
         );
@@ -588,7 +534,11 @@ function* hostPeRoutes(
     },
     observeHostResource: (request, publish, after) =>
       observeEngine(engine, request, publish) ??
-      sessions.observe(request, publish) ??
+      (request.kind === "thread-pointers"
+        ? pointers.observe(request.thread, (value) =>
+            publish(resourceSnapshot(readingKey(request), value)),
+          )
+        : undefined) ??
       observePageTarget(request, publish) ??
       hostObserve(request, publish, after),
     markReadings: markReadings(marks, (ref, key, at) =>
@@ -630,8 +580,29 @@ function* hostPeRoutes(
     fetch: createPluginsHandler(content),
   };
   return {
-    sessions,
-    roster,
+    send: (owner: SessionEnginePort, input: typeof SendInput.Type) =>
+      owner.handle.send(input).pipe(
+        Effect.tap((result) => {
+          const { workLinks } = input.context;
+          if (!result.ok || !workLinks?.length) return Effect.void;
+          return (bridge?.list ?? Effect.succeed([])).pipe(
+            Effect.flatMap((sessions) =>
+              Effect.try(() => {
+                const documents = sessions.flatMap(({ connected, state }) =>
+                  connected ? (state?.openDocuments ?? []) : [],
+                );
+                threadWork.remember(result.value.session, workLinks, (key) => {
+                  const titles = new Set(
+                    documents.filter((doc) => doc.key === key).map(({ title }) => title),
+                  );
+                  return titles.size === 1 ? [...titles][0] : undefined;
+                });
+              }),
+            ),
+            Effect.catch((error) => Effect.logWarning("Thread Work link could not be kept", error)),
+          );
+        }),
+      ),
     threadRoutes,
     threadHistory: readHistory,
     routes,

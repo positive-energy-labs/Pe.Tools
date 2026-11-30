@@ -49,7 +49,7 @@ test("two tray followers observe each id and revision once, including after reco
   const stopFirst = followNotices("tray", first);
   const stopSecond = followNotices("tray", second);
   const publish = (rows: RegisterRow[], looking: string[] = []) =>
-    shell.project([], {
+    shell.project({
       rows,
       directory: [],
       delivery: { tray: true, looking },

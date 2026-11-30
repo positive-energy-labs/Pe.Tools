@@ -1,24 +1,22 @@
-// Pea's composer (owner rulings 2026-11-29, c2 "one mark"): a bare box whose left cluster is attach,
-// Revit target, then provider (rightmost, so its changing width moves nothing else) and whose right
+// Pea's composer uses an attachment button,
+// then provider (rightmost, so its changing width moves nothing else) and whose right
 // is one icon-only run button. Context and subagents are gauges on the box's edges; under it, one
 // mono status line (each word prefills its command) and the capture strip. "/" opens one menu of
 // the composer's commands and the engine's; each composer command opens its control at its mark.
-import { useShellNavigation, useTargetReader } from "#/shell/kernel-root";
+import { useDeskDoor } from "#/shell/desk";
+import { useShellNavigation } from "#/shell/kernel-root";
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { ArrowUp, Paperclip, Square } from "lucide-react";
 import { documentKeySchema, type Machine } from "@pe/agent-contracts";
-import type { PeContext, SessionRef, SessionView } from "@pe/agent-contracts/pea-session";
+import type { SessionRef, SessionView } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
-import { listOf } from "@pe/kit/lang/collection";
 import { ShedWords } from "@pe/kit/lang/shed-words";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
-import { FileChip, MentionChip, NarrowChip } from "@pe/kit/lang/chip";
+import { FileChip, MentionChip } from "@pe/kit/lang/chip";
 import { Composer, ComposerFrame } from "#/components/lang/conversation";
-import { previousOf } from "#/host/resource-state";
 import { mentionWord } from "#/workbench/mention-kind";
 import type { ChatMessage } from "#/workbench/transcript";
 import type { ChatDraft } from "#/workbench/prompt";
-import { sessionTargets } from "#/workbench/session-reading";
 import type { useComposer } from "#/workbench/use-composer";
 import { assetCount, CaptureStrip, referModel, threadAssets } from "./capture-strip";
 import { useComposerCommands, type ComposerCommand } from "./composer-commands";
@@ -32,11 +30,10 @@ import {
   useComposerModels,
   useProviders,
 } from "./composer-provider";
-import { RevitTarget } from "./composer-target";
 import { DocumentProposalHead } from "./proposal-head";
 import { useComposerMentions } from "./composer-mentions";
 import { chatReading, type ChatReadingHandle } from "./owner-ports";
-import { scopeChoices } from "./scope";
+import { previousOf } from "#/host/resource-state";
 import { useFileIntake } from "./use-attachments";
 import { dropMention, withText } from "./use-mentions";
 
@@ -48,8 +45,7 @@ const RUN = {
 /** Which of the composer's controls is open: one at a time, each at its own mark. */
 type Opened =
   | { kind: "picker"; rung?: number; query?: string }
-  | { kind: "document"; query?: string }
-  | { kind: "open" | "context" | "subagents" | "captures" };
+  | { kind: "context" | "subagents" | "captures" };
 
 export function ComposerDrawing({
   composer: { view, dispatch },
@@ -60,7 +56,6 @@ export function ComposerDrawing({
   draft: isNew,
   noEngine = false,
   onOpenSetup,
-  target,
   prompt,
   openSession,
 }: {
@@ -72,12 +67,25 @@ export function ComposerDrawing({
   draft: boolean;
   noEngine?: boolean;
   onOpenSetup?: () => void;
-  target?: string;
   prompt?: string;
   openSession: (ref: SessionRef) => void;
 }) {
   const { editor } = view;
   const navigation = useShellNavigation();
+  const desk = useDeskDoor();
+  const viewerKey = documentKeySchema.safeParse(
+    new URLSearchParams(window.location.search).get("target"),
+  ).data;
+  const machine = previousOf(chatReading<Machine>(handle, "machine"));
+  const viewerTitles = new Set(
+    viewerKey
+      ? machine?.revit.sessions
+          ?.flatMap(({ attachment }) => attachment?.documents ?? [])
+          .filter(({ key }) => key === viewerKey)
+          .map(({ title }) => title)
+      : [],
+  );
+  const viewerTitle = viewerTitles.size === 1 ? [...viewerTitles][0]?.slice(0, 300) : undefined;
   const assets = useMemo(() => (messages ? threadAssets(messages) : []), [messages]);
   const [area, setArea] = useState<HTMLTextAreaElement | null>(null);
   const [opened, setOpened] = useState<Opened>();
@@ -115,29 +123,6 @@ export function ComposerDrawing({
       ? "Staging attachments"
       : undefined;
 
-  const { draftTarget } = useTargetReader();
-  const machineReading = chatReading<Machine>(handle, "machine");
-  const machine = previousOf(machineReading) ?? null;
-  const request = target || !session ? draftTarget(target, machine) : null;
-  const targets: PeContext["targets"] =
-    editor.context.targets ??
-    (request ? [{ request }] : target ? undefined : sessionTargets(session));
-  const workTarget = targets?.length === 1 ? targets[0] : undefined;
-  const workKey = documentKeySchema.safeParse(workTarget?.request.key);
-  const selected = targets?.map(({ request }) => request.key) ?? [];
-  const choices = listOf(machineReading, scopeChoices);
-  const changeTargets = ({ key, title }: { key: string; title: string }) => {
-    const previous = targets ?? [];
-    const next = selected.includes(key)
-      ? previous.filter(({ request }) => request.key !== key)
-      : [...previous, { request: { kind: "document" as const, key }, label: title }];
-    dispatch({
-      kind: "patch",
-      revision: editor.revision,
-      value: { context: { ...editor.context, targets: next } },
-    });
-  };
-
   const clearInput = () => {
     if (command !== undefined) setCommand(undefined);
     else patchDraft(withText(draft, ""), undefined);
@@ -148,15 +133,14 @@ export function ComposerDrawing({
   const run = (name: ComposerCommand, query?: string) => {
     clearInput();
     if (name === "attach") return files.browse();
+    if (name === "open") return desk?.reveal();
     if (name === "stop") return stop();
     // The menu's own close runs in this press; the control opens after it, or it would close too.
     queueMicrotask(() =>
       setOpened(
         name in PICKER_RUNG
           ? { kind: "picker", rung: PICKER_RUNG[name as keyof typeof PICKER_RUNG], query }
-          : name === "document"
-            ? { kind: "document", query }
-            : { kind: name as "open" | "context" | "subagents" | "captures" },
+          : { kind: name as "context" | "subagents" | "captures" },
       ),
     );
   };
@@ -181,6 +165,7 @@ export function ComposerDrawing({
     area,
     refusals: {
       attach: attachRefusal,
+      open: desk ? undefined : "Revit desk unavailable",
       subagents: children.length ? undefined : "No subagents in this thread",
       captures: assets.length ? undefined : "No captures or files in this thread",
       stop: view.stopRun ? undefined : "Nothing is running",
@@ -220,11 +205,17 @@ export function ComposerDrawing({
       return setSaid("A status word's command is never sent; Escape returns your draft");
     if (!remote || view.primary !== "send" || view.disabled || noEngine) return;
     setSaid(undefined);
+    const { pathname, search } = window.location;
+    const documentKey = documentKeySchema.safeParse(new URLSearchParams(search).get("target")).data;
     const workLink = navigation?.workLink();
     dispatch({
       kind: "submit",
       context: {
-        ...(targets && { targets }),
+        viewer: {
+          path: pathname,
+          ...(documentKey && { documentKey }),
+          ...(viewerTitle && documentKey === viewerKey && { title: viewerTitle }),
+        },
         ...(workLink && { workLinks: [workLink] }),
       },
     });
@@ -245,13 +236,6 @@ export function ComposerDrawing({
     { name: "context", word: contextReading(session?.usage).word, what: "Context window" },
     { name: "subagents", word: subagentWord(children), what: "Subagents" },
     { name: "captures", word: assetCount(assets), what: "Captures and files" },
-    {
-      name: "document",
-      word: targets?.length
-        ? (targets.map(({ label, request }) => label ?? request.key).join(", ") ?? "")
-        : "no document",
-      what: "Revit document",
-    },
     ...(lane
       ? [
           {
@@ -299,8 +283,8 @@ export function ComposerDrawing({
           work={
             <>
               <DocumentProposalHead
-                documentKey={workKey.data ?? null}
-                subject={workTarget?.label ?? "document"}
+                documentKey={viewerKey ?? null}
+                subject={viewerTitle ?? "document"}
               />
               {remote && noEngine ? (
                 <div className="flex items-center justify-between gap-2" role="status">
@@ -312,21 +296,9 @@ export function ComposerDrawing({
                   ) : null}
                 </div>
               ) : null}
-              {/* The chips above the text: Revit targets, mentions, staged files. A dropped
-                    Place joins here as a pointer chip when drops land. */}
-              {targets?.length || draft.mentions.length || editor.attachments.length ? (
+              {/* Mentions and staged files stay with this draft. */}
+              {draft.mentions.length || editor.attachments.length ? (
                 <div className="flex min-w-0 flex-wrap items-end gap-1.5">
-                  {targets?.map(({ request, label }) => (
-                    <NarrowChip
-                      key={request.key}
-                      label={label ?? request.key}
-                      title={`Pea works on ${label ?? request.key}`}
-                      onEdit={() => setOpened({ kind: "document" })}
-                      onRemove={() =>
-                        changeTargets({ key: request.key, title: label ?? request.key })
-                      }
-                    />
-                  ))}
                   {draft.mentions.map((mention) => (
                     <MentionChip
                       key={mention.key}
@@ -372,18 +344,6 @@ export function ComposerDrawing({
           }
           tools={
             <>
-              <RevitTarget
-                choices={choices.items}
-                status={choices.status}
-                failure={choices.failure}
-                selected={selected}
-                open={openOf("document")}
-                onOpenChange={toggle("document")}
-                bay={openOf("open")}
-                onBayChange={toggle("open")}
-                query={opened?.kind === "document" ? opened.query : undefined}
-                onPick={changeTargets}
-              />
               {remote ? (
                 <ProviderControl
                   catalog={models}

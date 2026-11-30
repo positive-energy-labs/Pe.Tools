@@ -11,11 +11,11 @@ kaitpw: "pea should be able to call on any target it wants, the user's target is
 ## Decision
 
 1. **Pea may call any open document.** A call that names a target runs on that target, whether or not it is the thread's target.
-2. **The user's target is the default, and it is only a suggestion.** A call that names no target runs on the thread's target. A thread target never refuses a call that names a different target.
+2. **Superseded.** Document calls require an explicit `documentKey`. The browser viewer location is read-only context for that turn.
 3. **A thread target is not a write limit.** Holds on writes come from the ADR 0038 guards, not from the target.
 4. **The receipt names the document the call ran on,** not the thread's target.
 
-## Consequences
+## Original consequences and evidence
 
 - The code already does this. `resolveCallTarget` in `ts/packages/agent-contracts/src/target.ts:133-169` lets an explicit call target win. With no call target, a thread with exactly one target uses it.
   - Proof: PROVEN[Revit lane, controlled session `t3spike`, `crusade/t3` 35d80920, 2026-11-12]. With the thread target on doc A:

@@ -42,7 +42,6 @@ const hasContent = (draft: Editor) =>
   Boolean(
     draft.text.trim() ||
     draft.attachments.length ||
-    draft.context.targets?.length ||
     draft.context.mentions?.length ||
     draft.context.workLinks?.length,
   );

@@ -74,14 +74,14 @@ describe("composer controller", () => {
       .mockResolvedValueOnce(accepted);
     const { deps, dispatch, patch, read, view } = fixture({}, { send });
     await patch("Keep working");
-    const targets = [{ request: { kind: "document", key: "model-a" } }] as const;
+    const viewer = { path: "/fans", documentKey: "model-a" } as const;
     await dispatch({
       kind: "submit",
-      context: { targets, workLinks: ["/fans/?work=original"] },
+      context: { viewer, workLinks: ["/fans/?work=original"] },
     });
     expect(view().error).toBe("Reply lost");
     const first = send.mock.calls[0]?.[0];
-    expect(first).toMatchObject({ context: { targets, workLinks: ["/fans/?work=original"] } });
+    expect(first).toMatchObject({ context: { viewer, workLinks: ["/fans/?work=original"] } });
 
     read({ delivery: { busy: false } });
     const remounted = createComposer(deps);
@@ -90,7 +90,7 @@ describe("composer controller", () => {
       intent: {
         kind: "submit",
         context: {
-          targets: [{ request: { kind: "document", key: "model-b" } }],
+          viewer: { path: "/ops", documentKey: "model-b" },
           workLinks: ["/fans/?work=another"],
         },
       },

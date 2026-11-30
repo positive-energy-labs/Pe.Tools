@@ -79,28 +79,6 @@ test.each(["read", "do"])(
     vi.stubGlobal("fetch", async (input: Request | string | URL, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(String(input), init);
       const url = new URL(request.url);
-      if (url.pathname === "/pe/scope/self")
-        return Response.json({
-          thread: "t",
-          revision: 1,
-          targets: [
-            {
-              request: {
-                kind: "document",
-                key: fixtureDocumentKey("chadds"),
-              },
-              admission: {
-                lifetime: {
-                  key: fixtureDocumentKey("chadds"),
-                  fence: fixtureFence({ openId: "chadds-lifetime" }),
-                },
-                revision: 1,
-                at: new Date().toISOString(),
-                via: "local",
-              },
-            },
-          ],
-        });
       if (url.pathname === "/pe/capabilities")
         return Response.json({
           at: new Date().toISOString(),

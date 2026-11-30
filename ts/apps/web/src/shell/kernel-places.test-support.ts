@@ -37,7 +37,7 @@ export function hostList() {
             domain === "Places"
               ? { places: tabs, fields: {} }
               : domain === "Threads"
-                ? { heads: threadIds.map((id) => ({ id })) }
+                ? { directory: threadIds.map((id) => ({ id })) }
                 : null,
         },
       })),

@@ -36,7 +36,6 @@ test("Pea composes a Pod member draft through actions and reads the composed res
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
       const request = new Request(input, init);
       const path = new URL(request.url).pathname;
-      if (path === "/pe/scope/self") return new Response(null, { status: 404 });
       if (path === "/pe/capabilities")
         return Response.json({
           at: new Date().toISOString(),

@@ -24,7 +24,6 @@ const update = {
 const counting = () => {
   const reads = { sessions: 0 };
   const sources: MachineSources = {
-    targets: { targets: () => [], subscribe: () => () => {} },
     actions: async () => [],
     host: () => Effect.succeed({} as never),
     peers: () => Effect.succeed([]),

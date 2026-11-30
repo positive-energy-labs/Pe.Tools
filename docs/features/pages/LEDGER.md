@@ -3,6 +3,7 @@
 An agent or a person drops a folder of HTML under the product home and the host serves it at an open URL with doors into Revit: typed ops, show, captures, the thread target, and shared state. Captures are the one picture currency that every surface links. Source: muse rounds 1 and 2 of 2026-10-04 over the pressure-drop walkthrough (`.artifacts/pdrop/walkthru/`, gitignored) and the synthesized-views session of 2026-09-28.
 
 ## Decided
+- 2026-11-29, retired Page thread bindings. A person can pin an exact open document through the Page chip under ADR 0043. Old thread bindings confer no authority.
 
 - 2026-11-14, owner: Pages are the only Pod UI; a Pod is pod.json plus Pages plus C# scripts. Compiled Pod-route promotion is retired by [ADR 0045](../../adr/0045-pages-only-pod-ui.md). Builtin routes retain kernel Work, History and slots.
 - 2026-11-14, pod-pages C2, implementor default, re-openable (owner queue 2): the event log is the one Page state, per AGENTS.md "Keep one canonical persisted state/event model". `pe.state({ reduce, base, render, describe })` replaces `pe.kernel`, `pe.state(k)` and `pe.describe`. The browser-written `snapshot.json` and its PUT door are deleted, and export embeds the log and replays it offline. This supersedes the snapshot and `pe.kernel` lines of 2026-10-04 and the `pe.describe` door of 2026-10-05 below. The host still keeps the `describe` text. There is no shim, so an old Page refuses at load (Owed).

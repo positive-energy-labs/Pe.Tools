@@ -60,7 +60,6 @@ export const machineAccessSchema = z
   .discriminatedUnion("kind", [
     z.object({ kind: z.literal("pea"), acquisition: z.string() }),
     z.object({ kind: z.literal("read") }),
-    z.object({ kind: z.literal("target"), thread: z.string(), label: z.string() }),
   ])
   .readonly();
 /** One roster row: the session that reported it and the open lifetime it minted. */

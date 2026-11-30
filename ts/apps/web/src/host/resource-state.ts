@@ -139,9 +139,7 @@ function subject(
         ? "Machine"
         : request.kind === "inventory"
           ? "Inventory"
-          : request.kind === "threads"
-            ? "Threads"
-            : undefined;
+          : undefined;
   const key = readingKey(request);
   const release = shared
     ? shellReadings(source).subscribe((cut, fresh) => {
@@ -150,7 +148,7 @@ function subject(
         if (outcome?.kind === "failure")
           return accept({ kind: "failure", key, error: outcome.error });
         if (!outcome) return;
-        const field = shared === "Inventory" ? "sessions" : shared === "Threads" ? "heads" : null;
+        const field = shared === "Inventory" ? "sessions" : null;
         const value = outcome.value;
         if (!field) return accept({ kind: "snapshot", key, value });
         if (typeof value !== "object" || value === null || !(field in value))

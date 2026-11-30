@@ -1,7 +1,6 @@
 import {
   documentKeySchema,
   documentLineageEventSchema,
-  machineInventory,
   placesFileSchema,
   locateInventoryDocument,
   resolveInventoryDocument,
@@ -12,10 +11,8 @@ import {
   type PlaceCommit,
   type ThreadTab,
   type DocumentKey,
-  type DocumentRequest,
   type ShellAct,
   type ExecutionTarget,
-  type Machine,
   type TargetInventory,
   type TargetResolution,
 } from "@pe/agent-contracts";
@@ -25,7 +22,6 @@ import { z } from "zod";
 import type { AdmissionPort } from "./admission-port";
 import { createAdmissionPlaceStore } from "./admission-store";
 import { freezePage } from "./freeze-page";
-import { parseTarget } from "#/route/target-codec";
 import type { useRouteViewBridge } from "#/route/view-bridge";
 import { refuse } from "#/route/refusal";
 
@@ -72,51 +68,6 @@ function resolveTarget({ needs, seed, key, inventory }: TargetInput): TargetReso
     : result;
 }
 
-function soleCandidate(inventory: TargetInventory): DocumentRequest | null {
-  if (inventory.kind !== "ready") return null;
-  const sessions = Object.values(inventory.sessions);
-  const only = sessions.length === 1 ? sessions[0] : undefined;
-  const key = only?.kind === "ready" && only.values.length === 1 ? only.values[0]?.key : null;
-  return key ? { kind: "document", key } : null;
-}
-
-export function readSoleTarget(
-  machine: Machine | null,
-  last: DocumentRequest | null,
-  live?: TargetInventory,
-) {
-  const census = machineInventory(machine ?? undefined);
-  const busy =
-    census.kind !== "ready" ||
-    Object.values(census.sessions).some((session) => session.kind !== "ready") ||
-    (machine?.revit.sessions?.some(
-      ({ row, attachment }) => "process" in row && row.process != null && attachment === null,
-    ) ??
-      false);
-  const answered = live?.kind === "ready";
-  const observed = answered ? live : census;
-  const held = last && resolveInventoryDocument(last.key, observed);
-  const keep = answered ? held?.kind !== "choose" : busy || held?.kind === "resolved";
-  const request = last && keep ? last : answered || !busy ? soleCandidate(observed) : null;
-  const bound = request && resolveInventoryDocument(request.key, observed);
-  if (bound?.kind !== "resolved" || bound.target.kind !== "document") return { request, busy };
-  const { key } = bound.target;
-  const access = [
-    ...(machine?.revit.sessions ?? []).flatMap((row) => (row.attachment ? [row.attachment] : [])),
-    ...(machine?.revit.unclassifiedAttachments ?? []),
-  ]
-    .flatMap((row) => row.documents ?? [])
-    .find((doc) => doc.key === key)?.access;
-  return { request: access?.kind === "pea" ? null : request, busy };
-}
-
-export function readDraftTarget(pin: string | undefined, machine: Machine | null) {
-  const key = parseTarget(pin);
-  if (!key) return readSoleTarget(machine, null).request;
-  const result = resolveInventoryDocument(key, machineInventory(machine ?? undefined));
-  return result.kind === "resolved" ? { kind: "document" as const, key } : null;
-}
-
 export type ShellFrame = Readonly<{
   places: readonly ThreadTab[];
   ready: boolean;
@@ -130,11 +81,6 @@ export interface FrameHandle {
   subscribe(listener: () => void): () => void;
   read(view: VersionedFrameView): ShellFrame | undefined;
   target(view: VersionedFrameView, input: TargetInput): TargetResolution;
-  draftTarget(
-    view: VersionedFrameView,
-    pin: string | undefined,
-    machine: Machine | null,
-  ): DocumentRequest | null;
 }
 
 export interface RouteHandle extends AdmissionPort {
@@ -225,9 +171,6 @@ export function createShellKernel(options: {
     read: (view) => views.get(view),
     target(view, input) {
       return view === current ? resolveTarget(input) : { kind: "checking" };
-    },
-    draftTarget(view, pin, machine) {
-      return view === current ? readDraftTarget(pin, machine) : null;
     },
   });
 

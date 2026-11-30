@@ -297,9 +297,8 @@ test("stale Work edits never reach semantic admission; success returns its lande
 
 test("resource stream publishes absent Work, an applied revision, and ends on abort", async () => {
   const module = workspace(memoryStore().store);
-  const scopes = { observe: () => () => {} };
   const abort = new AbortController();
-  const observe = observeResources(module, scopes);
+  const observe = observeResources(module);
   const url = "http://host/pe/resources?connection=work-bootstrap";
   const response = resourceResponse(new Request(url, { signal: abort.signal }), observe);
   const reader = response.body!.getReader();
@@ -328,7 +327,7 @@ function acksStream(module: RouteWorkspace, signal?: AbortSignal) {
   const url = `http://host/pe/resources?${new URLSearchParams({ keys: JSON.stringify([{ kind: "work-acks", work: documentA }]) })}`;
   const reader = resourceResponse(
     new Request(url, { signal }),
-    observeResources(module, { observe: () => () => {} }),
+    observeResources(module),
   ).body!.getReader();
   return reader;
 }
@@ -386,11 +385,13 @@ test("a tail that overflows says gap with the count it dropped, then delivers wh
   for (let revision = 0; revision < 5; revision++)
     await write.apply("pea", [{ path: ["count"], value: revision + 1 }], revision);
   const url = `http://host/pe/resources?${new URLSearchParams({ keys: JSON.stringify([{ kind: "work-acks", work: documentA }]) })}`;
-  const reader = resourceResponse(
-    new Request(url),
-    observeResources(module, { observe: () => () => {} }),
-    { frameBytes: 1 << 20, worldEvents: 64, workAckEvents: 2, stallMs: 10_000, logFrames: 8 },
-  ).body!.getReader();
+  const reader = resourceResponse(new Request(url), observeResources(module), {
+    frameBytes: 1 << 20,
+    worldEvents: 64,
+    workAckEvents: 2,
+    stallMs: 10_000,
+    logFrames: 8,
+  }).body!.getReader();
   await module.view(documentA, documentA.route); // let durable hydration fill the mailbox
   expect(await readSse(reader)).toMatchObject({ kind: "gap", dropped: 3 });
   const kept = [(await readSse(reader)).value, (await readSse(reader)).value] as {

@@ -11,12 +11,10 @@ import {
   address,
   routeBindingsSchema,
   workWriteSchema,
-  threadHeadSchema,
   bindWork,
   workKey,
   documentKeySchema,
   documentLineageEventSchema,
-  type ThreadHead,
 } from "@pe/agent-contracts";
 import { tools } from "@pe/mcps/product-actions";
 import { takeoffsWork } from "@pe/rooms-contract/product";
@@ -53,7 +51,6 @@ afterAll(captureWorkTrace());
 
 afterEach(() =>
   bindControl({
-    heads: null,
     acquired: () => null,
     acquiredSession: () => null,
   }),
@@ -77,40 +74,10 @@ test("HTTP Work shares edits by document key independently of thread targets", a
     outside,
     { ...row("foreign", "detached", "relative-detached.rvt" as typeof a.address) },
   ];
-  let head: ThreadHead = {
-    revision: 4,
-    targets: [
-      {
-        request: {
-          kind: "document",
-          key: a.key,
-        },
-        admission: {
-          lifetime: { key: a.key, fence: a.fence },
-          revision: 4,
-          at: "2026-10-23T00:00:00Z",
-          via: "local",
-        },
-      },
-      {
-        request: {
-          kind: "document",
-          key: b.key,
-        },
-        admission: null,
-      },
-    ],
-  };
-  bindControl({
-    heads: () => head,
-    acquired: () => null,
-    acquiredSession: () => null,
-  });
   const store = fileRouteDocumentStore(stateFixture(join(directory, "work")));
   const app = createPeRoutes({
     registrations: [{ spec: tools.ducts.work }],
     store,
-    heads: { observe: () => () => {} },
     navigation: { documents: async () => documents },
   });
   // Real HTTP transport; this fixture supplies the trusted caller that production middleware mints.
@@ -228,7 +195,6 @@ test("HTTP Work shares edits by document key independently of thread targets", a
     expect(await (await request(query())).json()).toMatchObject({ revision: 3 });
     documents = [a, b, outside];
     expect(await (await request(query(outside))).json()).toMatchObject({ revision: 0 });
-    head = { revision: 5, targets: head.targets.slice(0, 1) };
     expect(await (await request(query(), proposed, 3)).json()).toMatchObject({
       ok: true,
       revision: 4,
@@ -281,7 +247,7 @@ const registrations = [
       title: "Test",
       description: "Lifetime proof",
       schema: takeoffsWork.schema.extend({
-        count: threadHeadSchema.shape.revision.default(0),
+        count: z.number().int().nonnegative().default(0),
       }),
     },
   },
@@ -312,7 +278,6 @@ test("HTTP unsaved Work survives workspace recreation under its SDK key", async 
       registrations,
       store,
       shell,
-      heads: { observe: () => () => {} },
       navigation: { documents: async () => [] },
     });
     const written = await asHuman(app)(
@@ -389,7 +354,7 @@ test("HTTP unsaved Work survives workspace recreation under its SDK key", async 
     await shell.ingest(save, (applications, finish) =>
       app.workspace.applyDocumentLineage(lineageWorkMoves(applications), () => {
         expect(deliveries).toEqual([]);
-        finish([]);
+        finish();
       }),
     );
     expect(deliveries).toEqual([["Inventory"]]);
@@ -541,17 +506,7 @@ test("host HTTP preserves addressless Work through close and replacement bridge 
 
 /** The host's route-state surface checks every write's revision, body and caller. */
 test("HTTP authored writes enforce short local revision checks", async () => {
-  bindControl({
-    heads: () => ({
-      revision: 1,
-      targets: [
-        {
-          request: { kind: "document", key: fixtureDocumentKey(address("C:/Models/A.rvt")) },
-          admission: null,
-        },
-      ],
-    }),
-  });
+  bindControl({});
   const schema = z
     .object({
       bindings: routeBindingsSchema,
@@ -603,7 +558,6 @@ test("HTTP authored writes enforce short local revision checks", async () => {
         },
       };
     })(),
-    heads: { observe: () => () => {} },
     capabilityCatalog: { read: catalogRead },
     navigation: {
       documents: async () => [

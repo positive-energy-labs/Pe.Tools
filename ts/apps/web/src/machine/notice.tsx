@@ -17,7 +17,7 @@ import { sessionPorts } from "#/workbench/session-ports";
 import { createComposer } from "#/workbench/composer-controller";
 import { useComposer } from "#/workbench/use-composer";
 import { useAtomValue } from "@effect/atom-react";
-import { sessionAtom, sessionTargets } from "#/workbench/session-reading";
+import { sessionAtom } from "#/workbench/session-reading";
 import { previousOf } from "#/host/resource-state";
 import { SessionRef, type RunRef } from "@pe/agent-contracts/pea-session";
 import { openFullWindow } from "#/navigation/surface-host";
@@ -270,7 +270,6 @@ function Reply({
     phase !== "interrupted" &&
     phase !== "failed";
   const stopRun = observed?.delivery.busy ? observed.delivery.run : active ? run : undefined;
-  const targets = sessionTargets(observed);
   const send = () => {
     if (fixture || stopRun || view.disabled || !text.trim()) return;
     void controller.dispatch({ key, intent: { kind: "submit" } }).then(() => {
@@ -302,7 +301,6 @@ function Reply({
             revision: view.editor.revision,
             value: {
               text: event.currentTarget.value,
-              context: targets ? { targets } : {},
             },
           });
           onTyped();

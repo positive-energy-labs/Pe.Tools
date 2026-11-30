@@ -1,3 +1,12 @@
+import {
+  keptStateKind,
+  read,
+  writeState,
+  type StateRoot,
+  type StateDirectory,
+} from "@pe/host-contracts/kinds";
+import { canonicalHostPlace, type AdmittedRoutes } from "./shell-place-intent.ts";
+import { routeAt } from "@pe/agent-contracts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -11,21 +20,10 @@ import {
   workKey,
   workKeySchema,
   type Address,
-  type DocumentActTarget,
-  type DocumentRequest,
 } from "@pe/agent-contracts";
 
-interface DocumentObservation {
-  key: DocumentKey | null;
-  /** The exact open lifetime observed now; null while the roster row has no fence. */
-  lifetime: DocumentActTarget | null;
-  address: Address | null;
-  name: string;
-}
-export type ObserveDocument = (request: DocumentRequest) => DocumentObservation | null;
-
 /** Remembered context never participates in resolution, native consent, or turn targeting. */
-export const threadWorkContextSchema = z.object({
+const threadWorkContextSchema = z.object({
   documents: z.array(
     z.object({
       id: z.string().min(1),
@@ -37,7 +35,7 @@ export const threadWorkContextSchema = z.object({
   works: z.array(z.object({ key: workKeySchema, documentId: z.string().min(1).nullable() })),
 });
 export type ThreadWorkContext = z.infer<typeof threadWorkContextSchema>;
-export const emptyWorkContext = (): ThreadWorkContext => ({ documents: [], works: [] });
+const emptyWorkContext = (): ThreadWorkContext => ({ documents: [], works: [] });
 
 function rememberDocument(
   context: ThreadWorkContext,
@@ -67,26 +65,12 @@ function rememberDocument(
   };
 }
 
-export function rememberTarget(
-  context: ThreadWorkContext,
-  request: DocumentRequest,
-  label: string | undefined,
-  observe?: ObserveDocument,
-) {
-  const live = observe?.(request);
-  return rememberDocument(context, {
-    key: request.key,
-    address: live?.address ?? null,
-    name: live?.name || label,
-  });
-}
-
 /** A visited Place links existing Work; closing the tab never deletes that relationship. */
 export function rememberPlace(
   context: ThreadWorkContext,
   route: string,
   link: string,
-  _observe?: ObserveDocument,
+  titleOf?: (key: DocumentKey) => string | undefined,
 ): ThreadWorkContext {
   const carry = placeCarry(route, link);
   const builtin = routeOf(route);
@@ -101,6 +85,7 @@ export function rememberPlace(
     ({ context, document } = rememberDocument(context, {
       key: parsed.data,
       address: null,
+      name: titleOf?.(parsed.data),
     }));
   }
   const workspace =
@@ -114,4 +99,72 @@ export function rememberPlace(
     (held) => !(workKey(held.key) === id && held.documentId === documentId),
   );
   return { ...context, works: [...previous, { key, documentId }] };
+}
+
+const previousWork = keptStateKind({
+  place: () => "Earlier thread Work links",
+  schema: z.record(z.string(), z.object({ work: threadWorkContextSchema })),
+  segments: () => ["session-metadata.json"],
+});
+
+const threadWork = keptStateKind({
+  place: () => "Thread Work links",
+  schema: z.record(z.string(), threadWorkContextSchema),
+  segments: () => ["thread-work.json"],
+});
+
+export function openThreadWork(root: StateRoot | StateDirectory, admittedRoutes: AdmittedRoutes) {
+  const file = threadWork.in(root);
+  const saved = read(file);
+  const earlier = saved.kind === "missing" ? read(previousWork.in(root)) : undefined;
+  const entries = new Map(
+    saved.kind === "ok"
+      ? Object.entries(saved.value)
+      : earlier?.kind === "ok"
+        ? Object.entries(earlier.value).map(
+            ([id, { work }]) =>
+              [
+                id,
+                {
+                  ...work,
+                  documents: work.documents.filter((doc) =>
+                    work.works.some(({ documentId }) => documentId === doc.id),
+                  ),
+                },
+              ] as const,
+          )
+        : [],
+  );
+  const listeners = new Set<() => void>();
+  return {
+    context: (threadId: string) => entries.get(threadId) ?? emptyWorkContext(),
+    subscribe(notify: () => void) {
+      listeners.add(notify);
+      return () => void listeners.delete(notify);
+    },
+    remember(
+      threadId: string,
+      links: readonly string[],
+      titleOf?: Parameters<typeof rememberPlace>[3],
+    ) {
+      const prior = entries.get(threadId) ?? emptyWorkContext();
+      let context = prior;
+      for (const link of links) {
+        const place = URL.parse(link, "http://place.invalid");
+        if (!place || place.origin !== "http://place.invalid") continue;
+        const route =
+          routeAt(place.pathname) ??
+          admittedRoutes().find(({ address }) => address === place.pathname)?.key;
+        if (!route) continue;
+        const canonical = canonicalHostPlace(route, link, admittedRoutes);
+        if (canonical.ok) context = rememberPlace(context, route, canonical.link, titleOf);
+      }
+      if (JSON.stringify(prior) === JSON.stringify(context)) return;
+      if (saved.kind === "kept" || earlier?.kind === "kept")
+        throw Error("Thread Work links are unreadable. Their file was kept.");
+      writeState(file, JSON.stringify(Object.fromEntries([...entries, [threadId, context]])));
+      entries.set(threadId, context);
+      listeners.forEach((notify) => notify());
+    },
+  };
 }

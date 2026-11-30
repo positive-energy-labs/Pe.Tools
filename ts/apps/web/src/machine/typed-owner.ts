@@ -60,8 +60,7 @@ export function useOpenTypedOwner(
                     ? "pending"
                     : "failed",
               current: value.state === "ready",
-              value:
-                "value" in value ? value.value[id as "machine" | "recents" | "threads"] : undefined,
+              value: "value" in value ? value.value[id as "machine" | "recents"] : undefined,
               error: refusalOf(value),
             };
           },

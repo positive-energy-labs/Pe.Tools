@@ -10,7 +10,6 @@ import {
   type ReadingRequest,
   type ShellCut,
   type ShellTransfer,
-  type ThreadHead,
 } from "@pe/agent-contracts";
 import {
   workFeedFailureMessage,
@@ -66,11 +65,6 @@ export function applyShellTransfer(
   return { sequence, cut };
 }
 
-/** Who answers the `thread-head` Reading: the host's Pe-owned session metadata. */
-export interface ThreadHeadSource {
-  observe(threadId: string, listener: (value: DemandValue<ThreadHead>) => void): () => void;
-}
-
 /** `after` is the connection's host log cursor (absent: none); only log-backed Readings read it. */
 export type ResourceObserver = (
   request: ReadingRequest,
@@ -84,7 +78,6 @@ export const resourceSnapshot = (key: string, result: DemandValue<unknown>): Rea
 
 export function observeResources(
   work: RouteWorkspace,
-  heads: ThreadHeadSource | undefined,
   host?: ResourceObserver,
   context?: WorkReadContext,
 ): ResourceObserver {
@@ -160,7 +153,6 @@ export function observeResources(
     }
     if (request.kind === "work")
       return work.observe(request, request.route, accept, false, false, context);
-    if (request.kind === "thread-head" && heads) return heads.observe(request.thread, accept);
     if (request.kind === "work-acks")
       return work.observeAccepted(
         request.work,

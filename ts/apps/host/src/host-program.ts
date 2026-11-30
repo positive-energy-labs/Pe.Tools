@@ -466,10 +466,9 @@ export const peRoutesLayer = (
         engine,
       );
       const {
-        sessions,
         threadHistory,
+        send,
         threadRoutes,
-        roster,
         routes,
         catalog,
         machineSpec,
@@ -511,12 +510,7 @@ export const peRoutesLayer = (
           bridge,
           shell,
           inventoryInput,
-          (moves, commit) =>
-            routes.workspace.applyDocumentLineage(moves, () => {
-              const notify = sessions.heads.rekey(moves);
-              commit(sessions.shellSnapshot(roster()));
-              notify();
-            }),
+          (moves, commit) => routes.workspace.applyDocumentLineage(moves, commit),
           log,
         );
       } else
@@ -526,20 +520,16 @@ export const peRoutesLayer = (
       const stopShellMachine = machine.observe(() => {});
       bindControl({
         runs,
-        heads: sessions.heads.read,
-        subscribeHeads: sessions.heads.subscribe,
         acquired: machineAcquisition,
         acquiredSession: machineSessionAcquisition,
       });
-      const unbindRevoke = bridge ? bindRevoke(yield* ActionJournalService, bridge) : undefined;
+      const unbindRevoke = bridge ? bindRevoke(bridge) : undefined;
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           unbindRevoke?.();
           stopShellMachine();
           bindControl({
             runs: undefined,
-            heads: null,
-            subscribeHeads: undefined,
             acquired: () => null,
             acquiredSession: () => null,
           });
@@ -577,7 +567,7 @@ export const peRoutesLayer = (
                     refusal: "unavailable",
                     detail: "An automatic update is starting",
                   } as const)
-                : sessions.send(engine, input),
+                : send(engine, input),
           },
         },
       );

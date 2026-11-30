@@ -14,7 +14,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@pe/kit/lang/tooltip";
 import { useCopy } from "@pe/kit/lib/use-copy";
 import { pngBlob } from "#/workbench/thumbnail";
 import type { ChatDraft } from "#/workbench/prompt";
-import { RevitMark } from "./composer-target";
+import { RevitMark } from "./revit-mark";
 
 export type ThreadAsset = {
   /** The message that carried it: hover lights it, a press scrolls to it. */

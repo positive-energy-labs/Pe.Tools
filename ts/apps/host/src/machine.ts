@@ -112,33 +112,14 @@ export const unavailableShare: MachineShareAdapter = {
   }),
 };
 
-/** One user document a human added to a thread's targets, as the head store holds it. */
-export interface HeldTarget {
-  readonly thread: string;
-  readonly title: string;
-  readonly lifetime: DocumentActTarget;
-}
-
-/** The thread-head store as Machine reads it: every human-added target, and a signal when any head moves. */
-export interface TargetSource {
-  targets(): readonly HeldTarget[];
-  subscribe(notify: () => void): () => void;
-}
-
 /** What the bridge socket says; Machine adds `access`. */
 export type AttachmentRead = Omit<MachineAttachment, "documents"> & {
   readonly documents: readonly Omit<MachineAttachmentDocument, "access">[] | null;
 };
 
-/**
- * Acquisitions are Pea's; exact-lifetime human-added targets are a thread's. Both join product
- * openIds to SDK ids, so a socket that did not attest SDK identity is read-only here.
- */
-/** Acquisition and Page/device target provenance only; Pea's commands need an open run, and the two guards hold at their own doors (ADR 0038, ADR 0052). */
 function withAccess(
   attachment: AttachmentRead,
   acquired: ReadonlyMap<string, string>,
-  targets: readonly HeldTarget[],
 ): MachineAttachment {
   const joined = attachment.documentIdentity === DOCUMENT_IDENTITY_AUTHORITY;
   return {
@@ -146,25 +127,14 @@ function withAccess(
     documents:
       attachment.documents?.map((document): MachineAttachmentDocument => {
         if (!joined) return { ...document, access: { kind: "read" } };
-        const held = targets.find(
-          ({ lifetime }) =>
-            lifetime.key === document.key &&
-            !!document.fence &&
-            sameOpenFence(lifetime.fence, document.fence),
-        );
         const acquisition = document.key ? acquired.get(document.key) : undefined;
-        const access: MachineAccess = acquisition
-          ? { kind: "pea", acquisition }
-          : held
-            ? { kind: "target", thread: held.thread, label: held.title }
-            : { kind: "read" };
+        const access: MachineAccess = acquisition ? { kind: "pea", acquisition } : { kind: "read" };
         return { ...document, access };
       }) ?? null,
   };
 }
 
 export interface MachineSources {
-  targets: TargetSource;
   actions(this: void): Promise<readonly ActionReceipt[]>;
   host(this: void): Effect.Effect<Omit<MachineHost, "peers">, unknown>;
   peers(this: void): Effect.Effect<readonly MachinePeer[], unknown>;
@@ -669,7 +639,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       );
     const classified = new Set<AttachmentRead>();
     acquisitions = foldAcquisitions(actions);
-    const heldTargets = sources.targets.targets();
     const rows =
       sessions?.map((row): MachineSession => {
         const process = processOf(row);
@@ -699,7 +668,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
                       attachment.documents ?? [],
                     )
                   : new Map(),
-                allowed ? heldTargets : [],
               )
             : null,
           documents: held?.value ?? null,
@@ -731,7 +699,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
         // Nobody proved these Pea's or attested their identity, so they read as yours.
         unclassifiedAttachments: attachments
           .filter((attachment) => !classified.has(attachment))
-          .map((attachment) => withAccess(attachment, new Map(), [])),
+          .map((attachment) => withAccess(attachment, new Map())),
       },
       update: sources.update.current(),
       share,
@@ -823,7 +791,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
                 documents,
                 socket.documents ?? [],
               ),
-              sources.targets.targets(),
             )
           : null,
       };
@@ -834,7 +801,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     }),
   );
 
-  // Callback sources (the bridge, the thread heads, the share owner) cannot yield: they offer a
+  // Callback sources (the bridge and the share owner) cannot yield: they offer a
   // kick that one worker fiber drains into a refresh. A kick while a pass runs coalesces.
   const kick = yield* Queue.dropping<void>(1);
   const notify = () => {
@@ -863,10 +830,8 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     if (latest.legs.sessions || latest.revit.years !== null) accept(latest, clock);
     if (listeners.size === 1) {
       const unwatch = sources.subscribe?.(notify);
-      const untarget = sources.targets.subscribe(notify);
       const unshare = sources.share.subscribe?.(notify);
       release = () => {
-        untarget();
         unwatch?.();
         unshare?.();
       };
@@ -1141,10 +1106,8 @@ export function machineSources(
   bridge: RevitBridge["Service"] | undefined,
   update: UpdateReader["Service"],
   share: MachineShareAdapter = unavailableShare,
-  targets: TargetSource = { targets: () => [], subscribe: () => () => {} },
 ): MachineSources {
   return {
-    targets,
     actions: () => journal.list(),
     host: Effect.fn("machine.host")(function* () {
       const file = yield* attempt(() =>

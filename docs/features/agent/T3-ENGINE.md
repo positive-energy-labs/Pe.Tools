@@ -33,7 +33,6 @@ SessionView {  // one open conversation
     kind?: SessionRow["kind"]; forkedFrom?: { session: SessionRef; message: MessageRef } }
   model: { provider: string; model: string; instanceId?: string; options?: ModelChoice["options"] }
   runs: ReadonlyArray<{ ref: RunRef; phase: RunPhase; startedAt?: DateTime; endedAt?: DateTime; reason?: string }>
-  queue: ReadonlyArray<{ id: QueuedRef; text: string }>        // messages waiting behind the active run
   items: ReadonlyArray<Item>                                   // ordered; keyed by ItemRef, stable across updates
   children: ReadonlyArray<{ ref: SessionRef; title: string; phase: RunPhase | "idle"; kind: "delegated" | "subagent" }>
   background: ReadonlyArray<{ id: string; title: string; phase: RunPhase }>
@@ -50,7 +49,7 @@ Item =
 
 AgentHandle {  // host acts; each returns one typed outcome, never throws across the wire
   send(input: { session?: SessionRef; model?: ModelChoice; draftRevision: string; text: string; attachments: ReadonlyArray<AssetRef>;
-                context: PeContext; mode: "auto" | "queue" | "steer" }): Outcome<{ session: SessionRef; run?: RunRef; queued?: QueuedRef }>
+                context: PeContext }): Outcome<{ session: SessionRef; run?: RunRef }>
   cancel(input: { session: SessionRef; run?: RunRef }): Outcome<{ stopped: ReadonlyArray<RunRef> }>  // stops the run and its subtree
   fork(input: { session: SessionRef; at?: MessageRef }): Outcome<{ session: SessionRef }>
   setModel(input: { session?: SessionRef } & ModelChoice): Outcome<ModelChoice>
@@ -76,44 +75,18 @@ Outcome<A> = { ok: true; value: A } | { ok: false; refusal: "stale" | "missing" 
 - `organize` uses `POST /pe/agent-sessions/organize`. Its empty success is encoded as `{ ok: true, value: null }`. The roster feed owns the resulting row, including title changes that arrive after acceptance. The host projects effective snooze and settlement from T3 and republishes when a snooze expires.
 - `autoSettle` on a row says whether the session follows T3's settings. T3's server runs auto-settlement even with Pea as the only client. The settings form exposes the age threshold and merge toggle. A blank age threshold turns off age-based auto-settlement.
 - Export uses `GET /pe/threads/:id/export` to download the session and its Pe receipts as JSON.
-- `mode: "auto"` follows T3's own rule: steer the active run unless steering is blocked, else queue. `PeContext` carries Pe targets, mentions, Work links, and the selected skill.
+- `PeContext` carries mentions, Work links, the selected skill, and the viewer location captured when the person presses Send. The engine appends a read-only viewer note to the provider message and strips it from the displayed transcript. Chat has no pinned document. Each Revit document call requires an explicit `documentKey`.
 - `cancel` requires the observed run while delivery is busy. A request without a run can stop background or child work while delivery is idle. The host checks the observed state before closing Pe write authority and interrupting T3 (F5).
 - There is no `answer`. The question tool is deleted on every harness (shell ledger, 2026-11-22). A T3 runtime request that asks the person something is refused by the adapter, with a reply telling the model to stop and say what blocks it.
-- `ItemRef`, `MessageRef`, `CallRef`, `QueuedRef` and `AssetRef` are opaque branded strings.
-
-### Wave 2 additions
-
-Added 2026-11-26 from the composer design (`.artifacts/runs/t3-engine-20261126/D-composer-design.md`). The host computes admission so that the browser never rebuilds it from run, child or background phases.
-
-```ts
-MessageDraft = { text: string; attachments: ReadonlyArray<AssetRef>; context: PeContext }
-Delivery     = { busy: false } | { busy: true; steerBlocked: boolean; run: RunRef }
-
-SessionView += {
-  delivery: Delivery                                   // replaces any browser-side "is it running" derivation
-  queueHeld: boolean                                   // a Stop holds the queue until the next human send
-  queue: ReadonlyArray<MessageDraft & { id: QueuedRef }>   // replaces the text-only queue row
-}
-
-AgentHandle += {
-  editQueued(input: MessageDraft & { session: SessionRef; id: QueuedRef; draftRevision: string }): Outcome<void>
-  promoteQueued(input: { session: SessionRef; id: QueuedRef; to: { kind: "start" } | { kind: "steer"; run: RunRef } }): Outcome<void>   // `to` is what the composer observed in `delivery`; a changed run is refused `stale`
-}
-
-AssetPort {   // Pe-owned, separate from agent acts
-  stage(input: { name: string; mimeType: string; bytes: Blob }): Outcome<AssetRef>
-}
-```
-
-- `ok` means accepted. The session feed, not the act's reply, is the authority for the transcript and the queue.
-- A send that arrives while a Stop is settling is queued by the host, never refused.
-- Pe fences the named run and any descendant whose ancestry includes it. T3 v0.1.13 defers the child interrupt. The pinned-sidecar test starts a child after Pe's fence and observes both the refused context and T3's later interrupt.
+- `ItemRef`, `MessageRef`, `CallRef` and `AssetRef` are opaque branded strings.
 
 ### Composer
 
-One headless controller in `ts/apps/web/src/workbench/composer-controller.ts` with a thin React binding (`use-composer.ts`). The UI sees only `view(key, alternate)` and `dispatch(intent)`. The controller owns per-session drafts with revisions in `sessionStorage`, compare-and-clear on the acknowledged revision, the primary action (send, steer, queue, stop, save), queued edits and promotion. It reads `SessionView` and calls `AgentHandle`. It never mirrors the feed. Chosen over a pure reducer plus binding (design candidate A) because the reducer's binding has to carry act settlement and the save-then-promote sequence, which is policy leaking out of the module. Reopenable.
+The host publishes delivery as `{ busy: false }` or `{ busy: true; run: RunRef }`. A busy composer offers Stop. The host refuses another send while a run or Stop is settling. Drafts stay editable, and a retry of an accepted submission returns its original receipt.
 
-The `agent-composer-commands` reading scopes slash commands and user-invocable skills to the selected provider instance and Pea workspace. The slash picker inserts `/name ` into the draft. The engine translates a selected skill to the provider's skill token and adds a reference to the Pe context record when a message includes @ mentions. T3 expands that reference into provider input. The Pe session view restores the original draft wording for the transcript and queue.
+One headless controller in `ts/apps/web/src/workbench/composer-controller.ts` with a thin React binding (`use-composer.ts`). The UI sees only `view(key, alternate)` and `dispatch(intent)`. The controller owns per-session drafts with revisions in `sessionStorage`, compare-and-clear on the acknowledged revision, the primary action (Send or Stop). It reads `SessionView` and calls `AgentHandle`.
+
+The `agent-composer-commands` reading scopes slash commands and user-invocable skills to the selected provider instance and Pea workspace. The slash picker inserts `/name ` into the draft. The engine translates a selected skill to the provider's skill token and adds a reference to the Pe context record when a message includes @ mentions. T3 expands that reference into provider input. The Pe session view restores the original draft wording for the transcript.
 
 ## Settings
 
@@ -121,7 +94,7 @@ T3's settings are reprojected, never re-authored. A codegen script walks T3's ow
 
 ## Tools
 
-T3 injects 95 MCP tools and has no setting that hides a group (report B). Every T3 tool stays allowed (owner, 2026-11-26): a deny list written per provider is not generalizable, and deferred listing keeps unlisted tools out of context. Tool filtering returns only as an upstream T3 setting that covers every driver, never a Pe patch (ADR 0040 rule 5). Delegation, task status and cancel, background wait, thread read and wait, scheduled tasks, the queue and workflows are the tools Pea relies on. `scheduled-tasks.ts` deletes in favor of T3's scheduler.
+T3 injects 95 MCP tools and has no setting that hides a group (report B). Every T3 tool stays allowed (owner, 2026-11-26): a deny list written per provider is not generalizable, and deferred listing keeps unlisted tools out of context. Tool filtering returns only as an upstream T3 setting that covers every driver, never a Pe patch (ADR 0040 rule 5). Delegation, task status and cancel, background wait, thread read and wait, scheduled tasks and workflows are the tools Pea relies on. `scheduled-tasks.ts` deletes in favor of T3's scheduler.
 
 ## Waves
 

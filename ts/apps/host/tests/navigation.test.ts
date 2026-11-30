@@ -1,6 +1,3 @@
-import { SessionRow } from "@pe/agent-contracts/pea-session";
-import { Schema } from "effect";
-import { sessionMetadataOwner } from "../src/session-metadata.ts";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -54,7 +51,6 @@ test("HTTP navigation preserves the Work address across open, ambiguous and clos
   const app = createPeRoutes({
     registrations: [registration()],
     store,
-    heads: { observe: () => () => {} },
     navigation: { documents: async () => documents },
   });
   const read = () => readWorkCensus(app.workspace);
@@ -87,27 +83,4 @@ test("discovery reports transplanted Work identity without mutating its file", a
   const before = await bytes(directory);
   expect(await store.listState!()).toMatchObject({ records: [], unreadable: 1 });
   expect(await bytes(directory)).toEqual(before);
-});
-
-test("Pea navigation uses T3's opaque session reference without writing a file", async () => {
-  const directory = await temporary();
-  const owner = sessionMetadataOwner(stateFixture(directory));
-  const ref = "thread:delegated-task:fixture";
-  const row = Schema.decodeUnknownSync(SessionRow)({
-    ref,
-    root: ref,
-    kind: "thread",
-    title: "Actual saved conversation",
-    updatedAt: "2026-10-12T00:00:00Z",
-    phase: "idle",
-    archived: false,
-    pinned: false,
-    shelf: "active",
-    autoSettle: true,
-  });
-  const views = owner.directory([row]);
-  expect(views).toHaveLength(1);
-  expect(views[0]).toMatchObject({ id: ref, route: "chat", label: row.title, state: "idle" });
-  expect(new URL(views[0]!.url!, "http://host").searchParams.get("thread")).toBe(ref);
-  expect(await bytes(directory)).toEqual([]);
 });

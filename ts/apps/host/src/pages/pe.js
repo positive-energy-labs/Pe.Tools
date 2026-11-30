@@ -18,8 +18,7 @@
  * `find`, `read` and `do` are the same words and keys as Pea's `pe_find`, `pe_read` and `pe_do`. The host knows which
  * page is calling from the page's own path (`pe.page` is the key it minted) and which document from the page's
  * binding, set with the chip in SPA chrome (Bind… opens the picker in the app). A page never names its own origin or
- * target. Reads run on the bound document; a write runs as this page under the binding: a thread binding writes
- * on a document a human added to that thread, a pinned document only when it is Pea's own. Anything the host refuses is thrown with
+ * target. Reads run on the bound document; a write runs as this page under the binding: a person's pin consents to writes on that open document. Anything the host refuses is thrown with
  * the host's words and shown across the top of the page.
  *
  * The host refuses a browser request that does not name the runtime that served the page. Every door here names
@@ -295,7 +294,7 @@
 
   /**
    * The document this page's binding names, as the host resolves it now; sets `pe.doc`. A binding that names no one
-   * document (no binding, a pinned file open twice or closed, a thread pointed nowhere) is thrown as a
+   * document (no binding, a pinned file open twice or closed) is thrown as a
    * `PeTargetRefusal` with the resolver's word as `code` (`ambiguous`, `document-closed`, `session-gone`, `missing`)
    * and shown on the page; nothing is ever picked for it. Bind the page from the chip.
    */
@@ -383,7 +382,7 @@
 
   /**
    * Run any op. A read answers at once on the bound document; a mutation runs as this page through
-   * `/pages/<slug>/act`, under the binding (a document a human added to the bound thread, or Pea's own document for a pin), and this
+   * `/pages/<slug>/act`, under the binding (a person's pin or an acquired document), and this
    * waits until its receipt settles. The answer is the op's response either way. A script key
    * (`script:@sample-pod/src/Census.cs`) is `pe.script(key, input)`: the same call, the same answer.
    */

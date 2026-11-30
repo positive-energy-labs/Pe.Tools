@@ -23,12 +23,12 @@ test("a place uses its declared subject codec; parts cite their base and foreign
   expect(() => pointerRefs({ fan: "not json" }, fields, "s/o")).toThrow();
 });
 
-test("one thread-head stream frame lights the type without changing selection or URL; dismissal and unmount clear it", async () => {
+test("one thread-pointers stream frame lights the type without changing selection or URL; dismissal and unmount clear it", async () => {
   let deliver: Parameters<Readings["subscribe"]>[1] = () => {};
   let stopped = false;
   const readings: Pick<Readings, "subscribe"> = {
     subscribe(request, listener) {
-      expect(request).toEqual({ kind: "thread-head", thread: "t1" });
+      expect(request).toEqual({ kind: "thread-pointers", thread: "t1" });
       deliver = listener;
       return () => {
         stopped = true;

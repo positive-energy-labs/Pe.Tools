@@ -4,7 +4,7 @@ import { readDocument } from "../shared/read-document.ts";
 import { createCaptureViewTool } from "../shared/capture-view.ts";
 import { diagram } from "../shared/diagram.ts";
 import { revitDocsFetch, revitDocsSearch } from "../shared/revit-docs.ts";
-import { peDo, peFeedback, peFind, peRead, peaHostBaseUrl, targetSet } from "./capability-tools.ts";
+import { peDo, peFeedback, peFind, peRead, peaHostBaseUrl } from "./capability-tools.ts";
 import { resolveDocumentScope } from "../shared/admission.ts";
 export { peDo, peFind, peRead } from "./capability-tools.ts";
 export {
@@ -29,7 +29,7 @@ const captureView = createCaptureViewTool(async (documentKey, session) => {
 
 /**
  * Pea's product surface: three capability doors over ONE catalog (`pe_find` ranks it, `pe_read`
- * runs rows that do not mutate, `pe_do` runs any row), one Target door (`target_set`), and the media
+ * runs rows that do not mutate, `pe_do` runs any row), and the media
  * and docs helpers that do not fit a JSON row. Session lifecycle is in the catalog like everything
  * else. Writes cross the host grant check (ADR 0017); lifecycle checks cover the affected documents.
  * Document calls require an explicit key. Writes follow the user's access setting (ADR 0021).
@@ -38,7 +38,6 @@ export const peaProductTools = {
   [peFind.id]: peFind,
   [peRead.id]: peRead,
   [peDo.id]: peDo,
-  [targetSet.id]: targetSet,
   [peFeedback.id]: peFeedback,
   [captureView.id]: captureView,
   [readImage.id]: readImage,

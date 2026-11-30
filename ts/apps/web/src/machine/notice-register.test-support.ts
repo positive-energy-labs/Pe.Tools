@@ -16,6 +16,6 @@ export function noticeRegister() {
   return {
     ...shell,
     publish: (rows: RegisterRow[], tray: boolean, looking: string[] = []) =>
-      shell.project([], { rows, directory: [], delivery: { tray, looking } }),
+      shell.project({ rows, directory: [], delivery: { tray, looking } }),
   };
 }

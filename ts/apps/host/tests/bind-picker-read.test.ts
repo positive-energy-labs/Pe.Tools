@@ -7,7 +7,7 @@ import { bootHost } from "./real-server.ts";
  * `inventory` to the session-inventory owner, and the read graph's resource door did not, so
  * `bind.picker` fell through to the adapter's default branch. One whole host, one real read.
  */
-test("bind.picker reads threads, the session inventory and Pages through the read door", async () => {
+test("bind.picker reads the session inventory and Pages through the read door", async () => {
   const host = await bootHost();
   try {
     const response = await fetch(`${host.base}/pe/reads/value`, {
@@ -27,7 +27,7 @@ test("bind.picker reads threads, the session inventory and Pages through the rea
     expect(wire.state, text).toBe("current");
     const { data } = wire.value;
     expect(Array.isArray(data.inventory.sessions), text).toBe(true);
-    expect(Array.isArray(data.threads), text).toBe(true);
+    expect(data, text).not.toHaveProperty("threads");
     // `bootHost` serves one Page, `carriage`.
     expect(data.pages, text).toContainEqual(expect.objectContaining({ slug: "carriage" }));
   } finally {

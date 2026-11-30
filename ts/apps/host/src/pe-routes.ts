@@ -20,7 +20,6 @@ import {
   routeViewSetSchema,
   routeViewSchema,
   readingKey,
-  openData,
   recentRows,
   contributionKey,
   isCanonicalSlug,
@@ -56,7 +55,6 @@ import {
   type ResourceObserver,
   type RouteDocumentStore,
   type RouteWorkspaceRegistration,
-  type ThreadHeadSource,
 } from "@pe/runtime";
 import { Context, Effect, Layer, Schema } from "effect";
 import { agentSettingsActSchema } from "@pe/agent-contracts/agent-settings";
@@ -76,7 +74,6 @@ import {
   refusalHeaders,
   workAuthorOf,
   workActorOf,
-  threadHead,
 } from "./control.ts";
 import { familySpecAsset } from "./family-spec.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
@@ -133,7 +130,6 @@ export interface PeRoutesOptions {
   workspace?: RouteWorkspace;
   registrations: readonly RouteWorkspaceRegistration[];
   store?: RouteDocumentStore;
-  heads?: ThreadHeadSource;
   navigation?: NavigationSources;
   turnElementNames?: (request: TurnElementNamesRequest) => Promise<TurnElementNamesObservation>;
   capabilityCatalog?: { read(scope?: HostSessionScope): Promise<CapabilityCatalog> };
@@ -214,45 +210,14 @@ export function createPeRoutes(options: PeRoutesOptions) {
       store: options.store!,
       publicationActor: () => workActorOf(currentCaller()),
     });
-  async function routeWorkKey(
-    url: URL,
-    route: string,
-    shape: "read" | "write",
-    caller: Caller,
-    _lookup?: PeRouteInvocation["document"],
-  ) {
-    const scope = workKey(url, route, shape);
-    if (scope instanceof Response || scope.binding === "workspace" || scope.binding === "host")
-      return scope;
-    if (caller.kind === "human" || caller.kind === "pea" || caller.kind === "anonymous")
-      return scope;
-    const refused = (error: string) => json({ ok: false, error, hint: error }, 403);
-    const thread = callerThread(caller);
-    if (!thread) return refused("Document-owned Work requires a thread target.");
-    const head = threadHead(thread);
-    try {
-      const entries = z.array(documentRowSchema).parse(await options.navigation?.documents());
-      const matching = entries.filter((doc) => doc.key === scope.target);
-      if (matching.length !== 1) return refused("Route Work target is closed or ambiguous.");
-      const [doc] = matching;
-      if (!doc) return refused("Route Work document is closed.");
-      const targeted = head?.targets.some(({ request }) => request.key === doc.key);
-      return targeted
-        ? scope
-        : refused("Route Work target must be one of this thread's documents.");
-    } catch {
-      return refused("Current document bindings are unavailable.");
-    }
-  }
   const views = new ViewDeliveryBroker(() => work.admittedRoutes());
   const workReads = new Demand();
-  const resources = observeResources(work, options.heads, (request, publish, after) => {
+  const resources = observeResources(work, (request, publish, after) => {
     if (request.kind === "shell" && shell)
       return shell.subscribe((value) =>
         publish({ kind: "snapshot", key: readingKey(request), value }),
       );
-    const domain: ShellDomain | undefined =
-      request.kind === "machine" ? "Machine" : request.kind === "threads" ? "Threads" : undefined;
+    const domain: ShellDomain | undefined = request.kind === "machine" ? "Machine" : undefined;
     if (shell && domain)
       return shell.subscribe(({ frames }) => {
         const frame = frames.find((entry) => entry.domain === domain);
@@ -261,14 +226,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
         const key = readingKey(request);
         if (result.kind === "failure")
           return publish({ kind: "failure", key, error: result.error });
-        const value = result.value;
-        const payload =
-          domain === "Threads" && typeof value === "object" && value !== null && "heads" in value
-            ? openData.shape.threads.parse(
-                (Array.isArray(value.heads) ? value.heads : []).filter((head) => head.session),
-              )
-            : value;
-        publish({ kind: "snapshot", key, value: payload });
+        publish({ kind: "snapshot", key, value: result.value });
       });
     if (request.kind !== "thread-work")
       return options.observeHostResource?.(request, publish, after) ?? (() => {});
@@ -636,16 +594,20 @@ export function createPeRoutes(options: PeRoutesOptions) {
     // One channel for every route that leases a view (`leasesView`): builtin or registered opt-in.
     const { route, instance } = declared.params;
     if (route && declared.id.startsWith("view.") && views.leasesView(route)) {
+      const conversation = (thread: string | null) =>
+        thread === "self" ? callerThread(caller) : thread;
       if (declared.id === "view.open") {
         const parsed = routeViewOpenSchema.safeParse(await body());
         if (!parsed.success)
           return json({ ok: false, error: `invalid ${route} open command` }, 400);
-        if (caller.kind === "pea" && caller.thread !== parsed.data.thread)
+        const thread = conversation(parsed.data.thread);
+        if (!thread) return json({ ok: false, error: "A conversation is required" }, 400);
+        if (caller.kind === "pea" && caller.thread !== thread)
           return json(
             { ok: false, error: "A Pea context may only open a tool for its own conversation" },
             403,
           );
-        const result = views.open(route, parsed.data);
+        const result = views.open(route, { ...parsed.data, thread });
         return json(result, result.ok ? 200 : 400);
       }
       if (declared.id === "view.mount") {
@@ -662,8 +624,13 @@ export function createPeRoutes(options: PeRoutesOptions) {
         return json(result, "revision" in result ? 200 : result.expired ? 410 : 409);
       }
       if (declared.id === "view.get") {
-        const thread = url.searchParams.get("thread");
+        const thread = conversation(url.searchParams.get("thread"));
         if (!thread) return json({ error: "thread required" }, 400);
+        if (caller.kind === "pea" && caller.thread !== thread)
+          return json(
+            { error: "A Pea context may only read a view for its own conversation" },
+            403,
+          );
         const result = views.mounts.select(
           thread,
           route,
@@ -684,13 +651,14 @@ export function createPeRoutes(options: PeRoutesOptions) {
         const parsed = routeViewSetSchema.safeParse(await body());
         if (!parsed.success)
           return json({ ok: false, error: `invalid ${route} view command` }, 400);
-        const { thread } = parsed.data;
+        const thread = conversation(parsed.data.thread);
+        if (!thread) return json({ ok: false, error: "A conversation is required" }, 400);
         if (caller.kind === "pea" && caller.thread !== thread)
           return json(
             { ok: false, error: "A Pea context may only move a view for its own conversation" },
             403,
           );
-        const result = await views.set(route, parsed.data);
+        const result = await views.set(route, { ...parsed.data, thread });
         return json(result, result.ok ? 200 : 409);
       }
       if (declared.id === "view.ack") {
@@ -710,7 +678,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       // Door 9: the author is the host-minted caller, never the path. Reads are free.
       if (declared.id === "work.list") return json(work.list());
       if (declared.id === "work.get" && route) {
-        const scope = await routeWorkKey(url, route, "read", caller, invocation.document);
+        const scope = workKey(url, route, "read");
         if (scope instanceof Response) return scope;
         try {
           // Direct inspection compositions have no read graph. HTTP composition supplies invocation.work.
@@ -732,9 +700,16 @@ export function createPeRoutes(options: PeRoutesOptions) {
             error:
               caller.kind === "page"
                 ? `page.use-page-door: Pages act through /pages/<slug>/act, not /pe/route-state.`
-                : "context.missing: Refused at /pe/route-state: no caller context. Anonymous loopback calls are read-only; run this from Pea, the web app, or a bound Page.",
+                : caller.kind === "external-mcp"
+                  ? "External MCP devices are read-only."
+                  : "context.missing: Refused at /pe/route-state: no caller context. Anonymous loopback calls are read-only; run this from Pea, the web app, or a bound Page.",
             refusal: {
-              code: caller.kind === "page" ? "page.use-page-door" : "context.missing",
+              code:
+                caller.kind === "page"
+                  ? "page.use-page-door"
+                  : caller.kind === "external-mcp"
+                    ? "grant.context-cannot-hold"
+                    : "context.missing",
               door: url.pathname,
               reason:
                 caller.kind === "page"
@@ -751,7 +726,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
         );
       if (write && route) {
         const by = workAuthorOf(caller);
-        const scope = await routeWorkKey(url, route, "write", caller);
+        const scope = workKey(url, route, "write");
         if (scope instanceof Response) return scope;
         const parsed = write.schema.safeParse(await body());
         if (!parsed.success) {
@@ -811,7 +786,7 @@ function workKey(url: URL, route: string, shape: "read" | "write"): WorkKey | Re
 }
 
 /**
- * The host-owned `/pe/*` surface over one bridge (or none): T3 sessions with their Pe-owned heads, and
+ * The host-owned `/pe/*` surface over one bridge (or none): T3 sessions with their Pe-owned pointers, and
  * route Work, Readings and the capability catalog. Wires the Work into the action owner and the
  * document-close sweep.
  */

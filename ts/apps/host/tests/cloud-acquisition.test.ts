@@ -152,7 +152,6 @@ test("recorded SDK envelopes: only the downloaded local work file crosses the ac
     automatic: true,
   };
   machineOwner({
-    targets: { targets: () => [], subscribe: () => () => {} },
     actions: () => owner.list(),
     host: async () => {
       throw Error("not needed");

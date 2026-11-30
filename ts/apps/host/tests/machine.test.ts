@@ -16,7 +16,6 @@ import {
   readMachineSession,
   unavailableShare,
   type AttachmentRead,
-  type HeldTarget,
 } from "../src/machine.ts";
 import { machineOwner, settle, type PromiseMachineSources } from "./effect-test.ts";
 import { unreadLeg } from "../src/update-reader.ts";
@@ -151,10 +150,6 @@ function fixture(options?: import("../src/machine.ts").MachineOptions) {
     },
     share: unavailableShare,
     subscribe: vi.fn(() => vi.fn()),
-    targets: {
-      targets: vi.fn((): readonly HeldTarget[] => []),
-      subscribe: vi.fn(() => vi.fn()),
-    },
   };
   return { sources, machine: machineOwner(sources, { periodMs: 60_000, ...options }) };
 }
@@ -689,12 +684,6 @@ test("SDK process read errors fail the real census adapter and restart the full 
 
 /* ── Per-document access: the only place the browser learns who may write ───────────────── */
 
-const targetHeld = (): HeldTarget => ({
-  thread: "t1",
-  title: "Retag level 2",
-  lifetime: { key: productKey, fence: productFence },
-});
-/** A controlled Revit whose SDK census natively certifies each document's independence. */
 const controlled = (documents: { openId: string; isWorkshared: boolean | null }[]) =>
   ({
     ...row,
@@ -708,13 +697,11 @@ const controlled = (documents: { openId: string; isWorkshared: boolean | null }[
     },
   }) as unknown as SessionObservation;
 const accessesAt = async (
-  targets: readonly HeldTarget[],
   at: string,
   acquired?: { sdk: { openId: string; isWorkshared: boolean | null }[]; products?: string[] },
   documentIdentity: AttachmentRead["documentIdentity"] = "sdk-open-v1",
 ) => {
   const f = fixture();
-  vi.mocked(f.sources.targets.targets).mockReturnValue(targets);
   vi.mocked(f.sources.attachments).mockResolvedValue([{ ...attached, documentIdentity }]);
   if (acquired) {
     vi.mocked(f.sources.actions).mockResolvedValue([acquiring(row.process)]);
@@ -742,22 +729,14 @@ const accessesAt = async (
   } finally {
   }
 };
-const accessAt = async (targets: readonly HeldTarget[], at: string) =>
-  (await accessesAt(targets, at))[0];
-
-test("access: one SDK id joins the acquisition and a human-added target; without the identity marker both stay read", async () => {
+test("access: one SDK id joins the acquisition; without the identity marker the document stays read-only", async () => {
   const at = "2026-10-12T12:30:00.000Z";
   // The SDK doc-list id and the bridge openId are the same string: SDK beta.202's one authority.
   const sdk = [{ openId: "product-id", isWorkshared: false }];
-  expect(await accessesAt([], at, { sdk })).toEqual([{ kind: "pea", acquisition: "launch" }]);
-  expect(await accessAt([targetHeld()], at)).toEqual({
-    kind: "target",
-    thread: "t1",
-    label: "Retag level 2",
-  });
+  expect(await accessesAt(at, { sdk })).toEqual([{ kind: "pea", acquisition: "launch" }]);
   // A payload that did not attest SDK identity: equal strings prove nothing, nothing writes.
-  expect(await accessesAt([], at, { sdk }, null)).toEqual([{ kind: "read" }]);
-  expect(await accessesAt([targetHeld()], at, undefined, null)).toEqual([{ kind: "read" }]);
+  expect(await accessesAt(at, { sdk }, null)).toEqual([{ kind: "read" }]);
+  expect(await accessesAt(at, undefined, null)).toEqual([{ kind: "read" }]);
 });
 
 test("U-02: an automatic apply slower than the leg deadline is not a failed read and is not re-admitted", async () => {

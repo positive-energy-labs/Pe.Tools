@@ -233,7 +233,6 @@ test("a script key of an unavailable Pod answers typed try-again at the shared b
         moveState: async () => false,
         setState: async () => {},
       },
-      heads: { observe: () => () => {} },
       contributionRead: content.member,
     });
     const response = await app.fetch(

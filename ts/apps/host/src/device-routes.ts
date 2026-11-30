@@ -5,7 +5,7 @@ import { servePeRoute } from "@pe/mcps/product-catalog";
 import { peRoutes } from "@pe/mcps/product-catalog";
 import { invocationContext } from "@pe/runtime/context";
 import { DEVICE_COOKIE, type Devices } from "./remote-device.ts";
-import { threadHead, refusalHeaders } from "./control.ts";
+import { refusalHeaders } from "./control.ts";
 import { Refused } from "@pe/host-internal/refused";
 
 export const deviceRoutes = (devices: Devices) =>
@@ -15,7 +15,6 @@ export const deviceRoutes = (devices: Devices) =>
         "device.list",
         "device.pair",
         "device.revoke",
-        "device.bind",
         "device.claim",
         "device.environment",
       ] as const) {
@@ -35,22 +34,7 @@ export const deviceRoutes = (devices: Devices) =>
                     paired: !!context?.device,
                     local: context?.principal?.kind === "local" && !context.device,
                   });
-                if (id === "device.list") {
-                  const listing = devices.list();
-                  return Response.json({
-                    ...listing,
-                    sessions: listing.sessions.map((session) => {
-                      const head = session.thread ? threadHead(session.thread) : null;
-                      // The device writes the documents a human added to its bound thread.
-                      const writes = !!(
-                        head?.targets.some((target) => target.admission !== null) &&
-                        !session.revokedAt &&
-                        Date.parse(session.expiresAt) > Date.now()
-                      );
-                      return { ...session, writes };
-                    }),
-                  });
-                }
+                if (id === "device.list") return Response.json(devices.list());
                 if (id === "device.pair")
                   return Response.json(
                     devices.pair(peRoutes[id].body.parse(await request.json()).audience),
@@ -81,18 +65,7 @@ export const deviceRoutes = (devices: Devices) =>
                 const sessionId = decodeURIComponent(
                   new URL(request.url).pathname.split("/").at(-1)!,
                 );
-                if (id === "device.revoke") devices.revoke(sessionId);
-                else {
-                  const { thread } = peRoutes["device.bind"].body.parse(await request.json());
-                  if (thread && !threadHead(thread))
-                    throw new Refused({
-                      code: "device.pairing",
-                      door: route.path,
-                      reason:
-                        "Choose an existing thread. The documents a human added to it are the only write authority.",
-                    });
-                  devices.bind(sessionId, thread);
-                }
+                devices.revoke(sessionId);
                 return Response.json({ ok: true });
               } catch (error) {
                 if (!(error instanceof Refused)) throw error;

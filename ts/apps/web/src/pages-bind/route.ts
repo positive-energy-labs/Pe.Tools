@@ -37,7 +37,7 @@ export const module = route({
     group: "Start / open work",
     icon: "Link2",
     runtimeNeed: "Host document bindings",
-    summary: "Bind a Page to a document or thread",
+    summary: "Bind a Page to a document",
     aliases: ["document", "binding"],
     listed: false,
     satellites: [],

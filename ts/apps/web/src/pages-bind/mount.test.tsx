@@ -9,7 +9,6 @@ import { mountTypedRoute } from "../shell/typed-mount";
 import { module as bindRoute } from "./route";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 
-vi.mock("../machine/bay", () => ({ useThreadSummaries: () => null }));
 const stream = vi.hoisted(() => ({ subscribe: vi.fn() }));
 vi.mock("../host/resource-stream", () => ({ peReadings: stream }));
 vi.mock("#/host/resource-state", () => ({
@@ -216,7 +215,6 @@ test("D40: a pin pressed while the binding Reading is pending is sent once, says
       }),
   );
   const value = {
-    threads: [],
     pages: [],
     inventory: {
       sessions: [

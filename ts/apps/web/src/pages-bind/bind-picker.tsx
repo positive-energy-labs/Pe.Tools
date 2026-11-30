@@ -1,20 +1,13 @@
 /**
- * Bind a Page (opened by the Page's chip, "Bind…"): follow a thread, pin a document, or unbind.
+ * Bind a Page (opened by the Page's chip, "Bind…"): pin a document or unbind.
  * The app is the human door; the Page only shows what the host resolved. Wave 1 binds the
  * `default` slot.
  */
-import { useMemo } from "react";
-import {
-  type SessionTargetRow,
-  type PageChoice,
-  type PageTargetReading,
-  targetsLabel,
-} from "@pe/agent-contracts";
+import { type PageChoice, type PageTargetReading } from "@pe/agent-contracts";
 
 import { Button } from "@pe/kit/lang/button";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { Row } from "@pe/kit/lang/row";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { emptyListState, listOf, useList } from "@pe/kit/lang/collection";
 import { ListView } from "@pe/kit/lang/list-view";
 import { Section } from "@pe/kit/lang/section";
@@ -37,24 +30,13 @@ const subjectOf = (reading: PageTargetReading) =>
       ? `choose: ${reading.resolution.reason}`
       : reading.resolution.kind;
 
-type Choice = { kind: "thread"; thread: SessionTargetRow } | { kind: "doc"; doc: Pinnable };
-const THREADS = "Follow a thread";
-const DOCUMENTS = "Pin a document";
 const BINDING = "Binding… the host answers once it has listed the Pods.";
-const keyOf = (choice: Choice) =>
-  choice.kind === "thread" ? `thread:${choice.thread.session.ref}` : `doc:${choice.doc.key}`;
-const search = (choice: Choice) => ({
-  text:
-    choice.kind === "thread"
-      ? [choice.thread.session.title, targetsLabel(choice.thread.head.targets)]
-      : [choice.doc.title, choice.doc.revit, choice.doc.address],
-});
+const keyOf = (doc: Pinnable) => doc.key;
 
 export function BindPicker({
   slug,
   back,
   reading,
-  threads,
   documents,
   inventory,
   outcome,
@@ -66,7 +48,6 @@ export function BindPicker({
   /** The viewed Page's link, its query intact. */
   back: string;
   reading: PageTargetReading | null;
-  threads: readonly SessionTargetRow[] | null;
   documents: readonly Pinnable[] | null;
   inventory?: import("@pe/agent-contracts").Reading<unknown>;
   /** The last bind's answer: the host's refusal, or null. */
@@ -78,40 +59,17 @@ export function BindPicker({
   onBind: (slot: PageChoice) => void;
 }) {
   const binding = reading?.binding ?? null;
-  // Writes only documents a person added to the thread and that are open now.
-  const writes = (thread: SessionTargetRow) =>
-    thread.head.targets.some(
-      (target) =>
-        target.admission !== null && documents?.some((doc) => doc.key === target.request.key),
-    );
-  const items = useMemo<Choice[]>(
-    () => [
-      ...(threads ?? []).map((thread) => ({ kind: "thread" as const, thread })),
-      ...(documents ?? []).map((doc) => ({ kind: "doc" as const, doc })),
-    ],
-    [threads, documents],
-  );
-  const bound = items.find((choice) =>
-    choice.kind === "thread"
-      ? binding?.kind === "thread" && binding.thread === choice.thread.session.ref
-      : binding?.kind === "pinned" && binding.key === choice.doc.key,
-  );
+  const items = documents ?? [];
+  const bound =
+    binding?.kind === "pinned" ? items.find((doc) => doc.key === binding.key) : undefined;
   const list = useList({
     ...(inventory ? listOf(inventory, () => items) : {}),
-    // Threads have their own owner; an initial inventory read must not hide known threads.
     items,
     keyOf,
-    search,
-    groups: {
-      of: (choice) => (choice.kind === "thread" ? THREADS : DOCUMENTS),
-      order: [THREADS, DOCUMENTS],
-    },
+    search: (doc) => ({ text: [doc.title, doc.revit, doc.address] }),
     state: { ...emptyListState(), selected: bound ? [keyOf(bound)] : [] },
     refusalOf: () => (busy ? BINDING : null),
-    onPick: (choice) =>
-      choice.kind === "thread"
-        ? onBind({ kind: "thread", thread: choice.thread.session.ref })
-        : onBind({ kind: "pinned", key: choice.doc.key }),
+    onPick: (doc) => onBind({ kind: "pinned", key: doc.key }),
   });
   return (
     <div
@@ -149,12 +107,7 @@ export function BindPicker({
         {reading ? (
           <Row
             label={subjectOf(reading) || "no document"}
-            aside={
-              // I1: the bound thread by its title, never its id.
-              binding?.kind === "thread"
-                ? (bound?.kind === "thread" && bound.thread.session.title) || "a thread not listed"
-                : (binding?.kind ?? "")
-            }
+            aside={binding?.kind ?? ""}
             meta={<span className="face-mono">{writeMark(reading.write)}</span>}
             title={reading.write?.kind === "read" ? reading.write.refusal.reason : undefined}
           />
@@ -177,45 +130,25 @@ export function BindPicker({
           </p>
         ) : null}
       </Section>
-      {/* One list (N3): "/" searches threads and documents together; a pick binds. */}
       <ListView
         list={list}
         aria-label="bind targets"
         empty={
-          threads === null || documents === null
+          documents === null
             ? {
-                message: "reading threads and open documents",
+                message: "reading open documents",
                 exit: "the host answers in a moment",
               }
             : {
-                message: "no threads or open documents",
-                exit: "start a thread in chat, or open a document in Revit",
+                message: "no open documents",
+                exit: "open a document in Revit",
               }
         }
-        row={(choice) =>
-          choice.kind === "thread"
-            ? {
-                label: choice.thread.session.title || "untitled thread",
-                aside: targetsLabel(choice.thread.head.targets) ?? "no target",
-                meta: (
-                  <TooltipHint
-                    content={
-                      writes(choice.thread)
-                        ? "The Page targets the thread's document and may write it: a person added it to the thread."
-                        : "The Page targets the thread's document read-only: no person added it to the thread."
-                    }
-                  >
-                    <span className="face-mono">{writes(choice.thread) ? "thread" : "read"}</span>
-                  </TooltipHint>
-                ),
-              }
-            : {
-                label: choice.doc.title,
-                aside: choice.doc.revit,
-                title:
-                  "A pin names this open document until it closes. A person's pin lets the Page act on it.",
-              }
-        }
+        row={(doc) => ({
+          label: doc.title,
+          aside: doc.revit,
+          title: "Pin this opening to let the Page act on it.",
+        })}
       />
     </div>
   );

@@ -125,35 +125,19 @@ test("the host-owned /pe surface answers without Revit", async () => {
     expect(keys).toContain("skill:@product/skills/build-pod");
     expect(keys).toContain("op:revit.catalog.loaded-families");
 
-    // The thread's targets, their Reading, and route Work, with no tenant behind them.
-    // Anonymous loopback is read-only; the owner's terminal token (written at start) is a human.
-    const putAs = (headers: Record<string, string>) =>
-      fetch(`${base}/pe/scope/t1`, {
-        method: "PUT",
-        headers: { "content-type": "application/json", ...headers },
-        body: JSON.stringify({ targets: [], expectedRevision: 0 }),
-      });
-    const anonymous = await putAs({});
-    expect(anonymous.status).toBe(403);
-    expect(await anonymous.json()).toMatchObject({ error: { code: "context.missing" } });
-    expect(await (await putAs({ "x-pe-context": "forged" })).json()).toMatchObject({
-      error: { code: "context.unknown" },
-    });
     const terminal = readFileSync(
       hostContextTokenPath(hostOwnership.rootPath, hostOwnership.serviceName),
       "utf8",
     );
-    const put = await putAs({ "x-pe-context": terminal });
-    expect(await put.json()).toMatchObject({ ok: true, head: { revision: 1 } });
     const resources = await fetch(
-      `${base}/pe/resources?keys=${encodeURIComponent(JSON.stringify([{ kind: "thread-head", thread: "t1" }]))}`,
+      `${base}/pe/resources?keys=${encodeURIComponent(JSON.stringify([{ kind: "thread-pointers", thread: "t1" }]))}`,
     );
     const reader = resources.body!.getReader();
     const frame = new TextDecoder().decode((await reader.read()).value);
     await reader.cancel();
     expect(JSON.parse(frame.slice(frame.indexOf("data: ") + 6))).toMatchObject({
       kind: "snapshot",
-      value: { targets: [], revision: 1, pointers: [] },
+      value: { threadId: "t1", pointers: [] },
     });
     const routeList = await fetch(`${base}/pe/route-state`);
     expect(routeList.status).toBe(200);
@@ -233,7 +217,6 @@ test("one admitted content snapshot publishes exact skill bytes and retains froz
         moveState: async () => false,
         setState: async () => {},
       },
-      heads: { observe: () => () => {} },
       capabilityCatalog: { read: async () => catalog },
       contributionRead: content.member,
     });
@@ -342,7 +325,6 @@ test("HTTP catalog limits never transport canonical per-element holdings", async
     });
     const routes = createPeRoutes({
       registrations: [],
-      heads: { observe: () => () => {} },
       store: {
         getState: async () => null,
         ...memoryLanding(),

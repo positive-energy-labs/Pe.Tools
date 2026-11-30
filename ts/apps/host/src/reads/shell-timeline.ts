@@ -138,7 +138,10 @@ export function projectShellTimeline(
   const runPhases = new Map<string, ShellTimelineEvent["kind"]>();
   for (const entry of entries) {
     const { event } = entry;
-    if (event.kind === "receipt" && event.receipt.body.kind === "action") {
+    if (event.kind === "receipt" && event.receipt.body.kind === "document-read") {
+      const { target, run } = event.receipt.body;
+      if (target.key === document) receiptRuns.add(runKey(run));
+    } else if (event.kind === "receipt" && event.receipt.body.kind === "action") {
       const { receipt } = event;
       const action = event.receipt.body.value;
       const hold = receiptHold(action);
@@ -198,11 +201,7 @@ export function projectShellTimeline(
   for (const { view, stale } of sessions) {
     for (const [index, run] of view.runs.entries()) {
       // A queued run has no start, so it has no span yet.
-      if (
-        !run.startedAt ||
-        !(run.documentKeys?.includes(document) || receiptRuns.has(runKey(run.ref)))
-      )
-        continue;
+      if (!run.startedAt || !receiptRuns.has(runKey(run.ref))) continue;
       events.push({
         kind: "pea-run",
         lane: "pea",

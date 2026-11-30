@@ -10,7 +10,7 @@ import { runSdkBoundary, sdkSession, SdkSession } from "./sdk-session.ts";
 
 type DocumentSelection = DocumentKey | (DocumentActTarget & { session?: string });
 
-export async function documentScope(
+async function documentScope(
   bridge: RevitBridge["Service"],
   target: DocumentSelection,
 ): Promise<

@@ -604,8 +604,7 @@ const ToolCallPart = memo(
     const detail = toolDetail(call);
     const tone = failed ? "failed" : running ? "active" : "";
     const { result, proposed, action, diagram } = callRecords(call);
-    // What the run actually touched: the Scope revision it was admitted under and the session and
-    // document the host resolved to. Read from the result, so it is evidence, not intent.
+    // The result names the resolved session and document. Older tool results carry their revision.
     const ran = readRecord(result);
     const ranTarget = readRecord(ran?.target);
     const revision = typeof ran?.revision === "number" ? ran.revision : undefined;

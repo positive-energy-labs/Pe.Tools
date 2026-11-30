@@ -64,7 +64,6 @@ const sources = (census: { failing: boolean }): PromiseMachineSources => ({
     apply: async () => update,
   },
   share: unavailableShare,
-  targets: { targets: () => [], subscribe: () => () => {} },
 });
 
 test("a Machine sampling tick moves only the sample; an actionable change moves the revision once", async () => {
@@ -172,7 +171,7 @@ effectTest(
             expect(vi.mocked(buildRuns)).toHaveBeenCalledTimes(1);
             // One commit carries the new frame and the rows built for it.
             expect(project).toHaveBeenCalledTimes(1);
-            const [, { rows, Machine: frame }] = project.mock.calls[0]!;
+            const [{ rows, Machine: frame }] = project.mock.calls[0]!;
             expect(frame?.kind).toBe("success");
             expect(rows).toEqual(vi.mocked(buildRuns).mock.results[0]!.value);
             const after = shell.read();
