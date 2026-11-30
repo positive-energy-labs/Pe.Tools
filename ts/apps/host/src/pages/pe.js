@@ -881,9 +881,10 @@
       report();
     });
     // Every popover, not only those whose toggle event has arrived (the browser queues it): hiding a closed one is a
-    // no-op.
+    // no-op. HTML elements only: a stray `popover` attribute on SVG has no hidePopover and must not stop the sweep.
     addEventListener("blur", () => {
-      for (const el of document.querySelectorAll("[popover]")) el.hidePopover();
+      for (const el of document.querySelectorAll("[popover]"))
+        if (el instanceof HTMLElement) el.hidePopover();
     });
     let sizes; // made at the first open popover: a Page that never opens one needs none
     document.addEventListener(

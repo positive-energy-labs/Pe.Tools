@@ -80,7 +80,8 @@ test("blur closes a popover whose toggle has not arrived, and a toggle-open whil
   // shown after the Page lost focus.
   for (const order of ["before", "after", "refocused", "unfocused"] as const) {
     const { window } = new JSDOM(
-      '<meta name="pe-native-view" content="admitted" data-surface="revit-strip"><div id="menu" popover="manual"></div>',
+      // review-popover-7 #1: a stray `popover` attribute on SVG (no hidePopover) must not stop the blur sweep.
+      '<meta name="pe-native-view" content="admitted" data-surface="revit-strip"><svg popover="manual"></svg><div id="menu" popover="manual"></div>',
       {
         url: "http://127.0.0.1:5180/pages/toolbar/?target=A&session=S1",
         runScripts: "outside-only",

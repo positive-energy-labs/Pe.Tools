@@ -106,8 +106,9 @@ internal sealed class StripPopover {
     // windows takes its keyboard (seen live in Revit 2025), so a Page that held it before the move gets it back through
     // `keepFocus`, which never takes the OS foreground; if it cannot, the lift is refused.
     // Each focus check is instantaneous: the keyboard can leave just after the last one, and Apply still answers
-    // Lifted. That is by design (level-triggered, eventually consistent): the host subscribes the Page's LostFocus
-    // before the move, so a loss after the last check drops the lift from that handler.
+    // Lifted. That is by design (level-triggered, eventually consistent): the host's `place` moves the WebView and then
+    // subscribes the Page's LostFocus, before the final keyboard check, so a loss after that check drops the lift from
+    // that handler.
     internal static Outcome Apply(double height, bool onScreen, Func<bool> holdsKeyboard, Func<double, bool> place,
         Func<bool> keepFocus, Action drop) {
         var outcome = height <= StripHeight ? Outcome.Fits
