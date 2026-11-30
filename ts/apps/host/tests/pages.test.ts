@@ -12,14 +12,12 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { normalizePeError } from "@pe/host-contracts/pe-api";
 import {
-  emptyThreadHead,
   pageTargetReadingSchema,
   routeAddress,
   type Caller,
   basisSchema,
   type DocumentActTarget,
   type PageTargetReading,
-  type ThreadHead,
 } from "@pe/agent-contracts";
 import {
   createPagesHandler,
@@ -638,26 +636,8 @@ describe("pages", () => {
         },
       ],
     });
-    let heads: Record<string, ThreadHead> = {};
-    /** A head whose one target a human added. */
-    const grantedHead = (lifetime: DocumentActTarget): ThreadHead => ({
-      targets: [
-        {
-          request: { kind: "document", key: lifetime.key },
-          admission: {
-            lifetime,
-            revision: 4,
-            at: new Date().toISOString(),
-            via: "local",
-          },
-        },
-      ],
-      revision: 4,
-    });
     afterEach(() => {
-      heads = {};
       bindControl({
-        heads: null,
         acquired: () => null,
         acquiredSession: () => null,
         pagePin: undefined,
@@ -666,7 +646,6 @@ describe("pages", () => {
     /** `peaSession`: every document there is one Pea acquired. */
     const bind = (peaSession?: string) =>
       bindControl({
-        heads: (thread) => heads[thread] ?? emptyThreadHead,
         acquired: (ref) => (ref.fence.incarnationId === peaSession ? `acq-${peaSession}` : null),
         acquiredSession: (session) => (session === peaSession ? `acq-${peaSession}` : null),
       });
@@ -781,64 +760,14 @@ describe("pages", () => {
       expect(await response.json()).toMatchObject({
         refusal: { code: "page.unbound", door: "/pages/todo/act" },
         message:
-          "Refused at /pages/todo/act: this Page has no target. Bind it to a thread or pin a document from the chip.",
+          "Refused at /pages/todo/act: this Page has no target. Pin a document from the chip.",
         notDispatched: true,
       });
       expect(forwarded).toEqual([]);
     });
 
-    it("a thread binding writes the documents a human added to that thread, and only those", async () => {
-      bind();
-      const { page, as, forwarded } = await host([session("S1")]);
-      expect(
-        (await as(human).put("/pe/pages/todo/binding", { kind: "thread", thread: "t1" })).status,
-      ).toBe(200);
-      // The thread targets the document with no human admission (a fork copied it).
-      heads.t1 = {
-        targets: [{ request: { kind: "document", key: docA }, admission: null }],
-        revision: 2,
-      };
-      const ungranted = await page.post("/pages/todo/act", { key: "revit.context.lens" });
-      expect(ungranted.status).toBe(403);
-      expect(await code(ungranted)).toEqual(
-        expect.objectContaining({ code: "grant.required", door: "/pages/todo/act" }),
-      );
-      expect(forwarded).toEqual([]);
-      heads.t1 = grantedHead(lifeA);
-      const granted = await page.post("/pages/todo/act", { key: "revit.context.lens" });
-      expect(granted.status).toBe(202);
-      // `/actions` admitted the minted page under the binding: the receipt names the page, the basis the grant.
-      expect(await granted.json()).toMatchObject({
-        caller: { kind: "page", page: "page:@pages/todo" },
-        basis: { kind: "grant", thread: "t1", headRevision: 4, lifetime: lifeA },
-      });
-      expect(forwarded[0]!.body).toMatchObject({
-        key: "revit.context.lens",
-        target: { kind: "document", key: docA },
-      });
-      // A catalog row's `op:` key (what pe.find answers) runs as the bare operation.
-      await page.post("/pages/todo/act", { key: "op:revit.context.lens" });
-      await page.post("/pages/todo/call", { key: "op:revit.context.summary" });
-      expect(forwarded.slice(1).map((one) => one.body.key)).toEqual([
-        "revit.context.lens",
-        "revit.context.summary",
-      ]);
-      const reading = (await (await page.get("/pages/todo/target")).json()) as PageTargetReading;
-      expect(reading).toMatchObject({
-        page: "page:@pages/todo",
-        binding: { kind: "thread", thread: "t1" },
-        document: { key: docA, title: "Project A MEP" },
-        write: { kind: "thread", thread: "t1" },
-      });
-      // ADR 0060: the page's document (`pe.doc`) is its key and title, never a session or openId.
-      expect(reading.document).toEqual({ key: docA, title: "Project A MEP" });
-    });
-
-    it("the page-target Reading serves the target now, and again when the binding or a head moves", async () => {
-      let headMoved = () => {};
+    it("the page-target Reading serves the target now, and again when the binding moves", async () => {
       bindControl({
-        heads: (thread) => heads[thread] ?? emptyThreadHead,
-        subscribeHeads: (notify) => ((headMoved = notify), () => (headMoved = () => {})),
         acquired: () => null,
         acquiredSession: () => null,
       });
@@ -850,16 +779,12 @@ describe("pages", () => {
         ),
       );
       await expect.poll(() => seen).toEqual([["none", "read"]]);
-      await as(human).put("/pe/pages/todo/binding", { kind: "thread", thread: "t1" });
+      await as(human).put("/pe/pages/todo/binding", { kind: "pinned", key: docA });
       // The thread has no document yet: the binding is named, and nothing is writable.
-      await expect.poll(() => seen.at(-1)).toEqual(["thread", undefined]);
-      heads.t1 = grantedHead(lifeA);
-      headMoved();
-      await expect.poll(() => seen.at(-1)).toEqual(["thread", "thread"]);
+      await expect.poll(() => seen.at(-1)).toEqual(["pinned", "human"]);
       // Released: nothing more is served, and the head store is no longer followed.
       stop();
       const served = seen.length;
-      headMoved();
       await as(human).put("/pe/pages/todo/binding", {
         kind: "pinned",
         key: docA,
@@ -902,8 +827,7 @@ describe("pages", () => {
       expect(unbound.status).toBe(403);
       expect(await code(unbound)).toMatchObject({ code: "page.unbound" });
       expect(forwarded).toEqual([]);
-      heads.t1 = grantedHead(lifeA);
-      await as(human).put("/pe/pages/ducts--tour/binding", { kind: "thread", thread: "t1" });
+      await as(human).put("/pe/pages/ducts--tour/binding", { kind: "pinned", key: docA });
       // A page-sent selector or bundle never names the target or the bytes.
       const ran = await act("script:@ducts/src/Census.cs", {
         permissionMode: "ReadOnly",
@@ -914,7 +838,7 @@ describe("pages", () => {
       expect(ran.status, await ran.clone().text()).toBe(202);
       expect(await ran.json()).toMatchObject({
         caller: { kind: "page", page: "page:@ducts/pages/tour" },
-        basis: { kind: "grant", thread: "t1", lifetime: lifeA },
+        basis: { kind: "person-pin", page: "page:@ducts/pages/tour", lifetime: lifeA },
       });
       const body = forwarded[0]!.body as {
         key: string;
@@ -1258,9 +1182,7 @@ describe("pages", () => {
       expect(await code(await put(pea("t9"), { kind: "pinned", key: docA }))).toMatchObject({
         code: "page.binding-not-yours",
       });
-      expect(await code(await put(pea("t9"), { kind: "thread", thread: "t9" }))).toMatchObject({
-        code: "page.binding-not-yours",
-      });
+      expect((await put(pea("t9"), { kind: "thread", thread: "t9" })).status).toBe(400);
       expect(await code(await page.put("/pe/pages/todo/binding", { kind: "none" }))).toMatchObject({
         code: "human.only",
       });
@@ -1283,15 +1205,14 @@ describe("pages", () => {
         boundBy: { default: "agent" },
         pinLifetimes: {},
       });
-      expect((await put(human, { kind: "thread", thread: "t1" })).status).toBe(200);
+      expect((await put(human, { kind: "pinned", key: docA })).status).toBe(200);
       expect((await put(human, { kind: "thread" })).status).toBe(400);
     });
 
     it("a Pea or MCP context cannot borrow a page's doors", async () => {
       bind();
       const { as, forwarded } = await host([session("S1")]);
-      await as(human).put("/pe/pages/todo/binding", { kind: "thread", thread: "t1" });
-      heads.t1 = grantedHead(lifeA);
+      await as(human).put("/pe/pages/todo/binding", { kind: "pinned", key: docA });
       expect(await code(await as(pea("t2")).post("/pages/todo/act", { key: "k" }))).toMatchObject({
         code: "page.binding-not-yours",
       });
@@ -1309,13 +1230,13 @@ describe("pages", () => {
     const resolved = {
       page: "page:@pages/todo",
       slot: "default",
-      binding: { kind: "thread", thread: "t1-abcdef-123" },
+      binding: { kind: "pinned", key: fixtureDocumentKey("s1/d1") },
       resolution: {
         kind: "resolved",
         target: { kind: "document", key: fixtureDocumentKey("s1/d1") },
       },
       document: { key: fixtureDocumentKey("s1/d1"), title: "Project A MEP" },
-      write: { kind: "thread", thread: "t1-abcdef-123" },
+      write: { kind: "human" },
     };
     type Answer = (url: URL, init: RequestInit) => Response | Promise<Response> | undefined;
     /** The served bytes in a page at `/pages/todo/`, with fetch and EventSource recorded and the host's answers. */
@@ -2223,7 +2144,7 @@ describe("pages", () => {
 
     it("pe.do acts through the page door and shows the host's refusal word for word", async () => {
       const said =
-        "Refused at /pages/todo/act: this Page has no target. Bind it to a thread or pin a document from the chip.";
+        "Refused at /pages/todo/act: this Page has no target. Pin a document from the chip.";
       const { pe, sent, body } = await page((url) =>
         url.pathname === "/pages/todo/call"
           ? Response.json({ error: "mutation", notDispatched: true }, { status: 409 })

@@ -1,8 +1,7 @@
 /**
- * Element ids Pea writes in a turn's prose, linked only to what the host pinned for that turn. One
- * `turn.element-names` read per settled turn; the host derives the exact documents itself, so the
- * web sends ids, never targets. The answer freezes per turn: an id links only when it resolved to
- * exactly one element and every target pinned (`complete`); anything else stays plain text.
+ * Link element IDs to document lifetimes evidenced by the turn's tool calls. The web sends IDs
+ * once per settled turn and keeps the result for this browser session. An ID links when the host
+ * accounts for every touched lifetime and finds exactly one match.
  */
 import {
   TURN_ELEMENT_NAMES_LIMIT,

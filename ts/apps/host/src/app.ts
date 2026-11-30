@@ -29,7 +29,6 @@ import { RevitBridgeLive } from "./bridge.ts";
 import { contentHomesFound } from "./content-roots.ts";
 import { makeCallRoute } from "./call-route.ts";
 import { capturesRoute, PictureCaptureStore } from "./captures-route.ts";
-import { bindControl } from "./control.ts";
 import { Refused } from "@pe/host-internal/refused";
 
 import { demoRoutes } from "./demo-owner.ts";
@@ -342,7 +341,6 @@ function liveHttpLive(options: HttpLiveOptions) {
     });
   const devices =
     options.devices ?? createDevices(devicesKind.in(hostState(), hostOwnership.serviceName));
-  bindControl({ deviceThread: (device) => devices.active(device).thread });
   const identity = Layer.unwrap(
     Effect.map(ReceiptExport, (telemetry) =>
       requestIdentityLayer({

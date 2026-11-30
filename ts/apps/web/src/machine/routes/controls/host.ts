@@ -7,7 +7,6 @@ export const reads = {
     return {
       machine: await ctx.read(resources.machine, { kind: "machine" }),
       recents: await ctx.read(resources.recents, { kind: "sdk", read: "recents" }),
-      threads: await ctx.read(resources.threads, { kind: "threads" }),
     };
   }),
 };

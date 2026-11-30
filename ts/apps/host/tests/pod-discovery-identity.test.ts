@@ -86,7 +86,6 @@ test.each(["Run.csx", "Helper.cs"])(
           moveState: async () => false,
           setState: async () => {},
         },
-        heads: { observe: () => () => {} },
         contributionRead: async (key, hash) => {
           await content.read();
           return content.member(key, hash);

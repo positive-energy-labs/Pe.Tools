@@ -27,11 +27,6 @@ const Phase = Schema.Union([RunPhase, Schema.Literal("idle")]);
 const optional = Schema.optionalKey;
 const DateTime = Schema.DateTimeUtcFromString;
 
-// Composer snapshots retain their public shape. A target here carries no write authority.
-const promptTarget = Schema.Struct({
-  request: Schema.Struct({ kind: Schema.Literal("document"), key: Schema.NonEmptyString }),
-  label: optional(Schema.String),
-});
 const mention = Schema.Struct({
   key: Schema.NonEmptyString,
   kind: Schema.Literals([
@@ -53,7 +48,13 @@ const mention = Schema.Struct({
   takenAt: Schema.String,
 });
 export const PeContext = Schema.Struct({
-  targets: optional(Schema.Array(promptTarget)),
+  viewer: optional(
+    Schema.Struct({
+      path: Schema.String.check(Schema.isMaxLength(1024)),
+      documentKey: optional(Schema.NonEmptyString.check(Schema.isMaxLength(4096))),
+      title: optional(Schema.String.check(Schema.isMaxLength(300))),
+    }),
+  ),
   mentions: optional(Schema.Array(mention)),
   workLinks: optional(Schema.Array(Schema.String)),
   skill: optional(Schema.NonEmptyString),
@@ -207,7 +208,6 @@ export const SessionView = Schema.Struct({
     Schema.Struct({
       ref: RunRef,
       phase: RunPhase,
-      documentKeys: optional(Schema.Array(Schema.NonEmptyString)),
       startedAt: optional(DateTime),
       endedAt: optional(DateTime),
       reason: optional(Schema.String),
@@ -216,7 +216,6 @@ export const SessionView = Schema.Struct({
   delivery: Delivery,
   items: Schema.Array(Item),
   olderItems: optional(Schema.Int),
-  latestTargets: PeContext.fields.targets,
   children: Schema.Array(
     Schema.Struct({
       ref: SessionRef,

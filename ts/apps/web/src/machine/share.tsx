@@ -118,16 +118,12 @@ export function ShareSettings({
           onCheckedChange={(allowed) => change(switchRemoteAdministration(allowed))}
         />
         <span className="text-ink-2">
-          A remote browser adds documents to threads only with remote administration on. Shared
-          Pages and captures can be viewed without remote administration.
+          Remote administration applies to paired browsers. Shared Pages and captures can be viewed
+          without remote administration.
         </span>
       </div>
       <ShareStatus machine={machine} />
-      <DeviceSettings
-        refusal={unavailable}
-        remoteUrl={share.state === "on" ? share.url : null}
-        allowRemoteAdministration={share.allowRemoteAdministration}
-      />
+      <DeviceSettings refusal={unavailable} remoteUrl={share.state === "on" ? share.url : null} />
       {error && (
         <div>
           <OutcomeLine kind="error" label="Tools couldn’t change sharing." />

@@ -100,7 +100,7 @@ export function witnessFactory(dependencies: FixtureDependencies) {
           doc: state.schema.parse({}),
         });
     }
-    const observe = observeResources(ws, { observe: () => () => {} });
+    const observe = observeResources(ws);
     const calls = new Map<string, number>();
     const inputs = new Map<string, unknown>();
     const connected = createWorkFeedClient(

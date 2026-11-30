@@ -30,7 +30,7 @@ type Fake = {
   close: () => void;
 };
 
-const head = { kind: "thread-head", thread: "t1" } as const;
+const head = { kind: "thread-pointers", thread: "t1" } as const;
 const snapshot = (value: unknown) => ({
   data: JSON.stringify(
     readingFrameSchema.parse({ kind: "snapshot", key: readingKey(head), value }),
@@ -560,7 +560,7 @@ test("one frame publishes each resource's final snapshot only to its own changed
   });
   const first = vi.fn();
   const second = vi.fn();
-  const other = { kind: "thread-head", thread: "t2" } as const;
+  const other = { kind: "thread-pointers", thread: "t2" } as const;
   const release = readings.subscribe(head, first);
   const releaseOther = readings.subscribe(other, second);
   await Promise.resolve();
@@ -817,7 +817,7 @@ test("online replaces a socket that never reported its offline failure", async (
 
 test("retention evicts least-recent revisits, exempts mounted subjects, and refetches evictions", async () => {
   const { readings, sources, update } = owner();
-  const request = (thread: string) => ({ kind: "thread-head", thread }) as const;
+  const request = (thread: string) => ({ kind: "thread-pointers", thread }) as const;
   const emit = (thread: string, revision = 1) =>
     sources[0]!.onmessage!({
       data: JSON.stringify({

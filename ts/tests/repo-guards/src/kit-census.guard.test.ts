@@ -285,7 +285,6 @@ const RULES: Rule[] = [
         [WK + "scene/footnotes.tsx"]: "The reusable footnote layer writes citation focus and travel grace; delegated Subject markup owns hover.",
         "products/duct-systems/web/src/screen/inbox.tsx": "Issue dwell and subject-numbering ownership include expanded detail.",
         "machine/notice.tsx": "Reading a notice pauses expiry.",
-        "machine/bay.tsx": "Pointer chooses the file preview.",
         "workbench/lens/peek.tsx": "Travel funnel and linger timing keep the popover reachable.",
       }),
     ], cannotSee: "Event aliases, hit-test correctness and computed paint." },

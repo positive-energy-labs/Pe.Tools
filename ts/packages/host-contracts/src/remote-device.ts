@@ -11,11 +11,10 @@ export const deviceSessionSchema = z.strictObject({
   lastSeenAt: z.iso.datetime().nullable(),
   transports: z.array(deviceTransportSchema),
   login: z.string().optional(),
-  thread: z.string().nullable(),
 });
 export const deviceListingSchema = z.strictObject({
   environmentId: z.uuid(),
-  sessions: z.array(deviceSessionSchema.extend({ writes: z.boolean() })),
+  sessions: z.array(deviceSessionSchema),
 });
 export const pairingSchema = z.strictObject({
   environmentId: z.uuid(),

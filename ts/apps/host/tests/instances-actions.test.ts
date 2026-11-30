@@ -19,7 +19,6 @@ import { replayAnswer } from "./sdk-replay.ts";
 import { machineAcquisition, machineSessionAcquisition, unavailableShare } from "../src/machine.ts";
 import { detachedBridge, captureStore, machineOwner } from "./effect-test.ts";
 import { bindControl, mintContext } from "../src/control.ts";
-import type { ThreadHead } from "@pe/agent-contracts";
 import { docListArgv, type SessionObservation } from "@pe/host-contracts/pe-revit-contract";
 import { unreadLeg } from "../src/update-reader.ts";
 import { crossingOf, contextHeaders } from "./callers.ts";
@@ -348,7 +347,6 @@ async function setup(
     automatic: true,
   };
   const machine = machineOwner({
-    targets: { targets: () => [], subscribe: () => () => {} },
     actions: () => owner.list(),
     host: async () => {
       throw Error("not needed");
@@ -408,12 +406,11 @@ async function setup(
     ],
   });
   bindControl({
-    heads: null,
     acquired: machineAcquisition,
     acquiredSession: machineSessionAcquisition,
   });
   cleanup.push(async () => {
-    bindControl({ heads: null, acquired: () => null, acquiredSession: () => null });
+    bindControl({ acquired: () => null, acquiredSession: () => null });
   });
   let serial = 0;
   let bound = false;
@@ -469,29 +466,10 @@ const newRevit = (over: Record<string, unknown> = {}) => ({
 const keyOf = (id: string) => fixtureDocumentKey(`document-${id}`);
 const actOn = (id: string) => ({ key: keyOf(id), fence: fixtureFence({ openId: id }) });
 const rekeyedAct = { key: keyOf("rekeyed"), fence: fixtureFence({ openId, keyEpoch: 1 }) };
-const grantedLifetime = actOn(openId);
-/** A head whose one target a human added. */
-function grantHead(): ThreadHead {
-  return {
-    targets: [
-      {
-        request: { kind: "document", key: grantedLifetime.key },
-        admission: {
-          lifetime: grantedLifetime,
-          revision: 1,
-          at: new Date().toISOString(),
-          via: "local",
-        },
-      },
-    ],
-    revision: 1,
-  };
-}
 test.each(["stop", "restart", "reset"])(
   "Pea %s declares every affected document instead of widening a thread grant",
   async (verb) => {
     const f = await setup(() => ({ result: { state: "ok" } }));
-    bindControl({ heads: grantHead });
     f.census.documents = [openId, "b".repeat(32)];
     const row = await f.admit(
       `instances.${verb}`,
@@ -507,7 +485,6 @@ test.each(["stop", "restart", "reset"])(
   "D3 %s carries the grant when only its lifetime is present",
   async (verb) => {
     const f = await setup(() => ({ result: { state: "ok" } }));
-    bindControl({ heads: grantHead });
     const row = await f.admit(
       `instances.${verb}`,
       { session, ...(verb === "restart" ? {} : { unsaved: "keep" }) },
@@ -525,7 +502,6 @@ test.each(["stop", "restart"])(
   "D3 %s refuses the granted lifetime when the bridge does not attest SDK document identity",
   async (verb) => {
     const f = await setup(() => ({ result: { state: "ok" } }));
-    bindControl({ heads: grantHead });
     // Same string on both sides, but no marker: no join, no title/path fallback, no dispatch.
     f.census.identity = null;
     await expect(
@@ -1421,7 +1397,6 @@ test("a user document opened in Pea's Revit after admission refuses Pea's stop a
 const sdkDocument = actOn(openId);
 test("an agent save is one document crossing: the granted lifetime admits, another refuses", async () => {
   const f = await setup(() => ({ result: { state: "ok", document: { openId } } }));
-  bindControl({ heads: grantHead });
   f.census.documents = [openId, "b".repeat(32)];
   // A Save As: Pea's save in place over a project document is held (the guard tests below).
   const input = {
@@ -1617,7 +1592,6 @@ const guardSetup = async () => {
       ? { result: { id: "dev", state: "ok", phase: args[1] === "stop" ? "stopped" : "ready" } }
       : { result: { state: "ok", document: { openId } } },
   );
-  bindControl({ heads: grantHead });
   return f;
 };
 test.each(Object.keys(discardDoors))(

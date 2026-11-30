@@ -17,11 +17,6 @@ const decodeRoster = Schema.decodeUnknownOption(Schema.Array(SessionRow));
 const decodeSession = Schema.decodeUnknownOption(SessionView);
 const decodeItem = Schema.decodeUnknownOption(SessionItemUpdate);
 
-/** A reply keeps the document context the person last sent in this session. */
-export const sessionTargets = (session?: SessionView) =>
-  session?.latestTargets ??
-  session?.items.findLast((item) => item.kind === "user")?.context.targets;
-
 export function useSessionRoster() {
   const { reading, remote } = useEnvironmentReading({ kind: "agent-sessions" });
   const observed = previousOf(reading);
@@ -99,14 +94,12 @@ const family = Atom.family((session: SessionRef) =>
           const at = items.findIndex(({ ref }) => ref === item.ref);
           if (at >= 0) items[at] = item;
           else items.splice(Math.max(0, ordinal - (reading.observation.olderItems ?? 0)), 0, item);
-          const lastUser =
-            item.kind === "user" && items.findLast(({ kind }) => kind === "user") === item;
+          item.kind === "user" && items.findLast(({ kind }) => kind === "user") === item;
           publish({
             state: "ready",
             observation: {
               ...reading.observation,
               items,
-              ...(lastUser ? { latestTargets: item.context.targets } : {}),
             },
           });
           return;

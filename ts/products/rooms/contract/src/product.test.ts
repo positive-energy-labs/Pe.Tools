@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import {
-  address,
+  documentKeySchema,
   applyPatches,
   bindWork,
   message,
@@ -60,7 +60,7 @@ it("a partition intent without a plan key stays in Work and is refused before di
 // "(root) has unknown field view, loops, name, role", so it never learned the input lives in Work.
 it("a Work command's refusal of authored fields names the writeIntent cell they belong in", () => {
   const failed = commands["rooms.draw.preview"].input.safeParse({
-    work: { key: bindWork("rooms", address("C:/Models/rooms.rvt")), revision: 0 },
+    work: { key: bindWork("rooms", documentKeySchema.parse("C:/Models/rooms.rvt")), revision: 0 },
     view: FLOOR,
     loops: [polygon],
   });

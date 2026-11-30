@@ -1,4 +1,3 @@
-import type { SessionTargetRow } from "@pe/agent-contracts";
 import { isDeepStrictEqual } from "node:util";
 import type {
   DocumentActTarget,
@@ -6,7 +5,6 @@ import type {
   DocumentLineageEvent,
   OpenFence,
   PlacesFile,
-  ThreadHead,
   NavigationThread,
 } from "@pe/agent-contracts";
 import {
@@ -35,13 +33,8 @@ export type ShellRoster = Readonly<{
   lineage: readonly DocumentLineageEvent[];
 }>;
 type Threads = {
-  heads: readonly {
-    readonly id: string;
-    readonly head?: ThreadHead;
-    readonly session?: SessionTargetRow["session"];
-  }[];
   selected: string | null;
-  directory?: readonly NavigationThread[];
+  directory: readonly NavigationThread[];
 };
 type Shared = {
   places: PlacesFile;
@@ -78,7 +71,7 @@ type Options = {
 
 type MoveLineage = (
   moves: readonly DocumentLineageEvent[],
-  finish: (heads: Threads["heads"]) => void,
+  finish: () => void,
 ) => void | Promise<void>;
 
 const ok = <T>(value: T) => ({ kind: "success", value }) as const;
@@ -160,7 +153,7 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
       seen: shared.seen,
       delivery: { tray: false, looking: [] },
     }),
-    Threads: ok({ heads: [], selected: shared.selected }),
+    Threads: ok({ directory: [], selected: shared.selected }),
   };
   let cut = cutOf((domain) => makeFrame(domain, bases, outcomes[domain]));
   const subscribers = new Set<Subscriber>();
@@ -363,7 +356,7 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
       }
       case "select-thread": {
         const threads = value(cut.Threads.outcome);
-        if (act.thread !== null && !threads.heads.some((head) => head.id === act.thread))
+        if (act.thread !== null && !threads.directory.some((row) => row.id === act.thread))
           return refuse("missing");
         return {
           kind: "committed",
@@ -416,27 +409,19 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
       commit(update);
     },
     project(
-      heads: Threads["heads"],
       projection: Pick<Update, "Work" | "Machine"> & {
         rows: ShellRuns["rows"];
         delivery: ShellRuns["delivery"];
         directory: readonly NavigationThread[];
       },
     ) {
-      const targets = (entries: Threads["heads"]) =>
-        entries.map(({ id, head }) => [id, head?.targets]);
-      const moved = !isDeepStrictEqual(targets(value(cut.Threads.outcome).heads), targets(heads));
       const { Machine, Work, rows, delivery, directory } = projection;
       commit({
-        Machine:
-          Machine ??
-          (moved && cut.Machine.outcome.kind === "success"
-            ? { kind: "failure", error: "Machine census is awaiting the current thread targets" }
-            : undefined),
+        Machine,
         Work,
-        Threads: ok({ heads, selected: shared.selected, directory }),
+        Threads: ok({ selected: shared.selected, directory }),
         Runs: ok({
-          rows: moved ? rows.filter((row) => Machine || !row.key.startsWith("machine:")) : rows,
+          rows,
           delivered: shared.delivered,
           seen: shared.seen,
           delivery,
@@ -485,7 +470,7 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
       // Persist appends in host commit order, which also orders saves across SDK incarnations.
       const saveAs = [...(shared.saveAs ?? []), ...moves];
       const inventory = ok({ documents, sessions, saveAs });
-      const install = (heads: Threads["heads"] | undefined) => {
+      const install = () => {
         const inventoryMoved = !isDeepStrictEqual(inventory, cut.Inventory.outcome);
         const runs = value(cut.Runs.outcome);
         const dependent = inventoryMoved
@@ -523,22 +508,21 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
               inventoryMoved && cut.Work.outcome.kind === "success"
                 ? { kind: "failure", error: "Work census is awaiting the current inventory" }
                 : undefined,
-            Threads: heads ? ok({ ...value(cut.Threads.outcome), heads }) : undefined,
           },
           next,
           applied,
           roll,
         );
       };
-      if (!moves.length) return install(undefined);
+      if (!moves.length) return install();
       if (!relocate) throw Error("Save As lineage requires its durable store move");
       applyingLineage = true;
       emitRuntimeTrace(trace, () => ({ kind: "shell-lineage", applying: true }));
       let installed = false;
       try {
-        await relocate(moves, (heads) => {
+        await relocate(moves, () => {
           if (installed) throw Error("Lineage published more than once");
-          install(heads);
+          install();
           installed = true;
         });
         if (!installed) {

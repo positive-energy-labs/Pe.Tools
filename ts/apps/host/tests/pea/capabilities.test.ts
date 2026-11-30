@@ -13,8 +13,6 @@ import {
   documentRows,
   familiesRouteState,
   type CapabilityCatalog,
-  type ThreadHead,
-  emptyThreadHead,
 } from "@pe/agent-contracts";
 import {
   buildCapabilities,
@@ -150,24 +148,9 @@ test.each(["http", "stdio"])(
     const user = fixtureDocumentKey("you/a");
     const own = fixtureDocumentKey("pea/copy");
     const other = fixtureDocumentKey("you/b");
-    const head: ThreadHead = {
-      revision: 7,
-      targets: [
-        {
-          request: { kind: "document", key: user },
-          admission: {
-            lifetime: { key: user, fence: fixtureFence({ incarnationId: "you", openId: "a" }) },
-            revision: 7,
-            at: new Date().toISOString(),
-            via: "local",
-          },
-        },
-      ],
-    };
     bindControl({
       acquired: (ref) => (ref.key === own ? "acq-copy" : null),
       acquiredSession: (session) => (session === "pea" ? "acq-pea" : null),
-      heads: () => head,
     });
     const nativeOps = [
       ...ops,
@@ -240,10 +223,6 @@ test.each(["http", "stdio"])(
                 new Request(url, { method: req.method, headers, ...(body ? { body } : {}) }),
               ),
           );
-        if (url.pathname === "/pe/scope/self")
-          return identity.caller.kind === "pea"
-            ? Response.json({ thread: identity.caller.thread, ...head })
-            : Response.json({ error: "no thread" }, { status: 404 });
         if (url.pathname === "/pe/capabilities")
           return Response.json({
             at: new Date().toISOString(),
@@ -407,11 +386,6 @@ test.each(["http", "stdio"])(
       });
       expect(JSON.stringify(refused)).toContain("grant.context-cannot-hold");
       expect(writes).toEqual([]);
-      const moved = await call("target_set", {
-        add: { kind: "document", key: user },
-      });
-      expect(moved.isError).toBe(true);
-      expect(JSON.stringify(moved)).toContain("grant.required");
       const result = await call("pe_do", {
         key: "op:scripting.execute",
         target: { kind: "document", key: own },
@@ -473,9 +447,6 @@ test.each(["http", "stdio"])(
         ok: true,
       });
       expect(writes.at(-1)).toMatchObject({ target: { kind: "document", key: own } });
-      expect(head.targets.map((target) => target.request)).toEqual([
-        { kind: "document", key: user },
-      ]);
       expect(writes[0]).toMatchObject({
         basis: null,
         target: { kind: "document", key: other },
@@ -484,7 +455,7 @@ test.each(["http", "stdio"])(
       for (const client of clients) await client.close();
       await door.close();
       retireContext(peaToken);
-      bindControl({ heads: null, acquired: () => null, acquiredSession: () => null });
+      bindControl({ acquired: () => null, acquiredSession: () => null });
       backend.closeAllConnections();
       await new Promise<void>((resolve) => backend.close(() => resolve()));
     }
@@ -520,38 +491,14 @@ test("a cached catalog still reads the open documents fresh: a closed one is gon
 });
 
 type ExecutableTool = { execute?: (input: never, context: never) => Promise<unknown> };
-type Head = ThreadHead & { thread: string };
-const turn: Head = {
-  thread: "t1",
-  targets: [
+const run = (tool: ExecutableTool, input: unknown, thread = "t1") =>
+  withInvocationContext(
     {
-      request: { kind: "document", key: fixtureDocumentKey(address("C:\\Models\\A.rvt")) },
-      admission: null,
+      caller: { kind: "pea", context: `context-${thread}`, thread },
+      hostBaseUrl: process.env.PE_TOOLS_HOST_BASE_URL ?? "http://127.0.0.1:19999",
     },
-  ],
-  revision: 4,
-};
-/** A harness child's call: its context names the thread, and the host answers `/pe/scope/self`. */
-async function withHead<T>(head: Head, body: () => Promise<T>): Promise<T> {
-  const inner = globalThis.fetch;
-  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(input instanceof Request ? input.url : String(input));
-    return url.pathname === "/pe/scope/self"
-      ? Response.json({ ...emptyThreadHead, ...head })
-      : inner(input as string, init);
-  }) as typeof fetch;
-  const context = process.env.PE_CONTEXT;
-  process.env.PE_CONTEXT = `context-${head.thread}`;
-  try {
-    return await body();
-  } finally {
-    globalThis.fetch = inner;
-    if (context === undefined) delete process.env.PE_CONTEXT;
-    else process.env.PE_CONTEXT = context;
-  }
-}
-const run = (tool: ExecutableTool, input: unknown, head = turn) =>
-  withHead(head, () => tool.execute!(input as never, { agent: { toolCallId: "call-1" } } as never));
+    () => tool.execute!(input as never, { agent: { toolCallId: "call-1" } } as never),
+  );
 
 test.each([false, true])(
   "C2: Page reads preserve file declarations and pass the cursor, unopened=%s",
@@ -707,11 +654,7 @@ test("Pea discovers the sheet plan, decodes any route's handle, and previews a c
             root: peaRun,
           });
     });
-    const head: Head = {
-      thread: "t1",
-      revision: 1,
-      targets: [{ request: { kind: "document", key: f.target.key }, admission: null }],
-    };
+    const head = "t1";
     const discovery = (await run(peFind, { query: "sheet.plan", limit: 8 }, head)) as {
       matches: Array<{ key: string; description: string; input: unknown }>;
     };
@@ -799,18 +742,7 @@ test("a turn reads and writes route Work under the key it supplies (E2E-J1)", as
         })
       : Response.json({ error: "unknown route 'families'" }, { status: 404 });
   });
-  const open: Head = {
-    ...turn,
-    targets: [
-      {
-        request: {
-          kind: "document",
-          key: familiesWork.target,
-        },
-        admission: null,
-      },
-    ],
-  };
+  const open = "t1";
   try {
     const readArgs = {
       key: "route:families",
@@ -945,10 +877,7 @@ test("W0-1: a Pea undo on /fans steps the Ducts edit the fans read used", async 
         expectedRevision: 4,
         timeoutSeconds: 30,
       },
-      {
-        ...turn,
-        targets: [{ request: { kind: "document", key: fansWork.target }, admission: null }],
-      },
+      "t1",
     );
     expect(undone, JSON.stringify(undone)).toMatchObject({ ok: true });
     expect(reads[0]).toMatchObject({ read: "fans.roster", args: { target: ref } });
@@ -1017,7 +946,7 @@ test("pe_do and pe_read route Work use the same SDK document key", async () => {
     const read = (await run(
       peRead,
       { key: "route:families", target, timeoutSeconds: 30 },
-      turn,
+      "t1",
     )) as { ok: boolean };
     expect(read.ok).toBe(true);
     const edit = (await run(
@@ -1029,7 +958,7 @@ test("pe_do and pe_read route Work use the same SDK document key", async () => {
         timeoutSeconds: 30,
         input: { patches: [{ path: ["intent"], value: "x" }] },
       },
-      turn,
+      "t1",
     )) as { ok?: boolean; content?: string };
     expect(edit.content ?? "").not.toContain("no longer open");
     expect(edit.ok).toBe(true);
@@ -1071,7 +1000,7 @@ test("a linked catalog route dispatches through its declared transport whatever 
   expect(called[0]).toMatch(/reads\/value/);
 });
 
-test("ADR 0021: a thread with several targets still requires a key on each call", async () => {
+test("document calls require a key even with multiple documents open", async () => {
   fakeRuntimeHost("http://127.0.0.1:9");
   const dispatched: (string | null)[] = [];
   const work: URL[] = [];
@@ -1128,14 +1057,7 @@ test("ADR 0021: a thread with several targets still requires a key on each call"
     dispatched.push(decodeURIComponent(new Headers(init?.headers).get("x-pe-document-key") ?? ""));
     return Response.json({ done: true });
   });
-  const head: Head = {
-    thread: "t1",
-    revision: 2,
-    targets: ["a", "b"].map((name) => ({
-      request: { kind: "document" as const, key: fixtureDocumentKey(`C:/Models/${name}.rvt`) },
-      admission: null,
-    })),
-  };
+  const head = "t1";
   try {
     const key = "op:revit.catalog.loaded-families";
     expect(await run(peRead, { key, timeoutSeconds: 30 }, head)).toMatchObject({
@@ -1152,7 +1074,7 @@ test("ADR 0021: a thread with several targets still requires a key on each call"
         },
         head,
       ),
-    ).toMatchObject({ ok: true, revision: 2 });
+    ).toMatchObject({ ok: true });
     expect(dispatched).toEqual([fixtureDocumentKey("C:/Models/b.rvt")]);
     const route = { key: "route:families", timeoutSeconds: 30 };
     expect(await run(peRead, route, head)).toMatchObject({
@@ -1176,7 +1098,7 @@ test("ADR 0021: a thread with several targets still requires a key on each call"
         },
         head,
       ),
-    ).toMatchObject({ ok: true, revision: 2 });
+    ).toMatchObject({ ok: true });
     expect(
       await run(
         peDo,
@@ -1216,12 +1138,6 @@ test("ADR 0021: a thread with several targets still requires a key on each call"
     ]);
     expect(work.every((url) => !url.searchParams.has("open"))).toBe(true);
     expect(workWrites).toMatchObject([{ expectedRevision: 3 }, { expectedRevision: 3 }]);
-    expect(head.targets.map((entry) => entry.request)).toEqual(
-      ["a", "b"].map((name) => ({
-        kind: "document",
-        key: fixtureDocumentKey(`C:/Models/${name}.rvt`),
-      })),
-    );
     const lastWork = work.at(-1);
     connected = false;
     expect(await run(peRead, { ...route, target }, head)).toMatchObject({
@@ -1323,16 +1239,7 @@ test("explicit keys follow reopening; host and session reads need no document", 
     return Response.json({ done: true });
   });
   try {
-    const head: Head = {
-      thread: "t1",
-      targets: [
-        {
-          request: { kind: "document", key: project },
-          admission: null,
-        },
-      ],
-      revision: 4,
-    };
+    const head = "t1";
     const call = (input: unknown) => run(peRead, input, head);
     expect(
       await call({ key: "op:revit.catalog.loaded-families", timeoutSeconds: 30 }),
@@ -1343,14 +1250,14 @@ test("explicit keys follow reopening; host and session reads need no document", 
         timeoutSeconds: 30,
         target: { kind: "document", key: family },
       }),
-    ).toMatchObject({ ok: true, revision: 4 });
+    ).toMatchObject({ ok: true });
     expect(
       await call({
         key: "op:revit.catalog.loaded-families",
         documentKey: project,
         timeoutSeconds: 30,
       }),
-    ).toMatchObject({ ok: true, revision: 4 });
+    ).toMatchObject({ ok: true });
     openId = "a2";
     expect(
       await call({
@@ -1358,7 +1265,7 @@ test("explicit keys follow reopening; host and session reads need no document", 
         documentKey: project,
         timeoutSeconds: 30,
       }),
-    ).toMatchObject({ ok: true, revision: 4 });
+    ).toMatchObject({ ok: true });
     expect(
       await call({
         key: "op:family.look",
@@ -1663,10 +1570,7 @@ test("every document capability in the assembled catalog refuses an omitted key"
     reached.push(url.pathname);
     return Response.json({ error: "Unexpected execution" }, { status: 500 });
   });
-  const head: Head = {
-    ...turn,
-    targets: [{ request: { kind: "document", key: fixtureDocumentKey("sole") }, admission: null }],
-  };
+  const head = "t1";
   const documentRows = listed.capabilities.filter(
     ({ needs, principal }) =>
       needs !== "nothing" && needs !== "session" && principal.includes("pea"),

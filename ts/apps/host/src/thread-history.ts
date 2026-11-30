@@ -1,8 +1,13 @@
 import { DateTime, Schema } from "effect";
-import { SessionRow, type SessionRef, type SessionView } from "@pe/agent-contracts/pea-session";
+import {
+  isActiveRun,
+  SessionRow,
+  type SessionRef,
+  type SessionView,
+} from "@pe/agent-contracts/pea-session";
 import { z } from "zod";
 import { currentCaller } from "./control.ts";
-import { activeSession } from "./session-metadata.ts";
+
 import { sessionEvidence } from "./thread-export.ts";
 
 const querySchema = z
@@ -39,7 +44,7 @@ export function threadHistory(options: {
       .roster()
       .filter((row) => {
         const at = DateTime.toEpochMillis(row.updatedAt);
-        return at > Date.parse(since) && at <= Date.parse(before) && !activeSession(row);
+        return at > Date.parse(since) && at <= Date.parse(before) && !isActiveRun(row.phase);
       })
       .sort((a, b) => a.ref.localeCompare(b.ref));
     const page = <T>(values: readonly T[]) => ({

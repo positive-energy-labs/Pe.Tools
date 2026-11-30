@@ -1,6 +1,6 @@
+import { createJiti } from "jiti";
 import { canonicalRouteInput, type Machine, type MachineSession } from "@pe/agent-contracts";
 import type { ResourceObserver } from "@pe/runtime";
-import { createJiti } from "jiti";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { read } from "@pe/host-internal/reads/evaluator";
@@ -10,10 +10,6 @@ import { machineClock } from "../src/machine.ts";
 import { fixture, who } from "./host-read-graph.test-support.ts";
 
 // Run the web's launch plan without pulling its JSX project into the host's type check.
-const { EMPTY_DRAFT, launchPlan } = await createJiti(import.meta.url).import<{
-  EMPTY_DRAFT: object;
-  launchPlan(draft: object, machine: Machine, rows: readonly never[]): unknown;
-}>("../../web/src/machine/open-model.ts");
 const { BACKGROUND_BOOTING, CHECKOUT_HOT } = await createJiti(import.meta.url).import<{
   BACKGROUND_BOOTING: MachineSession;
   CHECKOUT_HOT: MachineSession;
@@ -52,7 +48,6 @@ async function openYears(years: Machine["revit"]["years"], error: string | null)
       send();
       return () => listeners.delete(send);
     }
-    if (reading.kind === "threads") publish({ kind: "snapshot", key: "threads", value: [] });
     if (reading.kind === "sdk" && reading.read === "recents") {
       const change = beforeRecents;
       beforeRecents = undefined;
@@ -153,21 +148,18 @@ async function openYears(years: Machine["revit"]["years"], error: string | null)
   };
 }
 
-const plan = (machine: Machine) =>
-  launchPlan({ ...EMPTY_DRAFT, doc: "C:/witness.rvt", target: "new" }, machine, []);
-
 test("an open tab reacquires its publication when the installed-year check recovers", async () => {
   const open = await openYears(null, "years leg timed out");
   try {
     const first = await open.read();
-    expect(plan(first.value.data.machine)).toMatchObject({ year: null, launch: null });
+    expect(first.value.data.machine.revit.years).toBeNull();
 
     open.pass([2025], null);
     expect(open.publication()?.state).toBe("refresh-needed");
     await open.nextEvent("refresh-needed");
     const next = await open.read();
     expect(next.version).toBeGreaterThan(first.version);
-    expect(plan(next.value.data.machine)).toMatchObject({ year: 2025, refusal: null });
+    expect(next.value.data.machine.revit.years).toEqual([2025]);
   } finally {
     await open.close();
   }

@@ -363,12 +363,6 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
     };
     let officeComposer: number;
     let browserPlaceId: string;
-    const headTargets = async (thread = CONVERSATION_THREADS.office) => {
-      const response = await fetch(url(`/pe/scope/${encodeURIComponent(thread)}`));
-      expect(response.ok).toBe(true);
-      const head = await response.json();
-      expect(head.targets, "reading saved Work must not arm a native target").toEqual([]);
-    };
     await step("standalone tool creates no conversation and remembers its own Place", async () => {
       const before = network.length;
       await p.open(url(`${seed.workUrl}&contextRadiusFt=${encodeURIComponent(seed.retainedPage)}`));
@@ -458,13 +452,11 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       expect(new URL(await p.url()).searchParams.get("thread")).toBe(CONVERSATION_THREADS.empty);
       expect(new URL(await p.url()).searchParams.get("contextRadiusFt")).toBe(seed.retainedPage);
       expect(await p.read("history.state.__peRouteTab.id")).toBe(browserPlaceId);
-      await headTargets(CONVERSATION_THREADS.empty);
       await pickThreadKeepingTool(CONVERSATION_THREADS.empty);
     });
     await step("thread press preserves the open tool, target, Page and Work", async () => {
       // The row label selects a conversation; only its separate Open Fans button resumes Work.
       await pickThreadKeepingTool(CONVERSATION_THREADS.office);
-      await headTargets(CONVERSATION_THREADS.office);
     });
     await step("settled prose batches its bare ids through the real names read", async () => {
       const names = () =>
@@ -539,7 +531,6 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         async () => /closed|reconnect|not open|choose.*document/i.test(await p.text()),
         "closed-document reconnect state",
       );
-      await headTargets();
       // Opening Work can fit Threads by folding the chat to its rail; reveal it before reading it.
       await revealComposer();
       receipt.coverage.draftAfterWork = {
@@ -647,7 +638,6 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         new URL(await p.url()).searchParams.get("contextRadiusFt"),
         "Find does not carry Fans' page fields into a different tool",
       ).toBeNull();
-      await headTargets(CONVERSATION_THREADS.office);
       await revealComposer();
       expect(await draft()).toBe(message);
       expect(await composerIdentity()).toBe(officeComposer);
@@ -699,7 +689,6 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       async () => {
         await pickThreadKeepingTool(CONVERSATION_THREADS.empty);
         await assertSelectedPlace(await currentPlaceId());
-        await headTargets(CONVERSATION_THREADS.empty);
       },
     );
     await step("pasted closed Work URL reads retained Work without native target", async () => {
@@ -735,7 +724,6 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         }
         return null;
       }, "pasted route acquires its actual retained Work through SSE");
-      await headTargets();
       expect(
         new URL(await p.url()).searchParams.get("contextRadiusFt"),
         "the same saved Place restores its route-local radius",
@@ -809,7 +797,6 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       await p.waitText("3 unfinished");
       expect(await p.count('[role="dialog"]')).toBe(0);
       await revealComposer();
-      await headTargets();
     });
     await step("36 second quiet continuity and immutable Work readback", async () => {
       await wait(2000);
@@ -892,7 +879,6 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         );
         await p.waitText("Work is kept, read-only, while its document is closed.");
         await p.waitText("3 unfinished");
-        await headTargets(CONVERSATION_THREADS.unsaved);
         expect(await workEvidence(seed.productHome)).toEqual(initial);
         receipt.coverage.unsaved = {
           target: request,
@@ -936,7 +922,6 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
               new URL(event.url).pathname === "/pe/agent-sessions/send",
           ),
       ).toHaveLength(1);
-      await headTargets(thread);
       expect(await workEvidence(seed.productHome)).toEqual(initial);
       receipt.coverage.firstSend = {
         thread,
@@ -1086,7 +1071,6 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         throw cause;
       }
       expect(new URL(await p.url()).searchParams.get("runs")).toBe(JSON.stringify("pod"));
-      await headTargets(thread);
       expect(await workEvidence(seed.productHome)).toEqual(initial);
       receipt.coverage.explicitPeaOpen = {
         thread,

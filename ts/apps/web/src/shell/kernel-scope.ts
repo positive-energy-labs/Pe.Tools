@@ -1,5 +1,5 @@
 import type { BridgeSessionListEntry } from "@pe/host-contracts/operation-types";
-import type { Machine, ExecutionTarget, Reading } from "@pe/agent-contracts";
+import type { ExecutionTarget, Reading } from "@pe/agent-contracts";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { createContext, useContext, useMemo, useRef, useSyncExternalStore } from "react";
 import {
@@ -43,8 +43,6 @@ export function useTargetReader() {
   return {
     target: (input: Parameters<ShellKernel["frame"]["target"]>[1]) =>
       shell ? shell.frame.target(shell.view, input) : { kind: "checking" as const },
-    draftTarget: (pin: string | undefined, machine: Machine | null) =>
-      shell ? shell.frame.draftTarget(shell.view, pin, machine) : null,
   };
 }
 

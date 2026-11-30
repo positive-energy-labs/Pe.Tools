@@ -299,9 +299,9 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
                   (applications, finish) => {
                     inventoryInput.committed = previous;
                     const moves = lineageWorkMoves(applications);
-                    return applyLineage(moves, (heads) => {
+                    return applyLineage(moves, () => {
                       inventoryInput.committed = sampled;
-                      finish(heads);
+                      finish();
                     });
                   },
                   rollover,

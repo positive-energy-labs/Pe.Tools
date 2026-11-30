@@ -5,7 +5,6 @@
  */
 import {
   documentKeySchema,
-  type SessionTargetRow,
   type Machine,
   type MachineSession,
   type Reading,
@@ -611,53 +610,3 @@ export const MACHINE_SEEDS = {
 } satisfies Record<string, Reading<Machine>>;
 
 export type MachineSeed = keyof typeof MACHINE_SEEDS;
-
-const thread = (
-  id: string,
-  title: string,
-  openId: string,
-  phase: SessionTargetRow["session"]["phase"],
-  updatedAt: string,
-): SessionTargetRow => ({
-  session: {
-    ref: id,
-    root: id,
-    title,
-    kind: "thread",
-    phase,
-    updatedAt,
-    archived: false,
-    pinned: false,
-    shelf: "active",
-    autoSettle: true,
-  },
-  head: {
-    targets: [
-      {
-        request: { kind: "document", key: documentKeySchema.parse(`fixture:${openId}`) },
-        label: title,
-        admission: null,
-      },
-    ],
-    revision: 3,
-  },
-});
-
-/** One thread on the person's document and two Pea jobs. */
-export const BAY_THREADS = [
-  thread(
-    "t-retag",
-    "Retag level 2 diffusers",
-    "18244-hospital",
-    "idle",
-    "2026-10-08T16:48:00.000Z",
-  ),
-  thread(
-    "t-schedules",
-    "Schedule cleanup L1-L4",
-    "22910-copy",
-    "running",
-    "2026-10-08T17:11:30.000Z",
-  ),
-  thread("t-hcb", "Build HCB family", "23377-hcb", "idle", "2026-10-08T16:20:00.000Z"),
-];

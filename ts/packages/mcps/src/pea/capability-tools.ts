@@ -39,15 +39,6 @@ import {
   resolveOpenDocument,
   type CapabilityIntent,
 } from "../shared/admission.ts";
-/**
- * The three doors plus the one Scope door.
- *
- * `pe_find` ranks the one capability catalog (no query → the map plus the connected sessions).
- * `pe_read` runs any row with `mutates: false`. `pe_do` runs any row. Two runners rather than one
- * so reads run freely and writes cross the host's write admission. Op calls may override their target without
- * changing the thread's targets, and every result carries `revision` (the Scope revision it ran under) and `target` (what the host actually
- * resolved to), so the transcript card shows what was touched, not what was typed.
- */
 import { createTool } from "../shared/tool.ts";
 import z from "zod";
 import {
@@ -65,11 +56,6 @@ import {
   declaredScriptRun,
   parseRouteKey,
   settingsRouteState,
-  putTargetResultSchema,
-  putTargetSchema,
-  threadHeadSchema,
-  headRequests,
-  targetKey,
   pageChoiceSchema,
   pageSlugOf,
   pageTargetReadingSchema,
@@ -77,7 +63,6 @@ import {
   type CapabilityCatalog,
   type DocumentRequest,
   type DocumentKey,
-  type ThreadHead,
 } from "@pe/agent-contracts";
 import {
   HostRpcCaller,
@@ -95,28 +80,10 @@ function base(): string {
 }
 export const peaHostBaseUrl = base;
 
-/** The thread head's default Target request; null when the thread names no document. */
 type Target = DocumentRequest | null;
 
 /** A request carries no evidence of which session answered. */
 const unresolvedTarget = (): ResolvedTarget => ({ session: null });
-
-/** A thread's head as a tool reads it. */
-export type Scope = ThreadHead & { thread: string };
-
-/** The live head of this caller's own thread (`/pe/scope/self`); none outside a harness context. */
-export async function scopeOf(): Promise<Scope | null> {
-  const caller = invocationContext()?.caller;
-  if (caller?.kind === "external-mcp" && !caller.device) return null;
-  if (!carriesCallerContext()) return null;
-  const response = await createPeClient(base(), fetch).response("scope.get", {
-    params: { id: "self" },
-  });
-  if (response.status === 404) return null;
-  const body = (await response.json()) as { thread?: unknown };
-  if (typeof body.thread !== "string") return null;
-  return { thread: body.thread, ...threadHeadSchema.parse(body) };
-}
 
 /** Explicitly ask the browser showing this conversation to open a tool, then acquire that render. */
 async function openToolTab(
@@ -170,21 +137,6 @@ async function openToolTab(
   };
 }
 
-/** Display the thread's sole target in discovery. */
-export const soleTarget = (targets: readonly DocumentRequest[]): Target =>
-  targets.length === 1 ? targets[0]! : null;
-
-/** Discovery includes the thread's current context. */
-async function targetOf(): Promise<{
-  target: Target;
-  targets: DocumentRequest[];
-  revision: number;
-}> {
-  const turn = await scopeOf();
-  const targets = turn ? headRequests(turn) : [];
-  return { target: soleTarget(targets), targets, revision: turn?.revision ?? 0 };
-}
-
 async function routeWorkScope(
   target: DocumentRequest,
 ): Promise<{ query: string; target: ResolvedTarget }> {
@@ -214,10 +166,7 @@ export const peFind = createTool({
     limit: z.number().int().min(1).max(50).default(8),
   }),
   execute: async (input) => {
-    const { target, targets, revision } = await targetOf();
-    const catalog = await readCatalog(target, undefined, {
-      documentKey: target?.key,
-    });
+    const catalog = await readCatalog();
     if ("isError" in catalog) return catalog;
     // A human-only row is the person's press, never Pea's move: it is not offered at all.
     const principal = invocationContext()?.caller?.kind ?? "pea";
@@ -228,12 +177,8 @@ export const peFind = createTool({
     if (!filtered)
       return {
         at: catalog.at,
-        target,
-        targets,
-        revision,
         bridgeSessionId: catalog.bridgeSessionId,
         machine: catalog.machine,
-        defaultDocument: target?.key ?? null,
         sources: catalog.sources,
         source: peSourceTree(),
         diagnostics: catalog.diagnostics,
@@ -328,7 +273,7 @@ const peDoInputSchema = z
 export const peRead = createTool({
   id: "pe_read",
   description:
-    "Run one capability that does not mutate: an op: row with mutates false, a route: document read, a skill: body, or a doc: row's mention (its document key and custody, read now), or a recent: row's mention (its path, year and the openWith source that opens it). Refuses mutating rows with a hint to use pe_do. Split from pe_do so reads never wait on an approval prompt. Runs under this thread's Scope; the result names the revision and the resolved target.",
+    "Run one capability that does not mutate: an op: row with mutates false, a route: document read, a skill: body, or a doc: row's mention (its document key and custody, read now), or a recent: row's mention (its path, year and the openWith source that opens it). Refuses mutating rows with a hint to use pe_do. Split from pe_do so reads never wait on an approval prompt. The result names the resolved target.",
   inputSchema: runInputSchema,
   execute: (input, context) =>
     executeTool(input, context, (row) =>
@@ -412,7 +357,7 @@ async function executeTool(
     (input.target && (input.documentKey !== undefined || input.session !== undefined)) ||
     (input.session && !input.documentKey)
   )
-    return refuse(input.key, 0, "Use documentKey with optional session, or pass target.");
+    return refuse(input.key, "Use documentKey with optional session, or pass target.");
   if (input.documentKey)
     input = {
       ...input,
@@ -421,19 +366,15 @@ async function executeTool(
   const contribution = parseContributionKey(input.key);
   const requestId = input.actionId ?? requestIdentity(context);
   if (input.key.startsWith("op:")) {
-    let revision = 0;
     let target: ResolvedTarget = { session: null };
     let door: CapabilityIntent["door"] | undefined;
-    let scope: Scope | null | undefined;
     try {
       const key = input.key.slice(3);
       if (key === "family.temporary.acquire")
         throw Error("family.temporary.acquire has no turn-owned release on the harness lane.");
       let intent: CapabilityIntent | undefined;
       if (!replayOperations) {
-        scope = await scopeOf();
-        revision = scope?.revision ?? 0;
-        const catalog = await readCatalog(null, undefined, transportScope(input.target));
+        const catalog = await readCatalog(transportScope(input.target));
         if ("isError" in catalog) return catalog;
         const row = catalog.capabilities.find((row) => row.key === input.key);
         if (!row) throw Error(`Unknown capability '${input.key}'. Find keys with pe_find.`);
@@ -456,8 +397,6 @@ async function executeTool(
           ...transportScope(input.target),
           resolveTarget: async ({ needs, door: selectedDoor }) => {
             door = selectedDoor;
-            if (scope === undefined) scope = await scopeOf();
-            revision = scope?.revision ?? 0;
             const selected = await operationTarget(needs, input.target);
             target = { session: selected.bridgeSessionId ?? null };
             return selected;
@@ -473,7 +412,6 @@ async function executeTool(
           (action ? action.state === "succeeded" : (call?.ok ?? true)),
         key: input.key,
         kind: "op",
-        revision,
         target: action ? receiptTarget(action) : (call?.resolvedTarget ?? target),
         result:
           key === "scripting.execute"
@@ -502,7 +440,7 @@ async function executeTool(
     } catch (error) {
       const refusal = refusalSchema.safeParse((error as { refusal?: unknown })?.refusal).data;
       return {
-        ...refuse(input.key, revision, refusal ? JSON.stringify({ refusal }) : message(error)),
+        ...refuse(input.key, refusal ? JSON.stringify({ refusal }) : message(error)),
         ...(refusal ? { refusal } : {}),
       };
     }
@@ -551,24 +489,21 @@ async function executeTool(
       };
     }
   }
-  const scope = await scopeOf();
-  const revision = scope?.revision ?? 0;
   if (/^(pod|script|page|skill|member):/.test(input.key) && !contribution)
     return refuse(
       input.key,
-      revision,
       "Legacy or malformed contribution key; obtain a canonical key with pe_find.",
     );
   if (contribution?.kind === "member" && replayOperations)
-    return refuse(input.key, revision, "Members are read/mention-only and cannot execute.");
-  const catalog = await readCatalog(null, undefined, transportScope(input.target));
+    return refuse(input.key, "Members are read/mention-only and cannot execute.");
+  const catalog = await readCatalog(transportScope(input.target));
   if ("isError" in catalog) return catalog;
   const found = catalog.capabilities.find((candidate) => candidate.key === input.key);
   const row =
     !replayOperations && (!found || found.kind === "document")
       ? readDocumentMention(catalog, input.key)
       : found;
-  if (row?.kind === "ambiguous") return refuse(input.key, revision, "ambiguous");
+  if (row?.kind === "ambiguous") return refuse(input.key, "ambiguous");
   if (!row && contribution?.kind === "member" && !replayOperations && !input.target) {
     const response = await createPeClient(base(), fetch).response("contributions.read", {
       query: { key: input.key },
@@ -577,19 +512,13 @@ async function executeTool(
     return {
       ok: response.ok,
       key: input.key,
-      revision,
       target: unresolvedTarget(),
       result,
     };
   }
   // TODO: docs/features/routes/LEDGER.md#s7-6f559ec645 with no Target, a row that needs a document is absent from the catalog and refuses as
   // "Unknown capability" instead of "no document" (ACP spike 2026-09-26, REPORT2.md reduced run).
-  if (!row)
-    return refuse(
-      input.key,
-      revision,
-      `Unknown capability '${input.key}'. Find keys with pe_find.`,
-    );
+  if (!row) return refuse(input.key, `Unknown capability '${input.key}'. Find keys with pe_find.`);
   const principal = invocationContext()?.caller?.kind ?? "pea";
   const caller = invocationContext()?.caller;
   const pairedOperation =
@@ -600,9 +529,8 @@ async function executeTool(
   if (principal === "anonymous" || (!row.principal.includes(principal) && !pairedOperation))
     return refuse(
       row.key,
-      revision,
       principal === "external-mcp"
-        ? "grant.context-cannot-hold: external MCP cannot run this capability until human pairing exists, including ReadOnly scripts."
+        ? "grant.context-cannot-hold: external MCP devices are read-only."
         : `'${row.key}' is human-only. Ask the user to press it in the ${row.title.split(":")[0]} workspace.`,
     );
   if (
@@ -613,14 +541,13 @@ async function executeTool(
       .strictObject({ after: z.number().int().nonnegative().optional() })
       .safeParse(coerceJsonObject(input.input)).success
   )
-    return refuse(row.key, revision, "pe_read reads a Page; use pe_do for an event or binding.");
+    return refuse(row.key, "pe_read reads a Page; use pe_do for an event or binding.");
   const refusal = gate(row);
-  if (refusal) return refuse(row.key, revision, refusal);
+  if (refusal) return refuse(row.key, refusal);
   // TODO: docs/features/routes/LEDGER.md#s7-eaaaf0f792 a temporary document needs an owner that releases it when the harness turn ends.
   if (row.key === "op:family.temporary.acquire")
     return refuse(
       row.key,
-      revision,
       "family.temporary.acquire has no turn-owned release on the harness lane.",
     );
   if (
@@ -632,24 +559,29 @@ async function executeTool(
   )
     return refuse(
       row.key,
-      revision,
       "Target overrides are supported by op: capabilities and document-owned route Work only.",
     );
   try {
     requireDocumentKey(row.needs, documentTarget(input.target)?.key);
-    const outcome = await dispatch(row, input, requestId, scope?.thread, catalog);
+    const caller = invocationContext()?.caller;
+    const outcome = await dispatch(
+      row,
+      input,
+      requestId,
+      caller?.kind === "pea" ? caller.thread : carriesCallerContext() ? "self" : undefined,
+      catalog,
+    );
     return {
       key: row.key,
       kind: row.kind,
-      revision,
       package: row.package,
       projection: row.projection,
       ...outcome,
     };
   } catch (error) {
     const refusal = refusalSchema.safeParse((error as { refusal?: unknown } | null)?.refusal).data;
-    if (refusal) return { ...refuse(row.key, revision, JSON.stringify({ refusal })), refusal };
-    return refuse(row.key, revision, message(error));
+    if (refusal) return { ...refuse(row.key, JSON.stringify({ refusal })), refusal };
+    return refuse(row.key, message(error));
   }
 }
 
@@ -1004,7 +936,7 @@ async function dispatch(
 
 /** Workspace Work and browser leases keep their own addressing contracts. */
 /**
- * Pea's Work value: doc, revision, handle and provenance as the host read them. The transport JSON
+ * Pea's Work value: doc, handle and provenance as the host read them. The transport JSON
  * Schema (74557 bytes against a 180-byte Work doc, Driver C13) stays out unless the read asks
  * `{schema: true}`; the host still validates every write against it.
  */
@@ -1278,15 +1210,14 @@ async function routeFetch(
 
 /** The one capability read: `GET /pe/capabilities`. Shared by the three doors and `pea host operations`. */
 export async function readCatalog(
-  target: Target = null,
-  hostBaseUrl?: string,
   scope: HostSessionScope = {},
+  hostBaseUrl?: string,
 ): Promise<CapabilityCatalog | { isError: true; content: string }> {
   let url = hostBaseUrl;
   try {
     url ??= base();
     const query = new URLSearchParams();
-    const documentKey = scope.documentKey ?? target?.key;
+    const { documentKey } = scope;
     if (documentKey) query.set("target", documentKey);
     if (scope.bridgeSessionId) query.set("session", scope.bridgeSessionId);
     if (scope.session) query.set("sdk", JSON.stringify(scope.session));
@@ -1305,9 +1236,9 @@ export async function readCatalog(
   }
 }
 
-/** A refusal preserves the revision without claiming a resolved session. */
-function refuse(key: string, revision: number, content: string) {
-  return { isError: true, ok: false, key, content, revision, target: unresolvedTarget() };
+/** A refusal carries no resolved session. */
+function refuse(key: string, content: string) {
+  return { isError: true, ok: false, key, content, target: unresolvedTarget() };
 }
 
 function requestIdentity(context: unknown): string {
@@ -1321,62 +1252,6 @@ function requestIdentity(context: unknown): string {
   if (mcpId !== undefined && String(mcpId).trim()) return String(mcpId);
   return crypto.randomUUID();
 }
-
-export const targetSet = createTool({
-  id: "target_set",
-  description:
-    "Add or remove one of Pea's own documents in this thread's targets. Name an exact open lifetime Pea acquired (pe_find access kind pea names its acquisition), or a saved Address in a Revit Pea's acquisition started. Only the user adds or removes their own documents, from the composer. With exactly one target, later calls use it; with several, a call names one by exact per-call target. Calls resolve against the live inventory; a close or reopen never silently redirects. Without a bound thread, use exact per-call op targets. The new revision applies to the next call.",
-  inputSchema: z.object({
-    add: documentRequestSchema.optional(),
-    remove: documentRequestSchema.optional(),
-  }),
-  execute: async (input) => {
-    const turn = await scopeOf();
-    if (!turn)
-      return {
-        isError: true,
-        content:
-          "grant.required: target_set needs a bound thread to change its targets. External MCP clients write only Pea's own documents in this release; use an exact per-call target.",
-      };
-    const drop = new Set([input.add, input.remove].flatMap((t) => (t ? [targetKey(t)] : [])));
-    const body = putTargetSchema.parse({
-      targets: [
-        ...turn.targets
-          .filter((held) => !drop.has(targetKey(held.request)))
-          .map(({ request, label }) => ({ request, ...(label ? { label } : {}) })),
-        ...(input.add ? [{ request: input.add }] : []),
-      ],
-      expectedRevision: turn.revision,
-    });
-    const response = await createPeClient(base(), fetch).response("scope.set", {
-      params: { id: "self" },
-      body,
-    });
-    const wire = await response.json().catch((error) => {
-      console.error("capability-tools: asynchronous operation failed", error);
-      return null;
-    });
-    const answer: unknown = response.ok ? wire : wire?.error?.details;
-    const result = putTargetResultSchema.safeParse(answer).data;
-    // A host refusal (`grant.required`, `human.only`, `context.foreign-thread`) is returned in its own words.
-    if (!result)
-      return {
-        isError: true,
-        content:
-          (answer as { error?: string } | null)?.error ?? `target set failed (${response.status})`,
-      };
-    if (!result.ok)
-      return {
-        isError: true,
-        content: `The thread's targets are at revision ${result.head.revision}, not ${turn.revision}; they changed under you.`,
-      };
-    return {
-      head: result.head,
-      note: `The new targets (revision ${result.head.revision}) apply to the next call.`,
-    };
-  },
-});
-
 /**
  * A direct tool, not a catalog row: it mutates nothing in Revit, so it crosses no document grant
  * and no principal filter. The host stamps commit, install, thread and turn (owner ruling

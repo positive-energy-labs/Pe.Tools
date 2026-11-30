@@ -207,8 +207,8 @@ ActRefusal(input, cut) ==
                rev == IF input.key \in DOMAIN stored THEN stored[input.key].revision ELSE 0
            IN IF target # "" THEN target ELSE IF rev # input.expected THEN "stale-revision" ELSE ""
       [] input.kind = "select-thread" ->
-           LET heads == cut.Threads.outcome.value.heads
-           IN IF input.thread # JsonNull /\ ~\E i \in 1..Len(heads) : heads[i].id = input.thread
+           LET rows == cut.Threads.outcome.value.directory
+           IN IF input.thread # JsonNull /\ ~\E i \in 1..Len(rows) : rows[i].id = input.thread
               THEN "missing" ELSE ""
       [] input.kind = "see" ->
            LET runs == cut.Runs.outcome.value

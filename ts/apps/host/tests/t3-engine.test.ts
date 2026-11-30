@@ -34,7 +34,7 @@ import {
 import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
 import { ReadOwner } from "../src/builtin-inputs.ts";
 import { makeCallRoute } from "../src/call-route.ts";
-import { admitPage, callerOf, exchangeT3Context } from "../src/control.ts";
+import { callerOf, exchangeT3Context } from "../src/control.ts";
 import { attachRunBinding, type RunBindingEvent } from "../src/engine/run-binding.ts";
 import { RunRegistry } from "../src/run-registry.ts";
 import {
@@ -1148,82 +1148,7 @@ const workReceipt = (run: RunRef, root = run) =>
   });
 
 effectTest(
-  "a pinned T3 composer send admits only the chosen document to a thread-bound Page",
-  () =>
-    TestClock.withLive(
-      Effect.gen(function* () {
-        const inventory = sessionView({
-          sessionId: "fixture-revit",
-          connected: true,
-          state: {
-            openDocuments: [
-              { openId: "A", key: fixtureDocumentKey("document-a") },
-              { openId: "B", key: fixtureDocumentKey("document-b") },
-            ],
-          },
-        });
-        const [a, b] = inventory.state!.openDocuments;
-        const key = documentKeySchema.parse(a!.key);
-        const { engine, host } = yield* hostFixture(false, inventory);
-        const text = `fixture-write ${JSON.stringify({
-          key: bindWork("sample", key, "chosen-document"),
-          seed: { count: 1 },
-          expectedDocument: key,
-        })}`;
-        const headers = {
-          "content-type": "application/json",
-          [HOST_CONTEXT_HEADER]: host.terminal,
-        };
-        // The fixture reports ready before host provider registration returns to the send door.
-        yield* Effect.tryPromise(() =>
-          expect
-            .poll(async () => {
-              const response = await fetch(`${host.base}/pe/agent-settings`, { headers });
-              await response.text();
-              return response.status;
-            })
-            .toBe(200),
-        );
-        const sent = yield* Effect.tryPromise(async () => {
-          const response = await fetch(`${host.base}/pe/agent-sessions/send`, {
-            method: "POST",
-            headers,
-            body: JSON.stringify({
-              draftRevision: text,
-              text,
-              attachments: [],
-              context: { targets: [{ request: { kind: "document", key } }] },
-            }),
-          });
-          return Schema.decodeUnknownSync(SendOutcome)(await response.json());
-        });
-        if (!sent.ok) return yield* Effect.fail(sent);
-        const thread = sent.value.session;
-        const slot = { kind: "thread", thread } as const;
-        const target = (document: NonNullable<typeof a>) =>
-          ({
-            kind: "document",
-            key: documentKeySchema.parse(document.key),
-            fence: document.fence!,
-          }) as const;
-        expect(admitPage(slot, target(a!), "/pages/carriage/act")).toMatchObject({
-          kind: "grant",
-          thread,
-        });
-        expect(() => admitPage(slot, target(b!), "/pages/carriage/act")).toThrow(
-          expect.objectContaining({ problem: "grant.required" }),
-        );
-        const view = yield* waitView(engine, thread, (view) =>
-          view.runs.some(({ endedAt }) => endedAt !== undefined),
-        );
-        expect(toolReply(view, view.runs[0]!.ref)).toMatch(/"ok"\s*:\s*true/);
-      }),
-    ),
-  120_000,
-);
-
-effectTest(
-  "a busy send keeps the active document and an idle send updates it",
+  "a busy send refuses another turn and viewer context stays with the accepted message",
   () =>
     TestClock.withLive(
       Effect.gen(function* () {
@@ -1239,7 +1164,7 @@ effectTest(
             ],
           },
         });
-        const { host, engine, secret } = yield* hostFixture(false, inventory);
+        const { host, engine } = yield* hostFixture(false, inventory);
         const headers = {
           "content-type": "application/json",
           [HOST_CONTEXT_HEADER]: host.terminal,
@@ -1263,7 +1188,7 @@ effectTest(
                 text: `Keep running in ${key}`,
                 session,
                 attachments: [],
-                context: { targets: [{ request: { kind: "document", key } }] },
+                context: { viewer: { path: "/fans", documentKey: key } },
               }),
             });
             return Schema.decodeUnknownSync(SendOutcome)(await response.json());
@@ -1276,27 +1201,48 @@ effectTest(
             view.runs.some((run) => run.ref.turn === turn && run.phase === "running"),
           );
         yield* running(run.turn);
-        const defaultDocument = Effect.gen(function* () {
-          const { context } = yield* exchangeT3Context(secret, { kind: "shell", thread: session });
-          return yield* Effect.tryPromise(async () => {
-            const response = await fetch(`${host.base}/pe/scope/self`, {
-              headers: { [HOST_CONTEXT_HEADER]: context },
-            });
-            expect(response.status).toBe(200);
-            const scope = await response.json();
-            return scope.targets[0]?.request.key;
-          });
-        });
-        expect(yield* defaultDocument).toBe(a);
         expect(yield* send(b, session)).toMatchObject({ ok: false, refusal: "refused" });
-        expect(yield* defaultDocument).toBe(a);
+        expect((yield* engine.readSession(session)).items).toContainEqual(
+          expect.objectContaining({
+            kind: "user",
+            text: `Keep running in ${a}`,
+            context: { viewer: { path: "/fans", documentKey: a } },
+          }),
+        );
 
         expect(yield* engine.handle.cancel({ session, run })).toMatchObject({ ok: true });
         yield* waitView(engine, session, (view) => !view.delivery.busy);
+        const evidence = yield* engine.handle.send({
+          draftRevision: "viewer-evidence",
+          session,
+          text: "composer-evidence",
+          attachments: [],
+          context: { viewer: { path: "/fans", documentKey: a } },
+        });
+        if (!evidence.ok || !evidence.value.run) return yield* Effect.fail(evidence);
+        const evidenceView = yield* waitView(
+          engine,
+          session,
+          (view) => view.runs.at(-1)?.phase === "completed",
+        );
+        expect(evidenceView.items).toContainEqual(
+          expect.objectContaining({ kind: "user", text: "composer-evidence" }),
+        );
+        const reply = evidenceView.items.findLast((item) => item.kind === "assistant");
+        expect(reply?.kind === "assistant" && reply.text).toContain(
+          "Viewer at Send (read-only orientation",
+        );
+        expect(reply?.kind === "assistant" && reply.text).toContain(a);
         const second = yield* send(b, session);
         if (!second.ok || !second.value.run) return yield* Effect.fail(second);
         yield* running(second.value.run.turn);
-        expect(yield* defaultDocument).toBe(b);
+        expect((yield* engine.readSession(session)).items).toContainEqual(
+          expect.objectContaining({
+            kind: "user",
+            text: `Keep running in ${b}`,
+            context: { viewer: { path: "/fans", documentKey: b } },
+          }),
+        );
       }),
     ),
   120_000,
@@ -1464,7 +1410,7 @@ effectTest(
               session,
               attachments: [],
               context: {
-                targets: [{ request: { kind: "document" as const, key: timelineDocument } }],
+                viewer: { path: "/ops", documentKey: timelineDocument },
               },
             });
             const staged = yield* act(engine, "agent-session.stage-asset", {
@@ -1475,9 +1421,7 @@ effectTest(
             }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(StageAssetOutcome)));
             if (!staged.ok) return yield* Effect.fail(staged);
             const context = {
-              targets: [
-                { request: { kind: "document" as const, key: "fixture" }, label: "Fixture" },
-              ],
+              viewer: { path: "/ops", documentKey: timelineDocument },
               mentions: [
                 {
                   key: "fixture-document",
@@ -1577,19 +1521,14 @@ effectTest(
               const phase = view.runs.find(({ ref }) => ref.turn === run.turn)?.phase;
               return phase === "interrupted" || phase === "cancelled";
             });
-            // The Timeline's Pea lane reads this same view: the stopped run is a span, not a success.
-            const stoppedRow = projectShellTimeline(
-              timelineDocument,
-              [],
-              [],
-              [{ view: stopped }],
-            ).events.find((event) => event.kind === "pea-run" && event.run.turn === run.turn);
-            expect(stoppedRow).toMatchObject({
-              run,
+            expect(stopped.runs.find(({ ref }) => ref.turn === run.turn)).toMatchObject({
+              ref: run,
               phase: expect.stringMatching(/^(interrupted|cancelled)$/),
-              at: expect.any(Number),
-              endedAt: expect.any(Number),
+              endedAt: expect.anything(),
             });
+            expect(
+              projectShellTimeline(timelineDocument, [], [], [{ view: stopped }]).events,
+            ).toEqual([]);
             expect(facts).toContainEqual(
               expect.objectContaining({
                 kind: "run",

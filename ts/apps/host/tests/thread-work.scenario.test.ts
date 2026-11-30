@@ -17,7 +17,6 @@ test("explicit Pea opens travel live through world and cannot address another co
   const app = createPeRoutes({
     registrations: createRouteRegistrations(),
     store: fileRouteDocumentStore(stateFixture(root)),
-    heads: { observe: () => () => {} },
     observeHostResource: hostResourceObserver(),
   });
   const abort = new AbortController();
@@ -78,7 +77,7 @@ test("explicit Pea opens travel live through world and cannot address another co
     expect(foreignSet.status).toBe(403);
     // An unregistered name never reaches the view store: the host's registration gate refuses it.
     expect((await open("selected-chat", "acme-unregistered")).status).toBe(404);
-    const response = await open("selected-chat");
+    const response = await open("self");
     expect(response.status).toBe(200);
     const receipt = await response.json();
     expect((await next()).value).toEqual({

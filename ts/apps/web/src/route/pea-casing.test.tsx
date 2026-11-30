@@ -1,3 +1,4 @@
+import { withInvocationContext } from "@pe/runtime/context";
 // @vitest-environment jsdom
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
@@ -11,7 +12,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { emptyThreadHead, workFingerprintSchema } from "@pe/agent-contracts";
+import { workFingerprintSchema } from "@pe/agent-contracts";
 import { routeViewMountSchema, routeViewSchema } from "@pe/agent-contracts";
 import { machineFixture } from "../../../../packages/agent-contracts/tests/machine-fixture";
 import { ViewDeliveryBroker } from "@pe/runtime";
@@ -275,8 +276,6 @@ test.each([
       "http://127.0.0.1:19999",
     );
     const body = init?.body ? JSON.parse(String(init.body)) : {};
-    if (url.pathname === "/pe/scope/self")
-      return Response.json({ ...emptyThreadHead, thread: "casing", revision: 1 });
     if (url.pathname === "/pe/capabilities")
       return Response.json({
         at: new Date().toISOString(),
@@ -339,18 +338,25 @@ test.each([
     const lease = store.mounts.select("casing", key) as any;
     let result: any;
     await act(async () => {
-      void peDo.execute!(
+      void withInvocationContext(
         {
-          key: `route:${key}.set-view`,
-          input: {
-            instance: lease.instance,
-            mountEpoch: lease.mountEpoch,
-            revision: lease.revision,
-            [field]: name,
-            ...patch,
-          },
-        } as never,
-        { agent: { toolCallId: "casing" } } as never,
+          caller: { kind: "pea", thread: "casing", context: "casing-context" },
+          hostBaseUrl: "http://127.0.0.1:19999",
+        },
+        () =>
+          peDo.execute!(
+            {
+              key: `route:${key}.set-view`,
+              input: {
+                instance: lease.instance,
+                mountEpoch: lease.mountEpoch,
+                revision: lease.revision,
+                [field]: name,
+                ...patch,
+              },
+            } as never,
+            { agent: { toolCallId: "casing" } } as never,
+          ),
       ).then((value) => {
         result = value;
       });

@@ -178,15 +178,6 @@ export const CHAT_SEED_THREADS = [
 const DEMO_KEY = documentKeySchema.parse("project:file:c:/review/operations demo.rvt");
 const DEMO_ADDRESS = address("C:\\Review\\Operations Demo.rvt");
 
-const HEAD = {
-  targets: [
-    {
-      request: { kind: "document" as const, key: DEMO_KEY },
-    },
-  ],
-  revision: 3,
-};
-
 const machineSeed = MACHINE_SEEDS["controlled-hot"];
 if (machineSeed.state !== "ready") throw new Error("Chat seed requires a ready Machine fixture");
 
@@ -364,7 +355,7 @@ const MENTION = view([
     ...user(
       `Run ${mentionToken(MENTIONED[1]!)} over the schedules in ${mentionToken(MENTIONED[0]!)}.`,
     ),
-    context: { mentions: MENTIONED, targets: HEAD.targets },
+    context: { mentions: MENTIONED },
   },
   assistant("The Mechanical Equipment Schedule has 38 rows and 4 blank Marks."),
 ]);

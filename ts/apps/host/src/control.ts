@@ -1,4 +1,3 @@
-import { lastReadAct } from "./read-fences.ts";
 import { Refused } from "@pe/host-internal/refused";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -30,7 +29,6 @@ import type {
   PageChoice,
   Refusal,
   RefusalCode,
-  ThreadHead,
   Origin,
   Footprint,
   RunRef,
@@ -321,7 +319,7 @@ export function admitRequest(
     throw refuse(
       "grant.context-cannot-hold",
       door,
-      `Refused at ${door}: external MCP is read-only until human pairing exists.`,
+      `Refused at ${door}: external MCP devices are read-only.`,
     );
   if (
     (permission === "grant" || permission === "human-or-pea") &&
@@ -395,18 +393,14 @@ export function requireHuman(caller: Caller, door: string, what: string) {
 
 type Sources = {
   runs?: RunRegistry["Service"];
-  heads: ((thread: string) => ThreadHead) | null;
-  subscribeHeads?: (notify: () => void) => () => void;
   /** The acquisition that holds this exact lifetime; null (fail closed) when none is proven. */
   acquired: (lifetime: DocumentActTarget) => string | null;
   /** The held acquisition that started the Revit behind this bridge session. */
   acquiredSession: (session: string) => string | null;
-  deviceThread?: (device: string) => string | null;
   /** The current human pin, resolved against the current document inventory. */
   pagePin?: (page: string) => Promise<DocumentActTarget | null>;
 };
 const sources: Sources = {
-  heads: null,
   acquired: () => null,
   acquiredSession: () => null,
 };
@@ -475,17 +469,6 @@ function acquisitionBasis(
     ? { kind: "acquisition", id, scope: { kind: "process", session: destination.session } }
     : null;
 }
-/** The head a thread carries now; null before the head store is bound. */
-export const threadHead = (thread: string): ThreadHead | null => sources.heads?.(thread) ?? null;
-export const callerThread = (caller: Caller): string | null =>
-  caller.kind === "pea"
-    ? caller.thread
-    : caller.kind === "external-mcp" && caller.device
-      ? (sources.deviceThread?.(caller.device) ?? null)
-      : null;
-export const subscribeHeads = (notify: () => void) =>
-  sources.subscribeHeads?.(notify) ?? (() => {});
-
 /** A document as a caller names it: the key, with the fence when it names one exact open lifetime. */
 type Named = { readonly key: DocumentKey; readonly fence?: OpenFence };
 const exact = (named: Named): DocumentActTarget | null =>
@@ -493,14 +476,6 @@ const exact = (named: Named): DocumentActTarget | null =>
 const sameRef = (held: DocumentActTarget, named: Named) =>
   held.key === named.key && !!named.fence && sameOpenFence(held.fence, named.fence);
 const refText = (ref: Named) => ref.key;
-
-/** The admission a human gave this exact lifetime among a thread's targets; null when none holds. */
-const admissionOn = (thread: string, lifetime: Named) =>
-  sources
-    .heads?.(thread)
-    .targets.find(
-      (target) => target.admission !== null && sameRef(target.admission.lifetime, lifetime),
-    )?.admission ?? null;
 
 /**
  * A script run's footprint, admitted: its target alone. Departs from ADR 0017 rule 7 (K9, authority
@@ -575,7 +550,7 @@ export function admitCrossing(
     throw refuse(
       "context.missing",
       door,
-      `Refused at ${door}: no caller context. Anonymous loopback calls are read-only; run this from Pea, the web app, or a bound Page.`,
+      `Refused at ${door}: no caller context. Anonymous loopback calls are read-only; run this from Pea, the web app, or a Page with a document pin.`,
     );
   if (caller.kind === "page") {
     const admitted = pageDoors.get(caller);
@@ -599,25 +574,11 @@ export function admitCrossing(
     );
   }
   if (caller.kind === "human") return { kind: "human" };
-  if (caller.kind === "external-mcp" && caller.device) {
-    const thread = callerThread(caller);
-    if (!thread || destination.kind !== "document")
-      throw refuse(
-        "grant.context-cannot-hold",
-        door,
-        "This MCP device needs a host-approved thread that targets this exact document.",
-      );
-    const lifetime = "fence" in destination ? destination : lastReadAct(caller, destination.key);
-    return {
-      ...admitTarget(thread, { kind: "document", ...lifetime }, door),
-      device: caller.device,
-    };
-  }
   if (caller.kind === "service" || caller.kind === "external-mcp")
     throw refuse(
       "grant.context-cannot-hold",
       door,
-      `Refused at ${door}: ${caller.kind} has no product write authority.`,
+      `Refused at ${door}: ${caller.kind === "external-mcp" ? "External MCP devices are read-only." : "Service callers have no product write authority."}`,
     );
   if (
     destination.kind === "host" ||
@@ -627,53 +588,13 @@ export function admitCrossing(
     return null;
   const acquired = acquisitionBasis(destination);
   if (acquired) return acquired;
-  // Pea product capability is independent of thread targets. Nothing asks a person here: the three
-  // guarded acts return "held" at their own doors (ADR 0038, guards.ts).
+  // Guarded acts return "held" at their own doors (ADR 0038, guards.ts).
   return null;
 }
 
 /**
- * A write to your Revit through a thread's targets: the exact lifetime a human added (ADR 0021).
- * A thread targets documents, never a session.
- */
-function admitTarget(
-  thread: string,
-  destination: Extract<ExecutionTarget, { kind: "session" | "document" }>,
-  door: string,
-): Extract<Basis, { kind: "grant" }> {
-  if (destination.kind === "session")
-    throw refuse(
-      "grant.required",
-      door,
-      `Refused at ${door}: this would act on your Revit session '${destination.session}', and a thread targets documents, never a session.`,
-    );
-  const admission = admissionOn(thread, destination);
-  if (admission)
-    return {
-      kind: "grant",
-      thread,
-      headRevision: admission.revision,
-      lifetime: admission.lifetime,
-    };
-  const lifetime = exact(destination);
-  throw refuse(
-    "grant.required",
-    door,
-    `Refused at ${door}: this Page or device would write document ${refText(destination)}, which thread ${thread} does not target. Add it to that thread's documents in the composer or bind a copy.`,
-    {
-      remedy: "Add the document to this thread in the composer.",
-      ...(lifetime ? { lifetime } : {}),
-    },
-  );
-}
-
-/* ── Page doors (D9/D10) ──────────────────────────────────────────────────────────────── */
-
-/**
- * A Page writes as itself under its slot: a thread slot on the documents a human added to that
- * thread, a person's pin on its exact resolved lifetime (ADR 0043), an agent pin on acquired
- * documents only, no slot never. `door` is the page's own
- * `/pages/<slug>/act`. The access switch is Pea's, not a Page's.
+ * A Page acts as itself. A person's pin covers its exact lifetime (ADR 0043).
+ * An agent can pin an acquired document.
  */
 export function admitPage(
   slot: PageChoice,
@@ -686,7 +607,7 @@ export function admitPage(
     throw refuse(
       "page.unbound",
       door,
-      `Refused at ${door}: this Page has no target. Bind it to a thread or pin a document from the chip.`,
+      `Refused at ${door}: this Page has no target. Pin a document from the chip.`,
     );
   if (reads || destination.kind === "host" || destination.kind === "sdk-session") return null;
   // ADR 0043 supersedes 0017 rule 8 only for a person's pin, never for another lifetime.
@@ -699,16 +620,15 @@ export function admitPage(
     return { kind: "person-pin", page: pin.page, boundBy: "human", lifetime: pin.target };
   const acquired = pin ? null : acquisitionBasis(destination);
   if (acquired) return acquired;
-  if (slot.kind === "pinned") {
+  {
     const lifetime = destination.kind === "document" ? exact(destination) : null;
     throw refuse(
       "grant.required",
       door,
-      `Refused at ${door}: a pinned Page writes only documents Pea acquired, and ${destination.kind === "session" ? `session '${destination.session}'` : `document ${destination.key}`} is not one. Bind this Page to a thread that targets it.`,
+      `Refused at ${door}: a pinned Page writes only documents Pea acquired, and ${destination.kind === "session" ? `session '${destination.session}'` : `document ${destination.key}`} is not one.`,
       lifetime ? { lifetime } : {},
     );
   }
-  return admitTarget(slot.thread, destination, door);
 }
 
 /**
@@ -756,10 +676,7 @@ export function mintPageDoor(
 }
 
 /**
- * D4: the step-begin and native-dispatch check. A grant basis holds while its thread still targets that exact lifetime
- * under the same admission; a Full-access basis while the switch stays Full or a human has since
- * added the document; a document acquisition while that acquisition still holds that exact
- * lifetime; a person's pin while its current human binding resolves to that exact lifetime.
+ * A document acquisition or a human Page pin holds while its exact lifetime still matches.
  */
 export async function live(basis: Basis | null, door = "step begin"): Promise<Refused | null> {
   if (basis?.kind === "person-pin") {
@@ -772,19 +689,6 @@ export async function live(basis: Basis | null, door = "step begin"): Promise<Re
           `Refused at ${door}: this Page no longer has a person's pin on the admitted document.`,
           { lifetime: basis.lifetime },
         );
-  }
-  if (basis?.kind === "grant" && basis.device) {
-    try {
-      if (sources.deviceThread?.(basis.device) !== basis.thread)
-        return refuse(
-          "grant.revoked",
-          door,
-          "This device no longer holds the admitted thread binding.",
-        );
-    } catch (error) {
-      if (!(error instanceof Refused)) throw error;
-      return error;
-    }
   }
   if (basis?.kind === "acquisition" && basis.scope.kind === "document")
     return sources.acquired(basis.scope.lifetime) === basis.id
@@ -803,32 +707,22 @@ export async function live(basis: Basis | null, door = "step begin"): Promise<Re
       { lifetime: basis.lifetime },
     );
   if (basis?.kind !== "grant") return null;
-  return admissionOn(basis.thread, basis.lifetime)?.revision === basis.headRevision
-    ? null
-    : refuse(
-        "grant.revoked",
-        door,
-        `Refused at ${door}: ${refText(basis.lifetime)} was removed from thread ${basis.thread}'s documents. Native work already dispatched finishes; queued work does not start. Authored Work is retained. Add the document again to write it.`,
-        { lifetime: basis.lifetime },
-      );
+  return refuse(
+    "grant.revoked",
+    door,
+    "Thread grants have been retired. Submit a new explicit command.",
+    { lifetime: basis.lifetime },
+  );
 }
 
 /* ── Removal ──────────────────────────────────────────────────────────────────────────── */
 
-type RevokeListener = (thread: string, lifetime: DocumentActTarget) => void;
-const revokeListeners = new Set<RevokeListener>();
+export const callerThread = (caller: Caller) => (caller.kind === "pea" ? caller.thread : null);
+
 const pagePinRevokeListeners = new Set<(page: string) => void>();
 export function onPagePinRevoke(listener: (page: string) => void): () => void {
   pagePinRevokeListeners.add(listener);
   return () => void pagePinRevokeListeners.delete(listener);
-}
-/** E2's queue sweep registers here; the head store fires it when a human removes an added document. */
-export function onRevoke(listener: RevokeListener): () => void {
-  revokeListeners.add(listener);
-  return () => void revokeListeners.delete(listener);
-}
-export function emitRevoke(thread: string, lifetime: DocumentActTarget) {
-  for (const listener of revokeListeners) listener(thread, lifetime);
 }
 /** A Page binding change fences dispatch synchronously, including an in-flight pin read. */
 export function emitPagePinRevoke(page: string) {

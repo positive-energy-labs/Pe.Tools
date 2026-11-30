@@ -157,6 +157,20 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (
   return callRoutes(yield* ActionJournalService, ...args);
 });
 
+const recordTurnDocumentRead = (
+  journal: ActionJournal,
+  caller: Caller,
+  target: DocumentActTarget,
+) =>
+  caller.kind === "pea" && caller.run
+    ? Effect.tryPromise({
+        try: () => journal.recordTurnDocumentRead(caller, target),
+        catch: (error) => error,
+      }).pipe(
+        Effect.catch((error) => Effect.logWarning("Turn document read could not be kept", error)),
+      )
+    : Effect.void;
+
 function callRoutes(
   operations: ActionJournal,
   captures?: ObservationFiles,
@@ -172,11 +186,12 @@ function callRoutes(
     readonly local?: GatewayLocal;
     /** The Families reader the host's layer built; absent where no Revit composition exists. */
     readonly families?: FamiliesReader["Service"];
-    /** Thread meta's pointer surface; pointer ops refuse without it. */
+    /** Pointer ops use this thread pointer store. */
     readonly pointers?: ThreadPointers;
     readonly retainedRead?: (
       input: NativeReadInput,
       options: { version?: string; refresh?: string },
+      onRead?: (target: DocumentActTarget) => Effect.Effect<void>,
     ) => ReturnType<typeof retainedNativeRead>;
     readonly nativeBody?: (
       input: NativeReadInput,
@@ -287,6 +302,7 @@ function callRoutes(
         const response = yield* composition.retainedRead(
           { key, input: request ?? {}, scope },
           readingBasisHeaders(req.headers),
+          (target) => recordTurnDocumentRead(operations, caller, target),
         );
         recordOperation(
           { key, tsOnly: false, startedAt: Date.now(), origin, originClass, requestId },
@@ -386,6 +402,7 @@ function callRoutes(
           readingBasisHeaders(req.headers),
           {
             basis: undefined,
+            onRead: (target) => recordTurnDocumentRead(operations, caller, target),
             document: (ref) =>
               Effect.suspend(() => {
                 const document = resolvedSession?.state?.openDocuments.find(
@@ -548,6 +565,8 @@ function callRoutes(
                   { kind: "none" },
                   requestId,
                 );
+      const ranOn = "target" in result ? result.target?.ranOn : entry.script ? admittedAct : null;
+      if (ranOn) yield* recordTurnDocumentRead(operations, caller, ranOn);
       // A joined Read names the dispatch that actually ran, never this caller's unsent id.
       const nativeRequestId =
         "nativeRequestId" in result && typeof result.nativeRequestId === "string"
@@ -1510,6 +1529,7 @@ export const retainedNativeRead = Effect.fn("Call.retainedNative")(function* (
   source: {
     document: HostSessionInventory["Service"]["document"];
     basis: ReturnType<typeof createRetainedBasis> | undefined;
+    onRead?: (target: DocumentActTarget) => Effect.Effect<void>;
   },
 ) {
   const native = yield* HostNativeRead;
@@ -1630,6 +1650,7 @@ export const retainedNativeRead = Effect.fn("Call.retainedNative")(function* (
   if (!replaying && shared.ranOn) {
     if (recorder === undefined) recordRead(caller, shared.ranOn);
     else recorder?.(shared.ranOn);
+    if (source.onRead) yield* source.onRead(shared.ranOn);
   }
   return Response.text(shared.json, {
     headers: {

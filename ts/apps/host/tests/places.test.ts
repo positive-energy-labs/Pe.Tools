@@ -111,7 +111,7 @@ test("malformed incarnation JSON is replaced with the new incarnation", () => {
 test("the Register persists delivery and opening separately across host restarts", () => {
   const root = machine();
   const shell = openShellState(root);
-  shell.project([], {
+  shell.project({
     directory: [],
     delivery: { tray: false, looking: [] },
     rows: [

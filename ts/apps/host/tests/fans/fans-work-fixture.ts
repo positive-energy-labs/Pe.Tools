@@ -396,7 +396,6 @@ export async function nativeFixture(
       workspace: saved,
       registrations: [],
       store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
-      heads: { observe: () => () => {} },
       navigation: {
         documents: async () => [
           {

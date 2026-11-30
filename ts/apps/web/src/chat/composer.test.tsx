@@ -223,6 +223,28 @@ test("modified Enter sends what is typed; a command given words it takes none of
   );
 });
 
+test("Send includes the viewer URL even without mentions", async () => {
+  const original = window.location.href;
+  window.history.replaceState(null, "", "/ops?target=viewer-model");
+  try {
+    const { agent, message } = mount();
+    fireEvent.change(message, { target: { value: "Check this model" } });
+    fireEvent.keyDown(message, { key: "Enter", ctrlKey: true });
+    await waitFor(() =>
+      expect(agent.send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: "Check this model",
+          context: expect.objectContaining({
+            viewer: { path: "/ops", documentKey: "viewer-model" },
+          }),
+        }),
+      ),
+    );
+  } finally {
+    window.history.replaceState(null, "", original);
+  }
+});
+
 test("a running turn's Stop stops it under a status word's prefill", async () => {
   const { agent, message } = mount({ busy: true });
   fireEvent.click(screen.getByRole("button", { name: /^Context window: .*, type \/context$/ }));

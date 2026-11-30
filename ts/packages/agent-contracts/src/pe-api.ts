@@ -396,8 +396,6 @@ function hostRouteAxes(
       "Bounded",
       [],
     ),
-    "scope.get": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
-    "scope.set": axes("Session", "One", ["Metadata"], "SessionWrite", "Bounded", []),
     "thread-work.get": axes("Session", "One", ["Metadata"], "Read", "Bounded", []),
     "work.resume": axes("Document", "One", ["Metadata"], "Read", "Bounded", []),
     "turn.element-names": axes("Elements", "One", ["Metadata"], "SessionWrite", "Bounded", [
@@ -462,7 +460,6 @@ function hostRouteAxes(
     "device.list": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
     "device.pair": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "device.revoke": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
-    "device.bind": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "device.claim": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "device.environment": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
     "page.export": axes("Document", "One", ["Metadata"], "Read", "Bounded", []),

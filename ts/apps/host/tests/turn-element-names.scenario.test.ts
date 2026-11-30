@@ -1,3 +1,4 @@
+import type { Caller } from "@pe/agent-contracts";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -11,6 +12,7 @@ import { fixtureNative } from "./fixture-native.ts";
 import { selectedAct } from "./bridge-fixture.ts";
 import { nativeRecordings } from "./native-recordings.ts";
 import {
+  readJournalTurnElementNames,
   readTurnElementNames,
   type TurnElementNamesNativeRead,
 } from "../src/turn-element-names.ts";
@@ -18,7 +20,7 @@ import {
 test("turn names use real native HTTP admission, retain their recorded names and keep cross-document ambiguity", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-element-names-recorded-"));
   const native = await fixtureNative(dir, "retained-revit.detail.elements");
-  const socket = await native.connect();
+  await native.connect();
   const http = native.actions();
   const body = nativeRecordings("retained-revit.detail.elements").responses[
     "revit.detail.elements"
@@ -35,7 +37,14 @@ test("turn names use real native HTTP admission, retain their recorded names and
   };
   const pinned = { thread: "thread", turnId: "turn", targets: [selectedAct], complete: true };
   // HTTP envelope adaptation only. Native values and confirmed targets come from production doors.
-  const read: TurnElementNamesNativeRead = async (key, request, ref) => {
+  const requested: Array<Parameters<TurnElementNamesNativeRead>[2]> = [];
+  const read = async (
+    key: Parameters<TurnElementNamesNativeRead>[0],
+    request: Parameters<TurnElementNamesNativeRead>[1],
+    ref: Parameters<TurnElementNamesNativeRead>[2],
+    caller?: Caller,
+  ) => {
+    requested.push(ref);
     const response = await http.request(
       new Request("http://host/call", {
         method: "POST",
@@ -45,6 +54,7 @@ test("turn names use real native HTTP admission, retain their recorded names and
         },
         body: JSON.stringify({ key, request }),
       }),
+      caller,
     );
     if (!response.ok) throw Error(await response.text());
     return {
@@ -60,7 +70,35 @@ test("turn names use real native HTTP admission, retain their recorded names and
     };
   };
   try {
-    const taken = await readTurnElementNames(pinned, request, read);
+    const none = await readJournalTurnElementNames(native.journal, request, read);
+    expect(none.entries).toEqual(
+      ids.map((elementId) => ({ state: "unresolved", elementId, reason: "no-targets" })),
+    );
+    expect(native.calls).toEqual([]);
+    await native.journal.recordTurnDocumentRead(
+      {
+        kind: "pea",
+        context: "turn-context",
+        thread: request.thread,
+        run: { thread: request.thread, turn: "other-turn" },
+      },
+      other,
+    );
+    await read(
+      "revit.detail.elements",
+      { query: { kind: "ElementReferences", elementIds: ids } },
+      selectedAct,
+      {
+        kind: "pea",
+        context: "turn-context",
+        thread: request.thread,
+        run: { thread: request.thread, turn: request.turnId },
+      },
+    );
+    requested.length = 0;
+    const taken = await readJournalTurnElementNames(native.journal, request, read);
+    expect(taken.snapshot.targets).toEqual([selectedAct]);
+    expect(requested).toEqual([selectedAct]);
     expect(taken.entries).toEqual(
       body.entries.map((entry) => ({
         state: "resolved",
@@ -95,11 +133,11 @@ test("turn names use real native HTTP admission, retain their recorded names and
     expect(
       (await readTurnElementNames({ ...pinned, complete: false }, request, read)).entries,
     ).toEqual(
-      ids.map((elementId) => ({ state: "unresolved", elementId, reason: "targets-unpinned" })),
+      ids.map((elementId) => ({ state: "unresolved", elementId, reason: "evidence-incomplete" })),
     );
     await expect(
       readTurnElementNames(pinned, { ...request, turnId: "other" }, read),
-    ).rejects.toThrow("pinned targets");
+    ).rejects.toThrow("document evidence");
     expect(native.calls).toHaveLength(before);
   } finally {
     await native.close();

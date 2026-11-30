@@ -142,9 +142,8 @@ const legacyReadingRequest = z.discriminatedUnion("kind", [
     work: workKeySchema,
     admission: workAdmissionSchema.optional(),
   }),
-  z.strictObject({ kind: z.literal("thread-head"), thread: z.string().min(1).max(200) }),
+  z.strictObject({ kind: z.literal("thread-pointers"), thread: z.string().min(1).max(200) }),
   /** Session rows joined to their Pe-owned target heads. */
-  z.strictObject({ kind: z.literal("threads") }),
   /**
    * One host read publication's invalidation (`reads.value`): each `snapshot` is metadata only,
    * `{ generation, version, state }`. `refresh-needed` tells the subscriber to read again; the

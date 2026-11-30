@@ -13,7 +13,6 @@ import { MENTION_KINDS } from "#/workbench/mention-kind";
  *  gauges and the strip. */
 const COMPOSER_COMMANDS = [
   ["attach", "Attach files"],
-  ["document", "Choose the Revit document Pea works on"],
   ["open", "Open a Revit document"],
   ["engine", "Choose the engine"],
   ["model", "Choose the model"],
@@ -26,7 +25,7 @@ const COMPOSER_COMMANDS = [
 ] as const;
 export type ComposerCommand = (typeof COMPOSER_COMMANDS)[number][0];
 /** The commands whose control has a search, so a word after them is its query. */
-const TAKES_QUERY = new Set<ComposerCommand>(["document", "engine", "model", "reasoning", "fast"]);
+const TAKES_QUERY = new Set<ComposerCommand>(["engine", "model", "reasoning", "fast"]);
 
 export type CommandRow = {
   name: string;

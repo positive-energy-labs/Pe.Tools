@@ -176,18 +176,6 @@ test("F8: web rows and pe_find preserve the same Machine identities, access and 
       setAutomatic: async () => seed.observation.update,
       announce: () => {},
     },
-    targets: {
-      subscribe: () => () => {},
-      targets: () =>
-        ["exact-bridge", "foreign-bridge"].map((session) => ({
-          thread: "thread-1",
-          title: "Review pipes",
-          lifetime: {
-            key: fixtureDocumentKey("grant-document"),
-            fence: fixtureFence({ incarnationId: session, openId: "exact-open" }),
-          },
-        })),
-    },
   };
   // Effect yields on setImmediate: fake only the clock and its timers.
   vi.useFakeTimers({

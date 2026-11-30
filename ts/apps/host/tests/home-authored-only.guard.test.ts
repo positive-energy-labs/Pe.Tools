@@ -27,8 +27,8 @@ import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { asCaller, human } from "./callers.ts";
 import { pictureCaptures } from "./effect-test.ts";
 
-/** What T3 names a delegated child: it holds `:` and `%`, and neither may reach a path. */
-const T3_THREAD = "thread:delegated-task:command%3Amcp%3Afoo";
+/** Opaque document keys can contain punctuation that must stay in file contents. */
+const DOCUMENT = "opaque:document%3Akey";
 const SENTINEL = join("Skills", "office", "SKILL.md");
 const SENTINEL_BYTES = "---\nname: office\ndescription: Office rules.\n---\n\nAuthored bytes.\r\n";
 
@@ -155,7 +155,7 @@ async function bootstrap(machine: Machine, home: string) {
     await send("POST", `/pages/${slug}/events`, { type: "note", by: machine.name });
     // The text is stamped with the log sequence it was derived at: the event above is seq 1.
     await send("PUT", `/pages/${slug}/text`, { seq: 1, text: `# ${machine.name}` });
-    await send("PUT", `/pe/pages/${slug}/binding`, { kind: "thread", thread: T3_THREAD });
+    await send("PUT", `/pe/pages/${slug}/binding`, { kind: "pinned", key: DOCUMENT });
     await send("POST", `/pages/${slug}/export`, {});
   }
   return { pages: send };
@@ -227,22 +227,22 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
   }
 });
 
-test("a T3-shaped thread id in a Page binding is data in the file, never a path segment", async () => {
+test("an opaque pinned document key stays in the Page binding file", async () => {
   const { home, machines } = await world();
   const [machine] = machines;
   const { pages } = await bootstrap(machine, home);
   const target = (await (await pages("GET", "/pages/todo/target", undefined)).json()) as {
     binding: unknown;
   };
-  expect(target.binding).toEqual({ kind: "thread", thread: T3_THREAD });
+  expect(target.binding).toEqual({ kind: "pinned", key: DOCUMENT });
   const stored = JSON.parse(
     await readFile(join(machine.state, "Pages", "todo", "binding.json"), "utf8"),
   ) as { slots: { default: unknown } };
-  expect(stored.slots.default).toEqual({ kind: "thread", thread: T3_THREAD });
+  expect(stored.slots.default).toEqual({ kind: "pinned", key: DOCUMENT });
   const paths = [...(await files(home)), ...(await files(machine.state))];
   // The sentinel: the walk saw the binding file it is about.
   expect(paths).toContain(join("Pages", "todo", "binding.json"));
   for (const path of paths)
-    for (const piece of ["thread:", "delegated-task", "%3A", "command"])
+    for (const piece of ["opaque:", "%3A", "document%3Akey"])
       expect(path.includes(piece), `${path} carries ${piece}`).toBe(false);
 });
