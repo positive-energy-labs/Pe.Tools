@@ -43,9 +43,7 @@
  * @typedef {{ t: "palette", family: string, type: string, instance: string, groups: PropGroup[], dirty?: boolean, w?: number, h?: number, scroll?: Scroll }} Palette
  * @typedef {{ t: "task", title: string, instruction: string, icon?: "warning" | "error" | "info" | "shield", content?: string, links?: { text: string, note?: string }[], buttons?: string[], default?: string, expander?: string, verification?: { text: string, checked?: boolean }, w?: number }} Task
  * @typedef {{ label: string, glyph?: string, split?: boolean, selected?: boolean }} RibbonButton
- * @typedef {{ src: string, w?: number, h?: number, title?: string }} RibbonFrame A live page in a panel body, as Revit hosts WebView2 in a ribbon panel.
- * @typedef {{ text: string, items?: (RibbonButton | RibbonButton[])[], frame?: RibbonFrame }} RibbonPanel Leading buttons, then a frame, side by side.
- * @typedef {{ t: "ribbon", tabs: string[], selected: string, modify?: string, panels: RibbonPanel[], options?: Piece[] }} Ribbon
+ * @typedef {{ t: "ribbon", tabs: string[], selected: string, modify?: string, panels: { text: string, items: (RibbonButton | RibbonButton[])[] }[], options?: Piece[] }} Ribbon
  * @typedef {Dialog | Palette | Task | Ribbon} Spec
  * @typedef {{ at: string, text: string }} Note
  * @typedef {{ at: string, prop: string, from: unknown, to: unknown }} Change
@@ -610,21 +608,13 @@ const ribbon = (s) =>
     )}${s.modify ? `<span class="rv-ribbon-tab" data-modify>${esc(s.modify)}</span>` : ""}<span class="rv-ribbon-state">▭ ▾</span></div><div class="rv-ribbon-panels">${s.panels
     .map(
       (panel) =>
-        `<div class="rv-panel">${
-          panel.items
-            ? `<div class="rv-panel-items">${panel.items
-                .map((item) =>
-                  Array.isArray(item)
-                    ? `<span class="rv-rbtn-stack">${item.map((b) => press(b, true)).join("")}</span>`
-                    : press(item, false),
-                )
-                .join("")}</div>`
-            : ""
-        }${
-          panel.frame
-            ? `<div class="rv-panel-frame"><iframe${attrs({ src: panel.frame.src, title: panel.frame.title ?? panel.text, style: css({ width: panel.frame.w, height: panel.frame.h }) })}></iframe></div>`
-            : ""
-        }<div class="rv-panel-title">${esc(panel.text)}</div></div>`,
+        `<div class="rv-panel"><div class="rv-panel-items">${panel.items
+          .map((item) =>
+            Array.isArray(item)
+              ? `<span class="rv-rbtn-stack">${item.map((b) => press(b, true)).join("")}</span>`
+              : press(item, false),
+          )
+          .join("")}</div><div class="rv-panel-title">${esc(panel.text)}</div></div>`,
     )
     .join(
       "",

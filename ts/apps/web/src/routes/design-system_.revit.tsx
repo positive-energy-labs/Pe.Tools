@@ -388,27 +388,6 @@ const ribbon: Ribbon = {
   ],
 };
 
-// A host-free stand-in for a Page: a data: URL renders live HTML without a server.
-const framePage = `data:text/html;charset=utf-8,${encodeURIComponent(
-  `<body style="margin:0;height:68px;display:flex;gap:4px;align-items:center;padding:0 6px;font:12px Segoe UI,sans-serif;white-space:nowrap;background:transparent"><button>Open views</button><button>Tag all</button><input placeholder="Command…" style="width:90px">`,
-)}`;
-
-const ribbonFrame: Ribbon = {
-  t: "ribbon",
-  tabs: ["Systems", "Annotate", "View", "Manage", "Add-Ins"],
-  selected: "Add-Ins",
-  panels: [
-    { text: "External", items: [{ label: "External\nTools", glyph: "ET" }] },
-    // A leading gear, then the live Page; an unset tier keeps only its gear.
-    {
-      text: "Firm",
-      items: [{ label: "", glyph: "⚙" }],
-      frame: { src: framePage, title: "Firm toolbar" },
-    },
-    { text: "Mine", items: [{ label: "", glyph: "⚙" }] },
-  ],
-};
-
 // ── pinned to captures (1:1) ─────────────────────────────────────────────────────────────────
 
 const pipeSettings: readonly [string, string][] = [
@@ -632,9 +611,6 @@ function RevitSpecimens() {
       </section>
       <Specimen title="Ribbon · Systems tab, Duct active">
         <Revit spec={ribbon} />
-      </Specimen>
-      <Specimen title="Ribbon · a live Page in a panel (frame)" id="ribbon-frame">
-        <Revit spec={ribbonFrame} />
       </Specimen>
     </div>
   );

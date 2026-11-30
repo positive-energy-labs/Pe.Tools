@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { JSDOM } from "jsdom";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { pageLibrary } from "../src/pages-route.ts";
 
 const source = await readFile(
@@ -97,8 +97,23 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
   key("ArrowDown");
   expect(input.getAttribute("aria-activedescendant")).toBe("match-1");
   expect(acts).toEqual([]);
+  const chosen = document.querySelector<HTMLElement>("#match-1 pe-do")!;
+  const click = vi.spyOn(chosen.querySelector("button")!, "click");
+  const settled = Promise.withResolvers<CustomEvent>();
+  chosen.addEventListener("pe-do", (event) => settled.resolve(event as CustomEvent), {
+    once: true,
+  });
   key("Enter");
-  await until(() => input.value === "" && titles().length === 0);
+  const { detail } = await settled.promise;
+  expect(detail).toMatchObject({
+    key: "revit:ID_WINDOW",
+    state: "succeeded",
+    receipt: { result: { kind: "posted", commandId: "ID_WINDOW" } },
+  });
+  expect(document.querySelector("#match-1 pe-do")).toBe(chosen);
+  expect(click).not.toHaveBeenCalled();
+  expect(chosen.querySelector('[role="status"]')?.textContent).toBe("Done");
+  expect(input.value).toBe("wal");
   expect(acts).toMatchObject([
     { key: "revit:ID_WINDOW", expectedDocument: { key: target.key, fence: target.fence } },
   ]);
