@@ -28,7 +28,7 @@ internal sealed class WebViewPaneHost(ToolbarWebViews owner) : IDockablePaneProv
         using (var pane = application.GetDockablePane(PaneId))
             if (!pane.IsShown()) pane.Show();
         if (this._page is null) {
-            this._page = new ToolbarPageView(owner, "revit-pane");
+            this._page = new ToolbarPageView(owner);
             this._root.Children.Add(this._page);
         }
         var page = this._page;

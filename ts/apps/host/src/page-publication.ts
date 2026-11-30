@@ -13,6 +13,7 @@ import { PAGE_MEDIA, validatePageHtml } from "./page-artifacts.ts";
 import { scratchPageDirectory, scratchPageDescriptors, type PagesRoots } from "./page-libraries.ts";
 import { writeHome, homeKind } from "@pe/host-contracts/kinds";
 import { hostState } from "./host-ownership.ts";
+import type { NativePageView } from "./page-native-view.ts";
 const pageIndexKind = homeKind({
   schema: z.string(),
   place: (_pages: string, slug: string) => `Page ${slug}`,
@@ -26,11 +27,17 @@ export const escapeHtml = (text: string) =>
   );
 
 /** Serving and preview use the same host-minted identity without changing authored bytes. */
-export function withPageKey(html: string, page: string, stripProof?: string) {
+export function withPageKey(
+  html: string,
+  page: string,
+  native?: { surface: NativePageView["surface"]; proof: string },
+) {
   const icon = /<link\b[^>]*\brel=["'][^"']*\bicon\b/i.test(html)
     ? ""
     : '<link rel="icon" href="data:,">';
-  const view = stripProof ? `<meta name="pe-strip-view" content="${escapeHtml(stripProof)}">` : "";
+  const view = native
+    ? `<meta name="pe-native-view" content="${escapeHtml(native.proof)}" data-surface="${native.surface}">`
+    : "";
   const meta = `<meta name="pe-page" content="${escapeHtml(page)}">${view}${icon}`;
   const head = /<head[^>]*>/i.exec(html) ?? /^\s*<!doctype[^>]*>/i.exec(html);
   if (!head) return `${meta}${html}`;

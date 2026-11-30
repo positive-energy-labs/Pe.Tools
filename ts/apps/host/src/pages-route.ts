@@ -112,11 +112,13 @@ import {
 } from "@pe/host-contracts/kinds";
 import { stateDirectory } from "@pe/host-contracts/service-identity";
 import {
-  stripViewHeader,
-  stripViewProofs,
-  stripViewQuery,
-  type StripView,
-} from "./page-strip-view.ts";
+  nativeViewClaim,
+  nativeViewHeader,
+  nativeViewProofs,
+  nativeViewQuery,
+  type NativePageView,
+} from "./page-native-view.ts";
+import { readRibbonTier } from "./ribbon-settings.ts";
 
 /**
  * Each library file beside its source on the dev lane, so an edit is live on the next request;
@@ -189,8 +191,8 @@ const servedPe = () => {
         header: HOST_RUNTIME_SERVICE_HEADER,
         query: HOST_RUNTIME_SERVICE_QUERY,
         service: hostOwnership.serviceName,
-        stripViewHeader,
-        stripViewQuery,
+        nativeViewHeader,
+        nativeViewQuery,
       }),
     );
   const unfilled = rendered.match(/\/\*pe:[^*]+\*\/\s*null\b/);
@@ -297,9 +299,9 @@ type PageContentScope = {
   opening: DocumentActTarget;
   session: string;
   pointer: string | null;
-  strip?: true;
 };
-type StripRequest = { view?: StripView; proof?: string };
+type NativeRequest = { view: NativePageView; proof?: string };
+type TargetContent = PageContentScope | NativePageView;
 /** A connected Revit; `documents` is null while its state has not arrived. */
 export type LiveSession = { session: string; documents: readonly LiveDocument[] | null };
 /** What the page doors need from the running host; tests hand in their own. */
@@ -329,12 +331,10 @@ const lifetimeOf = (resolution: TargetResolution | null): DocumentActTarget | nu
     ? { key: resolution.target.key, fence: resolution.target.fence }
     : null;
 
-function resolveContent(
-  scope: PageContentScope,
-  sessions: readonly LiveSession[],
-): TargetResolution {
+function resolveContent(scope: TargetContent, sessions: readonly LiveSession[]): TargetResolution {
   const session = sessions.find((live) => live.session === scope.session);
   if (!session) return { kind: "choose", reason: "session-gone" };
+  if (!scope.opening) return { kind: "choose", reason: "missing" };
   const documents = session.documents?.filter((doc) => (doc.projectHome ?? null) === scope.pointer);
   return resolveSlot(
     { kind: "pinned", key: scope.opening.key },
@@ -343,8 +343,8 @@ function resolveContent(
   );
 }
 
-function permissionSlot(slot: PageChoice, view?: PageContentScope): PageChoice {
-  return view?.strip && (slot.kind !== "pinned" || slot.key !== view.opening.key)
+function permissionSlot(slot: PageChoice, view?: NativePageView): PageChoice {
+  return view && (slot.kind !== "pinned" || slot.key !== view.opening?.key)
     ? { kind: "none" }
     : slot;
 }
@@ -756,7 +756,7 @@ export function createPagesHandler(
     dir: string,
     page: string,
     segments: string[],
-    stripProof?: string,
+    native?: Parameters<typeof withPageKey>[2],
   ) {
     if (!segments.every((s) => SEGMENT.test(s)))
       return problem(400, "that is not a page file path");
@@ -771,12 +771,12 @@ export function createPagesHandler(
       const raw = await readFile(actual);
       const bytes =
         segments.length === 1 && segments[0] === "index.html"
-          ? withPageKey(raw.toString("utf8"), page, stripProof)
+          ? withPageKey(raw.toString("utf8"), page, native)
           : raw;
       return new Response(bytes, {
         headers: {
           "content-type": PAGE_MEDIA[extname(path).toLowerCase()] ?? "application/octet-stream",
-          "cache-control": "no-cache",
+          "cache-control": native ? "no-store" : "no-cache",
         },
       });
     } catch (error) {
@@ -855,17 +855,18 @@ export function createPagesHandler(
   async function target(
     page: string,
     state: PageState,
-    content?: PageContentScope,
+    content?: TargetContent,
   ): Promise<PageTargetReading> {
     const actDoor = pageActDoor(page);
     const binding = state.binding();
-    const slot = permissionSlot(binding.slots.default, content);
+    const native = content && "surface" in content ? content : undefined;
+    const slot = permissionSlot(binding.slots.default, native);
     const sessions = await live.sessions();
     const scoped = content ? resolveContent(content, sessions) : null;
-    if (scoped && !content?.strip && scoped.kind !== "resolved")
+    if (scoped && !native && scoped.kind !== "resolved")
       throw Error("The Page's project scope changed. Reopen the Page.");
     let resolution: PageTargetReading["resolution"] =
-      content?.strip && scoped ? scoped : resolveSlot(slot, sessions);
+      native && scoped ? scoped : resolveSlot(slot, sessions);
     const documentKey =
       resolution.kind === "resolved" && resolution.target.kind === "document"
         ? resolution.target.key
@@ -873,7 +874,7 @@ export function createPagesHandler(
     const ref = lifetimeOf(resolution);
     const title = documentKey
       ? (sessions
-          .filter((session) => !content?.strip || session.session === content.session)
+          .filter((session) => !native || session.session === native.session)
           .flatMap((session) => session.documents ?? [])
           .find((doc) => doc.key === documentKey)?.title ?? "")
       : "";
@@ -895,7 +896,7 @@ export function createPagesHandler(
         {
           [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(documentKey),
           [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(ref.fence)),
-          ...(content?.strip && { [HOST_RPC_BRIDGE_SESSION_HEADER]: content.session }),
+          ...(native && { [HOST_RPC_BRIDGE_SESSION_HEADER]: native.session }),
         },
         {
           key: "revit.detail.elements",
@@ -972,9 +973,9 @@ export function createPagesHandler(
     headers: Record<string, string>,
     body: unknown,
     boundScriptRead = false,
-    stripRead: DocumentActTarget | null = null,
+    nativeRead: DocumentActTarget | null = null,
   ) {
-    const minted = mintPageDoor(page, slot, door, humanBound, target, boundScriptRead, stripRead);
+    const minted = mintPageDoor(page, slot, door, humanBound, target, boundScriptRead, nativeRead);
     try {
       return await live.forward(
         path,
@@ -1000,7 +1001,7 @@ export function createPagesHandler(
     page: string,
     request: Request,
     caller: Caller,
-    view?: StripView,
+    view?: NativePageView,
   ) {
     const at = `/pages/${slug}/${verb}`;
     const who = doorRefusal(at, caller);
@@ -1016,8 +1017,12 @@ export function createPagesHandler(
       samePin(binding.pinLifetimes.default, ref);
     try {
       const scoped = view ? resolveContent(view, await live.sessions()) : null;
-      if (scoped && scoped.kind !== "resolved")
-        return unresolved(at, scoped, "Reopen the strip Page.");
+      if (
+        scoped &&
+        scoped.kind !== "resolved" &&
+        (view?.opening || scoped.kind !== "choose" || scoped.reason !== "missing")
+      )
+        return unresolved(at, scoped, "Reopen the Revit Page.");
       if (verb === "call") {
         const body = callBodySchema.safeParse(raw);
         if (!body.success) return problem(400, "a page call is { key, request? }");
@@ -1027,7 +1032,7 @@ export function createPagesHandler(
         const ref = lifetimeOf(resolution);
         const expected = body.data.expectedDocument;
         if (expected && !samePin(expected, ref)) return stalePageAct(at);
-        const fence = expected?.fence ?? view?.opening.fence;
+        const fence = expected?.fence ?? view?.opening?.fence;
         const response = await cross(
           page,
           slot,
@@ -1064,14 +1069,20 @@ export function createPagesHandler(
       }
       const body = actBodySchema.safeParse(raw);
       if (!body.success) return problem(400, "a page act is { key, input?, mode? }");
-      const { input, mode, surface = "web", id, expectedDocument: expected } = body.data;
+      const { input, mode, id, expectedDocument: expected } = body.data;
+      const surface = view?.surface ?? "web";
       const key = body.data.key.includes(":") ? body.data.key : `op:${body.data.key}`;
       const kind = doCapabilityKindOf(key);
       if (!kind) return problem(400, "Expected a canonical Do key");
       if ((kind === "tool" || kind === "page") && !expected) {
         const resolved =
           scoped ?? (slot.kind === "none" ? null : resolveSlot(slot, await live.sessions()));
-        const target = resolved?.kind === "resolved" ? resolved.target : undefined;
+        const target =
+          resolved?.kind === "resolved"
+            ? resolved.target
+            : view
+              ? { kind: "session", session: view.session }
+              : undefined;
         return cross(
           page,
           slot,
@@ -1186,7 +1197,7 @@ export function createPagesHandler(
     return json(await target(page, state));
   }
 
-  const targetReader = async (slug: string, content?: PageContentScope) => {
+  const targetReader = async (slug: string, content?: TargetContent) => {
     const where = pageKeyOf(slug) ? await dirOf(slug) : null;
     if (!where) throw Error(`no page ${slug}`);
     const state = stateOf(where);
@@ -1202,8 +1213,8 @@ export function createPagesHandler(
   };
 
   return Object.assign(
-    (request: Request, requestWait?: DiscoveryWait, strip?: StripRequest) =>
-      handle(request, requestWait, strip).catch((error: unknown) => {
+    (request: Request, requestWait?: DiscoveryWait, native?: NativeRequest) =>
+      handle(request, requestWait, native).catch((error: unknown) => {
         if (!(error instanceof PackageDiscoveryExceeded)) throw error;
         // A browser opening the Page itself (a tab, or the app's frame) has no pe.js yet to ask again, so
         // the answer is a document that says the host's words and asks again by itself.
@@ -1232,7 +1243,7 @@ export function createPagesHandler(
   async function handle(
     request: Request,
     requestWait?: DiscoveryWait,
-    strip?: StripRequest,
+    native?: NativeRequest,
   ): Promise<Response> {
     const caller = currentCaller();
     const url = new URL(request.url);
@@ -1391,9 +1402,9 @@ export function createPagesHandler(
       return json(await state.append(event, originOf(caller)), 201);
     }
     if (verb === "target" && request.method === "GET")
-      return json(await target(where.key, state, strip?.view));
+      return json(await target(where.key, state, native?.view));
     if ((verb === "call" || verb === "act") && request.method === "POST")
-      return door(verb, slug, state, where.key, request, caller, strip?.view);
+      return door(verb, slug, state, where.key, request, caller, native?.view);
     if (verb === "events" && request.method === "GET") {
       const after = Number(
         url.searchParams.get("after") ?? request.headers.get("last-event-id") ?? 0,
@@ -1406,9 +1417,7 @@ export function createPagesHandler(
       request.method === "GET" &&
       request.headers.get("sec-fetch-dest") === "document" &&
       // The native strip mounts the canonical Page beside its own control.
-      !(
-        request.headers.get("x-pe-surface") === "revit-strip" && url.pathname === `/pages/${slug}/`
-      ) &&
+      native?.view.surface !== "revit-strip" &&
       (rest.length === 0 || (rest.length === 1 && rest[0] === "index.html"))
     )
       return new Response(null, {
@@ -1420,7 +1429,13 @@ export function createPagesHandler(
           ),
         },
       });
-    return file(slug, where.dir, where.key, rest.length ? rest : ["index.html"], strip?.proof);
+    return file(
+      slug,
+      where.dir,
+      where.key,
+      rest.length ? rest : ["index.html"],
+      native?.proof ? { proof: native.proof, surface: native.view.surface } : undefined,
+    );
   }
 }
 
@@ -1473,7 +1488,7 @@ const pageDoors = (
       const rootsOwner = acquireContentRoots();
       yield* Effect.addFinalizer(() => Effect.sync(rootsOwner.close));
       const handlers = new Map<string, ReturnType<typeof createPagesHandler>>();
-      const proofs = stripViewProofs();
+      const proofs = nativeViewProofs();
       const pageReferrer = (web: Request) => {
         const source = URL.parse(web.headers.get("referer") ?? "");
         return source?.origin === new URL(web.url).origin ||
@@ -1481,7 +1496,7 @@ const pageDoors = (
           ? source
           : null;
       };
-      const admitStripView = (
+      const admitNativeView = (
         proof: string,
         slug: string | undefined,
         caller: Caller,
@@ -1495,12 +1510,14 @@ const pageDoors = (
         )
           return;
         const view = proofs.read(proof);
-        return view?.page === caller.page &&
-          view.session === source.searchParams.get("session") &&
-          view.opening.key === documentKeySchema.safeParse(source.searchParams.get("target")).data
-          ? view
-          : undefined;
+        return view?.page === caller.page && view.source === source.href ? view : undefined;
       };
+      const nativeRefusal = (door: string) =>
+        refused({
+          code: "page.binding-not-yours",
+          door,
+          reason: "This native view could not be verified. Reopen the Revit Page.",
+        });
       const findOpening = (scope: ReturnType<typeof readSessionScope>) =>
         bridge ? runSdkBoundary(targetHomeDocument(bridge, scope)) : undefined;
       const ready = async (pointer: string | null | undefined) => {
@@ -1541,17 +1558,79 @@ const pageDoors = (
           const scope = readSessionScope(Object.fromEntries(request.headers));
           const url = new URL(request.url);
           const route = matchPeRoute(request.method, url.pathname);
-          const proof = request.headers.get(stripViewHeader);
-          const view =
-            proof !== null && route && ["page.target", "page.call", "page.act"].includes(route.id)
-              ? admitStripView(proof, route.params.slug, currentCaller(), pageReferrer(request))
-              : undefined;
-          if (proof !== null && !view)
-            return refused({
-              code: "page.binding-not-yours",
-              door: url.pathname,
-              reason: "This strip view could not be verified. Reopen its Page.",
-            });
+          const proof = request.headers.get(nativeViewHeader);
+          const slug = /^\/pages\/([^/]+)\/$/.exec(url.pathname)?.[1];
+          const page = slug && pageKeyOf(slug);
+          const caller = currentCaller();
+          const claim = nativeViewClaim(proof);
+          if (claim) {
+            if (
+              !page ||
+              request.method !== "GET" ||
+              caller.kind !== "human" ||
+              caller.via !== "cli" ||
+              !scope.bridgeSessionId
+            )
+              return nativeRefusal(url.pathname);
+            const { documentKey: key, documentFence: fence, bridgeSessionId: session } = scope;
+            const opened = key && fence ? await findOpening(scope) : undefined;
+            if (
+              (key && !opened) ||
+              (!key &&
+                !(await live.sessions()).some((candidate) => candidate.session === session)) ||
+              (url.searchParams.has("target") && url.searchParams.get("target") !== key) ||
+              (url.searchParams.has("session") && url.searchParams.get("session") !== session)
+            )
+              return nativeRefusal(url.pathname);
+            const pointer = opened?.document.projectHome ?? null;
+            if (
+              claim.surface === "revit-strip" &&
+              (await readRibbonTier(claim.tier, pointer)).page?.key !== page
+            )
+              return nativeRefusal(url.pathname);
+            return Response.json(
+              {
+                proof: proofs.issue({
+                  page,
+                  source: claim.origin + url.pathname + url.search,
+                  session,
+                  pointer,
+                  opening: key && fence ? { key: documentKeySchema.parse(key), fence } : null,
+                  ...(claim.surface === "revit-strip"
+                    ? { surface: claim.surface, tier: claim.tier }
+                    : { surface: claim.surface }),
+                }),
+              },
+              { headers: { "cache-control": "no-store" } },
+            );
+          }
+          let native: NativeRequest | undefined;
+          if (proof !== null) {
+            if (route && ["page.target", "page.call", "page.act"].includes(route.id)) {
+              const view = admitNativeView(proof, route.params.slug, caller, pageReferrer(request));
+              if (view) native = { view };
+            } else if (page && request.method === "GET") {
+              const view = proofs.read(proof);
+              const dest = request.headers.get("sec-fetch-dest");
+              const origin =
+                view?.surface === "revit-pane" ? pageReferrer(request)?.origin : url.origin;
+              if (
+                view?.page === page &&
+                origin &&
+                view.source === origin + url.pathname + url.search &&
+                dest === (view.surface === "revit-strip" ? "document" : "iframe")
+              ) {
+                const current = resolveContent(view, await live.sessions());
+                if (
+                  current.kind === "resolved" ||
+                  (!view.opening && current.kind === "choose" && current.reason === "missing")
+                )
+                  native = { view, proof };
+              }
+            }
+            if (!native) return nativeRefusal(url.pathname);
+          }
+          const view = native?.view;
           // A browser follows the document-scoped Page URL without RPC headers. Its own assets
           // and Page doors inherit that content scope from the same Page's referrer.
           const referrer = URL.parse(request.headers.get("referer") ?? "");
@@ -1588,27 +1667,7 @@ const pageDoors = (
           if (expired) return timeout;
           podRoots = pods(pointer);
           const pageHandler = pagesFor(pointer, podRoots);
-          const slug = /^\/pages\/([^/]+)\/$/.exec(url.pathname)?.[1];
-          const page = slug && pageKeyOf(slug);
-          const renderProof =
-            page &&
-            request.method === "GET" &&
-            request.headers.get("sec-fetch-dest") === "document" &&
-            request.headers.get("x-pe-surface") === "revit-strip" &&
-            documentKey &&
-            documentKey === opened?.document.key &&
-            opened.document.fence &&
-            url.searchParams.get("session") === opened.sessionId
-              ? proofs.issue({
-                  page,
-                  session: opened.sessionId,
-                  opening: { key: documentKey, fence: opened.document.fence },
-                  pointer: opened.document.projectHome ?? null,
-                  strip: true,
-                })
-              : undefined;
-          const answer = (input: Request) =>
-            pageHandler(input, discoveryWait, { view, proof: renderProof });
+          const answer = (input: Request) => pageHandler(input, discoveryWait, native);
           return route ? servePeRoute(request, answer) : answer(request);
         };
         try {
@@ -1619,15 +1678,16 @@ const pageDoors = (
       };
       const observe = (web: Request, fallback: ResourceObserver): ResourceObserver => {
         const caller = currentCaller();
-        const proof = new URL(web.url).searchParams.get(stripViewQuery);
+        const proof = new URL(web.url).searchParams.get(nativeViewQuery);
         const referrer = pageReferrer(web);
         return (request, publish, after) => {
           if (request.kind !== "page-target") return fallback(request, publish, after);
           const { slug } = request;
-          const admitted = (async (): Promise<PageContentScope | undefined> => {
+          const admitted = (async (): Promise<TargetContent | undefined> => {
             if (proof !== null) {
-              const view = admitStripView(proof, slug, caller, referrer);
-              if (!view) throw Error("This strip view could not be verified. Reopen its Page.");
+              const view = admitNativeView(proof, slug, caller, referrer);
+              if (!view)
+                throw Error("This native view could not be verified. Reopen the Revit Page.");
               return view;
             }
             const bind = routeAddress("bind");

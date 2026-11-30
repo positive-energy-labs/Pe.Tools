@@ -1322,12 +1322,10 @@ describe("pages", () => {
       };
     }
     it.each([
-      [{ signal: "revit-strip", framed: false }, "revit-strip"],
-      [{ signal: "revit-pane", framed: true }, "revit-pane"],
-      [{ search: "?surface=revit-pane", framed: false }, "revit-pane"],
-      [{ signal: "revit-palette", framed: true }, "web"],
-      [{ framed: false }, "web"],
-    ])("sends the declared Page surface %j as %s", async (embedding, surface) => {
+      { signal: "revit-strip", framed: false },
+      { signal: "revit-pane", framed: true },
+      { search: "?surface=revit-pane", framed: false },
+    ])("leaves Page surface authority to the Host with embedding %j", async (embedding) => {
       const { pe, sent } = await page(
         (url) =>
           url.pathname.endsWith("/act")
@@ -1339,7 +1337,7 @@ describe("pages", () => {
         embedding,
       );
       await pe.do!("revit:ID_LINE");
-      expect(sent.find(({ url }) => url.endsWith("/act"))?.body).toMatchObject({ surface });
+      expect(sent.find(({ url }) => url.endsWith("/act"))?.body).not.toHaveProperty("surface");
     });
     it.each(["MepBoundExceeded", "MepSystemsEmpty"])(
       "W50: native %s words reach the Page banner without HTTP noise",
@@ -1432,7 +1430,7 @@ describe("pages", () => {
           .filter((one) => one.url === "/pages/todo/act")
           .map((one) => {
             const { id, surface, ...rest } = one.body as Record<string, unknown>;
-            expect([typeof id, surface]).toEqual(["string", "web"]);
+            expect([typeof id, surface]).toEqual(["string", undefined]);
             return rest;
           });
       expect(await pe.script!("./checks/census.csx", { input: { level: "L2" } })).toEqual({
@@ -2248,7 +2246,6 @@ describe("pages", () => {
       expect(sent.find((r) => r.url === "/pages/todo/act")!.body).toEqual({
         key: "revit.context.lens",
         input: { elementIds: [1] },
-        surface: "web",
         id: expect.any(String),
       });
       expect(sent.some((r) => r.url === "/actions")).toBe(false);

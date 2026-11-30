@@ -811,9 +811,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
         key: z.string().min(1),
         input: z.unknown().optional(),
         mode: z.enum(["safe", "full"]).optional(),
-        surface: z
-          .enum(["web", "pwa", "tray", "revit-strip", "revit-pane", "revit-palette"])
-          .optional(),
         id: z.uuid().optional(),
         expectedDocument: (
           schemas.documentActTargetSchema as S["documentActTargetSchema"]

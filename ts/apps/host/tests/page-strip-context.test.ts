@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Layer } from "effect";
 import { HttpServer } from "effect/http";
+import { documentKeySchema } from "@pe/agent-contracts";
 import { JSDOM } from "jsdom";
 import { expect, test, vi } from "vite-plus/test";
 import { HOST_RUNTIME_SERVICE_HEADER, productPathNames } from "@pe/host-contracts/contracts";
@@ -19,7 +20,7 @@ import { opsCatalogRoute } from "../src/ops-catalog.ts";
 import { resolvePodActScript } from "../src/operation-script.ts";
 import { bindControl } from "../src/control.ts";
 
-test("a served strip carries an exact read-only opening without binding the Page", async ({
+test("strip and pane bootstrap through Host HTTP with exact openings and read-only authority", async ({
   onTestFinished,
 }) => {
   const dir = await mkdtemp(join(tmpdir(), "pe-strip-context-"));
@@ -28,6 +29,11 @@ test("a served strip carries an exact read-only opening without binding the Page
     vi.unstubAllEnvs();
   });
   const pod = join(userRoot(), productPathNames.podsDirectoryName, "strip-witness");
+  await mkdir(join(userRoot(), "Settings"), { recursive: true });
+  await writeFile(
+    join(userRoot(), "Settings", "toolbar.json"),
+    JSON.stringify({ ribbon: "page:@strip-witness/pages/panel" }),
+  );
   await mkdir(join(pod, "pages", "panel"), { recursive: true });
   await writeFile(join(pod, "pages", "panel", "index.html"), "<title>Strip witness</title>");
   await writeFile(
@@ -86,12 +92,35 @@ test("a served strip carries an exact read-only opening without binding the Page
   const slug = "strip-witness--panel";
   const path = `http://host/pages/${slug}/`;
   const selected = new URLSearchParams({ target: opening.key, session });
+  const origin = new URL((await request(new Request(path + "target"))).url).origin;
+  const bootstrap = (
+    url: string,
+    surface: "revit-strip" | "revit-pane",
+    tier?: string,
+    exact = opening,
+    trusted = true,
+  ) =>
+    request(
+      new Request(url, {
+        headers: {
+          "x-pe-native-view": JSON.stringify({ surface, tier, origin }),
+          "x-pe-bridge-session-id": session,
+          "x-pe-document-key": encodeURIComponent(exact.key),
+          "x-pe-document-fence": encodeURIComponent(JSON.stringify(exact.fence)),
+        },
+      }),
+      trusted ? { kind: "human", via: "cli" } : { kind: "anonymous" },
+    );
+  const claim = await bootstrap(path + "?" + selected, "revit-strip", "user");
+  expect(claim.status).toBe(200);
+  expect(claim.headers.get("content-type")).toContain("application/json");
+  const { proof: stripBoot } = await claim.json();
   const strip = await request(
     new Request(path + "?" + selected, {
       headers: {
         "sec-fetch-site": "none",
         "sec-fetch-dest": "document",
-        "x-pe-surface": "revit-strip",
+        "x-pe-native-view": stripBoot,
         accept: "text/html",
       },
     }),
@@ -99,7 +128,9 @@ test("a served strip carries an exact read-only opening without binding the Page
   );
   const html = await strip.text();
   expect(html).toContain("<title>Strip witness</title>");
-  const proof = /<meta name="pe-strip-view" content="([^"]+)"/.exec(html)?.[1];
+  expect(html).toContain('data-surface="revit-strip"');
+  const proof = stripBoot;
+  expect(html).toContain(`name="pe-native-view" content="${proof}"`);
   const pageRequest = (path: string, view?: string, body?: unknown, referer = strip.url) =>
     request(
       new Request(path, {
@@ -109,7 +140,7 @@ test("a served strip carries an exact read-only opening without binding the Page
           "sec-fetch-site": "same-origin",
           [HOST_RUNTIME_SERVICE_HEADER]: hostOwnership.serviceName,
           "content-type": "application/json",
-          ...(view && { "x-pe-strip-view": view }),
+          ...(view && { "x-pe-native-view": view }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }),
@@ -123,12 +154,89 @@ test("a served strip carries an exact read-only opening without binding the Page
     write: { kind: "read" },
   });
   expect(proof).toBeTruthy();
-  const ordinary = await request(
-    new Request(path + "?" + selected, {
-      headers: { accept: "text/html", "sec-fetch-dest": "iframe" },
+  expect((await bootstrap(path + "?" + selected, "revit-strip", "firm")).status).toBe(403);
+  expect(
+    (await bootstrap(path + "?" + selected, "revit-strip", "user", opening, false)).status,
+  ).toBe(403);
+  expect((await bootstrap(path + "?" + selected, "revit-pane", "user")).status).toBe(403);
+  const second = {
+    key: documentKeySchema.parse(openDocuments[1]!.key),
+    fence: openDocuments[1]!.fence!,
+  };
+  const paneUrl = path + "?" + new URLSearchParams({ target: second.key, session });
+  expect((await bootstrap(paneUrl, "revit-pane", undefined, opening)).status).toBe(403);
+  const paneBoot = await bootstrap(paneUrl, "revit-pane", undefined, second);
+  expect(paneBoot.status).toBe(200);
+  const { proof: paneProof } = await paneBoot.json();
+  const pane = await request(
+    new Request(paneUrl, {
+      headers: {
+        accept: "text/html",
+        referer: origin + "/bind?view=true",
+        "sec-fetch-dest": "iframe",
+        "sec-fetch-site": "same-origin",
+        "x-pe-native-view": paneProof,
+      },
     }),
+    { kind: "anonymous" },
   );
-  expect(await ordinary.text()).not.toContain('name="pe-strip-view"');
+  expect(pane.status).toBe(200);
+  expect(await pane.text()).toContain(
+    `name="pe-native-view" content="${paneProof}" data-surface="revit-pane"`,
+  );
+  expect(
+    await (await pageRequest(path + "target", paneProof, undefined, pane.url)).json(),
+  ).toMatchObject({
+    resolution: { kind: "resolved", target: { ...second, session } },
+  });
+  const openTool = (view: string, referer: string) =>
+    pageRequest(path + "act", view, { key: "route:settings.open" }, referer);
+  expect(await (await openTool(paneProof, pane.url)).json()).toMatchObject({
+    kind: "opened",
+    destination: { kind: "tool", href: `/settings?target=${encodeURIComponent(second.key)}` },
+  });
+  expect((await openTool(paneProof, strip.url)).status).toBe(403);
+  expect(
+    (
+      await openTool(
+        paneProof,
+        "https://other.invalid" + new URL(pane.url).pathname + new URL(pane.url).search,
+      )
+    ).status,
+  ).toBe(403);
+  const ordinary = await request(
+    new Request(path + "?" + selected + "&surface=revit-strip", {
+      headers: { accept: "text/html", "sec-fetch-dest": "iframe", "x-pe-surface": "revit-strip" },
+    }),
+    { kind: "anonymous" },
+  );
+  expect(ordinary.status).toBe(200);
+  expect(await ordinary.text()).not.toContain('name="pe-native-view"');
+  expect(
+    (
+      await pageRequest(
+        path + "act",
+        undefined,
+        {
+          key: "route:settings.open",
+          surface: "revit-strip",
+        },
+        ordinary.url,
+      )
+    ).status,
+  ).toBe(400);
+  expect(
+    await (
+      await pageRequest(
+        path + "act",
+        undefined,
+        {
+          key: "route:settings.open",
+        },
+        ordinary.url,
+      )
+    ).json(),
+  ).toMatchObject({ kind: "opened", destination: { href: "/settings" } });
   expect(await readTarget()).toMatchObject({ resolution: { kind: "choose", reason: "missing" } });
   expect((await pageRequest(path + "target", proof + ".forged")).status).toBe(403);
   const otherView = new URL(strip.url);
@@ -136,7 +244,7 @@ test("a served strip carries an exact read-only opening without binding the Page
   expect((await pageRequest(path + "target", proof, undefined, otherView.href)).status).toBe(403);
   const stream = new URL("http://host/pe/resources");
   stream.searchParams.set("keys", JSON.stringify([{ kind: "page-target", slug }]));
-  stream.searchParams.set("peStripView", proof!);
+  stream.searchParams.set("peNativeView", proof!);
   const reader = (await pageRequest(stream.href)).body!.getReader();
   try {
     expect(
@@ -163,7 +271,6 @@ test("a served strip carries an exact read-only opening without binding the Page
     pageRequest(path + "act", proof, {
       key: `script:@strip-witness/${name}.csx`,
       mode: "full",
-      surface: "revit-strip",
       expectedDocument,
       id: crypto.randomUUID(),
     });
@@ -203,5 +310,6 @@ test("a served strip carries an exact read-only opening without binding the Page
     resolution: { kind: "choose", reason: "document-closed" },
   });
   expect((await script("Read")).status).toBe(409);
+  expect((await openTool(paneProof, pane.url)).status).toBe(409);
   expect(native.calls.filter(({ key }) => key === "scripting.execute")).toHaveLength(1);
 });

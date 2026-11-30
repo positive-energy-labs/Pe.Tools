@@ -661,7 +661,7 @@ export function mintPageDoor(
   humanBound: boolean,
   target: DocumentActTarget | null,
   boundScriptRead = false,
-  stripRead: DocumentActTarget | null = null,
+  nativeRead: DocumentActTarget | null = null,
 ) {
   const caller: Caller = { kind: "page", page };
   const token = randomBytes(24).toString("base64url");
@@ -671,7 +671,7 @@ export function mintPageDoor(
     door,
     // A declared rollback script can read a pinned opening even after its acquisition ends.
     readConsent:
-      stripRead ?? ((humanBound || boundScriptRead) && slot.kind === "pinned" ? target : null),
+      nativeRead ?? ((humanBound || boundScriptRead) && slot.kind === "pinned" ? target : null),
     personPin: humanBound && slot.kind === "pinned" ? target : null,
   });
   return {

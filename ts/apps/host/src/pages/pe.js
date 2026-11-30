@@ -153,14 +153,15 @@
     return fetch(input, { ...init, headers: h });
   };
   const client = /*pe:client*/ null;
-  const stripProof =
+  const nativeView =
     typeof document === "undefined"
       ? null
-      : document.querySelector?.('meta[name="pe-strip-view"]')?.getAttribute("content");
-  const stripRequest = stripProof
-    ? { headers: { [RUNTIME.stripViewHeader]: stripProof } }
+      : document.querySelector?.('meta[name="pe-native-view"]');
+  const nativeProof = nativeView?.getAttribute("content");
+  const nativeRequest = nativeProof
+    ? { headers: { [RUNTIME.nativeViewHeader]: nativeProof } }
     : undefined;
-  const pageResponse = (door, body) => client.response(door, pageInput(body), stripRequest);
+  const pageResponse = (door, body) => client.response(door, pageInput(body), nativeRequest);
   // EventSource cannot send headers: the runtime rides the query, as the web app's `runtimeStreamUrl` does.
   const streamUrl = (path) => {
     const url = new URL(path, location.href);
@@ -317,7 +318,7 @@
     const reading = await readTarget();
     if (reading.resolution.kind === "resolved") return pe.doc;
     const code = reading.resolution.reason || reading.resolution.kind;
-    const guidance = stripProof ? "Reopen the strip Page." : "Bind it from the chip.";
+    const guidance = nativeProof ? "Reopen the Revit Page." : "Bind it from the chip.";
     const error = new Error(
       reading.resolution.message || `pe.target: this Page names no document (${code}). ${guidance}`,
     );
@@ -369,7 +370,7 @@
           client.url("resources.stream", {
             query: {
               keys: JSON.stringify([{ kind: "page-target", slug: pe.slug }]),
-              [RUNTIME.stripViewQuery]: stripProof || undefined,
+              [RUNTIME.nativeViewQuery]: nativeProof || undefined,
             },
           }),
         ),
@@ -418,11 +419,6 @@
 
   /** One act as this page (`/pages/<slug>/act`), waited until its receipt settles; answers the settled row. */
   const act = async (key, input, expectedDocument, mode, canOpen = () => true) => {
-    // Native WebViews set the window signal before Page scripts run. Shells can pass ?surface=.
-    const declared = window.__PE_SURFACE__ ?? new URLSearchParams(location.search).get("surface");
-    const surface = ["revit-strip", "revit-pane", "web", "pwa", "tray"].includes(declared)
-      ? declared
-      : "web";
     const outcome = await json(
       await sendAct(() =>
         pageResponse("page.act", {
@@ -430,7 +426,6 @@
           input,
           expectedDocument,
           mode,
-          surface,
           id: crypto.randomUUID(),
         }),
       ),
@@ -439,7 +434,7 @@
       throw Object.assign(new Error(outcome.reason), { refusal: outcome });
     if (outcome.kind === "opened") {
       if (canOpen()) {
-        if (surface === "revit-strip") {
+        if (nativeProof && nativeView.getAttribute("data-surface") === "revit-strip") {
           const native = window.top === window && window.chrome?.webview;
           const id = crypto.randomUUID();
           const opened =
@@ -468,7 +463,7 @@
             }));
           if (!opened) throw Error("The Revit pane could not open this destination.");
         } else {
-          (surface === "web" ? window.top : window).location.assign(outcome.destination.href);
+          window.top.location.assign(outcome.destination.href);
         }
       }
       return { state: "succeeded", result: outcome };
