@@ -9,6 +9,7 @@ internal sealed class WebViewPaneHost(ToolbarWebViews owner) : IDockablePaneProv
 
     private readonly Grid _root = new();
     private ToolbarPageView? _page;
+    internal ToolbarPageView? Page => this._page;
     private bool _disposed;
 
     public void SetupDockablePane(DockablePaneProviderData data) {

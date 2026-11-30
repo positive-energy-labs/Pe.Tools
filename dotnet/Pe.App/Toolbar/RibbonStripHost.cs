@@ -31,7 +31,6 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     private ToolbarPageView? _page;
     private ToolbarFocusRequest? _focus;
     private StripPopover? _popover;
-    private bool _lifting;
     private bool _removed;
 
     internal RibbonStripHost(ToolbarWebViews owner, string title, string tier) {
@@ -43,6 +42,8 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         source.Items.Add(this);
         this._panel = new RibbonPanel { Source = source, IsVisible = false };
     }
+
+    internal ToolbarPageView? Page => this._page;
 
     internal void Attach(RibbonTab tab) {
         tab.Panels.Add(this._panel);
@@ -200,8 +201,19 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         try { message = JObject.Parse(args.WebMessageAsJson); }
         catch (JsonReaderException) { return; }
         if (message["kind"] is JValue { Value: "pe.strip-extent" }) {
-            this.Lift(page, window.Handle, message["height"] is JValue { Type: JTokenType.Integer or JTokenType.Float } height
-                ? (double)height : 0);
+            var height = message["height"] is JValue { Type: JTokenType.Integer or JTokenType.Float } reach ? (double)reach : 0;
+            // This handler is async void: nothing may escape it, and a failed lift always ends with the Page in its slot.
+            try {
+                this.Lift(page, window.Handle, height);
+            } catch (Exception error) {
+                Log.Warning(error, "Could not lift the toolbar Page over the canvas");
+                try {
+                    this.Drop();
+                } catch (Exception again) {
+                    Log.Warning(again, "Could not return the toolbar Page to its ribbon slot");
+                }
+                Collapsed(page);
+            }
             return;
         }
         if (message["kind"] is JValue { Value: "pe.focus-return" }) {
@@ -263,43 +275,33 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             lifted.Show(height);
             return;
         }
-        var popover = this._popover = new StripPopover(stripWindow, page.Handle, this._layout!.Background);
-        popover.Show(height);
-        this._lifting = true;
-        try {
-            this._layout.Children.Remove(page);
-            popover.Host(page);
-        } finally {
-            this._lifting = false;
-        }
+        var layout = this._layout!;
+        this._popover = StripPopover.Lift(stripWindow, page.Handle, layout, page, layout.Background, height);
         if (!StripPageFocus.HoldsKeyboard(page.Handle)) StripPageFocus.Keep(page.Handle);
         page.LostFocus += this.OnLiftedPageLostFocus;
     }
 
     // A click on the canvas or ribbon, Alt+Tab, or the focus return after Escape or a run: the keyboard left the Page.
-    private void OnLiftedPageLostFocus(object sender, RoutedEventArgs args) {
-        if (this._lifting) return;
+    private void OnLiftedPageLostFocus(object sender, RoutedEventArgs args) =>
         _ = this._owner.Dispatcher.BeginInvoke(DispatcherPriority.Input, () => {
             if (this._page is { } page && !StripPageFocus.HoldsKeyboard(page.Handle)) this.Drop();
         });
-    }
 
     // Return the WebView to its ribbon slot (no reload) and tell the Page, which closes its open popovers.
     private void Drop(bool restore = true) {
         if (this._popover is not { } popover) return;
         this._popover = null;
-        popover.Release();
-        if (this._page is { } page) {
-            page.LostFocus -= this.OnLiftedPageLostFocus;
-            var focused = StripPageFocus.HoldsKeyboard(page.Handle);
-            if (restore && this._layout is { } layout) {
-                layout.Children.Add(page);
-                layout.LastChildFill = true;
-                if (focused) StripPageFocus.Keep(page.Handle);
-            }
-            Collapsed(page);
+        var page = this._page;
+        var focused = page is not null && StripPageFocus.HoldsKeyboard(page.Handle);
+        var slot = restore && page is not null ? this._layout : null;
+        popover.Drop(slot);
+        if (page is null) return;
+        page.LostFocus -= this.OnLiftedPageLostFocus;
+        if (slot is not null) {
+            slot.LastChildFill = true;
+            if (focused) StripPageFocus.Keep(page.Handle);
         }
-        popover.Dispose();
+        Collapsed(page);
     }
 
     private static void Collapsed(ToolbarPageView page) {
