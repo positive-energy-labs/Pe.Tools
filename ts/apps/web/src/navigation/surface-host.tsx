@@ -141,10 +141,12 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   const browserArea = useTitlebarArea();
   const [pinned, syncPinned] = useState(false);
   const [native, setNative] = useState(false);
+  const [explicitSurface, setExplicitSurface] = useState<ReturnType<typeof revitSurface>>(null);
   const [nativeHistory, setNativeHistory] = useState<SurfaceHost["nativeHistory"]>(null);
   useEffect(() => {
     const webview = (window as NativeWindow).chrome?.webview;
     setNative(!!webview);
+    setExplicitSurface(revitSurface(window.__PE_SURFACE__));
     const syncNative = ({ data }: NativeMessageEvent) => {
       const parsed = nativeMessageSchema.safeParse(data);
       if (!parsed.success) return;
@@ -174,8 +176,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   const overlay = titlebarArea !== null;
   const open = useCallback(openFullWindow, []);
   const surface: AppSurface =
-    revitSurface(window.__PE_SURFACE__) ??
-    (shell === "tray" ? "tray" : standalone || overlay ? "pwa" : "web");
+    explicitSurface ?? (shell === "tray" ? "tray" : standalone || overlay ? "pwa" : "web");
   const local = SURFACE_SHELLS[surface].routes !== "all";
   const localHref = useRouterState({ select: (state) => (local ? state.location.href : "") });
   useEffect(() => {
