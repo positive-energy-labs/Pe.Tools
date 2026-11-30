@@ -409,6 +409,24 @@
     return row;
   };
 
+  /**
+   * An op asks the read door first: `/call` never dispatches a mutation, so a discovery 503 there is asked again.
+   * Only its typed "this is a mutation" refusal sends the one act. Other keys are acts and go straight to `act`.
+   */
+  const opAct = async (key, input, expectedDocument) => {
+    if (key.includes(":") && !key.startsWith("op:")) return act(key, input, expectedDocument);
+    const r = await whenDiscovered(() =>
+      client.response("page.call", pageInput({ key, request: input, expectedDocument })),
+    );
+    if (r.ok) return { state: "succeeded", result: await json(r) };
+    const wire = await r.json().catch(() => null);
+    const answer = wire?.error?.details ?? wire;
+    // A binding that names no one document stops here; it is not a mutation.
+    if (!(r.status === 409 && answer?.notDispatched && !answer.resolution))
+      return fail(r, answer ?? "");
+    return act(key, input, expectedDocument);
+  };
+
   /** Run a catalog act as this Page. A document act carries the opening captured by pe.documentAct(). */
   pe.do = async (key, input = {}, expectedDocument) => {
     if (key.startsWith("script:"))
@@ -416,7 +434,7 @@
         ...input,
         expectedDocument: expectedDocument ?? input.expectedDocument,
       });
-    const row = await act(key, input, expectedDocument);
+    const row = await opAct(key, input, expectedDocument);
     if (row.state !== "succeeded")
       throw new Error(`${key} ${row.state}: ${row.message || row.error || ""}`.trim());
     return row.result;
@@ -635,7 +653,13 @@
     const before = await read([
       ...new Set([...ids(dry.changes, "modified", "deleted"), ...expect]),
     ]);
-    const data = await pe.script(script, { input, mode, timeoutSeconds, expectedDocument });
+    // The real run keeps its changes: no mode is the declared one (full), never the safe default.
+    const data = await pe.script(script, {
+      input,
+      mode: mode ?? "full",
+      timeoutSeconds,
+      expectedDocument,
+    });
     const changes = pe.lastRun?.changes ?? null;
     const after = await read(ids(changes, "added", "modified"));
     const elements = [];
@@ -826,7 +850,10 @@
           try {
             const input = this.input ?? JSON.parse(this.getAttribute("input") ?? "{}");
             const expectedDocument = row.needs === "nothing" ? undefined : await pe.documentAct();
-            const receipt = await act(row.key, input, expectedDocument, mode);
+            const receipt =
+              row.kind === "script"
+                ? await act(row.key, input, expectedDocument, mode)
+                : await opAct(row.key, input, expectedDocument);
             const run = row.kind === "script" ? (receipt.result ?? receipt.evidence?.result) : null;
             const state = run && run.status !== "Succeeded" ? "failed" : receipt.state;
             const why = run?.diagnostics

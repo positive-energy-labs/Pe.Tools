@@ -840,72 +840,34 @@ describe("pages", () => {
         caller: { kind: "page", page: "page:@ducts/pages/tour" },
         basis: { kind: "person-pin", page: "page:@ducts/pages/tour", lifetime: lifeA },
       });
-      const body = forwarded[0]!.body as {
-        key: string;
-        target: unknown;
-        input: {
-          sourcePath: string;
-          permissionMode: string;
-          sourceBundle: { files: { path: string }[] };
-        };
-      };
-      expect(body.key).toBe("scripting.execute");
-      expect(body.target).toEqual({
-        kind: "document",
-        key: docA,
-        fence: lifeA.fence,
+      // The door forwards one canonical act on the binding's opening. The resolver alone turns the key
+      // into its declared bytes and mode, and keeps only `input.input` and `input.timeoutSeconds`
+      // (capability-act.test.ts), so a page-sent selector, bundle or path names nothing.
+      const body = forwarded[0]!.body as Record<string, unknown>;
+      expect(body).toMatchObject({
+        key: "script:@ducts/src/Census.cs",
+        surface: "web",
+        target: { kind: "document", key: docA, fence: lifeA.fence },
       });
-      expect(Object.keys(body.input).sort()).toEqual([
-        "permissionMode",
-        "sourceBundle",
-        "sourcePath",
-      ]);
-      expect(body.input.sourcePath).toBe("src/Census.cs");
-      expect(body.input.sourceBundle.files.map((file) => file.path).sort()).toEqual([
-        "pages/tour/checks/census.csx",
-        "pod.json",
-        "src/Census.cs",
-        "src/Helper.cs",
-      ]);
-      // Contract C1: an entrypoint beside the Page runs by key, its `input` passes untouched, and
-      // its declared mode is the default. Mutants, each run red once: drop `input` from the run
-      // `operationOf` builds; default `asked` to `sent.permissionMode` alone; drop the ReadOnly
-      // refusal (the write below is forwarded).
+      expect(body.mode).toBeUndefined();
+      // Contract C1: an entrypoint beside the Page runs by key, its `input` passes untouched, and the
+      // Page's mode rides as safe or full.
       const check = "script:@ducts/pages/tour/checks/census.csx";
-      const checked = await act(check, { input: { level: "L2" }, scriptContent: "Result(2);" });
-      expect(checked.status, await checked.clone().text()).toBe(202);
-      expect((forwarded[1]!.body as { input: Record<string, unknown> }).input).toEqual({
-        input: { level: "L2" },
-        permissionMode: "ReadOnly",
-        sourcePath: "pages/tour/checks/census.csx",
-        sourceBundle: body.input.sourceBundle,
+      const checked = await tour.post("/pages/ducts--tour/act", {
+        key: check,
+        input: { input: { level: "L2" } },
+        mode: "full",
       });
-      const write = await act(check, { permissionMode: "WriteTransaction" });
-      expect(write.status).toBe(400);
-      expect(await write.text()).toContain("declared ReadOnly in pod.json");
-      const undeclared = await act("script:@ducts/pages/tour/checks/other.csx");
-      expect(await undeclared.text()).toContain(
-        "declare pages/tour/checks/other.csx in pod.json entrypoints",
-      );
-      for (const [path, declared] of [
-        ["pages/tour/src/Census.cs", "src/Census.cs"],
-        ["checks/census.csx", "pages/tour/checks/census.csx"],
-      ]) {
-        const missed = await act(`script:@ducts/${path}`);
-        expect(missed.status).toBe(400);
-        const refusal = await missed.text();
-        expect(refusal).toContain(`did you mean /${declared}?`);
-        expect(refusal).not.toContain("declare ");
-      }
-      // A member reads, never runs; an undeclared source is no script; another package is not this page's.
-      for (const key of [
-        "member:@ducts/settings/checks.json",
-        "script:@ducts/src/Helper.cs",
-        "script:@other/src/Census.cs",
-      ]) {
-        const refused = await act(key);
-        expect(refused.status, key).toBe(400);
-      }
+      expect(checked.status, await checked.clone().text()).toBe(202);
+      expect(forwarded[1]!.body).toMatchObject({
+        key: check,
+        input: { input: { level: "L2" } },
+        mode: "full",
+        target: { key: docA, fence: lifeA.fence },
+      });
+      // A member reads, never runs: it is no Do key, so nothing crosses.
+      const member = await act("member:@ducts/settings/checks.json");
+      expect(member.status).toBe(400);
       expect(forwarded).toHaveLength(2);
     });
 
@@ -1446,21 +1408,33 @@ describe("pages", () => {
       const { pe, sent } = await page(
         (url) =>
           url.pathname === "/pages/todo/act"
-            ? Response.json(
-                failing
-                  ? {
-                      id: "a1",
-                      state: "failed",
-                      error: "Script execution CompilationFailed",
-                      status: 422,
-                      evidence: { result: broken },
-                    }
-                  : { id: "a1", state: "succeeded", result: run },
-              )
+            ? Response.json({
+                kind: "executed",
+                result: {
+                  kind: "receipt",
+                  receipt: failing
+                    ? {
+                        id: "a1",
+                        state: "failed",
+                        error: "Script execution CompilationFailed",
+                        status: 422,
+                        evidence: { result: broken },
+                      }
+                    : { id: "a1", state: "succeeded", result: run },
+                },
+              })
             : undefined,
         "page:@ducts/pages/tour",
       );
-      const acts = () => sent.filter((one) => one.url === "/pages/todo/act").map((one) => one.body);
+      // Each act names its own attempt; the witness is everything else it sends.
+      const acts = () =>
+        sent
+          .filter((one) => one.url === "/pages/todo/act")
+          .map((one) => {
+            const { id, surface, ...rest } = one.body as Record<string, unknown>;
+            expect([typeof id, surface]).toEqual(["string", "web"]);
+            return rest;
+          });
       expect(await pe.script!("./checks/census.csx", { input: { level: "L2" } })).toEqual({
         rows: [1],
       });
@@ -1474,24 +1448,27 @@ describe("pages", () => {
       expect(await pe.script!("src/Census.cs")).toEqual({ rows: [1] });
       expect(await pe.script!("../checks/census.csx")).toEqual({ rows: [1] });
       expect(await pe.script!("Result(1);\n")).toEqual({ rows: [1] });
+      // A declared script sends safe or full and the resolver maps it; a write mode asks for full.
       expect(acts()).toEqual([
         {
           key: "script:@ducts/pages/tour/checks/census.csx",
           input: { input: { level: "L2" }, timeoutSeconds: 120 },
+          mode: "safe",
         },
         {
           key: "script:@ducts/src/Census.cs",
-          input: {
-            input: { level: "L2" },
-            permissionMode: "WriteTransaction",
-            timeoutSeconds: 120,
-          },
+          input: { input: { level: "L2" }, timeoutSeconds: 120 },
+          mode: "full",
         },
-        { key: "script:@ducts/src/Census.cs", input: { timeoutSeconds: 120 } },
-        { key: "script:@ducts/src/Census.cs", input: { timeoutSeconds: 120 } },
-        { key: "script:@ducts/pages/checks/census.csx", input: { timeoutSeconds: 120 } },
+        { key: "script:@ducts/src/Census.cs", input: { timeoutSeconds: 120 }, mode: "safe" },
+        { key: "script:@ducts/src/Census.cs", input: { timeoutSeconds: 120 }, mode: "safe" },
         {
-          key: "scripting.execute",
+          key: "script:@ducts/pages/checks/census.csx",
+          input: { timeoutSeconds: 120 },
+          mode: "safe",
+        },
+        {
+          key: "op:scripting.execute",
           input: { timeoutSeconds: 120, scriptContent: "Result(1);\n", permissionMode: "ReadOnly" },
         },
       ]);
@@ -1538,9 +1515,11 @@ describe("pages", () => {
       const { pe, sent } = await page((url, init) => {
         const body = JSON.parse(String(init.body ?? "{}"));
         if (url.pathname === "/pages/todo/act") {
-          const dry = body.input.permissionMode === "ReadOnly";
+          const dry = body.mode === "safe";
+          const receipt = (row: Record<string, unknown>) =>
+            Response.json({ kind: "executed", result: { kind: "receipt", receipt: row } });
           if (dry && dryFails)
-            return Response.json({
+            return receipt({
               id: "a",
               state: "failed",
               status: 422,
@@ -1553,7 +1532,7 @@ describe("pages", () => {
               },
             });
           wrote ||= !dry;
-          return Response.json({
+          return receipt({
             id: "a",
             state: "succeeded",
             result: {
@@ -1600,15 +1579,17 @@ describe("pages", () => {
             one.body as {
               key: string;
               expectedDocument: typeof expectedDocument;
-              input?: { permissionMode?: string };
+              mode?: string;
               request?: { query: { elementIds: number[] } };
             },
         );
-      expect(
-        posts.map(
-          (one) => one.input?.permissionMode ?? one.request?.query.elementIds ?? "declared",
-        ),
-      ).toEqual(["ReadOnly", [1, 2], "declared", [3, 1]]);
+      // The dry run is safe; the real run is full, the declared mode, so its changes are kept.
+      expect(posts.map((one) => one.mode ?? one.request?.query.elementIds)).toEqual([
+        "safe",
+        [1, 2],
+        "full",
+        [3, 1],
+      ]);
       expect(posts.map((post) => post.expectedDocument)).toEqual(Array(4).fill(expectedDocument));
       expect(answer).toMatchObject({
         data: { healed: 1 },
@@ -1980,6 +1961,8 @@ describe("pages", () => {
       let polls = 0;
       const { pe, sent } = await page(
         (url) => {
+          if (url.pathname.endsWith("/call"))
+            return Response.json({ notDispatched: true }, { status: 409 });
           if (url.pathname.endsWith("/act"))
             return Response.json({
               kind: "executed",
@@ -2215,6 +2198,8 @@ describe("pages", () => {
       expect(sent.find((r) => r.url === "/pages/todo/act")!.body).toEqual({
         key: "revit.context.lens",
         input: { elementIds: [1] },
+        surface: "web",
+        id: expect.any(String),
       });
       expect(sent.some((r) => r.url === "/actions")).toBe(false);
     });

@@ -112,6 +112,8 @@ describe("<pe-do>", () => {
         return Response.json({
           capabilities: url.searchParams.get("key") === "op:a.b" ? [row("op:a.b")] : [],
         });
+      if (url.pathname === "/pages/todo/call")
+        return Response.json({ notDispatched: true }, { status: 409 });
       if (url.pathname === "/pages/todo/act")
         return Response.json({
           kind: "refused",
