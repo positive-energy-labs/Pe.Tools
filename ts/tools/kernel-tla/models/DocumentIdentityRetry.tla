@@ -1,5 +1,5 @@
 ---- MODULE DocumentIdentityRetry ----
-EXTENDS DocumentIdentityConsumer
+EXTENDS Integers, DocumentSessionTiebreaker
 
 CONSTANTS SharedKey, FirstOpen, SecondOpen
 VARIABLE step
@@ -9,14 +9,14 @@ RetryNext ==
   IF step = 8 THEN UNCHANGED <<vars, step>>
   ELSE
     /\ step' = step + 1
-    /\ CASE step = 0 -> Open(FirstOpen, SharedKey, 1) /\ Observed("other", 0)
-         [] step = 1 -> Capture(SharedKey, AnySession) /\ Observed("capture", <<SharedKey, AnySession>>)
-         [] step = 2 -> Open(SecondOpen, SharedKey, 2) /\ Observed("other", 0)
-         [] step = 3 -> Dispatch /\ Observed("dispatch", 0)
-         [] step = 4 -> EndSession(2, FALSE) /\ Observed("other", 0)
-         [] step = 5 -> Capture(SharedKey, AnySession) /\ Observed("capture", <<SharedKey, AnySession>>)
-         [] step = 6 -> Dispatch /\ Observed("dispatch", 0)
-         [] step = 7 -> Capture(SharedKey, 2) /\ Observed("capture", <<SharedKey, 2>>)
+    /\ CASE step = 0 -> Open(FirstOpen, SharedKey, FirstSession) /\ observation' = <<"other">>
+         [] step = 1 -> Capture(SharedKey, AnySession)
+         [] step = 2 -> Open(SecondOpen, SharedKey, SecondSession) /\ observation' = <<"other">>
+         [] step = 3 -> Act
+         [] step = 4 -> EndSession(SecondSession, FALSE) /\ observation' = <<"other">>
+         [] step = 5 -> Capture(SharedKey, AnySession)
+         [] step = 6 -> Act
+         [] step = 7 -> Capture(SharedKey, SecondSession)
 
 RetryResults ==
   outcome = <<"idle", "idle", "found", "found", "ambiguous", "ambiguous",
