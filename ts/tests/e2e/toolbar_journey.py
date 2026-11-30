@@ -355,11 +355,20 @@ class Native:
     def keys(self, names):
         special = {"Enter": 13, "Escape": 27, "Tab": 9, "Down": 40, "Backspace": 8, " ": 32}
         for key in names:
+            control = key.startswith("Control+")
+            if control:
+                key = key.removeprefix("Control+")
             assert key in special or re.fullmatch(r"[A-Za-z0-9]", key), key
             vk = special[key] if key in special else ord(key.upper())
             self.owned()
-            self.user.keybd_event(vk, 0, 0, 0)
-            self.user.keybd_event(vk, 0, 2, 0)
+            if control:
+                self.user.keybd_event(17, 0, 0, 0)
+            try:
+                self.user.keybd_event(vk, 0, 0, 0)
+                self.user.keybd_event(vk, 0, 2, 0)
+            finally:
+                if control:
+                    self.user.keybd_event(17, 0, 2, 0)
             time.sleep(.04)
 
     def focus(self):
