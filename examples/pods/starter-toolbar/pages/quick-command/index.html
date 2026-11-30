@@ -9,7 +9,7 @@
   html, body { height: 100%; max-height: 68px; overflow: hidden; }
   body { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; gap: 2px; padding: 0 6px; box-sizing: border-box; }
   #cmd { grid-column: 1 / -1; }
-  #why { max-width: 30ch; }
+  #why { max-width: min(24ch, 48vw); }
   #matches { display: flex; gap: 4px; min-width: 0; margin: 0; padding: 0; list-style: none; }
   #matches > li { display: flex; min-width: 0; }
   #matches pe-do, #matches pe-do > button { min-width: 0; }
@@ -82,8 +82,10 @@
     try {
       const { capabilities, sources } = await pe.find(words, { actions: true });
       if (mine !== asked) return;
-      const note = ["Revit commands", "packages", "pages", "catalog"]
-        .flatMap((name) => sources[name]?.state === "unknown" ? [`${name}: ${sources[name].reason}`] : [])
+      const note = [
+        ["packages", "Pods"], ["pages", "Pages"], ["catalog", "Operations"], ["Revit commands", "Revit commands"],
+      ].flatMap(([name, title]) =>
+        sources[name]?.state === "unknown" ? [`${title}: ${sources[name].reason}`] : [])
         .join(" | ");
       show(capabilities.slice(0, 2), note ||
         (capabilities.length ? "" : `No command matches "${words}"`));

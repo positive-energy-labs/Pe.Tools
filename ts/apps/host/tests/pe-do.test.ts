@@ -397,14 +397,16 @@ it("refreshes the existing quick-command rows in place and reports an unknown so
   const first = "script:@fixture/src/First.cs";
   const second = "op:second";
   let rows = [row(first), row(second)];
-  let source = { state: "ready", reason: undefined as string | undefined };
+  let sources = {
+    "Revit commands": { state: "ready" },
+  } as Record<string, { state: string; reason?: string }>;
   const { document, window } = page(
     (url) => {
       if (url.pathname !== "/pe/capabilities") return;
       const key = url.searchParams.get("key");
       return Response.json({
         capabilities: key ? rows.filter((row) => row.key === key) : rows,
-        sources: { "Revit commands": source },
+        sources,
       });
     },
     { html },
@@ -422,7 +424,10 @@ it("refreshes the existing quick-command rows in place and reports an unknown so
     input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown" }));
     const selected = input.getAttribute("aria-activedescendant");
     rows = [row(second, { availability: { state: "unknown" } })];
-    source = { state: "unknown", reason: "Ribbon read offline" };
+    sources = {
+      "Revit commands": { state: "unknown", reason: "Ribbon read offline" },
+      pages: { state: "unknown", reason: "Page folders could not be read" },
+    };
     stream.catalog();
     await until(
       () =>
@@ -433,7 +438,9 @@ it("refreshes the existing quick-command rows in place and reports an unknown so
     expect(input.getAttribute("aria-activedescendant")).toBe(selected);
     expect(document.activeElement).toBe(input);
     expect(input.value).toBe("command");
-    expect(document.querySelector("output")?.textContent).toContain("Ribbon read offline");
+    const note = document.querySelector("output")?.textContent;
+    expect(note).toMatch(/^Pages: Page folders could not be read/);
+    expect(note).toContain("Ribbon read offline");
   } finally {
     window.close();
   }
