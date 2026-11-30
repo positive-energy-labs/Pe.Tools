@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { BOUND, DOCUMENT_CHOOSER, WEB, journey } from "./cdp.ts";
 
 // Supply the Page link and document B's title/key independently of the browser under test.
@@ -34,11 +36,84 @@ await journey("page-tool-document", async (page, step, dir) => {
     return src();
   };
 
+  // The wire record: what Chromium actually sends for the Page, including from its own
+  // out-of-process sandboxed frame (auto-attached). A redirect reuses its request id, so each id
+  // keeps its hops in order. The load token's value is never written.
+  type Hop = { session: string; method: string; url: string; status?: number };
+  const hops = new Map<string, Hop[]>();
+  const sent = new Map<string, Record<string, string>[]>();
+  const session = (id?: string) => (id ? "page frame" : "app");
+  page.onEvent((event) => {
+    const params = event.params ?? {};
+    const key = `${event.sessionId ?? ""}/${params.requestId}`;
+    if (event.method === "Target.attachedToTarget")
+      void page
+        .send("Network.enable", {}, params.sessionId)
+        .finally(() => page.send("Runtime.runIfWaitingForDebugger", {}, params.sessionId))
+        .catch(() => {});
+    if (event.method === "Network.requestWillBeSent") {
+      const list = hops.get(key) ?? [];
+      if (params.redirectResponse && list.length)
+        list.at(-1)!.status = params.redirectResponse.status;
+      list.push({
+        session: session(event.sessionId),
+        method: params.request.method,
+        url: params.request.url,
+      });
+      hops.set(key, list);
+    }
+    if (event.method === "Network.requestWillBeSentExtraInfo")
+      sent.set(key, [...(sent.get(key) ?? []), params.headers]);
+    if (event.method === "Network.responseReceived") {
+      const last = hops.get(key)?.at(-1);
+      if (last) last.status = params.response.status;
+    }
+  });
+  await page.send("Target.setAutoAttach", {
+    autoAttach: true,
+    waitForDebuggerOnStart: true,
+    flatten: true,
+  });
+  const wire = () =>
+    [...hops].flatMap(([key, list]) =>
+      list.flatMap((hop, i) => {
+        const path = new URL(hop.url).pathname;
+        if (!/^\/pages\//.test(path)) return [];
+        const headers = sent.get(key)?.[i] ?? {};
+        const header = (name: string) =>
+          Object.entries(headers).find(([one]) => one.toLowerCase() === name)?.[1] ?? null;
+        return [
+          {
+            from: hop.session,
+            request: `${hop.method} ${path}`,
+            status: hop.status ?? null,
+            dest: header("sec-fetch-dest"),
+            site: header("sec-fetch-site"),
+            origin: header("origin"),
+            referer: header("referer"),
+            cookie: header("cookie") ? "present" : null,
+            load: header("x-pe-page-load")
+              ? "header"
+              : /[?&]pe-page-load=/.test(hop.url)
+                ? "query"
+                : null,
+          },
+        ];
+      }),
+    );
+
   await page.send("Page.bringToFront");
   if (process.env.E2E_PEA_URL) {
     await page.open(new URL(process.env.E2E_PEA_URL, WEB).href);
     if (process.env.E2E_PEA_FIXTURE_PROMPT) {
-      await page.clickAt('textarea[aria-label="Message"],input[aria-label="Message"]');
+      const composer = 'textarea[aria-label="Message"],input[aria-label="Message"]';
+      // A thread can open on the Desk with the chat folded into its rail.
+      await page.until(
+        async () => (await page.count(composer)) === 1 || (await page.has(/^chat$/i)),
+        "the chat or its rail",
+      );
+      if ((await page.count(composer)) === 0) await page.click(/^chat$/i);
+      await page.clickAt(composer);
       await page.type(process.env.E2E_PEA_FIXTURE_PROMPT);
       await page.click(/^send$/i);
     }
@@ -90,4 +165,22 @@ await journey("page-tool-document", async (page, step, dir) => {
   );
   step(`4 PASS — new iframe src = ${next} and the old iframe is detached`);
   await page.dump(artifacts, "page-target-b");
+  const framed = wire();
+
+  // A Page visited top-level ("standalone") is never served there: it lands on its Place.
+  hops.clear();
+  sent.clear();
+  await page.open(link.href);
+  await page.until(
+    async () => new URL(await page.url()).pathname === "/page",
+    "the raw Page address to land on its Place",
+    30_000,
+  );
+  await expectFrame(first);
+  step(`5 PASS — top-level ${link.pathname} landed on ${await page.url()}`);
+  await page.dump(artifacts, "page-standalone");
+  await writeFile(
+    join(artifacts, "page-headers.json"),
+    JSON.stringify({ framed, standalone: wire() }, null, 2),
+  );
 });

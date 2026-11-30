@@ -328,15 +328,36 @@ test("unbound browser API requests refuse before the proxy supplies its owner", 
   expect(response.end).toHaveBeenCalled();
 });
 
+test("a Page's preflight reaches the host; its unmarked request does not", async () => {
+  const config = Object.values(devHostProxy("http://127.0.0.1:5180"))[0]!;
+  const preflight = {
+    method: "OPTIONS",
+    url: "/pages/report/state",
+    headers: {
+      origin: "null",
+      "sec-fetch-site": "cross-site",
+      "access-control-request-method": "GET",
+    },
+  };
+  const passed = { statusCode: 200, end: vi.fn() };
+  expect(await config.bypass?.(preflight as never, passed as never, config)).toBeUndefined();
+  expect(passed.statusCode).toBe(200);
+  const refused = { statusCode: 200, end: vi.fn() };
+  const unmarked = { ...preflight, method: "GET", headers: { origin: "null" } };
+  expect(await config.bypass?.(unmarked as never, refused as never, config)).toBe(false);
+  expect(refused.statusCode).toBe(403);
+});
+
 test("checkout ingress accepts only its bound authority and exact optional Origin", () => {
   const request = (headers: IncomingMessage["headers"]) =>
     ({ headers, socket: { localPort: 8123 } }) as IncomingMessage;
-  for (const origin of [undefined, "http://127.0.0.1:8123"])
+  // A Page's opaque origin passes to the host, which admits it only with a live load (ADR 0062).
+  for (const origin of [undefined, "null", "http://127.0.0.1:8123"])
     expect(isCheckoutRequest(request({ host: "127.0.0.1:8123", origin }))).toBe(true);
   for (const headers of [
     { host: "localhost:8123" },
     { host: "box.tailabc.ts.net" },
-    { host: "127.0.0.1:8123", origin: "null" },
+    { host: "localhost:8123", origin: "null" },
     { host: "127.0.0.1:8123", origin: "http://127.0.0.1:8124" },
     { host: "evil.example", "x-forwarded-host": "127.0.0.1:8123" },
   ])
