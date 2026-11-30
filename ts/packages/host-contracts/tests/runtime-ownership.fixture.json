@@ -307,6 +307,29 @@
       "firmKeys": "D:\\Firm\\Software\\Pe.Tools\\keys.json"
     },
     {
+      "name": "a project whose Pe.Tools folder is a junction out of the shared drive root stays unbound",
+      "productHome": "C:\\User\\Pe.Tools",
+      "sharedRoot": "D:\\Firm\\Software\\Pe.Tools",
+      "existing": [
+        "D:\\Firm\\Software\\Pe.Tools",
+        "D:\\Firm\\Projects\\One",
+        "D:\\Firm\\Projects\\One\\Pe.Tools",
+        "E:\\Outside"
+      ],
+      "links": {
+        "D:\\Firm\\Projects\\One\\Pe.Tools": "E:\\Outside"
+      },
+      "pointer": "Projects/One",
+      "user": "C:\\User\\Pe.Tools",
+      "project": null,
+      "firm": "D:\\Firm\\Software\\Pe.Tools",
+      "sharedDriveRoot": "D:\\Firm",
+      "homes": ["C:\\User\\Pe.Tools", "D:\\Firm\\Software\\Pe.Tools"],
+      "firmSettings": "D:\\Firm\\Software\\Pe.Tools\\Settings",
+      "firmPreferences": "D:\\Firm\\Software\\Pe.Tools\\Settings\\preferences.json",
+      "firmKeys": "D:\\Firm\\Software\\Pe.Tools\\keys.json"
+    },
+    {
       "name": "a pointer segment with a leading space stays unbound",
       "productHome": "C:\\User\\Pe.Tools",
       "sharedRoot": "D:\\Firm\\Software\\Pe.Tools",

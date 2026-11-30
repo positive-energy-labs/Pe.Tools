@@ -201,8 +201,9 @@ const stableProjectSegment = (segment: string) =>
  * only when the project folder `<shared drive root>\<pointer>` exists and is really there: its real
  * path is the pointer under the shared drive root's real path, so no link along the way leads out.
  * The pointer is the only source of truth (ADR 0062: no marker file is read). It is model data, so
- * it is untrusted: anything else is unbound, never a throw. `Pe.Tools` itself need not exist yet;
- * the first write into the home creates it.
+ * it is untrusted: anything else is unbound, never a throw. `Pe.Tools` itself need not exist yet
+ * (the first write into the home creates it); when it exists, its real path must be
+ * `<pointer>/Pe.Tools` under the same root, so the home folder is no link out either.
  */
 export function projectHome(pointer: string | null | undefined, facts?: HomeFacts): string | null {
   const firm = firmHome(facts).root;
@@ -210,10 +211,17 @@ export function projectHome(pointer: string | null | undefined, facts?: HomeFact
   if (!root) return null;
   const { exists, real } = facts ?? machineFacts();
   const folder = dirname(insideTestRoot(root));
-  return exists(folder) && reallyAt(pointer!, real(sharedDriveRootOf(firm)!), real(folder))
+  const base = real(sharedDriveRootOf(firm)!);
+  // `Pe.Tools` need not exist yet; when it does, it must not be a link out either.
+  return exists(folder) &&
+    reallyAt(pointer!, base, real(folder)) &&
+    (!exists(root) || reallyAt(homePointer(pointer!), base, real(root)))
     ? root
     : null;
 }
+
+/** The home folder's own pointer: the project pointer plus its `Pe.Tools` child. */
+const homePointer = (pointer: string) => `${pointer}/${productIdentity.productName}`;
 
 /**
  * The real project folder is the pointer under the real shared drive root (the rule
@@ -234,15 +242,23 @@ function reallyAt(pointer: string, base: string | null, folder: string | null): 
 async function projectFolderAt(pointer: string, firm: string, root: string): Promise<boolean> {
   const folder = dirname(root);
   const read = (path: string) => realpath(path).catch(() => null);
-  const [present, base, real] = await Promise.all([
-    stat(folder).then(
+  const directory = (path: string) =>
+    stat(path).then(
       (info) => info.isDirectory(),
       () => false,
-    ),
+    );
+  const [present, base, real, homePresent, home] = await Promise.all([
+    directory(folder),
     read(sharedDriveRootOf(firm)!),
     read(folder),
+    directory(root),
+    read(root),
   ]);
-  return present && reallyAt(pointer, base, real);
+  return (
+    present &&
+    reallyAt(pointer, base, real) &&
+    (!homePresent || reallyAt(homePointer(pointer), base, home))
+  );
 }
 
 function projectCandidate(pointer: string | null | undefined, firm: string | null): string | null {

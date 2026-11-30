@@ -101,7 +101,8 @@ public static class ProductPathing {
     /// <summary>
     ///     Settings, else the literal default when present. The project home is bound by the pointer alone and only
     ///     when its project folder (the home's parent) exists and no folder on the way down from the shared drive
-    ///     root is a link (junction or symlink), so the home cannot lead out of the root; no file in it is read.
+    ///     root, nor the Pe.Tools home folder itself, is a link (junction or symlink), so the home cannot lead out of
+    ///     the root; no file in it is read.
     ///     The TS twin compares real paths instead; both refuse a pointer through a link.
     /// </summary>
     public static ProductHomes Homes(string? productHome, string? sharedRoot,
@@ -113,7 +114,9 @@ public static class ProductPathing {
         var project = ProjectHome(sharedDriveRoot, pointer);
         var segments = pointer?.Split('/') ?? Array.Empty<string>();
         var bound = project is not null && exists(Path.GetDirectoryName(project)!) && !Enumerable.Range(1, segments.Length)
-            .Any(depth => isLink(Path.Combine(new[] { sharedDriveRoot! }.Concat(segments.Take(depth)).ToArray())));
+            .Any(depth => isLink(Path.Combine(new[] { sharedDriveRoot! }.Concat(segments.Take(depth)).ToArray())))
+            // The Pe.Tools child too, once it exists (IsLink reads a missing folder as a link).
+            && !(exists(project) && isLink(project));
         return new ProductHomes(user, bound ? project : null, candidate, sharedDriveRoot);
     }
 

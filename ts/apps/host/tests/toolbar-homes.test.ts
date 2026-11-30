@@ -373,3 +373,17 @@ test("a pointer through a junction stays unbound", async () => {
   await contentRootsReady("linked/One");
   expect(contentHomes("linked/One").some((home) => home.tier === "project")).toBe(false);
 });
+
+// D6: checking only the project folder let a `Pe.Tools` junction send every project write outside.
+test("a project whose Pe.Tools folder is a junction stays unbound", async () => {
+  const f = await fixture();
+  const outside = join(f.root, "outside");
+  await mkdir(outside);
+  await symlink(outside, join(f.project, "Pe.Tools"), "junction");
+  const paths = await import("@pe/host-contracts/product-paths");
+  expect(paths.projectHome(f.pointer)).toBeNull();
+  expect(await paths.resolveProjectHome(f.pointer, f.firm)).toBeNull();
+  expect(
+    (await paths.resolveHomes([f.pointer])).get(f.pointer)!.some((home) => home.tier === "project"),
+  ).toBe(false);
+});
