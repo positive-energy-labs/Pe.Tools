@@ -604,3 +604,23 @@ test("a firm path that is a junction to the project's Pe.Tools folder is never a
   );
   expect(invoke.mock.calls.map(([op]) => op)).not.toContain("project.home.set");
 });
+
+// D12: the firm is a junction to one project's Pe.Tools; a sibling project whose name only
+// case-folds to the same string (`İ` vs `i` + U+0307) is a different directory and still binds.
+test("a distinct project whose name case-folds like the firm's target still binds", async () => {
+  const f = await fixture();
+  const first = join(f.shared, "Projects", "Jobİ");
+  const second = join(f.shared, "Projects", "Jobi̇");
+  await mkdir(join(first, "Pe.Tools"), { recursive: true });
+  await mkdir(join(second, "Pe.Tools"), { recursive: true });
+  await rm(f.firm, { recursive: true });
+  await symlink(join(first, "Pe.Tools"), f.firm, "junction");
+  const paths = await import("@pe/host-contracts/product-paths");
+  const { projectSettingsHomeId } = await import("@pe/host-internal/settings-files");
+  const pointer = "Projects/Jobi̇";
+  expect(paths.projectHome(pointer)).toBe(join(second, "Pe.Tools"));
+  expect(await paths.resolveProjectHome(pointer, f.firm)).toBe(join(second, "Pe.Tools"));
+  expect(projectSettingsHomeId(pointer)).not.toBeNull();
+  expect(await bindProjectFolder(second)).toEqual({ pointer });
+  expect(paths.projectHome("Projects/Jobİ")).toBeNull();
+});

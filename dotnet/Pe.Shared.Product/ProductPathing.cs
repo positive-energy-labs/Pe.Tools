@@ -156,7 +156,9 @@ public static class ProductPathing {
             });
         if (child == HomeEntry.Directory) {
             if (real(root) is not { } at) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.ChildUnreadable);
-            if (SamePath(at, real(firm!) ?? firm!)) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.FirmAlias);
+            // Two final paths are canonical, so they compare exactly; only an unresolvable firm falls back to spelling.
+            if (real(firm!) is { } firmAt ? string.Equals(at, firmAt, StringComparison.Ordinal) : SamePath(at, firm!))
+                return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.FirmAlias);
         } else if (SamePath(root, firm!)) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.FirmAlias);
         return new ProjectHomeAcceptance(root, null);
     }

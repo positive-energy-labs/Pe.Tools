@@ -288,7 +288,10 @@ export function acceptProjectHome(
   if (child === "directory") {
     const at = facts.real(root);
     if (!at) return refused("child-unreadable");
-    if (samePath(at, facts.real(firm) ?? firm)) return refused("firm-alias");
+    // Two native real paths are canonical, so they compare exactly: lowercasing would merge
+    // distinct directories (`İ` lowers to `i` + U+0307). Only an unresolvable firm falls back to spelling.
+    const firmAt = facts.real(firm);
+    if (firmAt ? at === firmAt : samePath(at, firm)) return refused("firm-alias");
   } else if (samePath(root, firm)) return refused("firm-alias");
   const folder = facts.real(dirname(root));
   if (!folder) return refused("project-missing");

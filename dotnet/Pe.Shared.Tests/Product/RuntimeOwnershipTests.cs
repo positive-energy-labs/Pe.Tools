@@ -140,6 +140,30 @@ namespace Pe.Revit.Tests {
             }
         }
 
+        // D12 on a real disk: the firm is a junction to one project's Pe.Tools; a sibling whose name only case-folds the
+        // same (`İ` vs `i` + U+0307) is another directory, so it binds. Final paths compare exactly, never case-folded.
+        [Test]
+        public void A_distinct_project_that_case_folds_like_the_firm_target_still_binds() {
+            if (!OperatingSystem.IsWindows()) Assert.Ignore("Windows junctions");
+            var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "pe-firm-fold-" + Guid.NewGuid().ToString("N"))).FullName;
+            var first = Directory.CreateDirectory(Path.Combine(root, "Projects", "Jobİ", ProductName)).FullName;
+            var second = Directory.CreateDirectory(Path.Combine(root, "Projects", "Jobi̇", ProductName)).FullName;
+            var firm = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "Standards")).FullName, ProductName);
+            TestJunctions.Create(firm, first);
+            try {
+                var accepted = ProductPathing.AcceptProjectHome("Projects/Jobi̇", firm, ProductPathing.EntryAt, ProductPathing.RealDirectory);
+                var alias = ProductPathing.AcceptProjectHome("Projects/Jobİ", firm, ProductPathing.EntryAt, ProductPathing.RealDirectory);
+                Assert.Multiple(() => {
+                    Assert.That(accepted.Refusal, Is.Null);
+                    Assert.That(accepted.Root, Is.EqualTo(second));
+                    Assert.That(alias.Refusal, Is.EqualTo(ProjectHomeRefusal.FirmAlias));
+                });
+            } finally {
+                Directory.Delete(firm);
+                Directory.Delete(root, true);
+            }
+        }
+
         private static string? Kebab(ProjectHomeRefusal? refusal) =>
             refusal is null ? null : Regex.Replace(refusal.Value.ToString(), "(?<=[a-z])(?=[A-Z])", "-").ToLowerInvariant();
 
