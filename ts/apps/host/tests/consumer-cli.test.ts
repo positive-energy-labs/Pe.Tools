@@ -71,7 +71,7 @@ test("missing or ambiguous bridge keeps generated discovery metadata and reports
     });
     const catalog = await source.read();
     expect(catalog.bridgeSessionId).toBeUndefined();
-    expect(catalog.sources.catalog).toContain("bridge catalog unavailable");
+    expect(catalog.sources.catalog).toMatchObject({ state: "unknown", reason: expect.any(String) });
     expect(
       catalog.capabilities.find((op) => op.key === "op:revit.catalog.loaded-families"),
     ).toMatchObject({
@@ -95,7 +95,7 @@ test("missing or ambiguous bridge keeps generated discovery metadata and reports
     sdk.mockRejectedValueOnce(Error("Several Revit sessions match; select one."));
     await source.invalidate();
     const ambiguous = await source.read();
-    expect(ambiguous.sources.catalog).toContain("Several Revit sessions match");
+    expect(ambiguous.sources.catalog?.reason).toContain("Several Revit sessions match");
     expect(ambiguous.capabilities).toEqual(catalog.capabilities);
     expect(ambiguous.bridgeSessionId).toBeUndefined();
     expect(sdk).toHaveBeenCalledTimes(1);

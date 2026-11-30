@@ -10,6 +10,7 @@ import {
   type CapabilityIcon,
   type CapabilityCatalog,
   type CapabilityRecent,
+  type CapabilitySourceStatus,
   type RouteStateSpec,
   type AdmittedView,
   type PackageProjection,
@@ -98,20 +99,14 @@ export function buildCapabilities(sources: CapabilitySources): Capability[] {
 const NATIVE_CATALOG_BUDGET_MS = 60_000;
 // A failed recents read retries after this long instead of the recents' own cadence.
 const RECENTS_RETRY_MS = 30_000;
-// ponytail: scopes are few (the toolbar's, Pea's, a Page's document); the oldest goes past this bound.
 const CATALOG_SCOPES = 8;
+const HELD_REFRESH_MS = 5_000;
 
 export interface CapabilityCatalogSource {
-  /** The catalog for an SDK selection or an exact private attachment. */
   read(scope?: HostSessionScope, revalidateRevit?: boolean): Promise<CapabilityCatalog>;
-  /**
-   * A change signal: a Revit session connected or left, or Pods or skills changed. Every cached
-   * list keeps serving while one refresh per scope runs in the background. Settles when every
-   * refresh has landed or failed (a failure is logged and the last list stays served).
-   */
-  invalidate(): Promise<void>;
-  /** Called when a refresh lands with a list that differs from the one it replaces. */
-  observe(listener: () => void): () => void;
+  invalidate(part?: "content" | "native", departed?: string): Promise<void>;
+  observe(listener: () => void, scope?: HostSessionScope): () => void;
+  commandsChanged(session: string): void;
 }
 
 export type CapabilityContent = Pick<
@@ -119,185 +114,284 @@ export type CapabilityContent = Pick<
   "packages" | "skills" | "pages" | "scriptIcons"
 > & {
   diagnostics: CapabilityCatalog["diagnostics"];
-  /** What each source reports, one entry per problem; absent or empty reads "ok". */
-  sourceDiagnostics?: { packages: string[]; skills: string[] };
+  sources?: Partial<Pick<CapabilityCatalog["sources"], "packages" | "skills" | "pages">>;
 };
 
-type ScopedCatalog = Omit<CapabilityCatalog, "machine">;
-type ScopedEntry = {
+type ListedRows = { rows: readonly Capability[]; status: CapabilitySourceStatus };
+type NativeRows = {
+  operations?: OpsCatalogEntry[];
+  bridgeSessionId?: string;
+  bridgeCatalogError?: string;
+};
+type ScopedPages = ListedRows & { pointer: string };
+type Parts = { native: NativeRows; content: CapabilityContent; pages: ScopedPages | undefined };
+type Part = keyof Parts;
+type Entry = {
+  projection?: { parts: Partial<Parts>; routes: string; rows: Capability[] };
+  routeRevision?: string;
   scope: HostSessionScope;
-  catalog?: ScopedCatalog;
-  /** A change signal arrived since the last refresh began. */
-  stale: boolean;
-  refresh?: Promise<ScopedCatalog>;
+  parts: Partial<Parts>;
+  readers: Set<() => void>;
+  tasks: Map<Part, Promise<void>>;
+  dirty: Set<Part>;
+  refreshedAt: Map<Part, number>;
+  timer?: ReturnType<typeof setInterval>;
 };
-/** What a reader sees change; the read's own clock (`at`) is not part of it. */
-const listedContent = ({ at: _at, ...catalog }: ScopedCatalog) => JSON.stringify(catalog);
+const ready = { state: "ready" } as const;
+const unknown = (reason: string) => ({ state: "unknown", reason }) as const;
+const emptyContent: CapabilityContent = { packages: [], skills: [], diagnostics: [] };
+const scopeKey = (scope: HostSessionScope) =>
+  JSON.stringify([scope.bridgeSessionId, scope.documentKey, scope.documentFence, scope.session]);
 
-/**
- * Native metadata is scoped; every scope shares the same admitted content snapshot. Each scope's
- * list is stale-while-revalidate: only a scope with no list yet waits for a read (owner ruling,
- * toolbar-20261130: the list barely churns, so show the last one and update it in place).
- */
+/** Cache idle snapshots separately from the lifetime of a flight or a held Reading. */
 export function createCapabilityCatalogSource(options: {
   hostBaseUrl: string;
   registrations: readonly RouteRegistration[];
   machine: () => Promise<Machine>;
   content?: () => Promise<CapabilityContent>;
-  /** Scratch Pages read fresh on every catalog read, whatever the cached snapshot holds. */
-  pages?: (scope: HostSessionScope) => Promise<readonly Capability[]>;
-  revitCommands?: (
-    scope: HostSessionScope,
-    revalidate: boolean,
-  ) => Promise<{ rows: readonly Capability[]; status: string }>;
+  pageScope?: (scope: HostSessionScope) => Promise<string | null | undefined>;
+  pages?: (scope: HostSessionScope, pointer: string) => Promise<ListedRows>;
+  revitCommands?: (scope: HostSessionScope, revalidate: boolean) => Promise<ListedRows>;
   admittedRoutes?: CapabilitySources["admittedRoutes"];
 }): CapabilityCatalogSource {
   const base = options.hostBaseUrl.replace(/\/$/, "");
   const routes = options.registrations.map((registration) => registration.spec);
-  const cache = new Map<string, ScopedEntry>();
-  const listeners = new Set<() => void>();
+  const idle = new Map<string, Entry>();
+  const held = new Map<string, Entry>();
+  const flights = new Map<string, Entry>();
   const recents = recentsSource(base);
-  // One refresh per scope; a signal during it runs one more before the list is published.
-  const refresh = (key: string, entry: ScopedEntry) =>
-    (entry.refresh ??= (async () => {
+  const routeRevision = (admitted = options.admittedRoutes?.() ?? []) =>
+    JSON.stringify(admitted.map(({ work: _work, ...view }) => view));
+
+  function remember(key: string, entry: Entry) {
+    idle.delete(key);
+    idle.set(key, entry);
+    if (idle.size > CATALOG_SCOPES) idle.delete(idle.keys().next().value!);
+  }
+
+  function entryFor(scope: HostSessionScope): Entry {
+    const key = scopeKey(scope);
+    const active = held.get(key);
+    if (active) return active;
+    const entry: Entry = flights.get(key) ??
+      idle.get(key) ?? {
+        scope,
+        parts: {},
+        readers: new Set(),
+        tasks: new Map(),
+        dirty: new Set(),
+        refreshedAt: new Map(),
+      };
+    remember(key, entry);
+    return entry;
+  }
+
+  const notify = (entry: Entry) => {
+    for (const listener of entry.readers) listener();
+  };
+
+  // Re-check project-home admission on every read. A cached project Page must not cross into
+  // an ambiguous or departed opening while the slower Page read catches up.
+  const pageScope = (scope: HostSessionScope) => options.pageScope?.(scope).catch(() => undefined);
+
+  const reads = {
+    native: (scope: HostSessionScope) =>
+      fetchOps(base, scope).catch((error) => ({
+        bridgeCatalogError: `did not answer: ${message(error)}`,
+      })),
+    content: () =>
+      Promise.resolve()
+        .then(() => options.content?.() ?? emptyContent)
+        .catch((error) => {
+          const problem = unknown(message(error));
+          return {
+            ...emptyContent,
+            sources: { packages: problem, skills: problem, pages: problem },
+          };
+        }),
+    pages: async (scope: HostSessionScope): Promise<ScopedPages | undefined> => {
+      const pointer = await pageScope(scope);
+      if (!pointer || !options.pages) return;
       try {
-        let next: ScopedCatalog;
-        do {
-          entry.stale = false;
-          next = await readScoped(entry.scope);
-        } while (entry.stale);
-        const changed = entry.catalog && listedContent(entry.catalog) !== listedContent(next);
-        entry.catalog = next;
-        // No signal says when a source that did not answer recovers: the next read retries it.
-        entry.stale = Object.values(next.sources).some(
-          (status) =>
-            status.startsWith("did not answer") || status.startsWith("bridge catalog unavailable"),
-        );
-        if (changed && cache.get(key) === entry) for (const listener of listeners) listener();
-        return next;
+        return { ...(await options.pages(scope, pointer)), pointer };
       } catch (error) {
-        entry.stale = true;
-        if (!entry.catalog) cache.delete(key);
-        throw error;
-      } finally {
-        entry.refresh = undefined;
+        return { pointer, rows: [], status: unknown(message(error)) };
       }
-    })());
-  const revalidate = (key: string, entry: ScopedEntry) =>
-    refresh(key, entry).then(
-      () => {},
-      (error) => console.error("capabilities: refresh failed; serving the last list", error),
-    );
-  return {
-    invalidate: async () => {
-      await Promise.all(
-        [...cache].map(([key, entry]) => {
-          entry.stale = true;
-          return revalidate(key, entry);
-        }),
-      );
-    },
-    observe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    // Recents are the machine's, not the scope's: one source, its own cache and budget.
-    read: async (scope = {}, revalidateRevit = false) => {
-      const [scoped, recent, machine, pages, revit] = await Promise.all([
-        cached(scope),
-        recents(),
-        options.machine(),
-        options.pages?.(scope).catch((error) => {
-          console.error("capabilities: asynchronous operation failed", error);
-          return undefined;
-        }),
-        options
-          .revitCommands?.(scope, revalidateRevit)
-          .catch((error) => ({ rows: [], status: message(error) })),
-      ]);
-      const catalog = pages
-        ? {
-            ...scoped,
-            capabilities: [...scoped.capabilities.filter((row) => row.kind !== "page"), ...pages],
-          }
-        : scoped;
-      return {
-        ...catalog,
-        capabilities: [
-          ...catalog.capabilities.filter(
-            (row) => !podCapabilities().some((pod) => pod.key === row.key),
-          ),
-          ...podCapabilities(),
-          ...(revit?.rows ?? []),
-        ],
-        machine: discoveryMachine(machine),
-        recents: recent.recents,
-        sources: {
-          ...catalog.sources,
-          recents: recent.status,
-          ...(revit ? { "Revit commands": revit.status } : {}),
-        },
-      };
     },
   };
 
-  function cached(scope: HostSessionScope): Promise<ScopedCatalog> {
-    // Live registrations key the cache, so a trusted, replaced or withdrawn route is never served stale.
-    const key = JSON.stringify([
-      scope,
-      (options.admittedRoutes?.() ?? []).map(({ work: _work, ...view }) => view),
-    ]);
-    let entry = cache.get(key);
-    if (!entry) {
-      cache.set(key, (entry = { scope, stale: true }));
-      if (cache.size > CATALOG_SCOPES) cache.delete(cache.keys().next().value!);
-    }
-    if (!entry.catalog) return refresh(key, entry);
-    if (entry.stale) void revalidate(key, entry);
-    return Promise.resolve(entry.catalog);
+  function refresh<K extends Part>(part: K, entry: Entry): Promise<void> {
+    const existing = entry.tasks.get(part);
+    if (existing) return existing;
+    const key = scopeKey(entry.scope);
+    const task = Promise.resolve()
+      .then(async () => {
+        do {
+          entry.dirty.delete(part);
+          const next = (await reads[part](entry.scope)) as Parts[K];
+          if (entry.dirty.has(part)) continue;
+          const previous = entry.parts[part];
+          if (
+            !Object.hasOwn(entry.parts, part) ||
+            JSON.stringify(previous) !== JSON.stringify(next)
+          ) {
+            const hadAnswer = Object.hasOwn(entry.parts, part);
+            entry.parts[part] = next;
+            if (hadAnswer) notify(entry);
+          }
+        } while (entry.dirty.has(part));
+      })
+      .finally(() => {
+        entry.refreshedAt.set(part, Date.now());
+        entry.tasks.delete(part);
+        if (!entry.tasks.size && flights.get(key) === entry) flights.delete(key);
+      });
+    flights.set(key, entry);
+    entry.tasks.set(part, task);
+    return task;
   }
 
-  async function readScoped(scope: HostSessionScope): Promise<ScopedCatalog> {
-    const sources: Record<string, string> = { "route registry": "ok", skills: "ok" };
-    const [ops, admitted] = await Promise.allSettled([
-      fetchOps(base, scope),
-      options.content?.() ??
-        Promise.resolve<CapabilityContent>({ packages: [], skills: [], diagnostics: [] }),
-    ]);
-    const opsValue =
-      ops.status === "fulfilled"
-        ? ops.value
-        : { operations: [...tsOnlyOperationCatalog] as OpsCatalogEntry[] };
-    sources.catalog =
-      ops.status === "rejected"
-        ? `did not answer: ${message(ops.reason)}`
-        : opsValue.bridgeCatalogError
-          ? `bridge catalog unavailable: ${opsValue.bridgeCatalogError}`
-          : "ok";
-    for (const source of ["packages", "skills"] as const)
-      sources[source] =
-        admitted.status === "rejected"
-          ? `did not answer: ${message(admitted.reason)}`
-          : admitted.value.sourceDiagnostics?.[source].join("; ") || "ok";
-    const availabilityKnown = ops.status === "fulfilled" && !opsValue.bridgeCatalogError;
-    return {
-      at: new Date().toISOString(),
-      bridgeSessionId: opsValue.bridgeSessionId,
-      sources,
-      diagnostics: admitted.status === "fulfilled" ? admitted.value.diagnostics : [],
-      capabilities: buildCapabilities({
-        // A refused bridge catalog names no live operation: /ops then lists the generated
-        // vocabulary for discovery, which says nothing about this session's availability.
-        ops: availabilityKnown ? (opsValue.operations ?? []) : [],
-        availabilityKnown,
-        routes,
-        admittedRoutes: options.admittedRoutes,
-        ...(admitted.status === "fulfilled" ? admitted.value : { packages: [], skills: [] }),
-      }),
-    };
+  function update(part: Part, entry: Entry) {
+    entry.dirty.add(part);
+    return refresh(part, entry);
   }
+
+  const commands = (scope: HostSessionScope, revalidate = false) =>
+    Promise.resolve()
+      .then(() => options.revitCommands?.(scope, revalidate))
+      .catch((error) => ({ rows: [], status: unknown(message(error)) }));
+
+  function readParts(entry: Entry) {
+    const cold = (["native", "content", "pages"] as const).flatMap((part) => {
+      if (!Object.hasOwn(entry.parts, part)) return [refresh(part, entry)];
+      const retry =
+        part === "pages" || (part === "native" && entry.parts.native?.bridgeCatalogError);
+      if (retry && Date.now() - (entry.refreshedAt.get(part) ?? 0) >= HELD_REFRESH_MS)
+        void refresh(part, entry);
+      return [];
+    });
+    return cold.length ? Promise.all(cold) : undefined;
+  }
+
+  return {
+    invalidate: async (part, departed) => {
+      const entries = new Set([...idle.values(), ...flights.values(), ...held.values()]);
+      await Promise.all(
+        [...entries].flatMap((entry) => {
+          const tasks = [];
+          if (!part || part === "native") {
+            if (
+              departed &&
+              (entry.scope.bridgeSessionId === departed ||
+                entry.parts.native?.bridgeSessionId === departed)
+            ) {
+              entry.parts.native = {
+                bridgeCatalogError: "The Revit bridge attachment disconnected.",
+              };
+              notify(entry);
+            }
+            tasks.push(update("native", entry));
+          }
+          if (!part || part === "content")
+            tasks.push(update("content", entry), update("pages", entry));
+          return tasks;
+        }),
+      );
+    },
+    observe: (listener, scope = {}) => {
+      const key = scopeKey(scope);
+      const entry = entryFor(scope);
+      idle.delete(key);
+      held.set(key, entry);
+      entry.readers.add(listener);
+      // A held scope can recover without a new HTTP request or a bridge reconnect event.
+      entry.timer ??= setInterval(() => {
+        const revision = routeRevision();
+        if (entry.routeRevision !== revision) {
+          entry.routeRevision = revision;
+          notify(entry);
+        }
+        if (entry.parts.native?.bridgeCatalogError) void refresh("native", entry);
+        void refresh("pages", entry);
+        void commands(scope);
+      }, HELD_REFRESH_MS);
+      entry.timer.unref();
+      return () => {
+        entry.readers.delete(listener);
+        if (entry.readers.size) return;
+        clearInterval(entry.timer);
+        entry.timer = undefined;
+        held.delete(key);
+        remember(key, entry);
+      };
+    },
+    commandsChanged: (session) => {
+      for (const entry of held.values())
+        if (!entry.scope.bridgeSessionId || entry.scope.bridgeSessionId === session) notify(entry);
+    },
+    read: async (scope = {}, revalidateRevit = false) => {
+      const entry = entryFor(scope);
+      const [recent, machine, revit, pointer] = await Promise.all([
+        recents(),
+        options.machine(),
+        commands(scope, revalidateRevit),
+        pageScope(scope),
+        readParts(entry),
+      ]);
+      const { native, content = emptyContent } = entry.parts;
+      const pages =
+        pointer && entry.parts.pages?.pointer === pointer ? entry.parts.pages : undefined;
+      if (pointer && !pages) void refresh("pages", entry);
+      const availabilityKnown = native !== undefined && !native.bridgeCatalogError;
+      const admitted = options.admittedRoutes?.() ?? [];
+      const routeKey = routeRevision(admitted);
+      entry.routeRevision = routeKey;
+      const previous = entry.projection;
+      if (
+        !previous ||
+        previous.parts.native !== native ||
+        previous.parts.content !== content ||
+        previous.parts.pages !== pages ||
+        previous.routes !== routeKey
+      ) {
+        entry.projection = {
+          parts: { native, content, pages },
+          routes: routeKey,
+          rows: buildCapabilities({
+            ...content,
+            pages: pages?.rows ?? content.pages,
+            ops: availabilityKnown ? (native.operations ?? []) : [],
+            availabilityKnown,
+            routes,
+            admittedRoutes: () => admitted,
+          }),
+        };
+      }
+      return {
+        at: new Date().toISOString(),
+        bridgeSessionId: native?.bridgeSessionId,
+        machine: discoveryMachine(machine),
+        recents: recent.recents,
+        sources: {
+          "route registry": ready,
+          catalog: availabilityKnown
+            ? ready
+            : unknown(native?.bridgeCatalogError ?? "Waiting for Revit."),
+          packages: content.sources?.packages ?? ready,
+          skills: content.sources?.skills ?? ready,
+          pages:
+            pages?.status ??
+            (pointer
+              ? unknown("Reading Pages for this project.")
+              : (content.sources?.pages ?? ready)),
+          recents: recent.status,
+          ...(revit ? { "Revit commands": revit.status } : {}),
+        },
+        diagnostics: content.diagnostics,
+        capabilities: [...entry.projection!.rows, ...podCapabilities(), ...(revit?.rows ?? [])],
+      };
+    },
+  };
 }
 
 // Recents change when a person opens a file in Revit: minutes, not seconds.
@@ -307,7 +401,7 @@ const RECENTS_BUDGET_MS = 2_000;
 // The host relays `pe-revit doc list --recent` (about 1 s; it reads each file's saved year).
 const RECENTS_READ_MS = 65_000;
 
-type Recents = { recents: CapabilityRecent[]; status: string };
+type Recents = { recents: CapabilityRecent[]; status: CapabilitySourceStatus };
 
 /** Revit's recent documents through the host's own SDK reading. A failure is a `sources` entry. */
 function recentsSource(base: string): () => Promise<Recents> {
@@ -315,10 +409,10 @@ function recentsSource(base: string): () => Promise<Recents> {
   return () => {
     if (!entry || Date.now() > entry.until) {
       const answer: Promise<Recents> = fetchRecents(base).then(
-        (recents) => ({ recents, status: "ok" }),
+        (recents) => ({ recents, status: ready }),
         (error) => {
           if (entry?.answer === answer) entry.until = Date.now() + RECENTS_RETRY_MS;
-          return { recents: [], status: `did not answer: ${message(error)}` };
+          return { recents: [], status: unknown(`did not answer: ${message(error)}`) };
         },
       );
       entry = { until: Date.now() + RECENTS_TTL_MS, answer };
@@ -326,7 +420,8 @@ function recentsSource(base: string): () => Promise<Recents> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<Recents>((resolve) => {
       timer = setTimeout(
-        () => resolve({ recents: [], status: `still reading after ${RECENTS_BUDGET_MS} ms` }),
+        () =>
+          resolve({ recents: [], status: unknown(`still reading after ${RECENTS_BUDGET_MS} ms`) }),
         RECENTS_BUDGET_MS,
       );
     });

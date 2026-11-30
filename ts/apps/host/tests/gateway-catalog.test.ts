@@ -6,11 +6,17 @@ import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Queue } from "effect";
+import { Effect, Layer, Queue } from "effect";
+import { promisify } from "node:util";
+import { execFile } from "node:child_process";
+import { serveRoutes } from "./real-server.ts";
+import { opsCatalogRoute } from "../src/ops-catalog.ts";
+import { SdkDriver } from "../src/sdk-session.ts";
+import { sdkSessions } from "./native-receipt-fixture.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { fixtureNative } from "./fixture-native.ts";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
+import { BRIDGE_CONTRACT_VERSION, HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
 import { boundOperations } from "../src/gateway-catalog.ts";
 import { selectedAct } from "./bridge-fixture.ts";
 import { approvedPea } from "./callers.ts";
@@ -139,3 +145,114 @@ test("a Revit operation list joins the generated catalog and refuses an unknown 
   // The pre-58 answer (full rows, no version) is not decoded as a key list.
   expect(() => boundOperations({ operations: [known] })).toThrow();
 });
+
+async function catalogServer(directory: string) {
+  const native = await fixtureNative(directory);
+  const server = await serveRoutes(
+    opsCatalogRoute(() => Effect.die("not navigation")),
+    native.bridge,
+    Layer.succeed(SdkDriver, (...args) => Effect.promise(() => sdkSessions(...args))),
+    { kind: "human", via: "local" },
+  );
+  return {
+    native,
+    server,
+    close: async () => {
+      await server.close();
+      await native.close();
+      await rm(directory, { recursive: true, force: true });
+    },
+  };
+}
+
+test("the live verifier accepts full native bindings while /ops lists the Host-local overlap once", async () => {
+  const { native, server, close } = await catalogServer(
+    await mkdtemp(join(tmpdir(), "pe-catalog-verify-")),
+  );
+  try {
+    const { target } = await native.connect();
+    const keys = hostOpCatalog.map((row) => row.key);
+    native.replyToCatalog({ hostContractVersion: HOST_CONTRACT_VERSION, keys });
+    const response = await fetch(`${server.base}/ops?session=${target.session}`);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(
+      body.operations.filter((row: { key: string }) => row.key === "pod.member.compose"),
+    ).toEqual([expect.objectContaining({ origin: "host-local" })]);
+    const invokeVerifier = () =>
+      promisify(execFile)(
+        process.execPath,
+        [
+          "--import",
+          "jiti/register",
+          "scripts/host-typegen.ts",
+          "--check",
+          "--host",
+          server.base,
+          "--session",
+          target.session,
+        ],
+        { cwd: join(import.meta.dirname, "../../../packages/host-contracts"), timeout: 15_000 },
+      );
+    expect((await invokeVerifier()).stdout).toContain(
+      `binds all ${keys.length} catalog operations`,
+    );
+    expect(body.nativeBoundKeys).toEqual(keys);
+    native.replyToCatalog({
+      hostContractVersion: HOST_CONTRACT_VERSION,
+      keys: keys.filter((key) => key !== "pod.member.compose"),
+    });
+    await expect(invokeVerifier()).rejects.toMatchObject({
+      stderr: expect.stringContaining("pod.member.compose"),
+    });
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test("the production bridge refuses contract 57 registrations and discovery names rejected old payloads", async () => {
+  const { native, server, close } = await catalogServer(
+    await mkdtemp(join(tmpdir(), "pe-catalog-protocol-")),
+  );
+  try {
+    const legacy = await native.connect({}, 42, {
+      contractVersion: 27,
+      hostContractVersion: undefined,
+    });
+    expect.soft(legacy.ack.registrationAck).toMatchObject({
+      accepted: false,
+      errorMessage: expect.stringContaining("Unsupported bridge contract version '27'"),
+    });
+    const legacyHost = await native.connect({}, 42, {
+      contractVersion: BRIDGE_CONTRACT_VERSION,
+      hostContractVersion: 57,
+    });
+    expect.soft(legacyHost.ack.registrationAck).toMatchObject({
+      accepted: false,
+      errorMessage: expect.stringContaining("Unsupported Host contract version '57'"),
+    });
+    if (!legacyHost.ack.registrationAck?.accepted) {
+      expect(await (await fetch(`${server.base}/ops`)).json()).toMatchObject({
+        bridgeCatalogError: expect.stringContaining("Unsupported Host contract version '57'"),
+      });
+    }
+
+    const current = await native.connect();
+    expect(current.ack.registrationAck?.accepted).toBe(true);
+    const opsUrl = `${server.base}/ops?session=${current.target.session}`;
+    native.replyToCatalog({ operations: hostOpCatalog, constants: {} });
+    const oldPayload = await (await fetch(opsUrl)).json();
+    expect(oldPayload).toMatchObject({
+      bridgeCatalogError: expect.stringContaining(
+        `Expected host contract ${HOST_CONTRACT_VERSION} and native bound keys`,
+      ),
+    });
+    expect(oldPayload.nativeBoundKeys).toBeUndefined();
+    native.replyToCatalog({ hostContractVersion: HOST_CONTRACT_VERSION, keys: ["old.operation"] });
+    expect(await (await fetch(opsUrl)).json()).toMatchObject({
+      bridgeCatalogError: expect.stringContaining("generated catalog does not know: old.operation"),
+    });
+  } finally {
+    await close();
+  }
+}, 30_000);

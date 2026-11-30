@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vite-plus/test";
 import { pageLibrary } from "../src/pages-route.ts";
@@ -65,6 +66,7 @@ const until = async (check: () => boolean) => {
 };
 function targetStream(window: Window) {
   let snapshot = (_value: unknown) => {};
+  let catalog = () => {};
   Reflect.set(
     window,
     "EventSource",
@@ -72,16 +74,19 @@ function targetStream(window: Window) {
       onmessage?: (event: { data: string }) => void;
       constructor(url: string) {
         expect(new URL(url).pathname).toBe("/pe/resources");
-        expect(JSON.parse(new URL(url).searchParams.get("keys")!)).toEqual([
-          { kind: "page-target", slug: "todo" },
-        ]);
-        snapshot = (value) =>
+        const keys = JSON.parse(new URL(url).searchParams.get("keys")!);
+        const send = (value: unknown) =>
           this.onmessage?.({ data: JSON.stringify({ kind: "snapshot", value }) });
+        if (keys[0].kind === "capabilities") catalog = () => send(null);
+        else {
+          expect(keys).toEqual([{ kind: "page-target", slug: "todo" }]);
+          snapshot = send;
+        }
       }
       close() {}
     },
   );
-  return (value: unknown) => snapshot(value);
+  return Object.assign((value: unknown) => snapshot(value), { catalog: () => catalog() });
 }
 
 describe("<pe-do>", () => {
@@ -323,7 +328,7 @@ describe("<pe-do>", () => {
     const { window, document, sent } = page((url) =>
       url.pathname === "/pe/capabilities" ? Response.json({ capabilities: [shared] }) : undefined,
     );
-    expect(await window.eval('pe.find("report")')).toEqual([shared]);
+    expect(await window.eval('pe.find("report")')).toMatchObject({ capabilities: [shared] });
     document.body.innerHTML = '<pe-do key="op:report"></pe-do>';
     await until(() => document.querySelector("pe-do")?.getAttribute("data-state") === "refused");
     expect(document.querySelector("pe-do svg.lucide-zap")).not.toBeNull();
@@ -379,4 +384,57 @@ describe("Page focus return", () => {
       ]);
     },
   );
+});
+
+it("refreshes the existing quick-command rows in place and reports an unknown source", async () => {
+  const html = readFileSync(
+    new URL(
+      "../../../../examples/pods/starter-toolbar/pages/quick-command/index.html",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const first = "script:@fixture/src/First.cs";
+  const second = "op:second";
+  let rows = [row(first), row(second)];
+  let source = { state: "ready", reason: undefined as string | undefined };
+  const { document, window } = page(
+    (url) => {
+      if (url.pathname !== "/pe/capabilities") return;
+      const key = url.searchParams.get("key");
+      return Response.json({
+        capabilities: key ? rows.filter((row) => row.key === key) : rows,
+        sources: { "Revit commands": source },
+      });
+    },
+    { html },
+  );
+  const stream = targetStream(window as unknown as Window);
+  window.eval(document.querySelector("script:not([src])")!.textContent!);
+  try {
+    stream({ resolution: { kind: "resolved", target: { kind: "session", session: "s1" } } });
+    const input = document.querySelector<HTMLInputElement>("#cmd")!;
+    input.value = "command";
+    input.focus();
+    input.dispatchEvent(new window.Event("input"));
+    await until(() => document.querySelectorAll("pe-do[data-state=ready]").length === 2);
+    const action = document.querySelector(`pe-do[key="${second}"]`)!;
+    input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown" }));
+    const selected = input.getAttribute("aria-activedescendant");
+    rows = [row(second, { availability: { state: "unknown" } })];
+    source = { state: "unknown", reason: "Ribbon read offline" };
+    stream.catalog();
+    await until(
+      () =>
+        document.querySelector("pe-do") === action &&
+        document.querySelectorAll("pe-do").length === 1,
+    );
+    expect(action.querySelector("button")?.disabled).toBe(true);
+    expect(input.getAttribute("aria-activedescendant")).toBe(selected);
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("command");
+    expect(document.querySelector("output")?.textContent).toContain("Ribbon read offline");
+  } finally {
+    window.close();
+  }
 });

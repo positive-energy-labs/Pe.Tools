@@ -3,6 +3,7 @@ import { readSessionScope, SdkSession } from "./sdk-session.ts";
 import { Effect } from "effect";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
 import { HOST_RPC_BRIDGE_SESSION_HEADER } from "@pe/host-contracts/operation-types";
+import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
 import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "@pe/mcps/product-operations";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { BridgeError, NoRevitSession } from "@pe/host-internal/dispatch";
@@ -38,8 +39,12 @@ export const opsCatalogRoute = (spa: SpaFallback) =>
           // ADR 0029 rule 16 exception: bridge.list preserves the no-attachment metadata fallback.
           // Native content dispatch uses HostNativeRead; this observation never launches an op.
           if (!scope.session && !scope.bridgeSessionId && !scope.documentKey && !sessionParam) {
-            const connected = (yield* (yield* RevitBridge).list).filter((s) => s.connected);
-            if (connected.length === 0) return yield* Effect.fail(new NoRevitSession());
+            const bridge = yield* RevitBridge;
+            const connected = (yield* bridge.list).filter((s) => s.connected);
+            if (connected.length === 0) {
+              const rejection = yield* bridge.lastRegistrationRefusal;
+              return yield* Effect.fail(rejection ? refused(rejection) : new NoRevitSession());
+            }
             if (connected.length > 1)
               return yield* Effect.fail(
                 new BridgeError(
@@ -51,11 +56,21 @@ export const opsCatalogRoute = (spa: SpaFallback) =>
           }
           const selected = { ...scope, bridgeSessionId: sessionHeader ?? sessionParam };
           const session = yield* (yield* SdkSession).resolve(selected);
-          const result = yield* (yield* HostNativeRead).read({
-            key: "host.ops.catalog",
-            input: {},
-            scope: { ...selected, bridgeSessionId: session.sessionId },
-          });
+          const result = yield* (yield* HostNativeRead)
+            .read({
+              key: "host.ops.catalog",
+              input: {},
+              scope: { ...selected, bridgeSessionId: session.sessionId },
+            })
+            .pipe(
+              Effect.mapError((error) =>
+                "problem" in error && error.problem === "read.response"
+                  ? refused(
+                      `Revit returned an invalid host.ops.catalog response. Expected host contract ${HOST_CONTRACT_VERSION} and native bound keys. ${error.message}`,
+                    )
+                  : error,
+              ),
+            );
           const operations = yield* Effect.try({
             try: () => boundOperations(result.value),
             catch: (error) => refused(error instanceof Error ? error.message : String(error)),
@@ -69,11 +84,17 @@ export const opsCatalogRoute = (spa: SpaFallback) =>
       const body: {
         operations: unknown[];
         bridgeSessionId?: string;
+        nativeBoundKeys?: string[];
         bridgeCatalogError?: string;
         sdk?: unknown;
       } = {
         operations: [...bridgeOps, ...tsOnlyOperationCatalog],
-        bridgeSessionId: result._tag === "Success" ? result.success.sessionId : undefined,
+        ...(result._tag === "Success"
+          ? {
+              bridgeSessionId: result.success.sessionId,
+              nativeBoundKeys: result.success.operations.map((op) => op.key),
+            }
+          : {}),
       };
       if (result._tag === "Failure") {
         body.bridgeCatalogError = String(result.failure.message ?? result.failure);

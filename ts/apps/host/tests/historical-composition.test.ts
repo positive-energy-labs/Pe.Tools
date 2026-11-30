@@ -27,9 +27,11 @@ import { nativeCatalogIdentity, openRecordingWriter } from "../src/native-record
 import { admitBuild } from "../src/receipt-export.ts";
 import { relaunchOutOfGuard } from "../src/redirection-trust.ts";
 import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
-import { readSchemas } from "../src/request-services.ts";
+import { createReadSchemas } from "../src/request-services.ts";
 import { threadPointerPort } from "../src/thread-pointers.ts";
 import { bootHost } from "./real-server.ts";
+
+const readSchemas = createReadSchemas();
 
 const dirs: string[] = [];
 afterEach(async () => {

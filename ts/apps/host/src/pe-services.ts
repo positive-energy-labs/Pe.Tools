@@ -501,34 +501,23 @@ function* hostPeRoutes(
   const registrations = hostWork?.registrations ?? registrationsFactory({ hostBaseUrl });
   const scopedPointer = async (scope: HostSessionScope) =>
     bridge ? (await runCallback(targetHomes(bridge, scope))).pointer : undefined;
-  const scopedPages = async (scope: HostSessionScope) => {
-    const pointer = await scopedPointer(scope);
-    const pages = await content.pages(pointer);
+  const scopedPages = async (scope: HostSessionScope, pointer?: string | null, fresh = false) => {
+    const pages = await content.pages(pointer, fresh);
     return pointer
-      ? pages.map((page) =>
-          "image" in page.icon
-            ? { ...page, icon: { image: scopedPageUrl(page.icon.image, scope) } }
-            : page,
-        )
+      ? {
+          ...pages,
+          rows: pages.rows.map((page) =>
+            "image" in page.icon
+              ? { ...page, icon: { image: scopedPageUrl(page.icon.image, scope) } }
+              : page,
+          ),
+        }
       : pages;
   };
-  const commandCache = createRevitCommandCache();
-  if (bridge)
-    yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        bridge.subscribe((event) => {
-          if (
-            event.kind === "connected" ||
-            event.kind === "disconnected" ||
-            (event.kind === "state-sync" && (event.docChanged || event.closedDocuments?.length))
-          )
-            commandCache.invalidate(event.sessionId);
-        }),
-      ),
-      (unsubscribe) => Effect.sync(unsubscribe),
-    );
+  const commandCache = createRevitCommandCache((session) => catalog.commandsChanged(session));
   const revitCommands = async (scope: HostSessionScope, revalidate: boolean) => {
-    if (!bridge) return { rows: [], status: "Revit is disconnected." };
+    if (!bridge)
+      return { rows: [], status: { state: "unknown" as const, reason: "Revit is disconnected." } };
     const sessions = await runCallback(bridge.list);
     const targets = sessions.flatMap((session) => {
       const id = session.sessionId;
@@ -585,10 +574,35 @@ function* hostPeRoutes(
     content: async () => {
       return content.read();
     },
+    pageScope: scopedPointer,
     pages: scopedPages,
     admittedRoutes: () => hostWork?.workspace.admittedRoutes() ?? [],
   });
-  invalidateCatalog = () => void catalog.invalidate();
+  invalidateCatalog = () => void catalog.invalidate("content");
+  if (bridge)
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        bridge.subscribe((event) => {
+          if (event.kind === "connected" || event.kind === "disconnected") {
+            commandCache.invalidate(event.sessionId);
+            void catalog.invalidate(
+              "native",
+              event.kind === "disconnected" ? event.sessionId : undefined,
+            );
+            void catalog.invalidate("content");
+            catalog.commandsChanged(event.sessionId);
+          } else if (
+            event.kind === "state-sync" &&
+            (event.docChanged || event.closedDocuments?.length)
+          ) {
+            commandCache.invalidate(event.sessionId);
+            void catalog.invalidate("content");
+            catalog.commandsChanged(event.sessionId);
+          }
+        }),
+      ),
+      (unsubscribe) => Effect.sync(unsubscribe),
+    );
   const hostObserve = hostResourceObserver(
     bridge,
     () => journal,
@@ -628,7 +642,7 @@ function* hostPeRoutes(
     revitCommandIcon: (hash) => getRevitCommandIconPng(commandCache, hash),
     capabilityAct: {
       hostBaseUrl,
-      pages: scopedPages,
+      pages: async (scope) => (await scopedPages(scope, await scopedPointer(scope), true)).rows,
       postRevit: async (id, target, commandId, caller, parent) => {
         const row = await journal.invoke(
           { id, key: "revit.apply.command.execute", target, input: { commandId } },
@@ -694,7 +708,7 @@ function* hostPeRoutes(
       stopPackageDiscovery();
       bindPackageLifecycle(undefined);
     },
-    fetch: createPluginsHandler(content),
+    fetch: createPluginsHandler(content, () => catalog.invalidate("content")),
   };
   return {
     send: (owner: SessionEnginePort, input: typeof SendInput.Type) =>

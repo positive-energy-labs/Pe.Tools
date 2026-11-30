@@ -39,7 +39,7 @@ test("shares one read per live target, expires it, and refreshes after reopening
     const read = vi.fn(async () => list(wall));
     const first = loadRevitCommandRows(cache, target("a"), read);
     expect(loadRevitCommandRows(cache, target("a"), read)).toBe(first);
-    expect((await first).status).toBe("ready");
+    expect((await first).status).toEqual({ state: "ready" });
     expect(read).toHaveBeenCalledExactlyOnceWith("revit.read.commands.list", {}, target("a"));
     await loadRevitCommandRows(cache, target("a", "open-2"), read);
     vi.advanceTimersByTime(5_001);
@@ -92,7 +92,7 @@ test("an invalidated read or disconnected source cannot publish rows or poison a
   });
   expect(await loadRevitCommandRows(cache, target("a"), disconnected)).toEqual({
     kind: "unavailable",
-    status: "Revit disconnected",
+    status: { state: "unknown", reason: "Revit disconnected" },
     rows: [],
   });
   expect(await loadRevitCommandRows(cache, target("b"), read)).toMatchObject({ kind: "ready" });
@@ -131,6 +131,39 @@ test("an expired list for the same opening answers at once while one refresh run
     const refreshed = await loadRevitCommandRows(cache, target("a"), read);
     expect(refreshed.rows[0]?.availability).not.toEqual({ state: "available" });
     expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a failed warm command refresh notifies the observer and serves unknown until the next retry lands", async () => {
+  vi.useFakeTimers();
+  try {
+    const changed = vi.fn();
+    const cache = createRevitCommandCache(changed);
+    const gate = Promise.withResolvers<ListData>();
+    const read = vi
+      .fn<() => Promise<ListData>>()
+      .mockResolvedValueOnce(list(wall))
+      .mockReturnValueOnce(gate.promise)
+      .mockResolvedValueOnce(list({ ...wall, title: "Updated wall" }));
+    const opening = target("a");
+    const first = await loadRevitCommandRows(cache, opening, read);
+    vi.advanceTimersByTime(5001);
+    expect(await loadRevitCommandRows(cache, opening, read)).toBe(first);
+    gate.reject(Error("Command source unreachable"));
+    await cache.entries.get("a")!.catalog;
+    expect(changed).toHaveBeenCalledExactlyOnceWith("a");
+    expect(await loadRevitCommandRows(cache, opening, read)).toMatchObject({
+      status: { state: "unknown", reason: "Command source unreachable" },
+      rows: [],
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(5001);
+    await loadRevitCommandRows(cache, opening, read);
+    await cache.entries.get("a")!.catalog;
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect((await loadRevitCommandRows(cache, opening, read)).rows[0]?.title).toBe("Updated wall");
   } finally {
     vi.useRealTimers();
   }

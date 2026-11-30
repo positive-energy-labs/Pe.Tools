@@ -42,6 +42,7 @@ export async function fixtureNative(
   let roomsUnreadable: string | undefined;
   let roomsPlans: readonly string[] | undefined;
   let linkCapacityRefusal: string | undefined;
+  let catalogReply: object | undefined;
   let replacementEvidence: HostOpResponse<"takeoffs.record-replacements"> = {
     regions: null,
     registry: null,
@@ -287,13 +288,17 @@ export async function fixtureNative(
         { request },
       );
     },
-    async connect(state: Partial<BridgeStateSnapshot> = {}, pid = 42) {
+    replyToCatalog(value: object) {
+      catalogReply = value;
+    },
+    async connect(state: Partial<BridgeStateSnapshot> = {}, pid = 42, registration = {}) {
       const socket = await settle(
-        connectTestBridge(pid, {}, state).pipe(
+        connectTestBridge(pid, registration, state).pipe(
           Effect.provideService(RevitBridge, bridge),
           Effect.provideService(Scope.Scope, scope),
         ),
       );
+      if (!socket.ack.registrationAck?.accepted) return socket;
       emitDocumentChange = () =>
         settle(
           Queue.offer(
@@ -349,31 +354,36 @@ export async function fixtureNative(
                   transport.admit(action, req.operationKey, input);
                   if (linkCapacityRefusal) throw Error(linkCapacityRefusal);
                 }
-                const value = takeoffReplacementRead
-                  ? nativeResponseSchema("takeoffs.record-replacements").parse(replacementEvidence)
-                  : modeledRoster
-                    ? (transport.admit(action, req.operationKey, input),
-                      nativeResponseSchema("rooms.roster").parse({
-                        levels: [
-                          {
-                            name: "Fixture level",
-                            elevation: 0,
-                            views: (roomsPlans ?? []).map((uniqueId) => ({
-                              uniqueId,
-                              name: uniqueId,
-                              type: "FloorPlan",
-                            })),
-                          },
-                        ],
-                        regions: [],
-                        unreadable: roomsUnreadable
-                          ? [{ parameter: "_PE_RoomsRegions", reason: roomsUnreadable }]
-                          : [],
-                        trackedRegionIds: roomsUnreadable ? null : trackedRegionIds,
-                      }))
-                    : linkCapacity
-                      ? { writes: [] }
-                      : transport.reply(action, req.operationKey, input);
+                const value =
+                  req.operationKey === "host.ops.catalog" && catalogReply
+                    ? catalogReply
+                    : takeoffReplacementRead
+                      ? nativeResponseSchema("takeoffs.record-replacements").parse(
+                          replacementEvidence,
+                        )
+                      : modeledRoster
+                        ? (transport.admit(action, req.operationKey, input),
+                          nativeResponseSchema("rooms.roster").parse({
+                            levels: [
+                              {
+                                name: "Fixture level",
+                                elevation: 0,
+                                views: (roomsPlans ?? []).map((uniqueId) => ({
+                                  uniqueId,
+                                  name: uniqueId,
+                                  type: "FloorPlan",
+                                })),
+                              },
+                            ],
+                            regions: [],
+                            unreadable: roomsUnreadable
+                              ? [{ parameter: "_PE_RoomsRegions", reason: roomsUnreadable }]
+                              : [],
+                            trackedRegionIds: roomsUnreadable ? null : trackedRegionIds,
+                          }))
+                        : linkCapacity
+                          ? { writes: [] }
+                          : transport.reply(action, req.operationKey, input);
                 if (loseReply === req.operationKey || refuseDeliveredReply === req.operationKey) {
                   // Drop a validated recorded answer only after production persisted delivery evidence.
                   yield* Effect.promise(async () => {

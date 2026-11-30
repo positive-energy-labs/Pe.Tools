@@ -1,3 +1,4 @@
+import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -77,6 +78,7 @@ test.each(["firm", "project"] as const)(
             kind: "Registration",
             registration: {
               contractVersion: BRIDGE_CONTRACT_VERSION,
+              hostContractVersion: HOST_CONTRACT_VERSION,
               processId: 42,
               processStartUtcUnixMs: 1000,
               ...ownedSession,

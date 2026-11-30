@@ -53,7 +53,6 @@ export function podCapabilities(): Capability[] {
 export function dynamicCapabilityProvider(sources: CapabilitySources): Capability[] {
   const admitted = sources.admittedRoutes?.() ?? [];
   return [
-    ...podCapabilities(),
     // V3: every admitted route's Work is a Pea door, builtin or Pod; a builtin registration already listed is not repeated.
     ...[
       ...sources.routes,

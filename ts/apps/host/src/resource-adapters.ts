@@ -45,8 +45,8 @@ import {
  */
 const HTTP_READ: Record<string, (r: never) => readonly [string, RequestInit?]> = {
   "host-status": () => ["/host/status"],
-  capabilities: (r: { doc?: string }) => [
-    peRouteUrl("capabilities.find", { query: { doc: r.doc } }),
+  capabilities: (r: { doc?: string; session?: string }) => [
+    peRouteUrl("capabilities.find", { query: { target: r.doc, session: r.session } }),
   ],
   "ops-catalog": (r: { session?: string; document?: string }) => [
     `/ops${r.session ? `?session=${encodeURIComponent(r.session)}` : ""}`,
@@ -235,7 +235,7 @@ export function hostResourceObserver(
     scope: HostSessionScope,
   ) => Effect.Effect<{ sessionId: string }, BridgeError> = sdkSession,
   /** The capability catalog's landed-refresh signal: a held `capabilities` Reading reads again. */
-  catalogChanged: (notify: () => void) => () => void = () => () => {},
+  catalogChanged: (notify: () => void, scope: HostSessionScope) => () => void = () => () => {},
 ): ResourceObserver {
   return (request, publish) => {
     const headers = invocationContext()?.headers;
@@ -333,7 +333,11 @@ export function hostResourceObserver(
             HTTP_READ.capabilities!(request as never),
             undefined,
             undefined,
-            catalogChanged,
+            (notify) =>
+              catalogChanged(notify, {
+                bridgeSessionId: request.session,
+                documentKey: request.doc,
+              }),
           );
         case "host-status":
         case "ops-catalog":

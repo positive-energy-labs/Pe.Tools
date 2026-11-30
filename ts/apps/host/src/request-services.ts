@@ -50,35 +50,41 @@ type ReadSchemas = {
   response: ReturnType<typeof jsonContract>;
   version: string;
 };
-// The generated catalog is fixed for the process, so each key compiles once (at most one entry
-// per catalog operation); a compile failure is not kept and is retried on the next read.
-const compiled = new Map<string, ReadSchemas>();
+const schemaVersion = (json: string) => createHash("sha256").update(json).digest("hex");
 
-/** The generated C# contract remains authority. Effect Schema owns decoding/encoding;
- * the existing Ajv engine evaluates its draft-04 constraints without a lossy translation. */
-export const readSchemas = Effect.fn("ReadAdmission.schemas")(function* (key: string) {
-  const hit = compiled.get(key);
-  if (hit) return hit;
-  const operation = nativeDispatchDeclaration(key);
-  if (!operation)
-    return yield* new InvalidRead({
-      message: "Native read has no generated contract",
-      status: 409,
-      problem: "read.contract",
-    });
-  const schemas = yield* Effect.try({
-    try: (): ReadSchemas => ({
-      request: jsonContract(operation.requestSchemaJson),
-      response: jsonContract(operation.responseSchemaJson),
-      version: createHash("sha256").update(operation.responseSchemaJson).digest("hex"),
-    }),
-    catch: () =>
-      new InvalidRead({
-        message: "Native read contract could not be compiled",
+/** Recorded reads compare the authority's schema identity without compiling a live validator. */
+export function readSchemaVersion(key: string) {
+  const op = nativeDispatchDeclaration(key);
+  return op ? schemaVersion(op.responseSchemaJson) : "no-contract";
+}
+
+/** Each live read-admission service compiles at most one validator pair per generated operation. */
+export function createReadSchemas() {
+  const compiled = new Map<string, ReadSchemas>();
+  return Effect.fn("ReadAdmission.schemas")(function* (key: string) {
+    const hit = compiled.get(key);
+    if (hit) return hit;
+    const operation = nativeDispatchDeclaration(key);
+    if (!operation)
+      return yield* new InvalidRead({
+        message: "Native read has no generated contract",
         status: 409,
         problem: "read.contract",
+      });
+    const schemas = yield* Effect.try({
+      try: (): ReadSchemas => ({
+        request: jsonContract(operation.requestSchemaJson),
+        response: jsonContract(operation.responseSchemaJson),
+        version: schemaVersion(operation.responseSchemaJson),
       }),
+      catch: () =>
+        new InvalidRead({
+          message: "Native read contract could not be compiled",
+          status: 409,
+          problem: "read.contract",
+        }),
+    });
+    compiled.set(key, schemas);
+    return schemas;
   });
-  compiled.set(key, schemas);
-  return schemas;
-});
+}

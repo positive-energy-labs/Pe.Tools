@@ -40,6 +40,9 @@ internal sealed record CapabilityTarget(string? Session, string? DocumentKey, Do
 
 internal sealed record CapabilityCatalogIcon(string? Glyph, string? Image);
 internal sealed record CapabilityAvailability(string State, string? Reason);
+internal sealed record CapabilitySourceStatus(string State, string? Reason);
+internal sealed record CapabilityCatalog(
+    IReadOnlyList<CapabilityCatalogRow> Rows, IReadOnlyDictionary<string, CapabilitySourceStatus> Sources);
 internal sealed record CapabilityPackage(string Id, string Path, string Sha256);
 internal sealed record CapabilityCatalogRow(string Key, string Kind, string Title, string Description,
     CapabilityCatalogIcon Icon, CapabilityAvailability? Availability, CapabilityPackage? Package, string? Mode,
@@ -65,7 +68,7 @@ internal static class CapabilityCatalogClient {
         Timeout = TimeSpan.FromMinutes(5)
     };
 
-    internal static async Task<IReadOnlyList<CapabilityCatalogRow>> FindAsync(
+    internal static async Task<CapabilityCatalog> FindAsync(
         CapabilityTarget target, CancellationToken ct, string? kind = null, string? key = null,
         bool revalidate = false) {
         var query = $"session={Uri.EscapeDataString(target.RequireSession())}";
@@ -78,7 +81,9 @@ internal static class CapabilityCatalogClient {
         var result = await SendAsync(request, ct).ConfigureAwait(false);
         var rows = result["capabilities"]?.ToObject<List<CapabilityCatalogRow>>()
                    ?? throw new InvalidDataException("The host did not return a capability catalog.");
-        return rows.Select(row => row with { Host = host }).ToArray();
+        var sources = result["sources"]?.ToObject<Dictionary<string, CapabilitySourceStatus>>()
+                      ?? throw new InvalidDataException("The host did not return capability source statuses.");
+        return new(rows.Select(row => row with { Host = host }).ToArray(), sources);
     }
 
     internal static async Task<CapabilityActOutcome> ActAsync(string key, CapabilityTarget target,

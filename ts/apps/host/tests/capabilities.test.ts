@@ -4,7 +4,15 @@ import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { testInputContext } from "./effect-test.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer as createNodeServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,9 +24,10 @@ import { readServiceFile } from "@pe/host-contracts/pe-service";
 import { hostContextTokenPath } from "@pe/host-contracts/service-identity";
 import { makeHttpLive } from "../src/app.ts";
 import { createContributionContent, createPeRoutes } from "../src/pe-routes.ts";
+import { contentRootsRefreshMs } from "../src/content-roots.ts";
 import { listPackages } from "../src/packages.ts";
 import { buildCapabilities, createCapabilityCatalogSource } from "@pe/mcps";
-import { findCapabilities } from "@pe/agent-contracts";
+import { findCapabilities, type CapabilityCatalog } from "@pe/agent-contracts";
 import { hostOwnership } from "../src/host-ownership.ts";
 
 vi.mock("../src/machine.ts", async (original) => {
@@ -98,18 +107,18 @@ test("the host-owned /pe surface answers without Revit", async () => {
     expect(response.status).toBe(200);
     expect(elapsed).toBeLessThan(3_000);
     const catalog = (await response.json()) as {
-      sources: Record<string, string>;
+      sources: CapabilityCatalog["sources"];
       machine: { revit: { sessions: unknown[] } };
       capabilities: { key: string }[];
     };
-    expect(catalog.sources["route registry"]).toBe("ok");
-    expect(catalog.sources.skills).toBe("ok");
-    expect(catalog.sources.catalog).toMatch(/bridge catalog unavailable|did not answer/);
+    expect(catalog.sources["route registry"]).toMatchObject({ state: "ready" });
+    expect(catalog.sources.skills).toMatchObject({ state: "ready" });
+    expect(catalog.sources.catalog).toMatchObject({ state: "unknown", reason: expect.any(String) });
     // pod.list is host-local: the pods answer with Revit closed.
-    expect(catalog.sources.packages).toBe("ok");
+    expect(catalog.sources.packages).toMatchObject({ state: "ready" });
     expect(catalog.machine.revit.sessions).toEqual([]);
     // Recents read without Revit; whatever they answered in their own budget is named.
-    expect(catalog.sources.recents).toMatch(/^(ok|still reading|did not answer)/);
+    expect(catalog.sources.recents).toHaveProperty("state");
     const keys = catalog.capabilities.map((row) => row.key);
     expect(keys).toContain("op:host.shell.open");
     expect(keys).toContain("op:instances.start");
@@ -352,5 +361,133 @@ test("HTTP catalog limits never transport canonical per-element holdings", async
     }
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+test("a held catalog withdraws a deleted Pod while Page publication is pending, then reports unknown and recovers", async () => {
+  const home = mkdtempSync(join(tmpdir(), "pe-withdraw-catalog-"));
+  const pods = join(home, "Pods");
+  const folder = join(pods, "gone");
+  mkdirSync(join(folder, "src"), { recursive: true });
+  writeFileSync(
+    join(folder, "pod.json"),
+    JSON.stringify({
+      id: "gone",
+      entrypoints: [{ sourcePath: "src/Removed.cs" }],
+    }),
+  );
+  writeFileSync(join(folder, "src", "Removed.cs"), "WriteLine(1);");
+  const gate = Promise.withResolvers<never>();
+  void gate.promise.catch(() => {});
+  let pageRead = 0;
+  let failCensus = false;
+  let unreadable: { folder: string; message: string }[] = [];
+  const key = "script:@gone/src/Removed.cs";
+  const content = createContributionContent({
+    worldRoot: stateFixture(home),
+    homeRoot: home,
+    packages: async () => {
+      if (failCensus) throw Error("Pod census offline");
+      return { ...(await listPackages({ podsRoots: pods })), unreadable };
+    },
+    pages: async () => (++pageRead === 2 ? gate.promise : []),
+    changed: () => void catalog.invalidate("content"),
+  });
+  vi.stubGlobal("fetch", async () => Response.json({ operations: [], result: { recents: [] } }));
+  const catalog = createCapabilityCatalogSource({
+    hostBaseUrl: "http://catalog.test",
+    registrations: [],
+    machine: async () => machineFixture(),
+    content: content.read,
+  });
+  const events: Promise<CapabilityCatalog>[] = [];
+  const stop = catalog.observe(() => events.push(catalog.read()));
+  try {
+    expect((await catalog.read()).capabilities.some((row) => row.key === key)).toBe(true);
+    renameSync(folder, join(home, "removed"));
+    await content.lifecycle.refresh();
+    await vi.waitFor(async () => {
+      const published = await Promise.all(events);
+      expect(published.some((value) => !value.capabilities.some((row) => row.key === key))).toBe(
+        true,
+      );
+    });
+    gate.reject(Error("Page source offline"));
+    await content.settled();
+    await vi.waitFor(async () =>
+      expect((await catalog.read()).sources.pages).toEqual({
+        state: "unknown",
+        reason: "Page source offline",
+      }),
+    );
+    expect((await catalog.read()).sources.skills?.state).toBe("ready");
+
+    failCensus = true;
+    await expect(content.lifecycle.refresh()).rejects.toThrow("Pod census offline");
+    await vi.waitFor(async () =>
+      expect((await catalog.read()).sources.packages).toMatchObject({
+        state: "unknown",
+        reason: expect.stringContaining("Pod census offline"),
+      }),
+    );
+    failCensus = false;
+    unreadable = [{ folder: "another", message: "Unable to read folder" }];
+    await content.lifecycle.refresh();
+    await vi.waitFor(async () =>
+      expect((await catalog.read()).sources.packages).toEqual({
+        state: "unknown",
+        reason: "another: Unable to read folder",
+      }),
+    );
+    unreadable = [];
+    await content.lifecycle.refresh();
+    await vi.waitFor(async () =>
+      expect((await catalog.read()).sources.packages).toEqual({ state: "ready" }),
+    );
+  } finally {
+    stop();
+    gate.reject(Error("Test completed"));
+    await content.close();
+    vi.unstubAllGlobals();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("the inventory cadence detects a same-size personal skill edit with its original write time", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const home = mkdtempSync(join(tmpdir(), "pe-personal-catalog-"));
+  const directory = join(home, "Skills", "witness");
+  const path = join(directory, "SKILL.md");
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(path, "first");
+  const stamp = new Date("2026-11-29T00:00:00Z");
+  utimesSync(path, stamp, stamp);
+  const saved = statSync(path);
+  const inventory = Promise.withResolvers<void>();
+  let scans = 0;
+  const owner = createContributionContent({
+    worldRoot: stateFixture(home),
+    homeRoot: home,
+    packages: async () => {
+      if (++scans === 2) await inventory.promise;
+      return { packages: [], unreadable: [] };
+    },
+  });
+  try {
+    const skillText = async () =>
+      (await owner.read()).skills.find((skill) => skill.name === "witness")?.content;
+    expect(await skillText()).toBe("first");
+    writeFileSync(path, "other");
+    utimesSync(path, saved.atime, saved.mtime);
+    vi.advanceTimersByTime(contentRootsRefreshMs * 3);
+    await vi.waitFor(() => expect(scans).toBe(2));
+    expect(await skillText()).toBe("first");
+    inventory.resolve();
+    await vi.waitFor(async () => expect(await skillText()).toBe("other"));
+  } finally {
+    inventory.resolve();
+    await owner.close();
+    vi.useRealTimers();
+    rmSync(home, { recursive: true, force: true });
   }
 });

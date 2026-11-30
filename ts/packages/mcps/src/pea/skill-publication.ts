@@ -92,7 +92,7 @@ export async function publishPeaSkills(
   const notices: string[] = [];
   /** Folders per root whose bytes equal the product's receipt: the only ones the product may delete. */
   const proven = roots.map(() => new Set<string>());
-  for (const name of await directories(canonicalRoot))
+  for (const name of await personalSkillDirectories(home))
     personal.set(name, await capture(join(canonicalRoot, name)));
   const managed = roots.map((root) => {
     const result = readStoredFile(projectionReceiptKind.in(root));
@@ -157,6 +157,8 @@ const signature = (files: readonly SkillFile[]) =>
       .sort()
       .join("\n"),
   );
+export const personalSkillDirectories = (home: string) => directories(join(home, "Skills"));
+
 async function directories(root: string) {
   try {
     if ((await lstat(root)).isSymbolicLink()) throw Error("Skill roots cannot be links");

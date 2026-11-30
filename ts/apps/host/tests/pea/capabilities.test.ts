@@ -94,7 +94,7 @@ function catalog(routes = [familiesRouteState]): CapabilityCatalog {
   return {
     at: "2026-09-04T00:00:00.000Z",
     machine: machineFixture([{ session: "b1", documents: null }]),
-    sources: { catalog: "ok" },
+    sources: { catalog: { state: "ready" } },
     diagnostics: [],
     capabilities: buildCapabilities({
       ops,

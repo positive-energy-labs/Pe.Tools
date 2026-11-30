@@ -100,7 +100,7 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
         var revision = opening.Revision;
         gear.IsEnabled = false;
         try {
-            var pages = (await CapabilityCatalogClient.FindAsync(target, ct))
+            var pages = (await CapabilityCatalogClient.FindAsync(target, ct)).Rows
                 .Where(row => row.Kind == "page").ToArray();
             var read = await ToolbarContentClient.ReadAsync(target, ct, new() {
                 ["tier"] = tier, ["keys"] = new JArray(pages.Select(page => page.Key))

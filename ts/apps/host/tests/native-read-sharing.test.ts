@@ -23,7 +23,7 @@ import type { DoorFailure, NativeAnswer, NativeOutcome } from "@pe/host-internal
 import { HttpRouter } from "effect/http";
 import { retainedNativeRead } from "../src/call-route.ts";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
-import { readSchemas } from "../src/request-services.ts";
+import { createReadSchemas } from "../src/request-services.ts";
 import { httpProblems } from "../src/http-problems.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { replay } from "./sdk-replay.ts";
@@ -976,6 +976,8 @@ effectTest(
       expect(sdkCalls).toBe(beforeFallback);
     }),
 );
+
+const readSchemas = createReadSchemas();
 
 test("retained /fans acquisition admits every caller and keeps miss, refresh and native identity truthful", async () => {
   const { mkdtemp } = await import("../../../tests/isolated-home/storage.ts");

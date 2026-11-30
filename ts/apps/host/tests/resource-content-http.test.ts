@@ -265,7 +265,17 @@ test("a landed catalog refresh that changes the list republishes a held capabili
   let live = false,
     reads = 0;
   const native = nativeRow();
-  stubOps(() => (live ? [{ key: native.key.slice(3) }] : []));
+  const landed = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!url.endsWith("/ops")) return Response.json({ result: { recents: [] } });
+    if (live) {
+      started.resolve();
+      await landed.promise;
+    }
+    return Response.json({ operations: live ? [{ key: native.key.slice(3) }] : [] });
+  });
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl: "http://recorded",
     registrations: [],
@@ -289,8 +299,14 @@ test("a landed catalog refresh that changes the list republishes a held capabili
   try {
     await vi.waitFor(() => expect(published).toHaveLength(1));
     expect(availabilityOf(published[0]!.value, native.key)).toBe("unavailable");
+    for (let i = 0; i < 10; i++) await catalog.read({ bridgeSessionId: `idle-${i}` });
     live = true;
-    await catalog.invalidate();
+    const refresh = catalog.invalidate();
+    await started.promise;
+    expect(availabilityOf(await catalog.read(), native.key)).toBe("unavailable");
+    expect(published).toHaveLength(1);
+    landed.resolve();
+    await refresh;
     await vi.waitFor(() => expect(published).toHaveLength(2));
     expect(published[1]).toMatchObject({ kind: "snapshot" });
     expect(availabilityOf(published[1]!.value, native.key)).toBe("available");
@@ -300,7 +316,60 @@ test("a landed catalog refresh that changes the list republishes a held capabili
     expect(reads).toBe(2);
     expect(published).toHaveLength(2);
   } finally {
+    landed.resolve();
     stop();
+  }
+});
+
+test("an evicted cold scope rejoins its original flight and disconnect clears availability before refresh", async () => {
+  const key = nativeRow().key;
+  const first = Promise.withResolvers<void>();
+  const replacement = Promise.withResolvers<void>();
+  const replacementStarted = Promise.withResolvers<void>();
+  let reads = 0;
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!url.endsWith("/ops")) return Response.json({ result: { recents: [] } });
+    const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
+    const session = headers.get("x-pe-bridge-session-id");
+    if (session !== "held") return Response.json({ operations: [] });
+    if (++reads === 1) await first.promise;
+    else {
+      replacementStarted.resolve();
+      await replacement.promise;
+      return Response.json({ bridgeCatalogError: "No session matched" });
+    }
+    return Response.json({ operations: [{ key: key.slice(3) }], bridgeSessionId: session });
+  });
+  const catalog = createCapabilityCatalogSource({
+    hostBaseUrl: "http://recorded",
+    registrations: [],
+    machine: async () => machineAt(0),
+  });
+  const scope = { bridgeSessionId: "held" };
+  const cold = catalog.read(scope);
+  try {
+    for (let i = 0; i < 9; i++) await catalog.read({ bridgeSessionId: `idle-${i}` });
+    const joined = catalog.read(scope);
+    await Promise.resolve();
+    expect(reads).toBe(1);
+    first.resolve();
+    expect(availabilityOf(await cold, key)).toBe("available");
+    expect(availabilityOf(await joined, key)).toBe("available");
+
+    const invalidating = catalog.invalidate("native", "held");
+    await replacementStarted.promise;
+    const before = await catalog.read(scope);
+    expect(availabilityOf(before, key)).toBe("unknown");
+    expect(before.sources.catalog).toMatchObject({
+      state: "unknown",
+      reason: expect.stringContaining("disconnected"),
+    });
+    replacement.resolve();
+    await invalidating;
+  } finally {
+    first.resolve();
+    replacement.resolve();
   }
 });
 
@@ -355,7 +424,10 @@ test("a catalog read during startup settles current: other owners' content is no
       diagnostics: [],
     }),
   });
-  const observed: { sources: Record<string, string>; capabilities: { kind: string }[] }[] = [];
+  const observed: {
+    sources: Record<string, { state: string; reason?: string }>;
+    capabilities: { kind: string }[];
+  }[] = [];
   const http = await surface(
     hostResourceObserver(undefined, undefined, undefined, "http://host", async () => {
       const n = ++samples;
@@ -380,8 +452,11 @@ test("a catalog read during startup settles current: other owners' content is no
     expect(packet, JSON.stringify(packet).slice(0, 400)).toMatchObject({ state: "current" });
     expect(packet.reason).toBeUndefined();
     expect(samples, "the import's rows raced one evaluation; the next one settled").toBe(4);
-    expect(observed[2]!.sources.recents).toMatch(/^still reading/);
-    expect(observed[3]!.sources.recents).toBe("ok");
+    expect(observed[2]!.sources.recents).toMatchObject({
+      state: "unknown",
+      reason: expect.stringMatching(/^still reading/),
+    });
+    expect(observed[3]!.sources.recents).toEqual({ state: "ready" });
     expect(observed[3]!.capabilities.some((row) => row.kind === "recent")).toBe(true);
     expect(packet.value?.data.capabilities, "the published Value is the read's own sample").toEqual(
       observed[2]!.capabilities,

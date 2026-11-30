@@ -145,8 +145,7 @@ if (catalogPath) {
     process.exit(1);
   }
   const catalog = (await response.json()) as {
-    operations: CatalogEntry[];
-    constants?: CatalogConstants;
+    nativeBoundKeys?: unknown;
     bridgeSessionId?: string;
     bridgeCatalogError?: string;
   };
@@ -156,16 +155,6 @@ if (catalogPath) {
     );
     process.exit(1);
   }
-  operations = [...catalog.operations]
-    .filter((op) => op.origin !== "host-local") // types are hand-authored, not generated from /ops
-    .sort((a, b) => a.key.localeCompare(b.key));
-
-  // Discovery may return generated rows without Revit; only an acquired bridge catalog verifies.
-  if (operations.length === 0) {
-    console.error(`GET ${url} returned no bridge operations (no live Revit session).`);
-    process.exit(1);
-  }
-
   // Verification is a contract assertion, not a status display. An untargeted host may select RRD
   // while the operator intends another session; accepting that catalog makes a wrong-lane check look
   // green.
@@ -181,10 +170,22 @@ if (catalogPath) {
     );
     process.exit(1);
   }
-  // The host already refused a key its catalog does not know; what is left to prove is the reverse.
+  const keys = catalog.nativeBoundKeys;
+  if (!Array.isArray(keys) || keys.length === 0 || keys.some((key) => typeof key !== "string")) {
+    console.error(`GET ${url} returned no valid native bound keys.`);
+    process.exit(1);
+  }
   const { hostOpCatalog } = await import("../src/generated/host-catalog.generated.ts");
-  const bound = new Set(operations.map((op) => op.key));
-  const unbound = hostOpCatalog.map((op) => op.key).filter((key) => !bound.has(key));
+  const bound = new Set<string>(keys);
+  const expected = new Set<string>(hostOpCatalog.map((op) => op.key));
+  const unexpected = [...bound].filter((key) => !expected.has(key));
+  if (unexpected.length || bound.size !== keys.length) {
+    console.error(
+      `Session ${session} returned unexpected or duplicate native bindings: ${unexpected.join(", ")}`,
+    );
+    process.exit(1);
+  }
+  const unbound = [...expected].filter((key) => !bound.has(key));
   if (unbound.length) {
     console.error(
       `Session ${session} does not bind ${unbound.length} catalog operation(s): ${unbound.join(", ")}`,

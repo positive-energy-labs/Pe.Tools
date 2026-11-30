@@ -51,6 +51,7 @@ export const decodeInventoryState = (state: BridgeStateSnapshot): BridgeStateSna
 });
 import {
   BRIDGE_CONTRACT_VERSION,
+  HOST_CONTRACT_VERSION,
   computeBridgeSessionId,
   bridgeFrameSchema,
   type BridgeFrame,
@@ -189,9 +190,11 @@ function getBridgeRegistrationRejection(registration: BridgeRegistrationRequest)
     (registration.processStartUtcUnixMs ?? 0) <= 0
   )
     return "Bridge registration requires a verified process incarnation.";
-  return registration.contractVersion === BRIDGE_CONTRACT_VERSION
-    ? runtimeOwnerRejection(hostOwnership, registration)
-    : `Unsupported bridge contract version '${registration.contractVersion}'. Expected '${BRIDGE_CONTRACT_VERSION}'.`;
+  if (registration.contractVersion !== BRIDGE_CONTRACT_VERSION)
+    return `Unsupported bridge contract version '${registration.contractVersion}'. Expected '${BRIDGE_CONTRACT_VERSION}'.`;
+  if (registration.hostContractVersion !== HOST_CONTRACT_VERSION)
+    return `Unsupported Host contract version '${registration.hostContractVersion ?? "<missing>"}'. Expected '${HOST_CONTRACT_VERSION}'.`;
+  return runtimeOwnerRejection(hostOwnership, registration);
 }
 
 /** Accepts only Host/UI lanes; lane-less sessions remain targetable by process identity. */

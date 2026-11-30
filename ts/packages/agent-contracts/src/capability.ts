@@ -192,6 +192,12 @@ export const capabilityRecentSchema = z.object({
 export type CapabilityRecent = z.infer<typeof capabilityRecentSchema>;
 
 /** What `GET /pe/capabilities` serves: rows plus the orientation `pe_find` folds in. */
+export const capabilitySourceStatusSchema = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("ready"), reason: z.string().optional() }),
+  z.strictObject({ state: z.literal("unknown"), reason: z.string() }),
+]);
+export type CapabilitySourceStatus = z.infer<typeof capabilitySourceStatusSchema>;
+
 export const capabilityCatalogSchema = z.object({
   at: z.string(),
   /** The bridge session the op rows were read from, when one answered. */
@@ -202,7 +208,7 @@ export const capabilityCatalogSchema = z.object({
   /** Revit's recent documents (no Revit needed); absent when the catalog was built without them. */
   recents: z.array(capabilityRecentSchema).optional(),
   /** Per-source outcome; a source that could not answer says why instead of hiding rows. */
-  sources: z.record(z.string(), z.string()),
+  sources: z.record(z.string(), capabilitySourceStatusSchema),
   /** Warnings about scratch Page folders; a noncanonical one still works when its name is safe. */
   diagnostics: z.array(
     z.discriminatedUnion("code", [
@@ -236,6 +242,7 @@ export interface CapabilityQuery {
   key?: string;
   query?: string;
   kind?: CapabilityKind;
+  actions?: boolean;
   needs?: CapabilityNeeds;
   mutates?: boolean;
   limit?: number;
@@ -246,6 +253,10 @@ export const capabilityFindQuerySchema = z.object({
   key: z.string().min(1).optional(),
   query: z.string().optional(),
   kind: capabilityKindSchema.optional(),
+  actions: z
+    .literal("true")
+    .transform(() => true)
+    .optional(),
   needs: capabilityNeedsSchema.optional(),
   mutates: z
     .enum(["true", "false"])
@@ -270,6 +281,7 @@ export function findCapabilities(
     (row) =>
       (query.key === undefined || row.key === query.key) &&
       (query.kind === undefined || row.kind === query.kind) &&
+      (!query.actions || doCapabilityKindOf(row.key) !== null) &&
       (query.needs === undefined ||
         row.needs === query.needs ||
         (query.needs === "document" &&
