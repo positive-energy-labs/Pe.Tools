@@ -25,6 +25,7 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
     private ContextMenu? _menu;
     private readonly Dictionary<string, LeadingControl> _controls = new();
     internal bool IsTarget(CapabilityTarget target) => this._target == target;
+    internal CapabilityTarget? Target => this._target;
 
     internal void Observe(UIApplication app) {
         var target = CapabilityTarget.Capture(app);

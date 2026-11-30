@@ -17,24 +17,32 @@ internal sealed class WebViewPaneHost(ToolbarWebViews owner) : IDockablePaneProv
         data.VisibleByDefault = false;
     }
 
-    internal void Show(UIApplication application, Uri destination) {
-        this.Navigate(destination);
-        application.GetDockablePane(PaneId).Show();
-    }
-
     internal void Hide(UIApplication application) {
         this._root.Dispatcher.VerifyAccess();
         if (DockablePane.PaneExists(PaneId)) application.GetDockablePane(PaneId).Hide();
     }
 
-    internal void Navigate(Uri destination) {
+    internal async Task<bool> Show(UIApplication application, Uri destination) {
         this._root.Dispatcher.VerifyAccess();
-        ObjectDisposedException.ThrowIf(this._disposed, this);
+        if (this._disposed || !DockablePane.PaneExists(PaneId)) return false;
+        using (var pane = application.GetDockablePane(PaneId))
+            if (!pane.IsShown()) pane.Show();
         if (this._page is null) {
             this._page = new ToolbarPageView(owner, "revit-pane");
             this._root.Children.Add(this._page);
         }
-        this._page.Navigate(destination);
+        var page = this._page;
+        if (page.IsReadyFor(destination)) return true;
+        var mounted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Settled(bool ready) => mounted.TrySetResult(ready);
+        page.NavigationSettled += Settled;
+        try {
+            page.Navigate(destination);
+            return await mounted.Task.WaitAsync(TimeSpan.FromSeconds(10)) &&
+                !this._disposed && page.IsReadyFor(destination);
+        } finally {
+            page.NavigationSettled -= Settled;
+        }
     }
 
     public void Dispose() {

@@ -1,7 +1,10 @@
 using Autodesk.Windows;
 using Microsoft.Web.WebView2.Core;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Pe.App.Host;
 using Pe.Revit.Ui.Core;
+using Serilog;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -160,10 +163,53 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         this._page.Navigate(destination);
     }
 
-    private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs args) {
-        if (this._tab is { IsActive: true } && this._panel.IsVisible &&
-            this._page is { IsVisible: true } page && this._window is { } window)
+    private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs args) {
+        if (this._tab is not { IsActive: true } || !this._panel.IsVisible ||
+            this._page is not { IsVisible: true } page || this._window is not { } window ||
+            page.CoreWebView2 is not { } core || !page.IsCurrentPage(args.Source) ||
+            !page.IsCurrentPage(core.Source)) return;
+        JObject message;
+        try { message = JObject.Parse(args.WebMessageAsJson); }
+        catch (JsonReaderException) { return; }
+        if (message["kind"] is JValue { Value: "pe.focus-return" }) {
             this._owner.Focus.OnWebMessageReceived(page, window.Handle, args);
+            return;
+        }
+        if (message["kind"] is not JValue { Value: "pe.pane-open" } ||
+            message["id"] is not JValue { Value: string id } || !Guid.TryParse(id, out _)) return;
+        var version = page.NavigationVersion;
+        bool Current() => this._page == page && page.NavigationVersion == version && page.IsCurrentPage(core.Source);
+        var opened = false;
+        try {
+            if (message["key"] is JValue { Value: string key } &&
+                (key.StartsWith("page:", StringComparison.Ordinal) ||
+                 (key.StartsWith("route:", StringComparison.Ordinal) && key.EndsWith(".open", StringComparison.Ordinal))) &&
+                message["href"] is JValue { Value: string href } &&
+                this._destination is { } source && CapabilityCatalogClient.SameOrigin(source, href) is { } destination &&
+                this._owner.Opening is { } opening) {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                // Re-admit only reads that resolve Page/tool destinations. The renderer cannot supply a route or target
+                // outside that exact host answer. An unscoped answer is re-admitted without a document.
+                var target = destination.Query.Length == 0 ? new CapabilityTarget(opening.Target.Session, null, null) : opening.Target;
+                var outcome = await CapabilityCatalogClient.ActAsync(key, target, timeout.Token, surface: "revit-strip");
+                if (outcome is { Kind: "opened", Destination.Href: var admitted } &&
+                    admitted == href && CapabilityCatalogClient.SameOrigin(outcome.Host, href) == destination) {
+                    var mount = await PaletteThreading.RunRevitAsync(() =>
+                        !timeout.IsCancellationRequested && Current() && this._owner.IsContentTarget(opening.Target) &&
+                        CapabilityTarget.Capture(opening.App) == opening.Target
+                            ? this._owner.Pane.Show(opening.App, destination)
+                            : Task.FromResult(false), timeout.Token);
+                    opened = mount is not null && await mount;
+                }
+            }
+        } catch (Exception error) {
+            Log.Debug(error, "Could not open the Revit pane from the toolbar");
+        }
+        try {
+            if (Current()) core.PostWebMessageAsJson(JsonConvert.SerializeObject(new { kind = "pe.pane-opened", id, opened }));
+        } catch (Exception error) {
+            Log.Debug(error, "Could not confirm the Revit pane open to the toolbar");
+        }
     }
 
     private void ReleasePage() {
