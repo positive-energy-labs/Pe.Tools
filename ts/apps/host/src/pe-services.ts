@@ -583,13 +583,10 @@ function* hostPeRoutes(
     yield* Effect.acquireRelease(
       Effect.sync(() =>
         bridge.subscribe((event) => {
-          if (event.kind === "connected" || event.kind === "disconnected") {
-            void catalog.invalidate("revit", event.sessionId);
-            void catalog.invalidate(
-              "native",
-              event.kind === "disconnected" ? event.sessionId : undefined,
-            );
-            void catalog.invalidate("content");
+          if (event.kind === "connected") {
+            void catalog.attachmentArrived(event.sessionId);
+          } else if (event.kind === "disconnected") {
+            void catalog.invalidate(undefined, event.sessionId);
           } else if (
             event.kind === "state-sync" &&
             (event.docChanged || event.closedDocuments?.length)

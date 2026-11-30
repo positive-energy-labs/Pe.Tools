@@ -110,7 +110,8 @@ export interface CapabilityCatalogSource {
     mode: "revit" | "actions",
     revalidate?: boolean,
   ): Promise<CapabilitySearch>;
-  invalidate(part?: "content" | "native" | "revit", session?: string): Promise<void>;
+  invalidate(part?: InvalidationPart, session?: string): Promise<void>;
+  attachmentArrived(session: string): Promise<void>;
   observe(listener: () => void, scope?: HostSessionScope): () => void;
   revitCommandIcon(hash: string): Buffer | null;
 }
@@ -128,6 +129,8 @@ type RevitCommandListing = ListedRows & {
   bridgeSessionId?: string;
   icons?: ReadonlyMap<string, Buffer>;
 };
+type InvalidationPart = "content" | "native" | "revit";
+type AttachmentChange = { kind: "arrival" | "withdrawal"; session: string };
 type NativeRows = {
   operations?: OpsCatalogEntry[];
   bridgeSessionId?: string;
@@ -336,13 +339,25 @@ export function createCapabilityCatalogSource(options: {
     entry: Entry,
     part: Source<T>,
     read: (scope: HostSessionScope) => Promise<T>,
-    session: string | undefined,
+    attachment: AttachmentChange | undefined,
     withdraw: T,
+    unresolved: (value: T) => boolean,
   ) {
+    const value = part.sample?.value;
+    if (attachment?.kind === "arrival") {
+      if (
+        hasCatalogTarget(entry.scope) &&
+        (!value?.bridgeSessionId ||
+          value.bridgeSessionId === attachment.session ||
+          unresolved(value))
+      )
+        return invalidateSource(entry, part, read);
+      return;
+    }
     if (!seen(part)) return;
-    if (!session) return invalidateSource(entry, part, read);
+    if (!attachment) return invalidateSource(entry, part, read);
     const explicit = entry.scope.bridgeSessionId;
-    if (explicit === session || part.sample?.value.bridgeSessionId === session)
+    if (explicit === attachment.session || value?.bridgeSessionId === attachment.session)
       return invalidateSource(entry, part, read, withdraw);
     // An SDK-selected flight can resolve to a different attachment than its last sample.
     if (!explicit && part.flight) return invalidateSource(entry, part, read);
@@ -459,38 +474,48 @@ export function createCapabilityCatalogSource(options: {
     };
   }
 
-  return {
-    invalidate: async (part, session) => {
-      const tasks: Promise<void>[] = [];
-      const affected: Entry[] = [];
-      for (const entry of entries.values()) {
-        const before = tasks.length;
-        const { native, content, pages, revit } = entry.parts;
-        if (!part || part === "native") {
-          const task = invalidateAttachment(entry, native, reads.native, session, {
-            bridgeCatalogError: "The Revit bridge attachment disconnected.",
-          });
-          if (task) tasks.push(task);
-        }
-        if (!part || part === "content") {
-          if (seen(content)) tasks.push(invalidateSource(entry, content, reads.content));
-          if (seen(pages)) tasks.push(invalidateSource(entry, pages, reads.pages));
-        }
-        if (!part || part === "revit") {
-          const task = invalidateAttachment(
-            entry,
-            revit,
-            reads.revit,
-            session,
-            noRibbon("The active Revit target changed while reading ribbon commands."),
-          );
-          if (task) tasks.push(task);
-        }
-        if (tasks.length !== before) affected.push(entry);
+  async function invalidate(part?: InvalidationPart, attachment?: AttachmentChange) {
+    const tasks: Promise<void>[] = [];
+    const affected: Entry[] = [];
+    for (const entry of entries.values()) {
+      const before = tasks.length;
+      const { native, content, pages, revit } = entry.parts;
+      if (!part || part === "native") {
+        const task = invalidateAttachment(
+          entry,
+          native,
+          reads.native,
+          attachment,
+          { bridgeCatalogError: "The Revit bridge attachment disconnected." },
+          (value) => Boolean(value.bridgeCatalogError),
+        );
+        if (task) tasks.push(task);
       }
-      for (const entry of affected) notify(entry);
-      await Promise.all(tasks);
-    },
+      if (!part || part === "content") {
+        if (seen(content)) tasks.push(invalidateSource(entry, content, reads.content));
+        if (seen(pages)) tasks.push(invalidateSource(entry, pages, reads.pages));
+      }
+      if ((!part || part === "revit") && options.revitCommands) {
+        const task = invalidateAttachment(
+          entry,
+          revit,
+          reads.revit,
+          attachment,
+          noRibbon("The active Revit target changed while reading ribbon commands."),
+          (value) => value.status.state === "unknown",
+        );
+        if (task) tasks.push(task);
+      }
+      if (tasks.length !== before) affected.push(entry);
+    }
+    for (const entry of affected) notify(entry);
+    await Promise.all(tasks);
+  }
+
+  return {
+    invalidate: (part, session) =>
+      invalidate(part, session ? { kind: "withdrawal", session } : undefined),
+    attachmentArrived: (session) => invalidate(undefined, { kind: "arrival", session }),
     observe: (listener, scope = {}) => {
       const entry = entryFor(scope);
       const token = {};
@@ -509,6 +534,7 @@ export function createCapabilityCatalogSource(options: {
           const { native, pages } = entry.parts;
           if (native.sample?.value.bridgeCatalogError && due(native))
             void refresh(entry, native, reads.native);
+          // Poll without marking Pages pending. Dispatch re-admits the Page when pressed.
           if (options.pages && due(pages)) void refresh(entry, pages, reads.pages);
           void commands(entry, false, false);
         }

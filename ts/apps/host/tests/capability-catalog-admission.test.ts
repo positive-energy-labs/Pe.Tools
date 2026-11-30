@@ -238,3 +238,50 @@ test("overlapping explicit ribbon refreshes join one source read and one publica
     unpin();
   }
 });
+
+test("attachment arrival immediately recovers an unresolved SDK scope and preserves other valid samples", async () => {
+  const a = sdkScope("A");
+  const b = scope("B");
+  const matching = scope("A");
+  const gate = Promise.withResolvers<void>();
+  let connected = true;
+  let arriving = false;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (!url.endsWith("/ops")) return Response.json({ result: { recents: [] } });
+    const target = new Headers(init?.headers).get(HOST_RPC_DOCUMENT_KEY_HEADER);
+    const session = target === encodeURIComponent(b.documentKey) ? "B" : "A";
+    if (session === "A" && !connected)
+      return Response.json({ bridgeCatalogError: "No session matched" });
+    if (session === "A" && arriving) await gate.promise;
+    return Response.json({ operations: [operation], bridgeSessionId: session });
+  });
+  const read = vi.fn(async ({ bridgeSessionId }: { bridgeSessionId?: string }) => {
+    if (bridgeSessionId === "B") return ribbon("B");
+    if (!connected) throw Error("No active Revit document is available.");
+    if (arriving) await gate.promise;
+    return ribbon("A");
+  });
+  const catalog = owner({ revitCommands: read });
+  await catalog.read(a);
+  await catalog.read(b);
+  connected = false;
+  await Promise.all([catalog.invalidate("revit", "A"), catalog.invalidate("native", "A")]);
+  expect((await catalog.search(a, "revit")).capabilities).toEqual([]);
+  connected = true;
+  await catalog.read(matching);
+  arriving = true;
+  try {
+    const refreshed = catalog.attachmentArrived("A");
+    expect.soft((await catalog.search(matching, "revit")).capabilities[0]?.title).toBe("Wall");
+    expect.soft((await catalog.search(b, "revit")).capabilities[0]?.title).toBe("Wall");
+    gate.resolve();
+    await refreshed;
+    const reconnected = await catalog.search(a, "actions");
+    expect.soft(reconnected.sources["Revit commands"]).toEqual(ready);
+    expect.soft(reconnected.sources.catalog).toEqual(ready);
+    expect.soft(reconnected.capabilities.some(({ key }) => key === "revit:ID_WALL")).toBe(true);
+    expect(read.mock.calls.filter(([current]) => current.bridgeSessionId === "B")).toHaveLength(1);
+  } finally {
+    gate.resolve();
+  }
+});

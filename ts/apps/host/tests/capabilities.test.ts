@@ -517,7 +517,14 @@ test.each([
       await expectPages(false);
       failed = false;
       await owner.lifecycle.refresh();
-      if (!pointer) await expectPages(false);
+      if (!pointer) {
+        const pending = await owner.pages();
+        const status = { state: "unknown", reason: "Checking Pages again." };
+        expect(pending.status).toEqual(status);
+        expect(pending.rows.map(({ key, availability }) => ({ key, availability }))).toEqual([
+          { key: "page:@healthy/pages/report", availability: status },
+        ]);
+      }
       recovery.resolve();
       await owner.settled();
       await expectPages(true);
@@ -564,5 +571,68 @@ test("the inventory cadence detects a same-size personal skill edit with its ori
     await owner.close();
     vi.useRealTimers();
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a pending global Page rebuild publishes cached rows as unknown until admission lands", async () => {
+  const home = mkdtempSync(join(tmpdir(), "pe-global-page-rebuild-"));
+  const pods = join(home, "Pods");
+  const folder = join(pods, "retained");
+  const pageFile = join(folder, "pages", "report", "index.html");
+  mkdirSync(join(folder, "pages", "report"), { recursive: true });
+  writeFileSync(join(folder, "pod.json"), JSON.stringify({ id: "retained" }));
+  writeFileSync(pageFile, "<title>Report</title>");
+  const started = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  let rebuilding = false;
+  let publication: Promise<void> | undefined;
+  const content = createContributionContent({
+    worldRoot: stateFixture(home),
+    homeRoot: home,
+    packages: () => listPackages({ podsRoots: pods }),
+    pages: async (packages) => {
+      if (rebuilding) {
+        started.resolve();
+        await gate.promise;
+      }
+      return packagePageDescriptors(packages);
+    },
+    changed: () => {
+      publication = catalog.invalidate("content");
+    },
+  });
+  const catalog = createCapabilityCatalogSource({
+    hostBaseUrl: "http://fixture",
+    registrations: [],
+    machine: async () => machineFixture(),
+    content: content.read,
+  });
+  const key = "page:@retained/pages/report";
+  vi.stubGlobal("fetch", async () => Response.json({ result: { recents: [] } }));
+  try {
+    expect((await catalog.read()).capabilities.find((row) => row.key === key)?.title).toBe(
+      "Report",
+    );
+    renameSync(pageFile, join(home, "removed.html"));
+    rebuilding = true;
+    await content.lifecycle.refresh();
+    await started.promise;
+    await publication;
+    const pending = await catalog.search({}, "actions");
+    const status = { state: "unknown", reason: "Checking Pages again." };
+    expect.soft((await content.read()).sources?.pages).toEqual(status);
+    expect.soft(pending.sources.pages).toEqual(status);
+    expect.soft(pending.capabilities.find((row) => row.key === key)?.availability).toEqual(status);
+    gate.resolve();
+    await content.settled();
+    await publication;
+    const settled = await catalog.search({}, "actions");
+    expect(settled.sources.pages).toEqual({ state: "ready" });
+    expect(settled.capabilities.some((row) => row.key === key)).toBe(false);
+  } finally {
+    gate.resolve();
+    await content.close();
+    await publication;
+    vi.unstubAllGlobals();
   }
 });

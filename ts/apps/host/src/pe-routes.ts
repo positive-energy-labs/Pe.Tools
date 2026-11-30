@@ -974,7 +974,6 @@ export function createContributionContent(options: {
   let stale = true;
   let closed = false;
   let bootstrapProblem: string | undefined;
-  let pageReadErrors: string[] = [];
   let admitted: readonly AdmittedPackage[] = [];
   // One rebuild at a time; a signal during it runs one more, and only the last one's members are
   // kept. Readers keep the last snapshot, and `changed` tells the catalog a new one landed
@@ -1020,18 +1019,21 @@ export function createContributionContent(options: {
     stale = true;
     latest.clear();
     if (!snapshot) return;
-    const { pods, podProblems, ...inventory } = projectInventory();
+    const { pods, podProblems: _podProblems, ...inventory } = projectInventory();
+    const checkingPages = { state: "unknown", reason: "Checking Pages again." } as const;
     const keys = new Set(["product", "skills", "pages", ...pods.map((pod) => pod.id)]);
     // Inventory settles independently, even if a prior Page or skill rebuild is still reading.
     publish({
       ...snapshot,
       ...inventory,
       skills: snapshot.skills.filter((row) => keys.has(row.package.id)),
-      pages: snapshot.pages?.filter((row) => !row.package || keys.has(row.package.id)),
+      pages: snapshot.pages
+        ?.filter((row) => !row.package || keys.has(row.package.id))
+        .map((row) => ({ ...row, availability: checkingPages })),
       sources: {
         ...snapshot.sources,
         ...inventory.sources,
-        ...(podProblems.length ? { pages: pageStatus(podProblems, pageReadErrors) } : {}),
+        pages: checkingPages,
       },
     });
     void refresh();
@@ -1049,7 +1051,7 @@ export function createContributionContent(options: {
     return (
       different ||
       snapshot?.sources?.skills?.state === "unknown" ||
-      snapshot?.sources?.pages?.state === "unknown"
+      (!building && snapshot?.sources?.pages?.state === "unknown")
     );
   };
   const lifecycle = createPackageLifecycle({
@@ -1187,7 +1189,6 @@ export function createContributionContent(options: {
     const [pages, skills] = await Promise.all([
       collectPages(pods, pagesRoots()).then(({ rows, errors }) => {
         const { descriptors, diagnostics } = projectPages(rows);
-        if (!stale && !closed) pageReadErrors = errors;
         const part = {
           pages: pageCapabilityRows(descriptors),
           diagnostics,
