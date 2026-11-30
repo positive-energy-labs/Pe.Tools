@@ -36,7 +36,7 @@ ReplayCut(index) ==
 
 ReplayResult(index) ==
   LET dispatch == Dispatches[index]
-  IN DispatchResolution(dispatch[1], AnySession, dispatch[2], ReplayCut(index))
+  IN DispatchResolution(dispatch[1], dispatch[2], ReplayCut(index))
 
 VARIABLES traceIndex, observedResult
 ReplayInit == Init /\ traceIndex = 1 /\ observedResult = ReplayResult(traceIndex)
