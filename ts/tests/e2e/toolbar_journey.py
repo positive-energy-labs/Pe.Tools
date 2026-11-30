@@ -61,6 +61,7 @@ class Page:
         require(loopback(endpoint), "CDP socket must be loopback")
         self.socket = websocket.create_connection(endpoint, timeout=8, suppress_origin=True)
         self.serial = 0
+        self.top_navigations = []
 
     def send(self, method, **params):
         self.serial += 1
@@ -70,6 +71,10 @@ class Page:
             if message.get("id") == self.serial:
                 assert "error" not in message, message
                 return message.get("result", {})
+            if message.get("method") == "Page.frameNavigated":
+                frame = message["params"]["frame"]
+                if "parentId" not in frame:
+                    self.top_navigations.append(frame["url"])
 
     def read(self, expression):
         result = self.send("Runtime.evaluate", expression=expression, returnByValue=True)
