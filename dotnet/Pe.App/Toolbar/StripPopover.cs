@@ -78,14 +78,38 @@ internal sealed class StripPopover {
         }
     }
 
+    // What decided one extent: lifted, or the check that returned the Page to its slot.
+    internal enum Outcome { Lifted, Fits, StripHidden, NoKeyboard, PlacementRefused, KeyboardLost }
+
     // The lift is level-triggered: each extent the Page sends replaces the last, and it applies only while the strip is
-    // on screen and the Page holds the keyboard. Anything else returns the Page to its slot. A placement after which the
-    // Page no longer holds the keyboard is refused (dropped), never repaired by taking focus. Whether it is lifted.
-    internal static bool Apply(double height, bool onScreen, Func<bool> holdsKeyboard, Func<double, bool> place,
-        Action drop) {
-        if (height > StripHeight && onScreen && holdsKeyboard() && place(height) && holdsKeyboard()) return true;
-        drop();
-        return false;
+    // on screen and the Page holds the keyboard. Anything else returns the Page to its slot. Moving the WebView between
+    // windows takes its keyboard (seen live in Revit 2025), so a Page that held it before the move gets it back through
+    // `keepFocus`, which never takes the OS foreground; if it cannot, the lift is refused.
+    internal static Outcome Apply(double height, bool onScreen, Func<bool> holdsKeyboard, Func<double, bool> place,
+        Func<bool> keepFocus, Action drop) {
+        var outcome = height <= StripHeight ? Outcome.Fits
+            : !onScreen ? Outcome.StripHidden
+            : !holdsKeyboard() ? Outcome.NoKeyboard
+            : !place(height) ? Outcome.PlacementRefused
+            : holdsKeyboard() || (keepFocus() && holdsKeyboard()) ? Outcome.Lifted
+            : Outcome.KeyboardLost;
+        if (outcome != Outcome.Lifted) drop();
+        return outcome;
+    }
+
+    // Gives `webViewWindow` the keyboard back after a lift or drop moved it. Never takes the OS foreground: SetFocus
+    // activates the window's top-level parent, so it runs only while that Revit window is already the foreground app,
+    // checked at the last moment (the owner types in other apps while Revit works). Whether it gave the keyboard.
+    internal static bool KeepFocus(nint webViewWindow) =>
+        KeepFocus(webViewWindow, window => GetAncestor(window, 2 /* GA_ROOT */), GetForegroundWindow, SetFocus);
+
+    // The decision with its Win32 calls passed in, so a test drives it without a real foreground window.
+    internal static bool KeepFocus(nint webViewWindow, Func<nint, nint> root, Func<nint> foreground,
+        Func<nint, nint> setFocus) {
+        var revit = root(webViewWindow);
+        if (revit == 0 || foreground() != revit) return false;
+        _ = setFocus(webViewWindow);
+        return true;
     }
 
     // Whether the strip slot is on screen: its own window and every ancestor shown. The ribbon hides the slot window with
@@ -152,6 +176,12 @@ internal sealed class StripPopover {
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsWindowVisible(nint window);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern nint SetFocus(nint window);
 
 
     [DllImport("user32.dll")]

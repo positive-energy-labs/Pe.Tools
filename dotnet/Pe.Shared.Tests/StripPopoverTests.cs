@@ -25,47 +25,79 @@ public sealed class StripPopoverTests {
     }
 
     // design-popover rule 1 and 7: the lift is level-triggered. Each extent replaces the last and applies only while the
-    // strip is on screen and the Page holds the keyboard (probed at apply time); otherwise the Page goes to its slot.
+    // strip is on screen and the Page holds the keyboard (probed at apply time); otherwise the Page goes to its slot,
+    // and the outcome names the check that sent it there.
     [Test]
     public void The_lift_applies_only_the_latest_extent_and_only_while_the_Page_holds_the_keyboard() {
         var log = new List<string>();
         var focused = true;
-        bool Apply(double height, bool onScreen = true) => StripPopover.Apply(height, onScreen, () => focused,
-            reach => {
+        StripPopover.Outcome Apply(double height, bool onScreen = true) => StripPopover.Apply(height, onScreen,
+            () => focused, reach => {
                 log.Add($"place {reach}");
                 return true;
-            }, () => log.Add("drop"));
+            }, () => throw new AssertionException("the keyboard never left"), () => log.Add("drop"));
 
-        Assert.That(Apply(240), Is.True);
-        Assert.That(Apply(300), Is.True);
-        Assert.That(Apply(0), Is.False);
-        Assert.That(Apply(60), Is.False); // fits the strip
-        Assert.That(Apply(240, onScreen: false), Is.False); // another ribbon tab
+        Assert.That(Apply(240), Is.EqualTo(StripPopover.Outcome.Lifted));
+        Assert.That(Apply(300), Is.EqualTo(StripPopover.Outcome.Lifted));
+        Assert.That(Apply(0), Is.EqualTo(StripPopover.Outcome.Fits));
+        Assert.That(Apply(60), Is.EqualTo(StripPopover.Outcome.Fits)); // fits the strip
+        Assert.That(Apply(240, onScreen: false), Is.EqualTo(StripPopover.Outcome.StripHidden)); // another ribbon tab
         focused = false;
-        Assert.That(Apply(240), Is.False);
+        Assert.That(Apply(240), Is.EqualTo(StripPopover.Outcome.NoKeyboard));
         Assert.That(log, Is.EqualTo(new[] { "place 240", "place 300", "drop", "drop", "drop", "drop" }));
     }
 
-    // design-popover rule 7: a placement that lost the keyboard is refused (dropped), never repaired by taking focus.
+    // design-popover rule 7 (amended after the review-5 live run): moving the WebView takes its keyboard. While Revit
+    // is the foreground app the lift gives it back and stands; while another app is, no focus call is made and the lift
+    // is refused, so the Page stays in its slot.
     [Test]
-    public void A_lift_that_loses_the_keyboard_is_refused() {
+    public void A_lift_that_loses_the_keyboard_gets_it_back_only_while_Revit_is_the_foreground_app() {
+        const nint page = 11, revit = 22, other = 33;
         var log = new List<string>();
         var focused = true;
-        var lifted = StripPopover.Apply(240, true, () => focused, reach => {
-            focused = false; // the move took the keyboard away
-            log.Add($"place {reach}");
-            return true;
-        }, () => log.Add("drop"));
+        StripPopover.Outcome Lift(nint foreground) {
+            focused = true;
+            log.Clear();
+            return StripPopover.Apply(240, true, () => focused, reach => {
+                focused = false; // the move took the keyboard away, as it does live
+                log.Add($"place {reach}");
+                return true;
+            }, () => StripPopover.KeepFocus(page, _ => revit, () => foreground, window => {
+                log.Add($"focus {window}");
+                focused = true;
+                return 0;
+            }), () => log.Add("drop"));
+        }
 
-        Assert.That(lifted, Is.False);
+        Assert.That(Lift(other), Is.EqualTo(StripPopover.Outcome.KeyboardLost));
         Assert.That(log, Is.EqualTo(new[] { "place 240", "drop" }));
+
+        Assert.That(Lift(revit), Is.EqualTo(StripPopover.Outcome.Lifted));
+        Assert.That(log, Is.EqualTo(new[] { "place 240", "focus 11" }));
+    }
+
+    // Focus is never given while another app is in front, or when the WebView has no top-level window.
+    [Test]
+    public void KeepFocus_gives_the_keyboard_only_inside_the_foreground_Revit_window() {
+        var focused = new List<nint>();
+        nint Give(nint window) {
+            focused.Add(window);
+            return 0;
+        }
+
+        Assert.That(StripPopover.KeepFocus(11, _ => 22, () => 33, Give), Is.False);
+        Assert.That(StripPopover.KeepFocus(11, _ => 0, () => 0, Give), Is.False);
+        Assert.That(focused, Is.Empty);
+        Assert.That(StripPopover.KeepFocus(11, _ => 22, () => 22, Give), Is.True);
+        Assert.That(focused, Is.EqualTo(new nint[] { 11 }));
     }
 
     // A placement Windows refused is not a lift.
     [Test]
     public void A_placement_Windows_refused_drops_back() {
         var log = new List<string>();
-        Assert.That(StripPopover.Apply(240, true, () => true, _ => false, () => log.Add("drop")), Is.False);
+        Assert.That(StripPopover.Apply(240, true, () => true, _ => false, () => true, () => log.Add("drop")),
+            Is.EqualTo(StripPopover.Outcome.PlacementRefused));
         Assert.That(log, Is.EqualTo(new[] { "drop" }));
     }
 
@@ -98,14 +130,14 @@ public sealed class StripPopoverTests {
             var stale = lifted.SlotMoved(Current, Drop);
             Assert.That(stale, Is.Not.Null);
             Assert.That(StripPopover.SlotShown(strip.Handle), Is.False);
-            Assert.That(StripPopover.Apply(300, StripPopover.SlotShown(strip.Handle), () => true, lifted.Show, Drop),
-                Is.False, "a hidden slot accepts no extent");
+            Assert.That(StripPopover.Apply(300, StripPopover.SlotShown(strip.Handle), () => true, lifted.Show, () => true,
+                Drop), Is.EqualTo(StripPopover.Outcome.StripHidden), "a hidden slot accepts no extent");
             log.Clear();
 
             // Shown again and a newer extent, all before the queued hide runs.
             SetWindowPos(strip.Handle, 0, 0, 0, 0, 0, NoActivate | NoMove | NoSize | ShowWindow);
-            Assert.That(StripPopover.Apply(300, StripPopover.SlotShown(strip.Handle), () => true, lifted.Show, Drop),
-                Is.True);
+            Assert.That(StripPopover.Apply(300, StripPopover.SlotShown(strip.Handle), () => true, lifted.Show, () => true,
+                Drop), Is.EqualTo(StripPopover.Outcome.Lifted));
             stale!();
             Assert.That(log, Is.Empty);
 
