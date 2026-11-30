@@ -49,9 +49,6 @@ internal sealed class StripPageFocus {
             (info.Focus == webViewWindow || IsChild(webViewWindow, info.Focus));
     }
 
-    // WPF's WebView2 answers WM_SETFOCUS with a programmatic MoveFocus, which keeps the Page's active element and caret.
-    internal static void Keep(nint webViewWindow) => _ = SetFocus(webViewWindow);
-
     internal void OnWebMessageReceived(
         ToolbarPageView page, nint webViewWindow, CoreWebView2WebMessageReceivedEventArgs args
     ) {

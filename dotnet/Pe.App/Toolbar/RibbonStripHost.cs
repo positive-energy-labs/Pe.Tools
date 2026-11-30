@@ -283,7 +283,8 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         }
         var layout = this._layout!;
         this._popover = StripPopover.Lift(stripWindow, page.Handle, layout, page, layout.Background, height);
-        if (!StripPageFocus.HoldsKeyboard(page.Handle)) StripPageFocus.Keep(page.Handle);
+        // WPF's WebView2 answers WM_SETFOCUS with a programmatic MoveFocus, which keeps the active element and caret.
+        if (!StripPageFocus.HoldsKeyboard(page.Handle)) _ = StripPopover.KeepFocus(page.Handle);
         page.LostFocus += this.OnLiftedPageLostFocus;
     }
 
@@ -298,14 +299,14 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         if (this._popover is not { } popover) return;
         this._popover = null;
         var page = this._page;
+        if (page is not null) page.LostFocus -= this.OnLiftedPageLostFocus; // first: a failed drop leaves no handler
         var focused = page is not null && StripPageFocus.HoldsKeyboard(page.Handle);
         var slot = restore && page is not null ? this._layout : null;
         popover.Drop(slot);
         if (page is null) return;
-        page.LostFocus -= this.OnLiftedPageLostFocus;
         if (slot is not null) {
             slot.LastChildFill = true;
-            if (focused) StripPageFocus.Keep(page.Handle);
+            if (focused) _ = StripPopover.KeepFocus(page.Handle);
         }
         Collapsed(page);
     }

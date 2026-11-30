@@ -32,9 +32,14 @@ internal sealed class StripPopover {
         this._window = new HwndSource(new HwndSourceParameters("Pe.Tools.Toolbar.Popover") {
             ParentWindow = this._frame, WindowStyle = ChildClipped, Width = 1, Height = 1
         });
-        this._root = new Border { Background = background };
-        this._window.RootVisual = this._root;
-        this.Follow();
+        try {
+            this._root = new Border { Background = background };
+            this._window.RootVisual = this._root;
+            this.Follow();
+        } catch {
+            this._window.Dispose(); // nobody owns the window until the constructor returns
+            throw;
+        }
     }
 
     internal Brush? Background { set => this._root.Background = value; }
@@ -63,10 +68,21 @@ internal sealed class StripPopover {
 
     // Returns the page to `slot` (none when the page is going away) and closes the window.
     internal void Drop(Panel? slot) {
-        var page = this._root.Child;
-        this._root.Child = null;
-        if (slot is not null && page is not null) slot.Children.Add(page);
-        this._window.Dispose();
+        try {
+            var page = this._root.Child;
+            this._root.Child = null;
+            if (slot is not null && page is not null) slot.Children.Add(page);
+        } finally {
+            this._window.Dispose();
+        }
+    }
+
+    // Gives `webViewWindow` the keyboard, so a lift or drop keeps the Page's caret. Never takes the OS foreground:
+    // SetFocus activates the window's top-level parent, so it runs only while that Revit window is already the
+    // foreground app, checked at the last moment (the owner types in other apps while Revit works).
+    internal static bool KeepFocus(nint webViewWindow) {
+        var revit = GetAncestor(webViewWindow, 2 /* GA_ROOT */);
+        return revit != 0 && GetForegroundWindow() == revit && SetFocus(webViewWindow) != 0;
     }
 
     // Re-anchor to the strip slot's current screen origin and width, in the frame's client coordinates.
@@ -111,6 +127,12 @@ internal sealed class StripPopover {
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(nint window);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern nint SetFocus(nint window);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
