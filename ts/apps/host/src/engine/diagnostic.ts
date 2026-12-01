@@ -21,7 +21,7 @@ export const gatewayReference = (gateway: string) =>
   createHash("sha256").update(gateway).digest("hex").slice(0, 16);
 
 export const versionEvidence = (version: string | null | undefined) =>
-  version?.match(/^(?:[\w-]+ )?(\d+\.\d+\.\d+)\b/)?.[1];
+  version?.match(/^(?:[\w-]+ )?(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)(?=\s|$)/)?.[1];
 
 export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => []) {
   const redact = (text: string) => {

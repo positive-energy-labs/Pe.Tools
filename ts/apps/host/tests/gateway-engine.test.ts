@@ -1,8 +1,13 @@
 import { createHash } from "node:crypto";
-import { DateTime, Deferred, Effect, Fiber, Queue, Schema, Stream } from "effect";
+import { DateTime, Deferred, Effect, Exit, Fiber, Queue, Schema, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { expect, vi, type Mock } from "vite-plus/test";
 import { SessionRef, type Lane, type Lanes } from "@pe/agent-contracts/pea-session";
-import { openEngineOnSidecar, type SessionEngine } from "../src/engine/engine.ts";
+import {
+  openEngineOnSidecar,
+  type EngineOptions,
+  type SessionEngine,
+} from "../src/engine/engine.ts";
 import { makeGatewayModelReader, type GatewayReading } from "../src/engine/gateway-models.ts";
 import * as Rpc from "../src/engine/rpc.ts";
 import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
@@ -45,6 +50,7 @@ const engineFixture = (
     ): Effect.Effect<{ providers: typeof Providers.Type }>;
   },
   createProject?: Mock,
+  program?: EngineOptions["program"],
 ) =>
   Effect.gen(function* () {
     const reading = gatewayCatalog ? yield* gatewayCatalog.read : undefined;
@@ -187,6 +193,7 @@ const engineFixture = (
         baseDir: "",
         workspaceRoot,
         lanes,
+        ...(program ? { program } : {}),
         ...(defaultChoice
           ? { defaultChoice }
           : saved
@@ -787,7 +794,7 @@ effectTest("keyless Claude uses gateway model evidence ahead of its signed-out r
   }),
 );
 
-effectTest("a late refresh reply cannot bring back a provider the engine removed", () =>
+effectTest("a refresh reply stays checking while a partial stream catches up", () =>
   Effect.gen(function* () {
     const installed = {
       instanceId: directCodex.instanceId,
@@ -829,11 +836,62 @@ effectTest("a late refresh reply cannot bring back a provider the engine removed
     yield* Queue.offer(reports, []);
     expect((yield* Queue.take(observed)).is).toBe("checking");
     yield* Deferred.succeed(finish, undefined);
+    yield* Queue.offer(reports, [
+      {
+        ...installed,
+        message: "Codex provider status has not been checked in this session yet.",
+      },
+    ]);
+    expect((yield* Queue.take(observed)).is).toBe("checking");
+    yield* Queue.offer(reports, [installed]);
     yield* Fiber.join(refresh);
-    expect(yield* Queue.take(observed)).toEqual({
-      is: "needs",
-      why: "did-not-start",
+    expect(codex(yield* firstCatalog(engine)).state.is).toBe("ready");
+  }),
+);
+
+effectTest("all billing setups read one executable even when provider rows disagree", () =>
+  Effect.gen(function* () {
+    const firm = laneRoute("codex", { gateway: "", credential: "firm-key" }, "fixture-key");
+    const routes = [directCodex, firm, gatewayCodex];
+    const reports = routes.map(({ instanceId }, index) => ({
+      instanceId,
+      enabled: true,
+      installed: index === 0,
+      models: [{ slug: original.model, name: "Codex" }],
+    }));
+    const programs = {
+      missing: { state: "missing" },
+      installed: { state: "installed", source: "path", path: "codex.exe", version: "0.159.0" },
+    } as const;
+    let current: keyof typeof programs = "missing";
+    const { engine } = yield* engineFixture(
+      undefined,
+      original,
+      reports,
+      routes,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      () => programs[current],
+    );
+    const missing = { is: "needs", why: "not-installed" };
+    expect((yield* firstCatalog(engine)).lanes.map(({ state }) => state)).toEqual([
+      missing,
+      missing,
+      missing,
+    ]);
+    let latest: Lanes | undefined;
+    const unsubscribe = engine.observeLanes((value) => {
+      if ("lanes" in value) latest = value;
     });
+    yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+    current = "installed";
+    engine.programChanged("codex");
+    expect(latest?.lanes).toHaveLength(3);
+    expect(
+      latest?.lanes.some(({ state }) => state.is === "needs" && state.why === "not-installed"),
+    ).toBe(false);
   }),
 );
 
@@ -848,10 +906,11 @@ effectTest("a newly applied lane the engine never lists offers Check again", () 
     yield* Effect.addFinalizer(() => Effect.sync(stop));
     engine.replaceLanes([directCodex], [directCodex.instanceId]);
     expect(states.at(-1)).toEqual({ is: "checking" });
-    yield* engine.providers.act(
-      { kind: "refresh-provider", instanceId: directCodex.instanceId },
-      "codex",
-    );
+    const check = yield* engine.providers
+      .act({ kind: "refresh-provider", instanceId: directCodex.instanceId }, "codex")
+      .pipe(Effect.forkScoped);
+    yield* TestClock.adjust("30 seconds");
+    expect(Exit.isFailure(yield* Fiber.await(check))).toBe(true);
     expect(refresh).toHaveBeenCalledExactlyOnceWith({
       instanceId: directCodex.instanceId,
       fresh: true,
@@ -876,10 +935,11 @@ effectTest("a fresh reply that omits a previously listed lane offers Check again
       () => Effect.succeed({ providers: [] }),
     );
     expect(codex(yield* firstCatalog(engine)).state.is).toBe("ready");
-    yield* engine.providers.act(
-      { kind: "refresh-provider", instanceId: directCodex.instanceId },
-      "codex",
-    );
+    const check = yield* engine.providers
+      .act({ kind: "refresh-provider", instanceId: directCodex.instanceId }, "codex")
+      .pipe(Effect.forkScoped);
+    yield* TestClock.adjust("30 seconds");
+    expect(Exit.isFailure(yield* Fiber.await(check))).toBe(true);
     expect(codex(yield* firstCatalog(engine)).state).toEqual({
       is: "needs",
       why: "did-not-start",
@@ -1076,10 +1136,11 @@ effectTest("unreported direct status does not strand a gateway lane in checking"
       undefined,
       () => Effect.succeed({ providers: [report] }),
     );
-    yield* engine.providers.act(
-      { kind: "refresh-provider", instanceId: directCodex.instanceId },
-      "codex",
-    );
+    const check = yield* engine.providers
+      .act({ kind: "refresh-provider", instanceId: directCodex.instanceId }, "codex")
+      .pipe(Effect.forkScoped);
+    yield* TestClock.adjust("30 seconds");
+    expect(Exit.isFailure(yield* Fiber.await(check))).toBe(true);
     const release = engine.observeLanes((reading) => {
       if (
         !("error" in reading) &&

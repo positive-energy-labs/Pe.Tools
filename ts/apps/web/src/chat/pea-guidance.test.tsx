@@ -37,12 +37,17 @@ import { ChatDrawing } from "./chat-drawing";
 import { guidanceOf, PeaGuidance, type Guidance } from "./pea-guidance";
 
 const door = vi.hoisted(() => vi.fn());
+const openSettings = vi.hoisted(() => vi.fn());
 vi.mock("#/host/pe-client", () => ({ peClient: { call: door } }));
 vi.mock("#/machine/os-notices", () => ({ useThreadPresence() {} }));
+vi.mock("#/shell/places-navigation", () => ({
+  useShellNavigation: () => ({ open: openSettings, workLink: () => undefined }),
+}));
 
 afterEach(() => {
   cleanup();
   door.mockReset();
+  openSettings.mockReset();
   resetAgentSettingsStoreForTests();
   sessionStorage.clear();
   vi.restoreAllMocks();
@@ -208,15 +213,23 @@ test.each(LaneNeed.literals)(
           { body: { kind: act_, instanceId: broke.id } },
         ]),
       );
-    if (act_ !== "check-again")
-      await waitFor(() => {
-        expect(router.state.location.pathname).toBe("/settings");
-        expect(router.state.location.search).toMatchObject({ lane: broke.id });
-      });
+    if (act_ === "add-key" || act_ === "fix-gateway") {
+      expect(openSettings).toHaveBeenCalledExactlyOnceWith(
+        "settings",
+        { section: "pea", lane: broke.id },
+        undefined,
+        true,
+      );
+      expect(door).not.toHaveBeenCalled();
+    } else {
+      expect(openSettings).not.toHaveBeenCalled();
+    }
+    expect(router.state.location.pathname).toBe("/pea");
   },
 );
 
-test("a switched-off engine's message lands on its place in Settings", async () => {
+test("a switched-off engine can be switched on without leaving the chat", async () => {
+  door.mockResolvedValue(SETTINGS);
   const off = lane("codex", "codex", "subscription", { is: "off" });
   const router = withRouter(
     <PeaGuidance
@@ -228,8 +241,18 @@ test("a switched-off engine's message lands on its place in Settings", async () 
     />,
   );
   expect(await screen.findByText("Switched off in Settings.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
-  await waitFor(() => expect(router.state.location.pathname).toBe("/settings"));
+  fireEvent.click(screen.getByRole("button", { name: "Switch on" }));
+  await waitFor(() =>
+    expect(door).toHaveBeenCalledWith(
+      "agent-settings.act",
+      {
+        body: { kind: "enable-provider", instanceId: off.id, enabled: true },
+      },
+      undefined,
+    ),
+  );
+  expect(openSettings).not.toHaveBeenCalled();
+  expect(router.state.location.pathname).toBe("/pea");
 });
 
 test("a chat from before lanes says so and offers New chat", async () => {

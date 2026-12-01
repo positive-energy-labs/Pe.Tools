@@ -2418,7 +2418,7 @@ effectTest(
           ),
         );
         expect(engine.providers.lanes().map(({ lane }) => lane.engine)).toContain("codex");
-        expect(engine.providers.codexSetup?.().source).toBeUndefined();
+        expect(engine.providers.program?.("codex").state).toBe("missing");
         yield* engine.providers.list();
         expect(spawn).not.toHaveBeenCalled();
       }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),

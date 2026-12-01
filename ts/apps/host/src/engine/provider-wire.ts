@@ -1,6 +1,6 @@
 import type { LaneId } from "@pe/agent-contracts/pea-session";
 import { engineDiagnostics } from "./diagnostic.ts";
-import type { AppliedLanes, LaneRoute } from "./lanes.ts";
+import type { AppliedLanes, LaneRoute, SubscriptionAccount } from "./lanes.ts";
 import { randomUUID } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
 import {
@@ -14,6 +14,9 @@ import { Cause, Effect, Fiber, Schema, Stream, type Semaphore } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { Rpc } from "effect/rpc";
 import type { connectT3 } from "./rpc.ts";
+import type { EngineProgram } from "./programs.ts";
+import type { Lane } from "@pe/agent-contracts/pea-session";
+import type { GatewayReading } from "./gateway-models.ts";
 
 const optional = Schema.optionalKey;
 const wireError = Schema.Struct({ message: Schema.optionalKey(Schema.String) });
@@ -127,12 +130,14 @@ export interface ProviderRuntime {
   readonly providerWrites?: Semaphore.Semaphore;
   readonly nativeClaude?: string;
   readonly nativeCodex?: string;
+  readonly program?: (name: Lane["engine"]) => EngineProgram;
+  readonly subscriptionAccount?: (directInstance: string) => SubscriptionAccount;
   readonly codexSetup?: () => {
-    source: "t3" | "path" | "pe" | undefined;
     installation: ProviderInstallation | undefined;
   };
   readonly inference?: {
     readonly gateway: () => Effect.Effect<{ override: string; firm: string }, unknown>;
+    readonly gatewayReading: (address: string) => Effect.Effect<GatewayReading | undefined>;
     readonly setGateway: (value: string) => Effect.Effect<void, unknown>;
     readonly setKey: (lane: LaneRoute, key?: string) => Effect.Effect<void, unknown>;
   };
@@ -166,6 +171,8 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
   let login: Fiber.Fiber<void> | undefined;
   const command = (args: readonly string[]) =>
     ChildProcess.make(binary(), args, { env, stdin: "ignore" });
+  const refresh = () =>
+    runtime.act({ kind: "refresh-provider", instanceId }, "codex").pipe(Effect.ignore);
   return {
     ...runtime,
     nativeCodex: instanceId,
@@ -240,6 +247,7 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
             }),
           ),
           Effect.ignore,
+          Effect.tap(refresh),
           Effect.forkIn(scope),
         );
         return;
@@ -257,7 +265,7 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
         )
           return yield* new NativeCodexAuthFailed();
         state = undefined;
-        return;
+        return yield* refresh();
       }
       return yield* runtime.act(act, driver);
     }),

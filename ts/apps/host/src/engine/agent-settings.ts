@@ -9,9 +9,9 @@
 import { Cause, Context, Effect, Option, Schema, Semaphore } from "effect";
 import { laneKeyName } from "../t3-provider-homes.ts";
 import generated from "./agent-settings.generated.json" with { type: "json" };
-import { makeGatewayModelReader, type GatewayModelReader } from "./gateway-models.ts";
 import type { ProviderRuntime } from "./provider-wire.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
+import { accountNeedsSignIn } from "./lanes.ts";
 
 const instance = Schema.StructWithRest(
   Schema.Struct({
@@ -133,17 +133,10 @@ const gatewayField: AgentSettingsField = {
 export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(function* (
   client: T3SettingsClient,
   runtime?: () => ProviderRuntime | undefined,
-  readGatewayModels?: GatewayModelReader,
 ) {
   const spec = yield* Schema.decodeUnknownEffect(agentSettingsSpecSchema)(generated);
   // T3 replaces the whole instance. Extra provider writes are refused while one reads and saves.
   const providerWrites = yield* Semaphore.make(1);
-  const gatewayModels =
-    readGatewayModels ??
-    (yield* Effect.map(
-      Effect.cached(Effect.suspend(makeGatewayModelReader)),
-      (reader) => (gateway: string) => Effect.flatMap(reader, (read) => read(gateway)),
-    ));
   const decodeSettings = Schema.decodeUnknownEffect(serverSettings);
   const settings = Effect.suspend(() => client.getSettings()).pipe(
     Effect.flatMap(decodeSettings),
@@ -184,18 +177,37 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
       const [providers, gatewayReading] = yield* Effect.all(
         [
           port.list().pipe(Effect.mapError(settingsFailure("read"))),
-          configuredGateway ? gatewayModels(configuredGateway) : Effect.succeed(undefined),
+          (configuredGateway && port.inference?.gatewayReading(configuredGateway)) ||
+            Effect.succeed(undefined),
         ],
         { concurrency: 2 },
       );
+      const entries = port.lanes?.() ?? [];
+      const programs = {
+        codex: port.program?.("codex"),
+        claude: port.program?.("claude"),
+      };
+      const accounts = new Map(
+        [...new Set(entries.map(({ setupInstanceId }) => setupInstanceId))].map((id) => [
+          id,
+          port.subscriptionAccount
+            ? port.subscriptionAccount(id)
+            : providers.find(({ instanceId }) => instanceId === id)?.auth,
+        ]),
+      );
       const projected = yield* Effect.forEach(
-        port.lanes?.() ?? [],
+        entries,
         ({ instanceId: id, setupInstanceId: setupId, lane, route, missingKey }) =>
           Effect.gen(function* () {
             const driver = lane.engine === "codex" ? "codex" : "claudeAgent";
             const directStatus = providers.find((row) => row.instanceId === setupId);
             const actual = providers.find((row) => row.instanceId === id);
-            const installed = directStatus?.installed || actual?.installed;
+            const program = programs[lane.engine];
+            const installed = program
+              ? program.state === "checking"
+                ? undefined
+                : program.state === "installed"
+              : directStatus?.installed;
             const saved = Object.hasOwn(current.providerInstances, id)
               ? current.providerInstances[id]
               : undefined;
@@ -205,9 +217,10 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
             const nativeClaude = port.nativeClaude === setupId;
             const nativeCodex = port.nativeCodex === setupId;
             const codexSetup = lane.engine === "codex" ? port.codexSetup?.() : undefined;
-            const canInstall = codexSetup
-              ? codexSetup.source === undefined
-              : (nativeClaude && !installed) || actual?.setup?.canInstall === true;
+            const canInstall =
+              codexSetup || nativeClaude
+                ? program?.state === "missing"
+                : directStatus?.setup?.canInstall === true;
             const canSignIn =
               nativeClaude || nativeCodex
                 ? installed === true && lane.pays === "subscription"
@@ -224,26 +237,37 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
               { concurrency: 2 },
             );
             const installation = codexSetup ? codexSetup.installation : runtimeInstallation;
-            const signedIn = actual?.auth.status === "authenticated";
+            const account = accounts.get(setupId);
             const accountSignedIn =
               lane.pays === "subscription" &&
-              (signIn?.phase === "succeeded" || directStatus?.auth.status === "authenticated");
+              account?.status === "authenticated" &&
+              !accountNeedsSignIn(account);
+            const signedIn =
+              lane.pays === "subscription"
+                ? accountSignedIn
+                : actual?.auth.status === "authenticated";
             const status = !enabled
               ? "Disabled"
-              : !actual
+              : installed === undefined || !actual
                 ? "Checking status"
-                : !actual.installed
+                : !installed
                   ? "Runtime unavailable"
                   : signedIn
                     ? "Authenticated"
-                    : actual.auth.status === "unauthenticated"
+                    : lane.pays === "subscription" && accountNeedsSignIn(account)
                       ? "Sign-in required"
                       : actual.status === "ready"
                         ? "Ready"
                         : "Check required";
-            const version = actual?.installedVersion ?? actual?.version;
-            const advisory = actual?.versionAdvisory;
-            const update = actual?.updateState;
+            const version = program
+              ? program.state === "installed"
+                ? program.version
+                : undefined
+              : (directStatus?.installedVersion ?? directStatus?.version);
+            const managedCodex =
+              lane.engine === "codex" && program && "source" in program && program.source === "pe";
+            const advisory = directStatus?.versionAdvisory;
+            const update = directStatus?.updateState;
             for (const detail of [update?.message, installation?.message, signIn?.message])
               if (detail) yield* log(detail);
             return {
@@ -260,7 +284,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
               values: projectValues(definition?.fields ?? [], saved?.config),
               ...(installed !== undefined ? { installed } : {}),
               ...(version ? { version } : {}),
-              ...(actual?.auth.label ? { account: redact(actual.auth.label) } : {}),
+              ...(accountSignedIn && account.label ? { account: redact(account.label) } : {}),
               signedIn: accountSignedIn,
               ...(port.inference ? { inference: route } : {}),
               ...(actual?.runtimePaths ? { home: actual.runtimePaths.homePath } : {}),
@@ -268,12 +292,10 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
               canSignIn,
               canSignOut:
                 accountSignedIn &&
-                (nativeClaude || nativeCodex || (actual?.auth.canLogout ?? canSignIn)),
-              canUpdate: codexSetup?.source === "pe" || advisory?.canUpdate === true,
-              ...(advisory && codexSetup?.source !== "pe"
-                ? { latestVersion: advisory.latestVersion }
-                : {}),
-              ...(update && codexSetup?.source !== "pe" ? { updateStatus: update.status } : {}),
+                (nativeClaude || nativeCodex || (directStatus?.auth.canLogout ?? canSignIn)),
+              canUpdate: managedCodex || advisory?.canUpdate === true,
+              ...(advisory && !managedCodex ? { latestVersion: advisory.latestVersion } : {}),
+              ...(update && !managedCodex ? { updateStatus: update.status } : {}),
               ...(installation
                 ? {
                     installation: {

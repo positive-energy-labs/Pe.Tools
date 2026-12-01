@@ -4,6 +4,7 @@ import { HttpRouter } from "effect/http";
 import { TestClock } from "effect/testing";
 import { expect, test, vi } from "vite-plus/test";
 import { makeAgentSettingsDoor, type T3SettingsClient } from "../src/engine/agent-settings.ts";
+import { makeGatewayModelReader } from "../src/engine/gateway-models.ts";
 import type { ProviderRuntime } from "../src/engine/provider-wire.ts";
 import type { ProviderInstallation } from "@pe/agent-contracts/agent-settings";
 import { addPeHttpRoutes, peApiErrorsLayer } from "../src/pe-routes.ts";
@@ -75,6 +76,7 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
       }),
     );
     yield* Effect.addFinalizer(() => Effect.sync(() => request.mockRestore()));
+    const gatewayReading = yield* makeGatewayModelReader();
     let override = "direct";
     const wire = { providerInstances: { "pea-claude": { driver: "claudeAgent" } } };
     const door = yield* makeAgentSettingsDoor(
@@ -87,6 +89,7 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
         signIn: () => Effect.succeed(undefined),
         inference: {
           gateway: () => Effect.succeed({ override, firm }),
+          gatewayReading,
           setGateway: (value) =>
             Effect.sync(() => {
               override = value;
@@ -125,9 +128,9 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
     const timed = yield* Effect.forkChild(door.read());
     yield* TestClock.adjust("2 seconds");
     const { gatewayProbe: _, ...withoutGatewayModels } = first;
-    expect(yield* Fiber.join(timed)).toEqual(first);
+    expect(yield* Fiber.join(timed)).toEqual(withoutGatewayModels);
     expect(request.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
-    expect(yield* door.read()).toEqual(first);
+    expect(yield* door.read()).toEqual(withoutGatewayModels);
     expect(request).toHaveBeenCalledTimes(2);
     yield* TestClock.adjust("13 seconds");
     request.mockImplementation(async () => new Response(null, { status: 503 }));
@@ -163,7 +166,11 @@ effectTest(
       act: () => Effect.void,
       installation: () => Effect.die("Pe owns the install state in existing mode"),
       signIn: () => Effect.succeed(undefined),
-      codexSetup: () => ({ source, installation }),
+      program: () =>
+        source
+          ? ({ state: "installed", source, path: "codex.exe", version: "0.159.0" } as const)
+          : ({ state: "missing" } as const),
+      codexSetup: () => ({ installation }),
     } satisfies ProviderRuntime;
     const wire = { providerInstances: { [codexLane]: { driver: "codex", enabled: true } } };
     const door = yield* makeAgentSettingsDoor(
@@ -264,6 +271,7 @@ effectTest(
       forgetSend,
       act: refresh,
       inference: {
+        gatewayReading: () => Effect.succeed(undefined),
         gateway: () => Effect.sync(() => ({ override, firm: "https://firm.test" })),
         setGateway: (value) =>
           Effect.sync(() => {

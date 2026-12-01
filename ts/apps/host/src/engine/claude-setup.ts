@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Cause, Effect, Fiber, FileSystem, Schema, Stream } from "effect";
+import { Cause, Effect, Fiber, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { ProviderInstallation, ProviderSignIn } from "@pe/agent-contracts/agent-settings";
 import type { ProviderRuntime } from "./provider-wire.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
+import type { EngineProgram } from "./programs.ts";
 
 export const nativeClaudeBin = () => join(homedir(), ".local", "bin");
 
@@ -43,9 +44,10 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
   runtime: ProviderRuntime,
   instanceId: string,
   home: string,
+  binary: () => string,
+  verifyInstall: () => Effect.Effect<EngineProgram, unknown>,
 ) {
   const scope = yield* Effect.scope;
-  const fs = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const diagnostics = runtime.diagnostics ?? engineDiagnostics;
   const env = Object.fromEntries(
@@ -60,10 +62,6 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
   let signInFiber: Fiber.Fiber<void> | undefined;
   const refresh = () =>
     runtime.act({ kind: "refresh-provider", instanceId }, "claudeAgent").pipe(Effect.ignore);
-  const claude = Effect.gen(function* () {
-    const path = join(nativeClaudeBin(), process.platform === "win32" ? "claude.exe" : "claude");
-    return (yield* fs.exists(path)) ? path : "claude";
-  });
 
   return {
     ...runtime,
@@ -110,7 +108,7 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
           installFiber = yield* Effect.gen(function* () {
             const status = yield* spawner.exitCode(command);
             exitCode = status;
-            if (status !== 0 || !(yield* fs.exists(join(nativeClaudeBin(), "claude.exe"))))
+            if (status !== 0 || (yield* verifyInstall()).state !== "installed")
               return yield* new ClaudeSetupRefused();
           }).pipe(
             Effect.timeout("8 minutes"),
@@ -142,7 +140,6 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
               }),
             ),
             Effect.ignore,
-            Effect.tap(refresh),
             Effect.forkIn(scope),
           );
           return;
@@ -170,7 +167,7 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
           let exitCode: number | undefined;
           signInFiber = yield* Effect.gen(function* () {
             const handle = yield* spawner.spawn(
-              ChildProcess.make(yield* claude, ["auth", "login"], { env, stdin: "ignore" }),
+              ChildProcess.make(binary(), ["auth", "login"], { env, stdin: "ignore" }),
             );
             let tail = "";
             yield* Effect.all(
@@ -243,7 +240,7 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
           if (signInFiber) return yield* new ClaudeSetupRefused();
           const status = yield* spawner
             .exitCode(
-              ChildProcess.make(yield* claude, ["auth", "logout"], {
+              ChildProcess.make(binary(), ["auth", "logout"], {
                 env,
                 stdin: "ignore",
                 stdout: "ignore",

@@ -41,7 +41,6 @@ effectTest("prefers T3 Codex, then PATH, then the newest complete Pe release", (
     expect(yield* resolveCodexBinary(t3, pe, undefined)).toEqual({
       source: "pe",
       path: join(newer, "codex.exe"),
-      version: "1.10.0",
     });
   }).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -64,7 +63,6 @@ effectTest("a stalled PATH entry falls through to the Pe release instead of hold
     expect(yield* Fiber.join(fiber)).toEqual({
       source: "pe",
       path: join(bin, "codex.exe"),
-      version: "1.0.0",
     });
   }).pipe(Effect.provide(NodeServices.layer)),
 );

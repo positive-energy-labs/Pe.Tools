@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { delimiter, join, resolve } from "node:path";
+import { join } from "node:path";
 import type { ProviderInstallation } from "@pe/agent-contracts/agent-settings";
 import { Cause, Effect, Fiber, FileSystem, Option, Schema, Stream, type Semaphore } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { ProviderRuntime } from "./provider-wire.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
+import { programOnPath, type EngineProgram, type ProgramPath } from "./programs.ts";
 
 const version = /^\d+\.\d+\.\d+$/;
 const activeVersion = Schema.fromJsonString(
@@ -14,10 +15,6 @@ const activeVersion = Schema.fromJsonString(
 );
 const peExecutable = (root: string, release: string) => join(root, release, "bin", "codex.exe");
 const supportsInstall = process.platform === "win32" && process.arch === "x64";
-
-type CodexBinary =
-  | { source: "t3" | "path"; path: string }
-  | { source: "pe"; path: string; version: string };
 
 export const resolveCodexBinary = Effect.fn("CodexSetup.resolveBinary")(function* (
   t3Tools: string,
@@ -35,32 +32,18 @@ export const resolveCodexBinary = Effect.fn("CodexSetup.resolveBinary")(function
       "bin",
       process.platform === "win32" ? "codex.exe" : "codex",
     );
-    if (yield* fs.exists(path)) return { source: "t3", path } satisfies CodexBinary;
+    if (yield* fs.exists(path)) return { source: "t3", path } satisfies ProgramPath;
   }
-  if (process.platform === "win32") {
-    // Search for the native executable only, matching the old explicit .exe lookup. One deadline
-    // bounds the scan so a stalled network share on PATH cannot hold engine startup; past it,
-    // the Pe-managed release below is used instead.
-    const onPath = yield* Effect.gen(function* () {
-      for (const entry of (searchPath ?? "").split(delimiter)) {
-        const directory = entry.trim().replace(/^"(.*)"$/, "$1");
-        if (!directory) continue;
-        const path = resolve(directory, "codex.exe");
-        const stat = yield* fs.stat(path).pipe(Effect.option);
-        if (Option.isSome(stat) && stat.value.type === "File")
-          return { source: "path", path } satisfies CodexBinary;
-      }
-    }).pipe(Effect.timeoutOption("2 seconds"));
-    if (Option.isSome(onPath) && onPath.value) return onPath.value;
-  }
+  // A stalled network share on PATH must leave time for the Pe-managed release.
+  const onPath = yield* programOnPath("codex", searchPath).pipe(Effect.timeoutOption("2 seconds"));
+  if (Option.isSome(onPath) && onPath.value) return onPath.value;
   if (!(yield* fs.exists(peReleases))) return;
   const releases = (yield* fs.readDirectory(peReleases))
     .filter((name) => version.test(name))
     .sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
   for (const release of releases) {
     const path = peExecutable(peReleases, release);
-    if (yield* fs.exists(path))
-      return { source: "pe", path, version: release } satisfies CodexBinary;
+    if (yield* fs.exists(path)) return { source: "pe", path } satisfies ProgramPath;
   }
 });
 
@@ -101,16 +84,15 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
   runtime: ProviderRuntime,
   instanceId: string,
   peReleases: string,
-  initial: CodexBinary | undefined,
-  resolve: Effect.Effect<CodexBinary | undefined, unknown>,
   providerWrites: Semaphore.Semaphore,
-  activate: (path: string) => Effect.Effect<unknown, unknown>,
+  program: () => EngineProgram,
+  activate: (path: ProgramPath) => Effect.Effect<EngineProgram, unknown>,
+  reconcile: () => Effect.Effect<unknown, unknown>,
 ) {
   const scope = yield* Effect.scope;
   const fs = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const diagnostics = runtime.diagnostics ?? engineDiagnostics;
-  let binary = initial;
   let installation: ProviderInstallation | undefined;
   let installFiber: Fiber.Fiber<void> | undefined;
   const install = Effect.fn("CodexSetup.install")(function* (state: ProviderInstallation) {
@@ -166,8 +148,10 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
         // Publish only a complete package. Running turns can keep using the previous release.
         if (!(yield* fs.exists(path)))
           yield* fs.rename(join(stage, "package"), join(peReleases, installedVersion));
-        yield* activate(path);
-        binary = { source: "pe", path, version: installedVersion };
+        const verified = yield* activate({ source: "pe", path });
+        if (verified.state !== "installed" || verified.version !== installedVersion)
+          return yield* new CodexSetupFailed({ problem: "installer" });
+        yield* reconcile();
         installation = {
           ...state,
           phase: "succeeded",
@@ -177,14 +161,12 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
         };
       }).pipe(Effect.uninterruptible),
     );
-    yield* runtime.act({ kind: "refresh-provider", instanceId }, "codex").pipe(Effect.ignore);
   });
 
   return {
-    path: () => binary?.path ?? "codex",
     providers: (auth: ProviderRuntime): ProviderRuntime => ({
       ...auth,
-      ...(supportsInstall ? { codexSetup: () => ({ source: binary?.source, installation }) } : {}),
+      ...(supportsInstall ? { codexSetup: () => ({ installation }) } : {}),
       act: Effect.fn("CodexSetup.act")(function* (act, driver) {
         if (!supportsInstall || act.instanceId !== instanceId) return yield* auth.act(act, driver);
         if (act.kind === "cancel-install") {
@@ -195,10 +177,10 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
         if (act.kind !== "install" && act.kind !== "update-runtime")
           return yield* auth.act(act, driver);
         if (installFiber) return yield* new CodexSetupFailed({ problem: "busy" });
-        const current = yield* resolve;
-        if (act.kind === "update-runtime" && current && current.source !== "pe")
+        const current = program();
+        if (act.kind === "update-runtime" && "source" in current && current.source !== "pe")
           return yield* auth.act(act, driver);
-        if (act.kind === "install" && current && current.source !== "pe")
+        if (act.kind === "install" && "source" in current && current.source !== "pe")
           return yield* new CodexSetupFailed({ problem: "source-changed" });
         const state: ProviderInstallation = {
           operationId: randomUUID(),
@@ -206,7 +188,7 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
           downloadedBytes: 0,
           totalBytes: null,
           version: null,
-          installedVersion: binary?.source === "pe" ? binary.version : null,
+          installedVersion: current.state === "installed" ? current.version : null,
           canRemove: false,
           message: "Downloading Codex from OpenAI.",
         };
