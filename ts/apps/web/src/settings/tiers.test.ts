@@ -22,13 +22,11 @@ import {
 } from "@pe/ducts-contract/duct-inputs";
 import { ductsDocumentSchema, ductParameterSlots } from "@pe/ducts-contract/system-work";
 import { fansDocumentSchema } from "@pe/fans-contract/fans";
-import { notices as storedNotices } from "@pe/host-contracts/kinds";
 import { resolveCriteria, resolveInputs } from "@pe/fans-domain/calc/index";
 import { nodeOf, snapshotOf } from "@pe/ducts-domain/test-snapshot";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { firmLayer } from "@pe/ducts-host/ducts-inputs";
 import { hostState } from "../../../host/src/host-ownership.ts";
-import { SETTING_WRITE_PLACE } from "../../../host/src/stored-notice-facts.ts";
 import { resolveFirm } from "@pe/host-internal/read-graph";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
 import { writeSettingTier, watchSettingTiers } from "../../../host/src/tiered-settings.ts";
@@ -251,22 +249,6 @@ test("FS steps 1, 2, 6 and 7: the sheet's tier label is the home the host served
   at = await sheet();
   expect(at.cell("velocitySupplyFpm")).toMatchObject({ value: 850, source: "project" });
   expect(at.cell("velocitySupplyFpm").ref).toContain(" · B · ");
-  const notices = storedNotices(hostState()).filter(
-    (notice) =>
-      notice.place === SETTING_WRITE_PLACE &&
-      [join(firm, "Settings", "ducts.json"), join(project, "Settings", "ducts.json")].includes(
-        notice.path ?? "",
-      ),
-  );
-  expect(notices.map((notice) => notice.path)).toEqual(
-    [first, firm900, { path: join(project, "Settings", "ducts.json") }, second].map((wrote) =>
-      "path" in wrote ? wrote.path : undefined,
-    ),
-  );
-  expect(notices.at(-1)!.reason).toContain(
-    `B set 850 at ducts criteria.velocityLimitFpm.supply in the project home`,
-  );
-  expect(notices.at(-1)!.reason).toContain(`sha256 ${second.ok && second.priorSha256}`);
 
   // Step 7: the named firm folder is absent, so neither it nor the relative project home is served.
   rmSync(firm, { recursive: true });
@@ -311,7 +293,6 @@ test.each([-1, "0.05", {}, false])(
   "the write door refuses invalid terminal drop %j without changing bytes or notices",
   (value) => {
     const before = readSettingTiers("ducts", pointer);
-    const notices = storedNotices(hostState());
     expect(
       writeSettingTier(
         {
@@ -325,7 +306,6 @@ test.each([-1, "0.05", {}, false])(
       ),
     ).toMatchObject({ ok: false, status: 422 });
     expect(readSettingTiers("ducts", pointer)).toEqual(before);
-    expect(storedNotices(hostState())).toEqual(notices);
   },
 );
 
@@ -359,7 +339,6 @@ test.each(["written", "__proto__", "constructor", "prototype"])(
   (key) => {
     for (const path of [[key], ["criteria", key], [key, "terminalDropInWg"], ["parameters", key]]) {
       const before = readSettingTiers("ducts", pointer);
-      const notices = storedNotices(hostState());
       expect(
         writeSettingTier(
           { owner: "ducts", tier: "firm", path, value: 1, expectedSha256: null },
@@ -367,7 +346,6 @@ test.each(["written", "__proto__", "constructor", "prototype"])(
         ),
       ).toMatchObject({ ok: false, status: 422, message: expect.stringContaining("reserved") });
       expect(readSettingTiers("ducts", pointer)).toEqual(before);
-      expect(storedNotices(hostState())).toEqual(notices);
     }
   },
 );
@@ -523,7 +501,6 @@ test("a present project folder is not blamed when the firm home cannot anchor it
 
 test("the write door refuses an unknown parameter slot", () => {
   const before = readSettingTiers("ducts", pointer);
-  const notices = storedNotices(hostState());
   expect(
     writeSettingTier(
       {
@@ -537,7 +514,6 @@ test("the write door refuses an unknown parameter slot", () => {
     ),
   ).toMatchObject({ ok: false, status: 422 });
   expect(readSettingTiers("ducts", pointer)).toEqual(before);
-  expect(storedNotices(hostState())).toEqual(notices);
 });
 
 test.each([
@@ -549,7 +525,6 @@ test.each([
   "the settings door refuses invalid %j = %j without writes or notices",
   (path, value) => {
     const before = readSettingTiers("ducts", pointer);
-    const notices = storedNotices(hostState());
     expect(
       writeSettingTier(
         { owner: "ducts", tier: "firm", path, value, expectedSha256: null },
@@ -557,7 +532,6 @@ test.each([
       ),
     ).toMatchObject({ ok: false, status: 422 });
     expect(readSettingTiers("ducts", pointer)).toEqual(before);
-    expect(storedNotices(hostState())).toEqual(notices);
   },
 );
 

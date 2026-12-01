@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import { z } from "zod";
 import { actionAdmissionSchema } from "@pe/agent-contracts";
-import { read as readFile, keptStateKind, writeState } from "@pe/host-contracts/kinds";
+import { read as readFile, stateKind, writeState } from "@pe/host-contracts/kinds";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import type { InvocationContext } from "./invocation-context.browser.ts";
 export type {
@@ -58,25 +58,16 @@ const outboxSchema = z.looseObject({
   sentAt: z.string().optional(),
   contextHash: z.string().optional(),
 });
-const outboxKind = keptStateKind({
+const outboxKind = stateKind({
   schema: outboxSchema,
   place: (_service: string, _hash: string) => "Pending action",
   segments: (service: string, hash: string) => [service, "invocation-outbox", `${hash}.json`],
 });
-/**
- * Pending intent holds a caller's causal authority, so it is `keep` (ADR 0039): an outbox that does
- * not decode stays, posts one notice that names it, and closes its slot to every read, clear and
- * write until a person removes the file. The context mismatch below keeps its bytes the same way.
- */
+/** An outbox entry can be resumed only by the context that wrote it. */
 export function readOutbox(slot: string): InvocationRecord | undefined {
   const file = outboxFile(slot);
-  const path = file.path;
   const read = readFile(file);
   if (read.kind === "missing") return undefined;
-  if (read.kind !== "ok")
-    throw Error(
-      `A pending action can't be read, so the file is kept and its slot stays closed until it is removed: ${path}: ${read.reason}`,
-    );
   const { contextHash, ...record } = read.value;
   if (record.admission && contextHash !== capturedContextHash())
     throw Error(

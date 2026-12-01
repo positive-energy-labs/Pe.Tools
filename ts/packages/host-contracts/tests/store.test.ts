@@ -16,21 +16,15 @@ import { z } from "zod";
 import { stateTree } from "../src/service-identity.ts";
 import {
   appendLine,
-  derivedIn,
   homeKind,
-  notices,
   read,
-  readDerivedIn,
   readLines,
-  setAside,
   sha256Hex,
   stateKind,
   stateLog,
-  writeDerivedIn,
   writeHome,
   writeState,
 } from "../src/kinds.ts";
-import { derivedName } from "../src/store.ts";
 
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
@@ -79,16 +73,6 @@ const blob = (bytes: string) => join(machine.blobs, "sha256", sha256Hex(bytes));
 const seed = (file: { path: string }, bytes: string) => {
   mkdirSync(join(file.path, ".."), { recursive: true });
   writeFileSync(file.path, bytes);
-};
-const held = (path: string, from = 0) => {
-  const real = vi.mocked(readFileSync).getMockImplementation()!;
-  let reads = 0;
-  vi.mocked(readFileSync).mockImplementation(((target: never, ...args: never[]) => {
-    if (target === path && reads++ >= from)
-      throw Object.assign(Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
-    return (real as (...args: never[]) => unknown)(target, ...args);
-  }) as typeof readFileSync);
-  return () => vi.mocked(readFileSync).mockImplementation(real);
 };
 
 test("atomic state writes replace complete bytes and leave no staging file", () => {
@@ -186,7 +170,6 @@ test("a missing file is missing, and a BOM file decodes with its own hash", () =
     value: { name: "a" },
     sha256: sha256Hex(readFileSync(file.path)),
   });
-  expect(notices(machine)).toEqual([]);
 });
 test.each(["{ not json", '{"name":1}'])("authored bytes %s are refused and kept", (bytes) => {
   const file = home();
@@ -194,27 +177,7 @@ test.each(["{ not json", '{"name":1}'])("authored bytes %s are refused and kept"
   expect(read(file)).toMatchObject({ kind: "kept" });
   expect(read(file)).toMatchObject({ kind: "kept" });
   expect(readFileSync(file.path, "utf8")).toBe(bytes);
-  expect(notices(machine)).toMatchObject([
-    { class: "keep", path: file.path, sha256: sha256Hex(bytes) },
-  ]);
 });
-test.each(["{ not json", '{"name":1}'])(
-  "state bytes %s are kept before set-aside, with one notice per hash",
-  (bytes) => {
-    const file = value();
-    seed(file, bytes);
-    expect(read(file)).toMatchObject({ kind: "set-aside", blob: blob(bytes) });
-    expect(readFileSync(blob(bytes), "utf8")).toBe(bytes);
-    expect(existsSync(file.path)).toBe(false);
-    expect(read(file)).toEqual({ kind: "missing" });
-    seed(file, bytes);
-    read(file);
-    expect(notices(machine)).toHaveLength(1);
-    seed(file, "other garbage");
-    read(file);
-    expect(notices(machine)).toHaveLength(2);
-  },
-);
 test("a kind can decode a format other than one JSON value", () => {
   const kind = stateKind({
     schema: z.array(schema),
@@ -230,124 +193,31 @@ test("a kind can decode a format other than one JSON value", () => {
   seed(file, '{"name":"a"}\n{"name":"b"}\n');
   expect(read(file)).toMatchObject({ kind: "ok", value: [{ name: "a" }, { name: "b" }] });
 });
-test("unreadable state stays, including an owner's own refusal", () => {
-  const file = value();
-  seed(file, '{"name":"mine"}');
-  const release = held(file.path);
-  expect(read(file)).toMatchObject({ kind: "kept" });
-  expect(setAside(file, "stale")).toMatchObject({ kind: "kept" });
-  release();
-  expect(readFileSync(file.path, "utf8")).toBe('{"name":"mine"}');
-  expect(notices(machine)).toMatchObject([{ class: "keep", path: file.path, sha256: null }]);
-});
-test("a failed copy keeps the file and blocks replacement until its bytes can rest", () => {
-  const file = value();
-  seed(file, "{ torn");
-  writeFileSync(machine.blobs, "blocked");
-  expect(read(file)).toMatchObject({ kind: "kept" });
-  expect(setAside(file, "stale")).toMatchObject({ kind: "kept" });
-  expect(() => writeState(file, "fresh")).toThrow();
-  expect(readFileSync(file.path, "utf8")).toBe("{ torn");
-  rmSync(machine.blobs);
-  writeState(file, "fresh");
-  expect(readFileSync(blob("{ torn"), "utf8")).toBe("{ torn");
-  expect(readFileSync(file.path, "utf8")).toBe("fresh");
-});
-test("a locked file also blocks replacement until its original bytes can rest", () => {
-  const file = value();
-  seed(file, '{"name":"mine"}');
-  const release = held(file.path);
-  expect(read(file)).toMatchObject({ kind: "kept" });
-  expect(() => writeState(file, "fresh")).toThrow(/EBUSY/);
-  release();
-  writeState(file, "fresh");
-  expect(readFileSync(blob('{"name":"mine"}'), "utf8")).toBe('{"name":"mine"}');
-});
-
-test("a short copy is detected by independent readback and keeps its original", () => {
-  const file = value();
-  seed(file, "{ torn");
-  const real = vi.mocked(writeFileSync).getMockImplementation()!;
-  vi.mocked(writeFileSync).mockImplementationOnce((target) => real(target, "{ to"));
-  expect(read(file)).toMatchObject({ kind: "kept" });
-  expect(readFileSync(file.path, "utf8")).toBe("{ torn");
-  expect(read(file)).toMatchObject({ kind: "set-aside" });
-  expect(readFileSync(blob("{ torn"), "utf8")).toBe("{ torn");
-});
-
-test("a file changed or locked during its copy stays", () => {
-  const file = value();
-  seed(file, "{ torn");
-  const real = vi.mocked(writeFileSync).getMockImplementation()!;
-  vi.mocked(writeFileSync).mockImplementationOnce((target, bytes) => {
-    real(file.path, '{"name":"new"}');
-    return real(target, bytes);
-  });
-  expect(read(file)).toMatchObject({ kind: "kept" });
-  expect(readFileSync(file.path, "utf8")).toBe('{"name":"new"}');
-  seed(file, "{ other");
-  const release = held(file.path, 1);
-  expect(read(file)).toMatchObject({ kind: "kept" });
-  release();
-  expect(readFileSync(file.path, "utf8")).toBe("{ other");
-});
-
-test("derived readers skip forged names without removing bytes, and a write repairs the name", () => {
-  const dir = derivedIn(machine);
-  const path = dir.file(derivedName("key", "whole"));
-  seed({ path }, "forged");
-  expect(readDerivedIn(dir, "key")).toBeNull();
-  expect(readFileSync(path, "utf8")).toBe("forged");
-  expect(notices(machine)).toMatchObject([{ class: "keep", path, sha256: sha256Hex("forged") }]);
-  expect(writeDerivedIn(dir, "key", "whole").path).toBe(path);
-  expect(readDerivedIn(dir, "key")?.bytes.toString()).toBe("whole");
-  expect(readFileSync(blob("forged"), "utf8")).toBe("forged");
-  vi.mocked(writeFileSync).mockClear();
-  writeDerivedIn(dir, "key", "whole");
-  expect(
-    vi
-      .mocked(writeFileSync)
-      .mock.calls.every(([, , options]) => typeof options === "object" && options?.flag === "wx"),
-  ).toBe(true);
-});
-test("an unavailable notice writer never stops a verified set-aside", () => {
-  const file = value();
-  seed(file, "{ torn");
-  const actual = vi.mocked(writeFileSync).getMockImplementation()!;
-  vi.mocked(writeFileSync).mockImplementation((...args) => {
-    if (typeof args[1] === "string" && args[1].includes('"place":'))
-      throw Error("notice unavailable");
-    return actual(...args);
-  });
+test.each(["", "{ torn", '{"name":1}'])("state %j resets once to the empty format", (bytes) => {
+  const file = stateKind({
+    schema,
+    place: () => "Value",
+    segments: () => ["value.json"],
+    empty: () => ({ name: "" }),
+  }).in(machine);
+  seed(file, bytes);
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
-    expect(read(file)).toMatchObject({ kind: "set-aside" });
-    expect(existsSync(file.path)).toBe(false);
-    expect(readFileSync(blob("{ torn"), "utf8")).toBe("{ torn");
-    expect(warn).toHaveBeenCalledOnce();
+    expect(read(file)).toMatchObject({ kind: "ok", value: { name: "" } });
+    expect(readFileSync(file.path, "utf8")).toBe('{"name":""}');
+    expect(read(file)).toMatchObject({ kind: "ok" });
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(file.path));
+    expect(existsSync(machine.blobs)).toBe(false);
   } finally {
-    vi.mocked(writeFileSync).mockImplementation(actual);
     warn.mockRestore();
   }
 });
-test("an owner sets aside exactly one file with one notice, and siblings stay identical", () => {
-  const file = value();
-  seed(file, '{"name":"stale"}');
-  const sibling = textKind.in(machine, "sibling.json");
-  seed(sibling, "keep");
-  expect(setAside(file, "identity does not match")).toMatchObject({ kind: "set-aside" });
-  expect(setAside(file, "identity does not match")).toEqual({ kind: "missing" });
-  expect(readFileSync(sibling.path, "utf8")).toBe("keep");
-  expect(notices(machine)).toMatchObject([
-    { reason: expect.stringContaining("identity does not match") },
-  ]);
-});
-test("a directory cannot be set aside, and all children stay", () => {
+
+test("a failed reset leaves a directory and its children in place", () => {
   const folder = valueKind.in(machine, "folder");
   const child = join(folder.path, "child.json");
   seed({ path: child }, "keep");
-  expect(read(folder)).toMatchObject({ kind: "kept" });
-  expect(setAside(folder, "stale")).toMatchObject({ kind: "kept" });
+  expect(read(folder)).toEqual({ kind: "missing" });
   expect(readFileSync(child, "utf8")).toBe("keep");
 });
 
@@ -356,28 +226,20 @@ test("a missing log is missing, and whole lines list in order", () => {
   expect(readLines(log)).toEqual({ kind: "missing" });
   appendLine(log, { id: 1 });
   appendLine(log, { id: 2 });
-  expect(readLines(log)).toEqual({ kind: "ok", values: [{ id: 1 }, { id: 2 }], skipped: 0 });
-  expect(notices(machine)).toEqual([]);
+  expect(readLines(log)).toEqual({ kind: "ok", values: [{ id: 1 }, { id: 2 }] });
 });
-test("a torn tail stays and posts once, while later appends start their own line", () => {
+test("a damaged log resets once and accepts the next append", () => {
   const log = eventsKind.in(machine);
-  appendLine(log, { id: 1 });
-  writeFileSync(log.path, '{"id":2', { flag: "a" });
-  const prior = readFileSync(log.path);
-  expect(readLines(log)).toMatchObject({ skipped: 1 });
-  expect(readLines(log)).toMatchObject({ skipped: 1 });
-  expect(readFileSync(log.path)).toEqual(prior);
-  appendLine(log, { id: 3 });
-  expect(readFileSync(log.path, "utf8")).toBe('{"id":1}\n{"id":2\n{"id":3}\n');
-  expect(readLines(log)).toEqual({ kind: "ok", values: [{ id: 1 }, { id: 3 }], skipped: 1 });
-  expect(notices(machine)).toHaveLength(1);
-});
-test("bad middle lines and wrong shapes each post their own hash without hiding good lines", () => {
-  const log = eventsKind.in(machine);
-  seed(log, '{"id":1}\nnot json\n{"id":"two"}\n{"id":4}\n');
-  expect(readLines(log)).toMatchObject({ values: [{ id: 1 }, { id: 4 }], skipped: 2 });
-  expect(notices(machine).map((notice) => notice.sha256)).toEqual([
-    sha256Hex("not json"),
-    sha256Hex('{"id":"two"}'),
-  ]);
+  seed(log, '{"id":1}\n{"id":"wrong"}\n{"id":2}\n');
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    expect(readLines(log)).toEqual({ kind: "ok", values: [] });
+    expect(readFileSync(log.path, "utf8")).toBe("");
+    expect(readLines(log)).toEqual({ kind: "ok", values: [] });
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(log.path));
+    appendLine(log, { id: 3 });
+    expect(readLines(log)).toEqual({ kind: "ok", values: [{ id: 3 }] });
+  } finally {
+    warn.mockRestore();
+  }
 });

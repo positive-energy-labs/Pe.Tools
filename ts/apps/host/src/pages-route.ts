@@ -386,9 +386,7 @@ const originOf = (caller: Caller) =>
 /**
  * One Page's log and text projection. They are machine state (ADR 0037 rule 6): `dir` is the
  * Page's folder under the state root, never the Page's own folder in a home. Appends are serial
- * per page. Page state is discard class (ADR 0039): a text projection that does not decode is
- * deleted with one notice and reads as absent. The event log is append-only and decodes per line:
- * a bad line is left out with one notice, and a read never rewrites the file.
+ * per page. Its text and event history are decoded by the saved-state store.
  */
 const pageFileKind = <T>(schema: z.ZodType<T>, name: "text.json", slug: string) =>
   stateKind({

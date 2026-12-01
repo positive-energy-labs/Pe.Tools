@@ -1,5 +1,7 @@
 # 0057: An unreadable model record may be overwritten after its bytes are kept and one notice is posted
 
+**2026-12-01 amendment.** A replacement still keeps unreadable data from the Revit document before writing. The Revit log records the kept location. This supersedes publishing that location to the retired stored-file notice feed.
+
 Date: 2026-11-20. Status: accepted. Source: kaitpw's ruling 5 of the product-declaration muse, 2026-11-19, and the owner's words in the [homes ledger](../features/homes/LEDGER.md) (Decided, 2026-11-19). Supersedes the in-model clause of [ADR 0039](0039-two-failure-policies-by-class.md) rule 1, the words "and in-model owner blobs" in its `keep` list. The rest of ADR 0039 stands. Slice S8b of the [product-declaration map](../features/routes/MAP.md) records the landing.
 
 ## Context

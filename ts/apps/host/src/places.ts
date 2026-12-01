@@ -4,8 +4,7 @@ import { z } from "zod";
 import { createShellState } from "./shell-state.ts";
 import type { AdmittedRoutes } from "@pe/agent-contracts";
 
-/** The stored shape. `format` 2 holds field values (ADR 0063 rule 1); a file of any other format
- *  is set aside whole and Places start empty: no migration. */
+/** Places format 2 holds field values (ADR 0063 rule 1). */
 const PLACES_FORMAT = 2;
 const storedSchema = placesFileSchema.extend({
   format: z.literal(PLACES_FORMAT),
@@ -16,10 +15,21 @@ const storedSchema = placesFileSchema.extend({
   lineageThrough: z.record(z.string(), z.int().nonnegative()),
   saveAs: z.array(documentLineageEventSchema),
 });
+const emptyPlaces = (): z.infer<typeof storedSchema> => ({
+  format: PLACES_FORMAT,
+  places: [],
+  delivered: {},
+  seen: {},
+  selected: null,
+  lineage: {},
+  lineageThrough: {},
+  saveAs: [],
+});
 export const placesKind = stateKind({
   place: () => "Places",
   schema: storedSchema,
   segments: () => ["places.json"],
+  empty: emptyPlaces,
 });
 const incarnationKind = stateKind({
   place: () => "Shell incarnation",
@@ -33,25 +43,12 @@ export function openShellState(root: StateRoot, admittedRoutes?: AdmittedRoutes)
   const stamp = incarnationKind.in(root);
   const previous = read(stamp);
   const incarnation = Math.max(Date.now(), previous.kind === "ok" ? previous.value + 1 : 1);
-  // A stamp kept by the store uses the wall clock for this boot and skips the write.
-  if (previous.kind !== "kept") writeState(stamp, JSON.stringify(incarnation));
-  // Only the current Places format is accepted, with no migrations. An undecodable file starts with empty Places tabs and leaves Work untouched.
-  const {
-    places,
-    format: _format,
-    ...state
-  } = saved.kind === "ok"
-    ? saved.value
-    : {
-        format: PLACES_FORMAT,
-        places: [],
-        delivered: {},
-        seen: {},
-        selected: null,
-        lineage: {},
-        lineageThrough: {},
-        saveAs: [],
-      };
+  try {
+    writeState(stamp, JSON.stringify(incarnation));
+  } catch {
+    // The in-memory clock still gives this boot an incarnation during a filesystem failure.
+  }
+  const { places, format: _format, ...state } = saved.kind === "ok" ? saved.value : emptyPlaces();
   return createShellState({
     incarnation,
     admittedRoutes,

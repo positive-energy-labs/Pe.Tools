@@ -1,6 +1,4 @@
-import { stateFixture, stateMachine } from "../../../tests/isolated-home/storage.ts";
-import { notices as storedNotices } from "@pe/host-contracts/kinds";
-import { dirname as storedParent } from "node:path";
+import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempWork as mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { readdir, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -56,12 +54,6 @@ test("stored Families Work in the old [family,type,parameter] spelling is discar
     await writeFile(path, stored('["F","T","P"]'));
     expect(await open()).toMatchObject({ revision: 0, doc: { cells: {} } });
     expect(await readdir(dir)).toEqual([]);
-    // The loss is a notice in the feed's durable source, in the runtime's own words.
-    expect(storedNotices(stateMachine(path)).filter((notice) => notice.path === path))
-      // C4 notice ruling: name the staged row and its author before the decoder detail.
-      .toMatchObject([
-        { class: "discard", reason: expect.stringContaining('cells/["F","T","P"] by human') },
-      ]);
     // The canonical SubjectRef spelling is kept as written.
     await writeFile(path, stored('name:["F","T"]#field:P'));
     expect(await open()).toMatchObject({

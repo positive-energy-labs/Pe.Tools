@@ -1,6 +1,6 @@
 /**
  * Public operations take kind-minted files. Bare-path I/O stays private here: every caller gets
- * its path, preservation rule, notices and blob store from the declared kind (routes K-A2).
+ * its path, decoder and empty value from the declared kind (routes K-A2).
  *
  * The store kernel (ADR 0039; ADR 0037 rules 5 to 7): one atomic write for machine state, one write
  * door into a home, and one decode at the trust boundary that carries the two failure policies.
@@ -22,31 +22,17 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { mkdir, readFile, writeFile, rename, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { mkdir, writeFile, rename, rm } from "node:fs/promises";
 import { z } from "zod";
 import {
   derivedStoreOf,
   sha256Hex,
-  storedNoticeSchema,
   derivedName,
   type HomeWrite,
-  type StoredNotice,
-  type ReadRule,
-  type StoredRead,
   type DerivedStore,
-  policyOf,
-  settled,
-  decodeLogLines,
 } from "./store-values.ts";
-export {
-  sha256Hex,
-  storedNoticeSchema,
-  derivedKey,
-  derivedName,
-  type HomeWrite,
-  type StoredNotice,
-} from "./store-values.ts";
+export { sha256Hex, derivedKey, derivedName, type HomeWrite } from "./store-values.ts";
 import { mintStatePath } from "./store-paths.ts";
 import { GeneratedFile, StoredFile } from "./kinds.ts";
 import type {
@@ -80,28 +66,10 @@ const readOrNull = (path: string): Buffer | null => {
 };
 
 /**
- * State files this process kept though their class is discard (unreadable, or no copy could be
- * made), each with the blob root their bytes are owed to. Their owner reads them as absent and
- * will write a fresh file, so `writeAtomic` settles the debt first: it rests the bytes that are
- * there, or it refuses the write.
- * ponytail: per process. A writer that never read the file in this process is not guarded; every
- * state owner reads before it writes. Move the debt to a file beside the notices if that changes.
- */
-const owed = new Map<string, StatePath>();
-
-/**
  * Machine state, no compare: a temp file in the same directory, then a rename over the target. A
  * reader sees the old bytes or the new ones, never a torn file. Creates the parent directory.
  */
 function writeAtomic(path: string, bytes: Uint8Array | string): void {
-  const blobRoot = owed.get(resolve(path));
-  if (blobRoot) {
-    // Throws while the file is still unreadable or the copy still fails: the write is refused
-    // and the kept bytes stay.
-    const prior = readOrNull(path);
-    if (prior) restBlob(blobRoot, sha256Hex(prior), prior);
-    owed.delete(resolve(path));
-  }
   ensureParent(path);
   // A random name keeps two writers from tearing one temp file; a failed write removes its own.
   const temporary = `${path}.${randomUUID()}.tmp`;
@@ -200,162 +168,69 @@ function restBlob(blobRoot: StatePath, sha256: string, bytes: Uint8Array): State
   return blob;
 }
 
-/** Every notice posted so far. A line that does not decode is skipped: the store cannot report on itself. */
-function readStoredNotices(file: string): StoredNotice[] {
-  let text: string;
+type StateReset<T> = () => { readonly bytes?: Uint8Array | string; readonly value: T };
+
+// A held file may be observed on every poll. Report the episode once until it can be read or reset.
+const failedResets = new Set<StatePath>();
+export function resetState(path: StatePath, reason: string, bytes?: Uint8Array | string): void {
+  const alreadyReported = failedResets.has(path);
   try {
-    text = readFileSync(file, "utf8");
-  } catch {
-    return [];
+    if (bytes === undefined) removeFile(path);
+    else writeAtomic(path, bytes);
+    failedResets.delete(path);
+  } catch (error) {
+    failedResets.add(path);
+    reason += `; reset failed (${errno(error) || "I/O error"})`;
   }
-  return text.split("\n").flatMap((line) => {
-    try {
-      const notice = storedNoticeSchema.safeParse(JSON.parse(line));
-      return notice.success ? [notice.data] : [];
-    } catch {
-      return [];
-    }
-  });
+  if (!alreadyReported)
+    console.warn(`Reset saved state ${path}: ${reason.replace(/\s+/g, " ").slice(0, 500)}`);
 }
 
-const oneLine = (why: string) => why.replace(/\s+/g, " ").slice(0, 500);
-
-/**
- * Post one durable notice, de-duplicated by path and hash: the same bytes at the same path never
- * post twice. It never throws, because a notice that cannot be written must not stop its caller.
- * `readStored` posts through this; callers also record file findings and outward sends here.
- */
-function noteStored(file: string, notice: Omit<StoredNotice, "at">): void {
-  try {
-    const path = notice.class === "sent" ? notice.path : resolve(notice.path);
-    // ponytail: a scan of an append-only file per notice, and no pruning;
-    // prune by age when the file is measured large.
-    const posted = readStoredNotices(file).some(
-      (row) =>
-        row.path === path && row.sha256 === notice.sha256 && row.documentKey === notice.documentKey,
-    );
-    if (posted) return;
-    const row: StoredNotice = {
-      ...notice,
-      path,
-      reason: oneLine(notice.reason),
-      at: new Date().toISOString(),
-    };
-    appendStoredLine(file, JSON.stringify(row));
-  } catch (error) {
-    console.warn(`Could not post the notice for '${notice.path}': ${message(error)}`);
-  }
-}
-
-/**
- * Apply a class to a file that was refused: one notice per path and hash, and a set-aside if
- * `discard`. Set-aside is copy, verify, then remove, in that order (K-A1): the file goes only after
- * its bytes rest in the blob store. So three cases keep the file whatever the class says: its bytes
- * could not be read, the copy failed, or it changed while it was being copied.
- * A discard names exactly one file. Discard-class files sit inside keep-class folders
- * (`Pods/<pod>/imported.json`, `Pages/<slug>/.state/**`), so this never removes a folder and
- * never recurses: `rmSync` without `recursive` refuses a directory, and the refusal is swallowed.
- */
-function refuse(path: string, bytes: Buffer | null, policy: ReadRule, why: string) {
-  const note = (cls: ReadRule["class"], reason: string) => {
-    if (policy.notices)
-      noteStored(policy.notices, {
-        class: cls,
-        place: policy.place,
-        path,
-        sha256: bytes && sha256Hex(bytes),
-        reason,
-      });
-    return reason;
-  };
-  const kept = (reason: string) =>
-    ({ kind: "kept", reason: note("keep", oneLine(reason)) }) as const;
-  if (policy.class === "keep") return kept(why);
-  const blobRoot = policy.blobRoot;
-  // Until the set-aside below completes, a write over this path owes its bytes a copy.
-  owed.set(resolve(path), blobRoot);
-  if (!bytes) return kept(why);
-  let blob: StatePath;
-  try {
-    blob = restBlob(blobRoot, sha256Hex(bytes), bytes);
-  } catch (error) {
-    return kept(`Kept, because its bytes could not be copied aside (${message(error)}). ${why}`);
-  }
-  try {
-    // ponytail: the compare and the remove are not one step; a writer landing between them loses
-    // its bytes. Ceiling: one machine, one host per state root. Take a lock file if writers grow.
-    const now = readOrNull(path);
-    if (now && !now.equals(bytes))
-      return kept(`Kept, because it changed while it was set aside. ${why}`);
-  } catch (error) {
-    return kept(`Kept, because it could not be read again (${message(error)}). ${why}`);
-  }
-  const reason = note("discard", oneLine(`Prior bytes: ${blob}. ${why}`));
-  owed.delete(resolve(path));
-  try {
-    removeFile(path);
-  } catch {
-    // A held file stays; its bytes rest in the blob store and its notice does not repeat.
-  }
-  return { kind: "discarded", reason, blob } as const;
-}
-
-/**
- * Decode a stored file at the trust boundary (ADR 0039 rule 1). `keep`: an authored file that does
- * not decode is refused, its bytes are never touched, and the reason comes back. `discard`: the
- * file is set aside (its bytes rest in the blob store, then it is removed) with one notice. A file
- * that could not be read is `kept` in either class. Only a missing file reads as `missing`.
- */
-function readStored<T>(path: string, schema: z.ZodType<T>, policy: ReadRule): StoredRead<T> {
-  let bytes: Buffer | null;
-  try {
-    bytes = readOrNull(path);
-  } catch (error) {
-    return refuse(path, null, policy, message(error));
-  }
-  if (!bytes) return { kind: "missing" };
-  try {
-    // An editor's byte-order mark is not corruption.
-    const text = bytes.toString("utf8").replace(/^﻿/, "");
-    const parsed = schema.safeParse((policy.parse ?? JSON.parse)(text));
-    if (parsed.success) return { kind: "ok", value: parsed.data, sha256: sha256Hex(bytes) };
-    return refuse(path, bytes, policy, z.prettifyError(parsed.error));
-  } catch (error) {
-    return refuse(path, bytes, policy, message(error));
-  }
-}
-
-/**
- * Decode an append-only log one line at a time (MAP decision log, 2026-11-11). A line that does not
- * decode is left out of the read and posts one notice, de-duplicated by path and the line's hash.
- * The file is never rewritten on a read, so every other line stays listed and the bad line's bytes
- * stay for a person to inspect. `skipped` counts the lines left out of this read.
- */
-function readStoredLines<T>(
-  path: string,
-  schema: z.ZodType<T>,
-  policy: { place: string; notices: string },
-): { kind: "ok"; values: T[]; skipped: number } | { kind: "missing" } {
-  const skip = (line: string | null, why: string) =>
-    noteStored(policy.notices, {
-      class: "keep",
-      place: policy.place,
-      path,
-      sha256: line === null ? null : sha256Hex(line),
-      reason: why,
-    });
-  let text: string;
+/** Machine state has one read boundary. A refused file is replaced with the kind's empty state. */
+export function readState<T>(
+  path: StatePath,
+  decode: (bytes: Buffer) => T,
+  empty?: StateReset<T>,
+): T | undefined {
   try {
     const bytes = readOrNull(path);
-    if (!bytes) return { kind: "missing" };
-    text = bytes.toString("utf8");
+    const value = bytes === null ? undefined : decode(bytes);
+    failedResets.delete(path);
+    return value;
   } catch (error) {
-    skip(null, message(error));
-    return { kind: "ok", values: [], skipped: 1 };
+    const replacement = empty?.();
+    // JSON syntax errors can contain source bytes, and auth state travels through this boundary.
+    const reason = error instanceof SyntaxError ? "Invalid JSON" : errno(error) || message(error);
+    resetState(path, reason, replacement?.bytes);
+    return replacement?.value;
   }
-  const decoded = decodeLogLines(text, schema);
-  for (const { line, reason } of decoded.problems) skip(line, reason);
-  return { kind: "ok", values: decoded.values, skipped: decoded.problems.length };
+}
+
+/** Explicit removal of an optional state value. */
+export const removeState = (path: StatePath): void => removeFile(path);
+
+function decodeStored<T>(file: StoredFile<T, At>, bytes: Buffer) {
+  const text = bytes.toString("utf8").replace(/^\uFEFF/, "");
+  const parsed = file.kind.schema.safeParse((file.kind.parse ?? JSON.parse)(text));
+  if (!parsed.success) throw Error(z.prettifyError(parsed.error));
+  return { kind: "ok", value: parsed.data, sha256: sha256Hex(bytes) } as const;
+}
+
+function readStoredLines<T>(log: StoredLog<T>) {
+  const decode = (bytes: Buffer) => ({
+    kind: "ok" as const,
+    values: bytes
+      .toString("utf8")
+      .split("\n")
+      .filter((line) => line.trim())
+      .map((line) => log.schema.parse(JSON.parse(line))),
+  });
+  return (
+    readState(log.path, decode, () => ({
+      bytes: "",
+      value: { kind: "ok" as const, values: [] },
+    })) ?? { kind: "missing" as const }
+  );
 }
 
 /**
@@ -378,22 +253,6 @@ function appendStoredLine(path: string, line: string): void {
   }
 }
 
-/** Discard a file its owner refused after decoding (a stale identity, an unsupported epoch). */
-function setAsideBytes(
-  path: string,
-  policy: Extract<ReadRule, { class: "discard" }>,
-  reason: string,
-): Exclude<StoredRead<never>, { kind: "ok" }> {
-  let bytes: Buffer | null;
-  try {
-    bytes = readOrNull(path);
-  } catch (error) {
-    // Not a readable file (a folder, a held file): it is kept, and the notice says why.
-    return refuse(path, null, policy, `${reason} (${message(error)})`);
-  }
-  return bytes ? refuse(path, bytes, policy, reason) : { kind: "missing" };
-}
-
 /**
  * The derived store (ADR 0037 rule 6): one flat folder of write-once files, `<key>.<sha256 of the
  * file's own bytes>`. The key names what the file was derived from, so a second person finds it;
@@ -402,8 +261,7 @@ function setAsideBytes(
  */
 /**
  * The file a key names, proven by its own hash. One whose name does not match its bytes is skipped
- * with one notice and stays where it is: a reader never removes a file, and `dir` can be a folder
- * on a shared drive that another person's machine is writing.
+ * and is removed from machine state. In a home it stays because another person can be writing it.
  */
 function readDerived<P extends HomePath | StatePath>(
   store: DerivedStore<P>,
@@ -417,32 +275,28 @@ function readDerived<P extends HomePath | StatePath>(
   }
   for (const name of names.filter((name) => name.startsWith(`${key}.`)).sort()) {
     const path = store.path(name);
-    let bytes: Buffer | null;
-    try {
-      bytes = readOrNull(path);
-    } catch {
-      continue; // A held file is not this read's answer, and it stays.
+    if (store.machineState) {
+      const bytes = readState(mintStatePath(path), (bytes) => {
+        if (name !== derivedName(key, bytes)) throw Error("Its name does not match its bytes");
+        return bytes;
+      });
+      if (bytes) return { path, bytes };
+    } else {
+      try {
+        const bytes = readOrNull(path);
+        if (bytes && name === derivedName(key, bytes)) return { path, bytes };
+      } catch {
+        // An unreadable authored file is left in place.
+      }
     }
-    if (!bytes) continue;
-    if (name === derivedName(key, bytes)) return { path, bytes };
-    // ponytail: a file another process is still writing reads as torn and posts one notice for
-    // that half-written hash. Write by temp and link if that shows.
-    noteStored(store.notices, {
-      class: "keep",
-      place: "Derived file",
-      path,
-      sha256: sha256Hex(bytes),
-      reason: "Skipped: its name does not match its bytes.",
-    });
   }
   return null;
 }
 
 /**
  * Write once through the write door: create-exclusive, so a second writer of the same name is a
- * no-op. One case writes twice: the name is taken by bytes that do not match it (a torn or forged
- * file, which `readDerived` skips and never removes). Then the write door replaces exactly those
- * bytes, after resting them in the blob store, so a bad file cannot hold a good one's name forever.
+ * no-op. When damaged bytes occupy the name, replace them. The authored-file write door
+ * retains prior bytes for undo.
  */
 function writeDerived<P extends HomePath | StatePath>(
   store: DerivedStore<P>,
@@ -451,19 +305,40 @@ function writeDerived<P extends HomePath | StatePath>(
 ): P {
   const path = store.path(derivedName(key, bytes));
   const made = writeHomeFile(path, bytes, { expectSha256: null, blobRoot: store.blobRoot });
-  if (!made.ok && made.actualSha256 && made.actualSha256 !== sha256Hex(bytes))
-    writeHomeFile(path, bytes, { expectSha256: made.actualSha256, blobRoot: store.blobRoot });
+  if (!made.ok && made.actualSha256 && made.actualSha256 !== sha256Hex(bytes)) {
+    if (store.machineState) writeAtomic(path, bytes);
+    else writeHomeFile(path, bytes, { expectSha256: made.actualSha256, blobRoot: store.blobRoot });
+  }
   return path;
 }
 
-/** Decode a stored file at the trust boundary, under its kind's rule. Never throws on a bad file. */
-export function read<T>(file: StoredFile<T, "state">): Stored<T>;
-export function read<T>(
-  file: StoredFile<T, "home" | "state-kept">,
-): Exclude<Stored<T>, { kind: "set-aside" }>;
+/** Decode a kind-minted file. Authored files stay in place and return their refusal. */
+export function read<T>(file: StoredFile<T, "state">): Exclude<Stored<T>, { kind: "kept" }>;
+export function read<T>(file: StoredFile<T, At>): Stored<T>;
 export function read<T>(file: StoredFile<T, At>): Stored<T> {
   StoredFile.assert(file);
-  return settled(readStored(file.path, file.kind.schema, policyOf(file)));
+  const decode = (bytes: Buffer) => decodeStored(file, bytes);
+  if (file.kind.at === "state") {
+    const { empty } = file.kind;
+    return (
+      readState(
+        mintStatePath(file.path),
+        decode,
+        empty &&
+          (() => {
+            const value = empty();
+            const bytes = JSON.stringify(value);
+            return { bytes, value: { kind: "ok", value, sha256: sha256Hex(bytes) } };
+          }),
+      ) ?? { kind: "missing" }
+    );
+  }
+  try {
+    const bytes = readOrNull(file.path);
+    return bytes ? decode(bytes) : { kind: "missing" };
+  } catch (error) {
+    return { kind: "kept", reason: message(error) };
+  }
 }
 
 /** The one way to write into a home: a compare-and-swap on the hash the writer read (`null`: the file must not exist). */
@@ -476,37 +351,21 @@ export function writeHome<T>(
   return writeHomeFile(file.path, bytes, { expectSha256, blobRoot: file.machine.blobs });
 }
 
-/** Write machine state atomically. Refused while kept bytes at the path still have no copy. */
-export function writeState<T>(
-  file: StoredFile<T, "state" | "state-kept">,
-  bytes: Uint8Array | string,
-): void {
-  StoredFile.assert(file, ["state", "state-kept"]);
-  if (file.kind.at === "state-kept") {
-    const prior = readOrNull(file.path);
-    const wrote = writeHomeFile(file.path, bytes, {
-      expectSha256: prior === null ? null : sha256Hex(prior),
-      blobRoot: file.machine.blobs,
-    });
-    if (!wrote.ok) throw Error(`Kept decision changed before its write: ${file.path}`);
-  } else writeAtomic(file.path, bytes);
-}
-
-/** An owner refuses a state file it decoded (a stale identity, another epoch): set aside, one notice. */
-export function setAside<T>(
-  file: StoredFile<T, "state">,
-  reason: string,
-): Exclude<Stored<T>, { kind: "ok" }> {
+/** Write machine state atomically. */
+export function writeState<T>(file: StoredFile<T, "state">, bytes: Uint8Array | string): void {
   StoredFile.assert(file, ["state"]);
-  const policy = policyOf(file);
-  return settled(setAsideBytes(file.path, policy, reason));
+  writeAtomic(file.path, bytes);
 }
 
-/** Every line that decodes. A line that does not is left out with one notice and stays in the file. */
-export const readLines = <T>(log: StoredLog<T>) =>
-  readStoredLines(log.path, log.schema, { place: log.place, notices: log.machine.notices });
-export const appendLine = <T>(log: StoredLog<T>, value: T): void =>
+const checkedAppendLogs = new Set<StatePath>();
+export const readLines = readStoredLines;
+export const appendLine = <T>(log: StoredLog<T>, value: T): void => {
+  // Establish the current format before the first append, so a later read cannot discard
+  // a successful new entry together with a damaged or retired file from a previous process.
+  if (!checkedAppendLogs.has(log.path)) readStoredLines(log);
   appendStoredLine(log.path, JSON.stringify(value));
+  checkedAppendLogs.add(log.path);
+};
 
 const removeFile = (path: string) => rmSync(path, { force: true });
 
@@ -518,18 +377,14 @@ export async function appendLinesBounded<T>(
 ): Promise<void> {
   if (!Number.isSafeInteger(maxLines) || maxLines < 1)
     throw Error("Log line limit must be positive");
-  const prior = await readFile(log.path, "utf8").catch((error) => {
-    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-    return "";
-  });
-  const lines = [
-    ...prior.split("\n").filter(Boolean),
-    ...values.map((value) => JSON.stringify(value)),
-  ];
+  const prior = readStoredLines(log);
+  const lines = [...(prior.kind === "ok" ? prior.values : []), ...values]
+    .slice(-maxLines)
+    .map((value) => JSON.stringify(value));
   await mkdir(dirname(log.path), { recursive: true });
   const temporary = `${log.path}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temporary, `${lines.slice(-maxLines).join("\n")}\n`);
+    await writeFile(temporary, `${lines.join("\n")}\n`);
     await rename(temporary, log.path);
   } catch (error) {
     await rm(temporary, { force: true });
@@ -550,29 +405,15 @@ export const writeDerivedIn = <P extends HomePath | StatePath>(
   path: writeDerived(derivedStoreOf(dir), key, bytes),
   bytes: Buffer.from(bytes),
 });
-/** An owner refuses a derived file it decoded. In a home it is kept with a notice; in state it is set aside. */
-export const refuseDerived = (dir: DerivedDir, file: DerivedFile, reason: string): void => {
-  const store = derivedStoreOf(dir);
-  if (dir.path === dir.machine.derived)
-    return void setAsideBytes(
-      file.path,
-      { class: "discard", place: "Derived file", notices: store.notices, blobRoot: store.blobRoot },
-      reason,
-    );
-  noteStored(store.notices, {
-    class: "keep",
-    place: "Derived file",
-    path: file.path,
-    sha256: sha256Hex(file.bytes),
-    reason,
-  });
-};
-
-/** The notices posted on this machine so far. */
-export const notices = (machine: StateRoot) => readStoredNotices(machine.notices);
-/** Post one notice for a refusal that is not one decoded file. Never throws. */
-export const note = (machine: StateRoot, notice: Omit<StoredNotice, "at">) =>
-  noteStored(machine.notices, notice);
+function refuseDerivedPath<P extends HomePath | StatePath>(
+  store: DerivedStore<P>,
+  path: P,
+  reason: string,
+): void {
+  if (store.machineState) resetState(mintStatePath(path), reason);
+}
+export const refuseDerived = (dir: DerivedDir, file: DerivedFile, reason: string): void =>
+  refuseDerivedPath(derivedStoreOf(dir), file.path, reason);
 
 /** Rest bytes in this machine's blob store, proven by reading them back. The one blob writer. */
 export const rest = (
@@ -582,22 +423,20 @@ export const rest = (
   const sha256 = sha256Hex(bytes);
   return { sha256, blob: restBlob(machine.blobs, sha256, Buffer.from(bytes)) };
 };
-/** Distinguish missing bytes, damaged bytes, and bytes that could not be read. */
+/** Read content-addressed evidence through the same state boundary. */
 export const rested = (
   machine: StateRoot,
   sha256: string,
-):
-  | { kind: "ok"; bytes: Buffer }
-  | { kind: "missing" }
-  | { kind: "corrupt" }
-  | { kind: "kept"; reason: string } => {
+): { kind: "ok"; bytes: Buffer } | { kind: "missing" } | { kind: "corrupt" } => {
   if (!/^[0-9a-f]{64}$/.test(sha256)) return { kind: "corrupt" };
-  try {
-    const bytes = readFileSync(join(machine.blobs, "sha256", sha256));
-    return sha256Hex(bytes) === sha256 ? { kind: "ok", bytes } : { kind: "corrupt" };
-  } catch (error) {
-    return errno(error) === "ENOENT"
-      ? { kind: "missing" }
-      : { kind: "kept", reason: message(error) };
-  }
+  return (
+    readState<{ kind: "ok"; bytes: Buffer } | { kind: "corrupt" }>(
+      mintStatePath(join(machine.blobs, "sha256", sha256)),
+      (bytes) => {
+        if (sha256Hex(bytes) !== sha256) throw Error("Blob hash does not match its address");
+        return { kind: "ok", bytes };
+      },
+      () => ({ value: { kind: "corrupt" } }),
+    ) ?? { kind: "missing" }
+  );
 };

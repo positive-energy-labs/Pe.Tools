@@ -18,6 +18,7 @@ export const shareKind = stateKind({
   schema: intentSchema,
   place: () => "Sharing",
   segments: () => ["share.json"],
+  empty: (): Intent => ({ desired: "off", mapping: null }),
 });
 type ServeStatus = {
   TCP?: Record<string, unknown>;
@@ -48,8 +49,6 @@ export function tailscaleCommand(binary = "tailscale", prefix: readonly string[]
 export function shareIntentFile(root: StateRoot): Pick<ShareOptions, "load" | "save"> {
   const file = shareKind.in(root);
   return {
-    // Machine state (ADR 0039): an intent that does not decode is discarded with a notice, and
-    // sharing reads as never turned on.
     async load() {
       const read = readFile(file);
       return read.kind === "ok" ? read.value : null;

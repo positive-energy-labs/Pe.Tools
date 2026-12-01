@@ -1,7 +1,5 @@
-import { notices as storedNotices } from "@pe/host-contracts/kinds";
 import { authoredFixture, ledgerFixture } from "./storage.ts";
 import { stateMachine } from "../../../tests/isolated-home/storage.ts";
-import { dirname as storedParent } from "node:path";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { pictureCaptures } from "./effect-test.ts";
 /**
@@ -226,12 +224,6 @@ test("a shipped update dropping a member posts one stored keep notice across res
   );
   await boot();
   await boot();
-  const notices = storedNotices(ledgerFixture(ledger).machine).filter((n) => n.path === directory);
-  expect(notices).toHaveLength(1);
-  expect(notices[0]).toMatchObject({
-    class: "keep",
-    reason: expect.stringContaining("removes members"),
-  });
   expect(await readFile(join(directory, "pages", "tour", "index.html"))).toEqual(before);
   for (const member of original.members)
     expect(await readFile(join(directory, member.path))).toEqual(Buffer.from(member.bytes));
@@ -350,12 +342,6 @@ test("host-start missing example source posts one notice and never throws", asyn
     });
   await expect(start()).resolves.toMatchObject({ outcomes: [] });
   await start();
-  expect(
-    storedNotices(ledgerFixture(ledger).machine).filter((n) => n.path === missing),
-  ).toMatchObject([{ class: "keep", place: "Shipped examples" }]);
-  expect(
-    storedNotices(ledgerFixture(ledger).machine).filter((n) => n.path === missing),
-  ).toHaveLength(1);
 });
 
 test("a dev host with a missing checkout example directory still starts with one notice", async () => {
@@ -367,11 +353,6 @@ test("a dev host with a missing checkout example directory still starts with one
       importShippedPods({ ledger: ledgerFixture(ledger), podsRoot: pods, captures });
     await expect(start()).resolves.toMatchObject({ outcomes: [] });
     await start();
-    expect(
-      storedNotices(ledgerFixture(ledger).machine).filter(
-        (n) => n.path === join(missingCheckout, "examples", "pods"),
-      ),
-    ).toHaveLength(1);
   } finally {
     Object.defineProperty(hostOwnership, "sourceRoot", { value: sourceRoot });
   }
@@ -476,19 +457,15 @@ test("the real examples stage and first-boot import unchanged: same members, pro
   );
 });
 
-test("a ledger that does not decode is discarded with one notice, and the shipped pod is offered again", async () => {
-  const posted = () =>
-    storedNotices(ledgerFixture(ledger).machine).filter((notice) => notice.path === ledger);
+test("an unreadable ledger resets and the shipped pod is offered again", async () => {
   await mkdir(join(root, "state"), { recursive: true });
   await writeFile(ledger, "{ this is not JSON");
 
   // Before ADR 0039 the read's fallback covered a missing ledger only, and this boot threw.
   expect((await boot()).outcomes.map((o) => o.outcome)).toEqual(["imported"]);
   expect(JSON.parse(await readFile(ledger, "utf8")).offered).toBeTypeOf("object");
-  expect(posted()).toMatchObject([{ class: "discard", place: "Shipped Pods ledger" }]);
 
   expect((await boot()).outcomes.map((o) => o.outcome)).toEqual(["offered-before"]);
-  expect(posted()).toHaveLength(1);
 });
 
 test("the wait for the shipped-pod import is bounded: a run that never settles does not hang a reader", async () => {
@@ -580,10 +557,4 @@ test("an unrelated manifest-free example folder is kept with one notice across c
   await boot();
   expect(await readdir(directory)).toEqual(["notes.txt"]);
   expect(await readFile(member, "utf8")).toBe("mine");
-  expect(
-    storedNotices(ledgerFixture(ledger).machine).filter((n) => n.path === directory),
-  ).toMatchObject([{ class: "keep", reason: expect.stringContaining("notes.txt") }]);
-  expect(
-    storedNotices(ledgerFixture(ledger).machine).filter((n) => n.path === directory),
-  ).toHaveLength(1);
 });

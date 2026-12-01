@@ -62,7 +62,7 @@ const installKind = stateKind({
 
 /**
  * This install's opaque id, from `state\install.json`. The file is machine state, so its class is
- * `discard` (ADR 0039): one that does not decode is deleted with one notice and a new id is minted.
+ * An unreadable install id is reset before minting a new id.
  * It never yields a null id, so it cannot stop the host. Null only when the disk refuses the write.
  * ponytail: two processes that mint in the same instant each write, and the later rename wins;
  * both then read the file back, so they agree unless the reads straddle the second rename. Publish

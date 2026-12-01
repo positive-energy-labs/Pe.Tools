@@ -115,13 +115,13 @@ const catalogAxes: Readonly<Record<string, { readonly effect: string }>> = comma
 import { validateNativeInput } from "./native-input.ts";
 import type { ReadOwner } from "./reads/read-ownership.ts";
 import { bindActionDispatch, type DispatchRefusal } from "./action-dispatch.ts";
-import { appendFile, mkdir, open, readdir, readFile } from "node:fs/promises";
+import { appendFile, open, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { stateDirectory } from "@pe/host-contracts/service-identity";
 import {
   stateKind,
   read as readStoredFile,
-  setAside,
+  readState,
   writeState,
   type StoredFile,
 } from "@pe/host-contracts/kinds";
@@ -1107,7 +1107,7 @@ export class ActionJournal implements ReceiptReader {
     for (const entry of names)
       if (entry.isFile() && entry.name.endsWith(".json")) {
         const path = join(entry.parentPath, entry.name);
-        // A file that does not decode is discarded with a notice and left out (ADR 0039 `discard`);
+        // An unreadable output is reset by the state store;
         // a discarded bundle leaves its receipts holding the bare hash, which the script door refuses.
         const read = readStoredFile(
           outputKind.in(this.storage, id, ...path.slice(home.length + 1).split(/[\\\\/]/)),
@@ -2561,49 +2561,34 @@ export class ActionJournal implements ReceiptReader {
     return next;
   }
   private async load(): Promise<void> {
-    const originalBytes = await readFile(this.path).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    });
-    if (originalBytes === null) return;
-    // The journal is `discard` (ADR 0039 rule 1): one that does not decode, or contradicts
-    // itself, is deleted with one notice and the host runs on an empty journal. Before this, a
-    // throw here rejected every later journal write for the life of the host.
-    const discard = (reason: string) => {
-      setAside(this.file, reason);
-      for (const held of [
-        this.rows,
-        this.receipts,
-        this.mappings,
-        this.actionReceipt,
-        this.stepAction,
-        this.interrupted,
-      ])
-        held.clear();
-      this.fresh = [];
-      this.minted = new Set();
-      this.lines = 0;
-      this.bytes = 0;
-      this.factCount = 0;
-      this.header = false;
-      this.discarded = new Date(this.now()).toISOString();
-      // Written now, not at the next commit: a host that restarts before any write still knows.
-      try {
+    const folded = readState(
+      this.file.path,
+      (bytes) => this.fold(bytes),
+      () => {
+        for (const held of [
+          this.rows,
+          this.receipts,
+          this.mappings,
+          this.actionReceipt,
+          this.stepAction,
+          this.interrupted,
+        ])
+          held.clear();
+        this.fresh = [];
+        this.minted = new Set();
+        this.lines = 0;
+        this.factCount = 0;
+        this.discarded = new Date(this.now()).toISOString();
         const header = this.headerLine();
-        writeState(this.file, header);
-        this.bytes = Buffer.byteLength(header);
-        this.header = true;
-      } catch (error) {
-        // The flag stays in memory, and the next commit writes the header that carries it.
-        console.warn(`Could not write the fresh journal header: ${messageOf(error)}`);
-      }
-    };
-    let folded: ReturnType<ActionJournal["fold"]>;
-    try {
-      folded = this.fold(originalBytes);
-    } catch (error) {
-      return discard(error instanceof Error ? error.message : String(error));
-    }
+        this.bytes = 0;
+        this.header = false;
+        return {
+          bytes: header,
+          value: { changed: [], needsCompaction: false },
+        };
+      },
+    );
+    if (!folded) return;
     if (folded.needsCompaction) await this.compact();
     if (folded.changed.length) await this.commit(folded.changed);
     this.notify();
@@ -2742,7 +2727,6 @@ export class ActionJournal implements ReceiptReader {
       ...receipts.map((receipt) => this.line(receipt)),
     ];
     if (lines.length) {
-      if (!this.header) await mkdir(dirname(this.path), { recursive: true });
       const text = `${this.header ? "" : this.headerLine()}${lines
         .map((line) => `${JSON.stringify(line)}\n`)
         .join("")}`;
@@ -2763,7 +2747,8 @@ export class ActionJournal implements ReceiptReader {
         }
       }
       try {
-        await appendFile(this.path, text, "utf8");
+        if (this.header) await appendFile(this.path, text, "utf8");
+        else writeState(this.file, text);
       } catch (error) {
         this.appendFailed = true;
         throw error;

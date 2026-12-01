@@ -55,6 +55,7 @@ import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
 import { createDevices, devicesKind, type Devices } from "./remote-device.ts";
 import { requestIdentityLayer } from "./request-identity.ts";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
+import { logHttpResponse } from "./request-log.ts";
 import { RunRegistry } from "./run-registry.ts";
 import { SdkDriverLive } from "./sdk-session.ts";
 import { instancesReadingsRoute } from "./session-route.ts";
@@ -452,7 +453,11 @@ function liveHttpLive(options: HttpLiveOptions) {
       HttpRouter.serve(
         AppRoutes.pipe(Layer.provide(identity), nativeReadRoot(SdkDriverLive, options.inputs)),
         // T3 delegated session IDs exceed the router's default 100-character parameter limit.
-        { routerConfig: { maxParamLength: maxHeaderSize } },
+        {
+          routerConfig: { maxParamLength: maxHeaderSize },
+          disableLogger: true,
+          middleware: logHttpResponse,
+        },
       ).pipe(Layer.provideMerge(ServerLive)),
     ),
     Layer.provide(NodeHttpClient.layerUndici),

@@ -1,12 +1,9 @@
-import { notices as storedNotices } from "@pe/host-contracts/kinds";
-import { stateMachine } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { copyFile, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { ADMISSION_RESEND_HEADER } from "@pe/agent-contracts";
-import { sha256Hex } from "@pe/host-contracts/kinds";
 import { selectedAct } from "./bridge-fixture.ts";
 import { fixtureNative } from "./fixture-native.ts";
 
@@ -102,10 +99,10 @@ test("E8 cold HTTP reentry converts a real running native write to unknown witho
 
 // ADR 0039 rule 1 reverses this journey. It used to assert that a corrupt journal refuses every
 // action and keeps its malformed bytes, which left the host unable to act until a person deleted
-// the file. The journal is `discard`: it is deleted with one notice and the host acts on an empty
+// the file. The reader resets the journal and the host acts on an empty
 // journal. The boundary that still holds is the test above: a journal that decodes never
 // redispatches a write it knows was running. A journal that does not decode knows nothing.
-test("E8 corrupt journal is discarded with one notice, and a real action then runs", async () => {
+test("E8 corrupt journal resets and a real action then runs", async () => {
   const admission = memberWrite();
   const dir = await mkdtemp(join(tmpdir(), "pe-corrupt-journal-"));
   const path = join(dir, "partition-operations.json");
@@ -119,13 +116,7 @@ test("E8 corrupt journal is discarded with one notice, and a real action then ru
       version: 8,
       discarded: expect.any(String),
     });
-    expect(storedNotices(stateMachine(dir)).filter((notice) => notice.path === path)).toMatchObject(
-      [{ class: "discard", place: "Action journal", sha256: sha256Hex(corrupt) }],
-    );
-    // Nothing is lost: the discarded bytes rest in the blob store under the hash the notice names.
-    expect(await readFile(join(stateMachine(dir).blobs, "sha256", sha256Hex(corrupt)))).toEqual(
-      corrupt,
-    );
+    expect(await readFile(path, "utf8")).not.toContain(corrupt.toString("utf8"));
   } finally {
     await cold.close();
     await rm(dir, { recursive: true, force: true });
@@ -183,8 +174,6 @@ test("E8 a re-sent admission that a discarded journal does not know is refused, 
       expect(cold.calls, start).toEqual([]);
       await cold.close();
       cold = undefined;
-      // The notice is only the feed's row: losing the whole file changes nothing for the guard.
-      await rm(stateMachine(dir).notices, { force: true });
     }
     // The guard reads the discard, not the re-send: a journal that kept its history (here, one
     // that never existed) admits the same re-sent bytes, because it knows it never ran them.

@@ -45,7 +45,7 @@ test.each([4, 5, 6, 7])(
   },
 );
 
-test("PU-32: loading pre-retirement receipts preserves terminal verdicts and prevents reapply", async () => {
+test("pre-retirement receipts within the current epoch reset the journal", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-retained-verdicts-"));
   const path = join(dir, "journal.jsonl");
   const states = [
@@ -95,19 +95,10 @@ test("PU-32: loading pre-retirement receipts preserves terminal verdicts and pre
   );
   const owner = journalAt(path, Date.now);
   try {
-    const [success, failure] = states;
-    for (const [id, expected] of [
-      ["succeeded", success],
-      ["failed", failure],
-      ["running", { state: "incomplete", status: 503, result: null }],
-    ] as const) {
-      const row = await owner.recover(id);
-      expect(row).toMatchObject({ ...expected, retirements: "unrecorded" });
-      expect(await owner.invoke(admission(id), { caller, basis: null, resent: true })).toEqual(row);
-    }
+    expect(await owner.list()).toEqual([]);
     const persisted = (await readFile(path, "utf8")).trim().split("\n");
-    expect(persisted.at(-1)).toContain('"id":"running"');
-    expect(persisted).toHaveLength(entries.length + 2);
+    expect(persisted).toHaveLength(1);
+    expect(JSON.parse(persisted[0]!)).toMatchObject({ version: 8, discarded: expect.any(String) });
   } finally {
     await owner.close();
     await rm(dir, { recursive: true, force: true });

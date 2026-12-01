@@ -1,25 +1,29 @@
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import {
-  setAside,
+  removeState,
+  resetState,
   read as readStoredFile,
   writeState,
   stateKind,
   type StateDirectory,
+  type StoredFile,
 } from "@pe/host-contracts/kinds";
 import type { RouteDocumentStore } from "@pe/runtime";
 import { READ_VALUE_BYTES } from "@pe/host-internal/reads/evaluator";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
 
-const recordSchema = z.object({
-  format: z.literal("route-state-record-v2"),
-  targetKey: z.string(),
-  route: z.string(),
-  value: z.unknown(),
-});
+const recordSchema = z
+  .object({
+    format: z.literal("route-state-record-v2"),
+    targetKey: z.string(),
+    route: z.string(),
+    value: z.unknown(),
+  })
+  .refine(({ value }) => value !== undefined, "Missing Work value");
 const moveSchema = z
   .object({
     fromTargetKey: z.string(),
@@ -40,38 +44,25 @@ type StateRecord = z.infer<typeof recordSchema>;
 const isMissing = (error: unknown) =>
   error instanceof Error && "code" in error && error.code === "ENOENT";
 
-function readJson(path: string): unknown {
-  let bytes: string;
-  try {
-    bytes = readFileSync(path, "utf8");
-  } catch (error) {
-    if (isMissing(error)) return undefined;
-    throw error;
-  }
-  return JSON.parse(bytes);
-}
-const removeWorkFile = (path: string) => rmSync(path);
 const filename = (targetKey: string, route: string) =>
   `${createHash("sha256").update(`${route}:${targetKey}`).digest("hex")}.json`;
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 const MISPLACED = "Stored Work identity does not match its address";
 
-/**
- * Indexed Work carries its identity. Work is `discard` (ADR 0039 rule 1, ADR 0033 rule 5): a record
- * that does not decode, or sits at another address, is set aside (its bytes rest in the blob store,
- * then it is removed) with one notice in the feed when it is read at its address. A record that
- * cannot be read is kept. The listing only counts such a file; see the note on `listState`.
- */
+/** The current Work envelope carries its identity, which every reader checks against its address. */
 export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore {
   const dir = root.path;
   const trace = {};
-  const work = (targetKey: string, route: string) =>
+  const workFile = (name: string) =>
     stateKind({
-      schema: recordSchema.refine((r) => r.targetKey === targetKey && r.route === route, MISPLACED),
-      place: () => `Work for ${route} (${targetKey})`,
-      segments: () => [filename(targetKey, route)],
+      schema: recordSchema.refine((r) => filename(r.targetKey, r.route) === name, MISPLACED),
+      place: () => "Work",
+      segments: () => [name],
     }).in(root);
+  const work = (targetKey: string, route: string) => workFile(filename(targetKey, route));
+  const valueOf = <T>(file: StoredFile<T, "state">) => {
+    const result = readStoredFile(file);
+    return result.kind === "ok" ? result.value : undefined;
+  };
   const pendingMove = stateKind({
     place: () => "Committed Work move",
     schema: movesSchema,
@@ -79,11 +70,13 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
   }).in(root);
   // One record per drained lineage event its shell install has not settled (WorkCommit.tla landed).
   const landedFile = /^landed-[a-f0-9]{64}\.json$/;
-  const landedMove = (lineage: string) =>
+  const landedName = (lineage: string) =>
+    `landed-${createHash("sha256").update(lineage).digest("hex")}.json`;
+  const landedMove = (name: string) =>
     stateKind({
-      place: () => `Landed Work move ${lineage}`,
-      schema: landedSchema,
-      segments: () => [`landed-${createHash("sha256").update(lineage).digest("hex")}.json`],
+      place: () => "Landed Work move",
+      schema: landedSchema.refine(({ lineage }) => landedName(lineage) === name, MISPLACED),
+      segments: () => [name],
     }).in(root);
   const record = (targetKey: string, route: string, value: unknown): StateRecord => ({
     format: "route-state-record-v2",
@@ -106,50 +99,54 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
   // so every store handle sees either side of the move. The atomically published journal owns the
   // full postimage until replay finishes. On failure leave it for the next operation or host.
   const recoverMove = () => {
-    const raw = readJson(pendingMove.path);
-    if (raw === undefined) return;
-    const { lineages, moves } = movesSchema.parse(raw);
-    for (const { fromTargetKey, to } of moves) {
+    const pending = valueOf(pendingMove);
+    if (!pending) return;
+    const { lineages, moves } = pending;
+    const writes = moves.map(({ fromTargetKey, to }) => {
       const source = work(fromTargetKey, to.route);
       const destination = work(to.targetKey, to.route);
-      const before = readJson(source.path);
-      const after = readJson(destination.path);
-      if (
-        (before !== undefined &&
-          !isDeepStrictEqual(before, record(fromTargetKey, to.route, to.value))) ||
-        (after !== undefined && !isDeepStrictEqual(after, to))
+      return {
+        source,
+        destination,
+        to,
+        fromTargetKey,
+        before: valueOf(source),
+        after: valueOf(destination),
+      };
+    });
+    if (
+      writes.some(
+        ({ fromTargetKey, to, before, after }) =>
+          (before !== undefined &&
+            !isDeepStrictEqual(before, record(fromTargetKey, to.route, to.value))) ||
+          (after !== undefined && !isDeepStrictEqual(after, to)),
       )
-        throw new Error("Stored Work disagrees with a committed move.");
-      if (before !== undefined) removeWorkFile(source.path);
+    ) {
+      resetState(pendingMove.path, "Stored Work disagrees with the committed move");
+      return;
+    }
+    for (const { source, destination, to, before, after } of writes) {
       if (after === undefined) writeState(destination, JSON.stringify(to));
+      if (before !== undefined) removeState(source.path);
       emitRuntimeTrace(trace, () => ({ kind: "work-move", phase: "replay", route: to.route }));
     }
     // The landed marker is durable before the record goes, so no crash forgets the move landed.
-    for (const lineage of lineages) writeState(landedMove(lineage), JSON.stringify({ lineage }));
-    removeWorkFile(pendingMove.path);
+    for (const lineage of lineages)
+      writeState(landedMove(landedName(lineage)), JSON.stringify({ lineage }));
+    removeState(pendingMove.path);
     emitRuntimeTrace(trace, () => ({ kind: "work-move", phase: "drained" }));
   };
   return {
     retireRoutes: async (routes) => {
       recoverMove();
-      // Startup retirement is an explicit mutation, unlike the bounded read-only listing below.
-      // Read one envelope at a time, never its retired value schema, and keep unreadable bytes.
+      // The envelope names its route, so retirement requires no decoder for the retired value.
       for (const file of files()) {
-        let record: StateRecord;
-        try {
-          const path = join(dir, file);
-          if (statSync(path).size > 16 * 1024 * 1024) continue;
-          record = recordSchema.parse(readJson(path));
-          if (!routes.has(record.route) || filename(record.targetKey, record.route) !== file)
-            continue;
-        } catch {
+        const account = workFile(file);
+        if ((statSync(account.path, { throwIfNoEntry: false })?.size ?? 0) > 16 * 1024 * 1024)
           continue;
-        }
-        const result = setAside(
-          work(record.targetKey, record.route),
-          `Work route ${record.route} is retired. Start new Work; no cells were migrated.`,
-        );
-        if (result.kind === "kept") throw Object.assign(new Error(result.reason), result);
+        const record = valueOf(account);
+        if (record && routes.has(record.route))
+          resetState(account.path, `Work route ${record.route} is retired`);
       }
     },
     getState: async ({ targetKey, route }) => {
@@ -166,11 +163,13 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
         if (isMissing(error)) return [];
         throw error;
       }
-      return names.map((name) => landedSchema.parse(readJson(join(dir, name))).lineage);
+      return names.flatMap((name) => {
+        const stored = valueOf(landedMove(name));
+        return stored ? [stored.lineage] : [];
+      });
     },
     settleMove: async (lineage) => {
-      const file = landedMove(lineage);
-      if (readJson(file.path) !== undefined) removeWorkFile(file.path);
+      removeState(landedMove(landedName(lineage)).path);
     },
     moveState: async ({ lineages, moves }) => {
       recoverMove();
@@ -180,16 +179,16 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
           ({ route, fromTargetKey, toTargetKey, expectedSource }) =>
             expectedSource == null ||
             fromTargetKey === toTargetKey ||
-            readJson(work(toTargetKey, route).path) !== undefined ||
+            valueOf(work(toTargetKey, route)) !== undefined ||
             !isDeepStrictEqual(
-              readJson(work(fromTargetKey, route).path),
+              valueOf(work(fromTargetKey, route)),
               record(fromTargetKey, route, expectedSource),
             ),
         )
       )
         return false;
       // This rename is the commit point for every route at once. A move is custody transfer, so
-      // source removal emits no set-aside notice. Recovery runs before any API can expose the
+      // source removal is part of recovery, which runs before any API can expose the
       // intermediate files, so no reader sees one route moved and another not.
       writeState(
         pendingMove,
@@ -213,25 +212,17 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       recoverMove();
       const file = work(targetKey, route);
       if (value == null) {
-        // One door for every set-aside (owner ruling, 2026-11-13): with a reason the runtime
-        // refused the record, without one a person cleared their own Work. Bytes kept, one notice.
-        const result = setAside(file, reason ?? "Cleared.");
-        if (result.kind === "kept") throw Object.assign(new Error(result.reason), result);
+        if (reason) resetState(file.path, reason);
+        else removeState(file.path);
         return;
       }
       writeState(file, JSON.stringify(record(targetKey, route, value)));
     },
-    // After settling committed moves, listing only inspects Work. Ruling: commit 556652bc
-    // (2026-11-07) moved deletion of a misplaced record to the addressed read and left discovery
-    // reporting without mutating. Work is machine state under the state root, owned by this host
-    // alone. A listing still only counts what it cannot use, because it is a read of many files
-    // that names none of them. The boundary that holds: `getState` on the same file discards it
-    // with its one notice.
+    // After settling committed moves, list Work through the same decoder as the addressed read.
     listState: async () => {
       recoverMove();
       const names = files();
       const records: { targetKey: string; route: string; value: unknown }[] = [];
-      let unindexed = 0;
       let unreadable = 0;
       let bytesRead = 0;
       let truncated = names.length > 2000;
@@ -249,22 +240,13 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
             continue;
           }
           bytesRead += size;
-          const raw = readJson(path);
-          if (!isRecord(raw) || !("format" in raw)) {
-            unindexed++;
-            continue;
-          }
-          const record = recordSchema.safeParse(raw);
-          if (!record.success || filename(record.data.targetKey, record.data.route) !== file) {
-            unreadable++;
-            continue;
-          }
-          if (record.data.value != null) records.push(record.data);
+          const record = valueOf(workFile(file));
+          if (record?.value != null) records.push(record);
         } catch {
           unreadable++;
         }
       }
-      return { records, unindexed, unreadable, truncated };
+      return { records, unindexed: 0, unreadable, truncated };
     },
   };
 }

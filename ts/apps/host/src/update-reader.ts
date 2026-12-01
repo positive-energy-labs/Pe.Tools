@@ -108,7 +108,7 @@ const admissionSchema = z.object({
   receiptError: z.string().nullable().default(null),
   /** The version this request installs, read from the plan it was admitted against. */
   candidate: z.string().nullable().default(null),
-  /** Whether the machine admitted this request on its own; null on admissions older than 0.7.31. */
+  /** Whether the machine admitted this request on its own. */
   automatic: z.boolean().nullable().default(null),
   /** When an earlier record at this path was discarded; every later record carries it forward. */
   discardedAtUtc: z.string().nullable().default(null),
@@ -118,7 +118,7 @@ type Admission = z.infer<typeof admissionSchema>;
 const discardedSchema = z.strictObject({ discardedAtUtc: z.string() });
 /** The stored record: a receipt must answer the request and plan it is stored beside. */
 const storedAdmissionSchema = admissionSchema.refine((stored) => {
-  // A mismatch throws, and `readStored` refuses a file whose decode throws.
+  // A mismatch throws and the state reader resets this file.
   if (stored.receipt) validateReceipt(stored.receipt, stored.requestId, stored.planId);
   return true;
 });
@@ -152,6 +152,7 @@ export const updateAdmissionKind = stateKind<
   schema: z.union([storedAdmissionSchema, discardedSchema]),
   place: (_name: string = "host-update.json") => "Update status",
   segments: (name: string = "host-update.json") => [name],
+  empty: () => ({ discardedAtUtc: new Date().toISOString() }),
 });
 
 /** One persisted recovery handle. A lost acknowledgement is never permission to dispatch again. */
@@ -199,21 +200,7 @@ export function createUpdateReader(options: {
 
   const load = () =>
     (loading ??= (async () => {
-      // Machine state (ADR 0039): an admission that does not decode, or whose receipt answers
-      // another request, is discarded with a notice. The update then reads as never admitted. Its
-      // bytes rest in the blob store first, under the hash the notice names.
       const read = readFile(options.file);
-      // The replay guard's record rides this file, like the journal's header: a discard leaves
-      // when it happened, and every admission after it carries that forward.
-      if (read.kind === "set-aside") {
-        discardedAtUtc = now();
-        try {
-          writeState(options.file, JSON.stringify({ discardedAtUtc }));
-        } catch (error) {
-          // The flag stays in memory, and the next admission writes it.
-          console.warn(`Could not record the update status discard: ${String(error)}`);
-        }
-      }
       if (read.kind === "ok") discardedAtUtc = read.value.discardedAtUtc;
       if (read.kind === "ok" && "requestId" in read.value) {
         admission = read.value;
@@ -398,9 +385,7 @@ export function createUpdateReader(options: {
           Date.parse(value.plan.observedAtUtc) > Date.parse(discardedAtUtc)
         )
       )
-        throw Error(
-          "The update status could not be read and was discarded, so whether this plan was already applied is unknown. It is not applied again. Check for updates, then apply the plan that check returns.",
-        );
+        throw Error("Check for updates again before applying this plan.");
       const record: Admission = {
         requestId: randomUUID(),
         planId,

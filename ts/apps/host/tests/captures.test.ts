@@ -1,6 +1,5 @@
 import { hostState } from "../src/host-ownership.ts";
-import { stateFixture, stateMachine } from "../../../tests/isolated-home/storage.ts";
-import { notices as storedNotices } from "@pe/host-contracts/kinds";
+import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { actAs } from "./callers.ts";
 import { existsSync } from "node:fs";
@@ -219,9 +218,7 @@ test.each([
   }
 });
 
-// MAP decision log, 2026-11-11: an append-only log decodes per line. Before this, one bad line in
-// `receipts.jsonl` failed every listing with a 500.
-test("a torn last receipt line leaves every other receipt listed, posts one notice, and changes no byte", async () => {
+test("a torn receipt index resets and accepts new captures", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-captures-torn-"));
   const root = join(dir, "store");
   const store = pictureCaptures(root);
@@ -237,32 +234,20 @@ test("a torn last receipt line leaves every other receipt listed, posts one noti
     marks: [],
   };
   const receipts = join(root, "receipts.jsonl");
-  const posted = () =>
-    storedNotices(stateMachine(receipts)).filter((notice) => notice.path === receipts);
   try {
-    const first = await store.keep(Buffer.from("one"), facts);
-    const second = await store.keep(Buffer.from("two"), facts);
+    await store.keep(Buffer.from("one"), facts);
+    await store.keep(Buffer.from("two"), facts);
     // A crash mid-append: half a receipt and no newline.
     await appendFile(receipts, '{"id":"torn","sha":"');
-    const bytes = await readFile(receipts);
+    const response = await list();
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect((await response.json()).captures).toEqual([]);
+    expect(await readFile(receipts, "utf8")).toBe("");
 
-    for (const _ of [1, 2]) {
-      const response = await list();
-      expect(response.status, await response.clone().text()).toBe(200);
-      expect((await response.json()).captures.map((receipt: { id: string }) => receipt.id)).toEqual(
-        [second.id, first.id],
-      );
-    }
-    expect(await readFile(receipts)).toEqual(bytes);
-    expect(posted()).toMatchObject([{ class: "keep", place: "Capture receipts" }]);
-
-    // Appends continue after it: the next taking is listed, and the torn line is still there.
     const third = await store.keep(Buffer.from("three"), facts);
     expect(
       (await (await list()).json()).captures.map((receipt: { id: string }) => receipt.id),
-    ).toEqual([third.id, second.id, first.id]);
-    expect((await readFile(receipts, "utf8")).includes('{"id":"torn","sha":"\n')).toBe(true);
-    expect(posted()).toHaveLength(1);
+    ).toEqual([third.id]);
   } finally {
     await web.dispose();
     await rm(dir, { recursive: true, force: true });

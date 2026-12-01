@@ -1,6 +1,6 @@
 import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import * as filesystem from "node:fs";
 import * as paths from "@pe/host-contracts/product-paths";
 import { join } from "node:path";
@@ -12,11 +12,7 @@ import {
   contentRootsResolveTimeoutMs,
   contentRootsReady,
   contentHomes,
-  contentRootsUnavailable,
-  observeContentRoots,
 } from "../src/content-roots.ts";
-import { notices } from "@pe/host-contracts/kinds";
-import { hostState } from "../src/host-ownership.ts";
 import * as asyncFilesystem from "node:fs/promises";
 import { listPackages, productPodsRoots } from "../src/packages.ts";
 import { productPagesRoots } from "../src/page-libraries.ts";
@@ -36,7 +32,6 @@ import { ActionJournalService } from "../src/receipt-services.ts";
 import { getHostStatus } from "../src/local-ops.ts";
 import { productPodsRootPath } from "../src/product-paths.ts";
 import { exportPod } from "../src/pod-transfer.ts";
-import { buildRuns } from "../src/runs.ts";
 
 vi.mock("node:fs", async (original) => ({ ...(await original<typeof import("node:fs")>()) }));
 vi.mock("node:fs/promises", async (original) => ({
@@ -111,10 +106,8 @@ test("an unanswered Documents lookup keeps health and bridge up, refuses Pages, 
     );
     expect(await ack).toMatchObject({ registrationAck: { accepted: true } });
     expect(paths.resolveHomes).toHaveBeenCalledTimes(1);
-    expect(contentRootsUnavailable()).toBe(false);
 
     await vi.advanceTimersByTimeAsync(contentRootsResolveTimeoutMs);
-    expect(contentRootsUnavailable()).toBe(true);
     const pages = await fetch(`${host.base}/pages`);
     expect(pages.status).toBe(503);
     expect(await pages.json()).toMatchObject({
@@ -177,96 +170,6 @@ test("Pod export and its user-root door refuse a missing identity without a sync
     await answer;
   }
 });
-
-test("the first completed resolution posts the Settings notice once after settling", async () => {
-  const { root, firm } = await rootsFixture();
-  const release = Promise.withResolvers<Map<string, paths.Home[]>>();
-  vi.spyOn(paths, "resolveHomes").mockImplementation((_pointers, options) => {
-    options?.onFirm?.({ root: null, looked: [firm] });
-    return release.promise;
-  });
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  const owner = acquireContentRoots();
-  const findings = () =>
-    notices(hostState()).filter(
-      (n) => n.path === firm && n.reason === "Set your firm home in Settings",
-    );
-  try {
-    expect(findings()).toHaveLength(0);
-    release.resolve(snapshot(root));
-    await owner.ready;
-    expect(findings()).toHaveLength(1);
-    expect(findings()[0]?.reason).toBe("Set your firm home in Settings");
-    await vi.advanceTimersByTimeAsync(contentRootsRefreshMs);
-    expect(findings()).toHaveLength(1);
-  } finally {
-    release.resolve(snapshot(root));
-    owner.close();
-  }
-});
-
-test("a newly resolved user home notices earlier Work asynchronously and only once", async () => {
-  const { root } = await rootsFixture();
-  const work = join(root, "Work"),
-    file = join(work, "nested", "old.json");
-  await mkdir(join(work, "nested"), { recursive: true });
-  await writeFile(file, "keep these bytes");
-  vi.spyOn(paths, "knownUserRoot").mockReturnValue(undefined);
-  const release = Promise.withResolvers<Map<string, paths.Home[]>>();
-  vi.spyOn(paths, "resolveHomes").mockReturnValue(release.promise);
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  const owner = acquireContentRoots();
-  const findings = () => notices(hostState()).filter((n) => n.path === work);
-  try {
-    expect(findings()).toHaveLength(0);
-    release.resolve(snapshot(root));
-    await owner.ready;
-    await vi.waitFor(() => expect(findings()).toHaveLength(1));
-    expect(findings()[0]?.reason).toContain("Work saved by an earlier version");
-    expect(await readFile(file, "utf8")).toBe("keep these bytes");
-    await vi.advanceTimersByTimeAsync(contentRootsRefreshMs);
-    expect(findings()).toHaveLength(1);
-  } finally {
-    release.resolve(snapshot(root));
-    owner.close();
-  }
-});
-
-test("a firm home arriving late clears its unavailable warning and notifies the live feed", async () => {
-  const { root, firm } = await rootsFixture();
-  const release = Promise.withResolvers<Map<string, paths.Home[]>>();
-  vi.spyOn(paths, "resolveHomes").mockReturnValue(release.promise);
-  vi.useFakeTimers();
-  const owner = acquireContentRoots(),
-    changed = vi.fn(),
-    stop = observeContentRoots(changed);
-  const rows = () =>
-    buildRuns(
-      {
-        threads: [],
-        receipts: [],
-        works: [],
-        machine: null,
-        stored: notices(hostState()).filter((n) => n.path === firm),
-        firmHomeUnavailable: contentRootsUnavailable(),
-      },
-      Date.now(),
-    );
-  try {
-    await vi.advanceTimersByTimeAsync(contentRootsResolveTimeoutMs);
-    expect(rows().some((row) => row.says?.includes("Firm home unavailable"))).toBe(true);
-    changed.mockClear();
-    release.resolve(snapshot(root, firm));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(contentRootsUnavailable()).toBe(false);
-    expect(rows().some((row) => row.says?.includes("Firm home unavailable"))).toBe(false);
-    expect(changed).toHaveBeenCalledOnce();
-  } finally {
-    release.resolve(snapshot(root));
-    stop();
-    owner.close();
-  }
-});
 async function rootsFixture() {
   const root = await mkdtemp(join(tmpdir(), "pe-root-deadline-"));
   const firm = join(root, "firm");
@@ -302,11 +205,6 @@ test("hung initial resolution releases startup and a Page on the user home at fi
     } finally {
       await server.close();
     }
-    expect(
-      notices(hostState()).some(
-        (notice) => notice.reason.includes(firm) && notice.reason.includes("unavailable"),
-      ),
-    ).toBe(true);
     release.resolve(snapshot(root, firm));
     await vi.waitFor(() => expect(productPodsRoots()).toContain(join(firm, "Pods")));
   } finally {

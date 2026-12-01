@@ -1,7 +1,4 @@
 import { updateFixture } from "./storage.ts";
-import { notices as storedNotices } from "@pe/host-contracts/kinds";
-import { stateMachine } from "../../../tests/isolated-home/storage.ts";
-import { dirname as storedParent } from "node:path";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,7 +8,6 @@ import { HttpRouter } from "effect/http";
 import { expect, test, vi } from "vite-plus/test";
 import type { Envelope, UpdatePlan, UpdateReceipt } from "@pe/host-contracts/pe-revit-contract";
 import type { ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
-import { sha256Hex } from "@pe/host-contracts/kinds";
 
 import {
   createUpdateReader,
@@ -333,25 +329,15 @@ test("wrong request or plan cannot overwrite a confirmed receipt; a corrupt admi
       args[0] === "op" ? recovered(receipt("different-request")) : envelope(plan),
     );
     expect((await wrongRequest.refresh()).receiptLeg.error).toContain("different update request");
-    // ADR 0039: the admission is machine state. One that does not decode is discarded with one
-    // notice. The replay guard: the reader no longer knows whether the plan was applied, so a
-    // re-sent apply of it is refused with the reason and never reaches the installer. The record
-    // of the discard rides the file itself, so the next start refuses too.
+    // A reset persists the replay cutoff. A re-sent apply never reaches the installer.
     await writeFile(f.path, "{}");
     for (const start of ["the start that discards", "the next start"])
       await expect(f.make().apply(plan.planId), start).rejects.toThrow(
-        /was discarded, so whether this plan was already applied is unknown\. It is not applied again/,
+        "Check for updates again before applying this plan.",
       );
     expect(JSON.parse(await readFile(f.path, "utf8"))).toEqual({
       discardedAtUtc: expect.any(String),
     });
-    expect(
-      storedNotices(stateMachine(f.path)).filter((notice) => notice.path === f.path),
-    ).toMatchObject([{ class: "discard", place: "Update status", sha256: sha256Hex("{}") }]);
-    // Nothing is lost: the discarded bytes rest in the blob store under the hash the notice names.
-    expect(
-      await readFile(join(stateMachine(f.path).blobs, "sha256", sha256Hex("{}")), "utf8"),
-    ).toBe("{}");
     expect(f.calls.filter(({ args }) => args[1] === "apply")).toHaveLength(1);
     // A plan this host checks after the discard is a new decision: it is admitted, and its record
     // carries the discard forward.
@@ -531,14 +517,11 @@ test("an admission that does not decode is discarded on the request that meets i
     // reason, and no apply is dispatched.
     const said = await admitted.text();
     expect(admitted.status, said).toBe(409);
-    expect(said).toContain("was discarded, so whether this plan was already applied is unknown");
+    expect(said).toContain("Check for updates again before applying this plan.");
     expect(f.calls.filter(({ args }) => args[1] === "apply")).toHaveLength(0);
-    expect(
-      storedNotices(stateMachine(f.path)).filter((notice) => notice.path === f.path),
-    ).toMatchObject([{ class: "discard", place: "Update status", sha256: sha256Hex(corrupt) }]);
-    expect(
-      await readFile(join(stateMachine(f.path).blobs, "sha256", sha256Hex(corrupt)), "utf8"),
-    ).toBe(corrupt);
+    expect(JSON.parse(await readFile(f.path, "utf8"))).toEqual({
+      discardedAtUtc: expect.any(String),
+    });
   } finally {
     await web.dispose();
     await f.close();

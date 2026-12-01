@@ -6,7 +6,7 @@ import type { httpRoutes } from "@pe/agent-contracts/pe-api";
 import { Button } from "@pe/kit/lang/button";
 import { Input, Label } from "@pe/kit/lang/input";
 import { peClient } from "#/host/pe-client";
-import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
+import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { PidChip } from "#/components/lang/process";
 import { hostAdmin } from "#/host/machine";
 import { useSurfaceHost } from "#/navigation/surface-host";
@@ -157,12 +157,6 @@ export function HomesSettings({ refusal }: { refusal: string | null }) {
         </p>
       ))}
       {status?.firmNotice && <p data-tone="caution">{status.firmNotice}</p>}
-      {status?.configError && (
-        <div>
-          <p data-tone="caution">Tools can’t read the folder settings. Choose the folders again.</p>
-          <OutcomeDetails detail={status.configError} />
-        </div>
-      )}
       <Label>
         Firm home
         <Input

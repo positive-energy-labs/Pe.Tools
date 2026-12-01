@@ -45,7 +45,7 @@ public sealed class SystemRegistryTests
 
     [Test]
     [WritesHomes("takeoffRegistry")]
-    public void Sealed_registry_apply_preserves_bytes_and_posts_one_notice()
+    public void Sealed_registry_apply_preserves_the_model_bytes()
     {
         const string raw = """{"owner":"takeoff-systems","version":1,"data":{"systems":{"tag":"?tage"}}}""";
         const string document = "registry-fixture.rvt";
@@ -69,10 +69,6 @@ public sealed class SystemRegistryTests
             var updated = OwnerBlob.Replace(stored, registry.ToData(), Keep, preview);
             var backup = Path.Combine(root.FullName, "model-recovery", "owner-takeoff-systems", preview.RawUtf8Sha256 + ".txt");
             Assert.That(File.ReadAllBytes(backup), Is.EqualTo(Encoding.UTF8.GetBytes(raw)));
-            var notices = Path.Combine(root.FullName, ProductPathNames.StoredNoticesFileName);
-            var notice = JObject.Parse(File.ReadLines(notices).Single());
-            Assert.That(notice.Value<string>("documentKey"), Is.EqualTo(document));
-            Assert.That(notice.Value<string>("reason"), Does.Contain("replacing the model record"));
             Assert.That(Read(updated).OrThrow()!.Systems.Single().Guid, Is.EqualTo(registry.Systems.Single().Guid));
         }
         finally { root.Delete(true); }

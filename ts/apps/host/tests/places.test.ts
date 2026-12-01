@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import { stateTree } from "@pe/host-contracts/service-identity";
-import { notices, read, rested } from "@pe/host-contracts/kinds";
+import { read } from "@pe/host-contracts/kinds";
 import { openShellState, placesKind } from "../src/places.ts";
 
 const roots: string[] = [];
@@ -61,7 +61,7 @@ test.each([
   ["a Places file with extra keys", JSON.stringify({ ...current, disposition })],
   ["a Places file missing its journal", JSON.stringify(withoutSaveAs)],
   ["a Places file with links and parks", JSON.stringify(retired)],
-  // Fields as link text (`"\"pod\""`), before Places held values: set aside whole, never re-read.
+  // Fields as link text (`"\"pod\""`), before Places held values: reset the whole file.
   [
     "a Places file of field text",
     JSON.stringify({
@@ -83,7 +83,7 @@ test.each([
   expect(shell.read().Runs.outcome).toMatchObject({ value: { delivered: {}, seen: {} } });
 
   writeFileSync(file.path, bytes);
-  expect(read(file).kind).toBe("set-aside");
+  expect(read(file)).toMatchObject({ kind: "ok", value: { ...current, places: [] } });
   expect(shell.act(open).kind).toBe("place-saved");
   expect(JSON.parse(readFileSync(file.path, "utf8"))).toEqual(current);
 });
@@ -118,7 +118,7 @@ test("unreadable Places and incarnation files do not prevent startup", () => {
   const file = placesKind.in(root);
   mkdirSync(file.path, { recursive: true });
   mkdirSync(join(root.state, "shell-incarnation.json"));
-  expect(read(file).kind).toBe("kept");
+  expect(read(file)).toMatchObject({ kind: "ok", value: { places: [] } });
   const shell = openShellState(root);
   expect(shell.read().Places.outcome).toMatchObject({ value: { places: [] } });
   expect(shell.read().Places.basis.incarnation).toBeGreaterThan(0);
@@ -177,7 +177,7 @@ test("the Register persists delivery and opening separately across host restarts
   });
 });
 
-test("undecodable Places bytes are kept once", () => {
+test("undecodable Places reset to the current empty file", () => {
   const root = machine();
   const shell = openShellState(root);
   shell.act(open);
@@ -188,7 +188,6 @@ test("undecodable Places bytes are kept once", () => {
     kind: "success",
     value: { places: [] },
   });
-  expect(existsSync(file)).toBe(false);
-  expect(notices(root)).toHaveLength(1);
-  expect(rested(root, notices(root)[0]!.sha256!)).toEqual({ kind: "ok", bytes });
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ ...current, places: [] });
+  expect(existsSync(root.blobs)).toBe(false);
 });

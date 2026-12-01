@@ -1,13 +1,4 @@
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   HOST_LOG_MAX_ENTRY_BYTES,
@@ -15,7 +6,8 @@ import {
   type HostEvent,
   type HostLogEntry,
 } from "@pe/agent-contracts";
-import type { StateDirectory } from "@pe/host-contracts/kinds";
+import { readState, stateKind, type StateDirectory } from "@pe/host-contracts/kinds";
+import { z } from "zod";
 
 /** 8 segments of 8 MiB: the newest ~64 MiB of host history replays; older reads as a gap. */
 const HOST_LOG_LIMITS = {
@@ -26,6 +18,11 @@ const HOST_LOG_LIMITS = {
 
 /** A segment is named by the first id it was opened for, so the floor survives an emptied file. */
 const segmentName = (first: number) => `${String(first).padStart(16, "0")}.jsonl`;
+const segmentKind = stateKind<unknown, [number]>({
+  schema: z.unknown(),
+  place: () => "Host history",
+  segments: (first: number) => [segmentName(first)],
+});
 
 function oversize(event: HostEvent, bytes: number): HostEvent {
   if (event.kind === "receipt")
@@ -61,11 +58,16 @@ export class HostLog {
       .sort((a, b) => a.first - b.first);
     const tail = this.segments.at(-1);
     if (!tail) return;
-    this.lastId = tail.first - 1;
-    for (const { id } of this.rows(tail.first)) this.lastId = Math.max(this.lastId, id);
-    // A crash can leave a torn last line; the next append must start a line of its own.
-    const file = join(dir, segmentName(tail.first));
-    if (tail.bytes && !readFileSync(file, "utf8").endsWith("\n")) appendFileSync(file, "\n");
+    const recovered = this.rows(tail.first);
+    this.lastId = recovered.last;
+    if (recovered.reset && this.lastId >= tail.first) {
+      tail.bytes = 0;
+      // A new empty segment reserves the last observed id even if we shut down before appending.
+      this.open(this.lastId + 1);
+    } else if (recovered.needsNewline) {
+      appendFileSync(join(dir, segmentName(tail.first)), "\n");
+      tail.bytes++;
+    }
   }
 
   /** The last id appended; a reader that applied it is current. */
@@ -112,12 +114,20 @@ export class HostLog {
     match?: (entry: HostLogEntry) => boolean,
   ): { gap: boolean; entries: HostLogEntry[] } {
     const entries: HostLogEntry[] = [];
+    let gap = after < this.floor - 1 || after > this.lastId;
     this.segments.forEach((segment, i) => {
-      if ((this.segments[i + 1]?.first ?? Infinity) - 1 <= after) return;
-      for (const entry of this.entries(segment.first))
+      const next = this.segments[i + 1];
+      if ((next?.first ?? Infinity) - 1 <= after) return;
+      const rows = this.rows(segment.first);
+      if (rows.reset || (next && rows.last < next.first - 1)) gap = true;
+      if (rows.reset && !next && this.lastId >= segment.first) {
+        segment.bytes = 0;
+        this.open(this.lastId + 1);
+      }
+      for (const entry of rows.entries)
         if (entry.id > after && (!match || match(entry))) entries.push(entry);
     });
-    return { gap: after < this.floor - 1, entries };
+    return { gap, entries };
   }
 
   subscribe(listener: (entry: HostLogEntry) => void): () => void {
@@ -136,26 +146,33 @@ export class HostLog {
     return this.segments.at(-1)!;
   }
 
-  private *entries(first: number): Iterable<HostLogEntry> {
-    for (const { entry } of this.rows(first)) if (entry) yield entry;
-  }
-
-  private *rows(first: number): Iterable<{ id: number; entry: HostLogEntry | undefined }> {
-    const file = join(this.dir, segmentName(first));
-    if (!existsSync(file)) return;
-    for (const line of readFileSync(file, "utf8").split("\n")) {
-      if (!line) continue;
-      let raw: unknown;
-      try {
-        raw = JSON.parse(line);
-      } catch {
-        continue; // a torn last line from a crash
-      }
-      // Skipped events still reserve their ids so existing readers can resume.
-      const header = hostLogHeaderSchema.safeParse(raw);
-      if (header.success)
-        yield { id: header.data.id, entry: hostLogEntrySchema.safeParse(raw).data };
-    }
+  private rows(first: number) {
+    let last = first - 1;
+    return (
+      readState(
+        segmentKind.in(this.storage, first).path,
+        (bytes) => {
+          const text = bytes.toString("utf8");
+          const entries: HostLogEntry[] = [];
+          let invalid = false;
+          for (const line of text.split("\n")) {
+            if (!line) continue;
+            try {
+              const raw: unknown = JSON.parse(line);
+              // The cursor remains reserved even when its event cannot be read.
+              const header = hostLogHeaderSchema.safeParse(raw);
+              if (header.success) last = Math.max(last, header.data.id);
+              entries.push(hostLogEntrySchema.parse(raw));
+            } catch {
+              invalid = true;
+            }
+          }
+          if (invalid) throw Error("Host history contains an unreadable record");
+          return { entries, last, reset: false, needsNewline: !!text && !text.endsWith("\n") };
+        },
+        () => ({ bytes: "", value: { entries: [], last, reset: true, needsNewline: false } }),
+      ) ?? { entries: [], last, reset: false, needsNewline: false }
+    );
   }
 }
 

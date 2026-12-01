@@ -30,15 +30,12 @@ import {
   derivedKey,
   generatedKind,
   homeKind,
-  keptStateKind,
-  notices,
   read,
   readDerivedIn,
   readLines,
   refuseDerived,
   rest,
   rested,
-  setAside,
   sha256Hex,
   stateKind,
   stateLog,
@@ -48,7 +45,6 @@ import {
   writeState,
   type StatePath,
   type DerivedDir,
-  type Stored,
   type StoredFile,
   type GeneratedFile,
 } from "../src/kinds.ts";
@@ -64,11 +60,7 @@ const taskKind = stateKind({
   schema,
   segments: (id: string) => ["tasks", `${id}.json`],
 });
-const trustKind = keptStateKind({
-  place: () => "Route trust",
-  schema,
-  segments: () => ["route-trust.json"],
-});
+
 const settingsKind = homeKind({
   place: (owner: string) => `Settings for ${owner}`,
   schema,
@@ -164,37 +156,7 @@ test("a kind mints its own path under its root, and refuses a segment that would
     );
 });
 
-// Mutant: in `policyOf`, drop `blobRoot: file.machine.blobs` and, in `refuse`, send a discard with
-// no `blobRoot` straight to `rmSync` (the code before ST1): the bytes are gone and no blob rests.
-test("a state kind that names no blob root still keeps the bytes it sets aside", () => {
-  const file = taskKind.in(machine, "a");
-  writeState(file, '{"name":"a"}');
-  expect(read(file)).toMatchObject({ kind: "ok", value: { name: "a" } });
-  writeState(file, "{ torn");
-  const result: Stored<{ name: string }> = read(file);
-  expect(result).toMatchObject({ kind: "set-aside", blob: blob("{ torn") });
-  expect(existsSync(file.path)).toBe(false);
-  expect(readFileSync(blob("{ torn"), "utf8")).toBe("{ torn");
-  expect(notices(machine)).toMatchObject([
-    { class: "discard", place: "Task a", path: file.path, sha256: sha256Hex("{ torn") },
-  ]);
-  expect(read(file)).toEqual({ kind: "missing" });
-  // An owner's refusal (another epoch, a person's clear) goes through the same door.
-  writeState(file, '{"name":"stale"}');
-  expect(setAside(file, "another epoch")).toMatchObject({
-    kind: "set-aside",
-    blob: blob('{"name":"stale"}'),
-  });
-  expect(setAside(file, "another epoch")).toEqual({ kind: "missing" });
-  expect(notices(machine)).toHaveLength(2);
-});
-
-test("a kept-state kind and a home kind are never set aside", () => {
-  const trust = trustKind.in(machine);
-  writeState(trust, "{ torn");
-  expect(read(trust)).toMatchObject({ kind: "kept" });
-  expect(readFileSync(trust.path, "utf8")).toBe("{ torn");
-
+test("an authored file is refused in place and keeps its write safety net", () => {
   const home = machine.home({ tier: "firm", root: join(root, "Firm") });
   const settings = settingsKind.in(home, "pipes");
   expect(writeHome(settings, "{ torn", null)).toMatchObject({ ok: true, priorSha256: null });
@@ -210,7 +172,6 @@ test("a kept-state kind and a home kind are never set aside", () => {
     priorBlob: blob("{ torn"),
   });
   expect(read(settings)).toMatchObject({ kind: "ok", value: { name: "a" } });
-  expect(notices(machine).map((n) => n.class)).toEqual(["keep", "keep"]);
 });
 
 test("an async diagnostic tail creates its file asynchronously and keeps the newest lines across batches", async () => {
@@ -222,7 +183,6 @@ test("an async diagnostic tail creates its file asynchronously and keeps the new
   expect(readLines(log)).toEqual({
     kind: "ok",
     values: [{ name: "c" }, { name: "d" }, { name: "e" }],
-    skipped: 0,
   });
 });
 
@@ -245,8 +205,7 @@ test("a state log decodes per line, and a derived folder is read and written by 
   appendLine(log, { name: "b" });
   expect(readLines(log)).toEqual({
     kind: "ok",
-    values: [{ name: "a" }, { name: "b" }],
-    skipped: 1,
+    values: [],
   });
 
   const key = derivedKey("source", "producer/1");
@@ -260,9 +219,9 @@ test("a state log decodes per line, and a derived folder is read and written by 
     expect(readDerivedIn(dir, key)).toMatchObject({ path: written.path });
     refuseDerived(dir, written, "does not decode");
   }
-  // In machine state a refused derived file is set aside; in a home it is kept for its writer.
+  // In machine state a refused derived file is removed; in a home it stays for its writer.
   expect(readDerivedIn(here, key)).toBeNull();
-  expect(readFileSync(blob("pages"), "utf8")).toBe("pages");
+  expect(existsSync(blob("pages"))).toBe(false);
   expect(readDerivedIn(shared, key)?.bytes.toString()).toBe("pages");
 });
 
@@ -273,15 +232,6 @@ test("the blob store has one writer, and reads back only bytes that match their 
   writeFileSync(path, "tampered");
   expect(rested(machine, sha256)).toEqual({ kind: "corrupt" });
   expect(rested(machine, "../../etc")).toEqual({ kind: "corrupt" });
-});
-
-test("a caller without a keep check cannot overwrite a decision without preserving its bytes", () => {
-  const file = trustKind.in(machine);
-  const prior = "{ unreadable decision";
-  writeState(file, prior);
-  read(file);
-  writeState(file, JSON.stringify({ name: "replacement" }));
-  expect(rested(machine, sha256Hex(prior))).toEqual({ kind: "ok", bytes: Buffer.from(prior) });
 });
 
 /** Typechecked only: never called. */
@@ -341,10 +291,6 @@ export function witness(bare: string): readonly unknown[] {
   writeState(authored, "{}");
   // @ts-expect-error a state file never reaches the home write door
   writeHome(state, "{}", null);
-  // @ts-expect-error a home file is never set aside
-  setAside(authored, "stale");
-  // @ts-expect-error a kept-state file is never set aside
-  setAside(trustKind.in(machine), "stale");
   // @ts-expect-error a kind and a separately made path cannot be paired by hand
   read({ ...state, path: bare });
   // @ts-expect-error a home path is not a state path

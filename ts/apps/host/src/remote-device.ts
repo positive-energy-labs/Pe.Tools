@@ -1,25 +1,24 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { z } from "zod";
-import {
-  deviceSessionSchema,
-  type DeviceSession,
-  type DeviceTransport,
-  type Pairing,
-} from "@pe/host-contracts/pe-api";
+import { deviceSessionSchema, type DeviceTransport, type Pairing } from "@pe/host-contracts/pe-api";
 import { read as readFile, writeState, stateKind, type StoredFile } from "@pe/host-contracts/kinds";
 import { Refused } from "@pe/host-internal/refused";
 import { hostOwnership } from "./host-ownership.ts";
 
-// The stored row decoder drops retired thread bindings and keeps the device credential.
 const persistedSchema = z.strictObject({
   environmentId: z.uuid(),
-  sessions: z.array(deviceSessionSchema.strip().extend({ digest: z.string() })),
+  sessions: z.array(deviceSessionSchema.strict().extend({ digest: z.string() })),
+});
+const emptyDevices = (): z.infer<typeof persistedSchema> => ({
+  environmentId: randomUUID(),
+  sessions: [],
 });
 export const devicesKind = stateKind({
   schema: persistedSchema,
   place: (_service: string) => "Paired devices",
   segments: (service: string) => [service, "devices.json"],
+  empty: emptyDevices,
 });
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -37,13 +36,8 @@ export function createDevices(
   file?: StoredFile<z.infer<typeof persistedSchema>, "state">,
   now = () => Date.now(),
 ) {
-  // Machine state (ADR 0039): a store that does not decode is discarded with a notice, the host
-  // starts as a new environment, and every device pairs once more.
   const read = file ? readFile(file) : null;
-  let state =
-    read?.kind === "ok"
-      ? read.value
-      : { environmentId: randomUUID(), sessions: [] as Array<DeviceSession & { digest: string }> };
+  let state = read?.kind === "ok" ? read.value : emptyDevices();
   let pending: (Pairing & { digest: string; attempts: number }) | undefined;
   const save = (next: typeof state) => {
     if (file) writeState(file, JSON.stringify(next));

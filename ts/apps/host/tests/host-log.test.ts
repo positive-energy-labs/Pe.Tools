@@ -45,7 +45,7 @@ test("retention drops whole old segments; a cursor below the floor reads as a ga
   ).toBe(40);
 });
 
-test("a torn last line from a crash is skipped, not fatal", async () => {
+test("a torn history segment resets to a cursor gap and recording continues", async () => {
   const path = dir();
   const log = new HostLog(stateFixture(path), Date.now);
   log.append(opened(1));
@@ -53,14 +53,12 @@ test("a torn last line from a crash is skipped, not fatal", async () => {
   appendFileSync(join(path, readdirSync(path)[0]!), '{"id":2,"at":"2026');
   const reopened = new HostLog(stateFixture(path), Date.now);
   expect(reopened.last).toBe(1);
-  expect(reopened.read(0).entries.map((e) => e.id)).toEqual([1]);
+  expect(reopened.read(0)).toEqual({ gap: true, entries: [] });
   reopened.append(opened(2));
-  expect(new HostLog(stateFixture(path), Date.now).read(0).entries.map((e) => e.id)).toEqual([
-    1, 2,
-  ]);
+  expect(new HostLog(stateFixture(path), Date.now).read(0).entries.map((e) => e.id)).toEqual([2]);
 });
 
-test("a retired conversation entry is skipped without reusing its host log id", async () => {
+test("a retired conversation segment is cleared without reusing its host log id", async () => {
   const path = dir();
   const log = new HostLog(stateFixture(path), Date.now);
   const { at } = log.append(opened(1));
@@ -76,6 +74,6 @@ test("a retired conversation entry is skipped without reusing its host log id", 
   };
   appendFileSync(join(path, readdirSync(path)[0]!), JSON.stringify(legacy) + "\n");
   const reopened = new HostLog(stateFixture(path), Date.now);
-  expect(reopened.read(0).entries.map((entry) => entry.id)).toEqual([1]);
+  expect(reopened.read(0)).toEqual({ gap: true, entries: [] });
   expect(reopened.append(opened(3)).id).toBe(3);
 });

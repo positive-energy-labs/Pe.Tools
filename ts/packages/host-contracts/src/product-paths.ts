@@ -11,12 +11,13 @@
 import { execFile, execFileSync } from "node:child_process";
 import { lstat, stat, realpath } from "node:fs/promises";
 import { promisify } from "node:util";
-import { lstatSync, readFileSync, statSync, realpathSync } from "node:fs";
+import { lstatSync, statSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, isAbsolute, sep } from "node:path";
 import { productIdentity, productPathNames } from "./contracts/product.ts";
 import manifest from "../../../../product.payloads.json" with { type: "json" };
 import { homesConfigSchema, type HomesConfig } from "./homes-config.ts";
+import { read, stateKind, type StoredFile } from "./kinds.ts";
 export {
   homesConfigSchema,
   homesStatusSchema,
@@ -52,43 +53,32 @@ export function insideTestRoot(path: string): string {
   return path;
 }
 
-let homesConfigFile: string | undefined;
+export const homesConfigKind = stateKind({
+  schema: homesConfigSchema,
+  place: () => "Content homes",
+  segments: () => [productPathNames.homesConfigFileName],
+  empty: () => ({}),
+});
+let homesConfigFile: StoredFile<HomesConfig, "state"> | undefined;
 
 /**
  * Name this process's `state\homes.json`. `productRoot` calls it once it knows the state root, so
  * every process that knows its owner reads the same file; before that, no file is read.
  */
-export function useHomesConfig(path: string | undefined): void {
-  homesConfigFile = path;
+export function useHomesConfig(file: typeof homesConfigFile): typeof homesConfigFile {
+  if (file) insideTestRoot(file.path);
+  const previous = homesConfigFile;
+  homesConfigFile = file;
+  return previous;
 }
-export const homesConfigPath = (): string | undefined => homesConfigFile;
+export const homesConfigPath = (): string | undefined => homesConfigFile?.path;
 
 /**
- * The file's values, read on every call (a write from Settings applies at the next read). Absent is
- * `{}`. A file that does not parse is not used, and `error` says why; Settings shows it and its write
- * replaces it.
+ * The file's current values, read on every call so a write from Settings applies at the next read.
  */
-export function readHomesConfig(): { config: HomesConfig; error: string | null } {
-  if (!homesConfigFile) return { config: {}, error: null };
-  let text: string;
-  try {
-    text = readFileSync(insideTestRoot(homesConfigFile), "utf8");
-  } catch (error) {
-    return missingHomePath(error)
-      ? { config: {}, error: null }
-      : { config: {}, error: String(error) };
-  }
-  try {
-    const parsed = homesConfigSchema.safeParse(JSON.parse(text.replace(/^\uFEFF/, "")));
-    return parsed.success
-      ? { config: parsed.data, error: null }
-      : {
-          config: {},
-          error: `${homesConfigFile} is not {"firm"?: path, "user"?: path}: ${parsed.error.message}`,
-        };
-  } catch (error) {
-    return { config: {}, error: `${homesConfigFile} is not JSON: ${String(error)}` };
-  }
+export function readHomesConfig(): HomesConfig {
+  const stored = homesConfigFile && read(homesConfigFile);
+  return stored?.kind === "ok" ? stored.value : {};
 }
 
 /** The path a dev run or a person named for a tier, and how: the override, then homes.json. Null: use the default. */
@@ -99,7 +89,7 @@ export function toldHome(
     tier === "user" ? productPathNames.productHomeVariable : productPathNames.sharedRootVariable;
   const env = process.env[variable]?.trim();
   if (env) return { path: resolve(env), found: "override" };
-  const chosen = readHomesConfig().config[tier];
+  const chosen = readHomesConfig()[tier];
   return chosen ? { path: resolve(chosen), found: "config" } : null;
 }
 

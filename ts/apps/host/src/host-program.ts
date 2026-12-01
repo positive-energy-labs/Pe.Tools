@@ -25,7 +25,7 @@ import {
 } from "./pe-routes.ts";
 
 import { createHash } from "node:crypto";
-import { note, type StateDirectory } from "@pe/host-contracts/kinds";
+import { type StateDirectory } from "@pe/host-contracts/kinds";
 import type { ReceiptStamp } from "@pe/agent-contracts";
 import { HostInputContext } from "./input-context.ts";
 import {
@@ -145,23 +145,14 @@ export const hostInputs = (stamp: ReceiptStamp | null, selection: HostInputSelec
       "history",
     );
     const directory = storage.path;
-    // Automatic capture is ancillary to live input: a store that cannot open stops recording before
-    // its first taking, not the host. That now covers every writer error, so a `takings.jsonl` line
-    // torn by a crash (`recording.tamper`) no longer fails host start (ADR 0039: nothing stops the
-    // host). The bundle is never opened for writing and its bytes stay, so tamper stays strict as
-    // evidence; the stop is one notice, de-duplicated by the bundle's path. An explicit
-    // `--recording` read above still fails on the same problems, because that is what was asked for.
+    // Recording is ancillary to live input. A store that cannot open must leave the host usable.
     const lane = yield* openRecordingWriter(storage, identity, bounds).pipe(
       Effect.map((writer): HostInputLane => ({ kind: "live", captureStore: writer })),
       Effect.catch((error) =>
         Effect.sync((): HostInputLane => {
-          note(hostState(), {
-            class: "keep",
-            place: "Recording history",
-            path: directory,
-            sha256: null,
-            reason: `Recording is off for this build (${error.problem}): ${error.message}`,
-          });
+          console.warn(
+            `Recording is off for this build (${error.problem}) at ${directory}: ${error.message}`,
+          );
           return {
             kind: "live",
             captureSetup: {

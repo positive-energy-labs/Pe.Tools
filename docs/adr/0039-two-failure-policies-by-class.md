@@ -1,5 +1,7 @@
 # 0039: Two failure policies, by class
 
+**2026-12-01 amendment.** Machine-owned state uses its current decoder. A refused file resets to its empty state and emits one host log line. This supersedes the discard notice and set-aside provisions below. Authored files and engine-owned files retain their own boundaries. See the [homes ledger](../features/homes/LEDGER.md).
+
 Date: 2026-11-11. Status: accepted, not built. Source: kaitpw's ruling in the homes muse; the helper shape comes from the kernel purger and implementor forks. Evidence: `.artifacts/runs/homes-crusade-20261111/muse/` (`R1-dotnet-storage.md`, `R2-ts-storage.md`, `round3/purger.md`, `round3/implementor.md`). Extends [ADR 0033](0033-one-host-read-graph-history-is-host-publication.md) rule 5 and [ADR 0026](0026-one-route-shell.md) D4. See the [homes ledger](../features/homes/LEDGER.md) for the retained decisions and open work.
 
 ## Context

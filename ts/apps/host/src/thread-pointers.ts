@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
-  keptStateKind,
+  stateKind,
   read,
   writeState,
   type StateRoot,
@@ -59,10 +59,11 @@ const pointer = z.object({
   at: z.string(),
 });
 
-const pointerStore = keptStateKind({
+const pointerStore = stateKind({
   place: () => "Thread pointers",
   schema: z.record(z.string(), z.array(pointer)),
   segments: () => ["thread-pointers.json"],
+  empty: () => ({}),
 });
 
 export function openThreadPointers(
@@ -82,7 +83,6 @@ export function openThreadPointers(
     return current(id);
   };
   const set = (id: string, next: z.output<typeof pointer>[]) => {
-    if (saved.kind === "kept") throw Error("Thread pointers are unreadable. Their file was kept.");
     writeState(file, JSON.stringify(Object.fromEntries([...rows, [id, next]])));
     rows.set(id, next);
     const value = current(id);

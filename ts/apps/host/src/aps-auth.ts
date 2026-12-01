@@ -2,7 +2,6 @@ import { stateSegments } from "@pe/host-contracts/service-identity";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { dirname } from "node:path";
 import { Effect, FileSystem, Schema, Semaphore } from "effect";
 import { HttpBody, HttpClient, UrlParams } from "effect/http";
 import {
@@ -13,18 +12,13 @@ import {
   type ApsTokenRequest,
   type ApsTokenResult,
 } from "@pe/host-contracts/operation-types";
-import { setAside, stateKind } from "@pe/host-contracts/kinds";
+import { read, resetState, stateKind, writeState } from "@pe/host-contracts/kinds";
 import { z } from "zod";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { runHostChild } from "@pe/host-internal/host-child";
 import { hostState } from "./host-ownership.ts";
 
 const APS_AUTH_BASE_URL = "https://developer.api.autodesk.com/authentication/v2";
-const tokensKind = stateKind({
-  place: () => "Autodesk sign-in",
-  schema: z.unknown(),
-  segments: () => stateSegments("apsTokens"),
-});
 const CALLBACK_PORT = 8080;
 const CALLBACK_URI = `http://localhost:${CALLBACK_PORT}/api/aps/callback/oauth`;
 const EXPIRATION_BUFFER_SECONDS = 60;
@@ -53,22 +47,27 @@ type ApsCredentials = {
 const persistedTokenRecordSchema = Schema.Struct({
   accessToken: Schema.String,
   expiresAtUtc: Schema.String,
-  refreshToken: Schema.optional(Schema.String),
+  refreshToken: Schema.String,
 });
 
-type PersistedTokenRecord = Schema.Schema.Type<typeof persistedTokenRecordSchema> & {
-  readonly refreshToken: string;
-};
+type PersistedTokenRecord = Schema.Schema.Type<typeof persistedTokenRecordSchema>;
 
-const persistedTokenFileSchema = Schema.Struct({
-  entries: Schema.optional(
-    Schema.Array(
-      Schema.Struct({
-        key: Schema.optional(Schema.String),
-        protectedPayload: Schema.optional(Schema.String),
-      }),
-    ),
-  ),
+const emptyTokens = () => ({ entries: [] });
+const tokensKind = stateKind({
+  place: () => "Autodesk sign-in",
+  schema: z.strictObject({
+    entries: z.array(z.strictObject({ key: z.string().min(1), protectedPayload: z.base64() })),
+  }),
+  segments: () => stateSegments("apsTokens"),
+  empty: emptyTokens,
+});
+const credentialsKind = stateKind({
+  place: () => "Autodesk client configuration",
+  schema: z.strictObject({
+    ApsWebClientId1: z.string().trim().min(1),
+    ApsWebClientSecret1: z.string().trim().optional(),
+  }),
+  segments: () => stateSegments("apsCredentials"),
 });
 
 type ApsTokenResponse = {
@@ -409,34 +408,16 @@ const readApsCredentials = Effect.fnUntraced(function* (
   operationKey: string,
   requireSecret: boolean,
 ) {
-  const settingsPath = apsCredentialsPath();
-  const fs = yield* FileSystem.FileSystem;
-  const contentResult = yield* Effect.result(fs.readFileString(settingsPath));
-  if (contentResult._tag === "Failure")
+  const file = credentialsKind.in(hostState());
+  const settingsPath = file.path;
+  const settings = read(file);
+  if (settings.kind !== "ok")
     return yield* Effect.fail(
       new LocalOpError(operationKey, `APS settings were not found at '${settingsPath}'.`),
     );
 
-  const settings = yield* Effect.try({
-    try: () => JSON.parse(contentResult.success) as Record<string, unknown>,
-    catch: (error) =>
-      new LocalOpError(
-        operationKey,
-        `Failed to read APS settings from '${settingsPath}': ${errorMessage(error)}`,
-      ),
-  });
-  const clientId =
-    typeof settings.ApsWebClientId1 === "string" && settings.ApsWebClientId1.trim()
-      ? settings.ApsWebClientId1.trim()
-      : null;
-  if (!clientId)
-    return yield* Effect.fail(
-      new LocalOpError(operationKey, `ApsWebClientId1 is not configured in '${settingsPath}'.`),
-    );
-  const clientSecret =
-    typeof settings.ApsWebClientSecret1 === "string" && settings.ApsWebClientSecret1.trim()
-      ? settings.ApsWebClientSecret1.trim()
-      : null;
+  const clientId = settings.value.ApsWebClientId1;
+  const clientSecret = settings.value.ApsWebClientSecret1 || null;
   if (requireSecret && !clientSecret)
     return yield* Effect.fail(
       new LocalOpError(
@@ -446,10 +427,6 @@ const readApsCredentials = Effect.fnUntraced(function* (
     );
   return { clientId, clientSecret } satisfies ApsCredentials;
 });
-
-function apsCredentialsPath(): string {
-  return hostState().apsCredentials;
-}
 
 const loadPersistedToken = Effect.fnUntraced(function* (key: string) {
   const map = yield* loadPersistedTokenMap();
@@ -470,50 +447,29 @@ const deletePersistedTokensByClientId = Effect.fnUntraced(function* (clientId: s
 });
 
 const loadPersistedTokenMap = Effect.fnUntraced(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const fileResult = yield* Effect.result(fs.readFileString(hostState().apsTokens));
-  if (fileResult._tag === "Failure" || !fileResult.success.trim())
-    return new Map<string, PersistedTokenRecord>();
-
-  const file = yield* Effect.try({
-    try: () => JSON.parse(fileResult.success) as unknown,
-    catch: (error) => new LocalOpError("aps.auth.token", errorMessage(error)),
-  }).pipe(
-    Effect.flatMap((parsed) => Schema.decodeUnknownEffect(persistedTokenFileSchema)(parsed)),
-    // `tokens.json` is `discard` (MAP decision log 92bdf2df): tokens that do not decode are
-    // deleted with one notice, and the person signs in to Autodesk again. Before this the read
-    // refused on every call until someone deleted the file by hand.
-    Effect.catch((error) =>
-      Effect.sync(() => {
-        setAside(tokensKind.in(hostState()), errorMessage(error));
-        return null;
-      }),
-    ),
-  );
+  const file = tokensKind.in(hostState());
+  const stored = read(file);
   const map = new Map<string, PersistedTokenRecord>();
-  for (const entry of file?.entries ?? []) {
-    if (!entry.key || !entry.protectedPayload) continue;
+  for (const entry of stored.kind === "ok" ? stored.value.entries : []) {
     const record = yield* Effect.result(unprotectUserSecret(entry.protectedPayload));
-    if (record._tag !== "Success") continue;
-    const parsed = parsePersistedTokenRecord(record.success);
-    if (parsed) map.set(entry.key, parsed);
+    const token =
+      record._tag === "Success"
+        ? yield* Schema.decodeUnknownEffect(Schema.fromJsonString(persistedTokenRecordSchema))(
+            record.success,
+          ).pipe(Effect.option)
+        : null;
+    if (token?._tag !== "Some") {
+      resetState(
+        file.path,
+        "Autodesk sign-in token could not be decoded",
+        JSON.stringify(emptyTokens()),
+      );
+      return new Map<string, PersistedTokenRecord>();
+    }
+    map.set(entry.key, token.value);
   }
   return map;
 });
-
-function parsePersistedTokenRecord(value: string): PersistedTokenRecord | null {
-  try {
-    const parsed = Schema.decodeUnknownSync(persistedTokenRecordSchema)(JSON.parse(value));
-    return {
-      accessToken: parsed.accessToken,
-      expiresAtUtc: parsed.expiresAtUtc,
-      refreshToken: parsed.refreshToken ?? "",
-    };
-  } catch (error) {
-    console.warn("ts/apps/host/src/aps-auth.ts: fallback after failure", error);
-    return null;
-  }
-}
 
 const writePersistedTokenMap = Effect.fnUntraced(function* (
   map: ReadonlyMap<string, PersistedTokenRecord>,
@@ -527,13 +483,10 @@ const writePersistedTokenMap = Effect.fnUntraced(function* (
         ),
       ),
   );
-  const fs = yield* FileSystem.FileSystem;
-  yield* fs
-    .makeDirectory(dirname(hostState().apsTokens), { recursive: true })
-    .pipe(Effect.mapError((error) => new LocalOpError("aps.auth.token", error.message)));
-  yield* fs
-    .writeFileString(hostState().apsTokens, `${JSON.stringify({ entries }, null, 2)}\n`)
-    .pipe(Effect.mapError((error) => new LocalOpError("aps.auth.token", error.message)));
+  yield* Effect.try({
+    try: () => writeState(tokensKind.in(hostState()), JSON.stringify({ entries })),
+    catch: (error) => new LocalOpError("aps.auth.token", errorMessage(error)),
+  });
 });
 
 const protectUserSecret = Effect.fnUntraced(function* (plainText: string) {

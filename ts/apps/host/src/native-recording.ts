@@ -24,12 +24,23 @@ import { writeArtifact } from "./page-artifacts.ts";
 import { randomUUID, createHash } from "node:crypto";
 import { appendFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { writeState, stateKind, type StateDirectory } from "@pe/host-contracts/kinds";
+import {
+  readState,
+  resetState,
+  writeState,
+  stateKind,
+  type StateDirectory,
+} from "@pe/host-contracts/kinds";
 import { z } from "zod";
 const recordingMetadataKind = stateKind({
   schema: z.unknown(),
   place: (_folder: string, _id: string) => "Recording metadata",
   segments: (folder: string, id: string) => [folder, `${id}.json`],
+});
+const recordingFile = stateKind<unknown, readonly string[]>({
+  schema: z.unknown(),
+  place: () => "Recording file",
+  segments: (...parts: string[]) => parts,
 });
 import { Clock, Effect, Exit, Schema } from "effect";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
@@ -75,14 +86,14 @@ const loadBundle = Effect.fn("Recording.load")(function* (
   dir: string,
   identity: RecordingIdentity,
   bounds: RecordingBounds,
-  create: boolean,
+  storage?: StateDirectory,
 ) {
   const manifestPath = join(dir, "manifest.json");
   const takingsPath = join(dir, "takings.jsonl");
   const observations = join(dir, "observations");
   const manifest = { version: FORMAT, ...identity } as const;
   // Every file's size is checked against the bound before it is loaded.
-  const bounded = (path: string, fallback: string | null) =>
+  const sizeOf = (path: string) =>
     io(() =>
       stat(path).then(
         (found) => found.size,
@@ -90,19 +101,46 @@ const loadBundle = Effect.fn("Recording.load")(function* (
       ),
     ).pipe(
       Effect.flatMap((size) =>
-        size === null
-          ? Effect.succeed(fallback)
-          : size > bounds.maxBytes
-            ? Effect.fail(refuse("full", `${path} exceeds the recording bound`, 507))
-            : io(() => readFile(path, "utf8")),
+        size !== null && size > bounds.maxBytes
+          ? Effect.fail(refuse("full", `${path} exceeds the recording bound`, 507))
+          : Effect.succeed(size),
       ),
     );
-  const existing = yield* bounded(manifestPath, null);
+  const bounded = (path: string, fallback: string | null) =>
+    sizeOf(path).pipe(
+      Effect.flatMap((size) =>
+        size === null ? Effect.succeed(fallback) : io(() => readFile(path, "utf8")),
+      ),
+    );
+  const readMetadata = <A>(folder: string, id: string, decode: (text: string) => A) => {
+    if (!storage) return Effect.succeed(undefined);
+    const { path } = recordingMetadataKind.in(storage, folder, id);
+    return sizeOf(path).pipe(
+      Effect.map(() => readState(path, (bytes) => decode(bytes.toString("utf8")))),
+    );
+  };
+  const sameIdentity = (found: RecordingIdentity) =>
+    found.build === identity.build && found.catalog === identity.catalog;
+  if (storage) {
+    yield* sizeOf(manifestPath);
+    yield* sizeOf(takingsPath);
+  }
+  const existing = storage
+    ? (readState(recordingFile.in(storage, "manifest.json").path, (bytes) => {
+        const text = bytes.toString("utf8");
+        const found = Schema.decodeUnknownSync(Schema.fromJsonString(manifestSchema))(text);
+        if (found.build !== identity.build || found.catalog !== identity.catalog)
+          throw Error("Recording belongs to another build or catalog");
+        return text;
+      }) ?? null)
+    : yield* bounded(manifestPath, null);
   if (existing === null) {
-    if (!create) return yield* refuse("missing", `No recording bundle at ${dir}`, 404);
+    if (!storage) return yield* refuse("missing", `No recording bundle at ${dir}`, 404);
     yield* io(() => mkdir(observations, { recursive: true }));
-    yield* io(() => writeFile(manifestPath, JSON.stringify(manifest)));
-  } else {
+    yield* io(async () =>
+      writeState(recordingFile.in(storage, "manifest.json"), JSON.stringify(manifest)),
+    );
+  } else if (!storage) {
     const format = yield* Schema.decodeUnknownEffect(
       Schema.fromJsonString(Schema.Struct({ version: Schema.Json })),
     )(existing).pipe(Effect.mapError(() => refuse("tamper", "Recording manifest is damaged")));
@@ -121,21 +159,52 @@ const loadBundle = Effect.fn("Recording.load")(function* (
         `Recording was made by build ${found.build} against another catalog; it cannot answer this host`,
       );
   }
-  const text = (yield* bounded(takingsPath, "")) ?? "";
-  const takings: Taking[] = [];
-  for (const line of text.split("\n").filter((line) => line.trim()))
-    takings.push(
-      yield* Schema.decodeUnknownEffect(Schema.fromJsonString(takingSchema))(line).pipe(
-        Effect.mapError(() => refuse("tamper", "Recording takings are damaged")),
-      ),
-    );
+  const decodeTakings = (text: string) => ({
+    text,
+    takings: text
+      .split("\n")
+      .filter((line) => line.trim())
+      .map((line) => Schema.decodeUnknownSync(Schema.fromJsonString(takingSchema))(line)),
+  });
+  const { text, takings: loadedTakings } = storage
+    ? (readState(
+        recordingFile.in(storage, "takings.jsonl").path,
+        (bytes) => decodeTakings(bytes.toString("utf8")),
+        () => ({ bytes: "", value: { text: "", takings: [] } }),
+      ) ?? { text: "", takings: [] })
+    : yield* bounded(takingsPath, "").pipe(
+        Effect.flatMap((value) =>
+          Effect.try({
+            try: () => decodeTakings(value ?? ""),
+            catch: () => refuse("tamper", "Recording takings are damaged"),
+          }),
+        ),
+      );
   const stored = new Set<string>();
-  let used = Buffer.byteLength(text) + Buffer.byteLength(JSON.stringify(manifest));
+  const manifestBytes = Buffer.byteLength(JSON.stringify(manifest));
+  let used = Buffer.byteLength(text) + manifestBytes;
+  let takings = loadedTakings;
   for (const taking of takings) {
     const sha = observationOf(taking);
     if (sha !== null && !stored.has(sha)) {
+      const observation = yield* io(() =>
+        stat(join(observations, `${sha}.json`)).catch((error: unknown) =>
+          storage && missing(error) ? null : Promise.reject(error),
+        ),
+      );
+      if (!observation && storage) {
+        resetState(
+          recordingFile.in(storage, "takings.jsonl").path,
+          "Recording references a missing observation",
+          "",
+        );
+        takings = [];
+        stored.clear();
+        used = manifestBytes;
+        break;
+      }
       stored.add(sha);
-      used += (yield* io(() => stat(join(observations, `${sha}.json`)))).size;
+      used += observation?.size ?? 0;
     }
   }
   // A crash between the blob and taking append must not recover uncharged disk capacity.
@@ -182,14 +251,19 @@ const loadBundle = Effect.fn("Recording.load")(function* (
   }
   if (used > bounds.maxBytes || takings.length > bounds.maxTakings)
     return yield* refuse("full", "Recording exceeds its bounds", 507);
-  const marker = yield* bounded(join(dir, TRUNCATION), null);
-  const truncation =
-    marker === null
-      ? null
-      : yield* Effect.try({
-          try: () => truncationSchema.parse(JSON.parse(marker)),
-          catch: () => refuse("tamper", "Recording truncation marker is damaged"),
-        });
+  const decodeTruncation = (text: string) => truncationSchema.parse(JSON.parse(text));
+  const truncation = storage
+    ? (readState(recordingFile.in(storage, TRUNCATION).path, (bytes) =>
+        decodeTruncation(bytes.toString("utf8")),
+      ) ?? null)
+    : yield* bounded(join(dir, TRUNCATION), null).pipe(
+        Effect.flatMap((marker) =>
+          Effect.try({
+            try: () => (marker === null ? null : decodeTruncation(marker)),
+            catch: () => refuse("tamper", "Recording truncation marker is damaged"),
+          }),
+        ),
+      );
   const reader: RecordingReader = {
     identity,
     takingCursor: () => takings.length,
@@ -200,16 +274,23 @@ const loadBundle = Effect.fn("Recording.load")(function* (
         const name = yield* Schema.decodeUnknownEffect(recordingPointIdSchema)(id).pipe(
           Effect.mapError(() => refuse("point", "Point id is not host minted")),
         );
+        if (storage) {
+          const point = yield* readMetadata("points", name, (text) => {
+            const point = Schema.decodeUnknownSync(Schema.fromJsonString(recordingPointSchema))(
+              text,
+            );
+            if (point.id !== name || !sameIdentity(point.identity))
+              throw Error("Point belongs to another build, catalog or name");
+            return point;
+          });
+          return point ?? (yield* refuse("point", "No such recording point"));
+        }
         const text = yield* bounded(join(dir, "points", `${name}.json`), null);
         if (text === null) return yield* refuse("point", "No such recording point");
         const point = yield* Schema.decodeUnknownEffect(
           Schema.fromJsonString(recordingPointSchema),
         )(text).pipe(Effect.mapError(() => refuse("tamper", "Point metadata is damaged")));
-        if (
-          point.id !== name ||
-          point.identity.build !== identity.build ||
-          point.identity.catalog !== identity.catalog
-        )
+        if (point.id !== name || !sameIdentity(point.identity))
           return yield* refuse("mismatch", "Point belongs to another build, catalog or name");
         return point;
       }),
@@ -220,6 +301,16 @@ const loadBundle = Effect.fn("Recording.load")(function* (
     observation: Effect.fn("Recording.observation")(function* (taking: Taking) {
       const sha = observationOf(taking);
       if (sha === null) return yield* refuse("miss", "This taking holds no observation");
+      if (storage) {
+        const value = yield* readMetadata("observations", sha, (text) => {
+          if (observationSha(taking.input.kind, taking.outputVersion, text) !== sha)
+            throw Error("Observation hash does not match its address");
+          return Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(text);
+        });
+        if (value !== undefined) return value;
+        stored.delete(sha);
+        return yield* refuse("miss", "No such observation");
+      }
       const bytes = (yield* bounded(join(observations, `${sha}.json`), null)) ?? "";
       if (observationSha(taking.input.kind, taking.outputVersion, bytes) !== sha)
         return yield* refuse("tamper", `Observation ${sha} does not hash to its name`);
@@ -241,23 +332,27 @@ const loadBundle = Effect.fn("Recording.load")(function* (
         const name = yield* Schema.decodeUnknownEffect(readSetIdName)(id).pipe(
           Effect.mapError(() => refuse("context", "Read-set id is not host minted")),
         );
-        const text = yield* bounded(join(dir, READ_SETS, `${name}.json`), null);
-        if (text === null) return yield* refuse("context", `No read set ${name} in this recording`);
-        const record = yield* Schema.decodeUnknownEffect(
-          Schema.fromJsonString(readSetRecordSchema),
-        )(text).pipe(
-          Effect.mapError(() =>
-            refuse(
-              "tamper",
-              `Read set ${name} is damaged or retired; record it again. Recording bytes were not changed.`,
-            ),
-          ),
-        );
-        if (
-          record.id !== name ||
-          record.identity.build !== identity.build ||
-          record.identity.catalog !== identity.catalog
-        )
+        const codec = Schema.fromJsonString(readSetRecordSchema);
+        const record = storage
+          ? yield* readMetadata(READ_SETS, name, (text) => {
+              const record = Schema.decodeUnknownSync(codec)(text);
+              if (record.id !== name || !sameIdentity(record.identity))
+                throw Error("Read set belongs to another build, catalog or name");
+              return record;
+            })
+          : yield* bounded(join(dir, READ_SETS, `${name}.json`), null).pipe(
+              Effect.flatMap((text) =>
+                text === null
+                  ? Effect.succeed(undefined)
+                  : Schema.decodeUnknownEffect(codec)(text).pipe(
+                      Effect.mapError(() =>
+                        refuse("tamper", `Read set ${name} is damaged or retired`),
+                      ),
+                    ),
+              ),
+            );
+        if (!record) return yield* refuse("context", `No read set ${name} in this recording`);
+        if (record.id !== name || !sameIdentity(record.identity))
           return yield* refuse("mismatch", `Read set ${name} belongs to another build or name`);
         const seen = new Set<string>();
         for (const entry of record.inputs) {
@@ -289,7 +384,7 @@ export const openRecordingReader = (
   identity: RecordingIdentity,
   bounds: RecordingBounds,
 ): Effect.Effect<RecordingReader, InvalidRead> =>
-  loadBundle(dir, identity, bounds, false).pipe(Effect.map((bundle) => bundle.reader));
+  loadBundle(dir, identity, bounds).pipe(Effect.map((bundle) => bundle.reader));
 
 /** Opens or creates the bundle capture appends to, under the same identity and bounds checks. */
 export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
@@ -302,7 +397,7 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
     dir,
     identity,
     bounds,
-    true,
+    storage,
   );
   let used = loaded.used;
   let attempts = 0;

@@ -1,5 +1,7 @@
 # Recover stored state without manual file deletion
 
+**2026-12-01 amendment.** The current empty state replaces unreadable machine-owned files. The host records the path and reason once in its log. This supersedes the prior-byte copy and notice feed below. The journal and installer still refuse replay when the prior result is unknown. See the [homes ledger](../features/homes/LEDGER.md).
+
 Date: 2026-11-12. This clarifies the recovery policy in [ADR 0039](0039-two-failure-policies-by-class.md).
 
 ## Context

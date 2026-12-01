@@ -14,7 +14,7 @@ import {
 import {
   read as readFile,
   writeState,
-  keptStateKind,
+  stateKind,
   type StateRoot,
   type StoredFile,
 } from "@pe/host-contracts/kinds";
@@ -34,12 +34,13 @@ type Contribution =
   | { kind: "package"; package: AdmittedPackage }
   | { kind: "skill"; skill: SkillSnapshot };
 const decisionsSchema = z.record(z.string(), z.boolean());
-export const decisionsKind = keptStateKind({
+export const decisionsKind = stateKind({
   schema: decisionsSchema,
   place: () => "Pod on and off choices",
   segments: () => stateSegments("pluginDecisions"),
+  empty: () => ({}),
 });
-type DecisionsFile = StoredFile<z.infer<typeof decisionsSchema>, "state-kept">;
+type DecisionsFile = StoredFile<z.infer<typeof decisionsSchema>, "state">;
 let serving: ReturnType<typeof createPackageLifecycle> | undefined;
 export function bindPackageLifecycle(
   lifecycle: ReturnType<typeof createPackageLifecycle> | undefined,
@@ -66,14 +67,8 @@ export async function activateImportedPackage(pod: string | AdmittedPackage, pod
   await lifecycle.admit(pod);
   await lifecycle.setEnabled(`pod:${pod}`, true);
 }
-/**
- * A person's choices, so `keep` (MAP decision log 92bdf2df names `plugins.json`). A file that does
- * not decode is refused with a notice and its bytes stay. Defaults hold, and no choice is saved
- * over it until a person fixes or removes the file.
- */
-const storedDecisions = (file: DecisionsFile) => readFile(file);
 const readDecisions = async (file: DecisionsFile) => {
-  const read = storedDecisions(file);
+  const read = readFile(file);
   return read.kind === "ok" ? read.value : {};
 };
 /**
@@ -172,11 +167,6 @@ export function createPackageLifecycle(
   };
   const runtime = createPluginRuntime<Contribution>({
     persist: async (id, enabled) => {
-      const stored = storedDecisions(decisionsFile);
-      if (stored.kind === "kept")
-        throw Error(
-          `Pod on and off choices can't be read, so the file is kept and this choice is not saved: ${stored.reason}`,
-        );
       const next = { ...decisions, [id]: enabled };
       writeState(decisionsFile, JSON.stringify(next));
       decisions = next;

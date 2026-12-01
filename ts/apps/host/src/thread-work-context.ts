@@ -1,5 +1,5 @@
 import {
-  keptStateKind,
+  stateKind,
   read,
   writeState,
   type StateRoot,
@@ -88,10 +88,11 @@ export function rememberPlace(
   return { ...context, works: [...previous, { key, documentId }] };
 }
 
-const threadWork = keptStateKind({
+const threadWork = stateKind({
   place: () => "Thread Work links",
   schema: z.record(z.string(), threadWorkContextSchema),
   segments: () => ["thread-work.json"],
+  empty: () => ({}),
 });
 
 export function openThreadWork(root: StateRoot | StateDirectory, admittedRoutes: AdmittedRoutes) {
@@ -131,8 +132,6 @@ export function openThreadWork(root: StateRoot | StateDirectory, admittedRoutes:
           );
       }
       if (JSON.stringify(prior) === JSON.stringify(context)) return;
-      if (saved.kind === "kept")
-        throw Error("Thread Work links are unreadable. Their file was kept.");
       writeState(file, JSON.stringify(Object.fromEntries([...entries, [threadId, context]])));
       entries.set(threadId, context);
       listeners.forEach((notify) => notify());

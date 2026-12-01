@@ -321,7 +321,7 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
         if (result.kind === "refused") return result;
         const { places: rows, ...receipt } = result;
         if (rows === shared.places.places) return { ...receipt, bases };
-        // Validate the whole file before it is stored: a file the reader rejects is set aside.
+        // Validate the whole file before it is stored.
         const stored = placesFileSchema.safeParse({ places: rows });
         if (!stored.success)
           return {
