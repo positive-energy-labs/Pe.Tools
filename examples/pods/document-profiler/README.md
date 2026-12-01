@@ -6,7 +6,7 @@ Find suspects, test them on a copy, recommend only measured improvements. Requir
 
 ## Start here
 
-Open the Page `pages/profile` (key `page:@document-profiler/pages/profile`), bind it to a document with the chip, and press a census button. Each run is kept on the Page with its document, time and who ran it, and its rows are drawn as a table. A number box left blank keeps the script's default.
+Open the Page `pages/profile` (key `page:@document-profiler/pages/profile`), open it on a document, and press a census button. Each run is kept on the Page with its document, time and who ran it, and its rows are drawn as a table. A number box left blank keeps the script's default.
 
 Or ask Pea. Each script is an entrypoint with its mode declared in [pod.json](pod.json), so the Page and Pea run the same key:
 

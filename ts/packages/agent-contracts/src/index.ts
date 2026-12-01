@@ -58,7 +58,7 @@ export { presentationSchema } from "./route-kernel-bodies.ts";
 export * from "./history.ts";
 export * from "./work-timeline.ts";
 
-export * from "./bind-read.ts";
+export * from "./page-read.ts";
 export type { CaptureDisclosure } from "./capture.ts";
 export * from "./chat-read.ts";
 export * from "./native-output-read.ts";

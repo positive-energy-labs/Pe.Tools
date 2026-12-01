@@ -23,7 +23,7 @@ import { product as ductSystems } from "@pe/duct-systems-contract/product";
 import { product as fans } from "@pe/fans-contract/product";
 import { GUIDE_CALC_READS } from "@pe/fans-contract/calc-read";
 import { peRoutes } from "@pe/mcps/product-catalog";
-import { picker } from "../../web/src/pages-bind/contract.ts";
+import { roster } from "../../web/src/page/contract.ts";
 import { product as roomsProduct } from "@pe/rooms-contract/product";
 
 test("host boot rejects undeclared routes and a reading mounted over an Act", () => {
@@ -80,8 +80,8 @@ test("the browser door binds the target in the host contract's shape", () => {
   expect(fans.request?.({ fan: [], calcPath: "" }, { kind: "document", key: ref })).toMatchObject({
     args: { target: ref },
   });
-  const bind = hostRead(picker);
-  expect(bind.request?.(bind.input.parse({}), { kind: "document", key: ref })).toMatchObject({
+  const pages = hostRead(roster);
+  expect(pages.request?.(pages.input.parse({}), { kind: "document", key: ref })).toMatchObject({
     args: { target: { kind: "document", key: ref } },
   });
 });

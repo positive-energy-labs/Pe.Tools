@@ -324,7 +324,7 @@ test("boot refuses an undeclared Pages route", async () => {
   Object.defineProperty(httpRoutes, added, {
     configurable: true,
     enumerable: true,
-    value: { ...httpRoutes["page.bind"], path: "/pe/pages/:slug/unsealed" },
+    value: { ...httpRoutes["page.append"], path: "/pe/pages/:slug/unsealed" },
   });
   try {
     await expectBootRefusal(
@@ -342,7 +342,7 @@ test("boot refuses an undeclared Pages route", async () => {
           ),
         ),
       ),
-      "Undeclared host route: PUT /pe/pages/:slug/unsealed",
+      "Undeclared host route: POST /pe/pages/:slug/unsealed",
     );
   } finally {
     Reflect.deleteProperty(httpRoutes, added);

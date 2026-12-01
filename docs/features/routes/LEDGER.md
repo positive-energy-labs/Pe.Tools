@@ -210,8 +210,6 @@ The route kernel and every web route's shared shape ([ADR 0026](../../adr/0026-o
     - The staged design is compared by `JSON.stringify` over positional virtual ids, so an unrelated inference can mark it stale.
     - Two degrade reasons fire for one fact (`component-flows.ts:362,427`).
   - s10b:
-    - The bind roster takes each slug by regex over the catalog `openUrl` (`pages-bind/host.ts:17-19`). Today it drops no Page, PROVEN by reading: the only `kind: "page"` rows (`pe-routes.ts:941`) are scratch Pages with relative `/pages/<slug>/` URLs (`page-libraries.ts:116,150`). The slug should come from the row itself.
-    - "Draws no chooser" is asserted by a regex over source text (`ops/route.test.ts:34`, `pages-bind/route.test.ts:47`).
     - The `"singleton"` branch in `route-graph.ts:257,503-518` is fed only by a test fixture now that `index/graph.ts` is deleted.
     - `nameOf` and `namesOf` answer one question with opposite failure policies.
   - Mutants proposed and not run, each expected to survive:
@@ -220,9 +218,6 @@ The route kernel and every web route's shared shape ([ADR 0026](../../adr/0026-o
     - the virtual-element drop;
     - design matching by witness ids;
     - the ops form following the subject;
-    - the bind roster's page filter;
-    - the bind body slug;
-    - the `/pages/<slug>/bind` redirect.
 - pod-pages R-6 (2026-11-14, integrator at 56579118): `ts/apps/web/src/route/kernel-journeys-geometry.test.tsx` and `route/pod-admission.test.tsx` are red only under load, and the geometry file also failed alone on main 9c526aa2. A red here stops a merge check for a change that did not touch either route. Evidence: `.artifacts/runs/pod-pages-20261114/suite-56579118/CLASSES.md:18`. Next step: run each alone three times on the tip and read where the time goes, because a test near its timeout is a performance finding first.
 - `route/kernel-journeys-reads.test.ts` is flaky alone: at c80e644a one of two alone runs failed and the other passed 9/9, under load from parallel writers. Cause not run down.
 - Host `tests/dev-takeover.test.ts` is flaky alone: at b2caafd3 one of two alone runs failed and the other passed, and it took 237 s in the gate. Cause not run down.

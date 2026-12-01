@@ -1,19 +1,10 @@
 import { expect, test, vi } from "vite-plus/test";
 import { readingKey } from "@pe/agent-contracts";
 import {
-  decodeResourceSubscriptionUpdate,
   resourceResponse,
   updateResourceSubscriptions,
   type ResourceObserver,
 } from "../src/resource-stream.ts";
-
-test.each(["hydronic--sizing", "snowdon-circuits--tour", "snowdon-pipes--tour"])(
-  "the captured %s update decodes",
-  (slug) => {
-    const body = { add: [{ kind: "page-target", slug }], remove: [] };
-    expect(decodeResourceSubscriptionUpdate(JSON.stringify(body))).toEqual(body);
-  },
-);
 
 test("subscription updates preserve caller ownership without any recording or ACK policy", async () => {
   const stop = vi.fn();

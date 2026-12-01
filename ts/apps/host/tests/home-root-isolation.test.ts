@@ -1,3 +1,4 @@
+import { asCaller, human } from "./callers.ts";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -38,12 +39,9 @@ async function fixture(phase: "metadata" | "lstat" | "capture" = "metadata") {
       join(homes[1], "blocked", "pages", "hello", "index.html"),
       "capture changed B",
     );
-  const pages = createPagesHandler(
-    [],
-    homes,
-    undefined,
-    undefined,
-    stateTree(root).directory("page-state"),
+  const pages = asCaller(
+    human,
+    createPagesHandler([], homes, undefined, undefined, stateTree(root).directory("page-state")),
   );
   const release = Promise.withResolvers<void>(),
     entered = Promise.withResolvers<void>();

@@ -177,15 +177,6 @@ const hostActionHead = (local: LocalCatalog) =>
         request: z.unknown(),
       }),
     } as const,
-    "page.bind": {
-      via: { route: "page.bind" },
-      catalogEffect: "SessionWrite",
-      says: "Bind a Page to its exact execution target.",
-      needs: "nothing",
-      effect: "command",
-      dirties: [],
-      input: z.object({ slug: z.string().min(1), binding: z.unknown() }),
-    } as const,
   }) satisfies Record<string, Command>;
 const hostActionTail = {
   ...actionControls,

@@ -1155,6 +1155,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       ];
       const pageIds: string[] = [];
       for (const { slug, label } of pages) {
+        const framePath = `/pages/${slug}/`;
         // An inline link can wrap around a line break. Activate the focused link with Enter.
         await p.until(
           () =>
@@ -1177,15 +1178,12 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
               const frame = document.querySelector<HTMLIFrameElement>(
                 `iframe[title="Page ${pageSlug}"]`,
               );
-              return Boolean(
-                frame?.getClientRects().length &&
-                frame.contentDocument?.body.textContent?.includes("Retained Page proof"),
-              );
+              return Boolean(frame?.getClientRects().length);
             }, slug),
-          "the actual hosted Page is visible inside the tool viewer",
+          "the sandboxed Page frame is visible inside the tool viewer",
         );
         expect(new URL(await p.url()).origin).toBe(base.origin);
-        expect(new URL(await p.url()).pathname).toBe("/bind");
+        expect(new URL(await p.url()).pathname).toBe("/page");
         expect(new URL(await p.url()).searchParams.get("thread")).toBe(thread);
         expect(new URL(await p.url()).searchParams.has("target")).toBe(false);
         expect(
@@ -1193,16 +1191,9 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
             const frame = document.querySelector<HTMLIFrameElement>(
               `iframe[title="Page ${pageSlug}"]`,
             );
-            return {
-              search: frame?.contentWindow?.location.search ?? null,
-              hash: frame?.contentWindow?.location.hash ?? null,
-            };
+            return frame?.getAttribute("src") ?? null;
           }, slug),
-        ).toEqual(
-          slug === "chadds-duct-detail"
-            ? { search: "?scope=all", hash: "#airflow" }
-            : { search: "", hash: "" },
-        );
+        ).toEqual(slug === "chadds-duct-detail" ? `${framePath}?scope=all#airflow` : framePath);
         expect(await p.evaluate(() => performance.timeOrigin)).toBe(origin);
         expect(await composerIdentity()).toBe(pageComposer);
         expect(await draft()).toBe(pageDraft);

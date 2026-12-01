@@ -1,3 +1,4 @@
+import { asCaller, human } from "./callers.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { createHash } from "node:crypto";
@@ -53,7 +54,7 @@ test.each(["snowdon-ducts", "snowdon-circuits"])(
           .map((m) => [m.path, sha(m.bytes)])
           .sort(([a], [b]) => a!.localeCompare(b!)),
       ).toEqual(before);
-      const handle = createPagesHandler(join(root, "pages"), to);
+      const handle = asCaller(human, createPagesHandler(join(root, "pages"), to));
       const slug = `${id}--tour`;
       const page = await handle(new Request(`http://host/pages/${slug}/`));
       expect(page.status).toBe(200);

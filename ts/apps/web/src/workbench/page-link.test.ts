@@ -12,16 +12,22 @@ test("Page links use the existing viewer only for this frontend or its exact run
         const link = pageLink(`${origin}/pages/${slug}/`, front);
         expect(link?.slug).toBe(slug);
         expect(
-          routeAddress("bind").read(Object.fromEntries(new URL(link!.href, front).searchParams)),
-        ).toMatchObject({ page: { page: oneName(slug), view: true }, carry: {} });
+          routeAddress("page").read(Object.fromEntries(new URL(link!.href, front).searchParams)),
+        ).toMatchObject({ page: { page: oneName(slug) }, carry: {} });
       }
     }
     expect(pageLink("/pages/report/?scope=all#airflow", front)?.page).toEqual({
       page: oneName("report"),
-      view: true,
       query: { scope: "all" },
       fragment: "airflow",
     });
+    // A Pea link names the Page's document: the Place opens on it, as any tool's target.
+    const onChadds = pageLink("/pages/report/?target=chadds-key&scope=all", front)!;
+    expect(onChadds.carry).toEqual({ target: "chadds-key" });
+    expect(onChadds.page.query).toEqual({ scope: "all" });
+    expect(
+      routeAddress("page").read(Object.fromEntries(new URL(onChadds.href, front).searchParams)),
+    ).toMatchObject({ page: { page: oneName("report") }, carry: { target: "chadds-key" } });
     for (const path of [
       "http://127.0.0.1:60915/pages/report/",
       "https://example.com/pages/report/",

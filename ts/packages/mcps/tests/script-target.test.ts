@@ -13,7 +13,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-// Mutants: drop the dispatched document key; bypass the no-target refusal; infer the thread binding;
+// Mutants: drop the dispatched document key; bypass the no-target refusal; infer a Page's target;
 // drop receiptTarget's key. Each must fail through the actual Pea door, not a resolver helper.
 test.each(["read", "do"])(
   "%s names the non-active lifetime in the request and receipt, and requires an explicit key",
@@ -127,15 +127,6 @@ test.each(["read", "do"])(
             },
           ],
         });
-      if (url.pathname === "/pages/demo--compare/target")
-        return Response.json({
-          page: "page:@demo/pages/compare",
-          slot: "default",
-          binding: { kind: "pinned", key: ref },
-          resolution: { kind: "resolved", target: destination },
-          document: { key: ref, title: "Brodie" },
-          write: { kind: "pea" },
-        });
       if (url.pathname === "/pages/demo--compare/events") return Response.json({ seq: 1 });
       if (url.pathname === "/actions") {
         if (request.method === "GET") return Response.json([]);
@@ -178,7 +169,7 @@ test.each(["read", "do"])(
           },
           undefined,
         ),
-      ).toMatchObject({ ok: true, target: { documentKey: ref } });
+      ).toMatchObject({ ok: true, target: { session: null } });
     helperVersion = 2;
     const fresh = await run({ target: { kind: "document", key: ref } });
     expect(fresh).toMatchObject({

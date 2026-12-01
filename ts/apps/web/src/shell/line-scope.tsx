@@ -12,6 +12,7 @@ import {
 import { move } from "@pe/kit/lang/move";
 import { activeOverlay } from "@pe/kit/lang/popover";
 import { subjectPicker, subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
+import { oneName } from "@pe/agent-contracts";
 import { inventoryOf, previousOf, useInventory } from "#/host/resource-state";
 import { useEnvironmentAccess } from "#/host/environment-state";
 import { noRevitConnection } from "#/machine/model";
@@ -307,8 +308,13 @@ function useLineValue(compact: boolean) {
     select: (tab: ThreadTab) => arrive(() => nav?.select(tab)),
     closePlace: (tab: ThreadTab) => nav?.close(tab),
     duplicate: () => void nav?.duplicate(),
-    openTool: (route: NonNullable<ReturnType<typeof routeOf>>, target?: string) =>
-      arrive(() => nav?.open(route, undefined, target ? { target } : undefined)),
+    /** Open a tool, on a document when it names one; a Page names its slug as the subject. */
+    openTool: (route: NonNullable<ReturnType<typeof routeOf>>, target?: string, page?: string) =>
+      arrive(() =>
+        page
+          ? nav?.open("page", { page: oneName(page) }, target ? { target } : undefined)
+          : nav?.open(route, undefined, target ? { target } : undefined),
+      ),
   };
 }
 

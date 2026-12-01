@@ -1,3 +1,4 @@
+import { asCaller, human } from "./callers.ts";
 import { settle as settleEffect } from "./effect-test.ts";
 import { createHash } from "node:crypto";
 import { Effect, type FileSystem } from "effect";
@@ -296,12 +297,15 @@ test("a known Page answers while an unrelated late Pod waits for discovery", asy
   const scan = lifecycle.refresh();
   await entered.promise;
   await put(join(root, "user"), "late/pod.json", '{"id":"late"}');
-  const handle = createPagesHandler(
-    join(root, "user/Pages"),
-    packages.productPodsRoots(),
-    undefined,
-    undefined,
-    stateFixture(join(root, "page-state")),
+  const handle = asCaller(
+    human,
+    createPagesHandler(
+      join(root, "user/Pages"),
+      packages.productPodsRoots(),
+      undefined,
+      undefined,
+      stateFixture(join(root, "page-state")),
+    ),
   );
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   let timer: ReturnType<typeof realSetTimeout> | undefined;
@@ -464,12 +468,15 @@ for (const tier of ["user", "firm"] as const) {
       "late/pages/tour/index.html",
       "<title>Late tour</title>",
     );
-    const handle = createPagesHandler(
-      join(root, "user/Pages"),
-      packages.productPodsRoots(),
-      undefined,
-      undefined,
-      stateFixture(join(root, "page-state")),
+    const handle = asCaller(
+      human,
+      createPagesHandler(
+        join(root, "user/Pages"),
+        packages.productPodsRoots(),
+        undefined,
+        undefined,
+        stateFixture(join(root, "page-state")),
+      ),
     );
     const response = await handle(new Request("http://host/pages/late--tour/"));
     expect(response.status).toBe(200);

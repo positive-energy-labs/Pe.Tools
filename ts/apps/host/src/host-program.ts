@@ -15,7 +15,6 @@ import {
 } from "./machine.ts";
 import { bindControl } from "./control.ts";
 import { RunRegistry } from "./run-registry.ts";
-import { bindRevoke } from "./revoke.ts";
 import { httpProblems } from "./http-problems.ts";
 import {
   addPeHttpRoutes,
@@ -523,10 +522,8 @@ export const peRoutesLayer = (
         acquired: machineAcquisition,
         acquiredSession: machineSessionAcquisition,
       });
-      const unbindRevoke = bridge ? bindRevoke(bridge) : undefined;
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
-          unbindRevoke?.();
           stopShellMachine();
           bindControl({
             runs: undefined,

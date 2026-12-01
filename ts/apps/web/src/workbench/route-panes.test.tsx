@@ -688,6 +688,37 @@ test("route-view-open: same binding keeps the Page and tags the command; another
   ).toBeUndefined();
 });
 
+test("route-view-open: an explicit subject updates the saved Place on the same document", async () => {
+  const router = await mount("/pea?thread=T");
+  await settle();
+  const commandId = "11111111-1111-4111-8111-111111111111";
+  const link = routeAddress("duct-systems").link(
+    { system: { kind: "ids", ids: [systemCode("SB")] } },
+    { target: fixtureDocumentKey(DOC_A) },
+  );
+  act(() =>
+    hostEvents.emit({
+      type: "route-view-open",
+      route: "duct-systems",
+      thread: "T",
+      link,
+      subject: true,
+      commandId,
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      (router.state.location.state as { __peViewOpenCommandId?: string }).__peViewOpenCommandId,
+    ).toBe(commandId),
+  );
+  // Mutant, run red once (2026-11-30): kept SA
+  expect(shown(router)).toMatchObject({ tab: tabA.id, system: "SB" });
+  const saved = places().find((tab) => tab.id === tabA.id)!;
+  expect(Object.fromEntries(new URL(saved.link, "http://x").searchParams)).toEqual(
+    Object.fromEntries(new URL(link, "http://x").searchParams),
+  );
+});
+
 test("route-view-open on a face unfolds the tools, shows the Tutorial in front, and the Place's link keeps no face", async () => {
   const router = await mount("/pea?thread=T");
   await settle();

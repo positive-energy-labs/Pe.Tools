@@ -155,10 +155,8 @@ async function bootstrap(machine: Machine, home: string) {
     await send("POST", `/pages/${slug}/events`, { type: "note", by: machine.name });
     // The text is stamped with the log sequence it was derived at: the event above is seq 1.
     await send("PUT", `/pages/${slug}/text`, { seq: 1, text: `# ${machine.name}` });
-    await send("PUT", `/pe/pages/${slug}/binding`, { kind: "pinned", key: DOCUMENT });
     await send("POST", `/pages/${slug}/export`, {});
   }
-  return { pages: send };
 }
 
 test("M1: two machines bootstrap one home and leave it byte-identical apart from exclusive creates", async () => {
@@ -212,9 +210,7 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
       join("Agent", ".claude", "skills", "stray", "SKILL.md"),
       join("Pages", "todo", "events.jsonl"),
       join("Pages", "todo", "text.json"),
-      join("Pages", "todo", "binding.json"),
       join("Pages", "example--tour", "events.jsonl"),
-      join("Pages", "example--tour", "binding.json"),
     ])
       expect(held, `${machine.name} holds ${path}`).toContain(path);
     expect(held.filter((path) => path.startsWith(`Work${sep}`))).toHaveLength(1);
@@ -225,24 +221,4 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
       await readFile(join(agentOf(machine), ".agents", "skills", "office", "SKILL.md"), "utf8"),
     ).toBe(SENTINEL_BYTES);
   }
-});
-
-test("an opaque pinned document key stays in the Page binding file", async () => {
-  const { home, machines } = await world();
-  const [machine] = machines;
-  const { pages } = await bootstrap(machine, home);
-  const target = (await (await pages("GET", "/pages/todo/target", undefined)).json()) as {
-    binding: unknown;
-  };
-  expect(target.binding).toEqual({ kind: "pinned", key: DOCUMENT });
-  const stored = JSON.parse(
-    await readFile(join(machine.state, "Pages", "todo", "binding.json"), "utf8"),
-  ) as { slots: { default: unknown } };
-  expect(stored.slots.default).toEqual({ kind: "pinned", key: DOCUMENT });
-  const paths = [...(await files(home)), ...(await files(machine.state))];
-  // The sentinel: the walk saw the binding file it is about.
-  expect(paths).toContain(join("Pages", "todo", "binding.json"));
-  for (const path of paths)
-    for (const piece of ["opaque:", "%3A", "document%3Akey"])
-      expect(path.includes(piece), `${path} carries ${piece}`).toBe(false);
 });
