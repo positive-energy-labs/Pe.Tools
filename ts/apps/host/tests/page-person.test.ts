@@ -11,6 +11,7 @@ import {
   pageLoadOf,
   PAGE_LOAD_HEADER,
   PAGE_LOAD_QUERY,
+  takePageOpen,
 } from "../src/control.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
 import { nativeViewHeader, nativeViews } from "../src/page-native-view.ts";
@@ -128,7 +129,10 @@ test("a stamped Revit iframe mints a view-bound load and its opaque acts need on
       sessions: async () => [],
       forward: async (_path, _headers, body) => {
         sent.push(body);
-        return Response.json({ kind: "opened" });
+        return Response.json({
+          kind: "opened",
+          destination: { kind: "tool", route: "settings", href: "/settings" },
+        });
       },
     },
     undefined,
@@ -157,7 +161,7 @@ test("a stamped Revit iframe mints a view-bound load and its opaque acts need on
   const identity = await readRequestIdentity(opaque, "/pages/probe/act", options, "POST");
   expect(identity).toMatchObject({ caller: { kind: "page" } });
   if (!("caller" in identity)) throw Error(identity.refusal.detail);
-  await asCaller(
+  const response = await asCaller(
     identity.caller,
     handle,
   )(
@@ -168,6 +172,11 @@ test("a stamped Revit iframe mints a view-bound load and its opaque acts need on
     }),
   );
   expect(sent).toEqual([expect.objectContaining({ surface: "revit-pane" })]);
+  const { ticket } = await response.json();
+  expect(takePageOpen(ticket, "page:@pages/other", target)).toBeUndefined();
+  expect(takePageOpen(ticket, "page:@pages/probe", null)).toBeUndefined();
+  expect(takePageOpen(ticket, "page:@pages/probe", target)).toBe("/settings");
+  expect(takePageOpen(ticket, "page:@pages/probe", target)).toBeUndefined();
 });
 
 test("every Page document is served sandboxed, so the browser gives it an opaque origin", async () => {

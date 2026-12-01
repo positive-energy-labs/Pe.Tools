@@ -801,6 +801,19 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "caller",
       "asset",
     ),
+    "page.open": route(
+      "POST",
+      "/pe/pages/open",
+      z.strictObject({
+        slug: z.string(),
+        target: documentKeySchema.nullable(),
+        ticket: z.string().regex(/^[A-Za-z0-9_-]{32}$/),
+      }),
+      z.strictObject({ href: z.string() }),
+      "human",
+      "pages",
+      "human",
+    ),
     "page.publish": route(
       "POST",
       "/pe/pages/publish",

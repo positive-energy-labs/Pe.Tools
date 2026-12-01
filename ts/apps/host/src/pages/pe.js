@@ -475,8 +475,30 @@
               }
             }));
           if (!opened) throw Error("The Revit pane could not open this destination.");
+        } else if (window.parent !== window && typeof outcome.ticket === "string") {
+          const ticket = outcome.ticket;
+          const opened = await new Promise((resolve) => {
+            const finish = (ok) => {
+              clearTimeout(timer);
+              window.removeEventListener("message", reply);
+              resolve(ok);
+            };
+            const reply = ({ source, data }) => {
+              if (
+                source === window.parent &&
+                data?.pe === "page" &&
+                data.kind === "opened" &&
+                data.ticket === ticket
+              )
+                finish(data.opened === true);
+            };
+            const timer = setTimeout(() => finish(false), 22000);
+            window.addEventListener("message", reply);
+            window.parent.postMessage({ pe: "page", kind: "open", ticket }, location.origin);
+          });
+          if (!opened) throw Error("The Page viewer could not open this destination.");
         } else {
-          window.top.location.assign(outcome.destination.href);
+          throw Error("The Page viewer could not open this destination.");
         }
       }
       return { state: "succeeded", result: outcome };

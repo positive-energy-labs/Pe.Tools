@@ -93,6 +93,9 @@ function page(
   // `top` and `parent` are unforgeable in a window, so a framed Page sees them through its own `window`.
   const frame = {
     postMessage: (message: unknown, origin: string) => parent.push({ message, origin }),
+    get location(): never {
+      throw Error("A sandboxed Page cannot navigate its parent");
+    },
   };
   const own: Window = new Proxy(window, {
     get: (target, name) =>
@@ -507,6 +510,35 @@ describe("<pe-do>", () => {
       .map(({ url }) => Object.fromEntries(new URL(url, "http://h").searchParams));
     expect(queries).toEqual([{ query: "report" }, { key: "op:report", actions: "true" }]);
   });
+});
+
+it("a framed Page asks its owner to open the Host-admitted destination", async () => {
+  const key = "route:settings.open";
+  const ticket = "open-ticket";
+  const outcome = { kind: "opened", destination: { kind: "tool", href: "/settings" }, ticket };
+  const { document, window, parent } = page(
+    (url) => {
+      if (url.pathname.endsWith("/find"))
+        return Response.json({ capabilities: [row(key, { kind: "tool" })] });
+      if (url.pathname.endsWith("/act")) return Response.json(outcome);
+    },
+    { framed: true },
+  );
+  document.body.innerHTML = `<pe-do key="${key}"></pe-do>`;
+  const button = document.querySelector("button")!;
+  await until(() => !button.disabled);
+  button.click();
+  await until(() => parent.length === 1);
+  expect(parent).toEqual([
+    { message: { pe: "page", kind: "open", ticket }, origin: window.location.origin },
+  ]);
+  window.dispatchEvent(
+    new window.MessageEvent("message", {
+      source: (Reflect.get(window, "__frame") as Window).parent,
+      data: { pe: "page", kind: "opened", ticket, opened: true },
+    }),
+  );
+  await until(() => document.querySelector("pe-do")?.getAttribute("data-state") === "succeeded");
 });
 
 describe("Page focus return", () => {

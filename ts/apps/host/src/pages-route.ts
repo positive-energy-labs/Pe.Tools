@@ -31,6 +31,7 @@ import {
   oneName,
   addressSchema,
   capabilityActRequestSchema,
+  capabilityActOutcomeSchema,
   defaultCapabilityIcon,
   DO_CAPABILITY_KINDS,
   doCapabilityKindOf,
@@ -57,6 +58,8 @@ import { RevitBridge } from "@pe/host-internal/bridge";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 import {
   currentCaller,
+  admitPageOpen,
+  takePageOpen,
   mintPageDoor,
   mintPageLoad,
   OPAQUE_ORIGIN,
@@ -1131,20 +1134,15 @@ export function createPagesHandler(
       const exact = resolvePageTarget(key, sessions, expected);
       const resolution = exact.kind === "resolved" ? exact : resolvePageTarget(key, sessions);
       // Opening a tool or a Page names where it opens, not an opening it writes: no fence to hold.
-      if ((kind === "tool" || kind === "page") && !expected)
-        return cross(
-          page,
-          at,
-          capabilityActPath,
-          {},
-          {
-            key: doKey,
-            input,
-            surface,
-            id,
-            target: resolution.kind === "resolved" ? resolution.target : undefined,
-          },
-        );
+      const opens = kind === "tool" || kind === "page";
+      if (opens && !expected)
+        return await openAct(page, at, request, {
+          key: doKey,
+          input,
+          surface,
+          id,
+          target: resolution.kind === "resolved" ? resolution.target : undefined,
+        });
       if (resolution.kind !== "resolved") return unresolved(at, resolution);
       // A document act names the exact opening it read first (pe.documentAct), so a reopen between
       // the read and the act is refused rather than written.
@@ -1165,11 +1163,27 @@ export function createPagesHandler(
         id,
       });
       if (!sent.success) return problem(400, "Invalid Do request");
-      return await cross(page, at, capabilityActPath, {}, sent.data);
+      return await (opens
+        ? openAct(page, at, request, sent.data)
+        : cross(page, at, capabilityActPath, {}, sent.data));
     } catch (error) {
       if (error instanceof Refused) return refused(error.refusal);
       throw error;
     }
+  }
+
+  async function openAct(page: string, door: string, request: Request, body: unknown) {
+    const response = await cross(page, door, capabilityActPath, {}, body);
+    const load = pageLoadOf(request.headers.get(PAGE_LOAD_HEADER) ?? undefined);
+    if (!load || load.page !== page || load.view?.surface === "revit-strip" || !response.ok)
+      return response;
+    const outcome = capabilityActOutcomeSchema.safeParse(await response.clone().json());
+    return outcome.success && outcome.data.kind === "opened"
+      ? Response.json({
+          ...outcome.data,
+          ticket: admitPageOpen(load, outcome.data.destination.href),
+        })
+      : response;
   }
 
   return (
@@ -1524,6 +1538,19 @@ export const pagesRoute = (
         );
       });
       const handler = HttpEffect.fromWebHandler(async (request) => {
+        if (
+          request.method === "POST" &&
+          new URL(request.url).pathname === peRoutes["page.open"].path
+        ) {
+          const input = peRoutes["page.open"].body.safeParse(
+            await request.json().catch(() => null),
+          );
+          if (!input.success) return problem(400, "Invalid Page open ticket.");
+          const { slug, target, ticket } = input.data;
+          const page = pageKeyOf(slug);
+          const href = page ? takePageOpen(ticket, page, target) : undefined;
+          return href ? json({ href }) : problem(404, "This Page open has expired.");
+        }
         const asset = pageAssetAddress(new URL(request.url).pathname);
         if (asset) return serveLoadAsset(request.method, asset);
         let podRoots = pods();

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { nameOf } from "@pe/web-kernel/route/typed-route";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import type { PageContext } from "./route";
+import { navigatePage, pageOpenHref } from "./open";
 
 /**
  * What a framed Page posts to the app (ADR 0062, the Page frame contract). A closed union: a later
@@ -48,10 +49,29 @@ export function PageFrame({
   const src = runtimeFrameUrl(pageAddress(slug, target, query, fragment));
   useEffect(() => {
     setRefusal(null);
+    const viewer = frame.current;
+    const source = viewer?.contentWindow;
+    let active = true;
+    const current = () => active && frame.current === viewer && viewer?.contentWindow === source;
     // Only this frame's own window speaks for this Page; the sandboxed Page has an opaque origin.
     const hear = (event: MessageEvent) => {
-      const viewer = frame.current;
-      if (!viewer || event.source !== viewer.contentWindow) return;
+      if (!viewer || !source || event.source !== source || !current()) return;
+      const { data } = event;
+      if (data?.pe === "page" && data.kind === "open" && typeof data.ticket === "string") {
+        const ticket = data.ticket;
+        const reply = (opened: boolean) =>
+          source.postMessage({ pe: "page", kind: "opened", ticket, opened }, "*");
+        void pageOpenHref(slug, target, ticket).then(
+          (href) => {
+            if (!current()) return;
+            reply(true);
+            navigatePage(href);
+          },
+          () => {
+            if (current()) reply(false);
+          },
+        );
+      }
       if (isFrameMessage(event.data)) setRefusal(event.data);
       if (
         surface === "revit-pane" &&
@@ -68,8 +88,11 @@ export function PageFrame({
       }
     };
     window.addEventListener("message", hear);
-    return () => window.removeEventListener("message", hear);
-  }, [src, surface]);
+    return () => {
+      active = false;
+      window.removeEventListener("message", hear);
+    };
+  }, [src, surface, slug, target]);
   return (
     <>
       {refusal && (
@@ -83,7 +106,7 @@ export function PageFrame({
         </p>
       )}
       <iframe
-        key={`${slug}\n${target ?? ""}`}
+        key={src}
         ref={frame}
         className="size-full flex-1 border-0"
         title={`Page ${slug}`}

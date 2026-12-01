@@ -471,6 +471,7 @@ function hostRouteAxes(
     "page.native-view.read": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
     "page.native-view.retire": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "page.export": axes("Document", "One", ["Metadata"], "Read", "Bounded", []),
+    "page.open": axes("None", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "page.publish": axes("None", "One", ["Metadata"], "SessionWrite", "Mutation", []),
     "page.call": axes(
       "Session",

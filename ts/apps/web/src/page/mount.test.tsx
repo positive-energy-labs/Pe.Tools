@@ -2,10 +2,20 @@
 // The Page frame (ADR 0062): an iframe of the Page's address, sandboxed, reloaded on a new target,
 // and the one place a framed Page's refusal reaches the person.
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import { PageFrame, type PageFrameMessage } from "./mount";
+import { navigatePage } from "./open";
+import { peClient } from "#/host/pe-client";
 
-afterEach(cleanup);
+vi.mock("./open", async (original) => ({
+  ...(await original<typeof import("./open")>()),
+  navigatePage: vi.fn(),
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const refusal: PageFrameMessage = {
   pe: "page",
@@ -47,4 +57,27 @@ test("a framed Page's refusal shows as an alert; another window's message does n
   const alert = screen.getByRole("alert");
   expect(alert.textContent).toBe("Chadds was reopened since this Page read it. Read it again.");
   expect(alert.dataset.refusalCode).toBe("stale-fence");
+});
+
+test("only the current frame can open the Host-admitted destination", async () => {
+  const pending = Promise.withResolvers<{ href: string }>();
+  const call = vi.spyOn(peClient, "call").mockReturnValueOnce(pending.promise);
+  const props = { slug: "report", query: {}, fragment: "" };
+  const { rerender } = render(<PageFrame {...props} target="chadds" />);
+  const frame = screen.getByTitle("Page report") as HTMLIFrameElement;
+  const open = { pe: "page", kind: "open", ticket: "ticket", href: "/untrusted" };
+  post(window, open);
+  expect(call).not.toHaveBeenCalled();
+  post(frame.contentWindow, open);
+  expect(call).toHaveBeenCalledWith("page.open", {
+    body: { slug: "report", target: "chadds", ticket: "ticket" },
+  });
+  rerender(<PageFrame {...props} target="snowdon" />);
+  await act(async () => pending.resolve({ href: "/settings" }));
+  expect(navigatePage).not.toHaveBeenCalled();
+  call.mockResolvedValueOnce({ href: "/settings" });
+  await act(async () =>
+    post((screen.getByTitle("Page report") as HTMLIFrameElement).contentWindow, open),
+  );
+  expect(navigatePage).toHaveBeenCalledWith(new URL("/settings", location.href).href);
 });
