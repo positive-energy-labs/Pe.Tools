@@ -87,15 +87,15 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
                 menu.IsOpen = false;
             control.Present(choosingFolder, title, row.Refusal);
             var page = choosingFolder ? null : ToolbarPageNavigation.SameOrigin(read.Host, row.Href);
-            strip.SetContent(page, control);
+            strip.SetContent(page, control, async gear => await this.PickAsync(app, target, wire, control, opening, gear));
         }
     }
 
     private async Task PickAsync(UIApplication app, CapabilityTarget target, string tier,
-        LeadingControl control, ToolbarOpening opening) {
+        LeadingControl control, ToolbarOpening opening, Button? invokingGear = null) {
         var ct = opening.Token;
         if (!opening.CanAct) return;
-        var gear = control.Button;
+        var gear = invokingGear ?? control.Button;
         var revision = opening.Revision;
         gear.IsEnabled = false;
         try {

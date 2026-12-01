@@ -13,6 +13,7 @@ internal interface IRibbonStripPresentation : INotifyPropertyChanged {
     bool IsEnabled { get; }
     nint FrameHandle { get; }
     void OpenInPane(Func<bool> canInvoke);
+    void OpenSettings(Button gear);
 }
 
 // The AdWindows flyout is a per-pixel WPF popup. Its Page affordance must participate in the popup's WPF
@@ -52,7 +53,7 @@ internal sealed class RibbonStripPresenter : ContentControl {
             return;
         }
         if (source!.UsesPerPixelOpacity && strip.HasPanePage) {
-            if (this.Content is Button) {
+            if (this.Content is StackPanel) {
                 this.UpdateEnabled();
                 return;
             }
@@ -61,8 +62,13 @@ internal sealed class RibbonStripPresenter : ContentControl {
             button.Click += (_, _) => {
                 if (this.CanInvoke()) this._strip?.OpenInPane(this.CanInvoke);
             };
+            var gear = new Button { Content = "⚙", Width = 24, Height = 24, Margin = new Thickness(0, 0, 4, 0) };
+            AutomationProperties.SetName(gear, "Toolbar settings");
+            gear.Click += (_, _) => {
+                if (gear.IsEnabled && this.CanInvoke()) this._strip?.OpenSettings(gear);
+            };
             this.ContentTemplate = null;
-            this.Content = button;
+            this.Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { gear, button } };
             const uint objectStateChange = 0x800A;
             this._stateHook = SetWinEventHook(objectStateChange, objectStateChange, 0, this._onStateChanged,
                 (uint)Environment.ProcessId, 0, 0);
@@ -85,7 +91,7 @@ internal sealed class RibbonStripPresenter : ContentControl {
             StripOverlay.NativeInputEnabled(source.Handle, strip.FrameHandle));
 
     private void UpdateEnabled() {
-        if (this.Content is Button button) button.IsEnabled = this.CanInvoke();
+        if (this.Content is StackPanel actions) actions.IsEnabled = this.CanInvoke();
     }
 
     private void StopWatching() {

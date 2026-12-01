@@ -26,6 +26,7 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
     private RibbonStripSlots.Slot? _slot;
     private bool _slotInPopup;
     private FrameworkElement? _leadingControl;
+    private Action<Button>? _openSettings;
     private Uri? _destination;
     private ToolbarPageView? _page;
     private ToolbarFocusRequest? _focus;
@@ -57,7 +58,7 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
 
     // Without a Page, the panel fits the native gear or Project folder chooser.
     // The control occupies a native column independent of the web content.
-    internal void SetContent(Uri? destination, FrameworkElement? leadingControl) {
+    internal void SetContent(Uri? destination, FrameworkElement? leadingControl, Action<Button>? openSettings = null) {
         this._owner.Dispatcher.VerifyAccess();
         ObjectDisposedException.ThrowIf(this._removed, this);
         if (this._slot?.Layout is { } layout && this._leadingControl != leadingControl) {
@@ -65,6 +66,7 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
             AddLeadingControl(layout, leadingControl);
         }
         this._leadingControl = leadingControl;
+        this._openSettings = openSettings;
         if (!ToolbarPageNavigation.MatchesDestination(destination, this._destination))
             this._focus?.Cancel();
         var hasPanePageChanged = (this._destination is null) != (destination is null);
@@ -270,6 +272,8 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
             () => !this._removed && canInvoke() && ToolbarPageNavigation.MatchesDestination(this._destination, destination));
     }
 
+    void IRibbonStripPresentation.OpenSettings(Button gear) => this._openSettings?.Invoke(gear);
+
     private async Task OpenPaneAsync(Uri destination, Func<bool> isCurrent) {
         if (this._owner.Opening is not { } opening) return;
         try {
@@ -339,6 +343,7 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
         // Revit may defer DestroyWindowCore until the tab's visual unloads.
         foreach (var window in this._slots.All.Select(slot => slot.Handle).ToArray()) this._slots.Destroy(window);
         this._leadingControl = null;
+        this._openSettings = null;
         this._destination = null;
     }
 }
