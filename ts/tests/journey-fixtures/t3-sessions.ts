@@ -71,7 +71,7 @@ ${instrumented}`,
           });
         }
         yield* rpc.settings.updateSettings({
-          patch: { textGenerationModelSelection: fixtureModel },
+          patch: {},
           providerInstanceMutation: {
             operation: "upsert",
             instanceId: fixtureModel.instanceId,

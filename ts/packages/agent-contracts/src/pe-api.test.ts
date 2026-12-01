@@ -135,7 +135,11 @@ it("the send door requires a delivery choice and a destination", async () => {
     [
       {
         session: "thread",
-        delivery: { kind: "interrupt", run: { thread: "thread", turn: "turn" } },
+        delivery: {
+          kind: "interrupt",
+          run: { thread: "thread", turn: "turn" },
+          attempt: "attempt",
+        },
       },
       200,
     ],

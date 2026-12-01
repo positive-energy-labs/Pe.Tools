@@ -340,10 +340,14 @@ for await (const line of createInterface({ input: process.stdin })) {
       const waitsForRelease = params.input?.some(({ text }) =>
         text?.includes("Keep running until released"),
       );
+      const quota = params.input?.some(({ text }) => text?.startsWith("fixture-quota"));
       if (waitsForRelease || !params.input?.some(({ text }) => text?.includes("Keep running")))
         setTimeout(async () => {
-          if (waitsForRelease) {
-            const release = join(process.env.PE_TEST_CODEX_ROOT, "send-fixture-release");
+          if (waitsForRelease || quota) {
+            const release = join(
+              process.env.PE_TEST_CODEX_ROOT,
+              quota ? "quota-fixture-release" : "send-fixture-release",
+            );
             while (activeTurns.get(threadId)?.id === turn.id) {
               if (
                 await access(release).then(
@@ -357,6 +361,7 @@ for await (const line of createInterface({ input: process.stdin })) {
           }
           if (activeTurns.get(threadId)?.id !== turn.id) return;
           if (
+            quota ||
             params.input?.some(({ text }) =>
               text?.split(/\r?\n/).some((line) => line.trim() === "fixture-refuse-credit"),
             )

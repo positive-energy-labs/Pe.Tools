@@ -119,7 +119,7 @@ export const MessageDraft = Schema.Struct({
 export type MessageDraft = typeof MessageDraft.Type;
 export const Delivery = Schema.Union([
   Schema.Struct({ busy: Schema.Literal(false) }),
-  Schema.Struct({ busy: Schema.Literal(true), run: RunRef }),
+  Schema.Struct({ busy: Schema.Literal(true), run: RunRef, attempt: optional(Schema.String) }),
 ]);
 export type Delivery = typeof Delivery.Type;
 
@@ -305,6 +305,7 @@ export const SessionView = Schema.Struct({
     }),
   ),
   delivery: Delivery,
+  resumeQueue: optional(Schema.Boolean),
   queued: Schema.Array(
     Schema.Struct({ ...MessageDraft.fields, run: RunRef, held: Schema.Boolean }),
   ),
@@ -345,7 +346,7 @@ const StartDelivery = Schema.Struct({ kind: Schema.Literal("send") });
 export const SendDelivery = Schema.Union([
   StartDelivery,
   Schema.Struct({ kind: Schema.Literal("queue") }),
-  Schema.Struct({ kind: Schema.Literal("interrupt"), run: RunRef }),
+  Schema.Struct({ kind: Schema.Literal("interrupt"), run: RunRef, attempt: Schema.NonEmptyString }),
 ]);
 export type SendDelivery = typeof SendDelivery.Type;
 export const SendInput = Schema.Union([

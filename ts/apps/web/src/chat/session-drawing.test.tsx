@@ -362,7 +362,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
           detail: "Pea’s turn changed. Your draft stayed here.",
         };
       publish({
-        delivery: { busy: true, run },
+        delivery: { busy: true, run, attempt: "attempt" },
         runs: [{ ref: run, phase: "running" }],
         children,
         background: [{ id: "task", title: "Review", phase: "waiting" }],
@@ -476,7 +476,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
     fireEvent.keyDown(message, { key: "Enter" });
     await waitFor(canInterrupt);
     expect(door).toHaveBeenLastCalledWith("agent-session.send", {
-      body: expect.objectContaining({ delivery: { kind: "interrupt", run } }),
+      body: expect.objectContaining({ delivery: { kind: "interrupt", run, attempt: "attempt" } }),
     });
     fireEvent.keyDown(message, { key: "Enter", ctrlKey: true });
     await waitFor(canInterrupt);
@@ -591,7 +591,7 @@ test("running thread and pending/failed first send keep composer and Stop when n
     title: "Running thread",
     lineage: { root: runningThread },
     model: { ...initialModel, lane: { kind: "live", ...identity } },
-    delivery: { busy: true, run },
+    delivery: { busy: true, run, attempt: "attempt" },
     runs: [{ ref: run, phase: "running" }],
     items: [],
     children: [],

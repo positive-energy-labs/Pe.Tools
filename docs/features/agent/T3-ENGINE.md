@@ -61,7 +61,7 @@ RosterAct =
   | { kind: "pin" } | { kind: "unpin" }
   | { kind: "settle" } | { kind: "unsettle" }
   | { kind: "snooze"; until: DateTime } | { kind: "unsnooze" }
-  | { kind: "rename"; title: string } | { kind: "regenerateTitle" }
+  | { kind: "rename"; title: string } | { kind: "resumeQueue" }
   | { kind: "autoSettle"; enabled: boolean }
   | { kind: "archive" } | { kind: "restore" }
 ModelChoice = { instanceId: string; model: string; options?: ReadonlyArray<{ id: string; value: string | boolean }> }
@@ -84,7 +84,7 @@ Outcome<A> = { ok: true; value: A } | { ok: false; refusal: "stale" | "missing" 
 
 ### Composer
 
-The host publishes the observed active run and projects queued human messages from T3. The composer submits a required send, queue, or interrupt intent. Interrupt names the observed running turn, closes its Pe write authority through Stop, waits for that run to yield, and submits the draft as a new run. T3's restart command reuses the closed run's identity. Cancel and Resume act on T3's queue. An unconfirmed submission exposes its original delivery choice and exact retry, while a different delivery choice gets a new revision.
+The host publishes the observed active run and attempt and projects queued human messages from T3. Interrupt dispatches the draft in one engine command. The engine's attempt events retire the old Pe tool authority and give the replacement its own. Cancel and Resume act on T3's queue. An unconfirmed submission exposes its last delivery choice and retry. All delivery choices for the same draft revision share a message ID.
 
 One headless controller in `ts/apps/web/src/workbench/composer-controller.ts` with a thin React binding (`use-composer.ts`). The controller reads `SessionView` and calls `AgentHandle`. It owns per-session drafts with revisions in `sessionStorage`, compare-and-clear on the acknowledged revision, and the primary action.
 

@@ -45,6 +45,7 @@ const engineFixture = (
     ): Effect.Effect<{ providers: typeof Providers.Type }>;
   },
   createProject?: Mock,
+  fence?: Mock,
 ) =>
   Effect.gen(function* () {
     const reading = gatewayCatalog ? yield* gatewayCatalog.read : undefined;
@@ -187,6 +188,7 @@ const engineFixture = (
         baseDir: "",
         workspaceRoot,
         lanes,
+        ...(fence ? { bindRuns: () => Effect.succeed({ closePeRunAuthority: fence }) } : {}),
         ...(defaultChoice
           ? { defaultChoice }
           : saved
@@ -197,6 +199,92 @@ const engineFixture = (
     );
     return { engine, dispatch, get, launch, projection, thread };
   });
+
+for (const finishes of [true, false]) {
+  effectTest(
+    finishes
+      ? "a turn that finishes during interrupt admission never loses authority"
+      : "an engine refusal of the atomic interrupt never closes authority",
+    () =>
+      Effect.gen(function* () {
+        const fence = vi.fn(() => Effect.void);
+        const { engine, dispatch, get, projection } = yield* engineFixture(
+          undefined,
+          original,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          fence,
+        );
+        yield* firstCatalog(engine);
+        const attempt = "observed-attempt";
+        const run = { thread: session, turn: "observed-run" };
+        const active = {
+          id: run.turn,
+          ordinal: 1,
+          status: "running" as const,
+          userMessageId: "original-message",
+          startedAt: updatedAt,
+          completedAt: null,
+          providerThreadId: "native",
+          activeAttemptId: attempt,
+          rootNodeId: "root",
+        };
+        get.mockReturnValue(
+          Effect.succeed({
+            ...projection,
+            runs: [active],
+            providerTurns: [
+              {
+                id: "provider-turn",
+                providerThreadId: "native",
+                runAttemptId: attempt,
+                nativeTurnRef: null,
+                status: "running",
+              },
+            ],
+          }),
+        );
+        if (finishes) {
+          get.mockReturnValueOnce(get.getMockImplementation()!({ threadId: session }));
+          get.mockReturnValueOnce(
+            Effect.succeed({
+              ...projection,
+              runs: [
+                {
+                  ...active,
+                  status: "completed",
+                  completedAt: updatedAt,
+                },
+              ],
+            }),
+          );
+        }
+        dispatch.mockReturnValue(Effect.fail({ _tag: "OrchestrationV2DispatchCommandError" }));
+        const outcome = yield* engine.handle.send({
+          session,
+          draftRevision: "replacement",
+          text: "Follow up",
+          attachments: [],
+          context: {},
+          delivery: { kind: "interrupt", run, attempt },
+        });
+        expect(outcome).toMatchObject({ ok: false, refusal: finishes ? "stale" : "refused" });
+        expect(fence).not.toHaveBeenCalled();
+        if (finishes) expect(dispatch).not.toHaveBeenCalled();
+        else
+          expect(dispatch).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+              type: "message.dispatch",
+              dispatchMode: { type: "restart_active", targetRunId: run.turn },
+            }),
+          );
+      }),
+  );
+}
 
 const storeRows = (models: readonly string[]) =>
   Response.json({

@@ -245,7 +245,11 @@ export function ComposerDrawing({
         setSaid("Pea can’t interrupt this turn right now. Queue your message or wait.");
       return;
     }
-    submit(view.stopRun ? { kind: "interrupt", run: view.stopRun } : { kind: "send" });
+    submit(
+      view.stopRun && view.attempt
+        ? { kind: "interrupt", run: view.stopRun, attempt: view.attempt }
+        : { kind: "send" },
+    );
   };
   const queue: ActionDefinition = {
     id: "chat.queue-message",
@@ -316,6 +320,9 @@ export function ComposerDrawing({
           }
           work={
             <>
+              <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+                {view.queued.length} queued messages{view.resumeQueue ? ", delivery paused" : ""}
+              </span>
               {view.unconfirmed ? (
                 <div className="flex items-center gap-2">
                   <span role="status">
@@ -354,14 +361,17 @@ export function ComposerDrawing({
                           icon={X}
                           label={`Cancel queued message: ${label.slice(0, 80)}`}
                           refusal={view.pending ? "Waiting for the host" : undefined}
-                          onClick={() => dispatch({ kind: "cancelQueued", run })}
+                          onClick={() => {
+                            dispatch({ kind: "cancelQueued", run });
+                            area?.focus();
+                          }}
                         />
                       </li>
                     );
                   })}
                 </ul>
               ) : null}
-              {session && remote && view.queued.some(({ held }) => held) ? (
+              {session && remote && view.resumeQueue ? (
                 <Button
                   kind="quiet"
                   label="Resume queue"
@@ -371,6 +381,7 @@ export function ComposerDrawing({
                       act: { kind: "resumeQueue" },
                     });
                     if (!result.ok) throw Error(result.detail);
+                    area?.focus();
                   }}
                 >
                   Resume queue

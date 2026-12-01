@@ -62,6 +62,16 @@ test("chat delivery queues, resumes and interrupts with fresh Pea authority", as
     await p.clickAt(message);
     await p.type(prompt);
   };
+  const retrySend = (input: typeof SendInput.Type) =>
+    p.read<{ ok: boolean; refusal?: string }>(`(async () => {
+      const { hostFetch } = await import(${JSON.stringify(hostRuntimeUrl)});
+      const response = await hostFetch("/pe/agent-sessions/send", ${JSON.stringify({
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+      })});
+      return await response.json();
+    })()`);
   let interrupt: typeof SendInput.Type | undefined;
   p.onEvent(({ method, params }) => {
     if (
@@ -165,30 +175,52 @@ test("chat delivery queues, resumes and interrupts with fresh Pea authority", as
         (await running())
       );
     }, "the replacement calls a Pea tool and stays active");
-    expect(interrupt?.delivery.kind).toBe("interrupt");
-    const stale = { ...interrupt, text: "Stale window", draftRevision: crypto.randomUUID() };
-    const staleOutcome = await p.read<{ ok: boolean; refusal?: string }>(`(async () => {
-      const { hostFetch } = await import(${JSON.stringify(hostRuntimeUrl)});
-      const response = await hostFetch("/pe/agent-sessions/send", ${JSON.stringify({
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(stale),
-      })});
-      return await response.json();
-    })()`);
+    if (!interrupt || !interrupt.session) throw Error("The interrupt request was not captured");
+    expect(await retrySend({ ...interrupt, delivery: { kind: "queue" } })).toMatchObject({
+      ok: true,
+    });
+    expect((await transcript()).match(/fixture-pea-after-interrupt/g)).toHaveLength(1);
+    expect(await p.textOf(queue)).not.toContain("fixture-pea-after-interrupt");
+    const staleOutcome = await retrySend({
+      ...interrupt,
+      text: "Stale window",
+      draftRevision: crypto.randomUUID(),
+    });
     expect(staleOutcome).toMatchObject({ ok: false, refusal: "stale" });
     expect(await running()).toBe(true);
     expect(await transcript()).not.toContain("Stale window");
     expect(await subject()).toBe("Keep running until released");
     await p.dump(dir, "chat-interrupt-and-send");
     await writeFile(join(seed.productHome, "interrupt-fixture-release"), "");
+    await p.until(() => p.has(/^Send$/), "the replacement settles");
+    await type("fixture-quota");
+    await p.press("Enter");
+    await p.until(running, "the quota fixture begins");
+    await type("Queue after quota");
+    await p.press("Enter", CTRL);
+    await p.until(
+      async () => (await p.textOf(queue)).includes("Queue after quota"),
+      "the quota follow-up queues",
+    );
+    await writeFile(join(seed.productHome, "quota-fixture-release"), "");
+    await p.until(() => p.has(/^Resume queue$/), "the failed turn offers Resume queue");
+    await p.dump(dir, "chat-quota-paused");
+    await p.click(/^Resume queue$/);
+    await p.until(
+      async () =>
+        !(await p.textOf(queue)).includes("Queue after quota") &&
+        (await transcript()).includes("Queue after quota"),
+      "the queue delivers after continuation",
+      30_000,
+    );
+    await p.dump(dir, "chat-quota-resumed");
   } catch (error) {
     await p.dump(dir, "chat-delivery-failure");
     throw error;
   } finally {
     p.close();
   }
-}, 120_000);
+}, 180_000);
 
 async function pickerJourney() {
   const {

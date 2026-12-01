@@ -123,9 +123,10 @@ export function createComposer(deps: {
     const session = deps.readSession(key);
     const { normal } = slot.draft;
     const activeRun = session?.delivery.busy ? session.delivery.run : undefined;
-    const interruptible = session?.runs.some(
-      ({ ref, phase }) => ref.turn === activeRun?.turn && phase === "running",
-    );
+    const attempt = session?.delivery.busy ? session.delivery.attempt : undefined;
+    const interruptible =
+      attempt &&
+      session?.runs.some(({ ref, phase }) => ref.turn === activeRun?.turn && phase === "running");
     const content = hasContent(normal);
     const primary = slot.stopping
       ? "stop"
@@ -150,6 +151,8 @@ export function createComposer(deps: {
       primary,
       stopRun: !slot.stopping && !slot.pending ? activeRun : undefined,
       queued: session?.queued ?? [],
+      resumeQueue: session?.resumeQueue,
+      attempt,
       unconfirmed: slot.pending ? undefined : slot.draft.submission?.delivery,
       disabled: refusal !== undefined,
       refusal,
@@ -286,8 +289,9 @@ export function createComposer(deps: {
           (delivery.kind !== "interrupt" ||
             (previous.delivery.kind === "interrupt" &&
               previous.delivery.run.thread === delivery.run.thread &&
-              previous.delivery.run.turn === delivery.run.turn));
-        const captured = previous && !retry ? editor(normal) : normal;
+              previous.delivery.run.turn === delivery.run.turn &&
+              previous.delivery.attempt === delivery.attempt));
+        const captured = normal;
         const { text, attachments, context, revision: draftRevision } = captured;
         const input = { text: text.trim(), attachments, context, draftRevision };
         return run(slot, "pending", async () => {

@@ -96,13 +96,13 @@ describe("composer controller", () => {
     expect(f.agent.send).toHaveBeenCalledWith(expect.objectContaining({ text: "Fresh message" }));
   });
 
-  it("shows an unconfirmed interrupt and gives Queue a fresh request identity", async () => {
+  it("shows an unconfirmed interrupt and keeps the same message identity for Queue", async () => {
     const send = vi
       .fn<Deps["agent"]["send"]>()
       .mockResolvedValueOnce({ ok: false, refusal: "unavailable", detail: "Reply lost" })
       .mockResolvedValueOnce(accepted);
-    const f = fixture({ delivery: { busy: true, run } }, { send });
-    const interrupt = { kind: "interrupt", run } as const;
+    const f = fixture({ delivery: { busy: true, run, attempt: "attempt" } }, { send });
+    const interrupt = { kind: "interrupt", run, attempt: "attempt" } as const;
     await f.patch("Next message");
     await f.dispatch({ kind: "submit", delivery: interrupt });
     expect(f.view().unconfirmed).toEqual(interrupt);
@@ -113,7 +113,7 @@ describe("composer controller", () => {
       delivery: { kind: "queue" },
       text: "Next message",
     });
-    expect(send.mock.calls[1]?.[0].draftRevision).not.toBe(send.mock.calls[0]?.[0].draftRevision);
+    expect(send.mock.calls[1]?.[0].draftRevision).toBe(send.mock.calls[0]?.[0].draftRevision);
     expect(remounted.view(key).editor.text).toBe("");
   });
 
@@ -199,7 +199,7 @@ describe("composer controller", () => {
     const stop = Promise.withResolvers<Awaited<ReturnType<Deps["agent"]["cancel"]>>>();
     const cancel = vi.fn(() => stop.promise);
     const { agent, dispatch, patch, read, view } = fixture(
-      { delivery: { busy: true, run } },
+      { delivery: { busy: true, run, attempt: "attempt" } },
       { cancel },
     );
     await patch("next");
@@ -226,7 +226,9 @@ describe("composer controller", () => {
   });
 
   it("sends Stop for the observed run even when a successor appears before the click", async () => {
-    const { agent, dispatch, read, view } = fixture({ delivery: { busy: true, run } });
+    const { agent, dispatch, read, view } = fixture({
+      delivery: { busy: true, run, attempt: "attempt" },
+    });
     const observed = view().stopRun!;
     read({ delivery: { busy: true, run: { ...run, turn: "successor" } } });
     await dispatch({ kind: "stop", run: observed });

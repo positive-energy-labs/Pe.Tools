@@ -109,7 +109,7 @@ function mount({
     lineage: { root: ref },
     model: { ...model, lane: { kind: "live", ...identity, id: model.lane } },
     runs: busy ? [{ ref: run, phase: "running", startedAt: DateTime.makeUnsafe(0) }] : [],
-    delivery: busy ? { busy: true, run } : { busy: false },
+    delivery: busy ? { busy: true, run, attempt: "attempt" } : { busy: false },
     items: [],
     children: [],
     background: [],

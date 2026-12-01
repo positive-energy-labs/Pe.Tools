@@ -2070,7 +2070,7 @@ effectTest(
               (view) => view.runs.at(-1)?.phase === "running",
             );
             const run = during.runs.at(-1)!.ref;
-            expect(during.delivery).toEqual({ busy: true, run });
+            expect(during.delivery).toMatchObject({ busy: true, run, attempt: expect.any(String) });
             const nativePair = (event: RunBindingEvent) =>
               event.kind === "run" &&
               event.ref.thread === run.thread &&
@@ -2125,16 +2125,20 @@ effectTest(
             expect(
               yield* engine.handle.send({
                 ...draft("Only interrupt the observed turn", session),
-                delivery: { kind: "interrupt", run: settled.runs.at(-1)!.ref },
+                delivery: { kind: "interrupt", run: settled.runs.at(-1)!.ref, attempt: "stale" },
               }),
             ).toMatchObject({ ok: false, refusal: "stale" });
             expect(closed).toEqual([]);
-            expect((yield* engine.readSession(session)).delivery).toEqual({ busy: true, run });
+            expect((yield* engine.readSession(session)).delivery).toMatchObject({
+              busy: true,
+              run,
+              attempt: expect.any(String),
+            });
             const cancelled = yield* act(engine, "agent-session.cancel", { session, run }).pipe(
               Effect.flatMap(Schema.decodeUnknownEffect(CancelOutcome)),
             );
             expect(cancelled).toMatchObject({ ok: true, value: { stopped: [run] } });
-            expect(closed).toEqual([run]);
+            expect(closed).toEqual([{ ...run, attempt: expect.any(String) }]);
             const stopped = yield* waitView(engine, session, (view) => {
               const phase = view.runs.find(({ ref }) => ref.turn === run.turn)?.phase;
               return phase === "interrupted" || phase === "cancelled";
@@ -2150,7 +2154,7 @@ effectTest(
             expect(facts).toContainEqual(
               expect.objectContaining({
                 kind: "run",
-                ref: run,
+                ref: { ...run, attempt: expect.any(String) },
                 phase: "running",
                 codex: { thread: expect.any(String), turn: expect.any(String) },
               }),
@@ -2274,7 +2278,9 @@ effectTest(
                 .cancel({ session: root.thread, run: root })
                 .pipe(Effect.forkScoped);
               yield* Deferred.await(fenced).pipe(Effect.timeout("15 seconds"));
-              expect(closed).toEqual([root, original]);
+              expect(closed).toEqual(
+                [root, original].map((ref) => ({ ...ref, attempt: expect.any(String) })),
+              );
               expect(
                 yield* engine.handle.send({
                   session: root.thread,
@@ -2305,7 +2311,9 @@ effectTest(
               yield* interrupted(root);
               yield* interrupted(original);
               yield* interrupted(later);
-              expect(closed).toEqual([root, original]);
+              expect(closed).toEqual(
+                [root, original].map((ref) => ({ ...ref, attempt: expect.any(String) })),
+              );
               const humanText = "Say PEA_FIXTURE after Stop";
               const human = yield* engine.handle.send({
                 session: root.thread,

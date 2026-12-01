@@ -9,7 +9,6 @@ import {
   Fiber,
   FiberSet,
   Result,
-  Schedule,
   Schema,
   Semaphore,
   Scope,
@@ -337,8 +336,22 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       if (sends.has(session) || stops.has(session))
         return refuse("refused", "Wait for the current change to finish before resuming.");
       const state = yield* view(session);
-      if (!state.snapshot().queued.some(({ held }) => held))
-        return refuse("stale", "The queue is no longer paused.");
+      if (!state.snapshot().resumeQueue) return refuse("stale", "The queue is no longer paused.");
+      if (state.queueContinuation) {
+        const messageId = stableId("resume-queue", session, state.queueContinuation);
+        yield* dispatch({
+          type: "message.dispatch",
+          threadId: session,
+          commandId: messageId,
+          messageId,
+          ...creation,
+          text: "",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          manualContinuationOfRunId: state.queueContinuation,
+        });
+        watchBinding(session, true);
+      }
     }
     const base = { threadId: session, commandId: randomUUID() };
     const command = (() => {
@@ -532,7 +545,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       if (!attachment)
         return yield* new ActUnavailable({
           refusal: "missing",
-          detail: "An attached asset is unavailable",
+          detail: "An attachment expired. Remove it to send the draft, or add the file again.",
         });
       attachments.push(attachment);
     }
@@ -1221,20 +1234,19 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       facts.setupId = current.modelSelection.instanceId;
       facts.model = current.modelSelection.model;
     }
-    if (current?.archived) return decline("closed", "The session is archived", "archived");
-    // An accepted submission still has its original receipt while Pea is running.
+    // The composed message ID owns its original result across delivery choices.
     if (current?.messages.has(messageId)) {
-      const message = yield* prepareMessage(input, messageId, current);
-      if (current.messages.get(messageId)?.text !== message.text)
-        return decline(
-          "stale",
-          "The draft revision already names a different message",
-          "draft-conflict",
-        );
       watchBinding(session, Boolean(current.activeRun));
       facts.cause = "replayed";
       return sent(session, messageId, current);
     }
+    if (current?.archived) return decline("closed", "The session is archived", "archived");
+    if (!input.session && /^\s*\/(?:compact|logout|signout)(?:\s|$)/i.test(input.text))
+      return decline(
+        "refused",
+        "Open an existing chat before sending a maintenance command.",
+        "maintenance",
+      );
     const checkDelivery = (state: ThreadView | undefined) => {
       if (stops.has(session))
         return decline("refused", "Pea is still stopping. Wait before sending.", "stopping");
@@ -1242,7 +1254,13 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         return decline("refused", "Pea is still running. Interrupt or queue your message.", "busy");
       if (delivery.kind === "interrupt") {
         const run = state?.activeRun;
-        if (!state || !run || delivery.run.thread !== session || delivery.run.turn !== run.id)
+        if (
+          !state ||
+          !run ||
+          delivery.run.thread !== session ||
+          delivery.run.turn !== run.id ||
+          delivery.attempt !== run.activeAttemptId
+        )
           return decline(
             "stale",
             "Pea’s turn changed. Your message is still in the box.",
@@ -1333,7 +1351,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       return sent(session, messageId, new ThreadView(launched.projection, diagnostics));
     }
     const dispatchMode =
-      delivery.kind === "queue" ? { type: "queue_after_active" } : { type: "start_immediately" };
+      delivery.kind === "interrupt"
+        ? { type: "restart_active", targetRunId: delivery.run.turn }
+        : delivery.kind === "queue"
+          ? { type: "queue_after_active" }
+          : { type: "start_immediately" };
     const command = yield* wireJson({
       type: "message.dispatch",
       threadId: session,
@@ -1355,26 +1377,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const before = yield* view(session);
     const changed = checkDelivery(before);
     if (changed) return changed;
-    if (delivery.kind === "interrupt") {
-      const closed = yield* closeStopTree(session, before, [delivery.run.turn], checkDelivery);
-      if (!closed.ok) return closed;
-      // The engine's restart reuses a run ID. Stop and start a separate run so the replacement
-      // cannot inherit the old run's closed Pe authority or match a stale interrupt.
-      yield* stopRun(session, delivery.run.turn);
-      const stopped = yield* view(session).pipe(
-        Effect.repeat({
-          schedule: Schedule.spaced("100 millis"),
-          until: (state) => state.activeRun?.id !== delivery.run.turn,
-        }),
-        Effect.timeout("12 seconds"),
-      );
-      if (stopped.activeRun)
-        return decline(
-          "stale",
-          "Another turn started. Your draft stayed in the box.",
-          "run-changed",
-        );
-    }
     yield* dispatch(command);
     yield* watchSend(session, messageId, entry, life, model, order);
     return sent(session, messageId, yield* view(session));
@@ -1394,10 +1396,13 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     session: SessionRef,
     before: ThreadView,
     targets: readonly string[],
-    blocked?: (state: ThreadView) => Outcome<never> | undefined,
   ) {
     const run = before.activeRun;
     const stopped: RunRef[] = targets.map((turn) => ({ thread: session, turn }));
+    const fences = stopped.flatMap((ref) => {
+      const attempt = before.runs.get(ref.turn)?.activeAttemptId;
+      return attempt ? [{ ...ref, attempt }] : [];
+    });
     const visited = new Set([session]);
     const collect = Effect.fn("T3Engine.collectStopTree")(function* collectStopTree(
       state: ThreadView,
@@ -1409,7 +1414,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         const ref = child.childThreadId;
         const childState = yield* view(ref);
         const current = yield* view(session);
-        if (current.activeRun?.id !== run?.id) return false;
+        if (
+          current.activeRun?.id !== run?.id ||
+          current.activeRun?.activeAttemptId !== run?.activeAttemptId
+        )
+          return false;
         const childRun = childState.activeRun;
         if (
           !childRun ||
@@ -1418,6 +1427,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           continue;
         visited.add(ref);
         stopped.push({ thread: ref, turn: childRun.id });
+        if (childRun.activeAttemptId)
+          fences.push({ thread: ref, turn: childRun.id, attempt: childRun.activeAttemptId });
         if (!(yield* collect(childState, childRun.id))) return false;
       }
       return true;
@@ -1428,13 +1439,12 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const current = yield* view(session);
     if (
       current.activeRun?.id !== run?.id ||
+      current.activeRun?.activeAttemptId !== run?.activeAttemptId ||
       (!run && targets.some((target) => !current.idleStopTargets.includes(target)))
     )
       return refuse("stale", "The active turn changed before it could be stopped");
-    const refusal = blocked?.(current);
-    if (refusal) return refusal;
     // Close Pe write authority only after all stale checks and before any provider interrupt.
-    if (authority) for (const ref of stopped) yield* authority.closePeRunAuthority(ref);
+    if (authority) for (const ref of fences) yield* authority.closePeRunAuthority(ref);
     return ok({ stopped });
   });
 
