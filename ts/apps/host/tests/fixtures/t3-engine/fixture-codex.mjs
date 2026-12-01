@@ -362,6 +362,8 @@ for await (const line of createInterface({ input: process.stdin })) {
           const delegationProbe = params.input?.find(({ text }) =>
             text?.startsWith("delegate-evidence"),
           );
+          const hasCommand = (command) =>
+            params.input?.some(({ text }) => text?.split("\n\nViewer at Send (", 1)[0] === command);
           const text = delegationProbe
             ? await delegateFixture(threadId, delegationProbe.text.split(" ")[1]).catch(
                 (error) => `Delegation fixture failed: ${error.message}`,
@@ -390,15 +392,15 @@ for await (const line of createInterface({ input: process.stdin })) {
                     ).catch((error) => `Fixture MCP failed: ${error.message}`)
                   : params.input?.some(({ type, url }) => type === "image" && url === fixtureImage)
                     ? `PEA_FIXTURE_IMAGE shell=${process.env.PE_AGENT_SHELL}`
-                    : params.input?.some(({ text }) => text === "route-cutover-open")
+                    : hasCommand("route-cutover-open")
                       ? await openRoute(threadId, turn.id).catch(
                           (error) => `Fixture route command failed: ${error.message}`,
                         )
                       : params.input?.some(({ text }) => text === "Inspect the retained elements")
                         ? "Review 11001 and 11002. Example `11003`; [11004](https://example.invalid/element)."
-                        : params.input?.some(({ text }) => text === "pid")
+                        : hasCommand("pid")
                           ? `PID=${process.pid}`
-                          : params.input?.some(({ text }) => text === "route-cutover-pages")
+                          : hasCommand("route-cutover-pages")
                             ? "[See the readiness breakdown](/pages/chadds-duct-readiness/)\n\n[See the detail](/pages/chadds-duct-detail/?scope=all#airflow)\n\n[External reference](https://example.invalid/reference)"
                             : "PEA_FIXTURE";
           if (activeTurns.get(threadId)?.id !== turn.id) return;
