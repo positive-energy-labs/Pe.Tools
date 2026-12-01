@@ -296,7 +296,9 @@ try {
     receipt.browser = browser.info.id;
     receipt.browserInfo = browser.info;
     receipt.browserPort = port;
-    const ownedPage = await browser.page();
+    const ownedPage = await browser.page(
+      values["app-window"] ? { targetId: browser.info.targetId } : undefined,
+    );
     target = ownedPage.targetId;
     await ownedPage.release();
   }

@@ -264,9 +264,15 @@ test("installed window Forward skips a closed Place after reload", async () => {
     }, "the host closed only Pods");
     await p.click(/^Back$/);
     await at(p, a);
+    const previousDocument = await p.read<number>("performance.timeOrigin");
     await p.send("Page.reload", { ignoreCache: true });
     await p.until(
-      () => p.read<boolean>('document.documentElement.dataset.shell === "pwa"'),
+      () =>
+        p.evaluate(
+          (previous) =>
+            performance.timeOrigin !== previous && document.documentElement.dataset.shell === "pwa",
+          previousDocument,
+        ),
       "the app window reloaded",
     );
     await p.click(/^Forward$/);
