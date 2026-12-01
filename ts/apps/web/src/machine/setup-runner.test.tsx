@@ -854,30 +854,32 @@ describe("typed API key safety (Item 2)", () => {
     }
   });
 
-  test("tracks saved key apart from active subscription and retry never re-writes saved key", async () => {
+  test("saves a separate personal key lane and retry never re-writes its key", async () => {
     const calls: AgentSettingsAct[] = [];
     let settled = false;
-    let state = makeSnapshot([
-      makeProvider({
-        installed: true,
-        status: "Authenticated",
-        signedIn: true,
-        inference: { credential: "subscription", gateway: "" },
-      }),
-    ]);
+    const subscription = makeProvider({
+      installed: true,
+      status: "Authenticated",
+      signedIn: true,
+      inference: { credential: "subscription", gateway: "" },
+    });
+    const personal = makeProvider({
+      id: LaneId.make("codex-personal"),
+      installed: true,
+      inference: { credential: "personal-key", gateway: "" },
+    });
+    let state = makeSnapshot([subscription, personal]);
 
     const act = async (action: AgentSettingsAct) => {
       calls.push(action);
       if (action.kind === "set-environment") {
         state = makeSnapshot([
-          makeProvider({
-            installed: true,
-            status: "Authenticated",
-            signedIn: true,
+          subscription,
+          {
+            ...personal,
+            status: "Ready",
             environment: [{ name: "OPENAI_API_KEY", secret: true }],
-            // Subscription still takes precedence over personal key!
-            inference: { credential: "subscription", gateway: "" },
-          }),
+          },
         ]);
       }
       return state;
@@ -910,14 +912,14 @@ describe("typed API key safety (Item 2)", () => {
     );
 
     expect(settled).toBe(true);
-    // Credential step succeeded even though subscription took precedence; only check failed (no models).
+    // Only the model check failed. The key write already succeeded.
     expect(first.ok).toBe(false);
     if (!first.ok && "failedStep" in first) {
       expect(first.failedStep).toBe("check");
     }
     const credStep = latestSteps.find((s) => s.id === "credential");
     expect(credStep?.state).toBe("receipt");
-    expect(credStep?.fact?.toLowerCase()).toContain("subscription");
+    expect(credStep?.fact).toBe("saved");
 
     // Retry with cleared apiKey never writes set-environment again.
     calls.length = 0;
@@ -932,7 +934,7 @@ describe("typed API key safety (Item 2)", () => {
       {
         act,
         read: async () => state,
-        readLanes: () => [readyLane],
+        readLanes: () => [{ ...readyLane, id: personal.id, pays: "personal-key" }],
         onSteps: () => {},
         signal: new AbortController().signal,
         sleep: instantSleep,

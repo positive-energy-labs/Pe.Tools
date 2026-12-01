@@ -321,7 +321,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     const { providerInstances, projectSettingsOverrides } = yield* readSettings();
     const { override, firm } = yield* policy.gateway();
     const preferred = override === "direct" ? "" : override || firm;
-    const gateways = [...new Set([preferred, override === "direct" ? "" : firm].filter(Boolean))];
+    const gateways = [...new Set([preferred, firm].filter(Boolean))];
     for (const address of lastCatalog.keys()) {
       if (!gateways.includes(address)) lastCatalog.delete(address);
     }

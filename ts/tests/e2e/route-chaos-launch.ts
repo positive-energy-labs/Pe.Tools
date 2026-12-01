@@ -8,6 +8,7 @@ import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/pr
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { createHash } from "node:crypto";
+import { productPathNames } from "../../packages/host-contracts/src/contracts.ts";
 
 const exec = promisify(execFile);
 const { values } = parseArgs({
@@ -170,6 +171,8 @@ try {
     await mkdir(env.LOCALAPPDATA!, { recursive: true });
     await mkdir(env.APPDATA!, { recursive: true });
     if (conversation) {
+      // A substituted inference run must never load the real firm's credentials or gateway.
+      env[productPathNames.sharedRootVariable] = join(home, "fixture-firm");
       env.CONVERSATION_WORK_ARTIFACT_DIR = dir;
       const { seedConversationWork } =
         await import("../journey-fixtures/conversation-work.fixture.ts");

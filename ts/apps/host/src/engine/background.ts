@@ -37,6 +37,7 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
         yield* engine.reconcile().pipe(Effect.ignore);
       }
     }).pipe(
+      Effect.scoped,
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.void

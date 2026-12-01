@@ -77,7 +77,8 @@ async function pickerJourney() {
     const picker = /^Choose a model/;
     const options = '[data-list-popup] [role="listbox"]';
     const selected = /^Choose a model, current Fixture Alternate$/i;
-    const codexLane = /^Codex · Your API key, direct$/i;
+    const defaultModel = /^Choose a model, current Fixture Mini, Medium$/i;
+    const codexLane = /^Codex · Subscription, direct$/i;
     await p.open(draftUrl);
     await reveal();
     expect(new URL(await p.url()).searchParams.has("thread")).toBe(false);
@@ -88,7 +89,7 @@ async function pickerJourney() {
     await p.click(picker);
     await p.click(codexLane, options);
     await p.click(/^Fixture Alternate$/i, options);
-    await p.until(() => p.has(selected), "the host publishes the saved lane choice");
+    await p.until(() => p.has(selected), "the draft shows its chosen model");
     if (await p.has("Open Pea settings")) await p.click(picker);
 
     await p.clickAt(message);
@@ -111,7 +112,7 @@ async function pickerJourney() {
     await p.open(draftUrl);
     await reveal();
     expect(new URL(await p.url()).searchParams.has("thread")).toBe(false);
-    await p.until(() => p.has(selected), "the next draft starts with the saved choice");
+    await p.until(() => p.has(defaultModel), "the next draft starts on the saved default");
     await p.until(
       () =>
         p.evaluate(() =>
@@ -1530,4 +1531,4 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
   }
 });
 
-test("picker remembers the new-thread choice and locks the existing engine", pickerJourney);
+test("picker keeps the saved default and locks the started chat's lane", pickerJourney);

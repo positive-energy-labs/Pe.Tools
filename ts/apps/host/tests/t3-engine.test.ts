@@ -42,6 +42,7 @@ import {
   type RosterAct,
   type RunRef,
   type Lane,
+  type LaneId,
   type LaneChoice,
 } from "@pe/agent-contracts/pea-session";
 import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
@@ -245,32 +246,32 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
     );
 
     dispatch.mockClear();
-    const retired = Effect.succeed({
-      ...idle,
-      thread: {
-        ...idle.thread,
-        modelSelection: { instanceId: "claudeAgent", model: "sonnet" },
-      },
-    });
-    get.mockReturnValueOnce(retired).mockReturnValueOnce(retired);
-    expect(
-      yield* engine.handle.send({
-        session,
-        draftRevision: "after-claude-retirement",
-        text: "Continue here",
-        attachments: [],
-        context: {},
-      }),
-    ).toEqual({
-      ok: false,
-      refusal: "refused",
-      detail: "This chat’s lane is no longer available. Start a new chat to continue.",
-    });
-    expect(yield* engine.handle.setModel({ session, model: "opus" })).toEqual({
-      ok: false,
-      refusal: "refused",
-      detail: "This chat’s lane is no longer available. Start a new chat to continue.",
-    });
+    for (const instanceId of ["claudeAgent", "codex", "pea-claude"]) {
+      const retired = Effect.succeed({
+        ...idle,
+        thread: {
+          ...idle.thread,
+          modelSelection: { instanceId, model: "previous-model" },
+        },
+      });
+      get.mockReturnValueOnce(retired).mockReturnValueOnce(retired).mockReturnValueOnce(retired);
+      expect((yield* engine.readSession(session)).model).toEqual({ model: "previous-model" });
+      const refusal = {
+        ok: false,
+        refusal: "refused",
+        detail: "This chat’s lane is no longer available. Start a new chat to continue.",
+      };
+      expect(
+        yield* engine.handle.send({
+          session,
+          draftRevision: `after-retirement-${instanceId}`,
+          text: "Continue here",
+          attachments: [],
+          context: {},
+        }),
+      ).toEqual(refusal);
+      expect(yield* engine.handle.setModel({ session, model: "new-model" })).toEqual(refusal);
+    }
     expect(dispatch).not.toHaveBeenCalled();
   }),
 );
@@ -833,6 +834,55 @@ effectTest(
         expect(
           settings(yield* rpc.settings.getSettings()).providerInstances["unmanaged-codex"]?.enabled,
         ).toBe(false);
+
+        const replaceKey = (instanceId: LaneId, value: string) =>
+          door.act({
+            kind: "set-environment",
+            instanceId,
+            name: "OPENAI_API_KEY",
+            value,
+            secret: true,
+          });
+        const readyPersonal = (previous: LaneId) =>
+          lanes((catalog) =>
+            catalog.lanes.some(
+              (lane) =>
+                lane.engine === "codex" &&
+                lane.pays === "personal-key" &&
+                lane.id !== previous &&
+                ready(lane),
+            ),
+          ).pipe(
+            Effect.map(
+              ({ lanes }) =>
+                lanes.find((lane) => lane.engine === "codex" && lane.pays === "personal-key")!,
+            ),
+          );
+        yield* replaceKey(personal.id, "fixture-personal-first");
+        const firstKey = yield* readyPersonal(personal.id);
+        const personalChat = yield* start("lane-evidence", {
+          lane: firstKey.id,
+          model: fixtureModel.model,
+        });
+        expect(readEvidence(yield* completed(personalChat.session))).toMatchObject({
+          key: "fixture-personal-first",
+        });
+        yield* replaceKey(firstKey.id, "fixture-personal-second");
+        const secondKey = yield* readyPersonal(firstKey.id);
+        expect(
+          yield* engine.handle.send({ ...draft("Try again"), session: personalChat.session }),
+        ).toMatchObject({
+          ok: false,
+          refusal: "refused",
+          detail: expect.stringContaining("Start a new chat"),
+        });
+        const replacement = yield* start("lane-evidence", {
+          lane: secondKey.id,
+          model: fixtureModel.model,
+        });
+        expect(readEvidence(yield* completed(replacement.session))).toMatchObject({
+          key: "fixture-personal-second",
+        });
       }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
     ),
   150_000,

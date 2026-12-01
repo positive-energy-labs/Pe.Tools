@@ -1209,6 +1209,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       ...providerRuntime(rpc),
       lanes: () => routes,
       forgetSend: (lane: LaneId) => {
+        if (!byLane(lane)) return;
         invalidate(lane);
         lanesChanged();
       },

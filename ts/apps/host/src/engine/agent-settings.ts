@@ -118,7 +118,7 @@ const gatewayField: AgentSettingsField = {
   type: "string",
   title: "Inference gateway URL",
   description:
-    "Adds gateway choices for new chats. Leave blank to use the firm gateway, or enter direct to bypass it.",
+    "Adds gateway choices for new chats. Leave blank to use the firm gateway as the initial preference, or enter direct to prefer a direct lane.",
   choices: [],
   default: "",
   secret: false,

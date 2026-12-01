@@ -171,7 +171,7 @@ function mount({
     messages,
     publishDefault,
     staleCatalog,
-    editor: () => controller.view(key).editor,
+    editor: () => controller.view(isNew ? { local: localKeys[0]! } : key).editor,
   };
 }
 
