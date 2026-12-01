@@ -68,10 +68,10 @@ const handle = {
 } as unknown as ChatHandle;
 
 beforeEach(() => {
-  // Pea's surface at 1400x900 with the tools open: 683px, under threads + Pea's 643px floor.
+  // A narrow Pea: 480px holds the chat's floor but not Threads beside it.
   vi.stubGlobal("localStorage", { getItem: () => null, setItem() {} });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, 0, 683, 800),
+    new DOMRect(0, 0, 480, 800),
   );
 });
 afterEach(() => {

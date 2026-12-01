@@ -28,7 +28,7 @@ import { OutcomeDetails } from "./outcome";
 import { tv, type VariantProps } from "../../lib/tv";
 
 import { Rail } from "./rail";
-import { type Ground } from "./pane-resize";
+import { PaneSlot, type Ground, type PaneSlots } from "./pane-resize";
 import { Scroll } from "./scroll";
 import { cn } from "../../lib/utils";
 import { PaneCrumb } from "./pane-crumb";
@@ -138,6 +138,9 @@ interface PaneProps extends VariantProps<typeof paneRecipe>, PaneStripProps {
   onRetry?: () => void;
   /** The body's reading is unsettled: the kernel's own Work, drawn in this render, not after an effect. */
   busy?: boolean;
+  /** What the pane draws outside its body: head items in its head's trail, foot items across its
+   * foot. Its split draws the same slots on its folded rail. */
+  slots?: PaneSlots;
   children: ReactNode;
 }
 
@@ -219,6 +222,7 @@ export function Pane({
   legend,
   overlay,
   layers,
+  slots,
   children,
 }: PicturePaneProps) {
   const teachId = useTeach({
@@ -342,33 +346,36 @@ export function Pane({
                   }}
                   className={root()}
                 >
-                  {head && [title, meta, actions, leadingActions, tabs, strip].some(hasContent) && (
-                    <div
-                      data-slot="pane-header"
-                      data-title-align={titleAlign}
-                      data-fit={fit}
-                      className="shrink-0"
-                    >
-                      <Rail
-                        fit={fit}
-                        lead={
-                          <>
-                            {leadingActions}
-                            {titleAlign === "start" ? heading : null}
-                          </>
-                        }
-                        center={titleAlign === "center" ? heading : undefined}
-                        trail={
-                          hasContent(actions) || strip != null ? (
-                            <div data-slot="pane-actions" className="flex min-w-0 items-center">
-                              {hasContent(actions) && <ButtonGroup>{actions}</ButtonGroup>}
-                              {strip}
-                            </div>
-                          ) : undefined
-                        }
-                      />
-                    </div>
-                  )}
+                  {head &&
+                    ([title, meta, actions, leadingActions, tabs, strip].some(hasContent) ||
+                      !!slots?.head?.length) && (
+                      <div
+                        data-slot="pane-header"
+                        data-title-align={titleAlign}
+                        data-fit={fit}
+                        className="shrink-0"
+                      >
+                        <Rail
+                          fit={fit}
+                          lead={
+                            <>
+                              {leadingActions}
+                              {titleAlign === "start" ? heading : null}
+                            </>
+                          }
+                          center={titleAlign === "center" ? heading : undefined}
+                          trail={
+                            hasContent(actions) || strip != null || !!slots?.head?.length ? (
+                              <div data-slot="pane-actions" className="flex min-w-0 items-center">
+                                <PaneSlot at="head" items={slots?.head} />
+                                {hasContent(actions) && <ButtonGroup>{actions}</ButtonGroup>}
+                                {strip}
+                              </div>
+                            ) : undefined
+                          }
+                        />
+                      </div>
+                    )}
                   <PaneOverlayContext value={field}>
                     <div
                       ref={setField}
@@ -396,6 +403,7 @@ export function Pane({
                       )}
                     </div>
                   </PaneOverlayContext>
+                  <PaneSlot at="foot" items={slots?.foot} />
                 </section>
               </KeyScope>
             </SubjectBox>

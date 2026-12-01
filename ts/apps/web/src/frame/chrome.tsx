@@ -12,7 +12,9 @@ import { ValueScope } from "@pe/kit/lang/collection";
 import type { DrawContext } from "@pe/web-kernel/route/typed-route";
 import { gateActive, reasonOf, visibleReads } from "@pe/web-kernel/route/typed-route";
 import { useContext, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import { GraphLayoutView, reduceLayout } from "@pe/kit";
+import type { PaneItem } from "@pe/kit/lang/pane-resize";
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
 import { PopoverBoundary } from "@pe/kit/lang/popover";
@@ -45,6 +47,10 @@ import { PlaceView } from "#/shell/kernel-root";
 import { shellSlot, type ShellSlot } from "#/shell/kernel";
 import { type TypedMount } from "#/shell/typed-mount";
 
+type SlotEntry = NonNullable<
+  NonNullable<TypedMount["spec"]["panes"][string]["slots"]>["head"]
+>[number];
+
 // The picture brings the 3D renderer: loaded with the first picture pane, never with the shell.
 const PicturePane = lazy(() =>
   import("../route/slots/picture/pane.tsx").then((module) => ({ default: module.PicturePane })),
@@ -75,6 +81,35 @@ export function TypedChrome({
   const tree = useMemo((): LayoutNode | null => JSON.parse(shape), [shape]);
   const frame = useFrameSolve(tree, place ?? `route:${spec.key}`);
   const slot = usePaneActionSlot();
+  const navigate = useNavigate();
+  const router = useRouter();
+  // A slot verb is one press, run as the band runs it. A link is an anchor to its address; a plain
+  // press moves there in place and leaves every pane as it was, except the one it `reveals`.
+  const item = (entry: SlotEntry): PaneItem => {
+    if (typeof entry !== "string")
+      return {
+        label: entry.label,
+        icon: entry.icon,
+        href: router.buildLocation(entry.to).href,
+        press: () => void navigate(entry.to),
+        reveals: entry.reveals,
+      };
+    const handle = mount.verb(entry);
+    // route() refuses a reviewed verb in a slot, so a slot verb is always one press.
+    if (!("run" in handle)) throw Error(`Route ${spec.key}: slot verb "${entry}" has a review`);
+    return {
+      label: handle.label,
+      refusal: handle.refusal,
+      busy: handle.pending,
+      press: async () => void (await handle.run()),
+    };
+  };
+  const slots = Object.fromEntries(
+    Object.entries(spec.panes).map(([id, p]) => [
+      id,
+      { head: p.slots?.head?.map(item), foot: p.slots?.foot?.map(item) },
+    ]),
+  );
   const subject = useMemo(() => typedSubjectDoor(mount), [mount]);
   const codec = mount.attention;
   const currentTarget = mount.target();
@@ -195,6 +230,7 @@ export function TypedChrome({
               band={mount.data.band}
               active={active}
               frame={frame}
+              slots={slots}
               bodies={Object.fromEntries(
                 Object.entries(spec.panes).map(([id, p]) => [
                   id,

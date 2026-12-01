@@ -18,6 +18,9 @@ const sessionDestination = (session?: SessionRef) => ({
   state: (previous: HistoryState) => ({ ...previous, peaCompose: !session }),
 });
 
+/** A new thread: no thread in the address, composing. */
+export const newThreadAddress = sessionDestination();
+
 export function useSessionAddress() {
   const navigate = useNavigate();
   const search = useRouterState({ select: (state) => state.location.search });

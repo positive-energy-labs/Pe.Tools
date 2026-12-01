@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Pane, PaneSplit, paneRecipe } from "@pe/kit/lang/pane";
-import { paneSplitRecipe, type PaneSide } from "@pe/kit/lang/pane-resize";
+import { paneSplitRecipe, type PaneSide, type PaneSlots } from "@pe/kit/lang/pane-resize";
+import { Palette, Plus } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
 import { Switch, switchRecipe } from "@pe/kit/lang/switch";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@pe/kit/lang/tooltip";
 import { Surface } from "@pe/kit/lang/surface";
@@ -9,6 +11,22 @@ import { RecipeGrid, SpecimenFrame } from "./recipe-grid";
 
 export function UiLayoutSpecimens() {
   const [collapsed, onCollapsedChange] = useState<PaneSide | null>("end");
+  const [slotsFolded, setSlotsFolded] = useState<PaneSide | null>(null);
+  const [made, setMade] = useState(0);
+  const navigate = useNavigate();
+  const slots: PaneSlots = {
+    head: [
+      { label: "New note", icon: Plus, press: () => setMade((n) => n + 1) },
+      // A link item is an anchor: open it in a new tab, or press it to move here in place.
+      {
+        label: "Swatch",
+        icon: Palette,
+        href: "/design-system/swatch",
+        press: () => void navigate({ to: "/design-system/swatch" }),
+      },
+    ],
+    foot: [{ label: "Clear", press: () => setMade(0) }],
+  };
   return (
     <>
       <SpecimenFrame name="Surface" importPath="@pe/kit/lang/surface">
@@ -74,6 +92,30 @@ export function UiLayoutSpecimens() {
                 onCollapsedChange,
                 start: { title: "Subject" },
                 end: { title: "Notes" },
+              },
+            }}
+          />
+        </div>
+      </SpecimenFrame>
+      <SpecimenFrame name="Pane slots" importPath="@pe/kit/lang/pane-resize">
+        {/* Notes opens at the narrowest pane a route allows (240): its head items are icons. */}
+        <div className="h-40 w-96">
+          <PaneSplit
+            axis="horizontal"
+            start={
+              <Pane title="Notes" slots={slots}>
+                Fold me: the head and foot stay on the lip
+              </Pane>
+            }
+            end={<Pane title="Note">{`${made} made`}</Pane>}
+            resize={{
+              target: "start",
+              defaultSize: 240,
+              minSize: 120,
+              collapse: {
+                collapsed: slotsFolded,
+                onCollapsedChange: setSlotsFolded,
+                start: { title: "Notes", slots },
               },
             }}
           />

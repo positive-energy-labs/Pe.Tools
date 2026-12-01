@@ -74,6 +74,50 @@
   min-width: 0;
   min-height: 0;
 }
+[data-slot="pane-lip"][data-axis="horizontal"] {
+  flex-direction: column;
+}
+/* A pane's slots (pane-resize.tsx PaneSlot): head items in the head's trail, foot items across the
+   pane's foot. A folded lip keeps both in the same places, head above the lip's press and foot
+   below it, each item the lip's thickness. */
+[data-slot="pane-slot"] {
+  display: flex;
+  flex-shrink: 0;
+  min-width: 0;
+  gap: calc(var(--gutter) / 2);
+}
+[data-slot="pane-slot"][data-at="foot"] {
+  padding: calc(var(--gutter) / 2);
+}
+/* A head too narrow for its items gives way: a word item ellipsizes, and an item with an icon is its
+   icon alone, its label still its accessible name and tooltip, as on the folded rail.
+   ponytail: a fixed width (the title's floor, 7 controls, plus one labelled item) stands in for
+   "the labels do not fit"; a long label or a busy strip can still ellipsize first. Measure the
+   items if that bites. */
+[data-slot="pane-header"] [data-slot="pane-slot"][data-at="head"] {
+  flex-shrink: 1;
+}
+@container pe-rail (width < 17rem) {
+  [data-slot="pane-slot"][data-at="head"] .dl-button:has(svg) {
+    flex-shrink: 0;
+    min-width: var(--control-h);
+    justify-content: center;
+  }
+  [data-slot="pane-slot"][data-at="head"] .dl-button:has(svg) .dl-button-label {
+    display: none;
+  }
+}
+[data-slot="pane-slot"][data-at="foot"] > * {
+  flex: 1;
+  min-width: 0;
+}
+[data-slot="pane-lip"] > [data-slot="pane-slot"] {
+  padding: 0;
+  gap: 0;
+}
+[data-slot="pane-lip"][data-axis="horizontal"] > [data-slot="pane-slot"] {
+  flex-direction: column;
+}
 .dl-button[data-slot="pane-rail"][data-axis] {
   flex: 1;
   flex-direction: column;

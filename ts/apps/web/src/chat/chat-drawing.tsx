@@ -87,18 +87,8 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
         )
       : session?.runs.at(-1)
   )?.phase;
-  if (compact && !ref && !prompt && !composing)
-    return (
-      <RegisterTray
-        head={
-          <p className="m-0 flex justify-end px-2 py-1 hairline-b">
-            <Button kind="quiet" label="Start a new Pea thread" onClick={() => open()}>
-              New thread
-            </Button>
-          </p>
-        }
-      />
-    );
+  // The tray's idle Chat is its register; Threads' pane act is the one way to start a thread.
+  if (compact && !ref && !prompt && !composing) return <RegisterTray />;
   return (
     <div
       data-chat="surface"
@@ -121,7 +111,8 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
                 <span className="truncate">{session.title}</span>
               </span>
             ) : (
-              (session?.title ?? (ref ? "Reading thread" : "New thread"))
+              // An unsent draft is no thread yet, so it has no title.
+              (session?.title ?? (ref ? "Reading thread" : null))
             )}
           </span>
           {phase ? <span role="status">{phase}</span> : null}

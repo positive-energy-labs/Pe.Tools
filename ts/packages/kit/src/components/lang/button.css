@@ -10,6 +10,8 @@
   border-style: solid;
   border-radius: var(--control-radius);
   color: var(--pe-ink-2);
+  /* A link drawn as a press (`href`) reads as the press it is, never as body-text link ink. */
+  text-decoration: none;
 }
 /* A framed button takes the control frame; every other kind draws no edge. */
 .dl-button:not(.dl-control) {
