@@ -275,7 +275,8 @@ restated here.
 
 ## Owed
 
-- Enable generated titles when the engine supplies an exact-selection mode that captures the chat's own provider instance and model for initial and manual title jobs and fails closed at both the shared text generator's fallback and Codex's driver fallback. Pe blocks maintenance commands as the first chat message because the engine can generate a title after maintenance-only history even without launch opt-in.
+- Enable generated titles when the engine supplies an exact-selection mode that captures the chat's own provider instance and model for initial and manual title jobs and fails closed at both the shared text generator's fallback and Codex's driver fallback.
+- Make the engine honor an explicit title opt-out after a direct engine API launch with maintenance-only history. The browser adds a viewer note, and Pe rejects a bare first maintenance message at its own send door.
 - Bind shell exchange credentials to a turn attempt. The existing baseline test “shell calls bind the second run and refuse overlapping or settled runs” in `ts/apps/host/tests/t3-run-binding.test.ts` proves that a chat-only shell identity is reused for the next turn.
 - Persist staged attachment references across host restart. Staging currently lives in the host's memory. The editor keeps the draft and lets the person remove or re-add unavailable attachments.
 

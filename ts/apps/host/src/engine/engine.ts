@@ -545,7 +545,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       if (!attachment)
         return yield* new ActUnavailable({
           refusal: "missing",
-          detail: "An attachment expired. Remove it to send the draft, or add the file again.",
+          detail:
+            "An attachment is no longer available. Remove it to send the draft, or add the file again.",
         });
       attachments.push(attachment);
     }
@@ -1241,12 +1242,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       return sent(session, messageId, current);
     }
     if (current?.archived) return decline("closed", "The session is archived", "archived");
-    if (!input.session && /^\s*\/(?:compact|logout|signout)(?:\s|$)/i.test(input.text))
-      return decline(
-        "refused",
-        "Open an existing chat before sending a maintenance command.",
-        "maintenance",
-      );
     const checkDelivery = (state: ThreadView | undefined) => {
       if (stops.has(session))
         return decline("refused", "Pea is still stopping. Wait before sending.", "stopping");
@@ -1329,6 +1324,17 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       ),
     );
     if (input.session === undefined) {
+      // T3 treats the first bare maintenance prompt as an untitled chat. A later user
+      // message can opt it into generation implicitly, even though Pe never opted in.
+      if (
+        message.attachments.length === 0 &&
+        ["/compact", "/logout"].includes(message.text.trim().toLowerCase())
+      )
+        return decline(
+          "refused",
+          "Open an existing chat before sending a maintenance command.",
+          "maintenance",
+        );
       const selection = modelSelection(entry, choice);
       const project = yield* ensureProject();
       const initialMessage = yield* wireJson(message);
@@ -1364,10 +1370,13 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       ...message,
       dispatchMode,
       ...(delivery.kind === "queue" ? { explicitQueue: true } : {}),
+      ...(delivery.kind === "interrupt" && staleOptions
+        ? { modelSelection: modelSelection(entry, choice) }
+        : {}),
     });
     const final = yield* stillReady;
     if (final.problem) return decline("refused", final.problem, final.cause);
-    if (staleOptions)
+    if (staleOptions && delivery.kind !== "interrupt")
       yield* dispatch({
         type: "thread.model-selection.set",
         commandId: randomUUID(),

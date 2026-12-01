@@ -58,6 +58,11 @@ test("chat delivery queues, resumes and interrupts with fresh Pea authority", as
   const subject = () => p.textOf(`${header} [data-slot="pane-subject"]`);
   const running = async () => (await p.textOf(`${header} [role="status"]`)) === "running";
   const queue = '[aria-label="Queued messages"]';
+  const editorFocused = () =>
+    p.read<boolean>(
+      `document.activeElement === document.querySelector(${JSON.stringify(message)})`,
+    );
+
   const type = async (prompt: string) => {
     await p.clickAt(message);
     await p.type(prompt);
@@ -120,6 +125,7 @@ test("chat delivery queues, resumes and interrupts with fresh Pea authority", as
       async () => !(await p.textOf(queue)).includes("Cancel this queued message"),
       "the cancelled message leaves the queue",
     );
+    await p.until(editorFocused, "cancelling returns focus to the editor");
     await writeFile(join(seed.productHome, "send-fixture-release"), "");
     await p.until(async () => {
       const text = await transcript();
@@ -157,6 +163,7 @@ test("chat delivery queues, resumes and interrupts with fresh Pea authority", as
         text.includes("Send this after resume") && (text.match(/PEA_FIXTURE/g)?.length ?? 0) === 3
       );
     }, "Resume delivers the paused message");
+    await p.until(editorFocused, "resuming returns focus to the editor");
 
     await type("Keep running until interrupted");
     await p.press("Enter");
