@@ -2,7 +2,7 @@ import { documentLineageEventSchema, placesFileSchema } from "@pe/agent-contract
 import { read, stateKind, writeState, type StateRoot } from "@pe/host-contracts/kinds";
 import { z } from "zod";
 import { createShellState } from "./shell-state.ts";
-import type { AdmittedRoutes } from "./shell-place-intent.ts";
+import type { AdmittedRoutes } from "@pe/agent-contracts";
 
 const storedSchema = placesFileSchema.extend({
   delivered: z.record(z.string(), z.int().nonnegative()),

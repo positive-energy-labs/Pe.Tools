@@ -5,7 +5,7 @@ import {
   type StateRoot,
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
-import type { AdmittedRoutes } from "./shell-place-intent.ts";
+import type { AdmittedRoutes } from "@pe/agent-contracts";
 import { canonicalPlace, openerOf, routeAt, type Place } from "@pe/agent-contracts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";

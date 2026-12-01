@@ -1,22 +1,18 @@
-import { isDeepStrictEqual } from "node:util";
-import {
-  canonicalPlace,
-  documentFields,
-  placeBinding,
-  THREAD_TABS_MAX,
-  type DocumentKey,
-  type DocumentLineageEvent,
-  type Place,
-  type PlaceAct,
-  type PlaceCommit,
-  type ShellActRefusal,
-} from "@pe/agent-contracts";
+import type { DocumentKey, DocumentLineageEvent } from "./document-key.ts";
+import { THREAD_TABS_MAX, type Place } from "./places.ts";
+import { canonicalPlace, documentFields, placeBinding } from "./route-address.ts";
+import type { PlaceAct, PlaceCommit, ShellActRefusal } from "./shell-state.ts";
 
 export type AdmittedRoutes = () => readonly { key: string; address: string }[];
 
 type Saved = Omit<Extract<PlaceCommit, { kind: "place-saved" }>, "bases">;
 type Closed = Omit<Extract<PlaceCommit, { kind: "place-closed" }>, "bases">;
 type Applied = (Saved | Closed) & { places: readonly Place[] };
+
+/** Two field records hold the same codec text under the same names. */
+const sameFields = (a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>) =>
+  Object.keys(a).length === Object.keys(b).length &&
+  Object.entries(a).every(([name, value]) => b[name] === value);
 
 const refuse = (reason: Exclude<ShellActRefusal["reason"], "invalid-place-link">) =>
   ({ kind: "refused", reason }) as const satisfies ShellActRefusal;
@@ -75,7 +71,7 @@ export function applyPlaceIntent(
     if (checked.kind === "refused") return checked;
     const { id, route, document, work } = act;
     if (!found) return added({ id, route, document, work, fields: checked.fields, at: act.at });
-    if (isDeepStrictEqual(found.fields, checked.fields)) return unchanged(found);
+    if (sameFields(found.fields, checked.fields)) return unchanged(found);
     return saved({ ...found, fields: checked.fields, at: act.at });
   }
 
@@ -117,6 +113,6 @@ export function applyPlaceIntent(
     else fields[name] = value;
   const checked = canonical(current.route, { ...current, fields });
   if (checked.kind === "refused") return checked;
-  if (isDeepStrictEqual(checked.fields, current.fields)) return unchanged(current);
+  if (sameFields(checked.fields, current.fields)) return unchanged(current);
   return saved({ ...current, fields: checked.fields, at: act.at });
 }

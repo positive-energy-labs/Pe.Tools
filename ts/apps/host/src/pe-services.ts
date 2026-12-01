@@ -10,7 +10,7 @@ import {
 import { homeLogLines } from "@pe/host-contracts/product-paths";
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { openShellState } from "./places.ts";
-import type { AdmittedRoutes } from "./shell-place-intent.ts";
+import type { AdmittedRoutes } from "@pe/agent-contracts";
 import type { ShellVector } from "../../../packages/agent-contracts/src/shell-state.ts";
 import { settleOnce } from "@pe/runtime/obligation";
 import type { Receipt } from "@pe/agent-contracts";

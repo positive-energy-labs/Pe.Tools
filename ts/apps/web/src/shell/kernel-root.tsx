@@ -28,6 +28,8 @@ import { currentLocation, rawQuery } from "#/route/url";
 import { AdmissionScope } from "./admission-port";
 import { createShellKernel, type PlacePublication, type RouteHandle } from "./kernel";
 import { KernelContext } from "./kernel-scope";
+import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
+import { localPlaces } from "./local-places";
 import { placeOf, PublishedPlace, restorePlaceFocus, sendHostPlace } from "./places-navigation";
 import { reachedRouterEntry, routerEntryToken } from "./router-entry-history";
 import type { AdmittedAddressPort } from "./typed-address";
@@ -35,16 +37,24 @@ import type { AdmittedAddressPort } from "./typed-address";
 export { useKernelFrame, useKernelRouteTarget, useTargetReader } from "./kernel-scope";
 export { ShellNavigation, useShellNavigation } from "./places-navigation";
 
+/** A `?fixture=` window is isolated from the host: it keeps its own Places (`localPlaces`). */
+function windowPorts() {
+  if (currentFixture() === null) return { readings: shellReadings(), sendPlace: sendHostPlace };
+  const local = localPlaces();
+  return { readings: shellReadings(local.stream), sendPlace: local.sendPlace };
+}
+
 export function ShellKernelRoot({
   children,
-  readings = shellReadings(),
-  sendPlace = sendHostPlace,
+  ...given
 }: {
   children: ReactNode;
   readings?: ReturnType<typeof shellReadings>;
   sendPlace?: Parameters<typeof createShellKernel>[0]["sendPlace"];
 }) {
   const router = useRouter();
+  // ponytail: chosen once per load; `fixture` is retained on every in-app move, so it never flips.
+  const [{ readings, sendPlace }] = useState(() => ({ ...windowPorts(), ...given }));
   const [kernel] = useState(() =>
     createShellKernel({ sendPlace, fixtureDocuments: sendPlace !== sendHostPlace }),
   );

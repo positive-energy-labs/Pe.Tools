@@ -21,4 +21,4 @@ A Place's fields lived in two stores: the browser address (with per-history-entr
 - Old Places files are set aside whole (no-legacy); there is no migration.
 - A reload with an edit in flight may lose that edit.
 - Pea works from any MCP client with no window open.
-- Model: `ts/tools/kernel-tla/models/PlaceStore.tla`; host acts: `ts/apps/host/src/shell-place-intent.ts`; window: `ts/apps/web/src/shell/places-navigation.tsx`.
+- Model: `ts/tools/kernel-tla/models/PlaceStore.tla`; acts (applied by the host, and by a `?fixture=` window for itself): `ts/packages/agent-contracts/src/place-acts.ts`; window: `ts/apps/web/src/shell/places-navigation.tsx`.

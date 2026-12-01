@@ -24,7 +24,7 @@ import {
 import type { z } from "zod";
 import { placesFileSchema } from "@pe/agent-contracts";
 import { basis, compareBasis, type ReadingOutcome } from "@pe/runtime/basis";
-import { applyPlaceIntent, type AdmittedRoutes } from "./shell-place-intent.ts";
+import { applyPlaceIntent, type AdmittedRoutes } from "@pe/agent-contracts";
 import { emitRuntimeTrace, type ShellLineageOutcome } from "@pe/runtime/trace-port";
 
 export type ShellRoster = Readonly<{
