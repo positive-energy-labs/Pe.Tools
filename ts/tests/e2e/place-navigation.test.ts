@@ -42,6 +42,13 @@ async function picker(p: Page) {
   await p.until(async () => (await p.count(chooser)) === 1, "the tool picker opens");
 }
 
+async function closeOnDesk(p: Page, id: string) {
+  if (await p.has(/^Open the sidebar$/)) await p.click(/^Open the sidebar$/);
+  await p.clickAt(
+    `[data-desk-layer="sidebar"][data-shown] [data-place="${id}"] [data-place-x] button`,
+  );
+}
+
 async function address(p: Page, path: string) {
   await find(p, path);
   return p.until(async () => {
@@ -73,7 +80,7 @@ test("closed tabs leave no Back or Forward stops", async () => {
     await select(b);
     await select(a);
     await select(b);
-    await p.clickAt(`[data-desk-layer][data-shown] [data-place="${b}"] [data-place-x] button`);
+    await closeOnDesk(p, b);
     await p.until(async () => {
       const ids = (await savedRows()).map(({ id }) => id);
       return !ids.includes(b) && ids.includes(a) && ids.includes(c);
@@ -260,9 +267,7 @@ test("installed window Forward skips a closed Place after reload", async () => {
     const a = await address(p, "/settings");
     const b = await address(p, "/pods");
     const c = await address(p, "/ops");
-    await p.click(/^Open the sidebar$/);
-    const closePods = `[data-desk-layer="sidebar"][data-shown] [data-place="${b}"] [data-place-x] button`;
-    await p.clickAt(closePods);
+    await closeOnDesk(p, b);
     await p.until(async () => {
       const ids = (await savedRows()).map(({ id }) => id);
       return !ids.includes(b) && ids.includes(a) && ids.includes(c);
@@ -307,7 +312,7 @@ test("Forward without the Navigation API skips a closed Place after reload", asy
     const a = await address(p, "/settings");
     const b = await address(p, "/pods");
     const c = await address(p, "/ops");
-    await p.clickAt(`[data-desk-layer][data-shown] [data-place="${b}"] [data-place-x] button`);
+    await closeOnDesk(p, b);
     await p.until(async () => {
       const ids = (await savedRows()).map(({ id }) => id);
       return !ids.includes(b) && ids.includes(a) && ids.includes(c);
