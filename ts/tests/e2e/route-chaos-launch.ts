@@ -290,6 +290,7 @@ try {
         "--disable-background-timer-throttling",
         "--disable-renderer-backgrounding",
         "--disable-backgrounding-occluded-windows",
+        ...(values["app-window"] ? ["--force-device-scale-factor=1"] : []),
       ],
     });
     port = Number(new URL(browser.info.endpoint).port);
