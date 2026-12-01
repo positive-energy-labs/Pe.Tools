@@ -326,8 +326,24 @@ for await (const line of createInterface({ input: process.stdin })) {
       const write = params.input
         ?.flatMap(({ text }) => text?.split(/\r?\n/) ?? [])
         .find((line) => /^fixture-((native-)?write|pe-do) /.test(line));
-      if (!params.input?.some(({ text }) => text?.includes("Keep running")))
+      const waitsForRelease = params.input?.some(({ text }) =>
+        text?.includes("Keep running until released"),
+      );
+      if (waitsForRelease || !params.input?.some(({ text }) => text?.includes("Keep running")))
         setTimeout(async () => {
+          if (waitsForRelease) {
+            const release = join(process.env.PE_TEST_CODEX_ROOT, "send-fixture-release");
+            while (activeTurns.get(threadId)?.id === turn.id) {
+              if (
+                await access(release).then(
+                  () => true,
+                  () => false,
+                )
+              )
+                break;
+              await wait(100);
+            }
+          }
           if (activeTurns.get(threadId)?.id !== turn.id) return;
           if (
             params.input?.some(({ text }) =>

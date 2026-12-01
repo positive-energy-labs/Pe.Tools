@@ -40,6 +40,111 @@ type Network = {
   at: number;
 };
 
+test("chat delivery queues, cancels, interrupts and titles a new chat", async () => {
+  const {
+    CONVERSATION_WORK_ARTIFACT_DIR: dir,
+    WEB_BASE_URL: base,
+    CDP_PORT,
+    CDP_TARGET,
+  } = process.env;
+  if (!dir || !base || !CDP_PORT || !CDP_TARGET)
+    throw Error("Use the owned conversation-work launcher");
+  const seed = JSON.parse(await readFile(join(dir, "seed.json"), "utf8"));
+  const p = await connect(Number(CDP_PORT), CDP_TARGET);
+  const message = 'textarea[aria-label="Message"]';
+  const transcript = () => p.textOf("[data-chat-transcript]");
+  const subject = () => p.textOf('[data-chat="surface"] [data-slot="pane-subject"]');
+  const queue = '[aria-label="Queued messages"]';
+  const type = async (prompt: string) => {
+    await p.clickAt(message);
+    await p.type(prompt);
+  };
+  try {
+    await p.open(new URL(seed.workUrl, base).href);
+    await p.until(
+      async () => (await p.count(message)) > 0 || (await p.has(/^Expand pea$/i)),
+      "the browser loads Pea",
+      60_000,
+    );
+    if (!(await p.count(message))) await p.click(/^Expand pea$/i);
+    await p.click(/^Expand chat$/i, undefined, async () => (await p.count(message)) > 0);
+    await type("Keep running until released");
+    await p.click(/^Send$/);
+    await p.until(
+      async () => (await transcript()).includes("Keep running until released") && p.has(/^Stop$/),
+      "the first turn starts and stays active",
+    );
+    const title = p.until(
+      async () => (await subject()).includes("Duct sizing summary"),
+      "the generated title replaces the first message",
+      12_000,
+    );
+    await type("Send this after the first turn");
+    await p.press("Enter", CTRL);
+    const queued = p.until(
+      async () => (await p.textOf(queue)).includes("Send this after the first turn"),
+      "Ctrl+Enter puts the message in the visible queue",
+      8_000,
+    );
+    const results = await Promise.allSettled([title, queued]);
+    expect(
+      results.map((result) => (result.status === "fulfilled" ? "ok" : String(result.reason))),
+    ).toEqual(["ok", "ok"]);
+    expect(await transcript()).not.toContain("Send this after the first turn");
+    await p.dump(dir, "chat-generated-title-and-queue");
+
+    await type("Cancel this queued message");
+    await p.press("Enter", CTRL);
+    await p.until(
+      async () => (await p.textOf(queue)).includes("Cancel this queued message"),
+      "the second message queues",
+    );
+    await p.click(/^Cancel queued message: Cancel this queued message$/, queue);
+    await p.until(
+      async () => !(await p.textOf(queue)).includes("Cancel this queued message"),
+      "the cancelled message leaves the queue",
+    );
+    await writeFile(join(seed.productHome, "send-fixture-release"), "");
+    await p.until(async () => {
+      const text = await transcript();
+      return (
+        text.includes("Send this after the first turn") &&
+        (text.match(/PEA_FIXTURE/g)?.length ?? 0) === 2
+      );
+    }, "the first turn completes before the queued message is answered");
+    const delivered = await transcript();
+    expect(delivered.indexOf("PEA_FIXTURE")).toBeLessThan(
+      delivered.indexOf("Send this after the first turn"),
+    );
+    expect(delivered).not.toContain("Cancel this queued message");
+    await p.dump(dir, "chat-queue-delivered");
+
+    await type("Keep running until interrupted");
+    await p.press("Enter");
+    await p.until(
+      async () =>
+        (await transcript()).includes("Keep running until interrupted") && p.has(/^Stop$/),
+      "another turn starts and stays active",
+    );
+    await type("Send this now instead");
+    await p.until(() => p.has(/^Interrupt and send$/), "the composer shows interrupt and send");
+    await p.press("Enter");
+    await p.until(async () => {
+      const text = await transcript();
+      return (
+        text.includes("Send this now instead") && (text.match(/PEA_FIXTURE/g)?.length ?? 0) === 3
+      );
+    }, "Enter interrupts the long turn and its replacement answers");
+    expect((await transcript()).match(/Send this now instead/g)).toHaveLength(1);
+    await p.dump(dir, "chat-interrupt-and-send");
+  } catch (error) {
+    await p.dump(dir, "chat-delivery-failure");
+    throw error;
+  } finally {
+    p.close();
+  }
+}, 120_000);
+
 async function pickerJourney() {
   const {
     CONVERSATION_WORK_ARTIFACT_DIR: dir,
