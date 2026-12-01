@@ -1,13 +1,11 @@
-import { useState } from "react";
 import {
   resolveLaneChoice,
-  type Lane,
   type LaneChoice,
-  type LaneId,
-  type Model,
+  type Lanes,
   type ModelTrait,
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
+import type { Reading } from "@pe/agent-contracts";
 import { ListPopup } from "@pe/kit/lang/list-popup";
 import { listOf, type Level } from "@pe/kit/lang/collection";
 import { ShedWords } from "@pe/kit/lang/shed-words";
@@ -18,22 +16,26 @@ import { settingsDestination } from "#/machine/model";
 import { useDestination } from "#/navigation/state";
 
 import { LaneRepair } from "#/machine/provider-repair";
-import { laneRefusal, useLaneReading } from "#/host/agent-lanes";
-
-type ReadyLane = Lane & { state: Extract<Lane["state"], { is: "ready" }> };
-
-function readyLanes(lanes: readonly Lane[]): readonly ReadyLane[] {
-  return lanes.flatMap((lane) =>
-    lane.state.is === "ready" ? [{ ...lane, state: lane.state }] : [],
-  );
-}
+import { laneTitle, useLaneReading } from "#/host/agent-lanes";
+import { choiceKey, laneHits, laneListParts, modelWord, type LaneHit } from "#/host/lane-list";
 
 export function useComposerModels(
   session: SessionView | undefined,
   isNew: boolean,
   draftModel?: LaneChoice,
 ) {
-  const reading = useLaneReading();
+  return composerModels(useLaneReading(), session?.model, isNew, draftModel);
+}
+
+/** What the picker reads from one lanes reading: the chosen lane and model, resolved so options
+ *  the model no longer offers are dropped (`resolveLaneChoice`). */
+export function composerModels(
+  reading: Reading<Lanes | undefined>,
+  /** A started chat's model and lane, for life. */
+  started: SessionView["model"] | undefined,
+  isNew: boolean,
+  draftModel?: LaneChoice,
+) {
   const catalog = previousOf(reading);
   const failure = "Engine choices could not be read";
   const { items: lanes, status } = listOf(
@@ -41,7 +43,6 @@ export function useComposerModels(
     (value) => value?.lanes ?? [],
   );
   const choice = status === "ready" ? (draftModel ?? catalog?.default) : undefined;
-  const started = session?.model;
   const stored = isNew
     ? choice
     : started?.lane.kind === "live"
@@ -54,6 +55,8 @@ export function useComposerModels(
   return {
     current,
     defaultModel: isNew ? resolved?.choice : undefined,
+    /** Where new chats start, as the host saved it. */
+    startsHere: status === "ready" ? catalog?.default : undefined,
     lane,
     selected,
     lanes,
@@ -109,25 +112,24 @@ const valueOf = (choice: Chosen, trait: ModelTrait) =>
 export const traitWord = (choice: Chosen, trait: ModelTrait | undefined) =>
   trait ? choicesOf(trait).find(({ id }) => id === valueOf(choice, trait))?.label : undefined;
 
-/** The model's name with the engine's own word dropped, since the mark beside it says the engine:
- *  "Claude Sonnet 5.5" under Claude, or under any engine wearing the Claude mark, reads "Sonnet 5.5".
- *  A label that is only that word stays. */
-export function modelWord(label: string, engine: string, mark?: string) {
-  const first = label.split(/[\s-]/, 1)[0]!.toLowerCase();
-  const rest = label.slice(first.length).replace(/^[\s-]+/, "");
-  return rest && (first === engine.toLowerCase() || first === mark) ? rest : label;
-}
+type TraitHit = {
+  kind: "trait";
+  key: string;
+  label: string;
+  trait: ModelTrait;
+  value: string | boolean;
+};
+type Hit = LaneHit | TraitHit;
 
-type Hit =
-  | { rung: "engine"; key: string; label: string; lane: Lane }
-  | { rung: "model"; key: string; label: string; model: Model; lane: LaneId }
-  | { rung: "trait"; key: string; label: string; trait: ModelTrait; value: string | boolean };
+/** The picker rung each command opens. The models come first and are grouped by engine and payer,
+ *  so "/engine codex" is the model rung searching the Codex sections. */
+export const PICKER_RUNG = { engine: 0, model: 0, reasoning: 1, fast: 2 } as const;
 
-/** The picker rung each command opens. */
-export const PICKER_RUNG = { engine: 0, model: 1, reasoning: 2, fast: 3 } as const;
-
+/** The composer's picker: the one lane list (`#/host/lane-list`) in a popover, with the chosen
+ *  model's traits as the rungs below it. In a draft a pick chooses engine, payer and model at once
+ *  and becomes where new chats start; a started chat lists only its own section. */
 export function ProviderControl({
-  catalog: { current, lane, selected, lanes, status, failure },
+  catalog: { current, lane, selected, lanes, status, failure, startsHere },
   isNew,
   disabled,
   open,
@@ -148,12 +150,18 @@ export function ProviderControl({
   onPick: (choice: LaneChoice) => void;
 }) {
   const go = useDestination();
-  const engines = readyLanes(lanes);
-  const engine = current?.lane ?? (isNew ? engines[0]?.id : undefined);
-  const [browsing, setBrowsing] = useState<LaneId>();
-  const shown = (isNew ? browsing : undefined) ?? engine;
-  const shownLane = engines.find(({ id }) => id === shown);
-  const wordOf = (model: Model) => modelWord(model.label, lane?.engine ?? "");
+  const { hits, hidden } = isNew
+    ? laneHits(lanes)
+    : laneHits(
+        lanes.filter(({ id }) => id === current?.lane),
+        { started: true },
+      );
+  const list = laneListParts({
+    lanes,
+    ...(isNew ? { startsHere } : {}),
+    action: (entry) => <LaneRepair lane={entry} onNavigate={() => onOpenChange(false)} />,
+  });
+  const wordOf = (model: { label: string }) => modelWord(model.label, lane?.engine ?? "");
   const rungs = traitRungs(selected?.traits);
   const reasoning = traitWord(current, rungs[0]!.trait);
   const refusal = status !== "ready" ? "Waiting for engine choices" : undefined;
@@ -170,41 +178,21 @@ export function ProviderControl({
   };
   const levels: Level<Hit>[] = [
     {
-      label: "Engine",
-      crumb: shownLane?.label ?? "Engine",
-      independent: true,
-      items: () =>
-        lanes.map((entry) => ({
-          rung: "engine",
-          key: `engine:${entry.id}`,
-          label: entry.label,
-          lane: entry,
-        })),
-      onPick: (hit) => {
-        if (hit.rung === "engine" && hit.lane.state.is === "ready") setBrowsing(hit.lane.id);
-      },
-    },
-    {
       label: "Model",
-      crumb: shown === engine && selected ? wordOf(selected) : "Model",
+      crumb: selected ? wordOf(selected) : "Model",
       independent: true,
       note: "No models offered. Open Pea settings to manage engines.",
-      items: () =>
-        shownLane?.state.models.map((model) => ({
-          rung: "model",
-          key: `model:${shownLane.id}:${model.model}`,
-          label: model.label,
-          model,
-          lane: shownLane.id,
-        })) ?? [],
+      // Only a model has traits below it; a section's sentence or extra row ends here.
+      ends: (hit) => hit.kind !== "model",
+      items: () => hits,
       onPick: (hit) => {
         if (
-          hit.rung !== "model" ||
+          hit.kind !== "model" ||
           refusal ||
-          (hit.lane === current?.lane && hit.model.model === selected?.model)
+          (hit.lane.id === current?.lane && hit.model.model === selected?.model)
         )
           return;
-        onPick({ lane: hit.lane, model: hit.model.model });
+        onPick({ lane: hit.lane.id, model: hit.model.model });
       },
     },
     ...rungs.map(
@@ -218,7 +206,7 @@ export function ProviderControl({
         items: () =>
           trait && selected
             ? choicesOf(trait).map(({ id, label }) => ({
-                rung: "trait",
+                kind: "trait" as const,
                 key: `trait:${trait.id}:${String(id)}`,
                 label,
                 trait,
@@ -226,17 +214,16 @@ export function ProviderControl({
               }))
             : [],
         onPick: (hit) => {
-          if (hit.rung === "trait" && hit.value !== valueOf(current, hit.trait))
+          if (hit.kind === "trait" && hit.value !== valueOf(current, hit.trait))
             pickTrait(hit.trait, hit.value);
         },
       }),
     ),
   ];
   const chosen =
-    selected && lane
+    selected && lane && current
       ? [
-          `engine:${lane.id}`,
-          `model:${lane.id}:${selected.model}`,
+          choiceKey(current),
           ...rungs.flatMap(({ trait }) =>
             trait ? [`trait:${trait.id}:${String(valueOf(current, trait))}`] : [],
           ),
@@ -245,25 +232,22 @@ export function ProviderControl({
   const words = selected ? [wordOf(selected), reasoning].filter(Boolean).join(" ") : undefined;
   return (
     <ListPopup<Hit>
-      key={`${rung ?? "engine"}:${query ?? ""}`}
+      key={`${rung ?? 0}:${query ?? ""}`}
       anchor="trigger"
       face={selected ? "inline" : "icon"}
       side="top"
       open={open}
-      onOpenChange={(next) => {
-        onOpenChange(next);
-        if (!next) setBrowsing(undefined);
-      }}
+      onOpenChange={onOpenChange}
       disabled={disabled}
-      aria-label={isNew ? "Engine, model, reasoning and fast" : "Model, reasoning and fast"}
+      aria-label="Model, reasoning and fast"
       triggerLabel={
         words
           ? `Choose a model, current ${selected!.label}${reasoning ? `, ${reasoning}` : ""}`
           : "Choose a model"
       }
       title={
-        selected
-          ? [lane?.label, selected.label, reasoning].filter(Boolean).join(", ")
+        selected && lane
+          ? [laneTitle(lane), selected.label, reasoning].filter(Boolean).join(", ")
           : "Choose a model"
       }
       trigger={
@@ -277,46 +261,27 @@ export function ProviderControl({
           ) : null}
         </>
       }
-      header={
-        lane || !isNew ? (
-          <p className="m-0 px-1 t-small text-ink-2">
-            {lane?.label ?? "Engine unavailable"}
-            {lane?.state.is === "needs" ? ` · ${laneRefusal(lane)}` : null}
-          </p>
-        ) : null
-      }
-      levels={isNew ? levels : levels.slice(1)}
-      startLevel={isNew ? (rung ?? 0) : Math.max(0, (rung ?? 0) - 1)}
-      initialQuery={!isNew && rung === PICKER_RUNG.engine ? undefined : query}
+      levels={levels}
+      startLevel={rung ?? 0}
+      initialQuery={query}
       status={status}
       failure={failure}
-      keyOf={({ key }) => key}
-      labelOf={({ label }) => label}
-      filter="substring"
-      searchPlaceholder={isNew ? "Find an engine, model or choice" : "Find a model or choice"}
+      {...list}
+      groupOf={(hit) => (hit.kind === "trait" ? undefined : list.groupOf(hit))}
+      detailOf={(hit) => (hit.kind === "trait" ? "" : list.detailOf(hit))}
+      row={(hit) =>
+        hit.kind === "trait"
+          ? { label: hit.label, refusal: traitRefusal }
+          : hit.kind === "model"
+            ? { ...list.row(hit), refusal }
+            : list.row(hit)
+      }
+      searchPlaceholder="Find a model or choice"
       select="single"
       selected={chosen}
       empty="No models offered. Open Pea settings to manage engines."
-      row={(hit) => ({
-        lead:
-          hit.rung === "engine" ? (
-            <ProviderMark harness={hit.lane.engine} aria-hidden />
-          ) : undefined,
-        label: hit.label,
-        ...(hit.rung === "engine"
-          ? hit.lane.state.is === "ready"
-            ? {}
-            : {
-                refusal: laneRefusal(hit.lane),
-                lines: 2,
-                sub: laneRefusal(hit.lane),
-                persistentActions: true,
-                actions: <LaneRepair lane={hit.lane} onNavigate={() => onOpenChange(false)} />,
-              }
-          : { refusal: hit.rung === "model" ? refusal : traitRefusal }),
-      })}
       footer={(level) => (
-        <div className="flex justify-between gap-1">
+        <div className="flex items-center justify-between gap-1">
           <Button
             kind="quiet"
             label="Open Pea settings"
@@ -327,7 +292,10 @@ export function ProviderControl({
           >
             Pea settings
           </Button>
-          {level + (isNew ? 0 : 1) >= PICKER_RUNG.reasoning ? (
+          {level === 0 && hidden ? (
+            <span className="t-small text-ink-2">{hidden} more not ready</span>
+          ) : null}
+          {level >= PICKER_RUNG.reasoning ? (
             <div className="flex gap-1">
               <Button
                 label="Use the model's defaults"

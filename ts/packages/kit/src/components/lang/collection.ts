@@ -121,12 +121,17 @@ export interface CollectionOptions<T> {
   keyOf: (item: T) => string;
   labelOf: (item: T) => string;
   groupOf?: (item: T) => string | undefined;
+  /** A group's words when its key is not them: two groups may share a title, never a key. */
+  groupLabelOf?: (group: string) => string;
   /** Groups drawn first, in this order, whatever the query ranks; the rest follow by rank. */
   leadingGroups?: readonly string[];
   /** `words` only: secondary text (a description); a query word may match by starting one of its words. */
   detailOf?: (item: T) => string;
   /** A named group shows this many rows, then one "N more" row that opens the rest in place. */
   groupCap?: number;
+  /** A row that reads, not a choice (a sentence beside its own buttons): never cursored or
+   *  picked, and never refused, since a refused row is aria-disabled and so are the buttons in it. */
+  noteOf?: (item: T) => boolean;
   filter?: FilterMode;
   select?: SelectMode;
   /** Long navigation lists activate on Enter/plain click; popup multi lists keep toggling. */
@@ -172,7 +177,7 @@ export type VisibleRow<T> =
   | { kind: "item"; key: string; item: T; path: readonly T[]; level: number }
   | { kind: "create"; key: string; text: string }
   /** A capped group's tail: `count` rows hidden; a pick shows them and cursors `next`. */
-  | { kind: "more"; key: string; group: string; count: number; next: string };
+  | { kind: "more"; key: string; group: string; label: string; count: number; next: string };
 
 /** A row control owns its native keys; an external query/combobox input still owns this list. */
 function collectionKey(definition: ScopeKey, region: HTMLElement | null): ScopeKey {
@@ -275,6 +280,7 @@ export function useCollection<T>(options: CollectionOptions<T>) {
     keyOf,
     labelOf,
     groupOf,
+    groupLabelOf,
     leadingGroups = [],
     detailOf,
     groupCap,
@@ -356,7 +362,12 @@ export function useCollection<T>(options: CollectionOptions<T>) {
       };
       for (const [group, members] of [...byGroup].sort(([a], [b]) => lead(a) - lead(b))) {
         if (group !== undefined)
-          rows.push({ kind: "head", key: `head:${group}`, label: group, count: members.length });
+          rows.push({
+            kind: "head",
+            key: `head:${group}`,
+            label: groupLabelOf?.(group) ?? group,
+            count: members.length,
+          });
         const capped =
           group !== undefined &&
           groupCap !== undefined &&
@@ -375,6 +386,7 @@ export function useCollection<T>(options: CollectionOptions<T>) {
             kind: "more",
             key: `more:${group}`,
             group,
+            label: groupLabelOf?.(group) ?? group,
             count: members.length - groupCap,
             next: keyOf(members[groupCap]!),
           });
@@ -389,6 +401,7 @@ export function useCollection<T>(options: CollectionOptions<T>) {
     labelOf,
     detailOf,
     groupOf,
+    groupLabelOf,
     levelItems,
     query,
     filter,
@@ -402,7 +415,9 @@ export function useCollection<T>(options: CollectionOptions<T>) {
   ]);
 
   const pickable = visible.filter(
-    (row) => row.kind !== "head" && (row.kind !== "item" || !options.refusalOf?.(row.item)),
+    (row) =>
+      row.kind !== "head" &&
+      (row.kind !== "item" || !(options.refusalOf?.(row.item) || options.noteOf?.(row.item))),
   );
   const cursor =
     pickable.find((row) => row.key === cursorKey) ??
@@ -450,6 +465,7 @@ export function useCollection<T>(options: CollectionOptions<T>) {
       setExpanded([...expanded, row.group]);
       return setCursorKey(row.next, true);
     }
+    if (options.noteOf?.(row.item)) return;
     setCursorKey(row.key);
     if (options.refusalOf?.(row.item)) return;
     if (select === "multi") {

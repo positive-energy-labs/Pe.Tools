@@ -5,19 +5,12 @@ import {
   agentSettingsSpecSchema,
   type AgentSettingsSnapshot,
 } from "@pe/agent-contracts/agent-settings";
-import { LaneId, type Lane } from "@pe/agent-contracts/pea-session";
 import { Schema } from "effect";
 import generated from "../../../host/src/engine/agent-settings.generated.json";
 import { AgentSettingsForm } from "./settings-fields";
-import { ProviderSettings } from "./provider-settings";
 import { resetAgentSettingsStoreForTests, useAgentSettings } from "./agent-settings";
 import { peClient } from "#/host/pe-client";
 import { peReadings } from "#/host/resource-stream";
-import {
-  ProviderAccountSection,
-  ProviderEnvironmentSection,
-  ProviderSetupSection,
-} from "./provider-parts";
 
 afterEach(() => {
   cleanup();
@@ -63,120 +56,6 @@ test("renders the checked-in settings projection and submits a checkbox edit fro
       value: null,
     }),
   );
-});
-
-test("Settings offers managed engines without an Add instance control", () => {
-  const view = render(
-    <ProviderSettings
-      snapshot={{
-        spec: Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated),
-        values: {},
-        instances: [],
-        providers: [
-          {
-            id: LaneId.make("codex"),
-            mark: "codex",
-            driver: "codex",
-            label: "Codex",
-            displayName: "Codex",
-            enabled: true,
-            values: {},
-            environment: [],
-            canInstall: false,
-            canSignIn: true,
-            canSignOut: false,
-            canUpdate: false,
-          },
-        ],
-      }}
-      disabled={false}
-      apply={async () => {}}
-    />,
-  );
-  expect(view.getByRole("switch", { name: "Enable Codex" })).toBeTruthy();
-  expect(view.queryByRole("button", { name: /add.*instance/i })).toBeNull();
-  fireEvent.click(view.getByText("Codex"));
-  expect(view.getByRole("button", { name: "All providers" })).toBeTruthy();
-});
-
-test("Settings names the saved engine choice and exact model", async () => {
-  const subscription: Lane = {
-    id: LaneId.make("codex-subscription"),
-    engine: "codex",
-    pays: "subscription",
-    via: { kind: "direct" },
-    label: "Codex subscription",
-    state: { is: "ready", models: [{ model: "shared-model", label: "Shared model" }] },
-  };
-  const firm: Lane = {
-    ...subscription,
-    id: LaneId.make("codex-firm"),
-    pays: "firm-key",
-    label: "Codex firm key",
-  };
-  const choice = { lane: firm.id, model: "shared-model" };
-  const view = render(
-    <ProviderSettings
-      snapshot={{
-        spec: Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated),
-        values: {},
-        instances: [],
-        providers: [subscription, firm].map((lane) => ({
-          id: lane.id,
-          mark: lane.engine,
-          driver: lane.engine,
-          label: lane.label,
-          displayName: lane.label,
-          enabled: true,
-          values: {},
-          environment: [],
-          canInstall: false,
-          canSignIn: false,
-          canSignOut: false,
-          canUpdate: false,
-        })),
-      }}
-      lanes={[subscription, firm]}
-      defaultChoice={{ ...choice, lane: subscription.id }}
-      disabled={false}
-      apply={async () => {}}
-    />,
-  );
-  expect(view.getByText("New chats start with")).toBeTruthy();
-  expect(view.getByText("Codex subscription · Shared model")).toBeTruthy();
-  expect(view.queryByRole("button", { name: "Use as default for new chats" })).toBeNull();
-});
-
-test("reusable setup, account, and environment parts work standalone for another surface", async () => {
-  const save = vi.fn(async () => true);
-  const provider = {
-    id: LaneId.make("codex"),
-    driver: "codex",
-    label: "Codex",
-    displayName: "Codex",
-    mark: "codex" as const,
-    enabled: true,
-    installed: false,
-    status: "Runtime unavailable",
-    canInstall: true,
-    canUpdate: false,
-    canSignIn: true,
-    canSignOut: false,
-    values: {},
-    environment: [],
-  };
-  const view = render(
-    <div>
-      <ProviderSetupSection provider={provider} save={save} locked={false} />
-      <ProviderAccountSection provider={provider} save={save} locked={false} />
-      <ProviderEnvironmentSection provider={provider} save={save} locked={false} />
-    </div>,
-  );
-  fireEvent.click(view.getByRole("button", { name: "Install runtime" }));
-  await waitFor(() => expect(save).toHaveBeenCalledWith({ kind: "install", instanceId: "codex" }));
-  fireEvent.click(view.getByRole("button", { name: "Sign in" }));
-  await waitFor(() => expect(save).toHaveBeenCalledWith({ kind: "sign-in", instanceId: "codex" }));
-  expect(view.getByLabelText("Variable name")).toBeTruthy();
 });
 
 test("concurrent saves refresh the shared snapshot once both settle instead of letting an older response win (Item 6)", async () => {
@@ -323,62 +202,4 @@ test("marks agent settings stale on stream failure/gap and re-reads on reconnect
     expect(getCount).toBeGreaterThanOrEqual(3);
     expect(view.container.querySelector("[data-stale]")?.getAttribute("data-stale")).toBe("false");
   });
-});
-
-test("Settings renders the lane refusal and its fixing action", async () => {
-  const lane: Lane = {
-    id: LaneId.make("fixture-claude"),
-    engine: "claude",
-    label: "Claude · Gateway key",
-    pays: "gateway-key",
-    via: { kind: "gateway", name: "gateway.test" },
-    state: {
-      is: "needs",
-      why: "gateway-unreachable",
-    },
-  };
-  const apply = vi.fn(async () => {});
-  const view = render(
-    <ProviderSettings
-      snapshot={{
-        spec: Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated),
-        values: {},
-        instances: [],
-        providers: [
-          {
-            id: lane.id,
-            label: "Claude",
-            displayName: "Claude",
-            driver: "claudeAgent",
-            mark: "claude",
-            enabled: true,
-            installed: true,
-            values: {},
-            environment: [],
-            canInstall: false,
-            canUpdate: false,
-            canSignIn: false,
-            canSignOut: false,
-            inference: {
-              credential: "gateway-key",
-              gateway: "https://gateway.test",
-            },
-          },
-        ],
-      }}
-      initialProviderId={lane.id}
-      disabled={false}
-      lanes={[lane]}
-      apply={apply}
-    />,
-  );
-  expect(view.getByText("gateway.test did not answer.")).toBeTruthy();
-  expect(view.getByText("check needed")).toBeTruthy();
-  fireEvent.click(view.getByRole("button", { name: "Check again" }));
-  await waitFor(() =>
-    expect(apply).toHaveBeenCalledExactlyOnceWith({
-      kind: "check-again",
-      instanceId: lane.id,
-    }),
-  );
 });

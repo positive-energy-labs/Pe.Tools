@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
 import { annotation } from "#/components/anatomy";
@@ -15,7 +15,16 @@ import {
 import { sessionMessages, type ChatMessage } from "../transcript";
 import { loadSessionItems } from "../session-ports";
 
-export function Lens({ session, messages }: { session?: SessionView; messages: ChatMessage[] }) {
+export function Lens({
+  session,
+  messages,
+  said,
+}: {
+  session?: SessionView;
+  messages: ChatMessage[];
+  /** What Pea says after the last turn (`PeaSays`): drawn at the tail, outside the timeline. */
+  said?: ReactNode;
+}) {
   const [history, setHistory] = useState<{
     anchor: string | undefined;
     page: typeof SessionItemsPage.Type;
@@ -92,7 +101,7 @@ export function Lens({ session, messages }: { session?: SessionView; messages: C
               {failure ? <p role="status">Older messages could not be loaded. Try again.</p> : null}
             </>
           ) : null}
-          {!displayed.length && remaining === 0 ? (
+          {!displayed.length && remaining === 0 && !said ? (
             <div className="grid min-h-[60vh] place-content-center justify-items-center gap-1.5 px-6 text-center">
               <h1 className={emptyMark()} data-tone="pea">
                 Pea
@@ -108,6 +117,7 @@ export function Lens({ session, messages }: { session?: SessionView; messages: C
             harness={session ? (sessionLaneEngine(session.model.lane) ?? "") : ""}
             thread={session?.ref}
           />
+          {said}
         </div>
       </div>
       {/* The lane: outside the scroller, so only the transcript scrolls. It spans the chat's

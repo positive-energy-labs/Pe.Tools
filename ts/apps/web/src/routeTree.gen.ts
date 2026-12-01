@@ -14,6 +14,9 @@ import { Route as RouteRouteImport } from "./routes/$route";
 import { Route as ChangePictureRouteImport } from "./routes/change-picture";
 import { Route as DesignSystemArmingRouteImport } from "./routes/design-system_.arming";
 import { Route as DesignSystemBandRouteImport } from "./routes/design-system_.band";
+import { Route as DesignSystemLanesGuidanceRouteImport } from "./routes/design-system_.lanes-guidance";
+import { Route as DesignSystemLanesPickerRouteImport } from "./routes/design-system_.lanes-picker";
+import { Route as DesignSystemLanesSettingsRouteImport } from "./routes/design-system_.lanes-settings";
 import { Route as DesignSystemListRouteImport } from "./routes/design-system_.list";
 import { Route as DesignSystemPopoversRouteImport } from "./routes/design-system_.popovers";
 import { Route as DesignSystemRevitRouteImport } from "./routes/design-system_.revit";
@@ -45,6 +48,23 @@ const DesignSystemBandRoute = DesignSystemBandRouteImport.update({
   path: "/design-system/band",
   getParentRoute: () => rootRouteImport,
 } as any);
+const DesignSystemLanesGuidanceRoute =
+  DesignSystemLanesGuidanceRouteImport.update({
+    id: "/design-system_/lanes-guidance",
+    path: "/design-system/lanes-guidance",
+    getParentRoute: () => rootRouteImport,
+  } as any);
+const DesignSystemLanesPickerRoute = DesignSystemLanesPickerRouteImport.update({
+  id: "/design-system_/lanes-picker",
+  path: "/design-system/lanes-picker",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const DesignSystemLanesSettingsRoute =
+  DesignSystemLanesSettingsRouteImport.update({
+    id: "/design-system_/lanes-settings",
+    path: "/design-system/lanes-settings",
+    getParentRoute: () => rootRouteImport,
+  } as any);
 const DesignSystemListRoute = DesignSystemListRouteImport.update({
   id: "/design-system_/list",
   path: "/design-system/list",
@@ -78,6 +98,9 @@ export interface FileRoutesByFullPath {
   "/change-picture": typeof ChangePictureRoute;
   "/design-system/arming": typeof DesignSystemArmingRoute;
   "/design-system/band": typeof DesignSystemBandRoute;
+  "/design-system/lanes-guidance": typeof DesignSystemLanesGuidanceRoute;
+  "/design-system/lanes-picker": typeof DesignSystemLanesPickerRoute;
+  "/design-system/lanes-settings": typeof DesignSystemLanesSettingsRoute;
   "/design-system/list": typeof DesignSystemListRoute;
   "/design-system/popovers": typeof DesignSystemPopoversRoute;
   "/design-system/revit": typeof DesignSystemRevitRoute;
@@ -90,6 +113,9 @@ export interface FileRoutesByTo {
   "/change-picture": typeof ChangePictureRoute;
   "/design-system/arming": typeof DesignSystemArmingRoute;
   "/design-system/band": typeof DesignSystemBandRoute;
+  "/design-system/lanes-guidance": typeof DesignSystemLanesGuidanceRoute;
+  "/design-system/lanes-picker": typeof DesignSystemLanesPickerRoute;
+  "/design-system/lanes-settings": typeof DesignSystemLanesSettingsRoute;
   "/design-system/list": typeof DesignSystemListRoute;
   "/design-system/popovers": typeof DesignSystemPopoversRoute;
   "/design-system/revit": typeof DesignSystemRevitRoute;
@@ -103,6 +129,9 @@ export interface FileRoutesById {
   "/change-picture": typeof ChangePictureRoute;
   "/design-system_/arming": typeof DesignSystemArmingRoute;
   "/design-system_/band": typeof DesignSystemBandRoute;
+  "/design-system_/lanes-guidance": typeof DesignSystemLanesGuidanceRoute;
+  "/design-system_/lanes-picker": typeof DesignSystemLanesPickerRoute;
+  "/design-system_/lanes-settings": typeof DesignSystemLanesSettingsRoute;
   "/design-system_/list": typeof DesignSystemListRoute;
   "/design-system_/popovers": typeof DesignSystemPopoversRoute;
   "/design-system_/revit": typeof DesignSystemRevitRoute;
@@ -117,6 +146,9 @@ export interface FileRouteTypes {
     | "/change-picture"
     | "/design-system/arming"
     | "/design-system/band"
+    | "/design-system/lanes-guidance"
+    | "/design-system/lanes-picker"
+    | "/design-system/lanes-settings"
     | "/design-system/list"
     | "/design-system/popovers"
     | "/design-system/revit"
@@ -129,6 +161,9 @@ export interface FileRouteTypes {
     | "/change-picture"
     | "/design-system/arming"
     | "/design-system/band"
+    | "/design-system/lanes-guidance"
+    | "/design-system/lanes-picker"
+    | "/design-system/lanes-settings"
     | "/design-system/list"
     | "/design-system/popovers"
     | "/design-system/revit"
@@ -141,6 +176,9 @@ export interface FileRouteTypes {
     | "/change-picture"
     | "/design-system_/arming"
     | "/design-system_/band"
+    | "/design-system_/lanes-guidance"
+    | "/design-system_/lanes-picker"
+    | "/design-system_/lanes-settings"
     | "/design-system_/list"
     | "/design-system_/popovers"
     | "/design-system_/revit"
@@ -154,6 +192,9 @@ export interface RootRouteChildren {
   ChangePictureRoute: typeof ChangePictureRoute;
   DesignSystemArmingRoute: typeof DesignSystemArmingRoute;
   DesignSystemBandRoute: typeof DesignSystemBandRoute;
+  DesignSystemLanesGuidanceRoute: typeof DesignSystemLanesGuidanceRoute;
+  DesignSystemLanesPickerRoute: typeof DesignSystemLanesPickerRoute;
+  DesignSystemLanesSettingsRoute: typeof DesignSystemLanesSettingsRoute;
   DesignSystemListRoute: typeof DesignSystemListRoute;
   DesignSystemPopoversRoute: typeof DesignSystemPopoversRoute;
   DesignSystemRevitRoute: typeof DesignSystemRevitRoute;
@@ -196,6 +237,27 @@ declare module "@tanstack/react-router" {
       path: "/design-system/band";
       fullPath: "/design-system/band";
       preLoaderRoute: typeof DesignSystemBandRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/design-system_/lanes-guidance": {
+      id: "/design-system_/lanes-guidance";
+      path: "/design-system/lanes-guidance";
+      fullPath: "/design-system/lanes-guidance";
+      preLoaderRoute: typeof DesignSystemLanesGuidanceRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/design-system_/lanes-picker": {
+      id: "/design-system_/lanes-picker";
+      path: "/design-system/lanes-picker";
+      fullPath: "/design-system/lanes-picker";
+      preLoaderRoute: typeof DesignSystemLanesPickerRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/design-system_/lanes-settings": {
+      id: "/design-system_/lanes-settings";
+      path: "/design-system/lanes-settings";
+      fullPath: "/design-system/lanes-settings";
+      preLoaderRoute: typeof DesignSystemLanesSettingsRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/design-system_/list": {
@@ -242,6 +304,9 @@ const rootRouteChildren: RootRouteChildren = {
   ChangePictureRoute: ChangePictureRoute,
   DesignSystemArmingRoute: DesignSystemArmingRoute,
   DesignSystemBandRoute: DesignSystemBandRoute,
+  DesignSystemLanesGuidanceRoute: DesignSystemLanesGuidanceRoute,
+  DesignSystemLanesPickerRoute: DesignSystemLanesPickerRoute,
+  DesignSystemLanesSettingsRoute: DesignSystemLanesSettingsRoute,
   DesignSystemListRoute: DesignSystemListRoute,
   DesignSystemPopoversRoute: DesignSystemPopoversRoute,
   DesignSystemRevitRoute: DesignSystemRevitRoute,
