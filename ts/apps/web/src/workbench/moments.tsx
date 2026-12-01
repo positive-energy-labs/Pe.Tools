@@ -376,8 +376,8 @@ function RecordsStack({ parts }: { parts: CallPart[] }) {
     return proposed || action || diagram;
   });
   const handoffs = parts.flatMap(({ call }) => {
-    const request = browserHandoffOf(call);
-    return request ? [request] : [];
+    const run = browserHandoffOf(call);
+    return run ? [{ id: call.id, run }] : [];
   });
   // The images sit at the group's foot, below every later call's records, visible without opening
   // a call and while one still runs.
@@ -395,8 +395,8 @@ function RecordsStack({ parts }: { parts: CallPart[] }) {
       {shown.map((part) => (
         <ToolCallPart key={part.call.id} call={part.call} recordsOnly />
       ))}
-      {handoffs.map((request) => (
-        <BrowserHandoffControl key={request.handoff} request={request} />
+      {handoffs.map(({ id, run }) => (
+        <BrowserHandoffControl key={id} run={run} />
       ))}
       {images.length > 0 ? (
         <div className="flex flex-wrap gap-1.5" data-tool-images="">

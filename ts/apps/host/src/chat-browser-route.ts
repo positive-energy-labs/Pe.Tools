@@ -4,8 +4,8 @@ import {
   browserAgentPath,
   browserCommand,
   browserHandoffAction,
+  browserHandoffLookup,
   browserHandoffPath,
-  browserHandoffRequest,
 } from "@pe/agent-contracts/browser";
 import { invocationContext } from "@pe/runtime/context";
 import { ChatBrowser } from "./chat-browser.ts";
@@ -45,7 +45,7 @@ export const chatBrowserRoutes = HttpRouter.use((router) =>
         return failed(403, "Use this control from chat on the computer with the browser window.");
       try {
         if (request.method === "GET") {
-          const parsed = browserHandoffRequest.safeParse(
+          const parsed = browserHandoffLookup.safeParse(
             Object.fromEntries(new URL(request.url).searchParams),
           );
           if (!parsed.success) return failed(400, "The browser handoff is invalid.");

@@ -47,6 +47,10 @@ export const browserHandoff = z.object({
   reason: browserInputs.takeover.shape.reason,
 });
 export type BrowserHandoff = z.infer<typeof browserHandoff>;
+export const browserHandoffLookup = z.strictObject({
+  thread: z.string().min(1),
+  turn: z.string().min(1),
+});
 export const browserHandoffRequest = browserHandoff.pick({ handoff: true, thread: true });
 export const browserHandoffAction = browserHandoffRequest.extend({
   action: z.enum(["handback", "focus", "stop"]),
@@ -54,3 +58,10 @@ export const browserHandoffAction = browserHandoffRequest.extend({
 export const browserHandoffState = z.object({
   state: z.enum([personHasControl, handedBack, agentHasControl, "closed"]),
 });
+export const browserHandoffReading = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("closed") }),
+  z.object({
+    state: z.enum([personHasControl, handedBack]),
+    request: browserHandoff,
+  }),
+]);

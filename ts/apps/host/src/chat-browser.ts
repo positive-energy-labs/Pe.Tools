@@ -91,14 +91,14 @@ function makeChatBrowser(runs: RunRegistry["Service"], home: string, profile: st
       unsubscribe();
       if (window) await close(window);
     },
-    handoffStatus({ thread, handoff }: { thread: string; handoff: string }) {
+    handoffStatus({ thread, turn }: { thread: string; turn: string }) {
       const control = window?.control;
       return !window?.closing &&
         window?.thread === thread &&
+        window.origin.run?.turn === turn &&
         control &&
-        "request" in control &&
-        control.request.handoff === handoff
-        ? { state: control.state }
+        "request" in control
+        ? { state: control.state, request: control.request }
         : closed;
     },
     async human({ thread, handoff, action }: z.infer<typeof browserHandoffAction>) {

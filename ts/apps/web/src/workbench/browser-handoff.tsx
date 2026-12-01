@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  browserHandoff,
   browserHandoffPath,
+  browserHandoffReading,
   browserHandoffState,
   handedBack,
   personHasControl,
   type BrowserHandoff,
 } from "@pe/agent-contracts/browser";
-import { SessionRef } from "@pe/agent-contracts/pea-session";
+import type { RunRef } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
 import { hostFetch } from "@pe/web-kernel/host/runtime";
 import { sessionPorts } from "./session-ports";
@@ -19,12 +19,13 @@ export function browserHandoffOf(call: ToolCall) {
     !["pea.browser_takeover", "mcp__pea__browser_takeover"].includes(call.title)
   )
     return undefined;
-  const result = browserHandoff.safeParse(call.result);
-  return result.success ? result.data : undefined;
+  // The engine's live transcript can omit tool output. The completed request identifies its run.
+  return call.run;
 }
 
-export function BrowserHandoffControl({ request }: { request: BrowserHandoff }) {
-  const { handoff, thread, reason } = request;
+export function BrowserHandoffControl({ run }: { run: RunRef }) {
+  const { thread, turn } = run;
+  const [request, setRequest] = useState<BrowserHandoff>();
   const [state, setState] = useState<string>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -33,17 +34,20 @@ export function BrowserHandoffControl({ request }: { request: BrowserHandoff }) 
   useEffect(() => {
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    const url = `${browserHandoffPath}?${new URLSearchParams({ thread, handoff })}`;
+    const url = `${browserHandoffPath}?${new URLSearchParams({ thread, turn })}`;
     const refresh = async () => {
       const current = revision.current;
       try {
         const response = await hostFetch(url, { signal: abort.signal });
         if (!response.ok)
           throw Error("This handoff is available on the computer with the browser.");
-        const { state } = browserHandoffState.parse(await response.json());
+        const reading = browserHandoffReading.parse(await response.json());
         if (!abort.signal.aborted) {
-          if (revision.current === current) setState(state);
-          if (state !== "closed") timer = setTimeout(refresh, 3000);
+          if (revision.current === current) {
+            setState(reading.state);
+            if (reading.state !== "closed") setRequest(reading.request);
+          }
+          if (reading.state !== "closed") timer = setTimeout(refresh, 3000);
         }
       } catch (cause) {
         if (!abort.signal.aborted && revision.current === current)
@@ -55,9 +59,11 @@ export function BrowserHandoffControl({ request }: { request: BrowserHandoff }) 
       abort.abort();
       clearTimeout(timer);
     };
-  }, [thread, handoff]);
+  }, [thread, turn]);
 
   const act = async (action: "focus" | "handback" | "stop") => {
+    if (!request) return;
+    const { handoff } = request;
     revision.current++;
     setBusy(true);
     setError(undefined);
@@ -72,7 +78,7 @@ export function BrowserHandoffControl({ request }: { request: BrowserHandoff }) 
       setState(result.state);
       if (action !== "handback" || result.state !== handedBack) return;
       const resumed = await sessionPorts.agent.send({
-        session: SessionRef.make(thread),
+        session: thread,
         draftRevision: handoff,
         text: `I handed the browser back to you. Call browser_resume with handoff ${handoff} and continue.`,
         attachments: [],
@@ -92,7 +98,7 @@ export function BrowserHandoffControl({ request }: { request: BrowserHandoff }) 
     <div className="hairline-l-faint flex flex-col gap-1 pl-2" aria-label="Browser handoff">
       <span role="status">
         {state === personHasControl
-          ? reason === "sign-in"
+          ? request?.reason === "sign-in"
             ? "Sign in in the browser window, then hand it back to Pea."
             : "Finish in the browser window, then hand it back to Pea."
           : state === handedBack || sent
