@@ -81,7 +81,6 @@ const inWindow = (kind: string, outcome: (event: (typeof events)[number]) => str
   events.findIndex(
     (event, i) => windows[i] === "applying" && event.kind === kind && outcome(event) === "refused",
   );
-const windowAct = inWindow("shell-act", (event) => event.result?.kind);
 const windowDispatch = inWindow("shell-dispatch", (event) => event.outcome?.kind);
 const abort = events.findIndex(
   (event) => event.kind === "shell-lineage" && event.outcome?.kind === "abort",
@@ -106,20 +105,12 @@ const placeAct = (kind: string, outcome: string) =>
     (event) =>
       event.kind === "shell-act" && event.act?.kind === kind && event.result?.kind === outcome,
   );
-const enrolled = placeAct("enroll-place", "place-saved");
-const retargeted = placeAct("retarget-place", "place-saved");
+const opened = placeAct("open-place", "place-saved");
+const patched = placeAct("patch-place", "place-saved");
 const closed = placeAct("close-place", "place-closed");
-if (
-  runsFrame < 0 ||
-  windowAct < 0 ||
-  windowDispatch < 0 ||
-  abort < 0 ||
-  enrolled < 0 ||
-  retargeted < 0 ||
-  closed < 0
-)
+if (runsFrame < 0 || windowDispatch < 0 || abort < 0 || opened < 0 || patched < 0 || closed < 0)
   throw Error(
-    "Shell capture needs a refused act and dispatch inside a Save As window, an aborted window, committed enrollment, retarget and close, and a committed delivery mark",
+    "Shell capture needs a refused dispatch inside a Save As window, an aborted window, committed Place open, patch and close, and a committed delivery mark",
   );
 // The unchecked mutants flip a success to a refusal the code can give, but only inside a
 // pending Save As: a model that accepts it anywhere is the P0-12 false green.
@@ -137,9 +128,6 @@ const chain = (events[index]?.lineage?.length ?? 0) > 1;
 const places =
   events[index]?.transfer?.frames.findIndex((frame) => frame.domain === "Places") ?? -1;
 if (places < 0) throw Error("Lineage commit did not carry the moved Places");
-const merged = events[index]?.lineage?.find((event) => event.kind === "save-as")?.toKey;
-if (!merged) throw Error("Lineage commit carried no Save As");
-
 const opening = events.findIndex((event) => event.kind === "shell-lineage" && event.applying);
 const delta = events.findIndex(
   (event) => event.kind === "shell-delivery" && event.transfer?.kind === "delta",
@@ -162,11 +150,14 @@ const model = [
     (index + 1) +
     "].transfer.frames[" +
     (places + 1) +
-    "].outcome.value.fields = [k \\in {} |-> k]]",
-  `InWindowAct == [Events EXCEPT ![${windowAct + 1}].result = ("kind" :> "committed" @@ "bases" :> Events[${windowAct + 1}].before)]`,
+    "].outcome.value.places = <<>>]",
+  `InWindowAct == SubSeq(Events, 1, ${windowDispatch + 1}) \\o
+    <<[Events[${opened + 1}] EXCEPT
+      !.before = Events[${windowDispatch + 1}].bases,
+      !.result.bases = Events[${windowDispatch + 1}].bases]>> \\o
+    SubSeq(Events, ${windowDispatch + 2}, Len(Events))`,
   `InWindowDispatch == [Events EXCEPT ![${windowDispatch + 1}].outcome = ("kind" :> "dispatched")]`,
   `AbortAsCommit == [Events EXCEPT ![${abort + 1}].outcome = ("kind" :> "commit")]`,
-  `UnbumpedMerge == [Events EXCEPT ![${index + 1}].transfer.frames[${places + 1}].outcome.value.fields[${JSON.stringify(merged)}].revision = @ - 1]`,
   `OpenWindow == Append(Events, Events[${opening + 1}])`,
   "UnwrittenSee == [Events EXCEPT ![" +
     (runsCommit + 1) +
@@ -174,9 +165,9 @@ const model = [
     (runsFrame + 1) +
     "].outcome.value.delivered = [k \\in {} |-> k]]",
   `DeliveryMarksSeen == [Events EXCEPT ![${runsCommit + 1}].transfer.frames[${runsFrame + 1}].outcome.value.seen = Events[${runsCommit + 1}].transfer.frames[${runsFrame + 1}].outcome.value.delivered]`,
-  `UnwrittenTabs == [Events EXCEPT ![${closed + 1}].act.prior.id = "another-place"]`,
+  `UnwrittenClose == [Events EXCEPT ![${closed + 1}].act.id = "another-place"]`,
   `StaleListAccepted == [Events EXCEPT ![${closed + 1}].act =
-      ("kind" :> "replace-tabs" @@ "reads" :> ("Places" :> Events[${enrolled + 1}].before.Places) @@ "places" :> <<>>),
+      ("kind" :> "replace-tabs" @@ "reads" :> ("Places" :> Events[${opened + 1}].before.Places) @@ "places" :> <<>>),
       ![${closed + 1}].result = ("kind" :> "committed" @@ "bases" :> @.bases)]`,
   ...(chain ? [`MissingIntermediate == [Events EXCEPT ![${index + 1}].lineage = Tail(@)]`] : []),
   ...(delta >= 0 ? [gap] : []),
@@ -204,15 +195,14 @@ const files = {
       }
     : {}),
   [name + "__Mutant_SplitLineage.cfg"]: "\\* target: TraceConforms\n" + cfg("SplitLineage"),
-  // A refused act or dispatch inside a Save As window, an abort read as a commit, an unbumped
-  // merge, a tab write the committed Places do not hold, and a window left open at the end.
+  // A completed act or dispatched send during Save As, a misreported abort, a close that
+  // disagrees with the published Places, and a window left open at the end.
   ...Object.fromEntries(
     [
       "InWindowAct",
       "InWindowDispatch",
       "AbortAsCommit",
-      "UnbumpedMerge",
-      "UnwrittenTabs",
+      "UnwrittenClose",
       "StaleListAccepted",
       "UnwrittenSee",
       "DeliveryMarksSeen",

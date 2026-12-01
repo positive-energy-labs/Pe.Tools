@@ -1,5 +1,4 @@
 import {
-  DOCUMENT_KEY_MAX,
   documentKeySchema,
   documentLineageEventSchema,
   PLACE_FIELDS_MAX,
@@ -8,6 +7,7 @@ import {
   type DocumentKey,
   type PlaceAct,
 } from "@pe/agent-contracts";
+import { DOCUMENT_KEY_MAX } from "../../../packages/agent-contracts/src/document-key.ts";
 import { describe, expect, test } from "vite-plus/test";
 import { createShellState, type ShellState } from "../src/shell-state.ts";
 
@@ -49,7 +49,8 @@ const saveAs = (seq: number, fromKey: DocumentKey, toKey: DocumentKey) => ({
   fromFence: fence(fromKey),
   toFence: fence(toKey),
 });
-const act = (shell: ShellState, body: Omit<PlaceAct, "reads"> & { kind: PlaceAct["kind"] }) =>
+type PlaceActBody<T = PlaceAct> = T extends PlaceAct ? Omit<T, "reads"> : never;
+const act = (shell: ShellState, body: PlaceActBody) =>
   shell.act(shellActSchema.parse({ ...body, reads: {} }));
 const rows = (shell: ShellState) => {
   const frame = shell.read().Places;
@@ -57,8 +58,12 @@ const rows = (shell: ShellState) => {
 };
 const open = (shell: ShellState, fields?: Record<string, string>, id = P, document = A) =>
   act(shell, { kind: "open-place", id, route: "duct-systems", document, work: null, fields, at });
-const patch = (shell: ShellState, on: DocumentKey | null, basis: number, fields: object) =>
-  act(shell, { kind: "patch-place", id: P, on, basis, patch: fields, at } as never);
+const patch = (
+  shell: ShellState,
+  on: DocumentKey | null,
+  basis: number,
+  fields: Record<string, string | null>,
+) => act(shell, { kind: "patch-place", id: P, on, basis, patch: fields, at });
 
 test("an opener stores fields by name, never a link, and finds its Place again", async () => {
   const { shell } = host();
