@@ -354,16 +354,24 @@
   let capabilityStream;
   let capabilityScope;
   // Each change starts a new catalog answer: rows read before it no longer stand in for a read (see `answeredFor`).
-  // `opening` says the bound document opening itself changed, not only what its catalog answers.
-  const catalogChanged = (opening) => {
+  // Listeners hear `opening`, a value naming the bound document opening, compared by value: it differs when the
+  // opening itself changed, not only what its catalog answers.
+  const catalogChanged = () => {
     answeredFor = new WeakMap();
+    const opening = pressKey("", targetOf(catalogReading));
     for (const change of catalogListeners) change({ opening });
+  };
+  // The binding as last read. Its first reading is a change too: a follower learns the opening before any answer
+  // read for it.
+  const adoptReading = (reading) => {
+    catalogReading = reading;
+    catalogChanged();
   };
   const currentCatalogTarget = () => {
     if (catalogReading !== undefined) return Promise.resolve(targetOf(catalogReading));
     return (catalogTargetRead ??= readTarget()
       .then((reading) => {
-        if (catalogStream && catalogReading === undefined) catalogReading = reading;
+        if (catalogStream && catalogReading === undefined) adoptReading(reading);
         return targetOf(catalogReading === undefined ? reading : catalogReading);
       })
       .finally(() => {
@@ -394,7 +402,7 @@
     stream.onmessage = ({ data }) => {
       if (capabilityStream !== stream) return;
       const frame = JSON.parse(data);
-      if (frame.kind === "snapshot" || frame.kind === "failure") catalogChanged(false);
+      if (frame.kind === "snapshot" || frame.kind === "failure") catalogChanged();
     };
   };
   pe.followCatalog = (listener) => {
@@ -418,9 +426,7 @@
         const reading = frame.value ?? null;
         watchCapabilities(targetOf(reading));
         if (JSON.stringify(catalogReading) === JSON.stringify(reading)) return;
-        const opening = pressKey("", targetOf(catalogReading)) !== pressKey("", targetOf(reading));
-        catalogReading = reading;
-        catalogChanged(opening);
+        adoptReading(reading);
       };
     }
     return () => {
@@ -1181,11 +1187,12 @@
           this.#disable(true);
           this.#show("refused", message);
         }
-        /** Starts the action unless it is unresolved, unavailable or already running, and answers whether it started.
-         * The outcome (`{ key, state, receipt, error }`) is the bubbling `pe-do` event, shown here until the next
-         * press; a finished or failed action can run again. */
+        /** Starts the action unless it is unresolved, unavailable or already running. Answers undefined when it did
+         * not start, else this run's handle `{ key, settled }`: `settled` resolves to its outcome
+         * (`{ key, state, receipt, error }`), also when the element has left the page meanwhile. The outcome is also
+         * the bubbling `pe-do` event, shown here until the next press; a finished or failed action can run again. */
         press() {
-          if (!this.isConnected || !this.#row) return false;
+          if (!this.isConnected || !this.#row) return undefined;
           const opening = this.#row;
           // Only a row from the catalog's current answer: one read before the last change waits for its re-read.
           if (
@@ -1193,12 +1200,11 @@
             !answeredFor.has(opening.row) ||
             pendingPresses.has(opening.id)
           )
-            return false;
+            return undefined;
           pendingPresses.set(opening.id, opening);
           this.#receipt = null;
           notifyPress(opening.id);
-          void this.#run(opening);
-          return true;
+          return { key: opening.row.key, settled: this.#run(opening) };
         }
         async #run(opening) {
           const { row, target, id } = opening;
@@ -1244,6 +1250,7 @@
           }
           notifyPress(id, current ? opening : undefined);
           this.dispatchEvent(new CustomEvent("pe-do", { bubbles: true, detail }));
+          return detail;
         }
         // Whether this opening cannot run now: its read was refused, or its row is not available.
         #blocked(opening) {

@@ -49,6 +49,7 @@ function quickCommand() {
   const gates = new Map<string, PromiseWithResolvers<void>>();
   const picks = new Map<string, string[]>();
   let actGate: PromiseWithResolvers<void> | null = null;
+  let eachAct: PromiseWithResolvers<void>[] | null = null;
   let exactLookups = 0;
   const searches: string[] = [];
   const acts: { key: string }[] = [];
@@ -98,6 +99,11 @@ function quickCommand() {
       const body = JSON.parse(String(init.body));
       acts.push(body);
       await actGate?.promise;
+      if (eachAct) {
+        const own = Promise.withResolvers<void>();
+        eachAct.push(own);
+        await own.promise;
+      }
       return Response.json({ kind: "posted", commandId: body.key.slice(6) });
     }
     return new Response(null, { status: 404 });
@@ -173,6 +179,11 @@ function quickCommand() {
         query,
         ids.map((id) => `revit:${id}`),
       );
+    },
+    // Each act waits for its own release, in the order they were posted.
+    holdEachAct() {
+      eachAct = [];
+      return eachAct;
     },
     holdActs() {
       actGate = Promise.withResolvers<void>();
@@ -663,7 +674,7 @@ it("catalog: a <pe-do> handed a found row reads afresh after a capability change
     pe: { find(words: string, options: { actions: boolean }): Promise<{ capabilities: Row[] }> };
   };
   const { capabilities } = await pe.find("wall", { actions: true });
-  const el = document.createElement("pe-do") as HTMLElement & { row: unknown; press(): boolean };
+  const el = document.createElement("pe-do") as HTMLElement & { row: unknown; press(): unknown };
   el.setAttribute("key", "revit:ID_WALL");
   el.row = capabilities.find((r) => r.key === "revit:ID_WALL");
   document.body.append(el);
@@ -671,13 +682,85 @@ it("catalog: a <pe-do> handed a found row reads afresh after a capability change
   expect(page.lookups()).toBe(0);
   page.rows[0].availability = { state: "unknown", reason: "Still checking" };
   page.catalogChanged();
-  expect(el.press()).toBe(false); // the found row belongs to the answer before the change
+  expect(el.press()).toBeUndefined(); // the found row belongs to the answer before the change
   await until(() => el.dataset.state === "refused");
   expect(page.lookups()).toBe(1);
   el.remove();
   document.body.append(el);
   await until(() => page.lookups() === 2);
   await settle();
-  expect([el.dataset.state, el.press(), page.acts.length]).toEqual(["refused", false, 0]);
+  expect([el.dataset.state, el.press(), page.acts.length]).toEqual(["refused", undefined, 0]);
+  page.window.close();
+});
+
+// review-catalog-integ-2 #2: a run settles through its handle, so a success still closes the line after a refresh took
+// its option out of the list.
+it("catalog: a success whose option a refresh removed still clears the line, closes the list and returns focus", async () => {
+  const page = quickCommand();
+  page.input.focus();
+  page.type("wa");
+  await until(() => page.options().filter((el) => el.dataset.state === "ready").length === 2);
+  const act = page.holdActs();
+  page.key("Enter");
+  await until(() => page.acts.length === 1);
+  page.only("wa", "ID_WINDOW");
+  page.catalogChanged();
+  await until(() => page.titles().join() === "Window");
+  act.resolve();
+  await until(() => page.input.value === "");
+  expect([page.open(), page.focusReturns()]).toEqual([false, 1]);
+  page.window.close();
+});
+
+// review-catalog-integ-2 #1: each run settles only the query it was pressed for. A success in the old opening leaves
+// the same command, pressed again in the new opening, to its own run.
+it("catalog: a success for the old opening does not close the line for the same command run in the new one", async () => {
+  const page = quickCommand();
+  page.input.focus();
+  page.type("wa");
+  await until(() => page.options().filter((el) => el.dataset.state === "ready").length === 2);
+  const runs = page.holdEachAct();
+  page.key("Enter");
+  await until(() => runs.length === 1);
+  page.switchTo("second");
+  await until(
+    () =>
+      page.list.getAttribute("aria-busy") === null &&
+      page.option("ID_WALL")?.dataset.state === "ready",
+  );
+  page.key("Enter");
+  await until(() => runs.length === 2);
+  expect(
+    page.acts.map(
+      (act) =>
+        (act as unknown as { expectedDocument: { fence: { openId: string } } }).expectedDocument
+          .fence.openId,
+    ),
+  ).toEqual(["open", "second"]);
+  runs[0].resolve();
+  await settle();
+  expect([page.input.value, page.open(), page.focusReturns()]).toEqual(["wa", true, 0]);
+  runs[1].resolve();
+  await until(() => page.input.value === "");
+  expect([page.open(), page.focusReturns()]).toEqual([false, 1]);
+  page.window.close();
+});
+
+// review-catalog-integ-2 #3: the query is its normalized words and opening, compared by value. A trailing space
+// leaves it the same query, so the success still closes it.
+it("catalog: a trailing space typed while a command runs leaves the same query, which its success closes", async () => {
+  const page = quickCommand();
+  page.input.focus();
+  page.type("wa");
+  await until(() => page.options().filter((el) => el.dataset.state === "ready").length === 2);
+  const act = page.holdActs();
+  page.key("Enter");
+  await until(() => page.acts.length === 1);
+  page.key(" ");
+  page.type("wa ");
+  await settle();
+  act.resolve();
+  await until(() => page.input.value === "");
+  expect([page.open(), page.focusReturns()]).toEqual([false, 1]);
   page.window.close();
 });

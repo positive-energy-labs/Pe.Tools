@@ -41,61 +41,69 @@
 
   /*
    * One state, changed only by on(event):
-   *   query: the current words in the current document opening (an id)   asked: the newest search (an id)
-   *   answer: { asked, rows, sources, note }, the newest answer received   highlight: a command key
-   *   held: the query an Enter waits for (0 = none)
+   *   words, opening: the query, compared by value (the normalized words, and the bound document opening)
+   *   asked: the newest search (its sequence number)   answer: { asked, rows, sources, note }, the newest received
+   *   highlight: a command key                          held: the query an Enter waits for (null = none)
    * Enter runs the highlighted match of the newest search's answer. While that answer is pending, Enter is held and
-   * runs when it arrives, unless blur, Escape, IME composition, another keystroke or another opening comes first: each
-   * is a new query. An answer to an older search changes nothing. The list closes when the box loses focus, so a list
-   * that is off screen has no keyboard to choose from it. A catalog change searches again for the same query while
-   * the box has the keyboard: a new answer, not a new query, so a held Enter waits for it.
-   * Each run is its <pe-do>'s own; the page records only the query a press was admitted at, and a success clears
-   * the line only if the query is still that one.
+   * runs when it arrives, unless blur, Escape, IME composition, another keystroke or another query (other words or
+   * another opening) comes first. An answer to an older search changes nothing. The list closes when the box loses
+   * focus, so a list that is off screen has no keyboard to choose from it. A catalog change searches again for the
+   * same query while the box has the keyboard: a new answer, not a new query, so a held Enter waits for it.
+   * Each run is its <pe-do>'s own. The page keeps the query it pressed for with the run's handle; a success clears
+   * the line only if the query is still that one, by value.
    */
   let state = {
-    query: 0, words: "", asked: 0, answer: { asked: 0, rows: [], sources: {}, note: "" }, highlight: null, held: 0,
+    words: "", opening: undefined, asked: 0, answer: { asked: 0, rows: [], sources: {}, note: "" }, highlight: null,
+    held: null,
   };
-  const admitted = new Map(); // command key → the query its press was admitted at
+  const query = (s) => JSON.stringify([s.words, s.opening]);
+  // Whether the box has the keyboard. Asked of the box's own document: a run can settle after the Page has gone.
+  const focused = () => input.ownerDocument.activeElement === input && input.ownerDocument.hasFocus();
   // The row's current availability (design rule 5): "unknown" is not available either.
   const available = (row) => !!row && (!row.availability || row.availability.state === "available");
   const answered = (s) => s.answer.asked === s.asked;
   const cleared = (s, words = s.words) => {
     const asked = s.asked + 1;
-    return { query: s.query + 1, words, asked, answer: { asked, rows: [], sources: {}, note: "" }, highlight: null, held: 0 };
+    return { ...s, words, asked, answer: { asked, rows: [], sources: {}, note: "" }, highlight: null, held: null };
   };
   const search = (s) => [s, [{ search: s.asked, words: s.words }]];
-  // A new query: other words, or the same words in another opening. The catalog ignores one-letter words.
+  // Searches the words afresh, dropping a held Enter. The catalog ignores one-letter words.
   const ask = (s, words) =>
-    words.length < 2 ? [cleared(s, words), []] : search({ ...s, query: s.query + 1, words, asked: s.asked + 1, held: 0 });
+    words.length < 2 ? [cleared(s, words), []] : search({ ...s, words, asked: s.asked + 1, held: null });
   const reduce = (s, e) => {
     switch (e.type) {
-      case "input":
+      case "input": // a keystroke: same words (a trailing space) are the same query, but the Enter is dropped
       case "focus": // coming back asks again, even with older matches on screen
         return ask(s, e.words);
-      case "opening": // another document opening: the same words are a new query there
-        return e.focused ? ask(s, s.words) : [{ ...s, query: s.query + 1, held: 0 }, []];
-      case "refresh": // the catalog changed: a new answer to the same query, which a held Enter waits for
-        return s.words.length < 2 ? [s, []] : search({ ...s, asked: s.asked + 1 });
+      case "catalog": {
+        if (e.opening !== s.opening) {
+          // Another document opening: the same words are a new query there.
+          const next = { ...s, opening: e.opening, held: null };
+          return e.focused ? ask(next, s.words) : [next, []];
+        }
+        // The catalog changed: a new answer to the same query, which a held Enter waits for.
+        return e.focused && s.words.length >= 2 ? search({ ...s, asked: s.asked + 1 }) : [s, []];
+      }
       case "answer": {
         if (e.asked !== s.asked) return [s, []];
         const kept = e.rows.some((row) => row.key === s.highlight);
         const highlight = kept ? s.highlight : (e.rows.find(available)?.key ?? null);
         const answer = { asked: e.asked, rows: e.rows, sources: e.sources, note: e.note };
-        const next = { ...s, answer, highlight, held: 0 };
-        return s.held === s.query && highlight ? [next, [{ press: highlight }]] : [next, []];
+        const next = { ...s, answer, highlight, held: null };
+        return s.held === query(s) && highlight ? [next, [{ press: highlight }]] : [next, []];
       }
       case "key": // any other keystroke, which keeps its own action (a caret move, a composing IME)
-        return s.held ? [{ ...s, held: 0 }, []] : [s, []];
+        return s.held ? [{ ...s, held: null }, []] : [s, []];
       case "move": {
         const { rows } = s.answer;
-        if (!rows.length) return [{ ...s, held: 0 }, []];
+        if (!rows.length) return [{ ...s, held: null }, []];
         const at = rows.findIndex((row) => row.key === s.highlight);
         const next = at < 0 ? (e.by > 0 ? 0 : rows.length - 1) : (at + e.by + rows.length) % rows.length;
-        return [{ ...s, highlight: rows[next].key, held: 0 }, []];
+        return [{ ...s, highlight: rows[next].key, held: null }, []];
       }
       case "enter":
         if (answered(s)) return s.highlight ? [s, [{ press: s.highlight }]] : [s, []];
-        return s.words.length >= 2 ? [{ ...s, held: s.query }, []] : [s, []];
+        return s.words.length >= 2 ? [{ ...s, held: query(s) }, []] : [s, []];
       case "click":
         return answered(s) ? [{ ...s, highlight: e.key }, [{ press: e.key }]] : [s, []];
       case "blur":
@@ -103,7 +111,7 @@
       case "escape":
         return [cleared(s, ""), [{ clear: true }]];
       case "succeeded":
-        return e.query === s.query ? [cleared(s, ""), [{ clear: true }, { focusReturn: true }]] : [s, []];
+        return e.query === query(s) ? [cleared(s, ""), [{ clear: true }, { focusReturn: true }]] : [s, []];
       default:
         return [s, []];
     }
@@ -168,9 +176,15 @@
         }),
         (error) => on({ type: "answer", asked: fx.search, rows: [], sources: {}, note: error.message }),
       );
-    if (fx.press && option(fx.press)?.press()) admitted.set(fx.press, state.query);
+    if (fx.press) {
+      // The run's own handle settles it, even after a refresh took its option out of the list.
+      const pressedFor = query(state);
+      option(fx.press)?.press()?.settled.then(({ state: outcome }) => {
+        if (outcome === "succeeded") on({ type: "succeeded", query: pressedFor });
+      });
+    }
     if (fx.clear) input.value = "";
-    if (fx.focusReturn) pe.focusReturn();
+    if (fx.focusReturn && focused()) pe.focusReturn(); // only a box that still has the keyboard hands it back
   };
   function on(event) {
     const [next, effects] = reduce(state, event);
@@ -184,11 +198,7 @@
   input.addEventListener("focus", () => on({ type: "focus", words: input.value.trim() }));
   input.addEventListener("blur", () => on({ type: "blur" }));
   // Only a box with the keyboard searches again: a background refresh must not reopen a blurred Page's list.
-  const unfollow = pe.followCatalog(({ opening }) => {
-    const focused = document.activeElement === input && document.hasFocus();
-    if (opening) on({ type: "opening", focused });
-    else if (focused) on({ type: "refresh" });
-  });
+  const unfollow = pe.followCatalog(({ opening }) => on({ type: "catalog", opening, focused: focused() }));
   window.addEventListener("pagehide", unfollow, { once: true });
   input.addEventListener("keydown", (event) => {
     if (event.isComposing || event.keyCode === 229) on({ type: "key" }); // the IME's key, Enter included
@@ -208,11 +218,4 @@
     const el = event.target.closest?.("pe-do");
     if (el) on({ type: "click", key: el.getAttribute("key") });
   }, true);
-  // A run that succeeded clears the line and hands the keyboard to the drawing, if the words are still the ones it
-  // was admitted at; a refusal or failure stays on its row.
-  list.addEventListener("pe-do", ({ detail }) => {
-    const query = admitted.get(detail.key);
-    admitted.delete(detail.key);
-    if (detail.state === "succeeded" && query !== undefined) on({ type: "succeeded", query });
-  });
 </script>
