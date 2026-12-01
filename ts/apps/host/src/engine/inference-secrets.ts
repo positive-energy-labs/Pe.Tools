@@ -51,6 +51,23 @@ const transform = Effect.fn("InferenceSecrets.transform")(function* (
   return operation === "unprotect" ? Buffer.from(output, "base64").toString("utf8") : output;
 });
 
+declare const secretDigest: unique symbol;
+export type SecretDigest = string & { readonly [secretDigest]: true };
+
+function derive(
+  seed: Buffer,
+  domain: "seed" | "fingerprint" | "firm-setup",
+  ...material: string[]
+) {
+  const message =
+    domain === "seed"
+      ? "Pea inference fingerprint seed"
+      : domain === "fingerprint"
+        ? material[0]!
+        : JSON.stringify(["Pea inference", domain, ...material]);
+  return createHmac("sha256", seed).update(message, "utf8").digest("hex") as SecretDigest;
+}
+
 export const openKeyFingerprint = Effect.fn("InferenceSecrets.open")(function* (
   machine: StateRoot,
 ) {
@@ -85,8 +102,10 @@ export const openKeyFingerprint = Effect.fn("InferenceSecrets.open")(function* (
       Effect.map((current) => current === bytes),
       Effect.orElseSucceed(() => false),
     ),
-    seedId: createHmac("sha256", seed).update("Pea inference fingerprint seed").digest("hex"),
-    // Compare the whole HMAC-SHA256 of the UTF-8 key. Logs and Settings show 16 hex digits.
-    digest: (key: string) => createHmac("sha256", seed).update(key, "utf8").digest("hex"),
+    seedId: derive(seed, "seed"),
+    // Compare all 64 HMAC-SHA256 hex digits. Logs and Settings show the first 16.
+    digest: (key: string) => derive(seed, "fingerprint", key),
+    firmSetup: (engine: string, root: string, key: string) =>
+      derive(seed, "firm-setup", engine, root, key),
   };
 });

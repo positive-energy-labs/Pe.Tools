@@ -17,7 +17,9 @@ export const harnessKeyRole = {
   codex: "openai.api-key",
 } as const satisfies Record<string, KeyRole>;
 
-export type KeyRefusal = "no-shared-root" | "no-shared-key" | "keys-unreadable";
+// Eight characters excludes placeholders and is a lower bound, not a provider format check.
+export const minimumInferenceKeyLength = 8;
+export type KeyRefusal = "no-shared-root" | "no-shared-key" | "keys-unreadable" | "key-too-short";
 export type ResolvedKey = { value: string; from: "user" | "shared" } | { refused: KeyRefusal };
 
 const keysFile = z.record(z.string(), z.string().trim().min(1));
@@ -56,11 +58,16 @@ export function resolveKey(
   role: KeyRole,
   machine: StateRoot,
 ): ResolvedKey {
-  if (user?.trim()) return { value: user.trim(), from: "user" };
+  const own = user?.trim();
+  const valid = (value: string) =>
+    (role !== "openai.api-key" && role !== "anthropic.api-key") ||
+    value.length >= minimumInferenceKeyLength;
+  if (own) return valid(own) ? { value: own, from: "user" } : { refused: "key-too-short" };
   const shared = sharedKeys(machine);
   if ("refused" in shared) return shared;
   const value = Object.hasOwn(shared.keys, role) ? shared.keys[role] : undefined;
-  return value ? { value, from: "shared" } : { refused: "no-shared-key" };
+  if (!value) return { refused: "no-shared-key" };
+  return valid(value) ? { value, from: "shared" } : { refused: "key-too-short" };
 }
 
 /** What a refusal says to a person: the reason and where it looked, never a key byte. */
@@ -69,4 +76,6 @@ export const keyRefusalText = (refused: KeyRefusal, role: KeyRole): string =>
     ? `No key '${role}': none of your own. ${noFirmHomeText(firmHome())}`
     : refused === "no-shared-key"
       ? `No key '${role}': none of your own, and the firm keys.json has no '${role}'.`
-      : `No key '${role}': the firm keys.json is unreadable or not a flat { role: value } map.`;
+      : refused === "key-too-short"
+        ? `The key for '${role}' must be at least ${minimumInferenceKeyLength} characters.`
+        : `No key '${role}': the firm keys.json is unreadable or not a flat { role: value } map.`;

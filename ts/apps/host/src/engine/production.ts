@@ -1,10 +1,10 @@
 import { LaneChoice, LaneIdentity, type Lane, type LaneId } from "@pe/agent-contracts/pea-session";
 import { randomBytes, randomUUID } from "node:crypto";
 import { delimiter, dirname, join, resolve } from "node:path";
-import { Effect, FileSystem, Option, Schema, Semaphore } from "effect";
+import { Clock, Effect, FileSystem, Option, Schema, Semaphore } from "effect";
 import { z } from "zod";
-import { resolveKey } from "@pe/host-contracts/shared-keys";
-import { homeKind, note, read, sha256Hex, stateKind, writeState } from "@pe/host-contracts/kinds";
+import { minimumInferenceKeyLength, resolveKey } from "@pe/host-contracts/shared-keys";
+import { homeKind, read, stateKind, writeState } from "@pe/host-contracts/kinds";
 import { firmHome } from "@pe/host-contracts/product-paths";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { T3_CONTEXT_SECRET_VARIABLE } from "@pe/runtime/context";
@@ -12,8 +12,8 @@ import { hostOwnership, hostState } from "../host-ownership.ts";
 import { RunRegistry } from "../run-registry.ts";
 import { codexLaneArgs, laneKeyName, registerT3ProviderHomes } from "../t3-provider-homes.ts";
 import { openEngine } from "./engine.ts";
-import { laneRoute, type LaneRoute } from "./lanes.ts";
-import { attachRunBinding } from "./run-binding.ts";
+import { isKeyedFirmSetup, laneRoute, type LaneRoute } from "./lanes.ts";
+import { attachRunBinding, noteClaudeMissedConnection } from "./run-binding.ts";
 import { nativeClaudeBin, withClaudeSetup } from "./claude-setup.ts";
 import { resolveCodexBinary, withCodexSetup } from "./codex-setup.ts";
 import { AgentSettingsRefusal } from "./agent-settings.ts";
@@ -23,7 +23,12 @@ import {
   type GatewayReading,
 } from "./gateway-models.ts";
 import { withNativeCodexAuth } from "./provider-wire.ts";
-import { configuredPayer, gatewayReference } from "./diagnostic.ts";
+import {
+  gatewayReference,
+  safeKeyFingerprint,
+  unknownEvidence,
+  type SavedSetupEvidence,
+} from "./diagnostic.ts";
 import { openKeyFingerprint } from "./inference-secrets.ts";
 
 const providerSettings = Schema.Struct({
@@ -119,7 +124,7 @@ const decodeObject = Schema.decodeUnknownOption(Schema.JsonObject);
 const asObject = (value: unknown) => Option.getOrUndefined(decodeObject(value)) ?? {};
 const engines = ["codex", "claude"] as const;
 const driverFor = { codex: "codex", claude: "claudeAgent" } as const;
-const managedInstance = (id: string) => /^pea-[a-f0-9]{60}$/.test(id);
+const managedInstance = (id: string) => isKeyedFirmSetup(id) || /^pea-[a-f0-9]{60}$/.test(id);
 const decodeIdentity = Schema.decodeUnknownEffect(Schema.fromJsonString(LaneIdentity));
 const identityKind = stateKind<LaneIdentity, [string]>({
   schema: z.custom<LaneIdentity>(Schema.is(LaneIdentity)),
@@ -170,6 +175,9 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     (yield* fs.readDirectory(identityRoot)).filter(managedInstance),
     (id) => fs.readFileString(join(identityRoot, id)).pipe(Effect.flatMap(decodeIdentity)),
   );
+  // An older firm id is a credential verifier. Keep it for chat lookup, out of new diagnostics.
+  for (const { id, pays } of descriptions)
+    if (pays === "firm-key" && !isKeyedFirmSetup(id)) diagnosticSecrets.add(id);
   const codexHome = join(machine.state, "t3-provider-homes", "codex");
   const claudeHome = join(machine.state, "t3-provider-homes", "claude");
   const peReleases = join(machine.state, "provider-tools", "codex", "releases");
@@ -201,6 +209,12 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     Effect.timeout("10 seconds"),
     Effect.orElseSucceed(() => undefined),
   );
+  const savedSettings = Schema.decodeUnknownEffect(Schema.fromJsonString(providerSettings));
+  const savedKey = (instanceId: string, name: string) => {
+    // The pinned T3 saves sensitive environment values outside its Settings document.
+    const slot = `provider-env-${Buffer.from(instanceId).toString("base64url")}-${Buffer.from(name).toString("base64url")}.bin`;
+    return fs.readFileString(join(baseDir, "userdata", "secrets", slot));
+  };
   const keyFingerprint = Effect.fn("InferencePolicy.readKeyFingerprint")(
     function* (entry: LaneRoute, environment: unknown) {
       const {
@@ -215,11 +229,8 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       const row = rows?.length === 1 ? rows[0] : undefined;
       if (row?.name !== name || !row.valueRedacted || row.value) return;
       if (!(yield* fingerprint.isCurrent)) return;
-      // T3 v0.1.13 supplies this slot to its adapter and masks it in Settings. This
-      // corroborates the host's key, with no claim about a reused engine process.
-      const slot = `provider-env-${Buffer.from(instanceId).toString("base64url")}-${Buffer.from(name).toString("base64url")}.bin`;
-      const key = yield* fs.readFileString(join(baseDir, "userdata", "secrets", slot));
-      if (!key) return;
+      const key = yield* savedKey(instanceId, name);
+      if (key.length < minimumInferenceKeyLength) return;
       const digest = fingerprint.digest(key);
       if (pays === "firm-key") {
         const current = resolveKey(
@@ -254,12 +265,14 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     lanes: [],
     retiredLanes: descriptions,
     diagnosticSecrets: () => diagnosticSecrets,
-    payerRecord: (entry, settings) =>
-      settings.getSettings().pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(providerSettings)),
+    savedSetupEvidence: (entry) =>
+      fs.readFileString(join(baseDir, "userdata", "settings.json")).pipe(
+        Effect.flatMap(savedSettings),
         Effect.flatMap(({ providerInstances }) =>
-          Effect.gen(function* () {
+          Effect.gen(function* (): Effect.fn.Return<SavedSetupEvidence> {
             const saved = providerInstances[entry.instanceId];
+            if (!saved) return unknownEvidence;
+            const observedAt = yield* Clock.currentTimeMillis;
             const { lane, route } = entry;
             const env = Option.getOrUndefined(instanceEnvironment(saved?.environment)) ?? [];
             const setting = (name: string, value: string) =>
@@ -270,26 +283,37 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
                 ? Boolean(route.gateway || lane.pays !== "subscription") &&
                   asObject(saved?.config).launchArgs === codexLaneArgs(route)
                 : !!route.gateway && setting("ANTHROPIC_BASE_URL", route.gateway);
-            return configuredPayer(entry, {
-              fingerprint: yield* keyFingerprint(entry, saved?.environment),
-              endpointWritten,
-              endpointOverride:
-                !route.gateway &&
-                env.some(
-                  (row) =>
-                    row.name.toUpperCase() ===
-                    (lane.engine === "codex" ? "OPENAI_BASE_URL" : "ANTHROPIC_BASE_URL"),
-                ),
-              gatewayCredentialWritten:
-                lane.engine === "codex"
-                  ? endpointWritten &&
-                    !env.some((row) => row.name.toUpperCase() === "OPENAI_API_KEY")
-                  : setting("ANTHROPIC_AUTH_TOKEN", "x"),
-            });
+            const baseUrl = route.gateway
+              ? lane.engine === "codex"
+                ? `${route.gateway}/${route.credential === "subscription" ? "codex" : "v1"}`
+                : route.gateway
+              : "https://api.openai.com/v1";
+            const fingerprint = safeKeyFingerprint(yield* keyFingerprint(entry, saved.environment));
+            const configuredGatewayAuth =
+              lane.engine === "codex"
+                ? endpointWritten && !env.some((row) => row.name.toUpperCase() === "OPENAI_API_KEY")
+                : setting("ANTHROPIC_AUTH_TOKEN", "x");
+            return {
+              source: "saved-settings",
+              observedAt,
+              destination: endpointWritten
+                ? { source: "host-configured", kind: route.gateway ? "gateway" : "direct", baseUrl }
+                : unknownEvidence,
+              credential:
+                fingerprint !== "unknown"
+                  ? { source: "host-configured", kind: laneKeyName[lane.engine], fingerprint }
+                  : route.credential === "gateway-key" && configuredGatewayAuth
+                    ? {
+                        source: "host-configured",
+                        kind: lane.engine === "codex" ? "no-api-key" : "gateway-placeholder",
+                      }
+                    : unknownEvidence,
+            };
           }),
         ),
         Effect.timeout("2 seconds"),
-        Effect.orElseSucceed(() => configuredPayer(entry)),
+        Effect.orElseSucceed(() => unknownEvidence),
+        Effect.catchDefect(() => Effect.succeed(unknownEvidence)),
       ),
     ...(savedDefault.kind === "ok" ? { defaultChoice: savedDefault.value } : {}),
     saveDefault: (choice) =>
@@ -304,16 +328,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     },
     bindRuns: (feed) =>
       attachRunBinding(feed, exchangeSecret, (thread) =>
-        Effect.sync(() => {
-          const reason = "Claude did not connect to Pea within 15 seconds.";
-          note(machine, {
-            class: "keep",
-            place: "Pea Claude",
-            path: thread,
-            sha256: sha256Hex(`${thread}:${reason}`),
-            reason,
-          });
-        }),
+        Effect.sync(() => noteClaudeMissedConnection(machine, thread)),
       ).pipe(
         Effect.provideService(RunRegistry, runs),
         Effect.map(({ closePeRunAuthority }) => ({
@@ -353,7 +368,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         try: () => writeState(identity, JSON.stringify(lane)),
         catch: () => new InferencePolicyFailure({ operation: "write" }),
       });
-    if (key) diagnosticSecrets.add(key);
+    if (key && key.length >= minimumInferenceKeyLength) diagnosticSecrets.add(key);
     const isCodex = lane.engine === "codex";
     const config = gatewayModelConfig(
       {
@@ -501,18 +516,31 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         ({ route }) => route.gateway === preferred && route.credential === "subscription",
       ),
       ...engines.map(direct),
-      ...engines.map((kind) => {
-        const entry = laneRoute(kind, { gateway: "", credential: "personal-key" }, personal[kind]);
-        const env = Option.getOrUndefined(
-          instanceEnvironment(providerInstances[entry.instanceId]?.environment),
-        );
-        return env?.some(
-          ({ name, value, valueRedacted }) =>
-            name === laneKeyName[kind] && (value || valueRedacted),
-        )
-          ? entry
-          : laneRoute(kind, { gateway: "", credential: "personal-key" });
-      }),
+      ...(yield* Effect.forEach(engines, (kind) =>
+        Effect.gen(function* () {
+          const entry = laneRoute(
+            kind,
+            { gateway: "", credential: "personal-key" },
+            personal[kind],
+          );
+          const env = Option.getOrUndefined(
+            instanceEnvironment(providerInstances[entry.instanceId]?.environment),
+          );
+          const row = env?.find(({ name }) => name === laneKeyName[kind]);
+          const stored = row?.valueRedacted
+            ? yield* savedKey(entry.instanceId, laneKeyName[kind]).pipe(
+                Effect.orElseSucceed(() => undefined),
+              )
+            : row?.value;
+          return (
+            stored === undefined
+              ? row?.valueRedacted
+              : stored.trim().length >= minimumInferenceKeyLength
+          )
+            ? entry
+            : laneRoute(kind, { gateway: "", credential: "personal-key" });
+        }),
+      )),
       ...gatewayLanes.filter(
         ({ route }) => route.gateway === preferred && route.credential === "gateway-key",
       ),
@@ -523,12 +551,11 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
           machine,
         );
         const value = "value" in key ? key.value : undefined;
-        const entry = laneRoute(
-          kind,
-          { gateway: "", credential: "firm-key" },
-          value ? sha256Hex(JSON.stringify([firmHome().root, value])) : undefined,
-        );
-        if (value) {
+        const revision = value
+          ? fingerprint?.firmSetup(kind, firmHome().root ?? "", value)
+          : undefined;
+        const entry = laneRoute(kind, { gateway: "", credential: "firm-key" }, revision);
+        if (value && revision) {
           firmKeys.set(entry.instanceId, value);
           diagnosticSecrets.add(value);
         }
@@ -538,6 +565,9 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     ];
     const prior = engine.providers.lanes();
     const accepted = new Set<string>(wanted.map(({ instanceId }) => instanceId));
+    // An unreadable seed prevents identity derivation. Keep existing firm state for a later start.
+    if (!fingerprint)
+      for (const { id, pays } of descriptions) if (pays === "firm-key") accepted.add(id);
     const kept = prior.filter(({ instanceId }) => accepted.has(instanceId));
     if (kept.length !== prior.length) engine.replaceLanes(kept);
 
@@ -638,6 +668,8 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
     const kind = lane.lane.engine;
     const value = key?.trim();
+    if (value && value.length < minimumInferenceKeyLength)
+      return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
     const revision = value ? randomUUID() : undefined;
     const replacement = value
       ? laneRoute(kind, { gateway: "", credential: "personal-key" }, revision)

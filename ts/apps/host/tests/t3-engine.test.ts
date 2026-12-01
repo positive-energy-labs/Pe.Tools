@@ -768,7 +768,7 @@ effectTest(
             machineState.mockRestore();
           }),
         );
-        const gateway = "https://lane-fixture.test";
+        const gateway = "https://lane-fixture.test/team-a";
         const readGateway = vi.fn((address: string) =>
           Effect.succeed({
             gateway: address,
@@ -1064,6 +1064,7 @@ effectTest(
                 lanes.find((lane) => lane.engine === "codex" && lane.pays === "personal-key")!,
             ),
           );
+        expect((yield* replaceKey(personal.id, "a").pipe(Effect.exit))._tag).toBe("Failure");
         yield* replaceKey(personal.id, firstCredential);
         const firstKey = yield* readyPersonal(personal.id);
         const personalChat = yield* start("lane-evidence", {
@@ -1158,12 +1159,20 @@ effectTest(
         );
         expect(yield* Effect.tryPromise(() => readFile(secretSlot, "utf8"))).toBe(swapped);
         expect(yield* currentFingerprint()).toBe("unknown");
+        // The raw T3 update bypasses the host's key-save path and its provider refresh.
+        yield* engine.providers.act(
+          { kind: "refresh-provider", instanceId: secondKey.id },
+          "codex",
+        );
+        yield* lanes(({ lanes }) => lanes.some((lane) => lane.id === secondKey.id && ready(lane)));
         const swappedSend = yield* engine.handle.send({
           ...draft("lane-evidence"),
           session: replacement.session,
         });
-        if (!swappedSend.ok || !swappedSend.value.run)
-          throw Error("The swapped-key send did not start");
+        if (!swappedSend.ok)
+          throw Error(
+            `The swapped-key send was refused: ${swappedSend.refusal} (${swappedSend.detail})`,
+          );
         const readSendLines = () =>
           logs.lines
             .flatMap(({ message }) => message)
@@ -1172,23 +1181,25 @@ effectTest(
                 typeof line === "string" && line.startsWith('Pea {"event":"send",'),
             );
         const readSendRecords = () => readSendLines().map((line) => JSON.parse(line.slice(4)));
-        const swappedRun = swappedSend.value.run.turn;
-        const swapRecord = yield* Effect.sync(() =>
-          readSendRecords().find((row) => row.runId === swappedRun),
-        ).pipe(
-          Effect.repeat({
-            until: (row) => row !== undefined,
-            schedule: Schedule.spaced("20 millis"),
-          }),
-          Effect.timeout("5 seconds"),
+        const swapRecord = readSendRecords().findLast(
+          (row) => row.phase === "attempt" && row.sessionId === swappedSend.value.session,
         );
         expect(swapRecord).toMatchObject({
-          payer: "personal-key",
-          credentialSource: "unknown",
-          keyFingerprint: "unknown",
-          keyFingerprintEvidence: "unknown",
+          requested: { payer: "personal-key" },
+          savedSetup: { source: "saved-settings", credential: { source: "unknown" } },
         });
-        yield* completed(swappedSend.value.session);
+        expect(readSendRecords()).toContainEqual(
+          expect.objectContaining({
+            phase: "outcome",
+            attemptId: swapRecord.attemptId,
+            outcome: "accepted",
+          }),
+        );
+        yield* waitView(
+          engine,
+          swappedSend.value.session,
+          (view) => view.runs.length === 2 && view.runs.at(-1)?.phase === "completed",
+        );
         yield* setFixtureKey(false);
         expect(
           settings(yield* rpc.settings.getSettings()).providerInstances[secondKey.id]?.environment,
@@ -1202,35 +1213,56 @@ effectTest(
         expect(masked?.keyFingerprint).toBe("unknown");
         expect(JSON.stringify(masked)).not.toContain(swapped);
         const sendLines = readSendLines();
-        expect(sendLines.map((line) => JSON.parse(line.slice(4)))).toEqual(
+        expect(readSendRecords()).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
               sessionId: firmChat.session,
-              payer: "firm-key",
-              keyFingerprint: firmFingerprint,
-              credentialEvidence: "host-configured",
+              requested: expect.objectContaining({ payer: "firm-key" }),
+              savedSetup: expect.objectContaining({
+                source: "saved-settings",
+                credential: {
+                  source: "host-configured",
+                  kind: "OPENAI_API_KEY",
+                  fingerprint: firmFingerprint,
+                },
+              }),
             }),
             expect.objectContaining({
               sessionId: personalChat.session,
-              payer: "personal-key",
-              keyFingerprint: firstFingerprint,
-              runId: followUp.ok ? followUp.value.run?.turn : undefined,
+              requested: expect.objectContaining({ payer: "personal-key" }),
+              savedSetup: expect.objectContaining({
+                credential: {
+                  source: "host-configured",
+                  kind: "OPENAI_API_KEY",
+                  fingerprint: firstFingerprint,
+                },
+              }),
             }),
             expect.objectContaining({
               sessionId: subscription.session,
-              payer: "subscription",
-              credentialSource: "native-sign-in",
-              endpointHost: "chatgpt.com",
+              requested: expect.objectContaining({ payer: "subscription" }),
+              savedSetup: expect.objectContaining({
+                credential: { source: "unknown" },
+                destination: { source: "unknown" },
+              }),
             }),
             expect.objectContaining({
               sessionId: gatewayAnswer.session,
-              payer: "gateway-decides",
-              endpointHost: "lane-fixture.test",
+              savedSetup: expect.objectContaining({
+                destination: {
+                  source: "host-configured",
+                  kind: "gateway",
+                  payer: "gateway-decides",
+                  host: "lane-fixture.test",
+                  route: "https://lane-fixture.test/team-a/v1",
+                },
+              }),
             }),
           ]),
         );
         expect(sendLines.join("\n")).not.toContain(firmCredential);
         expect(sendLines.join("\n")).not.toContain(firstCredential);
+        expect(sendLines.join("\n")).not.toContain(swapped);
         const proof = process.env.PE_TEST_PAYER_RECEIPTS;
         if (proof)
           yield* Effect.tryPromise(async () => {

@@ -7,6 +7,7 @@ import {
   type ModelTrait,
 } from "@pe/agent-contracts/pea-session";
 import type { InferenceRoute } from "../t3-provider-homes.ts";
+import type { SecretDigest } from "./inference-secrets.ts";
 import {
   gatewayModelMatch,
   type GatewayReading,
@@ -29,6 +30,7 @@ export type LaneRoute = {
   missingKey: boolean;
 };
 export type AppliedLanes = readonly LaneRoute[];
+export const isKeyedFirmSetup = (id: string) => /^pea-k[a-f0-9]{59}$/.test(id);
 
 const instanceIdFor = (engine: Lane["engine"], route: InferenceRoute, revision?: string) =>
   LaneId.make(
@@ -47,6 +49,17 @@ const gatewayName = (gateway: string) => {
   return `${url.host}${path}`;
 };
 
+export function laneRoute(engine: Lane["engine"], route: InferenceRoute): LaneRoute;
+export function laneRoute(
+  engine: Lane["engine"],
+  route: { gateway: ""; credential: "firm-key" },
+  keyRevision: SecretDigest | undefined,
+): LaneRoute;
+export function laneRoute(
+  engine: Lane["engine"],
+  route: { gateway: ""; credential: "personal-key" },
+  keyRevision: string | undefined,
+): LaneRoute;
 export function laneRoute(
   engine: Lane["engine"],
   route: InferenceRoute,
@@ -63,7 +76,12 @@ export function laneRoute(
     "gateway-key": "Gateway key",
     "firm-key": "Firm key",
   }[pays];
-  const id = instanceIdFor(engine, route, keyRevision);
+  const id =
+    pays === "firm-key"
+      ? keyRevision
+        ? LaneId.make(`pea-k${keyRevision.slice(0, 59)}`)
+        : instanceIdFor(engine, route)
+      : instanceIdFor(engine, route, keyRevision);
   return {
     instanceId: id,
     setupInstanceId: instanceIdFor(engine, { gateway: "", credential: "subscription" }),

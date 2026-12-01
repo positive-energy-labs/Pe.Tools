@@ -1,38 +1,82 @@
 import { laneNeedAct } from "@pe/agent-contracts/pea-session";
 import { expect, test } from "vite-plus/test";
-import { creditRefusal, laneRoute, laneState, refusedLane } from "../src/engine/lanes.ts";
 import {
-  configuredPayer,
-  makeEngineDiagnostics,
-  safeKeyFingerprint,
-} from "../src/engine/diagnostic.ts";
+  creditRefusal,
+  isKeyedFirmSetup,
+  laneRoute,
+  laneState,
+  refusedLane,
+} from "../src/engine/lanes.ts";
+import { makeEngineDiagnostics, safeKeyFingerprint } from "../src/engine/diagnostic.ts";
 import { fixtureLanes } from "./fixtures/t3-engine/provider.ts";
 import { Effect, FileSystem, Logger } from "effect";
 import { NodeServices } from "@effect/platform-node";
 import { stateTree } from "@pe/host-contracts/service-identity";
-import { openKeyFingerprint } from "../src/engine/inference-secrets.ts";
+import { openKeyFingerprint, type SecretDigest } from "../src/engine/inference-secrets.ts";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { effectTest } from "./effect-test.ts";
 
 const [codex, claude] = fixtureLanes;
 const personal = laneRoute("codex", { gateway: "", credential: "personal-key" }, "key-one");
 
-test("payer records distinguish unknown credentials from assumed destinations", () => {
-  expect(configuredPayer(personal)).toMatchObject({
-    credentialSource: "unknown",
-    keyFingerprint: "unknown",
-    endpointHost: "unknown",
-  });
-  expect(configuredPayer(codex)).toMatchObject({
-    endpointHost: "chatgpt.com",
-    endpointEvidence: "engine-default",
-  });
-  expect(configuredPayer(claude)).toMatchObject({
-    endpointHost: "api.anthropic.com",
-    endpointEvidence: "engine-default",
-  });
-  expect(safeKeyFingerprint("sk-fake-malformed")).toBe("unknown");
-});
+const firmRoute = { gateway: "", credential: "firm-key" } as const;
+const fixtureFirmRevision = "a".repeat(64) as SecretDigest;
+
+effectTest("firm setup IDs defeat the old path and key guess without the seed", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const machine = stateTree(yield* fs.makeTempDirectoryScoped());
+    const other = stateTree(yield* fs.makeTempDirectoryScoped());
+    const first = yield* openKeyFingerprint(machine);
+    const reopened = yield* openKeyFingerprint(machine);
+    const second = yield* openKeyFingerprint(other);
+    const root = "/firm-fixture";
+    const key = "fake-private-key";
+    const rawHash = (value: unknown) =>
+      createHash("sha256").update(JSON.stringify(value)).digest("hex");
+    const oldRevision = rawHash([root, key]);
+    const guess = `pea-${rawHash(["codex", "firm-key", "", oldRevision]).slice(0, 60)}`;
+    const id = (seed: typeof first, value: string) =>
+      laneRoute("codex", firmRoute, seed.firmSetup("codex", root, value)).instanceId;
+    expect(id(first, key)).not.toBe(guess);
+    expect(isKeyedFirmSetup(id(first, key))).toBe(true);
+    expect(id(first, key).slice(5)).not.toBe(guess.slice(4, 63));
+    expect(id(first, key)).toBe(id(reopened, key));
+    expect(id(first, key)).not.toBe(id(second, key));
+    expect(id(first, key)).not.toBe(id(first, "fake-private-rotated"));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+effectTest("a one-character key cannot corrupt a typed send fingerprint or payer", () =>
+  Effect.gen(function* () {
+    const output: unknown[] = [];
+    const diagnostics = makeEngineDiagnostics(() => ["a"]);
+    const fingerprint = safeKeyFingerprint("a000000000000000");
+    expect(safeKeyFingerprint("sk-fake-malformed")).toBe("unknown");
+    if (fingerprint === "unknown") throw Error("Invalid fixture fingerprint");
+    yield* diagnostics
+      .send({
+        phase: "attempt",
+        attemptId: "fixture",
+        sessionId: "chat",
+        messageId: "message",
+        dispatchAt: 2,
+        requested: { setupId: personal.instanceId, payer: "personal-key", model: "mini" },
+        savedSetup: {
+          source: "saved-settings",
+          observedAt: 1,
+          credential: { source: "host-configured", kind: "OPENAI_API_KEY", fingerprint },
+          destination: { source: "unknown" },
+        },
+      })
+      .pipe(Effect.provide(Logger.layer([Logger.make(({ message }) => output.push(message))])));
+    expect(JSON.stringify(output)).toContain("a000000000000000");
+    expect(JSON.stringify(output)).toContain("personal-key");
+    expect(diagnostics.redact("data")).toBe("data");
+    expect(diagnostics.redact("api_key=a")).toBe("[redacted]");
+  }),
+);
 
 effectTest("a malformed fingerprint seed regenerates while an unreadable one stays untouched", () =>
   Effect.gen(function* () {
@@ -79,7 +123,7 @@ effectTest("structured engine diagnostics redact credentials and URL query value
 );
 
 test("a completed Codex probe on a direct key does not need a signed-in account", () => {
-  const lane = laneRoute("codex", { gateway: "", credential: "firm-key" }, "firm-key");
+  const lane = laneRoute("codex", firmRoute, fixtureFirmRevision);
   const models = [{ slug: "o4-mini", name: "Mini" }];
   expect(
     laneState(
@@ -165,7 +209,7 @@ test.each([
 // One request's 400 says nothing about the next request. The thread view supplies the
 // credit reason when the Claude program stated one before T3's generic terminal error.
 test("a Claude 400 without a stated reason leaves the lane available", () => {
-  const lane = laneRoute("claude", { credential: "firm-key", gateway: "" }, "firm-key");
+  const lane = laneRoute("claude", firmRoute, fixtureFirmRevision);
   expect(
     refusedLane(lane, {
       class: "provider_error",

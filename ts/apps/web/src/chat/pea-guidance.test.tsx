@@ -530,3 +530,22 @@ test("a retired chat offers New chat and carries the draft into it", async () =>
     registry.dispose();
   }
 });
+
+test("a retired firm setup opens the setup picker and carries the unsent draft", async () => {
+  const gone = ready("old-firm", "codex", "firm-key");
+  const current = ready("new-firm", "codex", "firm-key");
+  const { router, box, registry } = mountChat({
+    lanes: { lanes: [current] },
+    session: chatOn({ kind: "retired", ...identity(gone) }),
+  });
+  try {
+    fireEvent.change(await box(), { target: { value: "Keep this" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Choose a setup" }));
+    await waitFor(() => expect(router.state.location.search.thread).toBeUndefined());
+    expect((await box()).value).toBe("Keep this");
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+  } finally {
+    act(cleanup);
+    registry.dispose();
+  }
+});

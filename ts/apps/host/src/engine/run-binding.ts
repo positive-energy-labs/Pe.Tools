@@ -10,6 +10,18 @@ import {
   T3ContextRefused,
 } from "../control.ts";
 import { RunRegistry } from "../run-registry.ts";
+import { note, sha256Hex, type StateRoot } from "@pe/host-contracts/kinds";
+
+export const noteClaudeMissedConnection = (machine: StateRoot, thread: string) => {
+  const reason = "Claude did not connect to Pea within 15 seconds.";
+  note(machine, {
+    class: "keep",
+    place: "Pea Claude",
+    path: thread,
+    sha256: sha256Hex(`${thread}:${reason}`),
+    reason,
+  });
+};
 
 type CodexTurn = { readonly thread: string; readonly turn: string };
 export type RunBindingEvent =

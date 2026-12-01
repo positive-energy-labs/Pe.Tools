@@ -275,8 +275,9 @@ restated here.
 
 ## Owed
 
-- 2026-12-01, identifying the credential used needs an immutable engine-owned setup record or a per-attempt statement of credential source and destination, plus a typed provider request ID on the attempt. Cover engine-started subagents, delegation, and title generation too.
-- 2026-12-01, identifying who was billed needs a billing receipt from the gateway or provider, correlated with the attempt.
+- 2026-12-01, a send audit answers which setup and model the person requested, what the host could see in saved settings, and whether T3 acknowledged the dispatch. An attempt with no outcome is unknown. Identifying the key and destination the process actually used needs per-attempt engine evidence or an immutable engine setup bound to the attempt, plus a typed provider request ID.
+- 2026-12-01, identifying the account billed needs a gateway or provider billing receipt correlated by provider request ID. A matching Settings fingerprint identifies the saved key only.
+- 2026-12-01, title generation, engine-started subagents, and delegated work have no entry in this send audit. The engine needs to expose each model call, its origin and parent, effective credential and destination, and a typed provider request ID.
 - 2026-12-01, for an upstream sign-in failure the gateway should send HTTP 503 with `request-id`, `x-should-retry: false`, and a Claude JSON error with top-level `type: "error"`, `error.type: "api_error"`, and `error.message` beginning `auth_unavailable`. Capacity failures stay retryable. Claude Code 2.1.333 made one attempt to a loopback gateway with this auth response and retried a capacity 503 without the header.
 - 2026-12-01, Pea's in-chat message hides the last failed turn's notices whenever the chat's setup now needs something, so a later sign-out can explain an earlier, unrelated failure as a sign-in problem (`ts/apps/web/src/chat/pea-guidance.tsx:67`, `ts/apps/host/src/engine/view.ts:181`). Tie the hiding to the refusal recorded on that turn. From the stage 3 review.
 - 2026-12-01, a withdrawn model is named by its id in Pea's message (“gpt-5.2 is no longer offered by …”): the reading no longer carries its display name.

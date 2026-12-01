@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { DateTime, Deferred, Effect, Fiber, Queue, Schema, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { expect, vi, type Mock } from "vite-plus/test";
 import { SessionRef, type Lane, type Lanes } from "@pe/agent-contracts/pea-session";
 import { openEngineOnSidecar, type SessionEngine } from "../src/engine/engine.ts";
@@ -7,8 +8,9 @@ import { makeGatewayModelReader, type GatewayReading } from "../src/engine/gatew
 import * as Rpc from "../src/engine/rpc.ts";
 import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
 import { laneRoute, type AppliedLanes } from "../src/engine/lanes.ts";
+import type { SecretDigest } from "../src/engine/inference-secrets.ts";
 import type { ModelSelection, Projection, Providers } from "../src/engine/wire.ts";
-import { effectTest } from "./effect-test.ts";
+import { captureLogs, effectTest } from "./effect-test.ts";
 
 const gateway = "https://gateway.test";
 const directCodex = laneRoute("codex", { gateway: "", credential: "subscription" });
@@ -219,6 +221,116 @@ const firstCatalog = (engine: SessionEngine) =>
       return yield* Deferred.await(catalog);
     }),
   );
+
+for (const settle of ["timeout", "scope closed", "refused"] as const) {
+  effectTest(`send audit records before dispatch and reports the reply evidence: ${settle}`, () => {
+    const logs = captureLogs();
+    const records = () =>
+      logs.lines
+        .flatMap(({ message }) => (Array.isArray(message) ? message : [message]))
+        .filter(
+          (line): line is string =>
+            typeof line === "string" && line.startsWith('Pea {"event":"send",'),
+        )
+        .map((line) => JSON.parse(line.slice(4)));
+    return Effect.gen(function* () {
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const { engine, dispatch } = yield* engineFixture();
+          yield* firstCatalog(engine);
+          const received = yield* Deferred.make<void>();
+          dispatch.mockImplementation((command: { type: string }) =>
+            Effect.gen(function* () {
+              expect(command.type).toBe("message.dispatch");
+              expect(records()).toEqual([
+                expect.objectContaining({
+                  phase: "attempt",
+                  attemptId: expect.any(String),
+                  dispatchAt: expect.any(Number),
+                  requested: {
+                    setupId: directCodex.instanceId,
+                    model: original.model,
+                    payer: "subscription",
+                  },
+                  savedSetup: { source: "unknown" },
+                }),
+              ]);
+              yield* Deferred.succeed(received, undefined);
+              if (settle === "refused")
+                return yield* Effect.fail({
+                  _tag: "EnvironmentAuthorizationError",
+                  message: "Fixture refused",
+                });
+              // The fake commits the command but deliberately withholds its reply.
+              return yield* Effect.never;
+            }),
+          );
+          const caller = yield* engine.handle
+            .send({
+              session,
+              draftRevision: "audit-probe",
+              text: "Fixture send",
+              attachments: [],
+              context: {},
+            })
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(received);
+          if (settle === "timeout") {
+            yield* TestClock.adjust("12 seconds");
+            expect(yield* Fiber.join(caller)).toMatchObject({
+              ok: false,
+              refusal: "unavailable",
+            });
+          }
+          if (settle === "refused") yield* Fiber.join(caller);
+        }),
+      );
+      const [attempt, outcome] = records();
+      expect(records()).toHaveLength(2);
+      expect(outcome).toMatchObject({
+        phase: "outcome",
+        attemptId: attempt.attemptId,
+        outcome: settle === "refused" ? "refused" : "unknown",
+      });
+      expect(outcome.observedAt).toBeGreaterThanOrEqual(attempt.dispatchAt);
+    }).pipe(Effect.provide(logs.layer));
+  });
+}
+
+effectTest(
+  "a chat pinned to a missing firm setup keeps its readable transcript and asks for a setup",
+  () =>
+    Effect.gen(function* () {
+      const firm = laneRoute(
+        "codex",
+        { gateway: "", credential: "firm-key" },
+        "a".repeat(64) as SecretDigest,
+      );
+      const { engine, dispatch } = yield* engineFixture(undefined, original, undefined, [
+        firm,
+        directClaude,
+      ]);
+      yield* firstCatalog(engine);
+      engine.replaceLanes([directCodex, directClaude]);
+      expect(yield* engine.readSession(session)).toMatchObject({
+        title: "Saved thread",
+        model: { lane: { kind: "retired", id: firm.instanceId, pays: "firm-key" } },
+      });
+      expect(
+        yield* engine.handle.send({
+          session,
+          draftRevision: "choose-again",
+          text: "Keep the draft",
+          attachments: [],
+          context: {},
+        }),
+      ).toMatchObject({
+        ok: false,
+        detail: "This chat's firm setup is no longer available. Choose a setup for a new chat.",
+      });
+      expect(dispatch).not.toHaveBeenCalled();
+    }),
+);
 
 effectTest("publishes and sends the first gateway model and refuses a stale stored model", () =>
   Effect.gen(function* () {
