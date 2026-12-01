@@ -628,6 +628,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   }
   let defaultChoice = options.defaultChoice;
   const results = new Map<LaneId, { order: number; result: LaneResult }>();
+  const checking = new Set<string>();
   const invalidated = new Map<LaneId, number>();
   let sendOrder = 0;
   const invalidate = (id: LaneId) => {
@@ -666,13 +667,16 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   ): Lanes => {
     const lanes = routes.map((entry) => {
       const provider = providers.find(({ instanceId }) => instanceId === entry.instanceId);
-      const state = laneState(
-        entry,
-        provider,
-        gateway?.routes.get(entry.instanceId),
-        reading,
-        results.get(entry.lane.id)?.result,
-      );
+      const state =
+        provider?.enabled !== false && checking.has(entry.instanceId)
+          ? { is: "checking" as const }
+          : laneState(
+              entry,
+              provider,
+              gateway?.routes.get(entry.instanceId),
+              reading,
+              results.get(entry.lane.id)?.result,
+            );
       if (state.is === "ready" && !includeHiddenOptions) {
         const visible = ({ traits, ...model }: Model): Model => {
           const offered = traits?.filter(({ id }) => id.toLowerCase() !== "ultracode");
@@ -716,6 +720,38 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const reading = laneReading();
     for (const emit of laneObservers) emit(reading);
   };
+  const refreshProvider = Effect.fn("T3Engine.refreshProvider")(function* (instanceId: string) {
+    if (checking.has(instanceId)) return;
+    checking.add(instanceId);
+    lanesChanged();
+    return yield* rpc["server.refreshProviders"]({
+      instanceId,
+      fresh: true,
+      workspaceSnapshotsOnDemand: true,
+    }).pipe(
+      Effect.tap(({ providers }) =>
+        Effect.sync(() => {
+          const entry = byInstance(instanceId);
+          const row = providers.find((provider) => provider.instanceId === instanceId);
+          if (!entry || !row) return;
+          invalidate(entry.lane.id);
+          const [previous, reading] = evidence ?? [[]];
+          evidence = [
+            [...previous.filter((provider) => provider.instanceId !== instanceId), row],
+            reading,
+          ];
+          laneReadFailed = false;
+          Deferred.doneUnsafe(firstEvidence, Effect.void);
+        }),
+      ),
+      Effect.ensuring(
+        Effect.sync(() => {
+          checking.delete(instanceId);
+          lanesChanged();
+        }),
+      ),
+    );
+  });
   const providers = rawCatalog().pipe(Stream.concat(Stream.fail(new ModelCatalogEnded())));
   const observations = gateway
     ? providers.pipe(
@@ -778,18 +814,26 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       : undefined;
   }
   const checkModel = (catalog: Lanes, choice: LaneChoice) => {
-    const state = catalog.lanes.find(({ id }) => id === choice.lane)?.state;
-    if (state?.is === "needs") return state.what;
-    const selected = offeredModel(catalog, choice);
-    const valid =
-      selected &&
+    const lane = catalog.lanes.find(({ id }) => id === choice.lane);
+    if (lane?.state.is === "needs") return { problem: lane.state.what };
+    if (lane?.state.is === "checking")
+      return {
+        problem: `Pea is still checking ${lane.engine === "codex" ? "Codex" : "Claude"}. Try again in a moment.`,
+      };
+    if (lane?.state.is === "off")
+      return { problem: `${lane.engine === "codex" ? "Codex" : "Claude"} is disabled.` };
+    const model = lane?.state.models.find(({ model }) => model === choice.model);
+    if (
+      !model ||
       choice.options?.every(({ id, value }) => {
-        const trait = selected.traits?.find((option) => option.id === id);
+        const trait = model.traits?.find((option) => option.id === id);
         return trait?.kind === "boolean"
           ? typeof value === "boolean"
           : trait?.choices.some((option) => option.id === value);
-      }) !== false;
-    return valid ? undefined : "This model or its options are no longer offered.";
+      }) === false
+    )
+      return { problem: "This model or its options are no longer offered." };
+    return { model };
   };
 
   const observeCommands = (id: LaneId, emit: Observed<ComposerCommands>) => {
@@ -868,9 +912,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         ...(input.options === undefined ? {} : { options: input.options }),
       };
     } else choice = input;
-    const problem = checkModel(yield* readLanes(), choice);
+    const selection = checkModel(yield* readLanes(), choice);
+    if (selection.problem) return refuse("refused", selection.problem);
     const entry = byLane(choice.lane);
-    if (problem || !entry) return refuse("refused", problem ?? "This lane is no longer offered.");
+    if (!entry) return refuse("refused", "This lane is no longer offered.");
     if (session) {
       yield* dispatch({
         type: "thread.model-selection.set",
@@ -1007,10 +1052,9 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       ? { lane: entry.lane.id, model: current.modelSelection.model }
       : input.model;
     if (!choice) return refuse("refused", "Choose a model to continue.");
-    const catalog = yield* readLanes();
-    const model = offeredModel(catalog, choice);
-    const problem = checkModel(catalog, choice);
-    if (!model || problem) return refuse("refused", problem ?? "This model is no longer offered.");
+    const checked = checkModel(yield* readLanes(), choice);
+    if (!checked.model) return refuse("refused", checked.problem);
+    const { model } = checked;
     const order = ++sendOrder;
     const message = { messageId, ...(yield* prepareMessage(input, messageId, current)) };
     if (input.session === undefined) {
@@ -1189,7 +1233,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     observeCommands,
     settings: rpc.settings,
     providers: {
-      ...providerRuntime(rpc),
+      ...providerRuntime(rpc, refreshProvider),
       lanes: appliedLanes,
       forgetSend: (lane: LaneId) => {
         invalidate(lane);

@@ -252,10 +252,13 @@ const first = <A, E>(stream: Stream.Stream<A, E>) =>
   );
 type RpcClient = Pick<
   Effect.Success<ReturnType<typeof connectT3>>,
-  (typeof providerRpcs)[number]["_tag"] | "server.refreshProviders"
+  (typeof providerRpcs)[number]["_tag"]
 >;
 
-export function providerRuntime(rpc: RpcClient): ProviderRuntime {
+export function providerRuntime(
+  rpc: RpcClient,
+  refresh: (instanceId: string) => Effect.Effect<unknown, unknown>,
+): ProviderRuntime {
   return {
     list: () =>
       rpc["server.getConfig"]({}).pipe(
@@ -292,11 +295,7 @@ export function providerRuntime(rpc: RpcClient): ProviderRuntime {
         case "update-runtime":
           return yield* rpc["server.updateProvider"]({ instanceId, provider: driver });
         case "refresh-provider":
-          return yield* rpc["server.refreshProviders"]({
-            instanceId,
-            fresh: true,
-            workspaceSnapshotsOnDemand: true,
-          });
+          return yield* refresh(instanceId);
         case "sign-in":
           return yield* rpc["provider.auth.start"]({
             instanceId,

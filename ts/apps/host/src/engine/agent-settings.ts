@@ -341,7 +341,17 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
     const entry = Object.values(port?.lanes ?? {}).find(({ lane }) => lane.id === act.instanceId);
     if (!entry || !port) return yield* new AgentSettingsRefusal({ problem: "missing-instance" });
     const { instanceId, lane } = entry;
-    if (act.kind === "check-again") return project(yield* settings);
+    if (act.kind === "check-again") {
+      yield* port
+        .act(
+          { kind: "refresh-provider", instanceId },
+          lane.engine === "codex" ? "codex" : "claudeAgent",
+        )
+        .pipe(
+          Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "update", cause })),
+        );
+      return project(yield* settings);
+    }
     const { providerInstances } = yield* settings;
     const current = providerInstances[instanceId] ?? {
       driver: lane.engine === "codex" ? "codex" : "claudeAgent",
@@ -447,7 +457,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
         mutate(act).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
-              if (act.instanceId) port?.forgetSend?.(act.instanceId);
+              if (act.instanceId && act.kind !== "check-again") port?.forgetSend?.(act.instanceId);
             }),
           ),
         ),

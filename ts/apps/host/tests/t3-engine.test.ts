@@ -1,5 +1,6 @@
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { execFile } from "node:child_process";
+import { NodeServices } from "@effect/platform-node";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -53,6 +54,7 @@ import { observeEngine, sessionDoor } from "../src/engine/host.ts";
 import { connectT3 } from "../src/engine/rpc.ts";
 import * as Rpc from "../src/engine/rpc.ts";
 import { startSidecar } from "../src/engine/sidecar.ts";
+import { openHostEngine } from "../src/engine/production.ts";
 import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { sessionRows, ThreadView } from "../src/engine/view.ts";
 import { ShellFrame, ThreadFrame } from "../src/engine/wire.ts";
@@ -1786,11 +1788,11 @@ effectTest(
           expect(view.items).toContainEqual(
             expect.objectContaining({
               kind: "notice",
-              text: expect.stringContaining("Credit balance is too low"),
+              text: expect.stringContaining("Quota exceeded"),
             }),
           );
           const state = yield* Deferred.await(blocked).pipe(Effect.timeout("15 seconds"));
-          expect(state.what).toContain("Credit balance is too low");
+          expect(state.what).toContain("Quota exceeded");
           expect(
             yield* engine.handle.send({
               session: first.value.session,
@@ -1808,6 +1810,72 @@ effectTest(
           expect(recovered.runs.at(-1)?.phase).toBe("completed");
           expect(toolReply(recovered, next)).toBeTruthy();
         }),
+      ),
+    ),
+  90_000,
+);
+
+effectTest(
+  "pinned T3 preserves project settings when Pe disables unmanaged providers at startup",
+  () =>
+    TestClock.withLive(
+      isolatedEngine((engine) =>
+        Effect.gen(function* () {
+          yield* engine.settings.updateSettings({
+            patch: {
+              projectSettingsOverrides: {
+                affected: {
+                  defaultAutoPull: true,
+                  providerInstances: { office: { enabled: true }, codex: { enabled: true } },
+                },
+                untouched: {
+                  defaultAutoPull: false,
+                  providerInstances: { codex: { enabled: false } },
+                },
+              },
+            },
+            providerInstanceMutation: {
+              operation: "upsert",
+              instanceId: "office",
+              instance: { driver: "cursor", enabled: true },
+            },
+          });
+          const updateSettings = vi.fn(engine.settings.updateSettings);
+          const open = vi
+            .spyOn(Engine, "openEngine")
+            .mockReturnValue(
+              Effect.succeed({ ...engine, settings: { ...engine.settings, updateSettings } }),
+            );
+          yield* Effect.addFinalizer(() => Effect.sync(() => open.mockRestore()));
+          const applied = {
+            codex: { gateway: "", credential: "none" },
+            claude: { gateway: "", credential: "none" },
+            codexMode: "managed",
+          } as const;
+          const start = () =>
+            openHostEngine(
+              "http://127.0.0.1",
+              () => Effect.die("Unexpected gateway read"),
+              applied,
+            );
+          yield* start();
+          expect(yield* engine.settings.getSettings()).toMatchObject({
+            providerInstances: { office: { enabled: false } },
+            projectSettingsOverrides: {
+              affected: {
+                defaultAutoPull: true,
+                providerInstances: { office: { enabled: false }, codex: { enabled: true } },
+              },
+              untouched: {
+                defaultAutoPull: false,
+                providerInstances: { codex: { enabled: false } },
+              },
+            },
+          });
+          updateSettings.mockClear();
+          yield* start();
+          expect(updateSettings).not.toHaveBeenCalled();
+        }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
       ),
     ),
   90_000,

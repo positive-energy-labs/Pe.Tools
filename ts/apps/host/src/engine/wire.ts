@@ -105,7 +105,7 @@ const ProviderCatalog = Schema.Struct({ providers: Providers });
 export const WorkspaceProviderCatalog = Schema.Struct({
   providers: Schema.Array(
     Schema.Struct({
-      instanceId: id,
+      ...Providers.value.fields,
       workspaceSnapshots: optional(
         Schema.Array(
           Schema.Struct({

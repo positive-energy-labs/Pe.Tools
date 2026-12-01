@@ -203,7 +203,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       });
       break;
     case "account/read":
-      reply({ account: { type: "apiKey" }, requiresOpenaiAuth: false });
+      reply({
+        account: process.env.PE_TEST_CODEX_NO_ACCOUNT ? null : { type: "apiKey" },
+        requiresOpenaiAuth: false,
+      });
       break;
     case "model/list":
       reply({
@@ -292,8 +295,8 @@ for await (const line of createInterface({ input: process.stdin })) {
                 ...turn,
                 status: "failed",
                 error: {
-                  message: "Credit balance is too low",
-                  codexErrorInfo: null,
+                  message: "Quota exceeded. Check your plan and billing details.",
+                  codexErrorInfo: "usageLimitExceeded",
                   additionalDetails: null,
                 },
               },

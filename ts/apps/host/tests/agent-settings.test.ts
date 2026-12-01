@@ -246,8 +246,10 @@ effectTest(
         }),
     );
     const forgetSend = vi.fn<(lane: typeof codexLane) => void>();
+    const act = vi.fn<ProviderRuntime["act"]>(() => Effect.void);
     const port = {
       ...baseRuntime,
+      act,
       forgetSend,
       inference: {
         gateway: () => Effect.sync(() => ({ override, firm: "https://firm.test" })),
@@ -299,7 +301,11 @@ effectTest(
     expect(updateSettings).toHaveBeenCalledTimes(1);
     expect(forgetSend.mock.calls).toEqual([[codexLane]]);
     yield* door.act({ kind: "check-again", instanceId: claudeLane });
-    expect(forgetSend.mock.calls).toEqual([[codexLane], [claudeLane]]);
+    expect(act).toHaveBeenCalledExactlyOnceWith(
+      { kind: "refresh-provider", instanceId: "pea-claude" },
+      "claudeAgent",
+    );
+    expect(forgetSend.mock.calls).toEqual([[codexLane]]);
     expect(JSON.stringify(result)).not.toContain("personal-fixture");
   }),
 );

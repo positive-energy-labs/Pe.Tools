@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { NodeServices } from "@effect/platform-node";
-import { DateTime, Deferred, Effect, Queue, Schema, Stream } from "effect";
+import { DateTime, Deferred, Effect, Fiber, Queue, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { expect, vi } from "vite-plus/test";
 import { SessionRef, type Lane, type Lanes } from "@pe/agent-contracts/pea-session";
@@ -54,6 +54,13 @@ const engineFixture = (
   selectedRoutes?: LaneRoutes,
   defaultChoice?: EngineOptions["defaultChoice"],
   readReports?: Stream.Stream<typeof Providers.Type>,
+  refresh?: {
+    (
+      input: Parameters<
+        Effect.Success<ReturnType<typeof Rpc.connectT3>>["server.refreshProviders"]
+      >[0],
+    ): Effect.Effect<{ providers: typeof Providers.Type }>;
+  },
 ) =>
   Effect.gen(function* () {
     const project = {
@@ -145,7 +152,9 @@ const engineFixture = (
       "attachments.createUploadUrl": unused,
       "attachments.delete": unused,
       "server.getSettings": unused,
-      "server.refreshProviders": unused,
+      "server.refreshProviders": (refresh ?? unused) as Effect.Success<
+        ReturnType<typeof Rpc.connectT3>
+      >["server.refreshProviders"],
       subscribeServerConfig: () =>
         Stream.make({ type: "snapshot" as const, config }).pipe(
           Stream.concat(
@@ -578,6 +587,76 @@ effectTest("a missing program blocks launch and unmanaged engines never offer mo
       detail: "Codex is not installed.",
     });
     expect(launch).not.toHaveBeenCalled();
+  }),
+);
+
+effectTest("an existing chat explains why it cannot send during the first check", () =>
+  Effect.gen(function* () {
+    const { engine, dispatch } = yield* engineFixture(undefined, original, []);
+    const outcome = yield* engine.handle.send({
+      session,
+      draftRevision: "first-check",
+      text: "Hello",
+      attachments: [],
+      context: {},
+    });
+    expect(outcome).toEqual({
+      ok: false,
+      refusal: "refused",
+      detail: "Pea is still checking Codex. Try again in a moment.",
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+  }),
+);
+
+effectTest("Check again asks T3 for a fresh report and reads checking while it waits", () =>
+  Effect.gen(function* () {
+    const requested = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    const report = { instanceId: "codex", enabled: true, installed: false, models: [] };
+    const ready = { ...report, installed: true, models: [{ slug: original.model, name: "Codex" }] };
+    const refresh = vi.fn(() =>
+      Deferred.succeed(requested, undefined).pipe(
+        Effect.andThen(Deferred.await(finish)),
+        Effect.as({ providers: [ready] }),
+      ),
+    );
+    const { engine } = yield* engineFixture(
+      undefined,
+      original,
+      [report],
+      undefined,
+      undefined,
+      undefined,
+      refresh,
+    );
+    const catalog = yield* firstCatalog(engine);
+    const settings = yield* makeAgentSettingsDoor(
+      {
+        getSettings: () => Effect.succeed({ providerInstances: { codex: { driver: "codex" } } }),
+        updateSettings: () => Effect.die("Unexpected settings write"),
+      },
+      () => ({ ...engine.providers, list: () => Effect.succeed([]) }),
+    );
+    const states: string[] = [];
+    const release = engine.observeLanes((reading) => {
+      if (!("error" in reading)) states.push(codex(reading).state.is);
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(release));
+    const retry = yield* Effect.forkScoped(
+      settings.act({ kind: "check-again", instanceId: codex(catalog).id }),
+    );
+    // Finish on either the refresh request or a completed act, so a no-op fails without a timeout.
+    yield* Effect.raceFirst(Deferred.await(requested), Fiber.join(retry));
+    expect(refresh).toHaveBeenCalledWith({
+      instanceId: "codex",
+      fresh: true,
+      workspaceSnapshotsOnDemand: true,
+    });
+    expect(states).toEqual(["needs", "checking"]);
+    yield* Deferred.succeed(finish, undefined);
+    yield* Fiber.join(retry);
+    expect(states.at(-1)).toBe("ready");
   }),
 );
 
