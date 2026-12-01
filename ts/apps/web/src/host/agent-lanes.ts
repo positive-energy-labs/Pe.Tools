@@ -7,6 +7,16 @@ export const LANES_REQUEST = { kind: "agent-lanes" } as const;
 const decode = Schema.decodeUnknownOption(Lanes, { onExcessProperty: "error" });
 const engineName = (lane: Lane) => (lane.engine === "codex" ? "Codex" : "Claude");
 const gatewayName = (lane: Lane) => (lane.via.kind === "gateway" ? lane.via.name : "The gateway");
+const payerWords = {
+  subscription: "Your subscription",
+  "personal-key": "Your key",
+  "gateway-key": "Gateway key",
+  "firm-key": "Firm key",
+} satisfies Record<Lane["pays"], string>;
+/** What a person reads for a lane: engine and payer, and the gateway when it goes through one
+ *  ("Claude · Firm key", "Codex · Your subscription through Aperture"). Never a noun for the lane. */
+export const laneTitle = (lane: Pick<Lane, "engine" | "pays" | "via">) =>
+  `${lane.engine === "codex" ? "Codex" : "Claude"} · ${payerWords[lane.pays]}${lane.via.kind === "gateway" ? ` through ${lane.via.name}` : ""}`;
 const needCopy = {
   "not-installed": (lane) => `${engineName(lane)} is not installed.`,
   "not-signed-in": () => "Sign in to use your subscription.",
