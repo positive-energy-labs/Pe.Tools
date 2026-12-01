@@ -619,7 +619,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   let defaultChoice = options.defaultChoice;
   const defaultWrites = yield* Semaphore.make(1);
   const results = new Map<LaneId, { order: number; result: LaneResult }>();
-  const checking = new Set<string>();
+  const checking = new Map<string, "queued" | "probing">();
   const invalidated = new Map<LaneId, number>();
   let sendOrder = 0;
   const invalidate = (id: LaneId) => {
@@ -724,8 +724,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     )
     .pipe(Effect.ignore);
   const refreshProvider = Effect.fn("T3Engine.refreshProvider")(function* (instanceId: string) {
-    if (checking.has(instanceId)) return;
-    checking.add(instanceId);
+    if (checking.get(instanceId) === "probing") return;
+    checking.set(instanceId, "probing");
     lanesChanged();
     return yield* rpc["server.refreshProviders"]({
       instanceId,
@@ -1207,11 +1207,14 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   };
   return {
     handle,
-    replaceLanes: (next: AppliedLanes) => {
+    replaceLanes: (next: AppliedLanes, refresh: readonly LaneId[] = []) => {
       for (const { lane } of routes) {
         if (next.some((entry) => entry.lane.id === lane.id)) continue;
         results.delete(lane.id);
         invalidated.delete(lane.id);
+      }
+      for (const id of refresh) {
+        if (!checking.has(id)) checking.set(id, "queued");
       }
       routes = next;
       lanesChanged();

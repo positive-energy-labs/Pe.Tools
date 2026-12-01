@@ -1,4 +1,4 @@
-import { LaneChoice, type Lane } from "@pe/agent-contracts/pea-session";
+import { LaneChoice, type Lane, type LaneId } from "@pe/agent-contracts/pea-session";
 import { randomBytes, randomUUID } from "node:crypto";
 import { delimiter, join } from "node:path";
 import { Effect, FileSystem, Option, Schema, Semaphore } from "effect";
@@ -317,7 +317,10 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
 
   const lastCatalog = new Map<string, GatewayReading>();
   const retiring = new Set<string>();
-  const reconcileLanes = Effect.fn("InferencePolicy.reconcile")(function* (startup = false) {
+  const reconcileLanes = Effect.fn("InferencePolicy.reconcile")(function* (
+    startup = false,
+    refreshNew?: LaneId,
+  ) {
     const { providerInstances, projectSettingsOverrides } = yield* readSettings();
     const { override, firm } = yield* policy.gateway();
     const preferred = override === "direct" ? "" : override || firm;
@@ -400,7 +403,12 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         saved,
         saved ? undefined : firmKeys.get(entry.instanceId),
       );
-      if (changed && !entry.missingKey && saved?.enabled !== false) added.push(entry);
+      if (
+        (changed || entry.instanceId === refreshNew) &&
+        !entry.missingKey &&
+        saved?.enabled !== false
+      )
+        added.push(entry);
     }
     if (startup)
       yield* disableUnmanaged(
@@ -408,7 +416,15 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         projectSettingsOverrides,
         new Set([...accepted, ...retiring]),
       );
-    if (JSON.stringify(wanted) !== JSON.stringify(prior)) engine.replaceLanes(wanted);
+    if (added.length || JSON.stringify(wanted) !== JSON.stringify(prior))
+      engine.replaceLanes(
+        wanted,
+        added.map(({ instanceId }) => instanceId),
+      );
+    if (added.length)
+      yield* Effect.forEach(added, (lane) => refresh(lane).pipe(Effect.ignore), {
+        concurrency: 3,
+      }).pipe(Effect.forkIn(scope));
     for (const id of accepted) retiring.delete(id);
     if (retiring.size) {
       const active = yield* engine.activeInstances();
@@ -420,10 +436,6 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         }
       }
     }
-    if (added.length)
-      yield* Effect.forEach(added, (lane) => refresh(lane).pipe(Effect.ignore), {
-        concurrency: 3,
-      }).pipe(Effect.forkIn(scope));
   });
   yield* reconcileLanes(true);
   const claudeProviders = yield* withClaudeSetup(
@@ -470,8 +482,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       catch: (cause) => new InferencePolicyFailure({ operation: "write", cause }),
     });
     personal = next;
-    yield* reconcileLanes();
-    if (replacement) yield* refresh(replacement).pipe(Effect.ignore, Effect.forkIn(scope));
+    yield* reconcileLanes(false, replacement?.instanceId);
   });
 
   return {

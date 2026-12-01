@@ -1321,6 +1321,9 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
     mkdtemp(join(process.env.PE_TEST_HOME_ROOT!, "t3-host-")),
   );
   const provider = yield* Effect.tryPromise(() => fixtureProvider(root));
+  const binary = vi
+    .spyOn(CodexSetup, "resolveCodexBinary")
+    .mockReturnValue(Effect.succeed({ path: provider.binaryPath, source: "path" as const }));
   const ready = yield* Deferred.make<{
     engine: SessionEngine;
     sidecar: Effect.Success<ReturnType<typeof startSidecar>>;
@@ -1345,44 +1348,23 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
         sidecar,
         secret: options.env?.[T3_CONTEXT_SECRET_VARIABLE]!,
       });
-      const fixtureEngine = {
-        ...engine,
-        settings: {
-          ...engine.settings,
-          updateSettings: (input: Parameters<typeof engine.settings.updateSettings>[0]) => {
-            const mutation = input.providerInstanceMutation;
-            if (mutation?.instanceId !== fixtureModel.instanceId || !("instance" in mutation))
-              return engine.settings.updateSettings(input);
-            const instance = mutation.instance;
-            return engine.settings.updateSettings({
-              ...input,
-              providerInstanceMutation: {
-                ...mutation,
-                instance: {
-                  ...instance,
-                  config: {
-                    ...(instance.config as Record<string, never>),
-                    binaryPath: provider.binaryPath,
-                    setupMode: "existing",
-                  },
-                },
-              },
-            });
-          },
-        },
-      };
       return omitDelegatedRows
         ? {
-            ...fixtureEngine,
+            ...engine,
             observeRoster: (emit: Parameters<SessionEngine["observeRoster"]>[0]) =>
               engine.observeRoster((rows) =>
                 emit("error" in rows ? rows : rows.filter((row) => row.kind !== "delegated")),
               ),
           }
-        : fixtureEngine;
+        : engine;
     }),
   );
-  yield* Effect.addFinalizer(() => Effect.sync(() => restore.mockRestore()));
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      restore.mockRestore();
+      binary.mockRestore();
+    }),
+  );
   const host = yield* Effect.acquireRelease(
     Effect.tryPromise(() =>
       bootHost({
