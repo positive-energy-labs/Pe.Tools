@@ -345,6 +345,7 @@ async function setup(
     planLeg: unreadLeg(),
     receiptLeg: unreadLeg(),
     lifecycle: { state: "idle" as const },
+    showUpdateResult: false,
     automatic: true,
   };
   const machine = machineOwner({

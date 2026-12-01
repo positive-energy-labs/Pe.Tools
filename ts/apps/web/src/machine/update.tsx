@@ -16,7 +16,7 @@ import { useAction } from "#/actions/use-action";
 import { recheckUpdate } from "#/host/install";
 import { automaticUpdatesRpc } from "../../../../packages/mcps/src/shared/rpc-client";
 
-import { blockersOf, updateInProgress } from "@pe/agent-contracts";
+import { blockersOf, updateInProgress, type UpdateResult } from "@pe/agent-contracts";
 import { disconnected, hhmm, machineOf, updateProgressWords } from "./model";
 import { updateStatus } from "./update-state";
 import { SEED_REFUSAL, useUpdateConsent } from "./use-machine";
@@ -61,17 +61,55 @@ export function AutomaticUpdates({
   );
 }
 
+export function UpdateResultLine({ update }: { update: UpdateResult }) {
+  const installed = update.state === "done" || update.state === "restore-incomplete";
+  const title = installed
+    ? update.version
+      ? `Updated to ${update.version}`
+      : "Update installed"
+    : update.state === "failed"
+      ? "Update failed"
+      : "Update result unknown";
+  return (
+    <div>
+      <OutcomeLine
+        kind={update.state === "restore-incomplete" ? "advisory" : installed ? "receipt" : "error"}
+        label={title}
+      />
+      {"reason" in update ? <p className="text-ink-2">{update.reason}</p> : null}
+      {update.state === "restore-incomplete" ? (
+        <div className="text-ink-2">
+          {update.documents.length ? (
+            <p>
+              {update.restoration === "unknown"
+                ? "Could not confirm reopening"
+                : "Could not reopen"}{" "}
+              {update.documents.join(", ")}.
+            </p>
+          ) : null}
+          {update.appRestartFailed ? <p>Tools did not restart automatically.</p> : null}
+          {!update.documents.length && !update.appRestartFailed ? (
+            <p>Tools could not confirm that Revit restored your work.</p>
+          ) : null}
+        </div>
+      ) : null}
+      {update.state === "failed" && update.closure.closed.length ? (
+        <div className="text-ink-2">
+          <p>Closed {update.closure.closed.join(", ")}.</p>
+          {update.closure.stayedOpen.length ? (
+            <p>Stayed open {update.closure.stayedOpen.join(", ")}.</p>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function Receipt({ machine, gap }: { machine: Machine; gap: boolean }) {
   const receipt = machine.update.receipt;
   const { requestId, receiptLeg, lifecycle } = machine.update;
-  if (!receipt && !requestId && !receiptLeg.error) return null;
+  if (!receipt && !requestId && !receiptLeg.error && lifecycle.state !== "unavailable") return null;
   const last = receipt?.legs.at(-1);
-  const restorationFailed =
-    receipt?.state === "ok" &&
-    receipt.legs.some(
-      (leg) =>
-        (leg.name.startsWith("reopen:") || leg.name === "relaunch") && leg.status === "failed",
-    );
   return (
     <div className="flex flex-col gap-1 pt-1" aria-label="Update progress">
       <LegStrip
@@ -81,15 +119,15 @@ function Receipt({ machine, gap }: { machine: Machine; gap: boolean }) {
       <div className="text-ink-2">
         {gap ? (
           <>Tools lost its connection. The update status is unavailable.</>
-        ) : lifecycle.state === "done" ? (
-          <span data-tone="done">Update installed.</span>
-        ) : lifecycle.state === "failed" ? (
+        ) : "finishedAtUtc" in lifecycle ? (
+          <UpdateResultLine update={lifecycle} />
+        ) : lifecycle.state === "unavailable" ? (
           <OutcomeLine kind="error" label={lifecycle.reason} />
         ) : updateInProgress(lifecycle) && !receiptLeg.error ? (
           updateProgressWords(lifecycle, receipt)
         ) : null}
       </div>
-      {receiptLeg.error && lifecycle.state !== "failed" ? (
+      {receiptLeg.error && updateInProgress(lifecycle) ? (
         <OutcomeLine kind="refused" label="Tools couldn’t confirm the update." />
       ) : null}
       <OutcomeDetails
@@ -97,11 +135,6 @@ function Receipt({ machine, gap }: { machine: Machine; gap: boolean }) {
           .filter(Boolean)
           .join("\n")}
       />
-      {restorationFailed ? (
-        <span data-tone="caution">
-          Updated. Some documents or the app did not reopen; reopen them from Open.
-        </span>
-      ) : null}
     </div>
   );
 }

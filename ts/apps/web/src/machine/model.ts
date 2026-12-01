@@ -44,7 +44,9 @@ export function updateProgressWords(state: UpdateProgress, receipt: UpdateReceip
   if (last?.status === "waiting" && last.detail) return last.detail;
   switch (state.state) {
     case "preparing":
-      return `Preparing ${state.version ?? "the update"}`;
+      return state.revitWindows
+        ? `Preparing ${state.version ?? "the update"}. Tools will close ${state.revitWindows} Revit ${state.revitWindows === 1 ? "window" : "windows"} before installing.`
+        : `Preparing ${state.version ?? "the update"}`;
     case "handing-off":
       return "Handing off to the installer";
     case "host-stopping":

@@ -38,6 +38,7 @@ const update = {
   planLeg: unreadLeg(),
   receiptLeg: unreadLeg(),
   lifecycle: { state: "idle" as const },
+  showUpdateResult: false,
   automatic: false,
 };
 const sources = (census: { failing: boolean }): PromiseMachineSources => ({

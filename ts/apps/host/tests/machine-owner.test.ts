@@ -18,6 +18,7 @@ const update = {
   planLeg: unreadLeg(),
   receiptLeg: unreadLeg(),
   lifecycle: { state: "idle" as const },
+  showUpdateResult: false,
   automatic: true,
 };
 

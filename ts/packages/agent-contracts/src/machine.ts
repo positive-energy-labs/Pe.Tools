@@ -122,18 +122,39 @@ const updateAttempt = z.object({
 });
 const updateProgress = updateAttempt.extend({
   state: z.enum(["preparing", "handing-off", "host-stopping", "host-starting"]),
+  waitingFor: z.enum(["installer-handoff", "host-exit", "installer-result"]),
+  deadlineAtUtc: z.string(),
+  revitWindows: z.number().int().nonnegative(),
 });
 const updateOutcome = updateAttempt.extend({ finishedAtUtc: z.string() });
+const updateClosure = z.object({
+  closed: z.array(z.string()),
+  stayedOpen: z.array(z.string()),
+});
 const updateLifecycleSchema = z.discriminatedUnion("state", [
   z.object({ state: z.literal("idle") }),
+  z.object({ state: z.literal("unavailable"), reason: z.string() }),
   updateProgress,
-  updateOutcome.extend({ state: z.literal("done") }),
-  updateOutcome.extend({ state: z.literal("failed"), reason: z.string() }),
+  updateOutcome.extend({
+    state: z.literal("done"),
+    installation: z.literal("installed"),
+    restoration: z.enum(["complete", "none"]),
+  }),
+  updateOutcome.extend({
+    state: z.literal("restore-incomplete"),
+    installation: z.literal("installed"),
+    restoration: z.enum(["incomplete", "unknown"]),
+    documents: z.array(z.string()),
+    appRestartFailed: z.boolean(),
+  }),
+  updateOutcome.extend({ state: z.literal("failed"), reason: z.string(), closure: updateClosure }),
+  updateOutcome.extend({ state: z.literal("unknown"), reason: z.string() }),
 ]);
 export type UpdateLifecycle = z.infer<typeof updateLifecycleSchema>;
 export type UpdateProgress = z.infer<typeof updateProgress>;
+export type UpdateResult = Extract<UpdateLifecycle, { finishedAtUtc: string }>;
 export const updateInProgress = (state: UpdateLifecycle): state is UpdateProgress =>
-  state.state !== "idle" && state.state !== "done" && state.state !== "failed";
+  "waitingFor" in state;
 
 export const machineUpdateSchema = z
   .object({
@@ -145,6 +166,7 @@ export const machineUpdateSchema = z
     receiptLeg: machineLegSchema,
     automatic: z.boolean(),
     lifecycle: updateLifecycleSchema,
+    showUpdateResult: z.boolean(),
   })
   .readonly();
 /** Desired sharing intent never proves an active mapping. */
@@ -250,7 +272,8 @@ export const planWaits = (machine: Machine): UpdatePlan | null => {
   return plan?.available &&
     plan.latest &&
     machine.update.admittedPlanId !== plan.planId &&
-    !updateInProgress(machine.update.lifecycle)
+    !updateInProgress(machine.update.lifecycle) &&
+    machine.update.lifecycle.state !== "unavailable"
     ? plan
     : null;
 };

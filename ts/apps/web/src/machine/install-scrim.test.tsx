@@ -85,9 +85,7 @@ test("a slow restart offers reload and dismiss while still looking for the host"
   );
   await settle();
   await tick(SUCCESSOR_WAIT_MS);
-  expect(screen.getByRole("dialog").textContent).toContain(
-    "Tools hasn’t reconnected after 10 minutes.",
-  );
+  expect(screen.getByRole("dialog").textContent).toContain("Reopen Pe.Tools from the Start menu.");
   const calls = probe.mock.calls.length;
   await tick(SUCCESSOR_POLL_MS * 5);
   expect(probe).toHaveBeenCalledTimes(calls + 5);
@@ -109,10 +107,21 @@ test.each(["done", "failed"] as const)(
         ...machine,
         update: {
           ...machine.update,
+          showUpdateResult: true,
           lifecycle:
             state === "done"
-              ? { ...attempt, state }
-              : { ...attempt, state, reason: "The installer could not finish the update." },
+              ? {
+                  ...attempt,
+                  state,
+                  installation: "installed" as const,
+                  restoration: "none" as const,
+                }
+              : {
+                  ...attempt,
+                  state,
+                  reason: "The installer could not finish the update.",
+                  closure: { closed: [], stayedOpen: [] },
+                },
         },
       },
     };

@@ -320,6 +320,7 @@ const base = (over: Partial<Machine> = {}): Machine => ({
   update: {
     automatic: true,
     lifecycle: { state: "idle" },
+    showUpdateResult: false,
     plan: UP_TO_DATE,
     receipt: null,
     requestId: null,
@@ -399,6 +400,9 @@ const HANDOFF = withUpdate(
     receiptLeg: read,
     lifecycle: {
       state: "handing-off",
+      waitingFor: "host-exit",
+      deadlineAtUtc: "2026-10-08T17:35:00.000Z",
+      revitWindows: 3,
       requestId: RECEIPT.requestId,
       version: "0.7.1",
       startedAtUtc: "2026-10-08T17:20:00.000Z",
@@ -430,19 +434,29 @@ const exampleAttempt = {
   startedAtUtc: "2026-10-08T17:20:00.000Z",
   source: "tray" as const,
 };
-const DOWNLOADING = receiptAt({ ...exampleAttempt, state: "preparing" }, [
+const DOWNLOADING = receiptAt(
   {
-    name: "download",
-    status: "running",
-    observedAtUtc: "2026-10-08T17:20:04.000Z",
-    detail: "41% of 84 MB",
-    exitCode: null,
+    ...exampleAttempt,
+    state: "preparing",
+    waitingFor: "installer-handoff",
+    deadlineAtUtc: "2026-10-08T17:35:00.000Z",
+    revitWindows: 3,
   },
-]);
+  [
+    {
+      name: "download",
+      status: "running",
+      observedAtUtc: "2026-10-08T17:20:04.000Z",
+      detail: "41% of 84 MB",
+      exitCode: null,
+    },
+  ],
+);
 const FAILED = receiptAt(
   {
     ...exampleAttempt,
     state: "failed",
+    closure: { closed: [], stayedOpen: [] },
     reason: "Tools could not download or verify the update.",
     finishedAtUtc: "2026-10-08T17:20:19.000Z",
   },

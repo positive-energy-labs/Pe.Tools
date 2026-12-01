@@ -1,12 +1,26 @@
 import { expect, test, vi } from "vite-plus/test";
 
 import { updateVerb } from "../src/update-route.ts";
+import { peRevitLauncher } from "../src/pe-revit-launch.ts";
 import { sdkBinary, sdkCommand } from "./sdk-replay.ts";
 
 vi.mock("../src/pe-revit-launch.ts", async (original) => ({
   ...(await original<typeof import("../src/pe-revit-launch.ts")>()),
-  peRevitLauncher: () => ({ cmd: process.execPath, args: [] }),
+  peRevitLauncher: vi.fn(() => ({ cmd: process.execPath, args: [] })),
 }));
+
+test("a missing shim rejects as a launch failure before spawning", async () => {
+  vi.mocked(peRevitLauncher).mockImplementationOnce(() => {
+    throw Error("missing shim");
+  });
+  await expect(updateVerb(["update", "apply"], true)).rejects.toThrow(
+    "Tools could not start its installed updater.",
+  );
+});
+
+test("the owned SDK child can exit without an acknowledgement", async () => {
+  await expect(updateVerb(["-e", "process.exit(1)"], true)).rejects.toThrow();
+});
 
 // A detached `update apply` prints its envelope at handoff and the installer stub keeps the stdout
 // pipe open while it waits for this host to exit. The runner must resolve on the envelope, not on

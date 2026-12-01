@@ -14,6 +14,13 @@ public class TrayResumeTests {
     public void TearDown() => File.Delete(_path);
 
     [Test]
+    public void UpdateRouteStaysUntilTaken() {
+        TrayResume.Save(_path, "/settings?section=update", Now, update: true);
+        Assert.That(TrayResume.Take(_path, Now.AddHours(2)), Is.EqualTo("/settings?section=update"));
+        Assert.That(TrayResume.Take(_path, Now.AddHours(2)), Is.Null);
+    }
+
+    [Test]
     public void TheRouteTheWindowShowedComesBackOnceAndTheFileIsConsumed() {
         TrayResume.Save(_path, "/pea?thread=abc123", Now);
         Assert.That(TrayResume.Take(_path, Now.AddSeconds(90)), Is.EqualTo("/pea?thread=abc123"));

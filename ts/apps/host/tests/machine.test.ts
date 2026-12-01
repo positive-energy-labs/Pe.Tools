@@ -117,6 +117,7 @@ function fixture(options?: import("../src/machine.ts").MachineOptions) {
     planLeg: unreadLeg(),
     receiptLeg: unreadLeg(),
     lifecycle: { state: "idle" as const },
+    showUpdateResult: false,
     automatic: true,
   };
   const sources: PromiseMachineSources = {

@@ -1,6 +1,7 @@
 import { requireHostMount } from "./command-registry.ts";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { updateSurfaceSchema } from "@pe/agent-contracts";
@@ -18,14 +19,21 @@ import {
 
 /** Detached apply must outlive this host's libuv kill-on-close job. */
 export const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
-  const launch = peRevitLauncher();
   return new Promise((resolve, reject) => {
-    const child = spawn(launch.cmd, [...launch.args, ...verbArgs], {
-      cwd: launch.cwd,
-      detached,
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    let launch: ReturnType<typeof peRevitLauncher>;
+    let child: ReturnType<typeof spawn>;
+    try {
+      launch = peRevitLauncher();
+      child = spawn(launch.cmd, [...launch.args, ...verbArgs], {
+        cwd: launch.cwd,
+        detached,
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (cause) {
+      reject(new UpdateLaunchFailure("Tools could not start its installed updater.", { cause }));
+      return;
+    }
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -39,7 +47,8 @@ export const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
         if (!detached) reject(error);
       }
     };
-    child.stdout.on("data", (chunk) => {
+    const readTimeout = detached ? undefined : setTimeout(() => child.kill(), 9_000);
+    child.stdout!.on("data", (chunk) => {
       stdout += chunk;
       // A detached apply hands off to the installer stub, which inherits this pipe and then waits for
       // THIS host to exit (`--wait-pid`). Waiting for the pipe to close here deadlocks both until the
@@ -47,13 +56,14 @@ export const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
       // envelope the CLI prints at handoff; the pipe closes whenever the stub finishes.
       if (detached) settle(() => parsePeRevitEnvelope(stdout, verbArgs, launch));
     });
-    child.stderr.on("data", (chunk) => {
+    child.stderr!.on("data", (chunk) => {
       stderr = (stderr + chunk).slice(-4096);
     });
     child.on("error", (error) => {
       reject(new UpdateLaunchFailure("Tools could not start the updater.", { cause: error }));
     });
     child.on("close", () => {
+      clearTimeout(readTimeout);
       if (settled) return;
       try {
         settled = true;
@@ -65,9 +75,39 @@ export const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
   });
 };
 
+/** The pinned SDK has no product-wide update lease. The worker and its MSI both name
+ * the request directory even if the launcher died before recording the handoff. */
+export async function installedUpdaterActive(root: string): Promise<boolean> {
+  const command = String.raw`
+    $ErrorActionPreference = 'Stop'
+    $processes = Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='msiexec.exe' OR Name='pe-revit.exe' OR Name='Pe.Revit.Cli.exe'"
+    $active = $processes | Where-Object {
+      ($_.Name -in 'powershell.exe', 'msiexec.exe' -and
+       $_.CommandLine -match '\\Pe\.Revit\.Sdk\\update\\[0-9a-f-]{36}\\(?:update\.ps1|[^"]+\.msi)(?:"|\s|$)') -or
+      ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($env:PE_UPDATE_CENSUS_ROOT, [StringComparison]::OrdinalIgnoreCase) -and
+       $_.CommandLine -match '\bupdate\s+apply\b')
+    }
+    if ($active) { 'running' } else { 'clear' }
+  `;
+  const { stdout } = await promisify(execFile)(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", command],
+    {
+      env: { ...process.env, PE_UPDATE_CENSUS_ROOT: join(root, "\\") },
+      windowsHide: true,
+      timeout: 8_000,
+    },
+  );
+  const answer = stdout.trim();
+  if (answer !== "clear" && answer !== "running")
+    throw Error("Updater process census did not answer.");
+  return answer === "running";
+}
+
 export const makeInstalledUpdateReader = (
   fact?: (fact: UpdateFact) => void,
   handoff?: () => void,
+  boundPort?: () => number | null,
 ) =>
   createUpdateReader({
     handoff,
@@ -77,6 +117,8 @@ export const makeInstalledUpdateReader = (
     run: updateVerb,
     installed: hostOwnership.lane === "installed",
     pid: process.pid,
+    boundPort,
+    installerActive: () => installedUpdaterActive(hostOwnership.rootPath),
     manifest: join(hostOwnership.rootPath, "product.payloads.json"),
   });
 
@@ -133,17 +175,18 @@ export const updateRoutes = Layer.mergeAll(
       if ("error" in outcome) return Response.jsonUnsafe(outcome, { status: 409 });
       const receipt = outcome.receipt;
       const failure = outcome.lifecycle.state === "failed" ? outcome.lifecycle : null;
+      const unknown = outcome.lifecycle.state === "unknown" ? outcome.lifecycle : null;
       // No receipt means the acknowledgement was lost: the request exists (requestId) and its
       // outcome is unknown. Recovery and the exit handoff belong to the reader, never to this reply.
       return Response.jsonUnsafe(
         {
-          accepted: receipt !== null && !failure,
-          status: receipt?.state ?? (failure ? "failed" : "unknown"),
+          accepted: receipt !== null && !failure && !unknown,
+          status: unknown ? "unknown" : (receipt?.state ?? (failure ? "failed" : "unknown")),
           requestId: outcome.requestId,
           planId,
           receiptPath: receipt?.receiptPath ?? null,
           receipt,
-          error: failure?.reason ?? outcome.receiptLeg.error,
+          error: failure?.reason ?? unknown?.reason ?? outcome.receiptLeg.error,
         },
         { status: failure ? 409 : 202 },
       );

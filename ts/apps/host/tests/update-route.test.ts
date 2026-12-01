@@ -3,7 +3,9 @@ import { notices as storedNotices } from "@pe/host-contracts/kinds";
 import { stateMachine } from "../../../tests/isolated-home/storage.ts";
 import { dirname as storedParent } from "node:path";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context, Deferred, Effect, Layer } from "effect";
@@ -19,9 +21,10 @@ import {
   type UpdateRunner,
   type UpdateFact,
   UpdateLaunchFailure,
+  UPDATE_EVIDENCE_MS,
 } from "../src/update-reader.ts";
 import { HostLifecycle } from "../src/host-lifecycle.ts";
-import { updateRoutes } from "../src/update-route.ts";
+import { installedUpdaterActive, updateRoutes } from "../src/update-route.ts";
 import { sdkBinary, sdkCommand } from "./sdk-replay.ts";
 
 vi.mock("../src/host-ownership.ts", async (original) => {
@@ -115,14 +118,16 @@ async function fixture() {
     return envelope(confirmed, 4);
   });
   const facts: UpdateFact[] = [];
-  const make = (runner = run) =>
+  const make = (runner = run, options: Partial<Parameters<typeof createUpdateReader>[0]> = {}) =>
     createUpdateReader({
       file: updateFixture(path),
       run: runner,
+      installerActive: async () => false,
       installed: true,
       pid: 123,
       manifest: MANIFEST,
       fact: (fact) => facts.push(fact),
+      ...options,
     });
   return {
     dir,
@@ -138,6 +143,181 @@ async function fixture() {
     close: () => rm(dir, { recursive: true, force: true }),
   };
 }
+
+test.each(["child-exit", "successor-no-receipt", "successor-no-installer-id"])(
+  "%s releases the app at the evidence deadline and retains the result",
+  async (scenario) => {
+    const f = await fixture();
+    let clock = Date.now();
+    const now = () => new Date(clock).toISOString();
+    const runner: UpdateRunner = async (args, detached) => {
+      if (args[1] === "apply" && scenario === "child-exit")
+        throw Error("SDK child exited without output");
+      return f.run(args, detached);
+    };
+    try {
+      const first = f.make(runner, { now });
+      await first.refresh();
+      await first.apply(plan.planId);
+      if (scenario === "successor-no-receipt") {
+        const stored = JSON.parse(await readFile(f.path, "utf8"));
+        await writeFile(f.path, JSON.stringify({ ...stored, receipt: null }));
+        f.confirm(null);
+      }
+      const reader = scenario === "child-exit" ? first : f.make(runner, { now });
+      await reader.refresh(false);
+      clock += UPDATE_EVIDENCE_MS - 1;
+      expect(reader.current().lifecycle.state).toBe(
+        scenario === "child-exit" ? "preparing" : "host-starting",
+      );
+      clock++;
+      expect(reader.current()).toMatchObject({
+        lifecycle: { state: "unknown", reason: "Tools could not confirm how the update ended." },
+        showUpdateResult: true,
+      });
+      clock += 120_000;
+      expect(reader.current()).toMatchObject({
+        lifecycle: { state: "unknown" },
+        showUpdateResult: false,
+      });
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test("old-format admission is discarded and an independently running installer blocks dispatch", async () => {
+  const f = await fixture();
+  const directory = join(f.dir, "Pe.Revit.Sdk", "update", crypto.randomUUID());
+  await mkdir(directory, { recursive: true });
+  const script = join(directory, "update.ps1");
+  await writeFile(script, "Start-Sleep -Seconds 60");
+  const child = spawn(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script],
+    {
+      windowsHide: true,
+      stdio: "ignore",
+    },
+  );
+  const exited = once(child, "exit");
+  try {
+    await once(child, "spawn");
+    let clock = Date.now();
+    const reader = f.make(
+      async (args, detached) => {
+        if (args[1] === "check")
+          return envelope({ ...plan, observedAtUtc: new Date(++clock).toISOString() });
+        return f.run(args, detached);
+      },
+      {
+        now: () => new Date(clock).toISOString(),
+        installerActive: () => installedUpdaterActive(f.dir),
+      },
+    );
+    await writeFile(
+      f.path,
+      JSON.stringify({ requestId: crypto.randomUUID(), planId: plan.planId, automatic: false }),
+    );
+    await reader.refresh();
+    await expect(reader.apply(plan.planId, "web")).rejects.toThrow(
+      "A Pe.Tools installer is still running.",
+    );
+    expect(f.calls).toHaveLength(0);
+    child.kill();
+    await exited;
+    expect((await reader.apply(plan.planId, "web")).requestId).toBeTruthy();
+    expect(f.calls.filter(({ args }) => args[1] === "apply")).toHaveLength(1);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await exited;
+    await f.close();
+  }
+}, 25_000);
+
+test("installer success retains both document reopen and app restart failures", async () => {
+  const f = await fixture();
+  try {
+    await f.reader.refresh();
+    const first = await f.reader.apply(plan.planId);
+    const complete = {
+      ...receipt(first.requestId!, "ok"),
+      outcome: { installation: "ok", restoration: "incomplete", successor: "failed" },
+      legs: [
+        {
+          ...receipt(first.requestId!, "ok").legs[0]!,
+          name: "reopen:C:\\Models\\Tower.rvt",
+          status: "failed",
+        },
+      ],
+    };
+    f.confirm(complete);
+    expect((await f.make().refresh(false)).lifecycle).toMatchObject({
+      state: "restore-incomplete",
+      installation: "installed",
+      restoration: "incomplete",
+      documents: ["Tower.rvt"],
+      appRestartFailed: true,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+test("an unreadable status file stays in place and disables installation", async () => {
+  const f = await fixture();
+  try {
+    await mkdir(f.path);
+    expect((await f.reader.refresh()).lifecycle).toMatchObject({ state: "unavailable" });
+    await expect(f.reader.apply(plan.planId)).rejects.toThrow("The file was kept.");
+    expect(f.calls.some(({ args }) => args[1] === "apply")).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a partial Revit closure identifies the sessions in the admitted plan", async () => {
+  const f = await fixture();
+  const first = { pid: 11, year: 2025 };
+  const second = { pid: 12, year: 2026 };
+  const sessions = [first, second].map((session) => ({
+    ...session,
+    processStartUtc: null,
+    answering: true,
+    blockers: [],
+    custody: "observed",
+    documents: [],
+    idle: true,
+    modal: null,
+    queue: null,
+    sessionId: null,
+    unknown: false,
+  }));
+  const leg = receipt("id").legs[0]!;
+  const reader = f.make(async (args) => {
+    if (args[1] === "check") return envelope({ ...plan, revits: sessions });
+    const requestId = args[args.indexOf("--request-id") + 1]!;
+    return envelope(
+      {
+        ...receipt(requestId, "failed"),
+        legs: [
+          { ...leg, name: "stop:11", status: "ok" },
+          { ...leg, name: "stop:12", status: "failed" },
+        ],
+      },
+      1,
+    );
+  });
+  try {
+    await reader.refresh();
+    expect((await reader.apply(plan.planId, "web")).lifecycle).toMatchObject({
+      state: "failed",
+      closure: { closed: ["Revit 2025 (process 11)"], stayedOpen: ["Revit 2026 (process 12)"] },
+    });
+  } finally {
+    await f.close();
+  }
+});
 
 /** The lifecycle service the update routes need; one island for every test in this file. */
 const hostLifecycle = () =>
@@ -308,6 +488,7 @@ test("admission publishes before the SDK runs, and a successor does not repeat h
     finishPreparation = resolve;
   });
   const reader = createUpdateReader({
+    installerActive: async () => false,
     file: updateFixture(f.path),
     run: async (args, detached) => {
       if (args[1] === "apply") {
@@ -340,6 +521,7 @@ test("admission publishes before the SDK runs, and a successor does not repeat h
     expect(phases).toEqual(["preparing", "handing-off", "host-stopping"]);
     expect(exited).toHaveBeenCalledOnce();
     const successor = createUpdateReader({
+      installerActive: async () => false,
       file: updateFixture(f.path),
       run: f.run,
       installed: true,
@@ -570,6 +752,7 @@ test("U-02/U-04: a lost acknowledgement is unknown, and late recovery of a runni
     return recovered(saved);
   });
   const reader = createUpdateReader({
+    installerActive: async () => false,
     file: updateFixture(f.path),
     run,
     installed: true,

@@ -8,12 +8,7 @@
  * the bound the scrim says so and offers Reload and Dismiss instead of trapping the page.
  */
 import { useEffect, useState } from "react";
-import {
-  updateInProgress,
-  type Machine,
-  type Reading,
-  type UpdateLifecycle,
-} from "@pe/agent-contracts";
+import { updateInProgress, type Machine, type Reading } from "@pe/agent-contracts";
 
 import { Button } from "@pe/kit/lang/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@pe/kit/lang/dialog";
@@ -22,10 +17,11 @@ import { probeSuccessor, type SuccessorProbe } from "#/host/install";
 
 import { disconnected, machineOf, updateProgressWords } from "./model";
 import { useMachine } from "./use-machine";
+import { UpdateResultLine } from "./update";
 
 export const SUCCESSOR_POLL_MS = 2_000;
 /** MSI, then the relaunch: past this the successor is not coming by itself. */
-export const SUCCESSOR_WAIT_MS = 10 * 60_000;
+export const SUCCESSOR_WAIT_MS = 90_000;
 
 export function InstallGate({
   reading,
@@ -72,8 +68,14 @@ export function InstallGate({
     // probe and reload are call-site constants; a new identity must not restart the wait.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gone, version, processId]);
-  if (lifecycle?.state === "done" || lifecycle?.state === "failed")
-    return <UpdateResult key={lifecycle.requestId} update={lifecycle} />;
+  if (lifecycle && "finishedAtUtc" in lifecycle && machine?.update.showUpdateResult)
+    return (
+      <aside className="pointer-events-none fixed inset-x-3 bottom-3 z-50 flex justify-center">
+        <div data-surface="artifact" className="hairline-x hairline-y px-3 py-2">
+          <UpdateResultLine update={lifecycle} />
+        </div>
+      </aside>
+    );
   return (
     <Dialog open={state !== null && !dismissed} onOpenChange={() => {}} disablePointerDismissal>
       <DialogContent showCloseButton={false}>
@@ -82,10 +84,7 @@ export function InstallGate({
         </DialogHeader>
         <div role="status" className="flex flex-col gap-2">
           {expired ? (
-            <OutcomeLine
-              kind="error"
-              label="Tools hasn’t reconnected after 10 minutes. The update result is unknown."
-            />
+            <OutcomeLine kind="error" label="Tools hasn’t reconnected." />
           ) : (
             <OutcomeLine
               kind="busy"
@@ -100,7 +99,7 @@ export function InstallGate({
           )}
           <span className="text-ink-2">
             {expired
-              ? "Reload to look again, or dismiss this and check Settings."
+              ? "Reopen Pe.Tools from the Start menu."
               : "Nothing on this page can be used until the update finishes. It reloads by itself."}
           </span>
           {expired ? (
@@ -116,42 +115,6 @@ export function InstallGate({
         </div>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function UpdateResult({
-  update,
-}: {
-  update: Extract<UpdateLifecycle, { state: "done" | "failed" }>;
-}) {
-  const [visible, setVisible] = useState(false);
-  useEffect(() => {
-    const remaining = Date.parse(update.finishedAtUtc) + 120_000 - Date.now();
-    if (remaining <= 0) return;
-    setVisible(true);
-    const timer = setTimeout(() => setVisible(false), Math.min(remaining, 120_000));
-    return () => clearTimeout(timer);
-  }, [update.finishedAtUtc]);
-  if (!visible) return null;
-  return (
-    <aside className="pointer-events-none fixed inset-x-3 bottom-3 z-50 flex justify-center">
-      <div data-surface="artifact" className="hairline-x hairline-y px-3 py-2">
-        {update.state === "done" ? (
-          <OutcomeLine
-            kind="receipt"
-            label={update.version ? `Updated to ${update.version}` : "Update installed"}
-          />
-        ) : (
-          <>
-            <OutcomeLine
-              kind="error"
-              label={update.version ? `Update to ${update.version} failed` : "Update failed"}
-            />
-            <p className="text-ink-2">{update.reason}</p>
-          </>
-        )}
-      </div>
-    </aside>
   );
 }
 

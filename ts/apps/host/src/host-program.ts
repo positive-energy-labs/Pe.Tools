@@ -243,9 +243,28 @@ export const hostProgram = (
       };
       // A historical launch never reuses or retires an incumbent with an unknown input graph.
       // It requests its own ephemeral listener; the existing service claim still refuses another owner.
+      let boundPort: number | null = null;
+      let updating = false;
+      const handoff = yield* Deferred.make<void>();
+      const updateReader =
+        inputs.lane.kind === "live"
+          ? makeInstalledUpdateReader(
+              (fact) => recordUpdateFact(telemetry, fact),
+              () => void Deferred.doneUnsafe(handoff, Effect.void),
+              () => boundPort,
+            )
+          : undefined;
       const binding =
         inputs.lane.kind === "live"
-          ? yield* Effect.promise(() => prepareHostBinding(open, resolveHostVersion()))
+          ? yield* Effect.promise(() =>
+              prepareHostBinding(
+                open,
+                resolveHostVersion(),
+                undefined,
+                undefined,
+                updateReader?.resumePort(),
+              ),
+            )
           : 0;
       if (typeof binding !== "number") {
         yield* Effect.promise(() => reuse(binding));
@@ -259,19 +278,16 @@ export const hostProgram = (
         web && inputs.lane.kind === "live" ? yield* Deferred.make<string>() : undefined;
       // The update reader's handoff is a Promise-world callback: it only settles this signal, and
       // the fiber below sleeps and settles the latch, so the exit is owned by the launch scope.
-      const handoff = yield* Deferred.make<void>();
-      const updateReader =
-        inputs.lane.kind === "live"
-          ? makeInstalledUpdateReader(
-              (fact) => recordUpdateFact(telemetry, fact),
-              () => void Deferred.doneUnsafe(handoff, Effect.void),
-            )
-          : undefined;
       yield* Effect.forkScoped(
         Deferred.await(handoff).pipe(
           // Flush both status frames before the launch scope tears the server down.
           Effect.andThen(Effect.sleep("500 millis")),
-          Effect.tap(() => Effect.sync(() => updateReader?.stopping())),
+          Effect.tap(() =>
+            Effect.sync(() => {
+              updating = true;
+              updateReader?.stopping();
+            }),
+          ),
           Effect.andThen(Effect.sleep("500 millis")),
           Effect.andThen(Deferred.succeed(latch, undefined)),
         ),
@@ -284,9 +300,12 @@ export const hostProgram = (
         lifecycle: {
           latch,
           handle,
+          onBound: (port) => {
+            boundPort = port;
+          },
           startTray:
             inputs.lane.kind === "live" && hostOwnership.lane === "installed"
-              ? (handle) => startInstalledTray(handle, showTray)
+              ? (handle) => startInstalledTray(handle, showTray, () => updating)
               : undefined,
         },
         updateReader,
@@ -363,6 +382,7 @@ function installedTrayArguments(file: ServiceFile, show: boolean): string[] {
 async function startInstalledTray(
   handle: ServiceHostHandle,
   show = false,
+  updating: () => boolean = () => false,
 ): Promise<() => Promise<void>> {
   let stopping = false;
   let retries = 0;
@@ -418,7 +438,7 @@ async function startInstalledTray(
     stopping = true;
     if (recovery) clearTimeout(recovery);
     const { child, exited } = current;
-    child.stdin?.end();
+    child.stdin?.end(updating() ? "update\n" : undefined);
     // A shim that does not dispose on EOF must not hold the host: the installer stub gives a
     // handed-off host 120 s to exit, and a successor's claim waits on this pid. Bounded, then killed.
     let timeout: ReturnType<typeof setTimeout> | undefined;

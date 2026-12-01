@@ -27,6 +27,7 @@ export function machineFixture(
       planLeg: leg,
       receiptLeg: leg,
       lifecycle: { state: "idle" as const },
+      showUpdateResult: false,
       automatic: true,
     },
     revit: {

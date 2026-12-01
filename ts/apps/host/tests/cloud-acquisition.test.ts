@@ -150,6 +150,7 @@ test("recorded SDK envelopes: only the downloaded local work file crosses the ac
     planLeg: unreadLeg(),
     receiptLeg: unreadLeg(),
     lifecycle: { state: "idle" as const },
+    showUpdateResult: false,
     automatic: true,
   };
   machineOwner({

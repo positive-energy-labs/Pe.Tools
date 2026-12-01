@@ -30,7 +30,12 @@ export function updateStatus(machine: Machine, checking: boolean): UpdateStatus 
   if (updateInProgress(lifecycle))
     return { state: "applying", label: updateProgressWords(lifecycle, receipt) };
   const waiting = planWaits(machine);
-  if (lifecycle.state === "failed" && !waiting)
+  if (
+    (lifecycle.state === "failed" ||
+      lifecycle.state === "unknown" ||
+      lifecycle.state === "unavailable") &&
+    !waiting
+  )
     return {
       state: "failed",
       during: "apply",

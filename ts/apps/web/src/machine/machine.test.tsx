@@ -136,6 +136,16 @@ describe("consent", () => {
               ...machine.update,
               requestId: "exact-request",
               receipt: null,
+              lifecycle: {
+                state: "host-starting",
+                waitingFor: "installer-result",
+                deadlineAtUtc: "2026-10-10T00:00:30Z",
+                requestId: "exact-request",
+                version: "0.7.1",
+                startedAtUtc: "2026-10-10T00:00:00Z",
+                source: "web",
+                revitWindows: 0,
+              },
               receiptLeg: {
                 observedAtUtc: null,
                 attemptedAtUtc: "2026-10-10T00:00:00Z",
@@ -165,6 +175,18 @@ describe("consent", () => {
             ...machine,
             update: {
               ...machine.update,
+              lifecycle: {
+                state: "restore-incomplete",
+                installation: "installed",
+                restoration: "incomplete",
+                documents: ["cloud"],
+                appRestartFailed: true,
+                requestId: "restore-warning",
+                version: "0.7.1",
+                source: "web",
+                startedAtUtc: "2026-10-10T00:00:00Z",
+                finishedAtUtc: "2026-10-10T00:01:00Z",
+              },
               receipt: {
                 ...machine.update.receipt!,
                 state: "ok",
@@ -185,7 +207,10 @@ describe("consent", () => {
       />,
     );
     expect(screen.getByLabelText("Update progress").textContent).toContain(
-      "Updated. Some documents or the app did not reopen",
+      "Could not reopen cloud.",
+    );
+    expect(screen.getByLabelText("Update progress").textContent).toContain(
+      "Tools did not restart automatically.",
     );
   });
   test("is refused while a blocker stands, with the blocking Revit's pid", () => {

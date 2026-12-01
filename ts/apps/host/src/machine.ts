@@ -147,7 +147,7 @@ export interface MachineSources {
   ): Effect.Effect<MachineSession["holdings"], unknown>;
   attachments(this: void): Effect.Effect<readonly AttachmentRead[], unknown>;
   years(this: void): Effect.Effect<readonly number[], unknown>;
-  readonly update: UpdateReader["Service"];
+  readonly update: Omit<UpdateReader["Service"], "resumePort">;
   readonly share: MachineShareAdapter;
   subscribe?(this: void, notify: () => void): () => void;
 }
@@ -1109,7 +1109,7 @@ function machineSessionRow(row: SessionObservation): SessionObservation {
 export function machineSources(
   journal: ActionJournal,
   bridge: RevitBridge["Service"] | undefined,
-  update: UpdateReader["Service"],
+  update: MachineSources["update"],
   share: MachineShareAdapter = unavailableShare,
 ): MachineSources {
   return {
