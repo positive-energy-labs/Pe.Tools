@@ -13,7 +13,8 @@ import { BootstrapAlignment } from "./bootstrap";
 
 import { SettingsBody } from "./body";
 import { resetAgentSettingsStoreForTests } from "./agent-settings";
-import { peClient } from "#/host/pe-client";
+import { LaneId } from "@pe/agent-contracts/pea-session";
+import * as agentLanes from "#/host/agent-lanes";
 import { machineOf, shareState } from "./model";
 import { ShareSettings } from "./share";
 import { UpdateGroup } from "./update";
@@ -285,31 +286,17 @@ test("Machine asks the user to close Revit and keeps the blocking window in the 
   expect(details?.textContent).toMatch(/Revit 2025.*18244/);
 });
 
-test("the folded Pea providers header surfaces broken or ready engine state", async () => {
-  const spy = vi.spyOn(peClient, "call").mockResolvedValue({
-    spec: { source: { tag: "test", commit: "test" }, general: [], drivers: [] },
-    values: {},
-    instances: [],
-    providers: [
-      {
-        id: "codex",
-        driver: "codex",
-        label: "Codex",
-        displayName: "Codex",
-        mark: "codex",
-        enabled: true,
-        installed: false,
-        status: "Runtime unavailable",
-        canInstall: true,
-        canUpdate: false,
-        canSignIn: false,
-        canSignOut: false,
-        values: {},
-        environment: [],
-        inference: { credential: "none", gateway: "", pending: false },
-      },
-    ],
-  });
+test("the folded Pea providers header surfaces the host's current lane state", async () => {
+  const spy = vi.spyOn(agentLanes, "useLanes").mockReturnValue([
+    {
+      id: LaneId.make("codex"),
+      engine: "codex",
+      pays: "subscription",
+      via: { kind: "direct" },
+      label: "Codex",
+      state: { is: "needs", act: "install", what: "Codex is not installed." },
+    },
+  ]);
   try {
     render(
       <SettingsBody reading={MACHINE_SEEDS["no-revit"]} fixture={false} shell="web" group={null} />,
