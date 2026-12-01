@@ -49,6 +49,7 @@ internal sealed class ToolbarWebViews : IDisposable {
         application.ThemeChanged += this.OnThemeChanged;
     }
 
+    internal nint MainWindowHandle { get; private set; }
     internal WebViewPaneHost Pane { get; }
     internal StripPageFocus Focus { get; }
     internal Dispatcher Dispatcher { get; } = Dispatcher.CurrentDispatcher;
@@ -107,6 +108,7 @@ internal sealed class ToolbarWebViews : IDisposable {
     private void ObserveDrawingFocus(object? sender, IdlingEventArgs args) {
         if (sender is UIApplication app) {
             this._app = app;
+            this.MainWindowHandle = app.MainWindowHandle;
             this.Focus.ObserveDrawingWindow(app);
             var target = CapabilityTarget.Capture(app);
             var generation = HostRuntime.ConnectionGeneration;

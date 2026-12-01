@@ -10,12 +10,13 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using Visibility = System.Windows.Visibility;
 using UIApplication = Autodesk.Revit.UI.UIApplication;
 
 namespace Pe.App.Toolbar;
 
 internal sealed class RibbonStripHost : RibbonHwnd {
-    private const int StripHeight = StripPopover.StripHeight;
+    private const int StripHeight = StripOverlay.StripHeight;
     private const int StripWidth = 340;
     private const int ChildVisibleWindow = 0x50000000; // WS_CHILD | WS_VISIBLE
 
@@ -26,12 +27,14 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     private HwndSource? _window;
     private RibbonHwndVisibility? _visibility;
     private DockPanel? _layout;
+    private Border? _anchor;
+    private Button? _popupButton;
     private FrameworkElement? _leadingControl;
     private Uri? _destination;
     private ToolbarPageView? _page;
     private ToolbarFocusRequest? _focus;
-    private StripPopover? _popover;
-    private readonly StripPopover.LatestExtent _extent;
+    private StripOverlay? _overlay;
+    private readonly StripOverlay.LatestExtent _extent;
     private bool _removed;
 
     internal RibbonStripHost(ToolbarWebViews owner, string title, string tier) {
@@ -42,7 +45,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         var source = new RibbonPanelSource { Id = $"Pe.Tools.Toolbar.{title}", Title = title };
         source.Items.Add(this);
         this._panel = new RibbonPanel { Source = source, IsVisible = false };
-        this._extent = new StripPopover.LatestExtent(apply => owner.Dispatcher.BeginInvoke(apply), this.ApplyExtent);
+        this._extent = new StripOverlay.LatestExtent(apply => owner.Dispatcher.BeginInvoke(apply), this.ApplyExtent);
     }
 
     internal ToolbarPageView? Page => this._page;
@@ -66,8 +69,8 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             this._focus?.Cancel();
         this._destination = destination;
         this.FitWidth();
-        this.UpdatePage();
         this._panel.IsVisible = destination is not null || leadingControl is not null;
+        this.UpdatePage();
     }
 
     private void FitWidth() {
@@ -116,8 +119,8 @@ internal sealed class RibbonStripHost : RibbonHwnd {
                 this._tab is not { IsActive: true } || !this._panel.IsVisible ||
                 !ToolbarPageNavigation.MatchesDestination(this._destination, destination) ||
                 this._page is not { IsVisible: true } page || !page.IsReadyFor(destination) ||
-                this._window is not { } window) return false;
-            return await StripPageFocus.FocusPageAsync(page, window.Handle);
+                this._overlay is not { CanInteract: true } overlay) return false;
+            return await StripPageFocus.FocusPageAsync(page, overlay.Handle);
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             return false;
         } finally {
@@ -128,7 +131,8 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     private void ObserveFocusReadiness() {
         if (this._focus is not { } focus) return;
         focus.Observe(this._destination, this._panel.IsVisible,
-            this._page is { IsVisible: true } page && page.IsReadyFor(focus.Destination));
+            this._overlay is { CanInteract: true } && this._page is { IsVisible: true } page &&
+            page.IsReadyFor(focus.Destination));
     }
 
     private void OnNavigationSettled(bool ready) {
@@ -138,19 +142,13 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             this._focus?.Cancel();
     }
 
-    // A new document (a reload included) never inherits the old one's lift: its messages are not the current Page's
-    // until it settles, so the old Page could no longer close it. The slot takes the WebView back first; no focus moves.
-    // Raised inside WebView2's navigation callbacks, so nothing may escape it.
+    // Navigation, including a reload, starts with the strip at its resting height.
     private void OnNavigationAccepted() {
         this._extent.Clear();
-        try {
-            this.Drop();
-        } catch (Exception error) {
-            Log.Warning(error, "Could not return the toolbar Page to its ribbon slot");
-        }
+        this._overlay?.SetExtent(0);
     }
 
-    private void OnPageVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args) =>
+    private void OnPageAvailabilityChanged(object sender, DependencyPropertyChangedEventArgs args) =>
         this.ObserveFocusReadiness();
 
     protected override HandleRef BuildWindowCore(HandleRef parent) {
@@ -161,8 +159,15 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             Width = (int)this.Width, Height = StripHeight
         };
         var window = this._window = new HwndSource(parameters);
-        window.AddHook(this.FollowStrip);
         var layout = this._layout = new DockPanel { Height = StripHeight, Background = SystemColors.ControlBrush };
+        this._popupButton = new Button {
+            Content = "Open in pane", Height = 24, Padding = new Thickness(8, 0, 8, 0),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+            Visibility = Visibility.Hidden
+        };
+        this._popupButton.Click += this.OnPopupOpen;
+        this._anchor = new Border { Child = this._popupButton };
+        layout.Children.Add(this._anchor);
         window.RootVisual = layout;
         AddLeadingControl(layout, this._leadingControl);
         this.UpdatePage();
@@ -179,32 +184,46 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     internal void ApplyTheme() {
         if (this._visibility?.PanelBackground() is not { } background || this._layout is not { } layout) return;
         layout.Background = background;
-        if (this._popover is { } popover) popover.Background = background;
+        if (this._overlay is { } overlay) overlay.Background = background;
     }
 
     private static void AddLeadingControl(DockPanel layout, FrameworkElement? control) {
         if (control is null) return;
         DockPanel.SetDock(control, Dock.Left);
         layout.Children.Insert(0, control);
-        layout.LastChildFill = layout.Children.Count > 1;
     }
 
     private void UpdatePage() {
-        if (this._layout is not { } layout) return;
         if (this._destination is not { } destination) {
+            this.ShowPopupButton(false);
             this.ReleasePage();
             return;
         }
-        if (this._page is null) {
-            this._page = new ToolbarPageView(this._owner, this._tier);
-            this._page.WebMessageReceived += this.OnWebMessageReceived;
-            this._page.NavigationSettled += this.OnNavigationSettled;
-            this._page.NavigationAccepted += this.OnNavigationAccepted;
-            this._page.IsVisibleChanged += this.OnPageVisibilityChanged;
-            layout.Children.Add(this._page);
+        if (this._window is not { } slot || this._anchor is not { } anchor ||
+            this._owner.MainWindowHandle == 0) return;
+        if (this._overlay is null) {
+            var page = new ToolbarPageView(this._owner, this._tier);
+            try {
+                this._overlay = new StripOverlay(this._owner.MainWindowHandle, page, this.RibbonVisible, this.CanLift,
+                    error => Log.Warning(error, "Could not place the toolbar Page"), this.ShowPopupButton) {
+                    Background = this._layout?.Background
+                };
+            } catch (Exception error) {
+                page.Dispose();
+                this.ShowPopupButton(true);
+                Log.Warning(error, "Could not create the toolbar Page's frame child");
+                return;
+            }
+            this._page = page;
+            page.WebMessageReceived += this.OnWebMessageReceived;
+            page.NavigationSettled += this.OnNavigationSettled;
+            page.NavigationAccepted += this.OnNavigationAccepted;
+            page.IsVisibleChanged += this.OnPageAvailabilityChanged;
+            page.IsEnabledChanged += this.OnPageAvailabilityChanged;
+            page.LostFocus += this.OnPageLostFocus;
         }
-        layout.LastChildFill = true;
-        this._page.Navigate(destination);
+        this._overlay.AnchorTo(slot, anchor);
+        this._page!.Navigate(destination);
     }
 
     private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs args) {
@@ -220,21 +239,38 @@ internal sealed class RibbonStripHost : RibbonHwnd {
                 : 0);
             return;
         }
-        if (this.VisibleStrip() is not { } window) return;
+        if (this._overlay is not { CanInteract: true }) return;
         if (message["kind"] is JValue { Value: "pe.focus-return" }) {
-            // The WebView's own window, not the strip's: a lifted Page lives in the popover window.
             this._owner.Focus.OnWebMessageReceived(page, page.Handle, args);
             return;
         }
         if (message["kind"] is not JValue { Value: "pe.pane-open" } ||
             message["href"] is not JValue { Value: string href } ||
             this._destination is not { } source ||
-            ToolbarPageNavigation.SameOrigin(source, href) is not { } destination ||
-            this._owner.Opening is not { } opening) return;
+            ToolbarPageNavigation.SameOrigin(source, href) is not { } destination) return;
         var version = page.NavigationVersion;
+        await this.OpenPaneAsync(destination, () => this._overlay is { CanInteract: true } &&
+            this._page == page && page.NavigationVersion == version && page.IsCurrentPage(core.Source));
+    }
+
+    private void ShowPopupButton(bool show) {
+        if (this._popupButton is { } button)
+            button.Visibility = show && this._destination is not null ? Visibility.Visible : Visibility.Hidden;
+        if (show) this._focus?.Cancel();
+    }
+
+    private async void OnPopupOpen(object sender, RoutedEventArgs args) {
+        if (this._popupButton is not { IsVisible: true, IsEnabled: true } ||
+            this._destination is not { } destination) return;
+        await this.OpenPaneAsync(destination,
+            () => ToolbarPageNavigation.MatchesDestination(this._destination, destination));
+    }
+
+    private async Task OpenPaneAsync(Uri destination, Func<bool> isCurrent) {
+        if (this._owner.Opening is not { } opening) return;
         try {
             await PaletteThreading.RunRevitAsync(() => {
-                if (this._page != page || page.NavigationVersion != version || !page.IsCurrentPage(core.Source))
+                if (!this._owner.IsContentTarget(opening.Target) || !isCurrent())
                     return false;
                 this._owner.Pane.Show(opening.App, destination);
                 return true;
@@ -244,91 +280,38 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         }
     }
 
-    // The slot's own window while it is on screen, not the Page's view: a lifted view stays visible after the ribbon
-    // hides its slot.
-    private HwndSource? VisibleStrip() =>
-        this._tab is { IsActive: true } && this._panel.IsVisible && this._window is { } strip &&
-        StripPopover.SlotShown(strip.Handle) ? strip : null;
+    private bool RibbonVisible() => this._tab is { IsActive: true } && this._panel.IsVisible;
 
-    // The Page's latest height, with the strip and focus as they are now: it applies only while the strip is on
-    // screen and the current Page holds the keyboard; otherwise the Page is in its slot. A close always starts in the
-    // Page (its blur). Runs from the dispatcher: nothing may escape it, and a failed lift ends with the Page in its slot.
-    private void ApplyExtent(double height) {
-        try {
-            if (this._page is not { CoreWebView2: { } core } page || !page.IsCurrentPage(core.Source)) {
-                this.Drop(); // a document still loading has no popovers of its own
-                return;
-            }
-            var window = this.VisibleStrip();
-            var outcome = StripPopover.Apply(height, window is not null,
-                () => StripPageFocus.HoldsKeyboard(page.Handle), reach => this.Place(page, window!.Handle, reach),
-                () => StripPopover.KeepFocus(page.Handle), () => this.Drop());
-            if (outcome is not (StripPopover.Outcome.Lifted or StripPopover.Outcome.Fits))
-                Log.Debug("Toolbar lift refused: {Outcome} (extent {Height})", outcome, height);
-        } catch (Exception error) {
-            Log.Warning(error, "Could not lift the toolbar Page over the canvas");
-            try {
-                this.Drop();
-            } catch (Exception again) {
-                Log.Warning(again, "Could not return the toolbar Page to its ribbon slot");
-            }
-        }
-    }
+    private bool CanLift() =>
+        this._page is { CoreWebView2: { } core } page && page.IsCurrentPage(core.Source) &&
+        StripPageFocus.IsForeground(this._owner.MainWindowHandle) && StripPageFocus.HoldsKeyboard(page.Handle);
 
-    // pe.js reports how far the Page's open popovers reach (CSS px = DIPs). While the Page holds the keyboard and that is
-    // below the strip, the same WebView is lifted into a taller window over the canvas; otherwise it drops back.
-    // Lifts the Page over the canvas `height` DIPs tall, or resizes the lift; whether Windows placed it. The move can
-    // take the WebView's keyboard; StripPopover.Apply gives it back (Revit foreground only) or refuses the lift.
-    private bool Place(ToolbarPageView page, nint stripWindow, double height) {
-        if (this._popover is { } lifted) return lifted.Show(height);
-        var layout = this._layout!;
-        this._popover = StripPopover.Lift(stripWindow, page.Handle, layout, page, layout.Background, height);
-        page.LostFocus += this.OnLiftedPageLostFocus;
-        return true;
-    }
+    private void ApplyExtent(double height) => this._overlay?.SetExtent(height);
 
-    // A click on the canvas or ribbon, Alt+Tab, or the focus return after Escape or a run: the keyboard left the Page,
-    // so the lift no longer applies. The Page closes its own popovers on the same blur.
-    private void OnLiftedPageLostFocus(object sender, RoutedEventArgs args) =>
+    // Blur closes the Page's list. Shrink immediately once focus has left the WebView's window tree.
+    private void OnPageLostFocus(object sender, RoutedEventArgs args) =>
         _ = this._owner.Dispatcher.BeginInvoke(DispatcherPriority.Input, () => {
-            if (this._page is { } page && !StripPageFocus.HoldsKeyboard(page.Handle)) this.Drop();
+            if (this._page is { } page && ReferenceEquals(page, sender) &&
+                !StripPageFocus.HoldsKeyboard(page.Handle)) this._overlay?.SetExtent(0);
         });
 
-    // Return the WebView to its ribbon slot (no reload). Tells the Page nothing: it closes its popovers itself. A Page
-    // that held the keyboard before the move gets it back, only while Revit is the foreground app.
-    private void Drop(bool restore = true) {
-        if (this._popover is not { } popover) return;
-        this._popover = null;
-        var page = this._page;
-        if (page is not null) page.LostFocus -= this.OnLiftedPageLostFocus; // first: a failed drop leaves no handler
-        var slot = restore && page is not null ? this._layout : null;
-        var held = slot is not null && StripPageFocus.HoldsKeyboard(page!.Handle);
-        popover.Drop(slot);
-        if (slot is null) return;
-        slot.LastChildFill = true;
-        // KeepFocus checks Revit is in front first; see its comment for the check-then-act boundary.
-        if (held && !StripPageFocus.HoldsKeyboard(page!.Handle)) _ = StripPopover.KeepFocus(page.Handle);
-    }
-
-    // The ribbon moves the strip on a panel scroll or resize and hides it with its tab; the lifted Page follows.
-    private nint FollowStrip(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled) {
-        const int WindowPosChanged = 0x0047;
-        if (msg == WindowPosChanged && this._popover?.SlotMoved(() => this._popover, () => this.Drop()) is { } later)
-            _ = this._owner.Dispatcher.BeginInvoke(later);
-        return 0;
-    }
-
     private void ReleasePage() {
-        this.Drop(restore: false);
+        this._extent.Clear();
         if (this._page is not { } page) return;
+        var overlay = this._overlay!;
         this._page = null;
+        this._overlay = null;
         page.WebMessageReceived -= this.OnWebMessageReceived;
         page.NavigationSettled -= this.OnNavigationSettled;
         page.NavigationAccepted -= this.OnNavigationAccepted;
-        page.IsVisibleChanged -= this.OnPageVisibilityChanged;
-        this._layout!.Children.Remove(page);
-        this._layout.LastChildFill = false;
-        page.Dispose();
+        page.IsVisibleChanged -= this.OnPageAvailabilityChanged;
+        page.IsEnabledChanged -= this.OnPageAvailabilityChanged;
+        page.LostFocus -= this.OnPageLostFocus;
+        try {
+            page.Dispose();
+        } finally {
+            overlay.Dispose();
+        }
     }
 
     protected override void DestroyWindowCore(HandleRef window) {
@@ -340,7 +323,10 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         this._window = null;
         this._visibility?.Dispose();
         this._visibility = null;
-        this.ReleasePage();
+        this._overlay?.AnchorTo(null, null);
+        this._anchor = null;
+        if (this._popupButton is { } button) button.Click -= this.OnPopupOpen;
+        this._popupButton = null;
         this._layout?.Children.Clear();
         this._layout = null;
         window?.Dispose();
@@ -353,6 +339,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         this._tab?.Panels.Remove(this._panel);
         this._tab = null;
         this.ReleaseWindow(); // Revit may defer DestroyWindowCore until the tab's visual unloads.
+        this.ReleasePage();
         this._leadingControl = null;
         this._destination = null;
     }

@@ -63,10 +63,10 @@ internal sealed class StripPageFocus {
             _ = SetFocus(this._drawingWindow);
     }
 
-    internal static async Task<bool> FocusPageAsync(ToolbarPageView page, nint stripWindow) {
+    internal static async Task<bool> FocusPageAsync(ToolbarPageView page, nint surfaceWindow) {
         if (page.CoreWebView2 is not { } core || !page.IsCurrentPage(core.Source)) return false;
         try {
-            _ = SetFocus(stripWindow);
+            _ = SetFocus(surfaceWindow);
             // WebView2 implements the WPF keyboard sink by moving focus into its controller.
             if (!((IKeyboardInputSink)page).TabInto(new TraversalRequest(FocusNavigationDirection.First)))
                 return false;

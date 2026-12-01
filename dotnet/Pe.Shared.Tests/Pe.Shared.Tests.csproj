@@ -37,7 +37,7 @@
         <Compile Include="..\Pe.App\Host\PeRoutes.generated.cs" Link="Product\PeRoutes.generated.cs" />
         <Compile Include="..\Pe.App\Toolbar\ToolbarOpening.cs" Link="Product\ToolbarOpening.cs" />
         <Compile Include="..\Pe.App\Toolbar\RibbonHwndVisibility.cs" Link="Product\RibbonHwndVisibility.cs" />
-        <Compile Include="..\Pe.App\Toolbar\StripPopover.cs" Link="Product\StripPopover.cs" />
+        <Compile Include="..\Pe.App\Toolbar\StripOverlay.cs" Link="Product\StripOverlay.cs" />
         <Compile Include="..\Pe.App\Commands\Palette\CommandPalette\CapabilityIconDecoder.cs" Link="Product\CapabilityIconDecoder.cs" />
     </ItemGroup>
 
