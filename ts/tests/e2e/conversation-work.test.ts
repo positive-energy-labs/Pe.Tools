@@ -105,7 +105,10 @@ async function pickerJourney() {
       await p.until(() => p.read<boolean>("innerWidth === 388"), "388px viewport");
       await p.until(() => p.has(codexLane, options), "the narrow picker shows engine choices");
       await p.dump(shots, "1-draft-picker-388");
+      await p.press("Escape");
       await resize(1366);
+      await p.until(() => p.read<boolean>("innerWidth === 1366"), "1366px viewport");
+      await p.click(picker);
     }
     await p.click(codexLane, options);
     await p.click(/^Fixture Alternate$/i, options);
