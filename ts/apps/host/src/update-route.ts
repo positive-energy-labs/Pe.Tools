@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
+import { updateSurfaceSchema } from "@pe/agent-contracts";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 import { parsePeRevitEnvelope, peRevitLauncher, withStderr } from "./pe-revit-launch.ts";
 import {
@@ -10,6 +11,7 @@ import {
   updateAdmissionKind,
   isUpdatePlanId,
   UpdateReader,
+  UpdateLaunchFailure,
   type UpdateFact,
   type UpdateRunner,
 } from "./update-reader.ts";
@@ -48,7 +50,9 @@ export const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
     child.stderr.on("data", (chunk) => {
       stderr = (stderr + chunk).slice(-4096);
     });
-    child.on("error", reject);
+    child.on("error", (error) => {
+      reject(new UpdateLaunchFailure("Tools could not start the updater.", { cause: error }));
+    });
     child.on("close", () => {
       if (settled) return;
       try {
@@ -107,42 +111,41 @@ export const updateRoutes = Layer.mergeAll(
   ),
   HttpRouter.add(...requireHostMount("POST", "/host/update", "Command").address, (request) =>
     Effect.gen(function* () {
-      if (hostOwnership.lane !== "installed")
-        return Response.jsonUnsafe(
-          { error: "Only the installed app updates itself." },
-          { status: 409 },
-        );
-      const body = yield* request.json.pipe(Effect.catch(() => Effect.succeed(null)));
-      const planId = (body as { planId?: unknown } | null)?.planId;
+      const body = (yield* request.json.pipe(Effect.catch(() => Effect.succeed(null)))) as {
+        planId?: unknown;
+        surface?: unknown;
+      } | null;
+      const planId = body?.planId;
       if (!isUpdatePlanId(planId))
         return Response.jsonUnsafe(
           { error: "An update planId must be a canonical UUID." },
           { status: 400 },
         );
       const reader = yield* UpdateReader;
+      const surface = updateSurfaceSchema.optional().safeParse(body?.surface);
+      if (!surface.success)
+        return Response.jsonUnsafe({ error: "Unknown update surface." }, { status: 400 });
       // The refusal's own words reach the caller: a kept admission names its file and reason.
       const outcome = yield* Effect.tryPromise({
-        try: () => reader.apply(planId),
+        try: () => reader.apply(planId, surface.data ?? "command"),
         catch: (error) => error,
       }).pipe(Effect.catch((error) => Effect.succeed({ error: String(error) })));
       if ("error" in outcome) return Response.jsonUnsafe(outcome, { status: 409 });
       const receipt = outcome.receipt;
-      const refused = receipt?.state === "refused" || receipt?.state === "failed";
+      const failure = outcome.lifecycle.state === "failed" ? outcome.lifecycle : null;
       // No receipt means the acknowledgement was lost: the request exists (requestId) and its
       // outcome is unknown. Recovery and the exit handoff belong to the reader, never to this reply.
       return Response.jsonUnsafe(
         {
-          accepted: receipt !== null && !refused,
-          status: receipt?.state ?? "unknown",
+          accepted: receipt !== null && !failure,
+          status: receipt?.state ?? (failure ? "failed" : "unknown"),
           requestId: outcome.requestId,
           planId,
           receiptPath: receipt?.receiptPath ?? null,
           receipt,
-          error:
-            outcome.receiptLeg.error ??
-            (refused ? (receipt?.legs.at(-1)?.detail ?? `Update ${receipt?.state}.`) : null),
+          error: failure?.reason ?? outcome.receiptLeg.error,
         },
-        { status: refused ? 409 : 202 },
+        { status: failure ? 409 : 202 },
       );
     }),
   ),

@@ -5,6 +5,7 @@
  */
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { updateInProgress } from "@pe/agent-contracts";
 
 import { MACHINE_SEEDS } from "./open-examples";
 
@@ -23,6 +24,28 @@ afterEach(() => {
 
 const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(0)));
 const tick = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+test("two surfaces block as soon as the host admits an update, before an installer receipt", () => {
+  const machine = MACHINE_SEEDS.disconnected.previous;
+  const lifecycle = machine.update.lifecycle;
+  if (!updateInProgress(lifecycle)) throw Error("Expected an in-progress fixture");
+  const reading = {
+    state: "ready" as const,
+    observation: {
+      ...machine,
+      update: {
+        ...machine.update,
+        receipt: null,
+        lifecycle: { ...lifecycle, state: "preparing" as const },
+      },
+    },
+  };
+  render(<InstallGate reading={reading} fixture={false} />);
+  expect(screen.queryByRole("dialog")).toBeTruthy();
+  cleanup();
+  render(<InstallGate reading={reading} fixture={false} />);
+  expect(screen.queryByRole("dialog")).toBeTruthy();
+});
 
 test("a gone host keeps the scrim, polls, and reloads once a different build answers", async () => {
   const answers = ["down", "same", "successor"] as const;
@@ -49,7 +72,7 @@ test("a gone host keeps the scrim, polls, and reloads once a different build ans
   expect(probe).toHaveBeenCalledTimes(3);
 });
 
-test("a successor that never comes ends the wait honestly, with reload and dismiss", async () => {
+test("a slow restart offers reload and dismiss while still looking for the host", async () => {
   const probe = vi.fn(async () => "down" as const);
   const reload = vi.fn();
   render(
@@ -67,11 +90,52 @@ test("a successor that never comes ends the wait honestly, with reload and dismi
   );
   const calls = probe.mock.calls.length;
   await tick(SUCCESSOR_POLL_MS * 5);
-  expect(probe).toHaveBeenCalledTimes(calls);
+  expect(probe).toHaveBeenCalledTimes(calls + 5);
   expect(reload).not.toHaveBeenCalled();
   act(() => screen.getByRole("button", { name: "dismiss" }).click());
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+test.each(["done", "failed"] as const)(
+  "a fresh or reconnected surface sees the %s result",
+  async (state) => {
+    const machine = MACHINE_SEEDS.disconnected.previous;
+    const lifecycle = machine.update.lifecycle;
+    if (!updateInProgress(lifecycle)) throw Error("Expected an in-progress fixture");
+    const attempt = { ...lifecycle, finishedAtUtc: new Date().toISOString() };
+    const reading = {
+      state: "ready" as const,
+      observation: {
+        ...machine,
+        update: {
+          ...machine.update,
+          lifecycle:
+            state === "done"
+              ? { ...attempt, state }
+              : { ...attempt, state, reason: "The installer could not finish the update." },
+        },
+      },
+    };
+    const { rerender } = render(
+      <InstallGate
+        reading={MACHINE_SEEDS.disconnected}
+        fixture={false}
+        probe={async () => "down"}
+      />,
+    );
+    expect(screen.queryByRole("dialog")).toBeTruthy();
+    rerender(<InstallGate reading={reading} fixture={false} />);
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const text =
+      state === "done" ? "Updated to 0.7.1" : "The installer could not finish the update.";
+    expect(screen.getByText(text)).toBeTruthy();
+    cleanup();
+    render(<InstallGate reading={reading} fixture={false} />);
+    await settle();
+    expect(screen.getByText(text)).toBeTruthy();
+  },
+);
 
 test("probeSuccessor reads a refusal by the old service or a new version as the successor", async () => {
   const { probeSuccessor } = await import("#/host/install");

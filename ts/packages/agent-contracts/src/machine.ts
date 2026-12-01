@@ -110,6 +110,31 @@ export const machineSessionSchema = z
     holdingsLeg: machineLegSchema,
   })
   .readonly();
+export const updateSurfaceSchema = z.enum(["web", "pwa", "tray", "revit-pane", "revit-strip"]);
+export const updateSourceSchema = z.union([updateSurfaceSchema, z.enum(["automatic", "command"])]);
+export type UpdateSource = z.infer<typeof updateSourceSchema>;
+
+const updateAttempt = z.object({
+  requestId: z.string(),
+  version: z.string().nullable(),
+  startedAtUtc: z.string(),
+  source: updateSourceSchema,
+});
+const updateProgress = updateAttempt.extend({
+  state: z.enum(["preparing", "handing-off", "host-stopping", "host-starting"]),
+});
+const updateOutcome = updateAttempt.extend({ finishedAtUtc: z.string() });
+const updateLifecycleSchema = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("idle") }),
+  updateProgress,
+  updateOutcome.extend({ state: z.literal("done") }),
+  updateOutcome.extend({ state: z.literal("failed"), reason: z.string() }),
+]);
+export type UpdateLifecycle = z.infer<typeof updateLifecycleSchema>;
+export type UpdateProgress = z.infer<typeof updateProgress>;
+export const updateInProgress = (state: UpdateLifecycle): state is UpdateProgress =>
+  state.state !== "idle" && state.state !== "done" && state.state !== "failed";
+
 export const machineUpdateSchema = z
   .object({
     plan: sdkSchema("UpdatePlan").nullable(),
@@ -119,6 +144,7 @@ export const machineUpdateSchema = z
     planLeg: machineLegSchema,
     receiptLeg: machineLegSchema,
     automatic: z.boolean(),
+    lifecycle: updateLifecycleSchema,
   })
   .readonly();
 /** Desired sharing intent never proves an active mapping. */
@@ -218,17 +244,13 @@ export function machineInventory(machine: Machine | DiscoveryMachine | undefined
 /* What waits on the person in the Machine, in words: the notice feed's machine rows (host) and the
    Settings body (web) say the same sentences. */
 
-const SETTLED = new Set(["ok", "failed", "refused"]);
-export const receiptRunning = (machine: Machine) =>
-  machine.update.receipt !== null && !SETTLED.has(machine.update.receipt.state);
-
 /** A plan that waits on this person: available, not yet admitted, nothing applying. */
 export const planWaits = (machine: Machine): UpdatePlan | null => {
   const plan = machine.update.plan;
   return plan?.available &&
     plan.latest &&
     machine.update.admittedPlanId !== plan.planId &&
-    !receiptRunning(machine)
+    !updateInProgress(machine.update.lifecycle)
     ? plan
     : null;
 };
@@ -261,11 +283,7 @@ export function attention(machine: Machine): string[] {
   const plan = planWaits(machine);
   if (plan && plan.blockers.length) out.push(`Update ${plan.latest} blocked by ${blockedBy(plan)}`);
   else if (plan) out.push(`Update ${plan.latest} waits for you`);
-  else if (
-    machine.update.receipt?.state === "failed" ||
-    machine.update.receipt?.state === "refused"
-  )
-    out.push(`Update ${machine.update.receipt.state}`);
+  else if (machine.update.lifecycle.state === "failed") out.push("Update failed");
   for (const session of machine.revit.sessions ?? [])
     if (session.row.case === "controlled-active" && session.row.dialogs)
       out.push(`Revit ${session.row.year} shows a dialog`);

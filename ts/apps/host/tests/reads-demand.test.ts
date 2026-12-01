@@ -37,6 +37,7 @@ const update = {
   admittedPlanId: null,
   planLeg: unreadLeg(),
   receiptLeg: unreadLeg(),
+  lifecycle: { state: "idle" as const },
   automatic: false,
 };
 const sources = (census: { failing: boolean }): PromiseMachineSources => ({
@@ -57,6 +58,8 @@ const sources = (census: { failing: boolean }): PromiseMachineSources => ({
   years: async () => [2026],
   update: {
     automaticPending: () => false,
+    observe: () => () => {},
+    stopping: () => {},
     announce: () => {},
     setAutomatic: async () => update,
     current: () => update,

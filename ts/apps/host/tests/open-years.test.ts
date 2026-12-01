@@ -28,6 +28,7 @@ async function openYears(years: Machine["revit"]["years"], error: string | null)
       admittedPlanId: null,
       planLeg: leg,
       receiptLeg: leg,
+      lifecycle: { state: "idle" as const },
       automatic: false,
     },
     share: null,

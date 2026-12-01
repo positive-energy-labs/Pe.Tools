@@ -319,6 +319,7 @@ const base = (over: Partial<Machine> = {}): Machine => ({
   revit: { years: [2024, 2025, 2026], sessions: SESSIONS, unclassifiedAttachments: [] },
   update: {
     automatic: true,
+    lifecycle: { state: "idle" },
     plan: UP_TO_DATE,
     receipt: null,
     requestId: null,
@@ -396,6 +397,13 @@ const HANDOFF = withUpdate(
     requestId: RECEIPT.requestId,
     admittedPlanId: RECEIPT.planId,
     receiptLeg: read,
+    lifecycle: {
+      state: "handing-off",
+      requestId: RECEIPT.requestId,
+      version: "0.7.1",
+      startedAtUtc: "2026-10-08T17:20:00.000Z",
+      source: "tray",
+    },
   },
   {
     revit: {
@@ -407,20 +415,22 @@ const HANDOFF = withUpdate(
 );
 
 /** An admitted apply, read at a different point of its receipt. */
-const receiptAt = (
-  state: UpdateReceipt["state"],
-  legs: UpdateReceipt["legs"],
-  over: Partial<Machine["update"]> = {},
-) =>
+const receiptAt = (lifecycle: Machine["update"]["lifecycle"], legs: UpdateReceipt["legs"]) =>
   withUpdate({
     plan: plan(SESSIONS, false),
-    receipt: { ...RECEIPT, state, legs },
+    receipt: { ...RECEIPT, state: lifecycle.state === "failed" ? "failed" : "running", legs },
     requestId: RECEIPT.requestId,
     admittedPlanId: RECEIPT.planId,
     receiptLeg: read,
-    ...over,
+    lifecycle,
   });
-const DOWNLOADING = receiptAt("running", [
+const exampleAttempt = {
+  requestId: RECEIPT.requestId,
+  version: "0.7.1",
+  startedAtUtc: "2026-10-08T17:20:00.000Z",
+  source: "tray" as const,
+};
+const DOWNLOADING = receiptAt({ ...exampleAttempt, state: "preparing" }, [
   {
     name: "download",
     status: "running",
@@ -429,15 +439,23 @@ const DOWNLOADING = receiptAt("running", [
     exitCode: null,
   },
 ]);
-const FAILED = receiptAt("failed", [
+const FAILED = receiptAt(
   {
-    name: "download",
-    status: "failed",
-    observedAtUtc: "2026-10-08T17:20:19.000Z",
-    detail: "digest mismatch: the download is not the published installer",
-    exitCode: 1,
+    ...exampleAttempt,
+    state: "failed",
+    reason: "Tools could not download or verify the update.",
+    finishedAtUtc: "2026-10-08T17:20:19.000Z",
   },
-]);
+  [
+    {
+      name: "download",
+      status: "failed",
+      observedAtUtc: "2026-10-08T17:20:19.000Z",
+      detail: "digest mismatch: the download is not the published installer",
+      exitCode: 1,
+    },
+  ],
+);
 const CHECK_FAILED = withUpdate({
   plan: null,
   planLeg: {

@@ -4,7 +4,14 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Context } from "effect";
 import { z } from "zod";
-import type { MachineLeg, MachineUpdate } from "@pe/agent-contracts";
+import {
+  updateSourceSchema,
+  type MachineLeg,
+  type MachineUpdate,
+  type UpdateLifecycle,
+  type UpdateSource,
+  type UpdateProgress,
+} from "@pe/agent-contracts";
 import {
   opResultArgv,
   updateApplyArgv,
@@ -25,7 +32,7 @@ const leg = z.object({
   exitCode: z.number().int().nullable(),
 });
 const receiptSchema: z.ZodType<UpdateReceipt> = z.object({
-  state: z.string(),
+  state: z.enum(["running", "ok", "failed", "refused", "abandoned"]),
   requestId: z.string().min(1),
   planId: z.string().min(1),
   receiptPath: z.string().min(1),
@@ -105,13 +112,14 @@ const admissionSchema = z.object({
   admittedAtUtc: z.string(),
   receiptObservedAtUtc: z.string().nullable(),
   receipt: receiptSchema.nullable(),
-  receiptError: z.string().nullable().default(null),
+  receiptError: z.string().nullable(),
   /** The version this request installs, read from the plan it was admitted against. */
-  candidate: z.string().nullable().default(null),
-  /** Whether the machine admitted this request on its own; null on admissions older than 0.7.31. */
-  automatic: z.boolean().nullable().default(null),
+  candidate: z.string().nullable(),
+  source: updateSourceSchema,
+  /** A confirmed failure before the SDK could create an operation receipt. */
+  launchFailure: z.string().nullable(),
   /** When an earlier record at this path was discarded; every later record carries it forward. */
-  discardedAtUtc: z.string().nullable().default(null),
+  discardedAtUtc: z.string().nullable(),
 });
 type Admission = z.infer<typeof admissionSchema>;
 /** What a discard leaves in the file until the next admission: only when it happened. */
@@ -123,6 +131,7 @@ const storedAdmissionSchema = admissionSchema.refine((stored) => {
   return true;
 });
 export type UpdateRunner = (args: string[], detached?: boolean) => Promise<Envelope<unknown>>;
+export class UpdateLaunchFailure extends Error {}
 export const isUpdatePlanId = (id: unknown): id is string =>
   typeof id === "string" && z.uuid().safeParse(id).success && id === id.toLowerCase();
 
@@ -139,7 +148,7 @@ export type UpdateFact =
       readonly state: "ok" | "failed" | "refused";
       readonly version: string | null;
       readonly detail: string | null;
-      readonly automatic: boolean | null;
+      readonly automatic: boolean;
       /** The first leg that did not finish ok, and its exit code: the remote-safe failure reason. */
       readonly failedLeg: string | null;
       readonly exitCode: number | null;
@@ -181,20 +190,34 @@ export function createUpdateReader(options: {
   let loading: Promise<void> | undefined;
   let refreshing: Promise<MachineUpdate> | undefined;
   let refreshingFeed = false;
-  let applying: Promise<MachineUpdate> | undefined;
+  let applying: { planId: string; result: Promise<MachineUpdate> } | undefined;
   let automaticPending = false;
   let terminalDiagnosticPending = false;
-  const handedOff = new Set<string>();
+  // Only the host that admitted the request can exit for it. A successor can find the same
+  // running handoff, including after the origin died before saving the SDK acknowledgement.
+  let phase: UpdateProgress["state"] = "host-starting";
+  const listeners = new Set<(update: MachineUpdate) => void>();
   // The marker is re-read on every read, so writing or deleting it takes effect without a host restart.
   const automaticOn = () => !(options.automaticOffPath && existsSync(options.automaticOffPath));
-  let value: MachineUpdate = {
+  let value: Pick<MachineUpdate, "plan" | "planLeg" | "receiptLeg"> = {
     plan: null,
-    receipt: null,
-    requestId: null,
-    admittedPlanId: null,
     planLeg: unreadLeg(),
     receiptLeg: unreadLeg(),
+  };
+
+  const current = (): MachineUpdate => ({
+    ...value,
+    receipt: admission?.receipt ?? null,
+    requestId: admission?.requestId ?? null,
+    admittedPlanId: admission?.planId ?? null,
     automatic: automaticOn(),
+    lifecycle: admission ? lifecycle(admission, phase) : { state: "idle" },
+  });
+
+  const publish = () => {
+    const update = current();
+    for (const accept of listeners) accept(update);
+    return update;
   };
 
   const load = () =>
@@ -221,9 +244,6 @@ export function createUpdateReader(options: {
           admission.receipt?.state === "failed" && !admission.receiptError;
         value = {
           ...value,
-          requestId: admission.requestId,
-          admittedPlanId: admission.planId,
-          receipt: admission.receipt,
           receiptLeg: {
             ...value.receiptLeg,
             observedAtUtc: admission.receiptObservedAtUtc,
@@ -232,10 +252,9 @@ export function createUpdateReader(options: {
         };
         // A crash between the terminal persist and the fact intake leaves no fact; the journal
         // dedupes by request, so announcing the persisted terminal receipt again is safe.
-        const settled = admission.receipt?.state;
-        if (settled === "ok" || settled === "failed" || settled === "refused")
-          options.fact?.(settledFact(admission, settled));
-        if (hasHandoff(admission.receipt)) handedOff.add(admission.requestId);
+        const settled = settledState(admission);
+        if (settled) options.fact?.(settledFact(admission, settled));
+        publish();
       }
       loaded = true;
     })().catch((error) => {
@@ -243,36 +262,30 @@ export function createUpdateReader(options: {
       throw error;
     }));
 
-  async function persist(record: Admission) {
+  function persist(record: Admission, attemptedAtUtc = record.receiptObservedAtUtc) {
     writeState(options.file, JSON.stringify(record));
-    const before = admission?.requestId === record.requestId ? admission.receipt?.state : null;
+    const before = admission?.requestId === record.requestId ? settledState(admission) : null;
     admission = record;
-    const after = record.receipt?.state;
+    const after = settledState(record);
     terminalDiagnosticPending = false;
-    if (record.receipt && ["ok", "failed", "refused"].includes(record.receipt.state))
-      automaticPending = false;
-    if (after !== before && (after === "ok" || after === "failed" || after === "refused"))
-      options.fact?.(settledFact(record, after));
-    if (hasHandoff(record.receipt) && !handedOff.has(record.requestId)) {
-      handedOff.add(record.requestId);
-      options.handoff?.();
-    }
+    if (after) automaticPending = false;
+    if (after && after !== before) options.fact?.(settledFact(record, after));
+    const handingOff = phase === "preparing" && hasHandoff(record.receipt);
+    if (handingOff) phase = "handing-off";
     value = {
       ...value,
-      requestId: record.requestId,
-      admittedPlanId: record.planId,
-      receipt: record.receipt,
+      receiptLeg: {
+        observedAtUtc: record.receiptObservedAtUtc,
+        attemptedAtUtc,
+        error: record.receiptError,
+      },
     };
+    publish();
+    if (handingOff) options.handoff?.();
   }
 
   async function recover() {
-    if (
-      !admission ||
-      (admission.receipt &&
-        ["ok", "failed", "refused"].includes(admission.receipt.state) &&
-        !terminalDiagnosticPending)
-    )
-      return;
+    if (!admission || (settledState(admission) && !terminalDiagnosticPending)) return;
     const attemptedAtUtc = now();
     try {
       const envelope = await options.run(opResultArgv({ requestId: admission.requestId }));
@@ -301,17 +314,13 @@ export function createUpdateReader(options: {
       );
       if (terminalDiagnosticPending && receipt.state !== admission.receipt?.state)
         throw Error("Diagnostic recovery changed the already confirmed terminal update state.");
-      if (envelope.diagnostics.length && !["ok", "failed", "refused"].includes(receipt.state))
-        throw Error(said(envelope));
+      if (envelope.diagnostics.length && receipt.state === "running") throw Error(said(envelope));
       const observedAtUtc = now();
       const receiptError = failureDiagnostic(receipt, envelope, result.response);
-      await persist({
-        ...admission,
-        receipt,
-        receiptObservedAtUtc: observedAtUtc,
-        receiptError,
-      });
-      value = { ...value, receiptLeg: { observedAtUtc, attemptedAtUtc, error: receiptError } };
+      persist(
+        { ...admission, receipt, receiptObservedAtUtc: observedAtUtc, receiptError },
+        attemptedAtUtc,
+      );
     } catch (error) {
       value = {
         ...value,
@@ -325,7 +334,7 @@ export function createUpdateReader(options: {
       return checkFeed && !refreshingFeed ? refreshing.then(() => refresh(true)) : refreshing;
     refreshingFeed = checkFeed;
     refreshing = (async () => {
-      if (!options.installed) return value;
+      if (!options.installed) return current();
       try {
         if (!loaded) await load();
       } catch (error) {
@@ -357,35 +366,36 @@ export function createUpdateReader(options: {
           : Promise.resolve(),
         applying ? Promise.resolve() : recover(),
       ]);
-      return value;
+      return current();
     })().finally(() => {
       refreshing = undefined;
     });
     return refreshing;
   }
 
-  function apply(planId: string, noShortcutArgs = false): Promise<MachineUpdate> {
+  function apply(planId: string, source: UpdateSource = "command"): Promise<MachineUpdate> {
     if (!isUpdatePlanId(planId))
       return Promise.reject(Error("An update planId must be a canonical UUID."));
     if (!options.installed) return Promise.reject(Error("Only the installed app updates itself."));
     if (applying)
-      return applying.then((result) => {
-        if (admission?.planId !== planId) throw Error("Another update request is admitted.");
-        return result;
-      });
+      return applying.planId === planId
+        ? applying.result
+        : Promise.reject(Error("Another update is already in progress."));
+    const noShortcutArgs = source === "automatic";
     if (noShortcutArgs) automaticPending = true;
-    applying = (async () => {
+    const result = (async () => {
       if (refreshing) await refreshing;
       if (!loaded) await load();
       if (admission?.planId === planId) {
         await recover();
-        return value;
+        return current();
       }
-      if (
-        admission &&
-        (!admission.receipt || !["ok", "failed", "refused"].includes(admission.receipt.state))
-      )
+      if (admission && !settledState(admission))
         throw Error("The previous update has no confirmed terminal receipt.");
+      const candidate =
+        value.plan?.available && value.plan.planId === planId ? value.plan.latest : null;
+      if (source !== "command" && !candidate)
+        throw Error("The update check changed. Review the current update before installing.");
       // The replay guard (MAP decision log 2026-11-12). After a discard this reader cannot say
       // whether a plan it is handed was already applied or is still running, and the installer
       // refuses only a plan whose installed version already changed. So it admits only a plan
@@ -408,12 +418,14 @@ export function createUpdateReader(options: {
         receiptObservedAtUtc: null,
         receipt: null,
         receiptError: null,
-        candidate: value.plan?.planId === planId ? value.plan.latest : null,
-        automatic: noShortcutArgs,
+        candidate,
+        source,
+        launchFailure: null,
         discardedAtUtc,
       };
       // Flush and atomically install identity BEFORE the detached child can have effects.
-      await persist(record);
+      phase = "preparing";
+      persist(record);
       const attemptedAtUtc = now();
       try {
         const envelope = await options.run(
@@ -426,33 +438,36 @@ export function createUpdateReader(options: {
           }),
           true,
         );
+        if (envelope.diagnostics.some(({ code }) => code === "update.not-installed"))
+          throw new UpdateLaunchFailure("Tools could not find its installed updater.");
         const receipt = validateReceipt(envelope.result, record.requestId, planId);
         const observedAtUtc = now();
         const receiptError = failureDiagnostic(receipt, envelope);
-        await persist({
-          ...record,
-          receipt,
-          receiptObservedAtUtc: observedAtUtc,
-          receiptError,
-        });
-        value = { ...value, receiptLeg: { observedAtUtc, attemptedAtUtc, error: receiptError } };
+        persist(
+          { ...record, receipt, receiptObservedAtUtc: observedAtUtc, receiptError },
+          attemptedAtUtc,
+        );
       } catch (error) {
+        if (error instanceof UpdateLaunchFailure) {
+          persist(
+            { ...record, receiptObservedAtUtc: now(), launchFailure: error.message },
+            attemptedAtUtc,
+          );
+          return current();
+        }
         value = {
           ...value,
           receiptLeg: { ...value.receiptLeg, attemptedAtUtc, error: String(error) },
         };
         await recover();
       }
-      return value;
+      return current();
     })().finally(() => {
       applying = undefined;
-      if (
-        !admission ||
-        (admission.receipt && ["ok", "failed", "refused"].includes(admission.receipt.state))
-      )
-        automaticPending = false;
+      if (!admission || settledState(admission)) automaticPending = false;
     });
-    return applying;
+    applying = { planId, result };
+    return result;
   }
 
   /** The off switch is one marker file: present means off. */
@@ -463,8 +478,7 @@ export function createUpdateReader(options: {
       await mkdir(dirname(options.automaticOffPath), { recursive: true });
       await writeFile(options.automaticOffPath, "");
     }
-    value = { ...value, automatic: on };
-    return value;
+    return publish();
   }
 
   return {
@@ -472,7 +486,16 @@ export function createUpdateReader(options: {
     apply,
     setAutomatic,
     announce: (fact: UpdateFact) => options.fact?.(fact),
-    current: () => (value = { ...value, automatic: automaticOn() }),
+    current,
+    observe(accept: (update: MachineUpdate) => void) {
+      listeners.add(accept);
+      return () => void listeners.delete(accept);
+    },
+    stopping() {
+      if (phase !== "handing-off") return;
+      phase = "host-stopping";
+      publish();
+    },
     automaticPending: () => automaticPending,
   };
 }
@@ -480,6 +503,41 @@ export function createUpdateReader(options: {
 const hasHandoff = (receipt: UpdateReceipt | null) =>
   receipt?.state === "running" &&
   receipt.legs.some((leg) => leg.name === "handoff" && leg.status === "ok");
+
+function settledState(record: Admission): "ok" | "failed" | "refused" | null {
+  if (record.launchFailure || record.receipt?.state === "abandoned") return "failed";
+  const state = record.receipt?.state;
+  return state === "ok" || state === "failed" || state === "refused" ? state : null;
+}
+
+function lifecycle(record: Admission, phase: UpdateProgress["state"]): UpdateLifecycle {
+  const attempt = {
+    requestId: record.requestId,
+    version: record.candidate,
+    startedAtUtc: record.admittedAtUtc,
+    source: record.source,
+  };
+  const settled = settledState(record);
+  if (!settled) return { ...attempt, state: phase };
+  const terminalLeg = record.receipt?.state === "abandoned" ? null : record.receipt?.legs.at(-1);
+  const finishedAtUtc =
+    terminalLeg?.observedAtUtc ?? record.receiptObservedAtUtc ?? record.admittedAtUtc;
+  if (settled === "ok") return { ...attempt, finishedAtUtc, state: "done" };
+  const step = record.receipt?.legs.find(
+    (leg) => leg.status === "failed" || leg.status === "refused",
+  );
+  let reason = record.launchFailure;
+  if (!reason) {
+    if (record.receipt?.state === "abandoned")
+      reason = "The installer stopped before reporting a result.";
+    else if (settled === "refused")
+      reason = step?.detail ?? "The installer declined to start the update.";
+    else if (step?.name === "download") reason = "Tools could not download or verify the update.";
+    else if (step?.name.startsWith("stop:")) reason = "Tools could not safely close Revit.";
+    else reason = "The installer could not finish the update.";
+  }
+  return { ...attempt, finishedAtUtc, state: "failed", reason };
+}
 
 function settledFact(record: Admission, state: "ok" | "failed" | "refused"): UpdateFact {
   const failed = state === "ok" ? undefined : record.receipt?.legs.find((l) => l.status !== "ok");
@@ -489,7 +547,7 @@ function settledFact(record: Admission, state: "ok" | "failed" | "refused"): Upd
     state,
     version: record.candidate,
     detail: record.receipt?.legs.at(-1)?.detail ?? null,
-    automatic: record.automatic,
+    automatic: record.source === "automatic",
     failedLeg: failed?.name ?? null,
     exitCode: failed?.exitCode ?? null,
   };
@@ -507,7 +565,7 @@ function failureDiagnostic(
   envelope: Envelope<unknown>,
   response?: { code?: string | null; detail?: string | null },
 ) {
-  if (receipt.state !== "failed") return null;
+  if (receipt.state !== "failed" && receipt.state !== "abandoned") return null;
   if (response?.detail) return `${response.code ?? "update.failed"}: ${response.detail}`;
   return envelope.diagnostics.length ? said(envelope) : null;
 }

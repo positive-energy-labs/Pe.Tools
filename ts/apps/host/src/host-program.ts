@@ -269,8 +269,10 @@ export const hostProgram = (
           : undefined;
       yield* Effect.forkScoped(
         Deferred.await(handoff).pipe(
-          // Let the POST/receipt frame flush before the launch scope tears the server down.
-          Effect.andThen(Effect.sleep("1 second")),
+          // Flush both status frames before the launch scope tears the server down.
+          Effect.andThen(Effect.sleep("500 millis")),
+          Effect.tap(() => Effect.sync(() => updateReader?.stopping())),
+          Effect.andThen(Effect.sleep("500 millis")),
           Effect.andThen(Deferred.succeed(latch, undefined)),
         ),
       );

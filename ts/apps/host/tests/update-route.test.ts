@@ -18,6 +18,7 @@ import {
   UpdateReader,
   type UpdateRunner,
   type UpdateFact,
+  UpdateLaunchFailure,
 } from "../src/update-reader.ts";
 import { HostLifecycle } from "../src/host-lifecycle.ts";
 import { updateRoutes } from "../src/update-route.ts";
@@ -183,10 +184,11 @@ test("GET carries the full validated plan, POST returns persisted request and re
     expect(body.plan.effects.reopen).toEqual(["C:/saved.rvt"]);
     expect((await post({})).status).toBe(400);
     expect((await post({ planId: "not-a-uuid" })).status).toBe(400);
-    const admitted = await post({ planId: plan.planId });
+    const admitted = await post({ planId: plan.planId, surface: "tray" });
     expect(admitted.status).toBe(202);
     const evidence = await admitted.json();
     const saved = JSON.parse(await readFile(f.path, "utf8"));
+    expect(saved.source).toBe("tray");
     expect(evidence).toMatchObject({
       accepted: true,
       planId: plan.planId,
@@ -257,6 +259,7 @@ test("successor keeps last confirmed handoff through disconnect and confirms com
     f.confirm(null);
     const successor = f.make();
     const disconnected = await successor.refresh();
+    expect(disconnected.lifecycle).toMatchObject({ state: "host-starting", version: "0.8.0" });
     expect(disconnected.requestId).toBe(admitted.requestId);
     expect(disconnected.receipt).toEqual(original);
     expect(disconnected.receipt?.state).toBe("running");
@@ -264,6 +267,11 @@ test("successor keeps last confirmed handoff through disconnect and confirms com
     expect(disconnected.receiptLeg.error).toContain("successor not answering");
     f.confirm(receipt(admitted.requestId!, "ok"));
     const confirmed = await successor.refresh();
+    expect(confirmed.lifecycle).toMatchObject({
+      state: "done",
+      requestId: admitted.requestId,
+      version: "0.8.0",
+    });
     expect(confirmed.receipt?.state).toBe("ok");
     expect(confirmed.receipt?.legs.at(-1)?.name).toBe("done");
     await successor.refresh();
@@ -286,6 +294,94 @@ test("successor keeps last confirmed handoff through disconnect and confirms com
     await successor.apply(plan.planId);
     expect(f.calls.filter(({ args }) => args[1] === "apply")).toHaveLength(1);
     expect(f.calls.some(({ args }) => args[0] === "op" && args[1] === "list")).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+test("admission publishes before the SDK runs, and a successor does not repeat handoff", async () => {
+  const f = await fixture();
+  const exited = vi.fn();
+  const phases: string[] = [];
+  let finishPreparation!: () => void;
+  const preparing = new Promise<void>((resolve) => {
+    finishPreparation = resolve;
+  });
+  const reader = createUpdateReader({
+    file: updateFixture(f.path),
+    run: async (args, detached) => {
+      if (args[1] === "apply") {
+        expect(phases).toEqual(["preparing"]);
+        expect(reader.current().lifecycle).toMatchObject({
+          state: "preparing",
+          source: "pwa",
+          version: "0.8.0",
+          startedAtUtc: expect.any(String),
+        });
+        await preparing;
+      }
+      return f.run(args, detached);
+    },
+    installed: true,
+    pid: 123,
+    manifest: MANIFEST,
+    handoff: exited,
+  });
+  const stop = reader.observe(({ lifecycle }) => phases.push(lifecycle.state));
+  try {
+    await reader.refresh();
+    const applying = reader.apply(plan.planId, "pwa");
+    await expect(reader.apply("d8125ca6-8a92-4668-a43c-6176d8849f5c", "tray")).rejects.toThrow(
+      "Another update is already in progress.",
+    );
+    finishPreparation();
+    await applying;
+    reader.stopping();
+    expect(phases).toEqual(["preparing", "handing-off", "host-stopping"]);
+    expect(exited).toHaveBeenCalledOnce();
+    const successor = createUpdateReader({
+      file: updateFixture(f.path),
+      run: f.run,
+      installed: true,
+      pid: 124,
+      manifest: MANIFEST,
+      handoff: exited,
+    });
+    expect((await successor.refresh(false)).lifecycle).toMatchObject({
+      state: "host-starting",
+      source: "pwa",
+      version: "0.8.0",
+    });
+    expect(exited).toHaveBeenCalledOnce();
+    const requestId = reader.current().requestId!;
+    f.confirm(receipt(requestId, "abandoned"));
+    expect((await successor.refresh(false)).lifecycle).toMatchObject({
+      state: "failed",
+      reason: "The installer stopped before reporting a result.",
+      requestId,
+    });
+  } finally {
+    finishPreparation();
+    stop();
+    await f.close();
+  }
+});
+
+test("a confirmed failure to launch the updater is durable without a fabricated SDK receipt", async () => {
+  const f = await fixture();
+  try {
+    const reader = f.make(async (args, detached) => {
+      if (args[1] === "apply") throw new UpdateLaunchFailure("Tools could not start the updater.");
+      return f.run(args, detached);
+    });
+    await reader.refresh();
+    const { lifecycle } = await reader.apply(plan.planId, "web");
+    expect(lifecycle).toMatchObject({
+      state: "failed",
+      reason: "Tools could not start the updater.",
+    });
+    expect((await f.make().refresh(false)).lifecycle).toEqual(lifecycle);
+    expect(f.calls.some(({ args }) => args[0] === "op")).toBe(false);
   } finally {
     await f.close();
   }
@@ -446,7 +542,8 @@ test("automatic admission excludes new Pea work through download and handoff, te
       if (args[1] === "apply") await gate;
       return f.run(args, detached);
     });
-    const applying = reader.apply(plan.planId, true);
+    await reader.refresh();
+    const applying = reader.apply(plan.planId, "automatic");
     expect(reader.automaticPending()).toBe(true);
     release();
     const admitted = await applying;

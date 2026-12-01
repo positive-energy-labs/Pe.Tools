@@ -2,12 +2,13 @@ import { hostFetch } from "@pe/web-kernel/host/runtime";
 import { peClient } from "./pe-client";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { hostDescriptorSchema } from "@pe/host-contracts/host-descriptor";
+import type { AppSurface } from "@pe/agent-contracts";
 /** Update mutation only. Machine owns checks and durable receipt recovery. */
-export async function acknowledgeUpdate(planId: string): Promise<string> {
+export async function acknowledgeUpdate(planId: string, surface: AppSurface): Promise<void> {
   const response = await hostFetch("/host/update", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ planId }),
+    body: JSON.stringify({ planId, surface }),
   });
   const body = (await response.json()) as {
     accepted?: boolean;
@@ -18,7 +19,6 @@ export async function acknowledgeUpdate(planId: string): Promise<string> {
     throw new Error(
       `${body.error ?? `update admission failed (${response.status})`}${body.requestId ? ` (request ${body.requestId})` : ""}`,
     );
-  return body.requestId;
 }
 
 export async function recheckUpdate(): Promise<void> {
@@ -45,9 +45,8 @@ export async function probeSuccessor(version: string | null): Promise<SuccessorP
     if (response.status === 403)
       return (await readPeError(response)).code === "runtime.owner-mismatch" ? "successor" : "down";
     if (!response.ok) return "down";
-    return hostDescriptorSchema.parse(await response.json()).version !== version
-      ? "successor"
-      : "same";
+    const next = hostDescriptorSchema.parse(await response.json());
+    return version !== null && next.version !== version ? "successor" : "same";
   } catch {
     return "down";
   }

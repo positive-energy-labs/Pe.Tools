@@ -344,6 +344,7 @@ async function setup(
     admittedPlanId: null,
     planLeg: unreadLeg(),
     receiptLeg: unreadLeg(),
+    lifecycle: { state: "idle" as const },
     automatic: true,
   };
   const machine = machineOwner({
@@ -359,6 +360,8 @@ async function setup(
       refresh: async () => update,
       apply: async () => update,
       automaticPending: () => false,
+      observe: () => () => {},
+      stopping: () => {},
       announce: () => {},
       setAutomatic: async () => update,
     },

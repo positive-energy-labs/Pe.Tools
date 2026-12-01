@@ -16,6 +16,7 @@ import {
   documentKeySchema,
   documentLineageEventSchema,
   keptMachineLegAt,
+  updateInProgress,
 } from "@pe/agent-contracts";
 import { inputClock, type ClockStamp } from "@pe/runtime";
 import type {
@@ -327,6 +328,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   };
   const stamp = machineClock();
   let clock = stamp(latest);
+  let published = false;
 
   /** Bound one source by the leg deadline; a stall is a typed failure, not an unsettled frame. */
   const deadline = <A, E>(effect: Effect.Effect<A, E>, key: string) =>
@@ -378,6 +380,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   // The one choke point: the clock is stamped from typed state here, never parsed from output.
   const publish = (value: Machine) => {
     latest = value;
+    published = true;
     clock = stamp(value);
     if (!closed) for (const accept of listeners) accept(value, clock);
     return value;
@@ -544,8 +547,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
         !plan.blockers.length &&
         !update.planLeg.error &&
         (attemptState?.candidate !== candidate || tickAt >= attemptState.notBefore) &&
-        (!update.requestId ||
-          (update.receipt && ["ok", "failed", "refused"].includes(update.receipt.state)))
+        !updateInProgress(update.lifecycle)
       ) {
         const count = attemptState?.candidate === candidate ? attemptState.count + 1 : 1;
         attemptState = {
@@ -556,7 +558,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
         // The mutation outlives every observation deadline: the reader owns it and its exit
         // handoff. This tick never awaits it, so a long download is not a failed read.
         // Started here, so the call has been made by the time this pass settles; only the wait forks.
-        const applying = yield* parsed(() => sources.update.apply(plan.planId, true)).pipe(
+        const applying = yield* parsed(() => sources.update.apply(plan.planId, "automatic")).pipe(
           Effect.catch((error) => automaticFault(error).pipe(Effect.as(null))),
         );
         if (applying)
@@ -827,13 +829,16 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   function observe(accept: MachineListener) {
     if (closed) throw new MachineRetired();
     listeners.add(accept);
-    if (latest.legs.sessions || latest.revit.years !== null) accept(latest, clock);
+    if (published || latest.revit.years !== null) accept(latest, clock);
     if (listeners.size === 1) {
       const unwatch = sources.subscribe?.(notify);
       const unshare = sources.share.subscribe?.(notify);
+      // Admission and handoff have to reach observers even while a census is busy or the host is exiting.
+      const unupdate = sources.update.observe((update) => publish({ ...latest, update }));
       release = () => {
         unwatch?.();
         unshare?.();
+        unupdate();
       };
       notify();
     }

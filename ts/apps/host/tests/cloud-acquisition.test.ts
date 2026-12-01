@@ -149,6 +149,7 @@ test("recorded SDK envelopes: only the downloaded local work file crosses the ac
     admittedPlanId: null,
     planLeg: unreadLeg(),
     receiptLeg: unreadLeg(),
+    lifecycle: { state: "idle" as const },
     automatic: true,
   };
   machineOwner({
@@ -174,6 +175,8 @@ test("recorded SDK envelopes: only the downloaded local work file crosses the ac
       refresh: async () => update,
       apply: async () => update,
       automaticPending: () => false,
+      observe: () => () => {},
+      stopping: () => {},
       announce: () => {},
       setAutomatic: async () => update,
     },

@@ -33,7 +33,7 @@ vi.mock("#/host/machine", async (original) => ({
 }));
 
 vi.mock("#/host/install", () => ({
-  acknowledgeUpdate: vi.fn(async () => "request-1"),
+  acknowledgeUpdate: vi.fn(async () => {}),
   recheckUpdate: vi.fn(async () => {}),
 }));
 vi.mock("#/components/feedback-picker", () => ({
@@ -195,7 +195,7 @@ describe("consent", () => {
     expect(blocker.textContent).toContain("project-a Tower.rvt");
     expect(
       screen.getByText(
-        "Revit is open. Update saves your work, restarts Revit and reopens your documents.",
+        "Resolve the Revit issue above before updating. Tools closes Revit and tries to reopen your documents.",
       ),
     ).toBeTruthy();
     const consent = screen.getByRole("button", { name: /^Update$/ });
@@ -209,7 +209,7 @@ describe("consent", () => {
   test("binds the plan id when nothing blocks", () => {
     body(MACHINE_SEEDS["waiting-plan"]);
     fireEvent.click(screen.getByRole("button", { name: "close 3 Revits and update" }));
-    expect(acknowledgeUpdate).toHaveBeenCalledWith("plan-20261008-1712-7f3a");
+    expect(acknowledgeUpdate).toHaveBeenCalledWith("plan-20261008-1712-7f3a", "web");
   });
 });
 

@@ -16,8 +16,8 @@ import { useAction } from "#/actions/use-action";
 import { recheckUpdate } from "#/host/install";
 import { automaticUpdatesRpc } from "../../../../packages/mcps/src/shared/rpc-client";
 
-import { blockersOf } from "@pe/agent-contracts";
-import { disconnected, hhmm, legWords, machineOf } from "./model";
+import { blockersOf, updateInProgress } from "@pe/agent-contracts";
+import { disconnected, hhmm, machineOf, updateProgressWords } from "./model";
 import { updateStatus } from "./update-state";
 import { SEED_REFUSAL, useUpdateConsent } from "./use-machine";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
@@ -63,7 +63,7 @@ export function AutomaticUpdates({
 
 function Receipt({ machine, gap }: { machine: Machine; gap: boolean }) {
   const receipt = machine.update.receipt;
-  const { requestId, receiptLeg } = machine.update;
+  const { requestId, receiptLeg, lifecycle } = machine.update;
   if (!receipt && !requestId && !receiptLeg.error) return null;
   const last = receipt?.legs.at(-1);
   const restorationFailed =
@@ -78,24 +78,18 @@ function Receipt({ machine, gap }: { machine: Machine; gap: boolean }) {
         legs={receipt?.legs ?? []}
         unobserved={gap ? "Waiting for Tools to reconnect." : undefined}
       />
-      <span className="text-ink-2">
+      <div className="text-ink-2">
         {gap ? (
           <>Tools lost its connection. The update status is unavailable.</>
-        ) : receipt?.state === "ok" ? (
+        ) : lifecycle.state === "done" ? (
           <span data-tone="done">Update installed.</span>
-        ) : receipt?.state === "failed" || receipt?.state === "refused" ? (
-          <span data-tone="caution">
-            {receipt.state === "refused" ? "The update didn’t start." : "The update failed."}
-          </span>
-        ) : !receiptLeg.error ? (
-          <>
-            {last
-              ? legWords(last.name, machine.update.plan?.latest ?? null)
-              : "Starting the update…"}
-          </>
+        ) : lifecycle.state === "failed" ? (
+          <OutcomeLine kind="error" label={lifecycle.reason} />
+        ) : updateInProgress(lifecycle) && !receiptLeg.error ? (
+          updateProgressWords(lifecycle, receipt)
         ) : null}
-      </span>
-      {receiptLeg.error ? (
+      </div>
+      {receiptLeg.error && lifecycle.state !== "failed" ? (
         <OutcomeLine kind="refused" label="Tools couldn’t confirm the update." />
       ) : null}
       <OutcomeDetails
@@ -199,18 +193,11 @@ export function UpdateGroup({
       </div>
     );
   }
-  if (status.state === "downloading" || status.state === "applying")
+  if (status.state === "applying")
     return (
       <div className="flex flex-col gap-1" aria-label={`update ${status.state}`}>
         <span className="flex items-center gap-2">
-          <OutcomeLine
-            kind="busy"
-            label={
-              status.state === "downloading"
-                ? `Downloading ${status.to ?? "the update"}`
-                : legWords(status.leg, status.to)
-            }
-          />
+          <OutcomeLine kind="busy" label={status.label} />
           <span className="ml-auto">{recheck}</span>
         </span>
         <AutomaticUpdates reading={reading} fixture={fixture} />
@@ -262,7 +249,7 @@ export function UpdateGroup({
       ))}
       <span className="text-ink-2">
         {blockedByRevit ? (
-          "Revit is open. Update saves your work, restarts Revit and reopens your documents."
+          "Resolve the Revit issue above before updating. Tools closes Revit and tries to reopen your documents."
         ) : (
           <>
             Closes {closing} Revit{closing === 1 ? "" : "s"} keeping their work, installs, then

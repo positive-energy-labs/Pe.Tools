@@ -116,6 +116,7 @@ function fixture(options?: import("../src/machine.ts").MachineOptions) {
     admittedPlanId: null,
     planLeg: unreadLeg(),
     receiptLeg: unreadLeg(),
+    lifecycle: { state: "idle" as const },
     automatic: true,
   };
   const sources: PromiseMachineSources = {
@@ -142,6 +143,8 @@ function fixture(options?: import("../src/machine.ts").MachineOptions) {
     years: vi.fn(async () => [2025]),
     update: {
       automaticPending: () => false,
+      observe: () => () => {},
+      stopping: () => {},
       announce: vi.fn(),
       setAutomatic: vi.fn(),
       current: () => update,
@@ -385,7 +388,7 @@ test("automatic update requires two continuous Revit-free minutes and waits for 
     expect(f.sources.update.apply).not.toHaveBeenCalled();
     busy = false;
     await machine.refresh();
-    expect(f.sources.update.apply).toHaveBeenCalledExactlyOnceWith("idle-plan", true);
+    expect(f.sources.update.apply).toHaveBeenCalledExactlyOnceWith("idle-plan", "automatic");
   } finally {
     vi.useRealTimers();
   }
@@ -675,7 +678,7 @@ test("SDK process read errors fail the real census adapter and restart the full 
     expect(f.sources.update.apply).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     await machine.refresh();
-    expect(f.sources.update.apply).toHaveBeenCalledExactlyOnceWith("idle-plan", true);
+    expect(f.sources.update.apply).toHaveBeenCalledExactlyOnceWith("idle-plan", "automatic");
   } finally {
     sdkRun.mockReset();
     vi.useRealTimers();
