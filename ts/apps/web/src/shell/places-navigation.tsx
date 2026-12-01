@@ -26,6 +26,7 @@ import {
   type NavigationReceipt,
 } from "@pe/agent-contracts";
 import { compareBasis, type Basis } from "@pe/runtime/basis";
+import { peErrorSchema } from "@pe/host-contracts/pe-api";
 import {
   createContext,
   useCallback,
@@ -158,8 +159,12 @@ class Refused extends Error {
   }
 }
 
-const refusalOf = (error: unknown) =>
-  error instanceof Refused ? error.code : error instanceof PlaceTimeout ? "timeout" : "failed";
+const refusalOf = (error: unknown) => {
+  if (error instanceof Refused) return error.code;
+  if (error instanceof PlaceTimeout) return "timeout";
+  const problem = error instanceof Error && "problem" in error ? error.problem : null;
+  return peErrorSchema.safeParse(problem).data?.error.code ?? "failed";
+};
 type Source = NavigationReceipt["source"];
 
 /** The path a Place of `route` shows at. */
@@ -341,10 +346,8 @@ function useNavigationInput() {
     return seenSaveAs.current;
   };
   journal(); // every frame this window draws is one it saw
-  const lastIntent = useRef(0);
   /** Send `act`. The host holds it through a Save As; a commit raises the floor to its bases. */
   const commit = async (act: PlaceAct) => {
-    const attempt = ++lastIntent.current;
     const signal = AbortSignal.timeout(READING_DEADLINE_MS);
     const result = await beforeDeadline(root.actPlace(act, signal), signal);
     if (result.kind === "refused")
@@ -363,8 +366,7 @@ function useNavigationInput() {
         result.reason,
       );
     floor.current = result.bases.Places;
-    if (lastIntent.current === attempt && keyOf(router.state.location) === entryKey)
-      setFailure(null);
+    if (keyOf(router.state.location) === entryKey) setFailure(null);
     return result;
   };
   const now = () => new Date().toISOString();
@@ -643,6 +645,7 @@ function useNavigationInput() {
       rendered = commitAddress(router, pathname, query, {
         state: { ...router.state.location.state, pePlaceSource: "internal" },
         replace,
+        ignoreBlocker: source === "close",
       });
     });
     if (source)
@@ -942,6 +945,7 @@ function useNavigationInput() {
         event.thread !== router.state.location.search.thread
       )
         return;
+      const entry = keyOf(router.state.location);
       void serial(async () => {
         await waitForPlaces(() => rowOf(event.place) !== null);
         if (event.thread !== router.state.location.search.thread) return;
@@ -951,11 +955,12 @@ function useNavigationInput() {
       })
         .then((move) => move?.landing)
         .then((landed) => {
-          if (landed?.kind === "landed") setPeaOpens((n) => n + 1);
+          if (landed && (landed.kind === "landed" || landed.reason === "unchanged"))
+            setPeaOpens((n) => n + 1);
         })
         .catch((error) => {
           receipt("pea", event.route, "none", null, refusalOf(error));
-          fail(error, entryKey, () => onOpen(event));
+          fail(error, entry, () => onOpen(event));
         });
     },
     [router, thread, remote, surface],

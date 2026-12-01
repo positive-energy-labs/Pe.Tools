@@ -22,11 +22,15 @@ const { values } = parseArgs({
     suite: { type: "string", default: "chaos" },
     seed: { type: "string", default: "20261023" },
     test: { type: "string" },
+    "startup-timeout": { type: "string", default: "90000" },
     require: { type: "string", default: "refresh,reconnect,worker" },
     revit: { type: "boolean" },
   },
 });
 const scenario = scenarios[values.suite!];
+const startupTimeout = Number(values["startup-timeout"]);
+if (!Number.isSafeInteger(startupTimeout) || startupTimeout <= 0)
+  throw Error("--startup-timeout must be a positive number of milliseconds");
 if (!scenario) throw Error("--suite must be " + Object.keys(scenarios).join(", "));
 if (values.revit && (!scenario.revit || !process.env.PE_TOOLS_PRODUCT_HOME))
   throw Error(
@@ -238,7 +242,7 @@ try {
         }
       },
       "isolated no-Revit host service receipt",
-      90_000,
+      startupTimeout,
     );
     token = service.token;
     receipt.hostPort = service.port;
@@ -248,7 +252,7 @@ try {
         return /Browser: (http:\/\/127\.0\.0\.1:\d+)/.exec(hostLog)?.[1];
       },
       "source web origin",
-      90_000,
+      startupTimeout,
     );
     web = new URL(scenario.path({ revit: values.revit, thread: leaseThread }), web).href;
     receipt.web = web;
@@ -258,7 +262,7 @@ try {
     const documentStart = Date.now();
     documentAbort = new AbortController();
     const document = await fetch(web, {
-      signal: AbortSignal.any([AbortSignal.timeout(90_000), documentAbort.signal]),
+      signal: AbortSignal.any([AbortSignal.timeout(startupTimeout), documentAbort.signal]),
     });
     const html = await document.text();
     documentAbort = undefined;

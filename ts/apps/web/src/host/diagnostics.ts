@@ -89,7 +89,7 @@ export class Diagnostics {
       body: parsed.success ? (parsed.data as Body) : { kind: "diagnostic", code: fact.code },
       message,
     };
-    this.recent = [entry, ...this.recent].slice(0, RECENT);
+    if (!fact.navigation) this.recent = [entry, ...this.recent].slice(0, RECENT);
     this.pending.push(entry);
     if (this.pending.length > DIAGNOSTICS_MAX_PENDING) {
       this.pending.shift();
