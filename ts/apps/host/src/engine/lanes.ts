@@ -119,7 +119,12 @@ export function laneState(
       ],
     };
   }
-  if (!provider) return { is: "checking" };
+  // The pinned T3 drivers use a placeholder with installed=false before their first probe.
+  if (
+    !provider ||
+    provider.message?.endsWith("provider status has not been checked in this session yet.")
+  )
+    return { is: "checking" };
   if (provider.installed === false)
     return {
       is: "needs",

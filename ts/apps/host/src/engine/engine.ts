@@ -929,7 +929,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             if (run?.status === "completed") return { result: { model } };
             if (run?.status === "failed") {
               const refusal = projection?.failureOf(run.id);
-              return { result: refusal && refusedLane(entry, refusal) };
+              if (refusal) return { result: refusedLane(entry, refusal) };
             }
             if (run && ["cancelled", "interrupted", "rolled_back"].includes(run.status)) return {};
           }),

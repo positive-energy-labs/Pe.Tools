@@ -964,8 +964,24 @@ const activateFixture = Effect.fn("T3Engine.activateFixture")(function* (
       },
     },
   });
-  // updateSettings persists before the provider registry finishes activating the driver.
-  yield* Effect.sleep("2 seconds");
+  // updateSettings persists before the provider registry finishes probing the fixture.
+  const ready = yield* Deferred.make<void>();
+  const stop = engine.observeLanes((reading) => {
+    if (
+      !("error" in reading) &&
+      reading.lanes.some(
+        ({ engine, state }) =>
+          engine === "codex" &&
+          state.is === "ready" &&
+          state.models.some(({ model }) => model === fixtureModel.model),
+      )
+    )
+      Deferred.doneUnsafe(ready, Effect.void);
+  });
+  yield* Deferred.await(ready).pipe(
+    Effect.timeout("35 seconds"),
+    Effect.ensuring(Effect.sync(stop)),
+  );
 });
 
 const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (

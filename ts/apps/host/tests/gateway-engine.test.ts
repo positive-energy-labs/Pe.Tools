@@ -357,7 +357,7 @@ effectTest(
                         threadId: session,
                         runId: revision,
                         type: "error",
-                        status: "failed",
+                        status: "failed" as const,
                         title: null,
                         nativeItemRef: null,
                         failure: { code: "api_error_402", message: "Credit balance is too low" },
@@ -386,7 +386,8 @@ effectTest(
 
       yield* send("succeeded", false);
       yield* Queue.offer(updates, [{ ...provider, models: [] }]);
-      yield* waitState((state) => state.is === "ready");
+      // The confirmed model can still be sent after it disappears from the catalog.
+      yield* waitState((state) => state.is === "checking" || state.is === "ready");
       yield* Queue.offer(updates, [{ ...provider, models: [], installed: false }]);
       yield* waitState((state) => state.is === "needs" && state.act === "install");
       yield* Queue.offer(updates, [provider]);
@@ -431,7 +432,7 @@ effectTest("an active model observer sees gateway changes without a T3 catalog f
     yield* TestClock.adjust("20 seconds");
     expect(codex(yield* Deferred.await(unavailable)).state).toEqual({
       is: "needs",
-      act: "retry-gateway",
+      act: "check-again",
       what: "The gateway did not answer the model-list request.",
     });
   }),

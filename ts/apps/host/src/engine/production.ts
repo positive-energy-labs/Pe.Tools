@@ -342,9 +342,9 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     engine.settings
       .getSettings()
       .pipe(Effect.flatMap(Schema.decodeUnknownEffect(providerSettings)));
-  const instanceConfig = Schema.decodeUnknownOption(Schema.JsonObject);
-  const configOf = (instance: Schema.JsonObject | undefined) =>
-    Option.getOrUndefined(instanceConfig(instance?.config)) ?? {};
+  const decodeObject = Schema.decodeUnknownOption(Schema.JsonObject);
+  const asObject = (value: unknown) => Option.getOrUndefined(decodeObject(value)) ?? {};
+  const configOf = (instance: Schema.JsonObject | undefined) => asObject(instance?.config);
   const { providerInstances, projectSettingsOverrides } = yield* readSettings();
   const readAppliedModels = gatewayCatalog?.read ?? Effect.succeed(undefined);
   // T3 chooses enabled instances for native delegation independently of Pea's lane reading.
@@ -371,10 +371,10 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   // A project override wins over the global switch in T3's delegation target check.
   const disabledOverrides = Object.fromEntries(
     Object.entries(projectSettingsOverrides ?? {}).flatMap(([projectId, project]) => {
-      const overrides = configOf({ config: project.providerInstances });
+      const overrides = asObject(project.providerInstances);
       const disabled = Object.entries(overrides).flatMap(([id, value]) => {
         if (id === "codex" || id === managedClaude) return [];
-        const override = configOf({ config: value });
+        const override = asObject(value);
         return override.enabled === true ? [[id, { ...override, enabled: false }]] : [];
       });
       return disabled.length
