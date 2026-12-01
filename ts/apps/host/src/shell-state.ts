@@ -364,6 +364,10 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
   return {
     full,
     read: () => cut,
+    /** The stored Place `id`, or undefined. */
+    place: (id: string) => shared.places.places.find((place) => place.id === id),
+    /** The Save As journal's length: the basis a patch made now names (`patch-place`). */
+    journal: () => (shared.saveAs ?? []).length,
     matches(reads: Partial<ShellVector>) {
       return shellDomains.every((domain) => {
         const stamp = reads[domain];
