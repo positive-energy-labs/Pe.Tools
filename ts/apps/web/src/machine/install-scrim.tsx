@@ -13,6 +13,8 @@ import { UpdateResultLine } from "./update";
 
 export const SUCCESSOR_POLL_MS = 2_000;
 export const SUCCESSOR_WAIT_MS = 15 * 60_000;
+const recoveryWords =
+  "To find Pe.Tools at its current address, open Pe.Tools Tray from the Start menu.";
 
 export function InstallGate({
   reading,
@@ -62,6 +64,17 @@ export function InstallGate({
     // probe and reload are call-site constants; a new identity must not restart the wait.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gone, version, processId]);
+  if (gone && dismissed && expired)
+    return (
+      <aside
+        role="status"
+        className="pointer-events-none fixed inset-x-3 bottom-3 z-50 flex justify-center"
+      >
+        <p data-surface="artifact" className="hairline-x hairline-y px-3 py-2">
+          {recoveryWords}
+        </p>
+      </aside>
+    );
   if (lifecycle && "finishedAtUtc" in lifecycle && machine?.update.showUpdateResult)
     return (
       <aside className="pointer-events-none fixed inset-x-3 bottom-3 z-50 flex justify-center">
@@ -87,11 +100,7 @@ export function InstallGate({
                 This window lost its connection. The update may still be running. We will keep
                 checking.
               </p>
-              {expired ? (
-                <p>
-                  To find Pe.Tools at its current address, open Pe.Tools Tray from the Start menu.
-                </p>
-              ) : null}
+              {expired ? <p>{recoveryWords}</p> : null}
             </>
           ) : state ? (
             <OutcomeLine kind="busy" label={updateProgressWords(state)} />

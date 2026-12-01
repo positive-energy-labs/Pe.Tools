@@ -95,11 +95,12 @@ test("a disconnected window keeps checking for each minute of a ten-minute updat
     expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
     if (minute < 10) await tick(60_000);
   }
+  act(() => screen.getByRole("button", { name: "Dismiss" }).click());
+  expect(screen.queryByRole("dialog")).toBeNull();
   await tick(SUCCESSOR_WAIT_MS - 10 * 60_000);
-  expect(screen.getByRole("dialog").textContent).toContain(
+  expect(screen.getByRole("status").textContent).toContain(
     "To find Pe.Tools at its current address, open Pe.Tools Tray from the Start menu.",
   );
-  act(() => screen.getByRole("button", { name: "Dismiss" }).click());
   expect(screen.queryByRole("dialog")).toBeNull();
   const calls = probe.mock.calls.length;
   await tick(SUCCESSOR_POLL_MS);
