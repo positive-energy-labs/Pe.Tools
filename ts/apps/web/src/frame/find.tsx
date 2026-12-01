@@ -7,6 +7,7 @@ import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { OpenControlScope } from "#/machine/context";
 import { admittedDestination, locationLabel } from "#/navigation/model";
+import type { ReactNode } from "react";
 import { isUnseen } from "#/navigation/notice-feed";
 import { useDestination } from "#/navigation/state";
 import { useDeskDoor, useFace } from "#/shell/desk";
@@ -14,7 +15,7 @@ import { useShellLine, type ShellLine } from "#/shell/line-scope";
 import { usePlaceVerbs } from "#/shell/kernel-scope";
 import { groupedRuns, runTitle } from "#/shell/register";
 import { recentRefusal, useDeskReadings, useRevitLaunch } from "./desk/model";
-import { useOpenRegisterRow } from "./register-rows";
+import { RowState, useOpenRegisterRow } from "./register-rows";
 
 const groups = [
   "Link",
@@ -33,6 +34,8 @@ type FindRow = {
   title: string;
   sub?: string | null;
   aside?: string;
+  /** A state mark drawn where `aside` would be. */
+  mark?: ReactNode;
   words?: string;
   near?: number;
   refusal?: string | null;
@@ -171,7 +174,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
           group: group === "waits" ? "Waiting on you" : "Pea",
           title: runTitle(row),
           sub: row.visibleDetail ?? row.says ?? row.where,
-          aside: line.register && isUnseen(line.register, row) ? "Unread" : row.verb,
+          mark: <RowState row={row} unread={!!line.register && isUnseen(line.register, row)} />,
           words: row.threadId ? "thread run" : "run",
           refusal: row.refusal,
           open: () => openRun(row),
@@ -293,7 +296,8 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
         active: row.aside === "here",
         refusal: row.refusal,
         verb: row.verb ?? "opens",
-        meta: row.aside?.startsWith("Ctrl+") ? <KeyHint>{row.aside}</KeyHint> : row.aside,
+        meta:
+          row.mark ?? (row.aside?.startsWith("Ctrl+") ? <KeyHint>{row.aside}</KeyHint> : row.aside),
       })}
       onPick={(row) => row.open()}
       onClose={line.closeFind}

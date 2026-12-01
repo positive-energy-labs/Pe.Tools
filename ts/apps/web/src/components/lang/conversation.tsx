@@ -2,6 +2,7 @@ import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import { Textarea } from "@pe/kit/lang/input";
 import { ButtonOutcome } from "@pe/kit/lang/button";
+import { RunMark } from "@pe/kit/lang/outcome";
 import { ProviderMark } from "./provider-mark";
 import "@pe/kit/lang/lang.css";
 import "./conversation.css";
@@ -97,14 +98,11 @@ export function PeaSays({
     </section>
   );
 }
+/** A call's outcome: the run mark every status surface shares, never a word. */
 export function ToolStatus({ state }: { state: "working" | "failed" | "done" | "cancelled" }) {
   return (
-    <span
-      className="dl-tool-status"
-      data-tone={state === "failed" ? "caution" : undefined}
-      data-state={state}
-    >
-      {state}
+    <span className="dl-tool-status" data-state={state}>
+      <RunMark state={state === "cancelled" ? "stopped" : state} />
     </span>
   );
 }

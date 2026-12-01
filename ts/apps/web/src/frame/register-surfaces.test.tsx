@@ -268,9 +268,11 @@ test("a delivered tray card remains unread on the Desk until the row is opened",
     );
     await waitFor(() => expect(delivered).toHaveBeenCalledExactlyOnceWith(row));
     expect(screen.getByRole("complementary", { name: "The desk" })).toBeTruthy();
-    expect(screen.getByText("Unread")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Finished, not yet read" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: row.what }));
-    await waitFor(() => expect(screen.queryByText("Unread")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("img", { name: "Finished, not yet read" })).toBeNull(),
+    );
     expect(shell.read().Runs.outcome).toMatchObject({
       value: {
         delivered: { [row.key]: 8 },

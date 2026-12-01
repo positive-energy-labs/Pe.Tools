@@ -1,6 +1,8 @@
 import type { RegisterRow } from "@pe/agent-contracts";
 import { Copy, RotateCcw } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
+import { RunMark, runState } from "@pe/kit/lang/outcome";
+import { ProviderMark } from "#/components/lang/provider-mark";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { Scroll } from "@pe/kit/lang/scroll";
 import { useCopy } from "@pe/kit/lib/use-copy";
@@ -22,6 +24,20 @@ export function useOpenRegisterRow(afterOpen?: () => void) {
     if (row.url) afterOpen?.();
     else desk?.reveal(row.key);
   };
+}
+
+const chatRun = (row: RegisterRow) => row.threadId !== null && row.key.startsWith("thread:");
+
+/** A row's state: a chat run draws its run mark; any other row keeps its verb (sent, kept, review),
+ *  led by the unread mark when it is unread. No row prints a status word. */
+export function RowState({ row, unread }: { row: RegisterRow; unread: boolean }) {
+  if (chatRun(row)) return <RunMark state={runState(row.verb, unread)} />;
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1">
+      <RunMark state={unread ? "unread" : null} />
+      <span className="t-small face-mono truncate">{row.verb}</span>
+    </span>
+  );
 }
 
 export function RegisterRows({
@@ -62,14 +78,13 @@ export function RegisterRows({
               onClick={() => open(row)}
             >
               <span className="min-w-0 truncate">{runTitle(row)}</span>
-              {unread && (
-                <span data-unread-word="" className="t-small">
-                  Unread
-                </span>
-              )}
             </Button>
-            <span className="t-small face-mono">{row.verb}</span>
-            <span className="min-w-0 truncate">{row.where}</span>
+            <RowState row={row} unread={unread} />
+            {chatRun(row) && row.where ? (
+              <ProviderMark harness={row.where} />
+            ) : (
+              <span className="min-w-0 truncate">{row.where}</span>
+            )}
             <span className="flex min-w-0 items-center">
               {detail && (
                 <span className={focused ? "min-w-0 break-words" : "min-w-0 truncate"}>

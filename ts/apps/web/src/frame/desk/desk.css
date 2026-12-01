@@ -333,10 +333,6 @@
   gap: var(--gutter);
   border-bottom: 1px solid var(--pe-line);
 }
-[data-unread-word] {
-  margin-inline-start: var(--gutter);
-  color: var(--pe-ink-2);
-}
 @container (max-width: 720px) {
   [data-run-row] {
     grid-template-columns: minmax(0, 1fr) auto;
