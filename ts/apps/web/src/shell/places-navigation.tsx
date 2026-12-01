@@ -379,7 +379,8 @@ function useNavigationInput() {
                   : `Places update refused (${result.reason}).`,
         result.reason,
       );
-    floor.current = result.bases.Places;
+    if (!floor.current || compareBasis(result.bases.Places, floor.current) > 0)
+      floor.current = result.bases.Places;
     if (keyOf(router.state.location) === entryKey) setFailure(null);
     return result;
   };

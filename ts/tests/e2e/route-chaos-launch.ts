@@ -173,6 +173,8 @@ try {
     ])
       delete env[key];
     await mkdir(home, { recursive: true });
+    // Chrome writes installed-app icons deep inside its owned profile. Keep that path short on Windows.
+    if (values["app-window"]) env.PE_BROWSER_HOME = join(home, "browser");
     await mkdir(env.LOCALAPPDATA!, { recursive: true });
     await mkdir(env.APPDATA!, { recursive: true });
     if (values.suite === "place-navigation") {

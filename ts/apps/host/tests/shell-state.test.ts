@@ -578,7 +578,7 @@ test("the HTTP Place door validates fields before persisting opens and patches",
 
   const original = { ...tab, document: fromKey, fields: { mode: "top" } };
   const open = { kind: "open-place", reads: {}, ...original };
-  const invalid = await put({ ...open, fields: { facing: "settings" } });
+  const invalid = await put({ ...open, id: crypto.randomUUID(), fields: { facing: "settings" } });
   expect(invalid.status).toBe(200);
   expect(await invalid.json()).toMatchObject({ kind: "refused", reason: "invalid-place-link" });
   expect(shell.read().Places.basis).toEqual(before);

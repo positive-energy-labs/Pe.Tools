@@ -164,17 +164,17 @@ test("review 5 finding 3: an opener names only a document the roster holds", asy
 test("a Place on no document holds nothing a document owns", async () => {
   const { shell } = host();
   await shell.ingest(roster([A]));
-  const onNone = (fields: Record<string, JsonValue>) =>
+  const onNone = (fields: Record<string, JsonValue>, id = P) =>
     act(shell, {
       kind: "open-place",
-      id: P,
+      id,
       route: "space",
       document: null,
       work: null,
       fields,
       at,
     });
-  expect(onNone({ hidden: system("S1"), mode: "top" })).toMatchObject({
+  expect(onNone({ hidden: system("S1"), mode: "top" }, Q)).toMatchObject({
     kind: "refused",
     reason: "invalid-place-link",
     error: "a space Place on no document holds no 'hidden'",
