@@ -18,9 +18,12 @@ export type PageFrameMessage = {
 const isFrameMessage = (data: unknown): data is PageFrameMessage =>
   !!data &&
   typeof data === "object" &&
-  (data as { pe?: unknown }).pe === "page" &&
-  (data as { kind?: unknown }).kind === "refusal" &&
-  typeof (data as { reason?: unknown }).reason === "string";
+  "pe" in data &&
+  data.pe === "page" &&
+  "kind" in data &&
+  data.kind === "refusal" &&
+  "reason" in data &&
+  typeof data.reason === "string";
 
 /**
  * A Page on its document: an iframe of its address, keyed by the Page and the target, so a new

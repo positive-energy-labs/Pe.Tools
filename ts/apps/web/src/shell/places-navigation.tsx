@@ -519,17 +519,9 @@ function useNavigationInput() {
       const at = routeAddress(targetRoute);
       // A Page never borrows this window's document: it opens on the one its link names, else on
       // its opening (ADR 0062 rules 1 and 5).
-      const pageTarget =
-        targetRoute === "page"
-          ? (explicit?.target ??
-            opening(nameOf((page as LinkPage<"page"> | undefined)?.page ?? { kind: "all" })))
-          : undefined;
       const binding =
         targetRoute === "page"
-          ? {
-              ...(explicit?.work ? { work: explicit.work } : {}),
-              ...(pageTarget ? { target: pageTarget } : {}),
-            }
+          ? placeCarry(targetRoute, pageOpened(at.link(page, explicit)))
           : (explicit ?? { target: carry.target, work: carry.work });
       const wanted = bindingOf(targetRoute, at.link(page, binding));
       const existing = read().find(
