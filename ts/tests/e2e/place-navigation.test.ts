@@ -74,6 +74,12 @@ test("closed tabs leave no Back or Forward stops", async () => {
     await at(p, a);
     expect(await p.text()).not.toContain("This Place was closed");
     await p.dump(evidence, "history");
+    await p.open(new URL(`/pods?place=${b}`, process.env.E2E_WEB!).href);
+    await p.until(
+      async () => new URL(await p.url()).pathname === "/pea",
+      "an old address opens the desk without reopening its closed Place",
+    );
+    expect(await p.text()).not.toContain("This Place was closed");
     await writeFile(
       join(evidence, "journey-result.json"),
       JSON.stringify({ result: "PROVEN_BROWSER_SOURCE" }),

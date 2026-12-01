@@ -20,6 +20,7 @@ type EntryEvent = Readonly<{
 type PlaceHistory = {
   available(id: string): boolean | undefined;
   skipped(href: string, action: "back" | "forward"): void;
+  exhausted(): void;
 };
 
 const placeHistories = new WeakMap<
@@ -94,7 +95,7 @@ export function createRouterEntryHistory(
 
   type Blocker = Parameters<RouterHistory["block"]>[0];
   let blockers: Blocker[] = [];
-  let expected: { index: number; skip: boolean; go: boolean } | undefined;
+  let expected: { index: number; skip: boolean; go: boolean; thread?: string | null } | undefined;
   let rollback: { index: number; type: NonNullable<EntryEvent["rejectedTraversal"]> } | undefined;
   let popGeneration = 0;
   const index = () => current.state.__TSR_index;
@@ -122,21 +123,28 @@ export function createRouterEntryHistory(
     const id = placeIn(new URL(href, win.location.href));
     return !id || owner.places?.available(id) !== false;
   };
+  const threadIn = (href: string) => new URL(href, win.location.href).searchParams.get("thread");
   const samePlace = (href: string) => {
     const from = new URL(current.href, win.location.href);
     const to = new URL(href, from);
     const id = placeIn(from);
-    return (
-      id !== null &&
-      id === placeIn(to) &&
-      from.searchParams.get("thread") === to.searchParams.get("thread")
-    );
+    return id !== null && id === placeIn(to) && threadIn(from.href) === threadIn(to.href);
   };
-  const nextLive = (at: number, direction: number, known: ReadonlyMap<number, string>) => {
+  const nextLive = (
+    at: number,
+    direction: number,
+    known: ReadonlyMap<number, string>,
+    thread?: string | null,
+  ) => {
     for (let cursor = at; ; cursor += direction) {
       const href = known.get(cursor);
       if (!href) return undefined;
-      if (available(href) && !samePlace(href)) return cursor;
+      if (
+        available(href) &&
+        !samePlace(href) &&
+        (thread === undefined || threadIn(href) === thread)
+      )
+        return cursor;
     }
   };
   const emit = (kind: EntryEvent["kind"], rejectedTraversal?: EntryEvent["rejectedTraversal"]) =>
@@ -150,9 +158,9 @@ export function createRouterEntryHistory(
     const { pathname, search, hash } = new URL(href, win.location.href);
     return { href: pathname + search + hash, pathname, search, hash, state };
   };
-  const move = (delta: number, skip: boolean, go = false) => {
+  const move = (delta: number, skip: boolean, go = false, thread?: string | null) => {
     if (!delta) return;
-    expected = { index: index() + delta, skip, go };
+    expected = { index: index() + delta, skip, go, thread };
     native.go(delta);
   };
   const write = (href: string, state: EntryState, push: boolean) => {
@@ -187,9 +195,11 @@ export function createRouterEntryHistory(
   const owner = {
     places: undefined as PlaceHistory | undefined,
     backFromClosed() {
-      const previous = nextLive(index() - 1, -1, entries(index()));
+      // Closing a tool keeps the current conversation just as selecting a tool does.
+      const thread = threadIn(current.href);
+      const previous = nextLive(index() - 1, -1, entries(index()), thread);
       if (previous === undefined) return false;
-      move(previous - index(), true);
+      move(previous - index(), true, false, thread);
       return true;
     },
   };
@@ -208,12 +218,15 @@ export function createRouterEntryHistory(
     }
     const next = locationAt(win.location.href, { ...nativeEntry, __TSR_index: nextIndex });
     const delta = nextIndex - index();
-    if (!delta && next.href === current.href) return;
+    if (!delta && next.href === current.href) {
+      if (!available(current.href)) owner.places?.exhausted();
+      return;
+    }
     const type = pending?.go || Math.abs(delta) !== 1 ? "GO" : delta < 0 ? "BACK" : "FORWARD";
     if (delta && (!available(next.href) || samePlace(next.href))) {
       const direction = Math.sign(delta);
       const known = entries(nextIndex);
-      const live = nextLive(nextIndex + direction, direction, known);
+      const live = nextLive(nextIndex + direction, direction, known, pending?.thread);
       if (!available(next.href)) owner.places?.skipped(next.href, delta < 0 ? "back" : "forward");
       // Do not publish a skipped URL to the router. If the rest of this direction is exhausted,
       // return to the entry that is still drawn.
@@ -222,6 +235,7 @@ export function createRouterEntryHistory(
         index: destination,
         skip: pending?.skip ?? false,
         go: pending?.go ?? false,
+        thread: pending?.thread,
       };
       native.go(destination - nextIndex);
       return;

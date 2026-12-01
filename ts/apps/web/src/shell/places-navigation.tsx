@@ -434,6 +434,7 @@ function useNavigationInput() {
    */
   const enter = (at: typeof location, committed?: OpenReceipt) => {
     const key = keyOf(at);
+    const firstEntry = entered.current === null;
     entered.current = key;
     const route = tabRouteAt(at.pathname);
     const direction = traversal.current?.entry === key ? traversal.current.action : null;
@@ -441,7 +442,7 @@ function useNavigationInput() {
       ? closingVisit.current
         ? "close"
         : "history"
-      : at.state.pePlaceSource === "link"
+      : !firstEntry && at.state.pePlaceSource === "link"
         ? "link"
         : "address";
     closingVisit.current = false;
@@ -449,7 +450,7 @@ function useNavigationInput() {
     const id = query.get("place");
     const live = id ? rowOf(id) : null;
     if (live?.route === route) {
-      if (direction || at.state.pePlaceSource !== "internal")
+      if (firstEntry || direction || at.state.pePlaceSource !== "internal")
         receipt(source, live.route, direction ?? (source === "link" ? "push" : "none"), live.id);
       return show({ kind: "place", id: live.id });
     }
@@ -550,6 +551,7 @@ function useNavigationInput() {
             null,
             "missing",
           ),
+        exhausted: replaceClosed,
       }),
     [router, frame],
   );
@@ -667,9 +669,13 @@ function useNavigationInput() {
     // A close in this window or another removes the same host row.
     shown.current = { kind: "none" };
     closingVisit.current = backFromClosedPlace(router.history);
-    if (!closingVisit.current)
-      void navigate(tabs.at(-1) ?? null, { replace: true, source: "close" });
+    if (!closingVisit.current) replaceClosed();
   }, [ready, addressed, addressedRow, tabs]);
+
+  function replaceClosed() {
+    closingVisit.current = false;
+    void navigate(stream().rows.at(-1) ?? null, { replace: true, source: "close" });
+  }
 
   const showPlace = async (id: string, revision: Basis, current: () => boolean) => {
     try {

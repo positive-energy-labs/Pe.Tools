@@ -135,7 +135,7 @@ The app shell owns the sentence line, desk, Find, control panel, Places, pane ar
   - A Pod's document-owned fields reset on a move, as a builtin's do: one declaration (a field's `target`) feeds both the address table and a Pod's admitted graph.
   - Places stay shared and have no owner: Pea in any conversation may change any Place, because a Place is the shared world the person and Pea both work in. No owner check on `view.set`.
 
-- 2026-12-01, field navigation fix: each opener asks the host for the newest-created Place on its route, document, Work and Page that already holds the named fields. An exact Place selection uses its ID. Closing the visible Place returns to the previous live entry when available. Back and Forward skip closed Places and consecutive visits to the same Place. Host startup silently drops rows that fail the current declaration. [Matching](../../../ts/packages/agent-contracts/src/place-acts.ts) · [History model](../../../ts/tools/kernel-tla/models/PlaceHistory.tla)
+- 2026-12-01, field navigation fix: each opener asks the host for the newest-created Place on its route, document, Work and Page that already holds the named fields. An exact Place selection uses its ID. Closing the visible Place returns to the previous live entry in the selected conversation when available. Back and Forward skip closed Places and consecutive visits to the same Place. Host startup silently drops rows that fail the current declaration. [Matching](../../../ts/packages/agent-contracts/src/place-acts.ts) · [History model](../../../ts/tools/kernel-tla/models/PlaceHistory.tla)
 
 ## Tried & rejected
 
