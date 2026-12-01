@@ -39,7 +39,7 @@ import {
   fixtureProvider,
   fixtureLanes,
 } from "./fixtures/t3-engine/provider.ts";
-import { detachedBridge, effectTest, sessionView } from "./effect-test.ts";
+import { captureLogs, detachedBridge, effectTest, sessionView } from "./effect-test.ts";
 import { bootHost } from "./real-server.ts";
 import {
   Lanes,
@@ -686,8 +686,9 @@ const waitView = (
   );
 effectTest(
   "production repairs partial gateway writes, fences delegation, and drains private state",
-  () =>
-    TestClock.withLive(
+  () => {
+    const logs = captureLogs();
+    return TestClock.withLive(
       Effect.gen(function* () {
         const root = yield* Effect.tryPromise(() => mkdtemp(join(tmpdir(), "pe-lanes-")));
         const { binaryPath, env } = yield* Effect.tryPromise(() => fixtureProvider(root));
@@ -1065,6 +1066,24 @@ effectTest(
         expect(readEvidence(yield* completed(personalChat.session))).toMatchObject({
           key: fingerprint(firstCredential),
         });
+        const followUp = yield* engine.handle.send({
+          ...draft("lane-evidence"),
+          session: personalChat.session,
+        });
+        expect(followUp).toMatchObject({ ok: true, value: { session: personalChat.session } });
+        yield* waitView(
+          engine,
+          personalChat.session,
+          (view) => view.runs.length === 2 && view.runs.at(-1)?.phase === "completed",
+        );
+        const settingsBeforeReplacement = yield* door.read();
+        const fingerprintOf = (id: LaneId) =>
+          settingsBeforeReplacement.providers?.find((row) => row.id === id)?.keyFingerprint;
+        const firstFingerprint = fingerprintOf(firstKey.id);
+        const firmFingerprint = fingerprintOf(firm.id);
+        expect(firstFingerprint).toMatch(/^[0-9a-f]{16}$/);
+        expect(firmFingerprint).toMatch(/^[0-9a-f]{16}$/);
+        expect(firstFingerprint).not.toBe(fingerprint(firstCredential).slice(0, 16));
         yield* replaceKey(firstKey.id, secondCredential);
         const secondKey = yield* readyPersonal(firstKey.id);
         expect(
@@ -1081,8 +1100,58 @@ effectTest(
         expect(readEvidence(yield* completed(replacement.session))).toMatchObject({
           key: fingerprint(secondCredential),
         });
-      }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
-    ),
+        expect((yield* engine.readSession(personalChat.session)).runs).toHaveLength(2);
+        const sendLines = logs.lines
+          .flatMap(({ message }) => message)
+          .filter(
+            (line): line is string =>
+              typeof line === "string" && line.startsWith('Pea {"event":"send",'),
+          );
+        expect(sendLines.map((line) => JSON.parse(line.slice(4)))).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              sessionId: firmChat.session,
+              payer: "firm-key",
+              keyFingerprint: firmFingerprint,
+              credentialEvidence: "host-configured",
+            }),
+            expect.objectContaining({
+              sessionId: personalChat.session,
+              payer: "personal-key",
+              keyFingerprint: firstFingerprint,
+              runId: followUp.ok ? followUp.value.run?.turn : undefined,
+            }),
+            expect.objectContaining({
+              sessionId: subscription.session,
+              payer: "subscription",
+              credentialSource: "native-sign-in",
+              endpointHost: "chatgpt.com",
+            }),
+            expect.objectContaining({
+              sessionId: gatewayAnswer.session,
+              payer: "gateway-decides",
+              endpointHost: "lane-fixture.test",
+            }),
+          ]),
+        );
+        expect(sendLines.join("\n")).not.toContain(firmCredential);
+        expect(sendLines.join("\n")).not.toContain(firstCredential);
+        const proof = process.env.PE_TEST_PAYER_RECEIPTS;
+        if (proof)
+          yield* Effect.tryPromise(async () => {
+            await writeFile(proof, sendLines.join("\n"));
+            await writeFile(
+              `${proof}.settings.json`,
+              JSON.stringify({ firmFingerprint, firstFingerprint }),
+            );
+          });
+      }).pipe(
+        Effect.provide(RunRegistry.layer),
+        Effect.provide(NodeServices.layer),
+        Effect.provide(logs.layer),
+      ),
+    );
+  },
   150_000,
 );
 

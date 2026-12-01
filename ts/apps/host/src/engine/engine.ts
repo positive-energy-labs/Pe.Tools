@@ -42,7 +42,12 @@ import {
   type LaneRoute,
   type LaneResult,
 } from "./lanes.ts";
-import { gatewayReference, makeEngineDiagnostics, versionEvidence } from "./diagnostic.ts";
+import {
+  configuredPayer,
+  gatewayReference,
+  makeEngineDiagnostics,
+  versionEvidence,
+} from "./diagnostic.ts";
 import { connectT3 } from "./rpc.ts";
 import { providerRuntime } from "./provider-wire.ts";
 import { BindingProjection, makeBindingFeed } from "./binding-feed.ts";
@@ -1134,15 +1139,16 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     return ok({ session, ...(runId ? { run: { thread: session, turn: runId } } : {}) });
   };
 
+  type SendFacts = { setupId?: string; model?: string; cause?: string; entry?: LaneRoute };
   const send = Effect.fn("T3Engine.send")(function* (input: Parameters<AgentHandle["send"]>[0]) {
     const commandId = stableId("send", input.session ?? "", input.draftRevision);
     const messageId = stableId("message", commandId);
     const session = input.session ?? SessionRef.make(stableId("session", commandId));
-    const facts: {
-      setupId?: string;
-      model?: string;
-      cause?: string;
-    } = { setupId: input.model?.lane, model: input.model?.model };
+    const facts: SendFacts = {
+      setupId: input.model?.lane,
+      model: input.model?.model,
+      entry: byLane(input.model?.lane),
+    };
     const report = (outcome: Outcome<{ session: SessionRef; run?: RunRef }>) =>
       diagnostics.event("send", {
         sessionId: session,
@@ -1152,6 +1158,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         outcome: outcome.ok ? "accepted" : "refused",
         runId: outcome.ok ? outcome.value.run?.turn : undefined,
         cause: facts.cause ?? (outcome.ok ? undefined : outcome.refusal),
+        ...configuredPayer(facts.entry),
       });
     if (!input.draftRevision.trim()) {
       const outcome = refuse("stale", "A draft revision is required");
@@ -1171,6 +1178,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
               setupId: facts.setupId,
               model: facts.model,
               outcome: "interrupted",
+              ...configuredPayer(facts.entry),
             }),
       ),
       Effect.ensuring(
@@ -1190,7 +1198,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     messageId: string,
     session: SessionRef,
     admitted: boolean,
-    facts: { setupId?: string; model?: string; cause?: string },
+    facts: SendFacts,
   ) {
     const decline = (refusal: Parameters<typeof refuse>[0], detail: string, cause: string) => {
       facts.cause = cause;
@@ -1207,6 +1215,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     if (current) {
       facts.setupId = current.modelSelection.instanceId;
       facts.model = current.modelSelection.model;
+      facts.entry = byInstance(current.modelSelection.instanceId);
     }
     if (current?.archived) return decline("closed", "The session is archived", "archived");
     // An accepted submission still has its original receipt while Pea is running.

@@ -221,6 +221,8 @@ restated here.
 
 ## Tried & rejected
 
+- 2026-12-01, checking credentials at send time read saved state apart from dispatch. It could not tell what a reused process held, and comparing generated files refused valid setups.
+- 2026-12-01, credential-derived setup IDs could still be rewritten under the same ID by T3. Rolling over identities and retiring provider homes could strand chats or lose their native state.
 - 2026-11-30, stage 3 variants not chosen: Settings by engine (ten rows, five the same Install Codex), Settings "Fix first", and Settings as a grid of engine by payer (chosen first as “1b but providers are rows and lane is column”, then dropped for the shared list: five columns of buttons do not fit 388 px and a grid shares no layout with the picker); guidance as a strip above the composer and as a composer that turns into the guide; picker as who-pays-then-model and as two chips (“i hate the 2 chip idea”).
 - 2026-11-30, a pick in a draft becoming where new chats start (most-recent pick as default, on main from `64e8d23e` until the stage 3 picker lands): it moves the default out from under the person.
 - 2026-11-30, publishing engine diagnostics through a redacting sentence boundary (`EngineSentence`): URL-encoded keys and unknown keys in quoted JSON passed it (`pea/lanes-stage-2`, review 2). Redaction stays for the host log only.
@@ -273,6 +275,8 @@ restated here.
 
 ## Owed
 
+- 2026-12-01, proving who paid needs an engine-owned setup record that cannot be rewritten under its ID, or a per-attempt statement of credential source and destination, plus a typed provider request ID on the attempt. Apply that contract to engine-started subagents, delegation, and title generation too.
+- 2026-12-01, for an upstream sign-in failure the gateway should send HTTP 503 with `x-should-retry: false` and a Claude JSON error with top-level `type: "error"`, `error.type: "api_error"`, and `error.message` beginning `auth_unavailable`. Claude Code 2.1.333 made one attempt to a loopback gateway with this response and retried a capacity 503 without the header.
 - 2026-12-01, Pea's in-chat message hides the last failed turn's notices whenever the chat's setup now needs something, so a later sign-out can explain an earlier, unrelated failure as a sign-in problem (`ts/apps/web/src/chat/pea-guidance.tsx:67`, `ts/apps/host/src/engine/view.ts:181`). Tie the hiding to the refusal recorded on that turn. From the stage 3 review.
 - 2026-12-01, a withdrawn model is named by its id in Pea's message (“gpt-5.2 is no longer offered by …”): the reading no longer carries its display name.
 - 2026-11-30, no independent reviewer has driven the lanes work in a browser: the fixture host refuses a product home under a Git checkout, and the browser lane then timed out twice. Authors' screenshots are the only visual evidence until the clean-machine drive.

@@ -27,6 +27,7 @@ export type LaneRoute = {
   gatewayRoute?: GatewayModelRoute;
   reading?: GatewayReading;
   missingKey: boolean;
+  keyFingerprint?: string;
 };
 export type AppliedLanes = readonly LaneRoute[];
 

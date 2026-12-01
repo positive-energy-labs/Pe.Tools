@@ -190,7 +190,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
       );
       const projected = yield* Effect.forEach(
         port.lanes?.() ?? [],
-        ({ instanceId: id, setupInstanceId: setupId, lane, route, missingKey }) =>
+        ({ instanceId: id, setupInstanceId: setupId, lane, route, missingKey, keyFingerprint }) =>
           Effect.gen(function* () {
             const driver = lane.engine === "codex" ? "codex" : "claudeAgent";
             const directStatus = providers.find((row) => row.instanceId === setupId);
@@ -301,6 +301,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
                     },
                   }
                 : {}),
+              ...(keyFingerprint ? { keyFingerprint } : {}),
               environment: (missingKey
                 ? []
                 : port.inference

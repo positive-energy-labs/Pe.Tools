@@ -140,9 +140,14 @@ test("each section's controls send the Settings act they always were", async () 
   ];
   const snapshot = sampleSnapshot(lanes);
   const signedIn = snapshot.providers!.map((row) =>
-    row.id === "codex-sub" ? { ...row, canSignOut: true } : row,
+    row.id === "codex-sub"
+      ? { ...row, canSignOut: true }
+      : row.id === "codex-key"
+        ? { ...row, keyFingerprint: "1234567890abcdef" }
+        : row,
   );
   const { apply } = show(lanes, { snapshot: { ...snapshot, providers: signedIn } });
+  expect(screen.getByText("1234567890abcdef").textContent).toBe("1234567890abcdef");
   const sent = async (name: string, body: object) => {
     press(name);
     await waitFor(() => expect(apply).toHaveBeenLastCalledWith(body));

@@ -24,6 +24,7 @@ import {
 } from "./gateway-models.ts";
 import { withNativeCodexAuth } from "./provider-wire.ts";
 import { gatewayReference } from "./diagnostic.ts";
+import { openKeyFingerprint } from "./inference-secrets.ts";
 
 const providerSettings = Schema.Struct({
   providerInstances: Schema.Record(Schema.String, Schema.JsonObject),
@@ -106,7 +107,13 @@ const inferencePolicy = (machine: ReturnType<typeof hostState>) => ({
 });
 
 const personalLanesKind = stateKind({
-  schema: z.object({ codex: z.string().uuid().optional(), claude: z.string().uuid().optional() }),
+  schema: z.object({
+    codex: z.string().uuid().optional(),
+    claude: z.string().uuid().optional(),
+    fingerprints: z
+      .object({ codex: z.string().optional(), claude: z.string().optional() })
+      .optional(),
+  }),
   place: () => "Personal inference key references",
   segments: () => ["agent-personal-lanes.json"],
 });
@@ -180,6 +187,10 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       operation: "read",
     });
   let personal = savedPersonal.kind === "ok" ? savedPersonal.value : {};
+  const fingerprint = yield* openKeyFingerprint(machine).pipe(
+    Effect.timeout("10 seconds"),
+    Effect.orElseSucceed(() => undefined),
+  );
   const engine = yield* openEngine({
     baseDir,
     lanes: [],
@@ -393,7 +404,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
           ({ name, value, valueRedacted }) =>
             name === laneKeyName[kind] && (value || valueRedacted),
         )
-          ? entry
+          ? { ...entry, keyFingerprint: personal.fingerprints?.[kind] }
           : laneRoute(kind, { gateway: "", credential: "personal-key" });
       }),
       ...gatewayLanes.filter(
@@ -415,7 +426,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
           firmKeys.set(entry.instanceId, value);
           diagnosticSecrets.add(value);
         }
-        return entry;
+        return { ...entry, keyFingerprint: value && fingerprint?.(value) };
       }),
       ...gatewayLanes.filter(({ route }) => route.gateway !== preferred),
     ];
@@ -528,7 +539,11 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     if (replacement && value) {
       yield* configure(replacement, undefined, value);
     }
-    const next = { ...personal, [kind]: revision };
+    const next = {
+      ...personal,
+      [kind]: revision,
+      fingerprints: { ...personal.fingerprints, [kind]: value && fingerprint?.(value) },
+    };
     yield* Effect.try({
       try: () => writeState(personalLanes, JSON.stringify(next)),
       catch: () => new InferencePolicyFailure({ operation: "write" }),

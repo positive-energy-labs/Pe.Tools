@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
 import { Effect } from "effect";
+import { laneKeyName } from "../t3-provider-homes.ts";
+import type { LaneRoute } from "./lanes.ts";
 
 const redacted = "[redacted]";
 const credentials = [
@@ -16,6 +18,37 @@ const hideUrlDetails = (url: string) =>
 const quotedCredentials =
   /("[\w-]*(?:key|token|secret|password|credential)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi;
 type LogValue = string | number | boolean | null | undefined;
+
+export function configuredPayer(entry: LaneRoute | undefined) {
+  if (!entry) return {};
+  const {
+    lane: { engine, pays },
+    route: { gateway },
+    keyFingerprint,
+  } = entry;
+  const endpointHost = gateway
+    ? URL.parse(gateway)?.host
+    : engine === "claude"
+      ? "api.anthropic.com"
+      : pays === "subscription"
+        ? "chatgpt.com"
+        : "api.openai.com";
+  return {
+    credentialEvidence: "host-configured",
+    requestedPayer: pays,
+    payer: gateway ? "gateway-decides" : pays,
+    credentialSource:
+      pays === "subscription"
+        ? "native-sign-in"
+        : pays === "gateway-key"
+          ? engine === "claude"
+            ? "gateway-placeholder"
+            : "none"
+          : laneKeyName[engine],
+    endpointHost,
+    keyFingerprint,
+  };
+}
 
 export const gatewayReference = (gateway: string) =>
   createHash("sha256").update(gateway).digest("hex").slice(0, 16);
