@@ -28,6 +28,8 @@ import { createRootRoute, createRoute, createRouter, RouterProvider } from "@tan
 import {
   address,
   routeAddress,
+  shellTransferSchema,
+  type ShellBasis,
   type Place,
   type DocumentKey,
   openerOf,
@@ -1097,14 +1099,27 @@ test("D10 a folded Pea pane is still folded after a remount, and an expanded one
   expect(folded(), "a page load keeps Pea expanded").toBeNull();
 }, 60_000);
 
+function nextPlacesRevision(): ShellBasis {
+  let revision: ShellBasis | undefined;
+  const stop = host.stream.subscribe({ kind: "shell" }, (update) => {
+    if (update.kind !== "snapshot") return;
+    revision = shellTransferSchema
+      .parse(update.value)
+      .frames.find((frame) => frame.domain === "Places")?.basis;
+  });
+  stop();
+  if (!revision) throw Error("The fixture did not publish its Places revision.");
+  return { ...revision, rev: revision.rev + 1 };
+}
+
 test.each([false, true])(
   "a Page Open draws after the Places revision arrives (delayed: %s)",
   async (delayed) => {
     const router = await mount(`/duct-systems?place=${tabA.id}`);
     const opened = { ...tabB, id: "aaaaaaaa-0000-4000-8000-0000000000ff" };
-    const basis = { incarnation: 1, epoch: 0, rev: 4 };
+    const basis = nextPlacesRevision();
     if (!delayed) await act(async () => seedPlaces([...seeded, opened]));
-    act(() => {
+    await act(async () => {
       void shellCommands().showPlace(opened.id, basis, () => true);
     });
     if (delayed) {
@@ -1160,7 +1175,7 @@ test.each(["revit-pane", "web"])(
 
 test("show-place ignores an unknown id or a frame retired before the revision", async () => {
   const router = await mount(`/duct-systems?place=${tabA.id}`);
-  const revision = { incarnation: 1, epoch: 0, rev: 4 };
+  const revision = nextPlacesRevision();
   await act(async () => {
     const unknown = shellCommands().showPlace("unknown", revision, () => true);
     const retired = shellCommands().showPlace(tabB.id, revision, () => false);
