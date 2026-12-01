@@ -29,7 +29,8 @@ type PromisePort<T, K extends keyof T> = {
     : never;
 };
 type Intent =
-  | { kind: "patch"; value: Partial<MessageDraft>; revision: string }
+  /** `model` here is this draft's own pick; it never moves where new chats start. */
+  | { kind: "patch"; value: Partial<Omit<Editor, "revision">>; revision: string }
   | { kind: "chooseModel"; choice: LaneChoice }
   | { kind: "stage"; files: readonly File[] }
   | { kind: "submit"; context?: MessageDraft["context"]; model?: LaneChoice }

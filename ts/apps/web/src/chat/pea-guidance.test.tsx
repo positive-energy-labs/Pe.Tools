@@ -1,0 +1,507 @@
+// @vitest-environment jsdom
+// When a chat cannot answer, Pea says why in the transcript and the message carries its fix.
+// Pure derivation first, then the message drawn alone, then the real chat pane over fixture readings.
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import { RegistryContext } from "@effect/atom-react";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { Schema } from "effect";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import type { ReactNode } from "react";
+import { readingKey } from "@pe/agent-contracts";
+import {
+  ItemRef,
+  LaneId,
+  LaneNeed,
+  laneNeedAct,
+  retiredChatSentence,
+  SessionRef,
+  SessionView,
+  type Lane,
+  type Lanes,
+  type SessionLane,
+} from "@pe/agent-contracts/pea-session";
+import { laneRefusal } from "#/host/agent-lanes";
+import { peReadings, type Readings } from "#/host/resource-stream";
+import { resetAgentSettingsStoreForTests } from "#/machine/agent-settings";
+import { laneActLabel } from "#/machine/provider-model";
+import { PaneActionSlots } from "#/shell/contributions";
+import { CHAT_SEEDS } from "../design-system/chat-examples";
+import { ChatDrawing } from "./chat-drawing";
+import { guidanceOf, PeaGuidance, type Guidance } from "./pea-guidance";
+
+const door = vi.hoisted(() => vi.fn());
+vi.mock("#/host/pe-client", () => ({ peClient: { call: door } }));
+vi.mock("#/machine/os-notices", () => ({ useThreadPresence() {} }));
+
+afterEach(() => {
+  cleanup();
+  door.mockReset();
+  resetAgentSettingsStoreForTests();
+  sessionStorage.clear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const SETTINGS = {
+  spec: { source: { tag: "fixture", commit: "fixture" }, general: [], drivers: [] },
+  values: {},
+  instances: [],
+  providers: [],
+};
+const model = { model: "fixture", label: "Fixture" };
+const lane = (
+  id: string,
+  engine: Lane["engine"],
+  pays: Lane["pays"],
+  state: Lane["state"],
+  gateway?: string,
+): Lane => {
+  const name = engine === "codex" ? "Codex" : "Claude";
+  const payer = {
+    subscription: "Subscription",
+    "personal-key": "Your API key",
+    "gateway-key": "Gateway key",
+    "firm-key": "Firm key",
+  }[pays];
+  return {
+    id: LaneId.make(id),
+    engine,
+    pays,
+    via: gateway ? { kind: "gateway", name: gateway } : { kind: "direct" },
+    label: `${name} · ${payer}, ${gateway ? `via ${gateway}` : "direct"}`,
+    state,
+  };
+};
+const ready = (id: string, engine: Lane["engine"], pays: Lane["pays"], gateway?: string) =>
+  lane(id, engine, pays, { is: "ready", models: [model] }, gateway);
+const needs = (
+  id: string,
+  engine: Lane["engine"],
+  pays: Lane["pays"],
+  why: LaneNeed,
+  gateway?: string,
+) => lane(id, engine, pays, { is: "needs", why }, gateway);
+const identity = ({ state: _state, ...rest }: Lane) => rest;
+const ref = SessionRef.make("chat");
+const run = { thread: ref, turn: "turn-1" };
+const chatOn = (started: SessionLane, extra: Partial<SessionView> = {}): SessionView => ({
+  ref,
+  title: "Duct sizing on Level 3",
+  lineage: { root: ref },
+  model: { model: model.model, lane: started },
+  runs: [],
+  delivery: { busy: false },
+  items: [],
+  children: [],
+  background: [],
+  ...extra,
+});
+
+function withRouter(children: ReactNode) {
+  const root = createRootRoute({
+    validateSearch: (raw: Record<string, unknown>) => ({
+      thread: typeof raw.thread === "string" ? raw.thread : undefined,
+    }),
+    component: () => <Outlet />,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren(
+      ["/pea", "/settings"].map((path) =>
+        createRoute({ getParentRoute: () => root, path, component: () => children }),
+      ),
+    ),
+    history: createMemoryHistory({ initialEntries: ["/pea"] }),
+  });
+  render(<RouterProvider router={router} />);
+  return router;
+}
+
+// ── The derivation ──────────────────────────────────────────────────────────────────────────
+
+test("a ready chat, and a draft on a ready way, hear nothing from Pea", () => {
+  const codex = ready("codex", "codex", "subscription");
+  expect(
+    guidanceOf({ lanes: [codex], session: chatOn({ kind: "live", ...identity(codex) }) }),
+  ).toBeUndefined();
+  expect(guidanceOf({ lanes: [codex], choice: { lane: codex.id, model: "x" } })).toBeUndefined();
+  expect(guidanceOf({ lanes: undefined, choice: undefined })).toBeUndefined();
+});
+
+test("retired, from before lanes, unknown, and withdrawn chats all end with New chat", () => {
+  const withdrawn = ready("withdrawn", "codex", "personal-key");
+  const others = [ready("other", "claude", "subscription")];
+  const ended: SessionLane[] = [
+    { kind: "retired", ...identity(withdrawn) },
+    { kind: "legacy", id: LaneId.make("old"), engine: "codex" },
+    { kind: "unknown", id: LaneId.make("lost") },
+    { kind: "live", ...identity(withdrawn) },
+  ];
+  for (const started of ended)
+    expect(guidanceOf({ lanes: others, session: chatOn(started) })).toEqual({
+      kind: "ended",
+      lane: started,
+    });
+});
+
+test("a refused turn is the one Pea's message explains; a turn that never failed is not", () => {
+  const broke = needs("claude-firm", "claude", "firm-key", "out-of-credit");
+  const started = { kind: "live", ...identity(broke) } as const;
+  const failed = chatOn(started, { runs: [{ ref: run, phase: "failed" }] });
+  expect(guidanceOf({ lanes: [broke], session: failed })).toMatchObject({
+    kind: "blocked",
+    failed: run,
+  });
+  const done = chatOn(started, { runs: [{ ref: run, phase: "completed" }] });
+  expect(guidanceOf({ lanes: [broke], session: done })).not.toHaveProperty("failed");
+});
+
+test("nothing ready leads with the person's quickest own fix and lists every other way", () => {
+  const lanes = [
+    needs("claude-firm", "claude", "firm-key", "key-missing"),
+    lane("codex-off", "codex", "subscription", { is: "off" }),
+    needs("codex-key", "codex", "personal-key", "key-missing"),
+    needs("codex-sub", "codex", "subscription", "not-installed"),
+    needs("claude-sub", "claude", "subscription", "not-signed-in"),
+  ];
+  const guidance = guidanceOf({ lanes }) as Extract<Guidance, { kind: "setup" }>;
+  expect(guidance.kind).toBe("setup");
+  expect(guidance.lead?.id).toBe("claude-sub");
+  expect(guidance.others.map(({ id }) => id)).toEqual([
+    "codex-sub",
+    "codex-key",
+    "codex-off",
+    "claude-firm",
+  ]);
+  // The draft's own pick leads when the person can fix it.
+  expect(
+    (
+      guidanceOf({
+        lanes,
+        choice: { lane: LaneId.make("codex-key"), model: "x" },
+      }) as typeof guidance
+    ).lead?.id,
+  ).toBe("codex-key");
+});
+
+// ── The message ─────────────────────────────────────────────────────────────────────────────
+
+test.each(LaneNeed.literals)(
+  "%s: Pea says the table's sentence and the fix it derives works",
+  async (why) => {
+    door.mockResolvedValue(SETTINGS);
+    const broke = needs(
+      "broke",
+      "codex",
+      why === "key-missing" ? "personal-key" : "subscription",
+      why,
+    );
+    const guidance = guidanceOf({
+      lanes: [broke],
+      session: chatOn({ kind: "live", ...identity(broke) }),
+    })!;
+    const router = withRouter(
+      <PeaGuidance guidance={guidance} started="fixture" onNewChat={vi.fn()} onUse={vi.fn()} />,
+    );
+    expect(await screen.findByText(`I can't answer through ${broke.label}.`)).toBeTruthy();
+    expect(screen.getByText(laneRefusal(broke)!)).toBeTruthy();
+    const act_ = laneNeedAct(why, broke.pays);
+    fireEvent.click(screen.getByRole("button", { name: laneActLabel[act_] }));
+    if (act_ === "install" || act_ === "sign-in" || act_ === "check-again")
+      await waitFor(() =>
+        expect(door.mock.calls[0]?.slice(0, 2)).toEqual([
+          "agent-settings.act",
+          { body: { kind: act_, instanceId: broke.id } },
+        ]),
+      );
+    if (act_ !== "check-again")
+      await waitFor(() => {
+        expect(router.state.location.pathname).toBe("/settings");
+        expect(router.state.location.search).toMatchObject({ lane: broke.id });
+      });
+  },
+);
+
+test("a switched-off engine's message lands on its place in Settings", async () => {
+  const off = lane("codex", "codex", "subscription", { is: "off" });
+  const router = withRouter(
+    <PeaGuidance
+      guidance={guidanceOf({ lanes: [off], session: chatOn({ kind: "live", ...identity(off) }) })!}
+      started="fixture"
+      onNewChat={vi.fn()}
+      onUse={vi.fn()}
+    />,
+  );
+  expect(await screen.findByText("Codex is switched off. Turn it on in Settings.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/settings"));
+});
+
+test("a chat from before lanes says so and offers New chat", async () => {
+  const onNewChat = vi.fn();
+  const started = { kind: "legacy", id: LaneId.make("old"), engine: "codex" } as const;
+  withRouter(
+    <PeaGuidance
+      guidance={guidanceOf({ lanes: [], session: chatOn(started) })!}
+      started="fixture"
+      onNewChat={onNewChat}
+      onUse={vi.fn()}
+    />,
+  );
+  expect(await screen.findByText(retiredChatSentence(started))).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+  expect(onNewChat).toHaveBeenCalledWith();
+});
+
+test("a draft on a way that cannot answer can point at one that can", async () => {
+  const onUse = vi.fn();
+  const broke = needs("codex-sub", "codex", "subscription", "not-signed-in");
+  const works = ready("claude-firm", "claude", "firm-key");
+  withRouter(
+    <PeaGuidance
+      guidance={guidanceOf({ lanes: [broke, works], choice: { lane: broke.id, model: "x" } })!}
+      onNewChat={vi.fn()}
+      onUse={onUse}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: `Use ${works.label}` }));
+  expect(onUse).toHaveBeenCalledWith({ lane: works.id, model: model.model });
+});
+
+// ── The chat pane ───────────────────────────────────────────────────────────────────────────
+
+function mountChat({ lanes, session }: { lanes: Lanes; session?: SessionView }) {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+  type Accept = Parameters<Readings["subscribe"]>[1];
+  const listeners = new Map<string, Set<Accept>>();
+  let current = lanes;
+  const encode = Schema.encodeSync(SessionView);
+  vi.spyOn(peReadings, "subscribe").mockImplementation((request, accept) => {
+    const key = readingKey(request);
+    const set = listeners.get(key) ?? new Set<Accept>();
+    set.add(accept);
+    listeners.set(key, set);
+    if (request.kind === "agent-session" && session && request.session === session.ref)
+      accept({ key, kind: "snapshot", value: encode(session) });
+    if (request.kind === "agent-lanes") accept({ key, kind: "snapshot", value: current });
+    if (request.kind === "agent-composer-commands") accept({ key, kind: "snapshot", value: [] });
+    return () => set.delete(accept);
+  });
+  door.mockImplementation(async (id: string, { body }: { body?: { model?: string } } = {}) => {
+    if (id === "agent-settings.get" || id === "agent-settings.act") return SETTINGS;
+    if (id === "agent-session.set-model") return { ok: true, value: body };
+    if (id === "agent-session.send") return { ok: true, value: { session: ref } };
+    throw new Error(`unexpected ${id}`);
+  });
+  const root = createRootRoute({
+    validateSearch: (raw: Record<string, unknown>) => ({
+      thread: typeof raw.thread === "string" ? raw.thread : undefined,
+    }),
+    component: () => (
+      <PaneActionSlots>
+        <ChatDrawing
+          ctx={{
+            value: { state: "ready", value: CHAT_SEEDS.attach.readings },
+          }}
+        />
+      </PaneActionSlots>
+    ),
+  });
+  const router = createRouter({
+    routeTree: root,
+    history: createMemoryHistory({ initialEntries: [session ? `/?thread=${session.ref}` : "/"] }),
+  });
+  const registry = AtomRegistry.make();
+  render(
+    <RegistryContext.Provider value={registry}>
+      <RouterProvider router={router} />
+    </RegistryContext.Provider>,
+  );
+  const emit = async (next: Lanes) => {
+    current = next;
+    const key = readingKey({ kind: "agent-lanes" });
+    await act(async () => {
+      for (const accept of listeners.get(key) ?? []) accept({ key, kind: "snapshot", value: next });
+    });
+  };
+  const box = async () =>
+    (await screen.findByRole("textbox", { name: "Message" })) as HTMLTextAreaElement;
+  return { router, emit, box, registry };
+}
+
+const gatewayKey = needs(
+  "claude-aperture",
+  "claude",
+  "gateway-key",
+  "gateway-no-model",
+  "aperture",
+);
+const firmKey = ready("claude-firm", "claude", "firm-key");
+
+test("a coworker's chat names the firm, continues in a new chat on a way that works, and the draft arrives there", async () => {
+  const { router, box, registry } = mountChat({
+    lanes: { default: { lane: gatewayKey.id, model: model.model }, lanes: [gatewayKey, firmKey] },
+    session: chatOn({ kind: "live", ...identity(gatewayKey) }),
+  });
+  try {
+    const message = await box();
+    fireEvent.change(message, { target: { value: "Resize those three" } });
+    expect(await screen.findByText(`I can't answer through ${gatewayKey.label}.`)).toBeTruthy();
+    expect(
+      screen.getByText("aperture offers no Claude model. Your firm must set one up."),
+    ).toBeTruthy();
+    fireEvent.keyDown(message, { key: "Enter", ctrlKey: true });
+    expect(door).not.toHaveBeenCalledWith("agent-session.send", expect.anything());
+    expect(message.value).toBe("Resize those three");
+    fireEvent.click(screen.getByRole("button", { name: `New chat on ${firmKey.label}` }));
+    await waitFor(() => expect(router.state.location.search.thread).toBeUndefined());
+    expect((await box()).value).toBe("Resize those three");
+    // The new draft is on the way that works, so Pea has nothing to say; and where new chats start
+    // stays the reading's default, which only Settings moves.
+    await waitFor(() => expect(screen.queryByText(/I can't answer/)).toBeNull());
+    expect(door).not.toHaveBeenCalledWith("agent-session.set-model", expect.anything());
+  } finally {
+    act(cleanup);
+    registry.dispose();
+  }
+});
+
+test("Pea's message goes when the reading changes, and only the typed text is sent", async () => {
+  const { emit, box, registry } = mountChat({
+    lanes: { default: { lane: gatewayKey.id, model: model.model }, lanes: [gatewayKey, firmKey] },
+    session: chatOn({ kind: "live", ...identity(gatewayKey) }),
+  });
+  try {
+    const message = await box();
+    fireEvent.change(message, { target: { value: "Resize those three" } });
+    await screen.findByText(/Your firm must set one up/);
+    await emit({
+      default: { lane: gatewayKey.id, model: model.model },
+      lanes: [{ ...gatewayKey, state: { is: "needs", why: "gateway-unreachable" } }, firmKey],
+    });
+    expect(await screen.findByText("aperture did not answer.")).toBeTruthy();
+    expect(screen.queryByText(/Your firm must set one up/)).toBeNull();
+    await emit({
+      default: { lane: gatewayKey.id, model: model.model },
+      lanes: [{ ...gatewayKey, state: { is: "ready", models: [model] } }, firmKey],
+    });
+    await waitFor(() => expect(screen.queryByText(/I can't answer/)).toBeNull());
+    expect(message.value).toBe("Resize those three");
+    fireEvent.keyDown(message, { key: "Enter", ctrlKey: true });
+    await waitFor(() =>
+      expect(door).toHaveBeenCalledWith(
+        "agent-session.send",
+        expect.objectContaining({
+          body: expect.objectContaining({ text: "Resize those three" }),
+        }),
+      ),
+    );
+    const sent = JSON.stringify(door.mock.calls.filter(([id]) => id === "agent-session.send"));
+    expect(sent).not.toMatch(/answer through|aperture did not/);
+  } finally {
+    act(cleanup);
+    registry.dispose();
+  }
+});
+
+test("a turn refused for credit reads as that cause once, not as an engine problem", async () => {
+  const broke = needs("claude-firm", "claude", "firm-key", "out-of-credit");
+  const { registry } = mountChat({
+    lanes: { lanes: [broke] },
+    session: chatOn(
+      { kind: "live", ...identity(broke) },
+      {
+        runs: [{ ref: run, phase: "failed" }],
+        items: [
+          {
+            kind: "user",
+            ref: ItemRef.make("ask"),
+            run,
+            text: "Size the mains",
+            attachments: [],
+            context: {},
+          },
+          {
+            kind: "notice",
+            ref: ItemRef.make("said"),
+            run,
+            text: "The engine reported a problem.",
+          },
+          {
+            kind: "notice",
+            ref: ItemRef.make("error"),
+            run,
+            text: "The engine reported a problem.",
+          },
+        ],
+      },
+    ),
+  });
+  try {
+    expect(await screen.findByText(`I couldn't answer through ${broke.label}.`)).toBeTruthy();
+    expect(screen.getAllByText("Your firm must top up its API key.")).toHaveLength(1);
+    expect(screen.queryByText("The engine reported a problem.")).toBeNull();
+    expect(screen.getByText("Size the mains")).toBeTruthy();
+  } finally {
+    act(cleanup);
+    registry.dispose();
+  }
+});
+
+test("nothing ready on first run: Pea's message is the setup and the composer stays a composer", async () => {
+  const { box, registry } = mountChat({
+    lanes: {
+      lanes: [
+        needs("codex-sub", "codex", "subscription", "not-installed"),
+        needs("claude-sub", "claude", "subscription", "not-installed"),
+      ],
+    },
+  });
+  try {
+    const message = await box();
+    fireEvent.change(message, { target: { value: "Hello" } });
+    const setup = await screen.findByRole("status", { name: "Pea setup" });
+    expect(setup.textContent).toContain("Hi, I'm Pea.");
+    expect(screen.getByText("Codex · Subscription, direct: Codex is not installed.")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Other ways to answer" }).children).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Install engine" })).toHaveLength(2);
+    expect(message.value).toBe("Hello");
+  } finally {
+    act(cleanup);
+    registry.dispose();
+  }
+});
+
+test("a retired chat offers New chat and carries the draft into it", async () => {
+  const gone = ready("gone", "codex", "gateway-key", "gateway.test");
+  const { router, box, registry } = mountChat({
+    lanes: { lanes: [ready("codex", "codex", "subscription")] },
+    session: chatOn({ kind: "retired", ...identity(gone) }),
+  });
+  try {
+    fireEvent.change(await box(), { target: { value: "Keep this" } });
+    expect(
+      await screen.findByText(retiredChatSentence({ kind: "retired", ...identity(gone) })),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(router.state.location.search.thread).toBeUndefined());
+    expect((await box()).value).toBe("Keep this");
+  } finally {
+    act(cleanup);
+    registry.dispose();
+  }
+});

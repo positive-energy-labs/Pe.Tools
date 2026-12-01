@@ -13,10 +13,12 @@ export const module = route({
     summary: "Production design language, laws and component specimens",
     aliases: ["Design", "language"],
     listed: true,
-    satellites: ["band", "list", "arming", "popovers", "swatch", "revit"].map((name) => ({
-      to: `/design-system/${name}`,
-      label: name,
-    })),
+    satellites: ["band", "list", "arming", "popovers", "swatch", "revit", "lanes-guidance"].map(
+      (name) => ({
+        to: `/design-system/${name}`,
+        label: name,
+      }),
+    ),
     surfaces: { web: "full", pwa: "full", tray: false },
   },
   fields: {},

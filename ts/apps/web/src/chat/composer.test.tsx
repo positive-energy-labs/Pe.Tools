@@ -19,7 +19,6 @@ import {
   type ComposerCommands,
   type MessageDraft,
   type SessionView,
-  type SessionLane,
 } from "@pe/agent-contracts/pea-session";
 import { peReadings } from "../host/resource-stream";
 import { createComposer } from "#/workbench/composer-controller";
@@ -69,8 +68,6 @@ function mount({
   isNew = false,
   localKeys = ["new"],
   model = instance,
-  startedOn,
-  onNewChat,
 }: {
   draft?: MessageDraft;
   busy?: boolean;
@@ -80,8 +77,6 @@ function mount({
   isNew?: boolean;
   localKeys?: string[];
   model?: LaneChoice;
-  startedOn?: SessionLane;
-  onNewChat?: () => void;
 } = {}) {
   vi.stubGlobal(
     "ResizeObserver",
@@ -113,7 +108,7 @@ function mount({
     ref,
     title: "Thread",
     lineage: { root: ref },
-    model: { ...model, lane: startedOn ?? { kind: "live", ...identity, id: model.lane } },
+    model: { ...model, lane: { kind: "live", ...identity, id: model.lane } },
     runs: busy ? [{ ref: run, phase: "running", startedAt: DateTime.makeUnsafe(0) }] : [],
     delivery: busy ? { busy: true, run } : { busy: false },
     items: [],
@@ -144,7 +139,6 @@ function mount({
         remote
         draft={isNew}
         openSession={() => {}}
-        {...(onNewChat ? { onNewChat } : {})}
       />
     );
   }
@@ -469,40 +463,4 @@ test("the strip's list filters by kind, and a model mention's source turn is its
   await act(() => Promise.resolve());
   expect(screen.getByRole("button", { name: "Go to turn 1" })).toBeTruthy();
   moment.remove();
-});
-
-test.each([
-  ["checking", "Pea is still checking Codex. Try again in a moment."],
-  ["off", "Codex is switched off. Turn it on in Settings."],
-] as const)("a started chat shows the %s status and keeps its text", async (is, messageText) => {
-  const { message, agent } = mount({
-    draft: { text: "Keep this text", attachments: [], context: {} },
-    catalog: { lanes: [{ ...firstLane([firstModel]), state: { is } }] },
-  });
-  expect(await screen.findByText(messageText)).toBeTruthy();
-  if (is === "off") expect(screen.getByRole("button", { name: "Open Settings" })).toBeTruthy();
-  fireEvent.keyDown(message, { key: "Enter" });
-  expect(agent.send).not.toHaveBeenCalled();
-  expect(message.value).toBe("Keep this text");
-});
-
-test("a retired chat names its previous engine choice and opens a new draft", async () => {
-  const open = vi.fn();
-  mount({
-    onNewChat: open,
-    startedOn: {
-      kind: "retired",
-      id: instance.lane,
-      engine: "codex",
-      pays: "gateway-key",
-      via: { kind: "gateway", name: "gateway.test" },
-      label: "Codex with the gateway key via gateway.test",
-    },
-    catalog: { lanes: [] },
-  });
-  expect(
-    await screen.findByText(/This chat started on Codex with the gateway key via gateway.test/),
-  ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "New chat" }));
-  expect(open).toHaveBeenCalledOnce();
 });
