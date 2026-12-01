@@ -533,9 +533,8 @@ export function PeaSetupFrame({
               {orderedNeeds.map((lane) => (
                 <Row
                   key={lane.id}
-                  lines={2}
                   label={lane.label}
-                  sub={laneRefusal(lane)}
+                  band={<p className="m-0 px-3 pb-1 t-small text-ink-2">{laneRefusal(lane)}</p>}
                   aside={
                     lane.id === activeProvider?.id && repairAct ? undefined : (
                       <LaneRepair lane={lane} />

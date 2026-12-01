@@ -21,11 +21,11 @@ export function engineDetail(detail: string, label?: string) {
     case "The lane reading is unavailable":
       return "Engine choices are unavailable.";
     case "Add your API key to use this lane":
-      return "Add your API key to use this engine choice.";
+      return "Add your API key.";
     case "Your firm must add its API key to use this lane":
-      return "Your firm must add its API key to use this engine choice.";
+      return "Your firm must add its API key.";
     case "Sign in to use your subscription on this lane":
-      return "Sign in to use your subscription with this engine choice.";
+      return "Sign in to use your subscription.";
     case "Adds gateway choices for new chats. Leave blank to use the firm gateway as the initial preference, or enter direct to prefer a direct lane":
       return "Adds gateway choices for new chats. Leave blank to start with the firm gateway, or enter direct to prefer a direct connection.";
     default:

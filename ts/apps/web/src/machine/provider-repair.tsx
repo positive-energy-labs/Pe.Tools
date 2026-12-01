@@ -13,17 +13,18 @@ export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () =
   const [error, setError] = useState<string>();
   if (lane.state.is === "off")
     return (
-      <Button
-        kind="quiet"
-        className="shrink-0"
-        label="Open Settings"
-        onClick={() => {
-          onNavigate?.();
-          go(providerSettingsDestination(lane.id));
-        }}
-      >
-        Settings
-      </Button>
+      <span className="shrink-0">
+        <Button
+          kind="quiet"
+          label="Open Settings"
+          onClick={() => {
+            onNavigate?.();
+            go(providerSettingsDestination(lane.id));
+          }}
+        >
+          Settings
+        </Button>
+      </span>
     );
   if (lane.state.is !== "needs") return null;
   const { act } = lane.state;
