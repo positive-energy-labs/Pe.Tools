@@ -88,23 +88,19 @@ const nullableText: Codec<SubjectRefCode | null> = {
 
 const spaceFields = {
   /** The captured scene's hash; absent = none open. Only the capture verb writes a new one. */
-  scene: field(spaceSceneSchema.optional(), { url: "push", agent: "read" }),
-  mode: field(modeKey(SPACE_MODES, "3d"), { url: "push", agent: "set" }),
+  scene: field(spaceSceneSchema.optional(), { agent: "read" }),
+  mode: field(modeKey(SPACE_MODES, "3d"), { agent: "set" }),
   /** null = fit. `3d` holds an orbit, an axis a plane (`conflict`). A drag replaces. */
   viewport: field(
     viewportKey(spaceViewport),
-    { url: "replace", agent: "set" },
+    { agent: "set" },
     fitViewportCodec<OrbitViewport | PlaneViewport>(),
   ),
   /** One cut per axis (`space-view.ts`); an empty polyline clips nothing. */
-  cuts: field(spaceCuts, { url: "replace", agent: "set" }, jsonCodec(spaceCuts)),
-  selected: field(
-    spaceElementKeySchema.nullable().default(null),
-    { url: "push", agent: "set" },
-    nullableText,
-  ),
-  hidden: manyField("UniqueId", { url: "push", agent: "set" }),
-  isolated: manyField("UniqueId", { url: "push", agent: "set", initial: "all" }),
+  cuts: field(spaceCuts, { agent: "set" }, jsonCodec(spaceCuts)),
+  selected: field(spaceElementKeySchema.nullable().default(null), { agent: "set" }, nullableText),
+  hidden: manyField("UniqueId", { agent: "set" }),
+  isolated: manyField("UniqueId", { agent: "set", initial: "all" }),
 };
 
 /** The viewport kind the mode draws: a wrong one is no pose for this mode. */
@@ -139,7 +135,6 @@ export const spaceAddress = {
     ...spaceFields,
     /** The layers the picture draws, in `SPACE_LAYERS` order. */
     layers: manyField("name", {
-      url: "push",
       agent: "set",
       initial: ["meshes", "context", "cuts"],
       choices: SPACE_LAYERS,

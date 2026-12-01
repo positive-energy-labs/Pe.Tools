@@ -1,4 +1,4 @@
-import { canonicalRouteInput, placeCarry } from "@pe/agent-contracts";
+import { canonicalRouteInput } from "@pe/agent-contracts";
 import { useEffect, useState } from "react";
 import { Button } from "@pe/kit/lang/button";
 import { FindSheet } from "@pe/kit/lang/find-sheet";
@@ -119,12 +119,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
         sub: context,
         words: "place",
         aside: line.active === tab.id ? "here" : unwritten ? `${unwritten} not written` : undefined,
-        near:
-          line.active === tab.id
-            ? 2
-            : line.document?.key === placeCarry(tab.route, tab.link).target
-              ? 1
-              : 0,
+        near: line.active === tab.id ? 2 : line.document?.key === tab.document ? 1 : 0,
         open: () => line.select(tab),
       }),
     ),

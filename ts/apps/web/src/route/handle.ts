@@ -79,7 +79,7 @@ export interface RouteHandle<W, R extends string, P, A extends string> {
   readonly registry: AtomRegistry.AtomRegistry;
   /** Canonical Page snapshot; attention derives selection without copying writable state. */
   readonly pageState: Atom.Atom<PageSnapshot<P>>;
-  /** The Page and its setter; `{ history: "replace" }` marks a gesture's move (`PageMove`). */
+  /** The Page and its setter (`PageMove`). */
   readonly page: readonly [P, (next: Partial<P>, move?: PageMove<P>) => void];
   readonly actions: Readonly<Record<A, ActionHandle>>;
   readonly busy: { readonly key: A; readonly seconds: number } | null;

@@ -13,7 +13,6 @@ export interface PageSnapshot<P> {
   /** User, URL and Pea moves invalidate an action's unguarded snapshot; its own moves do not. */
   readonly epoch: number;
   readonly origin: Origin;
-  readonly history?: PageMove<P>["history"];
 }
 
 /** One writable Page, mounted in the route's existing registry. React only subscribes. */
@@ -98,7 +97,6 @@ export function createViewOwner<P>(
       revision: before.revision + 1,
       epoch: before.epoch + (source === "action" ? 0 : 1),
       origin: source,
-      history: options.history,
     };
     owner.write(after.origin, "page", () => owner.registry.set(state, after));
     return null;

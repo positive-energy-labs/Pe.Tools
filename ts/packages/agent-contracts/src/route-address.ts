@@ -9,7 +9,6 @@ import {
   setKeys,
   textCodec,
   type Fields,
-  type History,
   type Resolve,
   type RouteDeclaration,
   type RouteField,
@@ -43,9 +42,7 @@ type Closed<T> = [keyof T] extends [never] ? Record<string, never> : T;
 type Fielded<R extends RouteKey> = {
   [K in keyof FieldsOf<R>]: z.output<SchemaOf<FieldsOf<R>[K]>>;
 };
-type UrlKey<R extends RouteKey> = R extends RouteKey
-  ? KeysWhere<FieldsOf<R>, { url: History }>
-  : never;
+type UrlKey<R extends RouteKey> = R extends RouteKey ? keyof FieldsOf<R> & string : never;
 type ShareKey<R extends RouteKey> = Exclude<UrlKey<R>, KeysWhere<FieldsOf<R>, { share: false }>>;
 
 /** Every declared field of a route, typed. */
@@ -156,16 +153,6 @@ export interface RouteAddress<R extends RouteKey> {
    */
   link(page?: LinkPage<R> | LinkedPage<R>, carry?: Carry): string;
   /**
-   * How one move lands in history: null when no URL key changed (an agent-only or Page-only move
-   * makes no entry); else the override (a gesture `replace`, a named move or Pea's patch `push`);
-   * else `push` if any changed key is a step, `replace` when all are tweaks.
-   */
-  history(
-    before: Partial<RoutePage<R>>,
-    after: Partial<RoutePage<R>>,
-    override?: History,
-  ): History | null;
-  /**
    * The one transition rule, the same for a person and for Pea: `patch` (the keys the mover named)
    * over `current`. A named key that breaks the route's `conflict` rule is refused; a key it did
    * not name resets to its default (a mode alone fits its viewport). Field schemas judge one key
@@ -229,7 +216,7 @@ function build(route: RouteKey) {
   const spec = routeAddresses[route] as RouteDeclaration;
   const fields: Fields = { ...threadListFields, ...spec.fields };
   const conflict = spec.conflict;
-  const urlKeys = keysWhere(fields, (field) => !!field.url);
+  const urlKeys = Object.keys(fields);
   const agentKeys = keysWhere(fields, (field) => !!field.agent);
   const initial = (key: string) => fields[key]!.schema.parse(undefined);
   const defaults = Object.fromEntries(Object.keys(fields).map((key) => [key, initial(key)]));
@@ -290,7 +277,7 @@ function build(route: RouteKey) {
         if (value) params.set(key, value);
         continue;
       }
-      if (!field?.url) throw Error(`${route} links carry no '${key}'`);
+      if (!field) throw Error(`${route} links carry no '${key}'`);
       if (field.share === false) continue;
       const written = writeField(field, value);
       if (written !== undefined) params.set(key, written);
@@ -298,16 +285,6 @@ function build(route: RouteKey) {
     for (const key of carryKeys) if (carry[key]) params.set(key, carry[key]);
     const search = serializeRouteQuery(params);
     return `${spec.path}${search ? `?${search}` : ""}`;
-  };
-
-  const history = (before: Page, after: Page, override?: History): History | null => {
-    const changed = urlKeys.filter((key) => {
-      const field = fields[key]!;
-      const written = (page: Page) => (key in page ? writeField(field, page[key]) : undefined);
-      return key in after && written(before) !== written(after);
-    });
-    if (!changed.length) return null;
-    return override ?? (changed.some((key) => fields[key]!.url === "push") ? "push" : "replace");
   };
 
   return {
@@ -325,7 +302,6 @@ function build(route: RouteKey) {
           .map((key) => [key, writeField(fields[key]!, page[key])]),
       ),
     link,
-    history,
     transition,
     agent: spec.agent && lease(fields, agentKeys, spec.agent),
   };

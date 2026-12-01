@@ -33,7 +33,7 @@ export const loaded = read(
 );
 export const inventory = read(hostRead(contracts.roster));
 export const fields = {
-  member: field(subjectSchema(1), { kind: "ids", ids: [] }, "subject", "push"),
+  member: field(subjectSchema(1), { kind: "ids", ids: [] }, "subject"),
 };
 export const query = { runs: field(podsArgs.shape.runs, "member", "query") };
 type Page = typeof fields & typeof query;

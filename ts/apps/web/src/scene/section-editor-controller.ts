@@ -19,7 +19,7 @@ export class SectionEditorController {
   constructor(
     private source: () => Source,
     private bounds: () => Bounds | null,
-    private commit: (section: SceneSection | null, intent: "named") => void,
+    private commit: (section: SceneSection | null) => void,
   ) {}
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -80,7 +80,7 @@ export class SectionEditorController {
       const refusal = this.refusal(section);
       if (refusal) return refusal;
     }
-    if (JSON.stringify(section) !== current) this.commit(section, "named");
+    if (JSON.stringify(section) !== current) this.commit(section);
     return null;
   }
   cancel = () => {

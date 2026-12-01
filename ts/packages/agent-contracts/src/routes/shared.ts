@@ -11,7 +11,6 @@ const sharedQuery = <S extends z.ZodType, C extends Codec<unknown>>(schema: S, c
   codec,
   initial: schema.parse(undefined),
   role: "query" as const,
-  url: "replace" as const,
   agent: "set" as const,
 });
 export const threadListFields = {

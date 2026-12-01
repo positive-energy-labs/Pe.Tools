@@ -1,4 +1,4 @@
-import { THREAD_TABS_MAX, routeAddress, routeOf, type ThreadTab } from "@pe/agent-contracts";
+import { THREAD_TABS_MAX, routeAddress, routeOf, type Place } from "@pe/agent-contracts";
 import {
   Activity,
   Suspense,
@@ -19,7 +19,6 @@ import { PaneErrorBoundary, PaneLoading } from "@pe/kit/lang/pane";
 import {
   RouteActivity,
   RouteVisibility,
-  useRouteActivity,
   type RouteActivityScope,
 } from "@pe/web-kernel/route/activity";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
@@ -29,18 +28,12 @@ import { currentLocation, rawQuery } from "#/route/url";
 import { AdmissionScope } from "./admission-port";
 import { createShellKernel, type PlacePublication, type RouteHandle } from "./kernel";
 import { KernelContext } from "./kernel-scope";
-import {
-  historyOf,
-  PublishedPlace,
-  restorePlaceFocus,
-  saveHostFields,
-  sendHostPlace,
-} from "./places-navigation";
+import { placeOf, PublishedPlace, restorePlaceFocus, sendHostPlace } from "./places-navigation";
 import { reachedRouterEntry, routerEntryToken } from "./router-entry-history";
 import type { AdmittedAddressPort } from "./typed-address";
 
 export { useKernelFrame, useKernelRouteTarget, useTargetReader } from "./kernel-scope";
-export { RestoreShellPage, ShellNavigation, useShellNavigation } from "./places-navigation";
+export { ShellNavigation, useShellNavigation } from "./places-navigation";
 
 export function ShellKernelRoot({
   children,
@@ -53,10 +46,7 @@ export function ShellKernelRoot({
 }) {
   const router = useRouter();
   const [kernel] = useState(() =>
-    createShellKernel({
-      sendPlace,
-      saveFields: sendPlace === sendHostPlace ? saveHostFields : undefined,
-    }),
+    createShellKernel({ sendPlace, fixtureDocuments: sendPlace !== sendHostPlace }),
   );
   useLayoutEffect(() => {
     restorePlaceFocus(kernel.root);
@@ -82,7 +72,6 @@ export function useRouteAddress(key: string, source: AdmittedAddressPort) {
   const suppliedLease = useContext(AdmissionScope);
   const inherited = source.ownLease ? null : suppliedLease;
   const router = useRouter();
-  const scope = useRouteActivity();
   const visible = useContext(RouteVisibility);
   const shown = useRef(visible);
   shown.current = visible;
@@ -94,13 +83,8 @@ export function useRouteAddress(key: string, source: AdmittedAddressPort) {
         : root.attach(
             key,
             {
-              // The hosted entry drives admission while the containing router entry grants custody.
-              entry: () =>
-                source.ownLease
-                  ? routerEntryToken(router.history.location.state).id
-                  : source.historyEntry().token,
+              entry: () => routerEntryToken(router.history.location.state).id,
               current: () => lifetime.active && shown.current,
-              localHistory: source.ownLease ? source : undefined,
             },
             () => key,
           ),
@@ -116,47 +100,28 @@ export function useRouteAddress(key: string, source: AdmittedAddressPort) {
   );
   const address = useMemo(() => {
     const current = () => lifetime.active && shown.current && (admission?.current() ?? true);
-    let captured = scope
-      ? new URLSearchParams(
-          Object.entries(scope.search).filter(
-            (row): row is [string, string] => typeof row[1] === "string",
-          ),
-        )
-      : source.read();
-    let revision = 0;
-    const listeners = new Set<Parameters<AdmittedAddressPort["subscribe"]>[0]>();
-    let stop: (() => void) | undefined;
+    let captured = source.read();
     return {
-      ...source,
+      ownLease: source.ownLease,
       current,
       read() {
         if (current()) captured = source.read();
         return new URLSearchParams(captured);
       },
-      write(search, history, picker?: boolean) {
-        if (!current()) return;
-        revision++;
-        source.write(search, history, picker);
+      patch(fields) {
+        if (current()) source.patch(fields);
       },
-      subscribe(listener) {
-        listeners.add(listener);
-        stop ??= source.subscribe((traversed) => {
-          if (current()) {
-            revision++;
-            captured = source.read();
-            for (const notify of listeners) notify(traversed);
-          }
-        });
-        return () => {
-          listeners.delete(listener);
-          if (listeners.size) return;
-          stop?.();
-          stop = undefined;
-        };
+      view(search) {
+        if (current()) source.view(search);
       },
-      revision: () => revision,
+      subscribe: (listener) =>
+        source.subscribe(() => {
+          if (!current()) return;
+          captured = source.read();
+          listener();
+        }),
     } satisfies AdmittedAddressPort & { current(): boolean };
-  }, [source, scope, admission, lifetime]);
+  }, [source, admission, lifetime]);
   return { address, admission, visible };
 }
 
@@ -172,13 +137,13 @@ export function PlaceView({ view }: { view: PlacePublication }) {
 
 interface RetainedRoute {
   key: string;
-  id: string | null;
+  /** The Place this pane draws: a retained pane is always one Place's. */
+  id: string;
   route: string;
   source: string;
   visible: boolean;
   Component: ComponentType;
   scope: RouteActivityScope;
-  unmarkedEntry: object;
   dispose(): void;
 }
 
@@ -191,7 +156,7 @@ const RetainedPane = memo(function RetainedPane({
 }: {
   entry: RetainedRoute;
   /** The entry's Place id, passed by value: the entry is mutated in place, so memo cannot see it. */
-  id: string | null;
+  id: string;
   visible: boolean;
   renderRoute: (body: ReactNode) => ReactNode;
 }) {
@@ -228,7 +193,7 @@ const RetainedPane = memo(function RetainedPane({
           <RouteVisibility.Provider value={visible}>
             <div
               className="size-full min-h-0 min-w-0 overflow-auto"
-              data-route-tab={id ?? "enrolling"}
+              data-route-tab={id}
               hidden={!visible}
               inert={!visible}
             >
@@ -247,37 +212,38 @@ const RetainedPane = memo(function RetainedPane({
   );
 });
 
-/** Retain only visited leaf components. A retained Outlet would follow the active router. */
+/**
+ * Retain only visited leaf components, one per Place. A retained Outlet would follow the active
+ * router. A Place route with no Place yet (an opener the host has not answered) draws no page:
+ * it has no fields to show or edit.
+ */
 export function RetainedRoutes({
   route,
   active,
+  opening,
   tabs,
   ready,
   renderRoute,
 }: {
   route: string | null;
   active: { id: string } | null;
-  tabs: readonly ThreadTab[];
+  opening: boolean;
+  tabs: readonly Place[];
   ready: boolean;
   renderRoute: (body: ReactNode) => ReactNode;
 }) {
   const router = useRouter();
   useSyncExternalStore(publicRoutes.subscribe, publicRoutes.revision, publicRoutes.revision);
   const location = useRouterState({ select: (state) => state.location });
-  const tagged = historyOf(location.state).__peRouteTab;
-  // Retention keys by this window's Place id. The selected conversation rides the visible entry's
-  // search scope, so a chat switch or first-Send promotion never remounts a body.
-  const selectedId = active?.id ?? (tagged?.route === route ? tagged.id : null);
+  const selectedId = active?.id ?? null;
   const retained = useRef<RetainedRoute[]>([]);
   for (const entry of retained.current) entry.visible = false;
   retained.current = retained.current.filter(
     (entry) =>
       (routeOf(entry.route) || publicRoutes.declaration(entry.route)) &&
-      (entry.id
-        ? !ready || entry.id === selectedId || tabs.some((tab) => tab.id === entry.id)
-        : entry.route === route),
+      (!ready || entry.id === selectedId || tabs.some((tab) => tab.id === entry.id)),
   );
-  if (route) {
+  if (route && selectedId) {
     const builtin = routeOf(route);
     const pathname =
       publicRoutes.declaration(route)?.address ??
@@ -286,11 +252,7 @@ export function RetainedRoutes({
     // the Place's string-only address capture, retiring its document/Work when Activity hid it.
     const search = Object.freeze(Object.fromEntries(rawQuery(router)));
     const source = JSON.stringify(fixtureName(search));
-    let entry = retained.current.find(
-      (item) =>
-        item.route === route &&
-        (selectedId ? item.id === selectedId || item.id === null : item.id === null),
-    );
+    let entry = retained.current.find((item) => item.route === route && item.id === selectedId);
     if (entry && entry.source !== source) {
       retained.current = retained.current.filter((item) => item !== entry);
       entry = undefined;
@@ -317,24 +279,14 @@ export function RetainedRoutes({
         source,
         visible: true,
         Component,
-        unmarkedEntry: router.history.location.state,
         scope: {
           pathname,
           search,
+          // Current while the window's address shows this Place.
           current: () => {
             if (!next.visible) return false;
             const at = currentLocation(router);
-            const tab = historyOf(at.state).__peRouteTab;
-            // An untagged entry at this path belongs to the untabbed route by key: its own address
-            // push mints a new state object, and identity went stale until this bank re-rendered,
-            // dropping readings and moves (2026-11-03). A tab not yet tagged keeps
-            // the identity check.
-            return (
-              at.pathname === pathname &&
-              (tab
-                ? tab.id === next.id
-                : next.id === null || router.history.location.state === next.unmarkedEntry)
-            );
+            return at.pathname === pathname && placeOf(router.history.location.search) === next.id;
           },
           retain: (owner) => {
             owners.add(owner);
@@ -355,18 +307,21 @@ export function RetainedRoutes({
       retained.current.push(next);
       entry = next;
     }
-    entry.id = selectedId ?? entry.id;
     entry.visible = true;
-    entry.unmarkedEntry = router.history.location.state;
     entry.scope.search = search;
   }
-  return retained.current.map((entry) => (
-    <RetainedPane
-      key={entry.key}
-      entry={entry}
-      id={entry.id}
-      visible={entry.visible}
-      renderRoute={renderRoute}
-    />
-  ));
+  return (
+    <>
+      {route && !selectedId && opening ? <p role="status">Opening this Place…</p> : null}
+      {retained.current.map((entry) => (
+        <RetainedPane
+          key={entry.key}
+          entry={entry}
+          id={entry.id}
+          visible={entry.visible}
+          renderRoute={renderRoute}
+        />
+      ))}
+    </>
+  );
 }

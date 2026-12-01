@@ -41,10 +41,10 @@ export function renderAddressTable(rows: readonly AddressRow[]): string {
     }),
   ];
   const helpers = [
-    `const field = <S extends z.ZodType>(schema: S, url: "push" | "replace") => ({ schema, url, agent: "set" as const, codec: jsonCodec(schema) });`,
+    `const field = <S extends z.ZodType>(schema: S) => ({ schema, agent: "set" as const, codec: jsonCodec(schema) });`,
     ...(uses("personField(")
       ? [
-          `const personField = <S extends z.ZodType>(schema: S, url: "push" | "replace") => ({ schema, url, codec: jsonCodec(schema) });`,
+          `const personField = <S extends z.ZodType>(schema: S) => ({ schema, codec: jsonCodec(schema) });`,
         ]
       : []),
   ];

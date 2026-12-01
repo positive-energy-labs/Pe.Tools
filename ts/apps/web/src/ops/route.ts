@@ -8,9 +8,9 @@ import { draw } from "@pe/web-kernel/route/draw";
 
 /** The op is the subject (keyKind `name`, tuple `[op key]`); the receipt in view is route-owned query. */
 export const fields = {
-  op: localField(subjectSchema(1), { kind: "ids", ids: [] }, "subject", "push"),
+  op: localField(subjectSchema(1), { kind: "ids", ids: [] }, "subject"),
 };
-export const query = { actionId: localField(z.string(), "", "query", "push") };
+export const query = { actionId: localField(z.string(), "", "query") };
 export const loaded = read(hostRead(contracts.workspace), (page: { actionId: string }) => ({
   actionId: page.actionId,
 }));

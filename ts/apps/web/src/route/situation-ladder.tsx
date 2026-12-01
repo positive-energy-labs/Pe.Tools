@@ -11,7 +11,7 @@ import { useMachineSlice } from "#/machine/use-machine";
 import { pidOf } from "#/machine/session";
 import { previousOf } from "#/host/resource-state";
 import { Ladder } from "./ladder";
-import { useChooseTarget } from "#/shell/binding";
+import { useShellNavigation } from "#/shell/places-navigation";
 import type { RouteHandle } from "./handle";
 
 /**
@@ -22,7 +22,7 @@ const ChatHosted = createContext(false);
 
 /**
  * session › document, read from Machine: titles and pe-revit ids, not GUIDs.
- * A route pick writes only that tool's `?target`; it never moves a conversation's targets. A lost
+ * A route pick moves only that tool's Place; it never moves a conversation's targets. A lost
  * pin stays its old Work and offers an explicit choice; nothing rebinds it automatically. Chat's
  * composer hands in its own `binding`: a multi-select that toggles the thread's targets.
  */
@@ -36,7 +36,7 @@ export function useDocumentLadder(
   },
 ) {
   const hosted = useContext(ChatHosted);
-  const [, choose] = useChooseTarget();
+  const nav = useShellNavigation();
   const inventory = useMachineSlice((shared) => {
     const reading = (handle.readings.machine as Reading<Machine> | undefined) ?? shared;
     const observed = previousOf(reading);
@@ -104,7 +104,8 @@ export function useDocumentLadder(
     onTarget?.();
     chooseSession(null);
     if (binding) binding.bind(selected.key, selected.title);
-    else choose(selected.key);
+    // A route pick moves the shown Place onto the document (or names it, on a page that is no Place).
+    else void nav?.retarget(null, selected.key);
   };
   const sessionWord = session ? name(session) : null;
   const notLoaded = "Pe.Tools is not loaded in this Revit. Finish the install, then restart Revit.";

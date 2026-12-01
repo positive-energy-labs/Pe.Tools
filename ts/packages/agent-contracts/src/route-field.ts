@@ -6,22 +6,17 @@ import { INVALID, type Codec } from "./page-keys.ts";
  * codec, and each saying on its own which projections hold it (ledger
  * `docs/features/design-system/LEDGER.md`, 2026-10-21 authorization: URL and Pea are separate axes).
  *
- * - `url`: the key rides the address bar, and the value is how a change of it moves history: a
- *   step `push`es, a tweak `replace`s. A transition may override it (a gesture replaces, a named
- *   move pushes). `share: false` keeps a URL key (a draft) out of every built link.
+ * - `share: false` keeps a draft out of every built link.
  * - `agent`: Pea reads the key on a leased view (`read`), or reads and sets it (`set`).
  * - `document`: the document a Place is on owns the value. When the Place moves to another
  *   document, the value resets to its default (nothing is remembered per document).
  *
- * A field with neither is Page state the route declares but never projects. Each route declares its
+ * Each route declares its
  * fields in its address table row (`routes/table.generated.ts`, or a hand file it imports); every projection (`route-address.ts`) is derived from them; nothing here keeps a second schema of the same key. Contracts are
  * pure: no router, no DOM. Nothing here is Work, so no transition replays a native action.
  */
 
-export type History = "push" | "replace";
-
 interface Access {
-  url?: History;
   share?: false;
   agent?: "read" | "set";
   document?: true;

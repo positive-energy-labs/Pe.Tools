@@ -196,7 +196,7 @@ export const networkCalcs = contract("fans.network-calcs", {
 const fan = subjectSchema(Number.MAX_SAFE_INTEGER);
 const fields = {
   ...picturePose,
-  fan: targetSubject(fan, "push"),
+  fan: targetSubject(fan),
   stage: stageField(["calc"]),
   ...listFields("input"),
   ...listFields("roster"),

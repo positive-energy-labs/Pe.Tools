@@ -1,27 +1,24 @@
-import type { Address, ExecutionTarget } from "@pe/agent-contracts";
+import { windowKeys, type Address, type ExecutionTarget } from "@pe/agent-contracts";
+import type { RouterHistory } from "@tanstack/react-router";
 import type { AdmissionPort } from "./admission-port";
-import { routerEntryToken, type EntryHistory } from "./router-entry-history";
-import type { AdmissionEntry } from "./admission";
 
-type AddressHistory = "push" | "replace";
+/** A field move: each named field's codec text, or null to clear it. */
+export type FieldPatch = Readonly<Record<string, string | null>>;
 
-/** Application/router adapter. Search values are codec text, never router-decoded JSON. */
+/**
+ * Where a typed page reads and moves its fields. Search values are codec text, never
+ * router-decoded JSON. A Place's port reads the host's row; Pea's dock and a page with no Place
+ * read their own address.
+ */
 export interface AdmittedAddressPort {
+  /** The page's fields with its `target` and `work`, plus the window keys it is viewed with. */
   read(): URLSearchParams;
+  /** The person's (or Pea's) field move. The one write that saves a Place (`patch-place`). */
+  patch(fields: FieldPatch): void;
+  /** A move of the window keys only (`at`, `compare`, ...): a new history entry, never a save. */
+  view(search: URLSearchParams): void;
+  subscribe(listener: () => void): () => void;
   ownLease?: boolean;
-  /** Stable identity of the current entry. A synthetic address has one entry. */
-  historyEntry(): {
-    token: string;
-    position: number;
-    checkpoint?: AdmissionEntry;
-    picker?: boolean;
-  };
-  checkpoint?(entry: AdmissionEntry): void;
-  /** Changes on every address notification, including traversal between identical URLs. */
-  revision?(): number;
-  write(search: URLSearchParams, history: AddressHistory, picker?: boolean): void;
-  /** `traversed`: the address was reached by Back or Forward, so the entry is not ours to rewrite. */
-  subscribe(listener: (traversed?: boolean) => void): () => void;
 }
 
 export type PlaceInput = Readonly<{
@@ -37,35 +34,49 @@ export type PlaceInput = Readonly<{
 }> &
   Readonly<{ admission: AdmissionPort } | { admission: null }>;
 
-/** The href an admitted write of `search` lands on: the entry's path and hash, `search`'s query. */
+/** `search` with `patch` applied. */
+export function patched(search: URLSearchParams, patch: FieldPatch) {
+  const next = new URLSearchParams(search);
+  for (const [name, value] of Object.entries(patch))
+    if (value === null) next.delete(name);
+    else next.set(name, value);
+  return next;
+}
+
+/** `search` keeping only the window keys of `view`. */
+export function withView(search: URLSearchParams, view: URLSearchParams) {
+  const next = new URLSearchParams(search);
+  for (const key of windowKeys) {
+    next.delete(key);
+    for (const value of view.getAll(key)) next.append(key, value);
+  }
+  return next;
+}
+
+/** The href a write of `search` lands on: the entry's path and hash, `search`'s query. */
 export function admittedHref(at: { pathname: string; hash: string }, search: URLSearchParams) {
   const query = search.toString();
   return `${at.pathname}${query ? `?${query}` : ""}${at.hash}`;
 }
 
-/** The router's existing history is the only URL owner; writes also notify Back/Forward listeners. */
-export function admittedRouterAddress(history: EntryHistory): AdmittedAddressPort {
+/**
+ * A page with no Place (chat's own page, a route mounted outside the desk) keeps its fields in the
+ * router's address. A field move replaces the entry: Back never undoes one.
+ */
+export function admittedRouterAddress(history: RouterHistory): AdmittedAddressPort {
+  const search = () => new URLSearchParams(history.location.search);
   return {
-    read: () => new URLSearchParams(history.location.search),
-    historyEntry: () => {
-      const state = history.location.state;
-      const entry = routerEntryToken(state);
-      return {
-        token: entry.id,
-        position: state.__TSR_index,
-        checkpoint: entry.admission,
-        picker: "__peDocumentPick" in state && state.__peDocumentPick === true,
-      };
-    },
-    checkpoint: (entry) => history.recordAdmission?.(entry),
-    write(search, mode, picker) {
-      // Carry the entry's state: a dropped route-tab tag left the tab without custody until re-render.
-      history[mode](admittedHref(history.location, search), {
-        ...history.location.state,
-        __peDocumentPick: picker === true,
-      });
-    },
-    subscribe: (listener) =>
-      history.subscribe(({ action }) => listener(/^(BACK|FORWARD|GO)$/.test(action.type))),
+    read: search,
+    patch: (fields) =>
+      history.replace(
+        admittedHref(history.location, patched(search(), fields)),
+        history.location.state,
+      ),
+    view: (next) =>
+      history.push(
+        admittedHref(history.location, withView(search(), next)),
+        history.location.state,
+      ),
+    subscribe: (listener) => history.subscribe(() => listener()),
   };
 }

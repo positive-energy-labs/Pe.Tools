@@ -48,7 +48,7 @@ function measureInset(host: HTMLElement): Inset {
 export function usePlaneViewport(
   viewport: PlaneViewport | null,
   fit: Bounds2 | null,
-  onViewport: (next: PlaneViewport, how: "gesture" | "move") => void,
+  onViewport: (next: PlaneViewport) => void,
   readout: ReactNode,
   rest?: (size: Viewport2) => PlaneViewport,
 ) {
@@ -84,7 +84,7 @@ export function usePlaneViewport(
       cancelAnimationFrame(frame.current);
       frame.current = 0;
       pending.current = null;
-      latest.current.onViewport(next, how);
+      latest.current.onViewport(next);
       return;
     }
     pending.current = next;
@@ -93,7 +93,7 @@ export function usePlaneViewport(
         frame.current = 0;
         const pose = pending.current;
         pending.current = null;
-        if (pose) latest.current.onViewport(pose, "gesture");
+        if (pose) latest.current.onViewport(pose);
       });
   }, []);
   useEffect(() => {

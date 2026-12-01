@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AppExposure, AppRouteMount, AppSurface } from "./route-directory.ts";
-import { stableKeyKinds, type History, type RouteField } from "./route-field.ts";
+import { stableKeyKinds, type RouteField } from "./route-field.ts";
 import type { RouteStatePatch } from "./route-state.ts";
 import type { RouteViewRefusalCode } from "./route-view.ts";
 
@@ -28,7 +28,6 @@ export type FieldRole =
   | "transient";
 
 export interface FieldPolicy {
-  url: History | false;
   share: boolean;
   agent: "read" | "set" | false;
 }
@@ -51,20 +50,19 @@ export type FieldDecl<S extends z.ZodType = z.ZodType> = Omit<RouteField<S>, key
   };
 
 export const fieldRoleDefaults: Readonly<Record<FieldRole, Readonly<FieldPolicy>>> = {
-  subject: { url: "push", share: true, agent: "set" },
-  stage: { url: "push", share: true, agent: "set" },
-  selection: { url: "replace", share: true, agent: "set" },
-  pose: { url: "replace", share: true, agent: "set" },
-  query: { url: "replace", share: true, agent: "set" },
-  draft: { url: "replace", share: false, agent: "set" },
-  device: { url: false, share: false, agent: "read" },
-  transient: { url: false, share: false, agent: false },
+  subject: { share: true, agent: "set" },
+  stage: { share: true, agent: "set" },
+  selection: { share: true, agent: "set" },
+  pose: { share: true, agent: "set" },
+  query: { share: true, agent: "set" },
+  draft: { share: false, agent: "set" },
+  device: { share: false, agent: "read" },
+  transient: { share: false, agent: false },
 };
 
 export function graphFieldPolicy(field: Partial<FieldPolicy> & { role: FieldRole }): FieldPolicy {
   const defaults = fieldRoleDefaults[field.role];
   return {
-    url: field.url ?? defaults.url,
     share: field.share ?? defaults.share,
     agent: field.agent ?? defaults.agent,
   };

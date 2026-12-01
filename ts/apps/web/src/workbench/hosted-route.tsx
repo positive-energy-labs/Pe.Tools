@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { publicRoutes } from "../route/route-discovery";
-import type { AdmittedAddressPort } from "../shell/typed-address";
+import { patched, withView, type AdmittedAddressPort } from "../shell/typed-address";
 import { subjectCode } from "@pe/agent-contracts";
 import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
 export function dockChatAddress(
@@ -10,24 +10,14 @@ export function dockChatAddress(
   // Fixture pages prohibit host transport; Pea uses the same attach seed as its workbench provider.
   return {
     ownLease: address.ownLease,
-    historyEntry: address.historyEntry,
-    checkpoint: address.checkpoint,
     read() {
       const search = new URLSearchParams(address.read());
       if (alongsideTool() && search.has("fixture")) search.set("fixture", "attach");
       return search;
     },
-    write(next, history, picker) {
-      if (!alongsideTool()) {
-        address.write(next, history, picker);
-        return;
-      }
-      const search = new URLSearchParams(next);
-      const fixture = address.read().get("fixture");
-      if (fixture === null) search.delete("fixture");
-      else search.set("fixture", fixture);
-      address.write(search, history, picker);
-    },
+    // A field move never names the fixture: the address keeps its own.
+    patch: (fields) => address.patch(fields),
+    view: (search) => address.view(search),
     subscribe: (listener) => address.subscribe(listener),
   };
 }
@@ -42,7 +32,6 @@ export function hostedRouteAddress(
   route: TypedRoute,
   { thread, target, work }: HostedRouteProps,
 ): AdmittedAddressPort {
-  const entry = { token: `hosted:${route.spec.key}:${thread}`, position: 0 };
   let search = new URLSearchParams({ thread, target: target ?? "", work: work ?? "" });
   const listeners = new Set<() => void>();
   const retainSubject = () => {
@@ -59,20 +48,21 @@ export function hostedRouteAddress(
       );
   };
   retainSubject();
+  const put = (next: URLSearchParams) => {
+    const before = search.toString();
+    search = next;
+    search.set("thread", thread);
+    search.set("target", target ?? "");
+    search.set("work", work ?? "");
+    retainSubject();
+    if (search.toString() === before) return;
+    for (const listener of listeners) listener();
+  };
   return {
     ownLease: true,
-    historyEntry: () => entry,
     read: () => new URLSearchParams(search),
-    write(next) {
-      const before = search.toString();
-      search = new URLSearchParams(next);
-      search.set("thread", thread);
-      search.set("target", target ?? "");
-      search.set("work", work ?? "");
-      retainSubject();
-      if (search.toString() === before) return;
-      for (const listener of listeners) listener();
-    },
+    patch: (fields) => put(patched(search, fields)),
+    view: (next) => put(withView(search, next)),
     subscribe(listener) {
       listeners.add(listener);
       return () => {

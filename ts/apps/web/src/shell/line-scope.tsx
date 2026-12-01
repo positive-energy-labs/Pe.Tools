@@ -3,11 +3,10 @@ import { flushSync } from "react-dom";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import {
   documentKeyCodec,
-  placeCarry,
   navigationSnapshotSchema,
   routeOf,
   shellWorkSchema,
-  type ThreadTab,
+  type Place,
 } from "@pe/agent-contracts";
 import { move } from "@pe/kit/lang/move";
 import { activeOverlay } from "@pe/kit/lang/popover";
@@ -20,7 +19,7 @@ import { useMachineSlice } from "#/machine/use-machine";
 import { currentRegister, isUnseen } from "#/navigation/notice-feed";
 import { publicRoutes } from "#/route/route-discovery";
 import { rawQuery } from "#/route/url";
-import { useShellNavigation, type Landing } from "./places-navigation";
+import { linkOf, useShellNavigation, type Landing } from "./places-navigation";
 import { useKernelFrame } from "./kernel-scope";
 import { chordOf, line, lineMove, LINE_START, type LineEvent } from "./line";
 import { sentenceOf, type SlotName } from "./sentence";
@@ -187,15 +186,14 @@ function useLineValue(compact: boolean) {
         b.at.localeCompare(a.at),
     )
     .map((tab) => {
-      const binding = placeCarry(tab.route, tab.link);
-      const stage = new URL(tab.link, "http://place.invalid").searchParams.get("stage");
+      const stage = tab.fields.stage;
       const page = stagesOf(tab.route).find((item) => item.id === stage)?.word;
-      const document = documents.find((item) => item.key === binding.target)?.title;
+      const document = documents.find((item) => item.key === tab.document)?.title;
       return {
         tab,
         name: tabTitle(tab),
         context: [document, page].filter(Boolean).join(" · "),
-        unwritten: works.find((item) => item.id === binding.work)?.staged ?? 0,
+        unwritten: works.find((item) => item.id === tab.work)?.staged ?? 0,
       };
     });
   const refusal = (slot: SlotName) =>
@@ -220,7 +218,10 @@ function useLineValue(compact: boolean) {
       event.preventDefault();
       event.stopPropagation();
       if (chord === "link") {
-        const href = window.location.href;
+        // A sendable link from the shown Place's stored fields; a page that is no Place is its address.
+        const shown = nav?.tabs.find((tab) => tab.id === nav.active?.id);
+        const link = shown && linkOf(shown);
+        const href = link ? new URL(link, window.location.origin).href : window.location.href;
         void navigator.clipboard?.writeText(href).catch(() => {});
         act({ kind: "find-open", text: href });
       } else if (chord === "find") act({ kind: state.find ? "find-close" : "find-open" });
@@ -300,13 +301,12 @@ function useLineValue(compact: boolean) {
       setPickerRevit(session);
       send({ kind: "walk", slot: "document" });
     },
-    chooseStage: (id: string) => {
-      const search = rawQuery(router);
-      search.set("stage", id);
-      void nav?.write(search, "push");
-    },
-    select: (tab: ThreadTab) => arrive(() => nav?.select(tab)),
-    closePlace: (tab: ThreadTab) => nav?.close(tab),
+    /** The person's stage pick: a field move on the shown Place. */
+    chooseStage: (id: string) => void nav?.patch({ stage: id }),
+    select: (tab: Place) => arrive(() => nav?.select(tab)),
+    closePlace: (tab: Place) => nav?.close(tab),
+    /** Move a Place onto another open document where it lies; the host parks and restores. */
+    retarget: (tab: Place, key: string) => nav?.retarget(tab, key),
     duplicate: () => void nav?.duplicate(),
     /** Open a tool, on a document when it names one; a Page names its slug as the subject. */
     openTool: (route: NonNullable<ReturnType<typeof routeOf>>, target?: string, page?: string) =>

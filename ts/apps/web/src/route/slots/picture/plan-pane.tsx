@@ -33,7 +33,7 @@ export function PlanPane({
   const { view, setHost, handlers, readout, dragging, dragDistance } = usePlaneViewport(
     pose?.kind === "plane" ? pose : null,
     fit,
-    (viewport, how) => draw.page.pose({ viewport }, how === "gesture" ? "gesture" : "named"),
+    (viewport) => draw.page.pose({ viewport }),
     null,
   );
   const { scale, tx, ty } = view;
@@ -45,7 +45,7 @@ export function PlanPane({
       className="relative size-full min-h-0 overflow-hidden"
       style={{ cursor: dragging ? "grabbing" : "grab" }}
       {...handlers}
-      onDoubleClick={() => draw.page.pose({ viewport: null }, "named")}
+      onDoubleClick={() => draw.page.pose({ viewport: null })}
     >
       {fit ? (
         <svg width="100%" height="100%" role="group" aria-label={name}>

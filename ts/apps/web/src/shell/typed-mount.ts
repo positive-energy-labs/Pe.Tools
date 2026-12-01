@@ -203,7 +203,6 @@ export function mountTypedRoute(
     const addressPage = createPageAdmission(spec, input, {
       live: registry === applicationWorkRegistry,
       freeze: freezeAdmitted,
-      current: () => !disposed && input.custody.current(),
       roster(read, admitted) {
         const record = reads.get(read);
         return (input.target?.kind === "document" || detachedSources?.[read.key]) &&
@@ -649,7 +648,7 @@ export function mountTypedRoute(
       const all = boundedAll();
       const roster = all ? limitRoster() : undefined;
       if (roster) {
-        const next = addressPage.project(() => roster, false, page);
+        const next = addressPage.project(() => roster, page);
         installPage(next);
       }
       for (const read of allReads) {
@@ -798,7 +797,7 @@ export function mountTypedRoute(
       connectTimeline();
       notify();
     };
-    const move = (patch: Record<string, unknown>, history?: "push" | "replace") => {
+    const move = (patch: Record<string, unknown>) => {
       requireCurrent();
       for (const [key, value] of Object.entries(patch)) {
         if (key === "selected") focusSelectionSchema.parse(value);
@@ -809,42 +808,30 @@ export function mountTypedRoute(
         ...page,
         ...fitted,
       };
-      const search = input.address.read();
       const next = addressPage.fit(requested);
       const { corrections } = next;
       if (fitted !== patch && subjectSpec?.limit) subjectNotice = subjectSpec.limit.message;
-      if (
-        history !== "push" &&
-        canonicalRouteInput(requested) === canonicalRouteInput(page) &&
-        !corrections.size
-      ) {
+      if (canonicalRouteInput(requested) === canonicalRouteInput(page) && !corrections.size) {
         if (fitted !== patch) notify();
         return { kind: "accepted", changed: false } as const;
       }
       if (fitted === patch && subjectSpec && Object.hasOwn(patch, subjectSpec.field))
         subjectNotice = null;
-      history ??= Object.keys(patch).some((key) => spec.fields[key]?.url === "push")
-        ? "push"
-        : "replace";
       installPage(next);
       notify();
-      addressPage.move(search, fitted, history);
-      if (input.address.read().toString() === search.toString()) reconcilePage();
-      else syncReads();
+      // The patch goes to the host; the port redraws the page from the row it commits.
+      addressPage.move(fitted);
+      syncReads();
       return { kind: "accepted", changed: true } as const;
     };
-    const moveRole = (
-      role: "pose" | "query",
-      patch: Record<string, unknown>,
-      history?: "push" | "replace",
-    ) => {
+    const moveRole = (role: "pose" | "query", patch: Record<string, unknown>) => {
       for (const key of Object.keys(patch))
         if (
           spec.fields[key]?.role !== role &&
           !(role === "pose" && spec.fields[key]?.role === "stage")
         )
           throw Error(`${key} is not a ${role} field`);
-      return move(patch, history);
+      return move(patch);
     };
     const installPage = (next: typeof projection) => {
       const changed = canonicalRouteInput(next.requested) !== canonicalRouteInput(page);
@@ -853,19 +840,20 @@ export function mountTypedRoute(
       projection = next;
       if (changed) {
         page = freezePage(next.requested);
-        gate.movePage(page, { kind: "human", source: "query", history: "replace" });
+        gate.movePage(page, { kind: "human", source: "query" });
       }
       if (changed || scopeChanged) syncWork();
     };
     const reconcilePage = () => {
       if (disposed || released || !input.custody.current()) return;
-      installPage(addressPage.project(limitRoster, false, page));
+      installPage(addressPage.project(limitRoster, page));
       syncReads();
     };
-    const followAddress = (traversed = false) => {
+    /** The port's row (or address) changed: the page is what it now holds. */
+    const followAddress = () => {
       if (disposed || !input.custody.current()) return;
       const addressed = addressPage.read();
-      const next = addressPage.project(limitRoster, traversed, addressed);
+      const next = addressPage.project(limitRoster, addressed);
       // An unchanged address can be the custody-return notification for released read resources.
       if (canonicalRouteInput(next.requested) === canonicalRouteInput(page)) {
         installPage(next);
@@ -1636,12 +1624,7 @@ export function mountTypedRoute(
       owner: (id = own) => owners.get(id),
       page: {
         read: (): MountedPage => projection.admitted,
-        pose: (patch: any, intent?: "gesture" | "named") =>
-          moveRole(
-            "pose",
-            patch,
-            intent === "gesture" ? "replace" : intent === "named" ? "push" : undefined,
-          ),
+        pose: (patch: any) => moveRole("pose", patch),
         query: (patch: any) => moveRole("query", patch),
         select: (selected: any) => move({ selected }),
         subject: (subject: unknown) => {
@@ -1658,7 +1641,7 @@ export function mountTypedRoute(
           const reset = Object.fromEntries(
             (subjectSpec.resetQuery ?? []).map((key) => [key, spec.fields[key]?.initial]),
           );
-          return move({ ...reset, [subjectSpec.field]: choice }, "push");
+          return move({ ...reset, [subjectSpec.field]: choice });
         },
       },
       subscribe(listener: () => void) {

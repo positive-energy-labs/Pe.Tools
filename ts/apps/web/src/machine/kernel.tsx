@@ -1,5 +1,6 @@
 import { direct, mountTypedRoute, type TypedMount } from "../shell/typed-mount";
 import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
+import { patched, withView } from "../shell/typed-address";
 import { leasedRoute } from "../shell/builtin-contributions";
 import { activeRouteLease, attachLeaseChild } from "../shell/contributions";
 import { useOpenTypedOwner, type OpenSource } from "./typed-owner";
@@ -15,17 +16,17 @@ export function OpenControls({ children }: { children: ReactNode }) {
     let active = true;
     const listeners = new Set<() => void>();
     let search = new URLSearchParams();
-    const entry = { token: crypto.randomUUID(), position: 0 };
+    const put = (value: URLSearchParams) => {
+      search = value;
+      listeners.forEach((f) => f());
+    };
     const mounted = mountTypedRoute(
       machine.module,
       {
         address: {
-          historyEntry: () => entry,
           read: () => new URLSearchParams(search),
-          write: (value) => {
-            search = new URLSearchParams(value);
-            listeners.forEach((f) => f());
-          },
+          patch: (fields) => put(patched(search, fields)),
+          view: (value) => put(withView(search, value)),
           subscribe: (listener) => {
             listeners.add(listener);
             return () => void listeners.delete(listener);
