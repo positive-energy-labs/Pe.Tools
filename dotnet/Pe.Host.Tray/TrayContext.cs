@@ -23,6 +23,7 @@ internal sealed class TrayContext : ApplicationContext {
     private readonly CancellationTokenSource _stop = new();
     private bool _ready;
     private bool _rendererReady;
+    private bool _rendererObservationWritten;
     private bool _hasPage;
     private bool _navigating;
     private bool _checking;
@@ -271,6 +272,7 @@ internal sealed class TrayContext : ApplicationContext {
                         && payload.TryGetProperty("type", out var readyType) && readyType.ValueKind == JsonValueKind.String
                         && readyType.GetString() == "chrome-ready") {
                         _rendererReady = true;
+                        if (_hasPage) RecordFirstRenderer("ready");
                         PostPanelState(); PostNavigationHistory(); return;
                     }
                     if (TryReadHistoryCommand(payload, _web.CoreWebView2.CanGoBack, _web.CoreWebView2.CanGoForward, out var back)) {
@@ -296,7 +298,10 @@ internal sealed class TrayContext : ApplicationContext {
                 _recordDev |= e.IsSuccess;
                 if (e.IsSuccess) _pendingPath = null;
                 if (!e.IsSuccess) _connected = false;
-                if (e.IsSuccess) { PostPanelState(); PostNavigationHistory(); }
+                if (e.IsSuccess) {
+                    if (_rendererReady) RecordFirstRenderer("ready");
+                    PostPanelState(); PostNavigationHistory();
+                }
                 await ShowConnectionAsync();
                 if (_launch.IsDev && e.IsSuccess) await RecordDevStateAsync();
             };
@@ -312,6 +317,7 @@ internal sealed class TrayContext : ApplicationContext {
             _ready = false;
             _icon.Text = "Pe.Tools: WebView2 unavailable";
             LogWebStartupFailure(stage, error);
+            RecordFirstRenderer("failed", $"WebView2 startup failed at {stage} (HRESULT 0x{error.HResult:X8}).");
         }
     }
 
@@ -366,6 +372,22 @@ internal sealed class TrayContext : ApplicationContext {
             File.AppendAllText(Path.Combine(directory, "tray.log.txt"),
                 $"{DateTimeOffset.UtcNow:O} WebView2 startup failed at {stage} (HRESULT 0x{error.HResult:X8}){Environment.NewLine}{error}{Environment.NewLine}");
         } catch (Exception writeError) when (writeError is IOException or UnauthorizedAccessException) { }
+    }
+
+    private void RecordFirstRenderer(string status, string? detail = null) {
+        if (_launch.IsDev || _rendererObservationWritten || !IsOriginalService()) return;
+        var path = _launch.ServiceFile + ".renderer.json";
+        var temp = path + "." + Environment.ProcessId + ".tmp";
+        try {
+            File.WriteAllText(temp, JsonSerializer.Serialize(new {
+                instanceId = _service.InstanceId, status, detail, timestamp = Stopwatch.GetTimestamp()
+            }));
+            File.Move(temp, path, overwrite: true);
+            _rendererObservationWritten = true;
+        } catch (Exception writeError) when (writeError is IOException or UnauthorizedAccessException) {
+            try { File.Delete(temp); }
+            catch (Exception cleanupError) when (cleanupError is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     private void PostPanelState() => PostNativeMessage(new { type = "panel-state", pinned = _window.TopMost });

@@ -24,6 +24,14 @@ const leg = z.object({
   detail: z.string().nullable(),
   exitCode: z.number().int().nullable(),
 });
+const timing = z.object({
+  phase: z.string(),
+  status: z.string(),
+  observedAtUtc: z.string(),
+  durationMs: z.number().int().nonnegative().nullable(),
+  detail: z.string().nullable(),
+  fileCount: z.number().int().nonnegative().nullable(),
+});
 const receiptSchema: z.ZodType<UpdateReceipt> = z.object({
   state: z.string(),
   requestId: z.string().min(1),
@@ -32,6 +40,7 @@ const receiptSchema: z.ZodType<UpdateReceipt> = z.object({
   reopen: z.array(z.string()),
   restartYears: z.array(z.number().int()),
   legs: z.array(leg),
+  timings: z.array(timing).default([]),
   // beta.210: the stub's identity lets the SDK read a lost stub as abandoned; older receipts lack it.
   stub: processIdentity.nullable().default(null),
 });

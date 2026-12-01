@@ -12,7 +12,7 @@ export interface SelectedSdkTypes {
   readonly UpdatePlan: SDK.UpdatePlan;
   readonly UpdateReceipt: SDK.UpdateReceipt;
 }
-export const contractSha256 = "40c667006fbdaf4951493bdad7a271c90aeea20cd42286a4b5b060e48b5b4620";
+export const contractSha256 = "7958b1a4d918ea28094a9b679232de70e51be220e735a484d7417d3a29829f48";
 export const wire = {
   "Envelope": {"fields":{"binary":"Binary","command":"CommandContext","diagnostics":{"array":"Diagnostic"},"exitCode":"number","guide":"string","nextSteps":{"array":"string"},"related":{"array":"string"},"resolved":{"union":["null","Resolved"]},"result":"unknown"}},
   "Binary": {"fields":{"assembly":{"union":["null","string"]},"hostExecutable":{"union":["null","string"]},"informationalVersion":{"union":["null","string"]},"origin":{"union":[{"literal":"checkout"},{"literal":"dev-installed"},{"literal":"installed-global"},{"literal":"unknown"}]},"sha256":{"union":["null","string"]}}},
@@ -68,6 +68,7 @@ export const wire = {
   "UpdateAsset": {"fields":{"digest":"string","name":"string","size":"number","url":"string"}},
   "UpdateRevit": {"fields":{"answering":{"union":[{"literal":false},{"literal":true}]},"blockers":{"array":"UpdateBlocker"},"custody":"string","documents":{"array":"UpdateDocument"},"idle":{"union":[{"literal":false},{"literal":true}]},"modal":"unknown","pid":"number","processStartUtc":{"union":["null","string"]},"queue":"unknown","sessionId":{"union":["null","string"]},"unknown":{"union":[{"literal":false},{"literal":true}]},"year":"number"}},
   "UpdateDocument": {"fields":{"central":{"union":["null","string"]},"isModified":{"union":[{"literal":false},{"literal":true}]},"openId":{"union":["null","string"]},"path":{"union":["null","string"]},"persistence":{"union":["null","string"]},"reopenSource":{"union":["null","string"]},"title":{"union":["null","string"]}}},
-  "UpdateReceipt": {"fields":{"legs":{"array":"UpdateLeg"},"planId":"string","receiptPath":"string","reopen":{"array":"string"},"requestId":"string","restartYears":{"array":"number"},"state":"string","stub":{"union":["null","UpdateProcess"]}}},
-  "UpdateLeg": {"fields":{"detail":{"union":["null","string"]},"exitCode":{"union":["null","number"]},"name":"string","observedAtUtc":"string","status":"string"}}
+  "UpdateReceipt": {"fields":{"legs":{"array":"UpdateLeg"},"planId":"string","receiptPath":"string","reopen":{"array":"string"},"requestId":"string","restartYears":{"array":"number"},"state":"string","stub":{"union":["null","UpdateProcess"]},"timings":{"array":"UpdateTiming"}}},
+  "UpdateLeg": {"fields":{"detail":{"union":["null","string"]},"exitCode":{"union":["null","number"]},"name":"string","observedAtUtc":"string","status":"string"}},
+  "UpdateTiming": {"fields":{"detail":{"union":["null","string"]},"durationMs":{"union":["null","number"]},"fileCount":{"union":["null","number"]},"observedAtUtc":"string","phase":"string","status":"string"}}
 };

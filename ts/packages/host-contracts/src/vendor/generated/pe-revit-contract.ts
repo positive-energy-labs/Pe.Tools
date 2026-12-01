@@ -1027,6 +1027,7 @@ export interface UpdateReceipt {
   readonly restartYears: readonly number[];
   readonly state: string;
   readonly stub: UpdateProcess | null;
+  readonly timings: readonly UpdateTiming[];
 }
 
 export interface UpdateRevit {
@@ -1042,6 +1043,15 @@ export interface UpdateRevit {
   readonly sessionId: string | null;
   readonly unknown: boolean;
   readonly year: number;
+}
+
+export interface UpdateTiming {
+  readonly detail: string | null;
+  readonly durationMs: number | null;
+  readonly fileCount: number | null;
+  readonly observedAtUtc: string;
+  readonly phase: string;
+  readonly status: string;
 }
 
 export interface VersionResult {

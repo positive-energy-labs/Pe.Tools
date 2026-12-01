@@ -119,6 +119,12 @@ export const ledgerKind = stateKind<z.infer<typeof ledgerSchema>, [name?: string
   segments: (name: string = "shipped-pods.json") => [name],
 });
 
+const unpackTimingKind = stateKind({
+  schema: z.unknown(),
+  place: (_service: string) => "Shipped example import timing",
+  segments: (service: string) => ["service", `${service}.json.unpack.json`],
+});
+
 let firstRun: Promise<ShippedPodsReport> | undefined;
 
 /**
@@ -159,8 +165,40 @@ export const importShippedPods = (
 ): Promise<ShippedPodsReport> => {
   const owned = { ...options, machine: options.machine ?? options.ledger?.machine ?? hostState() };
   if (options.shippedRoot !== undefined || options.ledger !== undefined) return run(owned);
-  return (firstRun ??= run(owned));
+  return (firstRun ??= hostOwnership.lane === "installed" ? timedImport(owned) : run(owned));
 };
+
+async function timedImport(options: TransferOptions): Promise<ShippedPodsReport> {
+  const started = performance.now();
+  let status = "failed";
+  let detail: string | null = "The shipped examples did not finish importing.";
+  try {
+    const report = await run(options);
+    if (!report.outcomes.some((row) => row.outcome === "refused")) {
+      const unpacked = report.outcomes.some(
+        (row) => row.outcome === "imported" || row.outcome === "updated",
+      );
+      status = unpacked ? "measured" : "not-applicable";
+      detail = unpacked ? "Shipped example import." : "No shipped examples needed unpacking.";
+    }
+    return report;
+  } finally {
+    try {
+      writeState(
+        unpackTimingKind.in(hostState(), hostOwnership.serviceName),
+        JSON.stringify({
+          pid: process.pid,
+          observedAtUtc: new Date().toISOString(),
+          status,
+          durationMs: status === "not-applicable" ? null : Math.round(performance.now() - started),
+          detail,
+        }),
+      );
+    } catch (error) {
+      console.warn(`Could not record shipped example import timing: ${String(error)}`);
+    }
+  }
+}
 
 /**
  * The default pod: where inline scripts land their runs and traces. A fresh install has none, and

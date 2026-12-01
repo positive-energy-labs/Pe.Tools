@@ -62,6 +62,7 @@ const receipt = (requestId: string, state = "running"): UpdateReceipt => ({
   reopen: ["C:/saved.rvt"],
   restartYears: [2025],
   stub: null,
+  timings: [],
   legs: [
     {
       name: state === "ok" ? "done" : "handoff",
