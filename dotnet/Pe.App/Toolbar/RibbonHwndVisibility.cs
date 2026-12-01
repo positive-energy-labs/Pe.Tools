@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace Pe.App.Toolbar;
 
@@ -15,26 +16,74 @@ namespace Pe.App.Toolbar;
 internal sealed class RibbonHwndVisibility : IDisposable {
     private static readonly DependencyPropertyDescriptor Visibility =
         DependencyPropertyDescriptor.FromProperty(UIElement.VisibilityProperty, typeof(UIElement));
-    private readonly HwndHost _host;
+    private readonly WeakReference<HwndHost> _host;
+    private readonly Action _onPresentationChanged;
+    private readonly Action _onDetached;
+    private bool _observingLayout;
+    private bool _disposed;
 
-    private RibbonHwndVisibility(HwndHost host) {
-        this._host = host;
-        Visibility.AddValueChanged(host, this.OnVisibilityChanged);
-        host.LayoutUpdated += this.OnVisibilityChanged; // fires after every layout pass on the dispatcher, not only this host's
-        this.OnVisibilityChanged(host, EventArgs.Empty);
+    private RibbonHwndVisibility(HwndHost host, Action onPresentationChanged, Action onDetached) {
+        this._host = new(host);
+        this._onPresentationChanged = onPresentationChanged;
+        this._onDetached = onDetached;
+        host.Loaded += this.OnLoaded;
+        host.Unloaded += this.OnUnloaded;
+        host.IsVisibleChanged += this.OnHostVisibilityChanged;
+        PresentationSource.AddSourceChangedHandler(host, this.OnSourceChanged);
+        if (host.IsLoaded) this.ObserveLayout(host);
     }
 
     // The ribbon's own HwndHost for `window` lives in the ribbon's visual tree, not ours; find it by its child window.
-    internal static RibbonHwndVisibility? Adopt(DependencyObject ribbon, nint window) =>
+    internal static RibbonHwndVisibility? Adopt(DependencyObject ribbon, nint window, Action onPresentationChanged,
+        Action onDetached) =>
         Descendants(ribbon).OfType<HwndHost>().FirstOrDefault(host => host.Handle == window) is { } host
-            ? new RibbonHwndVisibility(host)
+            ? new RibbonHwndVisibility(host, onPresentationChanged, onDetached)
             : null;
+
+    private void OnHostVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args) =>
+        this._onPresentationChanged();
+
+    private void OnSourceChanged(object sender, SourceChangedEventArgs args) {
+        this._onPresentationChanged();
+        if (args.NewSource is not null) return;
+        var host = (HwndHost)sender;
+        // WPF parks a detached host's HWND. Let the source-change notification finish before retiring it.
+        _ = host.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => {
+            if (!this._disposed && PresentationSource.FromVisual(host) is null) this._onDetached();
+        });
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs args) {
+        this.ObserveLayout((HwndHost)sender);
+        this._onPresentationChanged();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs args) {
+        this.StopObservingLayout((HwndHost)sender);
+        this._onPresentationChanged();
+    }
+
+    private void ObserveLayout(HwndHost host) {
+        if (this._observingLayout) return;
+        this._observingLayout = true;
+        Visibility.AddValueChanged(host, this.OnVisibilityChanged);
+        host.LayoutUpdated += this.OnVisibilityChanged;
+        this.OnVisibilityChanged(host, EventArgs.Empty);
+    }
+
+    private void StopObservingLayout(HwndHost host) {
+        if (!this._observingLayout) return;
+        this._observingLayout = false;
+        Visibility.RemoveValueChanged(host, this.OnVisibilityChanged);
+        host.LayoutUpdated -= this.OnVisibilityChanged;
+    }
 
     // A hosted window paints its own background (black when unset); match the ribbon panel it sits in, in either theme.
     // The nearest opaque brush is the one drawn behind the strip: in Revit's dark theme that is a panel border's
     // gradient, while the panel control further up keeps a light solid brush that the gradient covers.
     internal Brush? PanelBackground() {
-        for (DependencyObject? node = this._host; node is not null; node = VisualTreeHelper.GetParent(node)) {
+        if (!this._host.TryGetTarget(out var host)) return null;
+        for (DependencyObject? node = host; node is not null; node = VisualTreeHelper.GetParent(node)) {
             var brush = node switch {
                 System.Windows.Controls.Panel panel => panel.Background, Border border => border.Background,
                 System.Windows.Controls.Control control => control.Background, _ => null
@@ -54,10 +103,10 @@ internal sealed class RibbonHwndVisibility : IDisposable {
     }
 
     private void OnVisibilityChanged(object? sender, EventArgs args) {
-        if (this._host.Visibility != System.Windows.Visibility.Hidden) return;
-        for (var parent = VisualTreeHelper.GetParent(this._host); parent is not null; parent = VisualTreeHelper.GetParent(parent))
+        if (!this._host.TryGetTarget(out var host) || host.Visibility != System.Windows.Visibility.Hidden) return;
+        for (var parent = VisualTreeHelper.GetParent(host); parent is not null; parent = VisualTreeHelper.GetParent(parent))
             if (parent is ScrollViewer viewport) {
-                if (IsInside(this._host, viewport)) this._host.Visibility = System.Windows.Visibility.Visible;
+                if (IsInside(host, viewport)) host.Visibility = System.Windows.Visibility.Visible;
                 return;
             }
     }
@@ -72,7 +121,12 @@ internal sealed class RibbonHwndVisibility : IDisposable {
     }
 
     public void Dispose() {
-        Visibility.RemoveValueChanged(this._host, this.OnVisibilityChanged);
-        this._host.LayoutUpdated -= this.OnVisibilityChanged;
+        this._disposed = true;
+        if (!this._host.TryGetTarget(out var host)) return;
+        this.StopObservingLayout(host);
+        host.Loaded -= this.OnLoaded;
+        host.Unloaded -= this.OnUnloaded;
+        host.IsVisibleChanged -= this.OnHostVisibilityChanged;
+        PresentationSource.RemoveSourceChangedHandler(host, this.OnSourceChanged);
     }
 }

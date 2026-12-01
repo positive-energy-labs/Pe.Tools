@@ -24,7 +24,6 @@ internal sealed class StripOverlay : IDisposable {
     private readonly Func<bool> _ribbonVisible;
     private readonly Func<bool> _canLift;
     private readonly Action<Exception> _onPlacementError;
-    private readonly Action<bool> _showPopupButton;
     private readonly WinEventProc _onWindowEvent;
     private readonly nint _windowEvents;
     private FrameworkElement? _anchor;
@@ -37,12 +36,11 @@ internal sealed class StripOverlay : IDisposable {
     private bool _pending;
 
     internal StripOverlay(nint frame, UIElement page, Func<bool> ribbonVisible, Func<bool> canLift,
-        Action<Exception> onPlacementError, Action<bool> showPopupButton) {
+        Action<Exception> onPlacementError) {
         this._frame = frame;
         this._ribbonVisible = ribbonVisible;
         this._canLift = canLift;
         this._onPlacementError = onPlacementError;
-        this._showPopupButton = showPopupButton;
         this._onWindowEvent = this.OnWindowEvent;
         this._window = new HwndSource(new HwndSourceParameters("Pe.Tools.Toolbar.StripOverlay") {
             ParentWindow = frame, WindowStyle = ChildClipped, Width = 1, Height = 1
@@ -72,7 +70,7 @@ internal sealed class StripOverlay : IDisposable {
             previous.LayoutUpdated -= this.OnLayoutUpdated;
             previous.IsVisibleChanged -= this.OnVisibilityChanged;
             previous.IsEnabledChanged -= this.OnVisibilityChanged;
-            this._slot?.RemoveHook(this.OnSlotMessage);
+            if (this._slot is { IsDisposed: false } previousSlot) previousSlot.RemoveHook(this.OnSlotMessage);
         }
         this._slot = slot;
         this._anchor = anchor;
@@ -117,7 +115,7 @@ internal sealed class StripOverlay : IDisposable {
         });
     }
 
-    private (bool Visible, bool Enabled, bool Popup) AnchorState() {
+    private (bool Visible, bool Enabled) AnchorState() {
         if (this._anchor is not { IsVisible: true, ActualWidth: > 0, ActualHeight: > 0 } anchor ||
             this._slot is not { Handle: not 0 } slot) return default;
         return EffectiveState(this._ribbonVisible(), IsWindowVisible(slot.Handle),
@@ -140,7 +138,6 @@ internal sealed class StripOverlay : IDisposable {
         if (this._window.IsDisposed) return;
         try {
             var state = this.AnchorState();
-            this._showPopupButton(state.Popup);
             if (!state.Visible || !GetWindowRect(this._slot!.Handle, out var rect)) {
                 this.Hide();
                 return;
@@ -219,10 +216,10 @@ internal sealed class StripOverlay : IDisposable {
         this._root.Visibility = Visibility.Hidden;
     }
 
-    internal static (bool Visible, bool Enabled, bool Popup) EffectiveState(bool ribbonVisible, bool slotVisible, bool inFrame,
+    internal static (bool Visible, bool Enabled) EffectiveState(bool ribbonVisible, bool slotVisible, bool inFrame,
         bool frameMinimized, bool anchorEnabled, bool nativeEnabled) {
         var visible = ribbonVisible && slotVisible && inFrame && !frameMinimized;
-        return (visible, visible && anchorEnabled && nativeEnabled, slotVisible && !inFrame);
+        return (visible, visible && anchorEnabled && nativeEnabled);
     }
 
     internal static double ClampExtent(double extent) =>

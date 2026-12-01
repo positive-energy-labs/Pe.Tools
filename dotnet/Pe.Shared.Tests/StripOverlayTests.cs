@@ -25,19 +25,28 @@ public sealed class StripOverlayTests {
     public void The_surface_requires_a_visible_slot_in_the_frame(
         bool ribbonVisible, bool slotVisible, bool inFrame, bool minimized, bool visible) =>
         Assert.That(StripOverlay.EffectiveState(ribbonVisible, slotVisible, inFrame, minimized, true, true),
-            Is.EqualTo((visible, visible, slotVisible && !inFrame)));
+            Is.EqualTo((visible, visible)));
 
     [TestCase(false, true)]
     [TestCase(true, false)]
     public void A_visible_slot_with_disabled_WPF_or_native_ancestors_disables_the_surface(
         bool anchorEnabled, bool nativeEnabled) =>
         Assert.That(StripOverlay.EffectiveState(true, true, true, false, anchorEnabled, nativeEnabled),
-            Is.EqualTo((true, false, false)));
+            Is.EqualTo((true, false)));
 
     [Test]
-    public void A_visible_popup_slot_presents_the_native_pane_button_instead_of_the_overlay() =>
-        Assert.That(StripOverlay.EffectiveState(true, true, false, false, true, true),
-            Is.EqualTo((false, false, true)));
+    public void Closing_a_flyout_selects_the_surviving_frame_slot_and_a_rebuild_selects_the_new_slot() {
+        var slots = new List<(bool Visible, bool Popup)> { (true, false), (true, true) };
+        int Current() => RibbonStripSlots.CurrentIndex(slots, 0, static (slot, _) => slot);
+
+        Assert.That(Current(), Is.EqualTo(1));
+        slots[1] = (false, true);
+        Assert.That(Current(), Is.EqualTo(0));
+        slots[0] = (false, false);
+        Assert.That(Current(), Is.EqualTo(-1));
+        slots.Add((true, false));
+        Assert.That(Current(), Is.EqualTo(2));
+    }
 
     [TestCase(false, false, 0x0014u)]
     [TestCase(false, true, 0x0010u)]

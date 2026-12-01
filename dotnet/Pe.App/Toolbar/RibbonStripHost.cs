@@ -18,17 +18,14 @@ namespace Pe.App.Toolbar;
 internal sealed class RibbonStripHost : RibbonHwnd {
     private const int StripHeight = StripOverlay.StripHeight;
     private const int StripWidth = 340;
-    private const int ChildVisibleWindow = 0x50000000; // WS_CHILD | WS_VISIBLE
 
     private readonly ToolbarWebViews _owner;
     private readonly string _tier;
     private readonly RibbonPanel _panel;
     private RibbonTab? _tab;
-    private HwndSource? _window;
-    private RibbonHwndVisibility? _visibility;
-    private DockPanel? _layout;
-    private Border? _anchor;
-    private Button? _popupButton;
+    private readonly RibbonStripSlots _slots;
+    private RibbonStripSlots.Slot? _slot;
+    private bool _slotInPopup;
     private FrameworkElement? _leadingControl;
     private Uri? _destination;
     private ToolbarPageView? _page;
@@ -45,6 +42,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         var source = new RibbonPanelSource { Id = $"Pe.Tools.Toolbar.{title}", Title = title };
         source.Items.Add(this);
         this._panel = new RibbonPanel { Source = source, IsVisible = false };
+        this._slots = new RibbonStripSlots(owner.Dispatcher, this.BindCurrentSlot);
         this._extent = new StripOverlay.LatestExtent(apply => owner.Dispatcher.BeginInvoke(apply), this.ApplyExtent);
     }
 
@@ -60,7 +58,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     internal void SetContent(Uri? destination, FrameworkElement? leadingControl) {
         this._owner.Dispatcher.VerifyAccess();
         ObjectDisposedException.ThrowIf(this._removed, this);
-        if (this._layout is { } layout && this._leadingControl != leadingControl) {
+        if (this._slot?.Layout is { } layout && this._leadingControl != leadingControl) {
             if (this._leadingControl is { } previous) layout.Children.Remove(previous);
             AddLeadingControl(layout, leadingControl);
         }
@@ -83,9 +81,8 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         this.Width = width;
         // Revit sizes an item's container from RibbonItem.Width only when it creates the container, so a built strip
         // keeps its first width. Re-inserting the item makes the ribbon create a new container (and window) at this one.
-        if (this._window is null || this._panel.Source is not { } source || source.Items.IndexOf(this) is not (>= 0 and var at))
+        if (!this._slots.All.Any() || this._panel.Source is not { } source || source.Items.IndexOf(this) is not (>= 0 and var at))
             return;
-        this.ReleaseWindow();
         source.Items.RemoveAt(at);
         source.Items.Insert(at, this);
     }
@@ -153,37 +150,47 @@ internal sealed class RibbonStripHost : RibbonHwnd {
 
     protected override HandleRef BuildWindowCore(HandleRef parent) {
         ObjectDisposedException.ThrowIf(this._removed, this);
-        this.ReleaseWindow();
-        var parameters = new HwndSourceParameters(this.Id) {
-            ParentWindow = parent.Handle, WindowStyle = ChildVisibleWindow,
-            Width = (int)this.Width, Height = StripHeight
-        };
-        var window = this._window = new HwndSource(parameters);
-        var layout = this._layout = new DockPanel { Height = StripHeight, Background = SystemColors.ControlBrush };
-        this._popupButton = new Button {
-            Content = "Open in pane", Height = 24, Padding = new Thickness(8, 0, 8, 0),
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
-            Visibility = Visibility.Hidden
-        };
-        this._popupButton.Click += this.OnPopupOpen;
-        this._anchor = new Border { Child = this._popupButton };
-        layout.Children.Add(this._anchor);
-        window.RootVisual = layout;
-        AddLeadingControl(layout, this._leadingControl);
-        this.UpdatePage();
-        // The ribbon attaches its host for this window after this returns.
+        var slot = this._slots.Build(parent.Handle, this.Id, (int)this.Width, this.OnPopupOpen);
+        slot.Button.IsVisibleChanged += (_, args) =>
+            Log.Information("Toolbar pane button for {Tier} slot {Slot}: visible={Visible}; popup={Popup}",
+                this._tier, slot.Handle, args.NewValue, slot.InPopup(this._owner.MainWindowHandle));
+        // AdWindows associates its HwndHost with the handle after BuildWindowCore returns.
         this._owner.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => {
-            if (this._window != window || this._visibility is not null || ComponentManager.Ribbon is not { } ribbon) return;
-            this._visibility = RibbonHwndVisibility.Adopt(ribbon, window.Handle);
+            if (!this._slots.All.Contains(slot)) return;
+            var source = HwndSource.FromHwnd(parent.Handle);
+            var root = source?.RootVisual ?? ComponentManager.Ribbon;
+            if (root is not null)
+                slot.VisibilityFix = RibbonHwndVisibility.Adopt(root, slot.Handle, this._slots.QueueChanged,
+                    () => this.RetireSlot(slot.Handle));
             this.ApplyTheme();
+            this._slots.QueueChanged();
         });
-        return new HandleRef(this, window.Handle);
+        return new HandleRef(this, slot.Handle);
     }
 
-    // Revit's ribbon panel brush follows its theme; re-read it after a theme change.
+    private void BindCurrentSlot() {
+        if (this._removed) return;
+        var frame = this._owner.MainWindowHandle;
+        var slot = this._slots.Current(frame);
+        var popup = slot?.InPopup(frame) == true;
+        if (slot != this._slot || popup != this._slotInPopup) {
+            var previous = this._slot;
+            if (this._leadingControl is { } leading) previous?.Layout.Children.Remove(leading);
+            if (slot is not null) AddLeadingControl(slot.Layout, this._leadingControl);
+            if (previous is not null) previous.Button.Visibility = Visibility.Hidden;
+            this._slot = slot;
+            this._slotInPopup = popup;
+            Log.Information("Toolbar anchor {Binding} for {Tier}: {PreviousSlot} -> {Slot}; popup={Popup}",
+                slot is null ? "unbind" : previous is null ? "bind" : "rebind",
+                this._tier, previous?.Handle ?? 0, slot?.Handle ?? 0, popup);
+            this.ApplyTheme();
+            this.UpdatePage();
+        }
+    }
+
     internal void ApplyTheme() {
-        if (this._visibility?.PanelBackground() is not { } background || this._layout is not { } layout) return;
-        layout.Background = background;
+        if (this._slot is not { } slot || slot.VisibilityFix?.PanelBackground() is not { } background) return;
+        slot.Layout.Background = background;
         if (this._overlay is { } overlay) overlay.Background = background;
     }
 
@@ -199,14 +206,21 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             this.ReleasePage();
             return;
         }
-        if (this._window is not { } slot || this._anchor is not { } anchor ||
-            this._owner.MainWindowHandle == 0) return;
+        if (this._slot is not { } slot || this._owner.MainWindowHandle == 0) {
+            this._overlay?.AnchorTo(null, null);
+            return;
+        }
+        this.ShowPopupButton(this._slotInPopup);
+        if (this._slotInPopup) {
+            this._overlay?.AnchorTo(null, null);
+            return;
+        }
         if (this._overlay is null) {
             var page = new ToolbarPageView(this._owner, this._tier);
             try {
                 this._overlay = new StripOverlay(this._owner.MainWindowHandle, page, this.RibbonVisible, this.CanLift,
-                    error => Log.Warning(error, "Could not place the toolbar Page"), this.ShowPopupButton) {
-                    Background = this._layout?.Background
+                    error => Log.Warning(error, "Could not place the toolbar Page")) {
+                    Background = slot.Layout.Background
                 };
             } catch (Exception error) {
                 page.Dispose();
@@ -222,7 +236,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             page.IsEnabledChanged += this.OnPageAvailabilityChanged;
             page.LostFocus += this.OnPageLostFocus;
         }
-        this._overlay.AnchorTo(slot, anchor);
+        this._overlay.AnchorTo(slot.Window, slot.Anchor);
         this._page!.Navigate(destination);
     }
 
@@ -254,13 +268,13 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     }
 
     private void ShowPopupButton(bool show) {
-        if (this._popupButton is { } button)
+        if (this._slot?.Button is { } button)
             button.Visibility = show && this._destination is not null ? Visibility.Visible : Visibility.Hidden;
         if (show) this._focus?.Cancel();
     }
 
     private async void OnPopupOpen(object sender, RoutedEventArgs args) {
-        if (this._popupButton is not { IsVisible: true, IsEnabled: true } ||
+        if (this._slot?.Button is not { IsVisible: true, IsEnabled: true } button || !ReferenceEquals(button, sender) ||
             this._destination is not { } destination) return;
         await this.OpenPaneAsync(destination,
             () => ToolbarPageNavigation.MatchesDestination(this._destination, destination));
@@ -314,22 +328,11 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         }
     }
 
-    protected override void DestroyWindowCore(HandleRef window) {
-        if (this._window?.Handle == window.Handle) this.ReleaseWindow();
-    }
+    protected override void DestroyWindowCore(HandleRef window) => this.RetireSlot(window.Handle);
 
-    private void ReleaseWindow() {
-        var window = this._window;
-        this._window = null;
-        this._visibility?.Dispose();
-        this._visibility = null;
-        this._overlay?.AnchorTo(null, null);
-        this._anchor = null;
-        if (this._popupButton is { } button) button.Click -= this.OnPopupOpen;
-        this._popupButton = null;
-        this._layout?.Children.Clear();
-        this._layout = null;
-        window?.Dispose();
+    private void RetireSlot(nint window) {
+        if (this._slot?.Handle == window) this._overlay?.AnchorTo(null, null);
+        this._slots.Destroy(window);
     }
 
     internal void Remove() {
@@ -338,8 +341,13 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         this._focus?.Cancel();
         this._tab?.Panels.Remove(this._panel);
         this._tab = null;
-        this.ReleaseWindow(); // Revit may defer DestroyWindowCore until the tab's visual unloads.
+        if (this._slot is { } slot)
+            Log.Information("Toolbar anchor {Binding} for {Tier}: {PreviousSlot} -> {Slot}; popup={Popup}",
+                "unbind", this._tier, slot.Handle, 0, false);
+        this._slot = null;
         this.ReleasePage();
+        // Revit may defer DestroyWindowCore until the tab's visual unloads.
+        foreach (var window in this._slots.All.Select(slot => slot.Handle).ToArray()) this._slots.Destroy(window);
         this._leadingControl = null;
         this._destination = null;
     }
