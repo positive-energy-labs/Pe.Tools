@@ -252,6 +252,33 @@ describe("<pe-do>", () => {
     await expect(run.settled).resolves.toMatchObject({ key, state: "succeeded" });
     expect((await event).detail).toMatchObject({ key, state: "succeeded" });
   });
+  // review-catalog-integ-4 #1: a non-editable form's field named isContentEditable must not keep the keyboard.
+  it("a non-editable form's shadowing field does not keep the keyboard after a run", async () => {
+    const key = "script:@witness/src/Witness.cs";
+    const { window, document, native } = page(async (url) => {
+      if (url.pathname === "/pe/capabilities") return Response.json({ capabilities: [row(key)] });
+      if (url.pathname === "/pages/todo/act")
+        return Response.json({
+          kind: "executed",
+          result: { kind: "receipt", receipt: { id: "r1", state: "running" } },
+        });
+      if (url.pathname === "/actions")
+        return Response.json([{ id: "r1", state: "succeeded", result: { status: "Succeeded" } }]);
+    });
+    targetStream(window);
+    document.body.innerHTML = `<pe-do key="${key}"></pe-do><form tabindex="0" contenteditable="false"><input name="isContentEditable"></form>`;
+    const element = document.querySelector<
+      HTMLElement & { press(): { settled: Promise<unknown> } }
+    >("pe-do")!;
+    await until(() => element.dataset.state === "ready");
+    const form = document.querySelector("form")!;
+    Object.defineProperty(form, "isContentEditable", { value: form.querySelector("input") });
+    Reflect.set(document, "hasFocus", () => true);
+    const run = element.press();
+    form.focus();
+    await expect(run.settled).resolves.toMatchObject({ key, state: "succeeded" });
+    expect(native).toEqual([{ kind: "pe.focus-return" }]);
+  });
   it("shows the host's refusal and an unknown key in words, without a second send", async () => {
     const { document, sent } = page((url) => {
       if (url.pathname === "/pe/capabilities")
