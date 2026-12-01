@@ -26,7 +26,14 @@ const quickCommandPopover = (window: { HTMLElement: { prototype: object } }) =>
   Reflect.set(window.HTMLElement.prototype, "togglePopover", function (force?: boolean) {
     return !!force;
   });
-function page(answer: Answer, { framed = false, html = "" } = {}) {
+function page(
+  answer: Answer,
+  {
+    framed = false,
+    html = "",
+    setup = (_window: Window) => {},
+  }: { framed?: boolean; html?: string; setup?: (window: Window) => void } = {},
+) {
   const dom = new JSDOM(`<!doctype html><body>${html}</body>`, {
     url: "http://127.0.0.1:5180/pages/todo/",
     runScripts: "outside-only",
@@ -67,6 +74,7 @@ function page(answer: Answer, { framed = false, html = "" } = {}) {
     __frame: own,
     open: (href: string) => opened.push(href),
   });
+  setup(window as unknown as Window);
   window.eval(`((window) => {${pageLibrary("/pages/pe.js")!}})(window.__frame)`);
   return { window, document: window.document, sent, native, parent, opened };
 }
@@ -276,6 +284,49 @@ describe("<pe-do>", () => {
     Reflect.set(document, "hasFocus", () => true);
     const run = element.press();
     form.focus();
+    await expect(run.settled).resolves.toMatchObject({ key, state: "succeeded" });
+    expect(native).toEqual([{ kind: "pe.focus-return" }]);
+  });
+  // review-catalog-integ-5 #1: the HTMLElement getter throws on SVG; a non-HTML element is never editable.
+  it("an SVG marked contenteditable does not stop the keyboard returning after a run", async () => {
+    const key = "script:@witness/src/Witness.cs";
+    const { window, document, native } = page(
+      async (url) => {
+        if (url.pathname === "/pe/capabilities") return Response.json({ capabilities: [row(key)] });
+        if (url.pathname === "/pages/todo/act")
+          return Response.json({
+            kind: "executed",
+            result: { kind: "receipt", receipt: { id: "r1", state: "running" } },
+          });
+        if (url.pathname === "/actions")
+          return Response.json([{ id: "r1", state: "succeeded", result: { status: "Succeeded" } }]);
+      },
+      {
+        // Like Chromium, before the runtime loads: the HTMLElement getter refuses a non-HTML receiver.
+        setup: (w) => {
+          const proto = (w as unknown as { HTMLElement: typeof HTMLElement }).HTMLElement;
+          const getter = Object.getOwnPropertyDescriptor(proto.prototype, "isContentEditable");
+          Object.defineProperty(proto.prototype, "isContentEditable", {
+            configurable: true,
+            get() {
+              if (!(this instanceof proto)) throw new TypeError("Illegal invocation");
+              return getter?.get?.call(this) ?? false;
+            },
+          });
+        },
+      },
+    );
+    targetStream(window);
+    document.body.innerHTML = `<pe-do key="${key}"></pe-do><svg tabindex="0" contenteditable="false"></svg>`;
+    const element = document.querySelector<
+      HTMLElement & { press(): { settled: Promise<unknown> } }
+    >("pe-do")!;
+    await until(() => element.dataset.state === "ready");
+    const svg = document.querySelector("svg")!;
+
+    Reflect.set(document, "hasFocus", () => true);
+    const run = element.press();
+    (svg as unknown as HTMLElement).focus();
     await expect(run.settled).resolves.toMatchObject({ key, state: "succeeded" });
     expect(native).toEqual([{ kind: "pe.focus-return" }]);
   });

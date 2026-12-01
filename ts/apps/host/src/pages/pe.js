@@ -853,10 +853,8 @@
     /^(?:text|search|email|url|tel|password|number|date|datetime-local|month|week|time)$/;
   // The platform's methods, never the node's own properties: a form's named controls shadow them
   // (`<input name="closest">`), and an element adopted from another frame fails this realm's instanceof.
-  const editable =
-    typeof HTMLElement === "undefined"
-      ? undefined
-      : Object.getOwnPropertyDescriptor(HTMLElement.prototype, "isContentEditable")?.get;
+  const editable = (el) =>
+    Object.getOwnPropertyDescriptor(HTMLElement.prototype, "isContentEditable")?.get?.call(el);
   const keepsFocus = (node) => {
     let el;
     try {
@@ -872,7 +870,12 @@
     if (is("label")) return keepsFocus(el.control);
     if (is("input")) return TYPED.test(el.type);
     // The getter, not `el.isContentEditable`: on a form a field named isContentEditable would answer.
-    return is("[contenteditable]") ? !!editable?.call(el) : true;
+    if (!is("[contenteditable]")) return true;
+    try {
+      return !!editable(el);
+    } catch {
+      return false; // not an HTML element (SVG): never editable
+    }
   };
   /** Hand the keyboard back to the host's drawing window, when one is listening. */
   pe.focusReturn = () => {
