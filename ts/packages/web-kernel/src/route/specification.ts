@@ -10,6 +10,8 @@ import type { Goal, PictureScope, PictureSlot, SheetSlot } from "@pe/agent-contr
 import type { SubjectRefCode } from "@pe/agent-contracts/subject-ref";
 import type { Publication } from "@pe/agent-contracts/value";
 import type { z } from "zod";
+import type { NavigateOptions } from "@tanstack/react-router";
+import type { LucideIcon } from "lucide-react";
 import type { Body, BodyKind } from "./body.ts";
 import type { HostRead, ScopedPageField, TargetFocus } from "@pe/agent-contracts/route";
 import type {
@@ -23,6 +25,16 @@ import type {
   RunVerb,
   VerbDecl,
 } from "./typed-route.ts";
+
+/** A browser-only move to an address: it never reaches the host, so it is no verb. Navigation
+ * leaves every pane as it was; `reveals` names the one pane of this route the destination needs
+ * in view, which unfolds if folded (over the person's own fold) while the fit decides what yields. */
+export type PaneLink = { label: string; icon: LucideIcon; to: NavigateOptions; reveals?: string };
+/** A pane slot holds a verb the route declared (one press, so never a reviewed verb: a review
+ * draws where its plan reads, on the band or in a body) or a link. */
+export type PaneSlotItem<V> =
+  | ({ [K in keyof V]: V[K] extends { plan: object } ? never : K }[keyof V] & string)
+  | PaneLink;
 
 /** What a review says: one sentence, or a sentence over its rows and cells (`presentationSchema` decodes it). */
 export type Presentation =
@@ -187,6 +199,12 @@ export type Specification<
       read?: Reads[K];
       /** The verbs this pane's body draws. A verb is on the band or in exactly one pane. */
       verbs?: readonly (keyof NoInfer<V> & string)[];
+      /** What the kit draws outside the body, in order: in the pane's head and at its foot, and on
+       * its folded rail. A verb here is placed here, so it is on no band and in no other pane. */
+      slots?: {
+        head?: readonly PaneSlotItem<NoInfer<V>>[];
+        foot?: readonly PaneSlotItem<NoInfer<V>>[];
+      };
       bindings?(
         ctx: DrawContext<
           ReadData<Reads[K]>,

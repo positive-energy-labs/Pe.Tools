@@ -1,18 +1,19 @@
-import type { AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
-import type { AgentModels } from "@pe/agent-contracts/pea-session";
 import { Cache, Effect, Option, Schema } from "effect";
-import type { InferenceCredential } from "../t3-provider-homes.ts";
 
-type GatewayReading = NonNullable<AgentSettingsSnapshot["gatewayModels"]>;
+export type GatewayReading = {
+  gateway: string;
+  models: readonly {
+    id: string;
+    providerId?: string;
+    requiresClientAuth?: boolean;
+    locked?: boolean | "malformed";
+    endpoints?: readonly string[];
+  }[];
+};
 
 export type GatewayModelRoute = {
   endpoint: "/v1/responses" | "/v1/messages";
-  credential: InferenceCredential;
-};
-
-export type AppliedGatewayCatalog = {
-  routes: ReadonlyMap<string, GatewayModelRoute>;
-  read: Effect.Effect<GatewayReading | undefined>;
+  credential: "subscription" | "gateway-key";
 };
 
 const gatewayModelList = Schema.Struct({ data: Schema.Array(Schema.Unknown) });
@@ -128,61 +129,22 @@ export const makeGatewayModelReader = Effect.fn("GatewayModels.makeReader")(func
 
 export type GatewayModelReader = Effect.Success<ReturnType<typeof makeGatewayModelReader>>;
 
-function gatewayModelMatch(
+export function gatewayModelMatch(
   route: GatewayModelRoute,
   reading: GatewayReading | undefined,
   models?: ReadonlySet<string>,
-): ReadonlySet<string> | string {
-  if (!reading) return "The gateway did not answer the model-list request.";
+): ReadonlySet<string> | "gateway-unreachable" | "gateway-no-model" {
+  if (!reading) return "gateway-unreachable";
   const { endpoint, credential } = route;
-  if (credential === "none" || credential === "firm-key")
-    return "The applied credential cannot be used through the gateway.";
   const requiresClientAuth = credential !== "gateway-key";
-  const listed = models ? reading.models.filter(({ id }) => models.has(id)) : reading.models;
-  if (!listed.length) return "The gateway does not list the model.";
-  const supported = listed.filter((row) => row.endpoints?.includes(endpoint));
-  if (!supported.length)
-    return listed.some((row) => row.endpoints === undefined)
-      ? "The gateway model's supported endpoints are unknown."
-      : `The gateway does not list the model for ${endpoint}.`;
-  const matching = supported.filter((row) => row.requiresClientAuth === requiresClientAuth);
-  if (!matching.length)
-    return supported.some((row) => row.requiresClientAuth === undefined)
-      ? "The gateway model's sign-in requirement is unknown."
-      : requiresClientAuth
-        ? "The gateway lists no matching model that uses your credentials."
-        : "The gateway lists no matching model that works without signing in.";
-
-  // The observed gateway emits the flag only for locks (202 true, 0 false, 7 omitted
-  // on 2026-11-29). An omitted lock is eligible. Sign-in still requires an explicit value.
-  const unlocked = matching.filter((row) => row.locked === undefined || row.locked === false);
-  if (unlocked.length) return new Set(unlocked.map(({ id }) => id));
-  return matching.some((row) => row.locked === "malformed")
-    ? "The gateway model's lock flag is malformed."
-    : "The gateway has locked the model.";
-}
-
-export function gatewayModelRefusal(
-  route: GatewayModelRoute,
-  reading: GatewayReading | undefined,
-  models: ReadonlySet<string>,
-): string | undefined {
-  const match = gatewayModelMatch(route, reading, models);
-  return typeof match === "string" ? match : undefined;
-}
-
-export function offerGatewayModels(
-  models: AgentModels["models"],
-  routes: AppliedGatewayCatalog["routes"],
-  reading: GatewayReading | undefined,
-): AgentModels["models"] {
-  const matches = new Map(
-    [...routes].map(([instanceId, route]) => [instanceId, gatewayModelMatch(route, reading)]),
+  const matching = reading.models.filter(
+    (row) =>
+      (!models || models.has(row.id)) &&
+      row.endpoints?.includes(endpoint) &&
+      row.requiresClientAuth === requiresClientAuth &&
+      (row.locked === undefined || row.locked === false),
   );
-  return models.filter(({ instanceId, model }) => {
-    const match = matches.get(instanceId);
-    return match === undefined || (typeof match !== "string" && match.has(model));
-  });
+  return matching.length ? new Set(matching.map(({ id }) => id)) : "gateway-no-model";
 }
 
 // These prefixes identify the engines' own model families. A namespaced gateway id such

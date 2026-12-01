@@ -1,3 +1,4 @@
+import { LaneId } from "@pe/agent-contracts/pea-session";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -206,7 +207,10 @@ effectTest("Codex's exact T3 run and delegated root reach the receipt through ho
         ref: root.thread,
         title: "Fixture",
         lineage: { root: root.thread },
-        model: { provider: "codex", model: "fixture" },
+        model: {
+          lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" },
+          model: "fixture",
+        },
         delivery: { busy: true, run: later },
         items: [],
         children: [],

@@ -1,3 +1,4 @@
+import { LaneId } from "@pe/agent-contracts/pea-session";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -45,7 +46,10 @@ const view = (row: SessionRow, reason?: string, reply?: string) => {
     ref: row.ref,
     title: row.title,
     lineage: { root: row.ref },
-    model: { provider: "codex", model: "fixture" },
+    model: {
+      lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" },
+      model: "fixture",
+    },
     runs: [{ ref: run, phase: row.phase, ...(reason ? { reason } : {}) }],
     delivery: { busy: false },
     children: [],

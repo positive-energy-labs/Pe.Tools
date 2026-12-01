@@ -1,7 +1,8 @@
-import { randomBytes } from "node:crypto";
-import { delimiter, join } from "node:path";
+import { LaneChoice, LaneIdentity, type Lane, type LaneId } from "@pe/agent-contracts/pea-session";
+import { randomBytes, randomUUID } from "node:crypto";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { Effect, FileSystem, Option, Schema, Semaphore } from "effect";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { ChildProcessSpawner } from "effect/process";
 import { z } from "zod";
 import { resolveKey } from "@pe/host-contracts/shared-keys";
 import { homeKind, note, read, sha256Hex, stateKind, writeState } from "@pe/host-contracts/kinds";
@@ -10,13 +11,9 @@ import { productPathNames } from "@pe/host-contracts/contracts";
 import { T3_CONTEXT_SECRET_VARIABLE } from "@pe/runtime/context";
 import { hostOwnership, hostState } from "../host-ownership.ts";
 import { RunRegistry } from "../run-registry.ts";
-import {
-  inferenceCredential,
-  registerT3ProviderHomes,
-  type InferenceRoute,
-} from "../t3-provider-homes.ts";
+import { codexLaneArgs, laneKeyName, registerT3ProviderHomes } from "../t3-provider-homes.ts";
 import { openEngine } from "./engine.ts";
-import { builtInClaude, managedClaude } from "./provider-ids.ts";
+import { laneRoute, type LaneRoute } from "./lanes.ts";
 import { attachRunBinding } from "./run-binding.ts";
 import { nativeClaudeBin, withClaudeSetup } from "./claude-setup.ts";
 import { codexOnPath, resolveCodexBinary, withCodexSetup } from "./codex-setup.ts";
@@ -24,12 +21,13 @@ import { AgentSettingsRefusal } from "./agent-settings.ts";
 import {
   gatewayModelConfig,
   type GatewayModelReader,
-  type GatewayModelRoute,
+  type GatewayReading,
 } from "./gateway-models.ts";
-import { withNativeCodexAuth, type RuntimeProvider } from "./provider-wire.ts";
+import { withNativeCodexAuth } from "./provider-wire.ts";
 
 const providerSettings = Schema.Struct({
   providerInstances: Schema.Record(Schema.String, Schema.JsonObject),
+  projectSettingsOverrides: Schema.optionalKey(Schema.Record(Schema.String, Schema.JsonObject)),
 });
 
 function normalizeGateway(value: string) {
@@ -63,9 +61,15 @@ const firmGatewayKind = homeKind({
   place: () => "Firm inference gateway",
   segments: () => [productPathNames.homeSettingsDirectoryName, "agent-inference.json"],
 });
+export const defaultLaneKind = stateKind({
+  schema: z.custom<LaneChoice>(Schema.is(LaneChoice)),
+  place: () => "Default for new chats",
+  segments: () => ["agent-default-lane.json"],
+});
+
 class InferencePolicyFailure extends Schema.TaggedError<InferencePolicyFailure>()(
   "InferencePolicyFailure",
-  { operation: Schema.Literals(["read", "write"]), cause: Schema.Unknown },
+  { operation: Schema.Literals(["read", "write"]) },
 ) {}
 
 const inferencePolicy = (machine: ReturnType<typeof hostState>) => ({
@@ -88,7 +92,7 @@ const inferencePolicy = (machine: ReturnType<typeof hostState>) => ({
           firm: firm?.kind === "ok" ? normalizeGateway(firm.value.gateway)! : "",
         };
       },
-      catch: (cause) => new InferencePolicyFailure({ operation: "read", cause }),
+      catch: () => new InferencePolicyFailure({ operation: "read" }),
     }),
   setGateway: Effect.fn("InferencePolicy.setGateway")(function* (input: string) {
     const value = input.trim();
@@ -96,12 +100,29 @@ const inferencePolicy = (machine: ReturnType<typeof hostState>) => ({
     if (gateway === undefined) return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
     yield* Effect.try({
       try: () => writeState(gatewayOverrideKind.in(machine), JSON.stringify({ gateway })),
-      catch: (cause) => new InferencePolicyFailure({ operation: "write", cause }),
+      catch: () => new InferencePolicyFailure({ operation: "write" }),
     });
   }),
 });
 
-const personalEnvironment = Schema.decodeUnknownOption(
+const personalLanesKind = stateKind({
+  schema: z.object({ codex: z.string().uuid().optional(), claude: z.string().uuid().optional() }),
+  place: () => "Personal inference key references",
+  segments: () => ["agent-personal-lanes.json"],
+});
+
+const decodeObject = Schema.decodeUnknownOption(Schema.JsonObject);
+const asObject = (value: unknown) => Option.getOrUndefined(decodeObject(value)) ?? {};
+const engines = ["codex", "claude"] as const;
+const driverFor = { codex: "codex", claude: "claudeAgent" } as const;
+const managedInstance = (id: string) => /^pea-[a-f0-9]{60}$/.test(id);
+const decodeIdentity = Schema.decodeUnknownEffect(Schema.fromJsonString(LaneIdentity));
+const identityKind = stateKind<LaneIdentity, [string]>({
+  schema: z.custom<LaneIdentity>(Schema.is(LaneIdentity)),
+  place: () => "Chat engine history",
+  segments: (id: string) => ["t3", "provider-identities", id],
+});
+const instanceEnvironment = Schema.decodeUnknownOption(
   Schema.Array(
     Schema.Struct({
       name: Schema.String,
@@ -111,193 +132,70 @@ const personalEnvironment = Schema.decodeUnknownOption(
   ),
 );
 
-const hasPersonalKey = (instance: Schema.JsonObject | undefined, name: string) => {
-  const entries = personalEnvironment(instance?.environment);
-  return (
-    entries._tag === "Some" &&
-    entries.value.some(
-      (entry) => entry.name.toUpperCase() === name && (entry.valueRedacted || entry.value?.trim()),
-    )
-  );
-};
-
-const hasSubscription = (provider: RuntimeProvider | undefined) =>
-  provider?.auth.status === "authenticated" && provider.auth.type === "chatgpt";
-
-export type InferencePlan = {
-  codex: InferenceRoute;
-  claude: InferenceRoute;
-  codexMode: "managed" | "existing";
-};
-const samePlan = (a: InferencePlan, b: InferencePlan) =>
-  a.codex.gateway === b.codex.gateway &&
-  a.codex.credential === b.codex.credential &&
-  a.claude.gateway === b.claude.gateway &&
-  a.claude.credential === b.claude.credential &&
-  a.codexMode === b.codexMode;
-
 export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   hostBaseUrl: string,
   readGatewayModels: GatewayModelReader,
-  previous?: InferencePlan,
 ) {
   const machine = hostState();
   const runs = yield* RunRegistry;
   const fs = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const scope = yield* Effect.scope;
   const providerWrites = yield* Semaphore.make(1);
   const policy = inferencePolicy(machine);
   const baseDir = join(machine.state, "t3");
-  const sidecarData = join(baseDir, "userdata");
-  // T3 v0.1.13 hashes the driver and binding ID for its credential slot. Presence chooses
-  // the startup probe mode. Only the managed provider can confirm the saved login.
-  const managedDriver = "codex-chatgpt";
-  const managedSlot = `provider-auth-${sha256Hex(`${managedDriver.length}:${managedDriver}codex`)}.bin`;
-  const managedCredential = fs.exists(join(sidecarData, "secrets", managedSlot));
-  const openai = resolveKey(undefined, "openai.api-key", machine);
-  const anthropic = resolveKey(undefined, "anthropic.api-key", machine);
+  const sqliteRoot = resolve(baseDir, "lane-state");
+  const identityRoot = join(baseDir, "provider-identities");
   const exchangeSecret = randomBytes(32).toString("base64url");
-  // These are Pe-authored provider configuration homes. The sidecar database and runtime are foreign.
+  // Keep retired credentials in the filter while their old engine processes may still report.
+  const diagnosticSecrets = new Set([exchangeSecret]);
+  yield* fs.makeDirectory(identityRoot, { recursive: true });
+  const descriptions = yield* Effect.forEach(
+    (yield* fs.readDirectory(identityRoot)).filter(managedInstance),
+    (id) => fs.readFileString(join(identityRoot, id)).pipe(Effect.flatMap(decodeIdentity)),
+  );
   const codexHome = join(machine.state, "t3-provider-homes", "codex");
   const claudeHome = join(machine.state, "t3-provider-homes", "claude");
-  const gatewayUrl = Effect.map(policy.gateway(), ({ override, firm }) =>
-    override === "direct" ? "" : override || firm,
-  );
-  const codexNativeSubscription = fs.readFileString(join(codexHome, "auth.json")).pipe(
-    Effect.flatMap(
-      Schema.decodeUnknownEffect(
-        Schema.fromJsonString(
-          Schema.Struct({
-            auth_mode: Schema.optionalKey(Schema.String),
-            tokens: Schema.optionalKey(Schema.Struct({ access_token: Schema.NonEmptyString })),
-          }),
-        ),
-      ),
-    ),
-    Effect.map(
-      ({ auth_mode, tokens }) => !!tokens && (auth_mode === undefined || auth_mode === "chatgpt"),
-    ),
-    Effect.orElseSucceed(() => false),
-  );
-  const claudeSubscription = Effect.gen(function* () {
-    const native = join(nativeClaudeBin(), process.platform === "win32" ? "claude.exe" : "claude");
-    const binary = (yield* fs.exists(native)) ? native : "claude";
-    const env = Object.fromEntries(
-      Object.entries(process.env).filter(
-        ([key]) => !/^(ANTHROPIC_|CLAUDE_|OPENAI_|CODEX_)/i.test(key),
-      ),
-    );
-    const output = yield* spawner.string(
-      ChildProcess.make(binary, ["auth", "status", "--json"], {
-        env: { ...env, CLAUDE_CONFIG_DIR: claudeHome },
-        stdin: "ignore",
-        stderr: "ignore",
-      }),
-    );
-    const status = yield* Schema.decodeUnknownEffect(
-      Schema.fromJsonString(
-        Schema.Struct({
-          loggedIn: Schema.Boolean,
-          authMethod: Schema.String,
-        }),
-      ),
-    )(output);
-    return status.loggedIn && status.authMethod === "claude.ai";
-  }).pipe(
-    Effect.scoped,
-    Effect.timeout("4 seconds"),
-    Effect.orElseSucceed(() => false),
-  );
-  const plan = Effect.fn("InferencePolicy.plan")(function* (
-    instances: typeof providerSettings.Type.providerInstances,
-    providers: readonly RuntimeProvider[],
-    probeSavedManagedLogin: boolean,
-  ) {
-    const [gateway, nativeCodex, nativeClaude, managedSaved] = yield* Effect.all(
-      [gatewayUrl, codexNativeSubscription, claudeSubscription, managedCredential],
-      { concurrency: 4 },
-    );
-    const actual = providers.find((row) => row.instanceId === "codex");
-    const config = Schema.decodeUnknownOption(Schema.Struct({ setupMode: Schema.String }))(
-      instances.codex?.config,
-    );
-    const managed =
-      !gateway &&
-      ((probeSavedManagedLogin && managedSaved) ||
-        (config._tag === "Some" &&
-          config.value.setupMode === "managed" &&
-          (hasSubscription(actual) || (managedSaved && actual?.auth.status === "unknown"))));
-    const codex = inferenceCredential({
-      gateway,
-      subscription: nativeCodex || managed,
-      personalKey: hasPersonalKey(instances.codex, "OPENAI_API_KEY"),
-      firmKey: "value" in openai,
-    });
-    const claude = inferenceCredential({
-      gateway,
-      subscription: nativeClaude,
-      personalKey: hasPersonalKey(instances[managedClaude], "ANTHROPIC_API_KEY"),
-      firmKey: "value" in anthropic,
-    });
-    return {
-      codex: { gateway, credential: codex },
-      claude: { gateway, credential: claude },
-      codexMode:
-        !gateway && (managed || (!nativeCodex && codex === "none")) ? "managed" : "existing",
-    } satisfies InferencePlan;
-  });
-  const persisted = previous
-    ? undefined
-    : yield* fs
-        .readFileString(join(sidecarData, "settings.json"))
-        .pipe(
-          Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(providerSettings))),
-          Effect.option,
-        );
-  const applied =
-    previous ??
-    (yield* plan(persisted?._tag === "Some" ? persisted.value.providerInstances : {}, [], true));
   const peReleases = join(machine.state, "provider-tools", "codex", "releases");
   const resolveBinary = resolveCodexBinary(
     join(baseDir, "tools", "codex"),
     peReleases,
     codexOnPath().pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
   ).pipe(Effect.provideService(FileSystem.FileSystem, fs));
-  const initialCodex = applied.codexMode === "existing" ? yield* resolveBinary : undefined;
-  const providerHomes = yield* registerT3ProviderHomes({
+  const initialCodex = yield* resolveBinary;
+  let binaryPath = initialCodex?.path ?? "codex";
+  const homes = yield* registerT3ProviderHomes({
     codexHome,
     claudeHome,
-    codex: applied.codex,
-    claude: applied.claude,
     sourceRoot: hostOwnership.sourceRoot,
     hostBaseUrl,
   });
-  const gatewayCatalog = applied.codex.gateway
-    ? {
-        read: readGatewayModels(applied.codex.gateway),
-        routes: new Map<string, GatewayModelRoute>([
-          ["codex", { endpoint: "/v1/responses", credential: applied.codex.credential }],
-          [managedClaude, { endpoint: "/v1/messages", credential: applied.claude.credential }],
-        ]),
-      }
-    : undefined;
+  const direct = (engine: Lane["engine"]) =>
+    laneRoute(engine, { gateway: "", credential: "subscription" });
+  const defaultLane = defaultLaneKind.in(machine);
+  const savedDefault = yield* Effect.sync(() => read(defaultLane));
+  const personalLanes = personalLanesKind.in(machine);
+  const savedPersonal = yield* Effect.sync(() => read(personalLanes));
+  if (savedPersonal.kind !== "ok" && savedPersonal.kind !== "missing")
+    return yield* new InferencePolicyFailure({
+      operation: "read",
+    });
+  let personal = savedPersonal.kind === "ok" ? savedPersonal.value : {};
   const engine = yield* openEngine({
     baseDir,
+    lanes: [],
+    retiredLanes: descriptions,
+    diagnosticSecrets: () => diagnosticSecrets,
+    ...(savedDefault.kind === "ok" ? { defaultChoice: savedDefault.value } : {}),
+    saveDefault: (choice) =>
+      Effect.try({
+        try: () => writeState(defaultLane, JSON.stringify(choice)),
+        catch: () => new InferencePolicyFailure({ operation: "write" }),
+      }),
     workspaceRoot: machine.agent,
-    ...(gatewayCatalog ? { gatewayCatalog } : {}),
     env: {
-      CODEX_HOME: codexHome,
-      CLAUDE_CONFIG_DIR: claudeHome,
       PATH: [process.env.PATH, nativeClaudeBin()].filter(Boolean).join(delimiter),
       [T3_CONTEXT_SECRET_VARIABLE]: exchangeSecret,
-      ...(!applied.codex.gateway && applied.codex.credential === "firm-key" && "value" in openai
-        ? { OPENAI_API_KEY: openai.value }
-        : {}),
-      ...(!applied.claude.gateway &&
-      applied.claude.credential === "firm-key" &&
-      "value" in anthropic
-        ? { ANTHROPIC_API_KEY: anthropic.value }
-        : {}),
     },
     bindRuns: (feed) =>
       attachRunBinding(feed, exchangeSecret, (thread) =>
@@ -322,167 +220,307 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     engine.settings
       .getSettings()
       .pipe(Effect.flatMap(Schema.decodeUnknownEffect(providerSettings)));
-  const instanceConfig = Schema.decodeUnknownOption(Schema.JsonObject);
-  const configOf = (instance: Schema.JsonObject | undefined) =>
-    Option.getOrUndefined(instanceConfig(instance?.config)) ?? {};
-  const { providerInstances } = yield* readSettings();
-  const readAppliedModels = gatewayCatalog?.read ?? Effect.succeed(undefined);
-  const builtIn = providerInstances[builtInClaude];
-  // T3 uses enabled instances for driver-based child delegation, independent of Pea's catalog.
-  if (builtIn?.enabled !== false) {
-    yield* engine.settings.updateSettings({
+  const writeInstance = (instanceId: string, instance: Schema.JsonObject & { driver: string }) =>
+    engine.settings.updateSettings({
       patch: {},
-      providerInstanceMutation: {
-        operation: "upsert",
-        instanceId: builtInClaude,
-        instance: { ...builtIn, driver: builtInClaude, enabled: false },
-      },
+      providerInstanceMutation: { operation: "upsert", instanceId, instance },
     });
-  }
-  const configureCodex = Effect.fn("InferencePolicy.configureCodex")(function* (
-    codex: Schema.JsonObject | undefined,
-    binaryPath: string | undefined,
-  ) {
-    const existingConfig = configOf(codex);
-    const configured = gatewayModelConfig(
-      existingConfig,
-      gatewayCatalog?.routes.get("codex"),
-      yield* readAppliedModels,
-    );
-    if (
-      existingConfig.setupMode === applied.codexMode &&
-      existingConfig.homePath === codexHome &&
-      configured === existingConfig &&
-      (binaryPath === undefined || existingConfig.binaryPath === binaryPath)
-    )
-      return;
-    yield* engine.settings.updateSettings({
+  const removeInstance = (instanceId: string) =>
+    engine.settings.updateSettings({
       patch: {},
-      providerInstanceMutation: {
-        operation: "upsert",
-        instanceId: "codex",
-        instance: {
-          ...codex,
-          driver: "codex",
-          config: {
-            ...configured,
-            setupMode: applied.codexMode,
-            homePath: codexHome,
-            ...(binaryPath ? { binaryPath } : {}),
-          },
-        },
-      },
+      providerInstanceMutation: { operation: "remove", instanceId },
     });
-  });
-  yield* configureCodex(
-    providerInstances.codex,
-    applied.codexMode === "existing" ? (initialCodex?.path ?? "codex") : undefined,
-  );
-  const claude = providerInstances[managedClaude];
-  const existingClaude = configOf(claude);
-  const configuredClaude = gatewayModelConfig(
-    existingClaude,
-    gatewayCatalog?.routes.get(managedClaude),
-    yield* readAppliedModels,
-  );
-  // The native MCP configuration and posture are Pe-owned. Keep them on a dedicated instance and
-  // rewrite its launch args when a newer host changes them; other fields stay the person's.
-  if (
-    claude?.displayName !== "Claude" ||
-    existingClaude.homePath !== claudeHome ||
-    configuredClaude !== existingClaude ||
-    existingClaude.launchArgs !== providerHomes.claudeLaunchArgs
-  ) {
-    yield* engine.settings.updateSettings({
-      patch: {},
-      providerInstanceMutation: {
-        operation: "upsert",
-        instanceId: managedClaude,
-        instance: {
-          ...claude,
-          displayName: "Claude",
-          driver: "claudeAgent",
-          config: {
-            ...configuredClaude,
-            homePath: claudeHome,
-            launchArgs: providerHomes.claudeLaunchArgs,
-          },
-        },
-      },
-    });
-  }
-  const claudeProviders = yield* withClaudeSetup(engine.providers, managedClaude, claudeHome);
-  let providers = claudeProviders;
-  if (applied.codexMode === "existing") {
-    const setup = yield* withCodexSetup(
-      claudeProviders,
-      peReleases,
-      initialCodex,
-      resolveBinary,
-      providerWrites,
-      (path) =>
-        readSettings().pipe(
-          Effect.flatMap(({ providerInstances }) => configureCodex(providerInstances.codex, path)),
-        ),
+  const refresh = (entry: LaneRoute) =>
+    engine.providers.act(
+      { kind: "refresh-provider", instanceId: entry.instanceId },
+      driverFor[entry.lane.engine],
     );
-    providers = setup.providers(yield* withNativeCodexAuth(claudeProviders, codexHome, setup.path));
-  }
-  let next: InferencePlan | undefined;
-  const reconcile = Effect.fn("InferencePolicy.reconcile")(function* () {
-    const [{ providerInstances }, statuses] = yield* Effect.all(
-      [readSettings(), providers.list()],
-      { concurrency: 2 },
-    );
-    const desired = yield* plan(providerInstances, statuses, Boolean(applied.codex.gateway));
-    next = samePlan(applied, desired) ? undefined : desired;
-    if (next) return { kind: "route" as const, plan: next };
-    if (!gatewayCatalog) return;
 
-    const reading = yield* gatewayCatalog.read;
-    const modelChanges = [...gatewayCatalog.routes].filter(([id, route]) => {
-      const config = configOf(providerInstances[id]);
-      return gatewayModelConfig(config, route, reading) !== config;
-    });
-    if (!modelChanges.length) return;
-    return {
-      kind: "models" as const,
-      apply: providerWrites.withPermitsIfAvailable(1)(
-        Effect.gen(function* () {
-          const { providerInstances } = yield* readSettings();
-          for (const [id, route] of modelChanges) {
-            const instance = providerInstances[id];
-            if (typeof instance?.driver !== "string") continue;
-            const config = configOf(instance);
-            const configured = gatewayModelConfig(config, route, reading);
-            if (configured === config) continue;
-            yield* engine.settings.updateSettings({
-              patch: {},
-              providerInstanceMutation: {
-                operation: "upsert",
-                instanceId: id,
-                instance: { ...instance, driver: instance.driver, config: configured },
-              },
-            });
+  const configure = Effect.fn("InferencePolicy.configure")(function* (
+    entry: LaneRoute,
+    saved: Schema.JsonObject | undefined,
+    key?: string,
+  ) {
+    const { lane, route, instanceId } = entry;
+    const identity = identityKind.in(machine, instanceId);
+    if (!(yield* fs.exists(identity.path)))
+      yield* Effect.try({
+        try: () => writeState(identity, JSON.stringify(lane)),
+        catch: () => new InferencePolicyFailure({ operation: "write" }),
+      });
+    if (key) diagnosticSecrets.add(key);
+    const isCodex = lane.engine === "codex";
+    const config = gatewayModelConfig(
+      {
+        ...asObject(saved?.config),
+        ...(isCodex
+          ? {
+              setupMode: "existing",
+              homePath: codexHome,
+              binaryPath,
+              launchArgs: codexLaneArgs(route),
+            }
+          : { homePath: claudeHome, launchArgs: homes.claudeLaunchArgs(route.gateway) }),
+      },
+      entry.gatewayRoute,
+      entry.reading,
+    );
+    if (saved && JSON.stringify(config) === JSON.stringify(saved.config) && key === undefined)
+      return false;
+    const sqliteHome = join(sqliteRoot, instanceId);
+    if (isCodex) yield* fs.makeDirectory(sqliteHome, { recursive: true });
+    const env = {
+      ...(isCodex ? { CODEX_SQLITE_HOME: sqliteHome } : {}),
+      ...(!isCodex && route.gateway ? { ANTHROPIC_BASE_URL: route.gateway } : {}),
+      ...(!isCodex && lane.pays === "gateway-key"
+        ? {
+            ANTHROPIC_AUTH_TOKEN: "x",
+            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
           }
-        }),
-      ),
+        : {}),
     };
+    yield* writeInstance(instanceId, {
+      driver: driverFor[lane.engine],
+      displayName: typeof saved?.displayName === "string" ? saved.displayName : lane.label,
+      config,
+      enabled: !entry.missingKey && saved?.enabled !== false,
+      environment:
+        key !== undefined || !saved
+          ? [
+              ...Object.entries(env).map(([name, value]) => ({ name, value })),
+              ...(key !== undefined
+                ? [{ name: laneKeyName[lane.engine], value: key, sensitive: true }]
+                : []),
+            ]
+          : (saved.environment ?? []),
+    });
+    return true;
   });
+
+  // The pin evaluates per-project settings after the global instance switch. Pe owns both.
+  const disableUnmanaged = Effect.fn("InferencePolicy.disableUnmanaged")(function* (
+    providerInstances: typeof providerSettings.Type.providerInstances,
+    projectSettingsOverrides: typeof providerSettings.Type.projectSettingsOverrides,
+    accepted: ReadonlySet<string>,
+  ) {
+    for (const [id, instance] of Object.entries<Schema.JsonObject>({
+      codex: { driver: "codex" },
+      claudeAgent: { driver: "claudeAgent" },
+      ...providerInstances,
+    })) {
+      if (!accepted.has(id) && instance.enabled !== false && typeof instance.driver === "string")
+        yield* writeInstance(id, { ...instance, driver: instance.driver, enabled: false });
+    }
+    const disabledOverrides = Object.fromEntries(
+      Object.entries(projectSettingsOverrides ?? {}).flatMap(([projectId, project]) => {
+        const overrides = asObject(project.providerInstances);
+        const disabled = Object.entries(overrides).flatMap(([id, value]) => {
+          const override = asObject(value);
+          return !accepted.has(id) && override.enabled === true
+            ? [[id, { ...override, enabled: false }]]
+            : [];
+        });
+        return disabled.length
+          ? [
+              [
+                projectId,
+                {
+                  ...project,
+                  providerInstances: { ...overrides, ...Object.fromEntries(disabled) },
+                },
+              ],
+            ]
+          : [];
+      }),
+    );
+    if (Object.keys(disabledOverrides).length)
+      yield* engine.settings.updateSettings({
+        patch: { projectSettingsOverrides: disabledOverrides },
+      });
+  });
+
+  const lastCatalog = new Map<string, GatewayReading>();
+  const reconcileLanes = Effect.fn("InferencePolicy.reconcile")(function* (refreshNew?: LaneId) {
+    const { providerInstances, projectSettingsOverrides } = yield* readSettings();
+    const { override, firm } = yield* policy.gateway();
+    const preferred = override === "direct" ? "" : override || firm;
+    const gateways = [...new Set([preferred, firm].filter(Boolean))];
+    for (const address of lastCatalog.keys()) {
+      if (!gateways.includes(address)) lastCatalog.delete(address);
+    }
+    const readings = yield* Effect.forEach(gateways, readGatewayModels, { concurrency: 2 });
+    const gatewayLanes = gateways.flatMap((gateway, index) => {
+      const reading = readings[index];
+      if (reading) lastCatalog.set(gateway, reading);
+      const known = reading ?? lastCatalog.get(gateway);
+      return engines.flatMap((kind) =>
+        (["subscription", "gateway-key"] as const).flatMap((credential) => {
+          const entry = laneRoute(kind, { gateway, credential });
+          return known?.models.some(
+            (row) =>
+              row.endpoints?.includes(entry.gatewayRoute!.endpoint) &&
+              row.requiresClientAuth === (credential === "subscription"),
+          )
+            ? [{ ...entry, ...(reading ? { reading } : {}) }]
+            : [];
+        }),
+      );
+    });
+    const firmKeys = new Map<string, string>();
+    const wanted = [
+      ...gatewayLanes.filter(
+        ({ route }) => route.gateway === preferred && route.credential === "subscription",
+      ),
+      ...engines.map(direct),
+      ...engines.map((kind) => {
+        const entry = laneRoute(kind, { gateway: "", credential: "personal-key" }, personal[kind]);
+        const env = Option.getOrUndefined(
+          instanceEnvironment(providerInstances[entry.instanceId]?.environment),
+        );
+        return env?.some(
+          ({ name, value, valueRedacted }) =>
+            name === laneKeyName[kind] && (value || valueRedacted),
+        )
+          ? entry
+          : laneRoute(kind, { gateway: "", credential: "personal-key" });
+      }),
+      ...gatewayLanes.filter(
+        ({ route }) => route.gateway === preferred && route.credential === "gateway-key",
+      ),
+      ...engines.map((kind) => {
+        const key = resolveKey(
+          undefined,
+          kind === "codex" ? "openai.api-key" : "anthropic.api-key",
+          machine,
+        );
+        const value = "value" in key ? key.value : undefined;
+        const entry = laneRoute(
+          kind,
+          { gateway: "", credential: "firm-key" },
+          value ? sha256Hex(JSON.stringify([firmHome().root, value])) : undefined,
+        );
+        if (value) {
+          firmKeys.set(entry.instanceId, value);
+          diagnosticSecrets.add(value);
+        }
+        return entry;
+      }),
+      ...gatewayLanes.filter(({ route }) => route.gateway !== preferred),
+    ];
+    const prior = engine.providers.lanes();
+    const accepted = new Set<string>(wanted.map(({ instanceId }) => instanceId));
+    const kept = prior.filter(({ instanceId }) => accepted.has(instanceId));
+    if (kept.length !== prior.length) engine.replaceLanes(kept);
+
+    const privateHomes = (yield* fs.exists(sqliteRoot)) ? yield* fs.readDirectory(sqliteRoot) : [];
+    const retiring = [...new Set([...Object.keys(providerInstances), ...privateHomes])].filter(
+      (id) => managedInstance(id) && !accepted.has(id),
+    );
+    const active = retiring.length ? yield* engine.activeInstances() : undefined;
+    // An instance carrying admitted work belongs to the wanted set until that work drains.
+    const draining = retiring.filter((id) => !active || active.has(id));
+    yield* disableUnmanaged(
+      providerInstances,
+      projectSettingsOverrides,
+      new Set([...accepted, ...draining]),
+    );
+    for (const id of retiring) {
+      if (draining.includes(id)) continue;
+      if (Object.hasOwn(providerInstances, id)) yield* removeInstance(id);
+      const privateHome = resolve(sqliteRoot, id);
+      if (dirname(privateHome) === sqliteRoot)
+        yield* fs.remove(privateHome, { recursive: true, force: true });
+    }
+    const added: LaneRoute[] = [];
+    for (const entry of wanted) {
+      const saved = providerInstances[entry.instanceId];
+      const changed = yield* configure(
+        entry,
+        saved,
+        saved ? undefined : firmKeys.get(entry.instanceId),
+      );
+      if (
+        (changed ||
+          entry.instanceId === refreshNew ||
+          !prior.some(({ instanceId }) => instanceId === entry.instanceId)) &&
+        !entry.missingKey &&
+        saved?.enabled !== false
+      )
+        added.push(entry);
+    }
+    if (added.length || JSON.stringify(wanted) !== JSON.stringify(prior))
+      engine.replaceLanes(
+        wanted,
+        added.map(({ instanceId }) => instanceId),
+      );
+    if (added.length)
+      yield* Effect.forEach(added, (lane) => refresh(lane).pipe(Effect.ignore), {
+        concurrency: 3,
+      }).pipe(Effect.forkIn(scope));
+  });
+  yield* reconcileLanes();
+  const claudeProviders = yield* withClaudeSetup(
+    engine.providers,
+    direct("claude").instanceId,
+    claudeHome,
+  );
+  const codexSetup = yield* withCodexSetup(
+    claudeProviders,
+    direct("codex").instanceId,
+    peReleases,
+    initialCodex,
+    resolveBinary,
+    providerWrites,
+    (path) => {
+      binaryPath = path;
+      return reconcileLanes();
+    },
+  );
+  const providers = codexSetup.providers(
+    yield* withNativeCodexAuth(
+      claudeProviders,
+      direct("codex").instanceId,
+      codexHome,
+      codexSetup.path,
+    ),
+  );
+  const setKey = Effect.fn("InferencePolicy.setKey")(function* (lane: LaneRoute, key?: string) {
+    if (lane.lane.pays !== "personal-key")
+      return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
+    const kind = lane.lane.engine;
+    const value = key?.trim();
+    const revision = value ? randomUUID() : undefined;
+    const replacement = value
+      ? laneRoute(kind, { gateway: "", credential: "personal-key" }, revision)
+      : undefined;
+    if (replacement && value) {
+      yield* configure(replacement, undefined, value);
+    }
+    const next = { ...personal, [kind]: revision };
+    yield* Effect.try({
+      try: () => writeState(personalLanes, JSON.stringify(next)),
+      catch: () => new InferencePolicyFailure({ operation: "write" }),
+    });
+    personal = next;
+    yield* reconcileLanes(replacement?.instanceId);
+  });
+
   return {
     ...engine,
-    reconcile,
+    reconcile: () => providerWrites.withPermitsIfAvailable(1)(reconcileLanes()),
     providers: {
       ...providers,
+      lanes: engine.providers.lanes,
+      forgetSend: engine.providers.forgetSend,
+      diagnostics: engine.providers.diagnostics,
       providerWrites,
-      codexHome,
       inference: {
-        ...policy,
-        applied: (id: string) =>
-          id === "codex" ? applied.codex : id === managedClaude ? applied.claude : undefined,
-        pending: () => next !== undefined,
-        ...(engine.gatewayModelReasons
-          ? { modelUnavailableReasons: engine.gatewayModelReasons }
-          : {}),
+        gateway: policy.gateway,
+        setGateway: (value: string) =>
+          providerWrites.withPermit(
+            policy.setGateway(value).pipe(Effect.andThen(reconcileLanes())),
+          ),
+        setKey,
       },
     },
   };

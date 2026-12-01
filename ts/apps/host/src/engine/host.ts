@@ -5,11 +5,11 @@ import {
   type ReadingFrame,
   type ReadingRequest,
 } from "@pe/agent-contracts";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, type SchemaAST } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import {
-  AgentModels,
+  Lanes,
   CancelInput,
   CancelOutcome,
   ComposerCommands,
@@ -64,7 +64,7 @@ function sessionSnapshot(key: string, snapshot: SessionView) {
   const budget = READING_MAX_FRAME_BYTES - jsonBytes({ kind: "snapshot", key, value }) - 256;
   return { ...value, ...recentItems(snapshot.items, snapshot.items.length, budget) };
 }
-const encodeModels = Schema.encodeSync(AgentModels);
+const encodeLanes = Schema.encodeSync(Lanes);
 const encodeCommands = Schema.encodeSync(ComposerCommands);
 
 export function observeEngine(
@@ -75,7 +75,7 @@ export function observeEngine(
   if (
     request.kind !== "agent-sessions" &&
     request.kind !== "agent-session" &&
-    request.kind !== "agent-models" &&
+    request.kind !== "agent-lanes" &&
     request.kind !== "agent-composer-commands"
   )
     return;
@@ -92,16 +92,16 @@ export function observeEngine(
           : { key, kind: "snapshot", value: encodeRoster(result) },
       ),
     );
-  if (request.kind === "agent-models")
-    return engine.observeModels((result) =>
+  if (request.kind === "agent-lanes")
+    return engine.observeLanes((result) =>
       publish(
         "error" in result
           ? { key, kind: "failure", error: result.error }
-          : { key, kind: "snapshot", value: encodeModels(result) },
+          : { key, kind: "snapshot", value: encodeLanes(result) },
       ),
     );
   if (request.kind === "agent-composer-commands")
-    return engine.observeCommands(request.instanceId, (result) =>
+    return engine.observeCommands(request.lane, (result) =>
       publish(
         "error" in result
           ? { key, kind: "failure", error: result.error }
@@ -110,6 +110,7 @@ export function observeEngine(
     );
   return engine.observeSession(request.session, (result) => {
     if ("error" in result) return publish({ key, kind: "failure", error: result.error });
+    if ("missing" in result) return publish({ key, kind: "snapshot", value: null });
     if ("snapshot" in result)
       return publish({ key, kind: "snapshot", value: sessionSnapshot(key, result.snapshot) });
     const frame = { key, kind: "event", value: encodeItem(result) } as const;
@@ -119,8 +120,11 @@ export function observeEngine(
   });
 }
 
-const decodeBody = <A>(codec: Schema.ConstraintDecoder<A, never>) =>
-  HttpServerRequest.schemaBodyJson(codec).pipe(
+const decodeBody = <A>(
+  codec: Schema.ConstraintDecoder<A, never>,
+  options?: SchemaAST.ParseOptions,
+) =>
+  HttpServerRequest.schemaBodyJson(codec, options).pipe(
     Effect.mapError(
       () =>
         new InvalidRead({
@@ -143,7 +147,7 @@ export const sessionDoor = Effect.fn("T3Engine.sessionDoor")(function* (
     });
   switch (id) {
     case "agent-session.send": {
-      const input = yield* decodeBody(SendInput);
+      const input = yield* decodeBody(SendInput, { onExcessProperty: "error" });
       const outcome = yield* engine.handle.send(input);
       return HttpServerResponse.jsonUnsafe(
         yield* Schema.encodeEffect(SendOutcome)(outcome).pipe(Effect.orDie),
@@ -164,7 +168,7 @@ export const sessionDoor = Effect.fn("T3Engine.sessionDoor")(function* (
       );
     }
     case "agent-session.set-model": {
-      const input = yield* decodeBody(SetModelInput);
+      const input = yield* decodeBody(SetModelInput, { onExcessProperty: "error" });
       const outcome = yield* engine.handle.setModel(input);
       return HttpServerResponse.jsonUnsafe(
         yield* Schema.encodeEffect(SetModelOutcome)(outcome).pipe(Effect.orDie),

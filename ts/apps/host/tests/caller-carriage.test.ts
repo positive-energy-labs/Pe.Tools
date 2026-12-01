@@ -145,7 +145,7 @@ test("administration doors refuse every principal except a human", async () => {
   const host = await bootHost();
   try {
     const doors: [string, string, unknown][] = [
-      ["POST", "/pe/agent-settings", { kind: "remove-instance", instanceId: "nobody" }],
+      ["POST", "/pe/agent-settings", { kind: "check-again", instanceId: "nobody" }],
       ["POST", "/host/update/automatic", { enabled: "not-a-boolean" }],
       ["POST", "/host/update", { planId: "not-a-plan" }],
       ["PUT", "/pe/share", {}],
@@ -174,7 +174,13 @@ test("administration doors refuse every principal except a human", async () => {
       `${host.base}/pe/agent-sessions/send`,
       "POST",
       token(host.terminal),
-      { draftRevision: "fixture", text: "hello", attachments: [], context: {} },
+      {
+        draftRevision: "fixture",
+        text: "hello",
+        model: { lane: "fixture-lane", model: "fixture" },
+        attachments: [],
+        context: {},
+      },
     );
     expect(JSON.parse(pending.text)).toMatchObject({ ok: false, refusal: "unavailable" });
     expect((await send(`${host.base}/pe/agent-settings`, "GET", token(host.terminal))).status).toBe(

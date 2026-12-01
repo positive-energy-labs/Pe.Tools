@@ -7,7 +7,11 @@ import { EmptyState, emptyMark } from "@pe/kit/lang/empty";
 import { toTurns } from "./moments";
 import { TurnPeek } from "./peek";
 import { useLensModel } from "./model";
-import type { SessionItemsPage, SessionView } from "@pe/agent-contracts/pea-session";
+import {
+  sessionLaneEngine,
+  type SessionItemsPage,
+  type SessionView,
+} from "@pe/agent-contracts/pea-session";
 import { sessionMessages, type ChatMessage } from "../transcript";
 import { loadSessionItems } from "../session-ports";
 
@@ -101,7 +105,7 @@ export function Lens({ session, messages }: { session?: SessionView; messages: C
           <Moments
             messages={displayed}
             register={registerMoment}
-            harness={session?.model.provider ?? ""}
+            harness={session ? (sessionLaneEngine(session.model.lane) ?? "") : ""}
             thread={session?.ref}
           />
         </div>

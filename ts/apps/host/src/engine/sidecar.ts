@@ -52,7 +52,12 @@ function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
       CLAUDE_CONFIG_DIR: join(baseDir, "claude"),
     },
     extraEnv,
-    { T3CODE_HOME: baseDir, T3CODE_TELEMETRY_ENABLED: "false", [PE_AGENT_SHELL_VARIABLE]: "t3" },
+    {
+      T3CODE_HOME: baseDir,
+      T3CODE_TELEMETRY_ENABLED: "false",
+      T3CODE_TRACE_MIN_LEVEL: "None",
+      [PE_AGENT_SHELL_VARIABLE]: "t3",
+    },
   );
   // T3's Windows service launcher uses Node IPC to let the server close its database and children.
   // Effect's child-process port at 4.0.2 has no Node IPC channel.

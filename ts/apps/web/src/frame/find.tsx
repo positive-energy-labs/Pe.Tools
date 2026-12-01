@@ -9,7 +9,6 @@ import { OpenControlScope } from "#/machine/context";
 import { admittedDestination, locationLabel } from "#/navigation/model";
 import { isUnseen } from "#/navigation/notice-feed";
 import { useDestination } from "#/navigation/state";
-import { settingsDestination } from "#/machine/model";
 import { useDeskDoor, useFace } from "#/shell/desk";
 import { useShellLine, type ShellLine } from "#/shell/line-scope";
 import { usePlaceVerbs } from "#/shell/kernel-scope";
@@ -215,12 +214,6 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
       title: "Desk",
       aside: "Ctrl+.",
       open: () => opening(() => desk?.toggle()),
-    },
-    {
-      key: "settings",
-      group: "Desk and session",
-      title: "Settings",
-      open: () => opening(() => go(settingsDestination())),
     },
     {
       key: "tutorial",

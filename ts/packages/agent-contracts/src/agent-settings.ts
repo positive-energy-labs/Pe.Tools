@@ -1,11 +1,9 @@
 ﻿import { Schema } from "effect";
+import { LaneId } from "./pea-session.ts";
 
 const path = Schema.NonEmptyArray(Schema.NonEmptyString);
 const scalar = Schema.Union([Schema.String, Schema.Number, Schema.Boolean]);
-export const agentSettingsInstanceId = Schema.String.check(
-  Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/),
-);
-const instanceId = agentSettingsInstanceId;
+const instanceId = LaneId;
 const field = Schema.Struct({
   path,
   type: Schema.Literals(["string", "number", "boolean", "choice", "json"]),
@@ -124,16 +122,8 @@ export const providerReading = Schema.Struct({
   signedIn: optional(Schema.Boolean),
   inference: optional(
     Schema.Struct({
-      credential: Schema.Literals([
-        "subscription",
-        "personal-key",
-        "gateway-key",
-        "firm-key",
-        "none",
-      ]),
+      credential: Schema.Literals(["subscription", "personal-key", "gateway-key", "firm-key"]),
       gateway: Schema.String,
-      pending: Schema.Boolean,
-      modelUnavailableReason: optional(Schema.String),
     }),
   ),
   home: optional(Schema.String),
@@ -169,18 +159,10 @@ export const agentSettingsSnapshotSchema = Schema.Struct({
     }),
   ),
   providers: optional(Schema.Array(providerReading)),
-  gatewayModels: optional(
+  gatewayProbe: optional(
     Schema.Struct({
       gateway: Schema.String,
-      models: Schema.Array(
-        Schema.Struct({
-          id: Schema.NonEmptyString,
-          providerId: optional(Schema.String),
-          requiresClientAuth: optional(Schema.Boolean),
-          locked: optional(Schema.Union([Schema.Boolean, Schema.Literal("malformed")])),
-          endpoints: optional(Schema.Array(Schema.String)),
-        }),
-      ),
+      hasModels: Schema.Boolean,
     }),
   ),
 });
@@ -263,8 +245,7 @@ export const agentSettingsActSchema = Schema.Union([
     value: Schema.Json,
     instanceId: Schema.optionalKey(instanceId),
   }),
-  Schema.Struct({ kind: Schema.Literal("create-instance"), instanceId, driver: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("remove-instance"), instanceId }),
+  Schema.Struct({ kind: Schema.Literal("check-again"), instanceId }),
   providerActSchema,
 ]);
 export type AgentSettingsAct = typeof agentSettingsActSchema.Type;

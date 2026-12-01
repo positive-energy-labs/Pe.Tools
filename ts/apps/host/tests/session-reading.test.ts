@@ -1,3 +1,4 @@
+import { LaneId } from "@pe/agent-contracts/pea-session";
 import { ItemRef, SessionRef, type SessionView } from "@pe/agent-contracts/pea-session";
 import { type ReadingFrame, type ReadingRequest } from "@pe/agent-contracts";
 import { resourceResponse } from "@pe/runtime/resource-stream";
@@ -16,7 +17,10 @@ test("the transcript sends ordered updates and opens long chats within the frame
     ref: session,
     title: "Transcript",
     lineage: { root: session },
-    model: { provider: "codex", model: "fixture" },
+    model: {
+      lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" },
+      model: "fixture",
+    },
     runs: [],
     delivery: { busy: false },
     items: [entry("initial")],

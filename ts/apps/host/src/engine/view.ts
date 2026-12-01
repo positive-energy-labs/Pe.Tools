@@ -2,6 +2,7 @@ import { DateTime, Effect, Schema } from "effect";
 import {
   CallRef,
   ItemRef,
+  LaneId,
   isActiveRun,
   MessageRef,
   type Delivery,
@@ -11,7 +12,10 @@ import {
   type SessionRef,
   type SessionRow,
   type SessionView,
+  type SessionLane,
 } from "@pe/agent-contracts/pea-session";
+import { engineDiagnostics } from "./diagnostic.ts";
+import { creditRefusal } from "./lanes.ts";
 import * as Wire from "./wire.ts";
 
 type Thread = typeof Wire.Thread.Type;
@@ -24,6 +28,18 @@ type Message = typeof Wire.Message.Type;
 export const phase = (status: Run["status"]) => (status === "preparing" ? "starting" : status);
 const active = (status: Run["status"]) => status === "preparing" || isActiveRun(status);
 const runRef = (thread: SessionRef, turn: string): RunRef => ({ thread, turn });
+export function historicalLane(instanceId: string): SessionLane {
+  const id = LaneId.make(instanceId);
+  switch (instanceId) {
+    case "codex":
+      return { kind: "legacy", id, engine: "codex" };
+    case "pea-claude":
+    case "claudeAgent":
+      return { kind: "legacy", id, engine: "claude" };
+    default:
+      return { kind: "unknown", id };
+  }
+}
 const childKind = (origin: typeof Wire.Subagent.Type.origin) =>
   origin === "app_owned" ? ("delegated" as const) : ("subagent" as const);
 
@@ -162,7 +178,10 @@ const tools = new Set([
   "subagent",
 ]);
 
-function transcriptItem(item: TurnItem): Item | undefined {
+const providerDiagnostic = (text: string) =>
+  /^API Error:/i.test(text.trimStart()) || creditRefusal.test(text.trimStart());
+
+function transcriptItem(item: TurnItem, diagnostics: typeof engineDiagnostics): Item | undefined {
   const ref = ItemRef.make(item.id);
   const run = item.runId ? runRef(item.threadId, item.runId) : undefined;
   const boundRun = run ? { run } : {};
@@ -182,7 +201,10 @@ function transcriptItem(item: TurnItem): Item | undefined {
       kind: "notice",
       ref,
       ...boundRun,
-      text: item.failure?.message ?? item.message ?? item.title ?? item.type,
+      text:
+        item.type === "error"
+          ? "The engine reported a problem."
+          : "The engine reported a status change.",
     };
   if (!run) return;
   if (item.type === "assistant_message" || item.type === "reasoning")
@@ -190,7 +212,10 @@ function transcriptItem(item: TurnItem): Item | undefined {
       kind: item.type === "reasoning" ? "reasoning" : "assistant",
       ref,
       run,
-      text: item.text ?? "",
+      text:
+        item.type === "assistant_message" && providerDiagnostic(item.text ?? "")
+          ? "The engine reported a problem."
+          : diagnostics.redact(item.text ?? ""),
       streaming: item.streaming ?? inProgress(item.status),
     };
   if (item.type === "proposed_plan" || item.type === "todo_list")
@@ -235,11 +260,16 @@ export class ThreadView {
   readonly providerTurns: Map<string, typeof Wire.ProviderTurn.Type>;
   readonly requests: Map<string, typeof Wire.RuntimeRequest.Type>;
   readonly itemMessages = new Map<string, string>();
+  private readonly providerCreditErrors = new Map<string, string>();
+  private readonly failures = new Map<string, NonNullable<TurnItem["failure"]>>();
   private readonly items = new Map<string, { order: number; item: Item }>();
   private readonly local = new Map<string, number>();
   private readonly localOffset: number;
 
-  constructor(projection: Projection) {
+  constructor(
+    projection: Projection,
+    private readonly diagnostics = engineDiagnostics,
+  ) {
     this.thread = projection.thread;
     this.runs = byId(projection.runs);
     this.messages = byId(projection.messages);
@@ -248,6 +278,7 @@ export class ThreadView {
     this.providerTurns = byId(projection.providerTurns);
     this.requests = byId(projection.runtimeRequests);
     for (const item of projection.turnItems) {
+      this.rememberFailure(item);
       if (item.messageId) this.itemMessages.set(item.id, item.messageId);
     }
     this.localOffset =
@@ -319,8 +350,26 @@ export class ThreadView {
     return byRef;
   }
 
+  private rememberFailure(item: TurnItem) {
+    if (!item.runId) return;
+    if (item.type === "error" && item.failure) this.failures.set(item.runId, item.failure);
+    const text = item.text?.trim();
+    if (item.type === "assistant_message" && text && creditRefusal.test(text)) {
+      this.providerCreditErrors.set(item.runId, text.slice(0, 500));
+    }
+  }
+
+  failureOf(run: string) {
+    const failure = this.failures.get(run);
+    // Claude's terminal result may lose the credit error that its assistant frame already carried.
+    const credit = this.providerCreditErrors.get(run);
+    return failure?.message === "Claude gave up after repeated API errors." && credit
+      ? { ...failure, code: null, message: credit }
+      : failure;
+  }
+
   private putItem(item: TurnItem, order: number): ViewChange {
-    const projected = transcriptItem(item);
+    const projected = transcriptItem(item, this.diagnostics);
     if (!projected) return unchanged;
     this.items.set(item.id, { order, item: projected });
     return { kind: "item", ordinal: order, item: projected };
@@ -335,6 +384,7 @@ export class ThreadView {
     switch (type) {
       case "turn-item.updated": {
         const item = yield* Schema.decodeUnknownEffect(Wire.TurnItem)(payload);
+        this.rememberFailure(item);
         if (item.messageId) this.itemMessages.set(item.id, item.messageId);
         const run = item.runId ? this.runs.get(item.runId) : undefined;
         if (run?.status === "queued" || run?.status === "rolled_back") return unchanged;
@@ -415,7 +465,7 @@ export class ThreadView {
     return this.thread.modelSelection;
   }
 
-  snapshot(parentTitle?: string): SessionView {
+  snapshot(parentTitle?: string, lane?: SessionLane): SessionView {
     const { id: ref, title, lineage, modelSelection, forkedFrom } = this.thread;
     const runs = [...this.runs.values()].sort((left, right) => left.ordinal - right.ordinal);
     const items = [...this.items.values()]
@@ -455,8 +505,7 @@ export class ThreadView {
           : {}),
       },
       model: {
-        instanceId: modelSelection.instanceId,
-        provider: this.provider?.driver ?? modelSelection.instanceId,
+        lane: lane ?? historicalLane(modelSelection.instanceId),
         model: modelSelection.model,
         ...(modelSelection.options ? { options: modelSelection.options } : {}),
       },

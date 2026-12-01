@@ -1,6 +1,12 @@
+import { laneNeed, laneRefusal, useLaneReading } from "#/host/agent-lanes";
+import type { Lane } from "@pe/agent-contracts/pea-session";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, RefreshCw } from "lucide-react";
-import type { AgentSettingsAct, AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
+import {
+  type AgentSettingsAct,
+  type AgentSettingsSnapshot,
+  type ProviderReading,
+} from "@pe/agent-contracts/agent-settings";
 import { ArtifactFrame } from "@pe/kit/lang/artifact-frame";
 import { Button } from "@pe/kit/lang/button";
 import { Tag } from "@pe/kit/lang/chip";
@@ -11,25 +17,21 @@ import { Row } from "@pe/kit/lang/row";
 import { Switcher } from "@pe/kit/lang/switcher";
 import { ComposerFrame } from "#/components/lang/conversation";
 import { ProviderMark } from "#/components/lang/provider-mark";
-import {
-  setHostSetupWorkNotice,
-  useAgentSettings,
-  useOfferedModelsReading,
-} from "./agent-settings";
+import { setHostSetupWorkNotice, useAgentSettings } from "./agent-settings";
+import { LaneRepair } from "./provider-repair";
 import { ProviderSignInFlow } from "./provider-parts";
 import {
   isProviderSigningIn,
   parseSetupGatewayUrl,
-  peaReadiness,
+  laneActLabel,
+  laneForProvider,
   readGatewayState,
-  visibleProviders,
-  type OfferedModel,
 } from "./provider-model";
 import {
   STEP_RETRY_SHORT,
   apiKeyVarName,
   buildInitialSteps,
-  defaultSetupEngineId,
+  defaultSetupEngine,
   engineDisplayName,
   findProvider,
   hasSavedApiKey,
@@ -68,16 +70,19 @@ export function PeaComposerSlot({
 }: {
   remote: boolean;
   allowSetup: boolean;
-  children: (state: { readonly noEngine: boolean }) => ReactNode;
+  children: () => ReactNode;
 }) {
   const { snapshot, error, hostWorkNotice, apply, refresh } = useAgentSettings(remote);
-  const { state: modelsState, models } = useOfferedModelsReading(remote);
+  const reading = useLaneReading(remote);
+  const lanes = reading.state === "ready" ? reading.observation?.lanes : undefined;
 
-  if (!remote) return children({ noEngine: false });
-  const readiness = peaReadiness(snapshot, { modelsState, models, settingsError: error });
-  if (!allowSetup) return children({ noEngine: readiness === "setup" });
-  if (readiness === "ready") return children({ noEngine: false });
-  if (readiness === "checking" || !snapshot || !snapshot.providers) {
+  if (!remote) return children();
+  const ready = lanes?.some(({ state }) => state.is === "ready");
+  const checking =
+    reading.state === "loading" || lanes?.every(({ state }) => state.is === "checking");
+  if (!allowSetup) return children();
+  if (ready) return children();
+  if (checking || !snapshot || !snapshot.providers) {
     return (
       <div className="pointer-events-auto">
         <ComposerFrame>
@@ -98,7 +103,7 @@ export function PeaComposerSlot({
   return (
     <PeaSetupFrame
       snapshot={snapshot}
-      models={models}
+      lanes={lanes}
       disabled={error}
       initialHostNotice={hostWorkNotice}
       onHostWorkLeftRunning={(notice) => setHostSetupWorkNotice(notice)}
@@ -110,7 +115,7 @@ export function PeaComposerSlot({
 
 export function PeaSetupFrame({
   snapshot,
-  models,
+  lanes,
   disabled,
   initialHostNotice = null,
   onHostWorkLeftRunning,
@@ -118,7 +123,7 @@ export function PeaSetupFrame({
   refresh,
 }: {
   snapshot: AgentSettingsSnapshot;
-  models?: readonly OfferedModel[];
+  lanes?: readonly Lane[];
   disabled: boolean;
   initialHostNotice?: string | null;
   onHostWorkLeftRunning?: (notice: string) => void;
@@ -126,21 +131,24 @@ export function PeaSetupFrame({
   refresh: (signal?: AbortSignal) => Promise<AgentSettingsSnapshot | null | undefined>;
 }) {
   const gateway = useMemo(() => readGatewayState(snapshot), [snapshot]);
-  const providers = useMemo(() => visibleProviders(snapshot), [snapshot]);
   const selectableEngines = useMemo(() => {
-    const known = providers.filter((p) => p.id === "codex" || p.id === "pea-claude");
-    return known.length > 0 ? known : providers;
-  }, [providers]);
+    return (["codex", "claude"] as const).flatMap((engine) => {
+      const provider = findProvider(snapshot, engine);
+      return provider ? [provider] : [];
+    });
+  }, [snapshot]);
 
-  const [path, setPath] = useState<SetupPath>(() =>
-    gateway.configured ? "gateway" : "subscription",
-  );
-  const [engineId, setEngineId] = useState<string>(() => defaultSetupEngineId(snapshot));
+  const [engine, setEngine] = useState<Lane["engine"]>(() => defaultSetupEngine(snapshot));
+  const [path, setPath] = useState<SetupPath>(() => {
+    const initial = laneNeed(laneForProvider(findProvider(snapshot, engine), lanes));
+    if (initial?.act === "add-key") return "personal-key";
+    return gateway.configured ? "gateway" : "subscription";
+  });
   const [gatewayDraft, setGatewayDraft] = useState<string>(
     () => gateway.configured || gateway.applied,
   );
   const [keyDraft, setKeyDraft] = useState<{
-    readonly instanceId: string;
+    readonly engine: Lane["engine"];
     readonly value: string;
   } | null>(null);
   const [replacingKey, setReplacingKey] = useState(false);
@@ -150,7 +158,7 @@ export function PeaSetupFrame({
   const [footError, setFootError] = useState<string | null>(null);
   const [footNotice, setFootNotice] = useState<string | null>(initialHostNotice);
   const [ownInstall, setOwnInstall] = useState<{
-    readonly instanceId: string;
+    readonly instanceId: ProviderReading["id"];
     readonly operationId: string;
   } | null>(null);
   const [cancellingInstall, setCancellingInstall] = useState(false);
@@ -161,14 +169,27 @@ export function PeaSetupFrame({
   const onLeftRunningRef = useRef(onHostWorkLeftRunning);
   onLeftRunningRef.current = onHostWorkLeftRunning;
   const keyInputRef = useRef<HTMLInputElement | null>(null);
-  const modelsRef = useRef(models);
-  modelsRef.current = models;
+  const lanesRef = useRef(lanes);
+  lanesRef.current = lanes;
 
-  const targetEngineId =
-    path === "gateway" ? (providers.find((p) => p.id === "codex")?.id ?? engineId) : engineId;
-  const activeProvider = findProvider(snapshot, targetEngineId);
-  const activeEngineName = engineDisplayName(snapshot, targetEngineId);
-  const apiKey = keyDraft?.instanceId === targetEngineId ? keyDraft.value : "";
+  const targetEngine = path === "gateway" && findProvider(snapshot, "codex") ? "codex" : engine;
+  const effectiveGateway = (
+    gateway.firm && !gatewayDraft.trim() ? gateway.firm : gatewayDraft
+  ).trim();
+  const activeProvider = findProvider(
+    snapshot,
+    targetEngine,
+    path,
+    parseSetupGatewayUrl(effectiveGateway) ?? "",
+  );
+  const need = laneNeed(laneForProvider(activeProvider, lanes));
+  const needs = (lanes ?? []).filter(({ state }) => state.is === "needs");
+  const orderedNeeds = [
+    ...needs.filter(({ id }) => id === activeProvider?.id),
+    ...needs.filter(({ id }) => id !== activeProvider?.id),
+  ];
+  const activeEngineName = engineDisplayName(snapshot, targetEngine);
+  const apiKey = keyDraft?.engine === targetEngine ? keyDraft.value : "";
   const keySaved = hasSavedApiKey(activeProvider);
 
   const clearKeyDraft = () => {
@@ -180,7 +201,7 @@ export function PeaSetupFrame({
   useEffect(() => {
     setKeyDraft(null);
     setReplacingKey(false);
-  }, [path, targetEngineId]);
+  }, [path, targetEngine]);
 
   useEffect(() => {
     return () => {
@@ -193,23 +214,20 @@ export function PeaSetupFrame({
     };
   }, []);
 
-  const effectiveGateway = (
-    gateway.firm && !gatewayDraft.trim() ? gateway.firm : gatewayDraft
-  ).trim();
   const config = useMemo(
     () => ({
       path,
-      instanceId: targetEngineId,
+      engine: targetEngine,
       gatewayUrl: path === "gateway" ? effectiveGateway : "",
       apiKey,
       allowReplaceKey: replacingKey,
     }),
-    [path, targetEngineId, effectiveGateway, apiKey, replacingKey],
+    [path, targetEngine, effectiveGateway, apiKey, replacingKey],
   );
 
   const idleSteps = useMemo(
-    () => buildInitialSteps(snapshot, config, models),
-    [snapshot, config, models],
+    () => buildInitialSteps(snapshot, config, lanes),
+    [snapshot, config, lanes],
   );
   const steps = runSteps ?? idleSteps;
 
@@ -225,15 +243,26 @@ export function PeaSetupFrame({
       ? "Connect"
       : `Set up ${activeEngineName}`;
 
+  const repairAct =
+    need?.act === "install" ||
+    (need?.act === "sign-in" && path === "subscription") ||
+    (need?.act === "add-key" && path === "personal-key") ||
+    need?.act === "check-again" ||
+    (need?.act === "fix-gateway" && path === "gateway")
+      ? need.act
+      : undefined;
+  const actionLabel = repairAct ? laneActLabel[repairAct] : primaryLabel;
   const primaryRefusal = disabled
     ? "Host unavailable."
-    : gatewayMissing
-      ? "Enter a gateway URL to connect through a firm gateway."
-      : gatewayInvalid
-        ? "Enter a full https:// gateway address."
-        : keyMissing
-          ? "Enter an API key to continue."
-          : null;
+    : repairAct === "check-again"
+      ? null
+      : gatewayMissing
+        ? "Enter a gateway URL to connect through a firm gateway."
+        : gatewayInvalid
+          ? "Enter a full https:// gateway address."
+          : keyMissing
+            ? "Enter an API key to continue."
+            : null;
 
   const resetRun = (reportLeftRunning = false) => {
     const leftWork = reportLeftRunning ? admittedWorkRef.current : null;
@@ -288,10 +317,14 @@ export function PeaSetupFrame({
     const runConfig = config;
 
     try {
+      if (repairAct === "check-again" && activeProvider) {
+        await apply({ kind: "check-again", instanceId: activeProvider.id }, controller.signal);
+        return;
+      }
       const outcome = await runSetupSteps(snapshot, runConfig, {
         act: apply,
         read: refresh,
-        readModels: () => modelsRef.current,
+        readLanes: () => lanesRef.current,
         onSteps: (next) => {
           if (!controller.signal.aborted) setRunSteps(next);
         },
@@ -366,7 +399,7 @@ export function PeaSetupFrame({
           refusal={running ? "Setup is running." : undefined}
           onClick={() => {
             setReplacingKey(true);
-            setKeyDraft({ instanceId: targetEngineId, value: "" });
+            setKeyDraft({ engine: targetEngine, value: "" });
             if (failedStep) setFailedStep(null);
             setRunSteps(null);
           }}
@@ -386,7 +419,7 @@ export function PeaSetupFrame({
           value={apiKey}
           disabled={running}
           onChange={(event) => {
-            setKeyDraft({ instanceId: targetEngineId, value: event.target.value });
+            setKeyDraft({ engine: targetEngine, value: event.target.value });
             if (failedStep) setFailedStep(null);
             setRunSteps(null);
           }}
@@ -425,14 +458,14 @@ export function PeaSetupFrame({
               {!isGateway && selectableEngines.length > 1 ? (
                 <Switcher<string>
                   ariaLabel="Engine"
-                  value={targetEngineId}
+                  value={targetEngine}
                   onChange={(next) => {
-                    if (next === targetEngineId) return;
-                    setEngineId(next);
+                    if (next === targetEngine) return;
+                    if (next === "codex" || next === "claude") setEngine(next);
                     resetRun(running);
                   }}
                   options={selectableEngines.map((row) => ({
-                    value: row.id,
+                    value: row.mark ?? row.driver,
                     label: row.displayName,
                     title: row.displayName,
                   }))}
@@ -467,12 +500,12 @@ export function PeaSetupFrame({
               <Button
                 kind="commit"
                 icon={failedStep ? RefreshCw : ArrowRight}
-                label={primaryLabel}
+                label={actionLabel}
                 busy={running}
                 refusal={primaryRefusal}
                 onClick={() => void startSetup()}
               >
-                {primaryLabel}
+                {actionLabel}
               </Button>
               <span className="flex min-h-(--control-h) min-w-0 flex-1 items-center gap-1">
                 {running && ownInstall ? (
@@ -494,6 +527,22 @@ export function PeaSetupFrame({
             </>
           }
         >
+          {orderedNeeds.length ? (
+            <div className="hairline-rows" role="group" aria-label="Engines that need attention">
+              {orderedNeeds.map((lane) => (
+                <Row
+                  key={lane.id}
+                  label={lane.label}
+                  band={<p className="m-0 px-3 pb-1 t-small text-ink-2">{laneRefusal(lane)}</p>}
+                  aside={
+                    lane.id === activeProvider?.id && repairAct ? undefined : (
+                      <LaneRepair lane={lane} />
+                    )
+                  }
+                />
+              ))}
+            </div>
+          ) : null}
           <div className="hairline-rows" role="group" aria-label="Setup steps">
             {steps.map((step) => {
               const field =

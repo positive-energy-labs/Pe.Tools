@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { LaneId } from "@pe/agent-contracts/pea-session";
 /**
  * The one Readings owner's liveness rule: a faulted, silent or woken stream marks its Readings
  * stale, reconnects with backoff, has every follower (a thread's log tail) re-read, and only a
@@ -632,7 +633,10 @@ test("a tab releases its stream while hidden and refreshes the addressed session
         ref,
         title,
         lineage: { root: ref },
-        model: { provider: "codex", model: "test" },
+        model: {
+          lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" },
+          model: "test",
+        },
         delivery: { busy: false },
         runs: [],
         items: [],

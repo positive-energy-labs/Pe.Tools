@@ -48,11 +48,13 @@ Item =
   | { kind: "notice";    ref: ItemRef; run?: RunRef; text: string }
 
 AgentHandle {  // host acts; each returns one typed outcome, never throws across the wire
-  send(input: { session?: SessionRef; model?: ModelChoice; draftRevision: string; text: string; attachments: ReadonlyArray<AssetRef>;
-                context: PeContext }): Outcome<{ session: SessionRef; run?: RunRef }>
+  send(input: ({ session: SessionRef; model?: never } | { model: ModelChoice; session?: never })
+              & { draftRevision: string; text: string; attachments: ReadonlyArray<AssetRef>;
+                  context: PeContext }): Outcome<{ session: SessionRef; run?: RunRef }>
   cancel(input: { session: SessionRef; run?: RunRef }): Outcome<{ stopped: ReadonlyArray<RunRef> }>  // stops the run and its subtree
   fork(input: { session: SessionRef; at?: MessageRef }): Outcome<{ session: SessionRef }>
-  setModel(input: { session?: SessionRef } & ModelChoice): Outcome<ModelChoice>
+  setModel(input: { session: SessionRef; model: string; options?: ModelChoice["options"] }
+                | ModelChoice): Outcome<ModelChoice>
   organize(input: { session: SessionRef; act: RosterAct }): Outcome<void>
 }
 RosterAct =
@@ -68,10 +70,10 @@ AgentModels = { defaultModel?: ModelChoice; models: ReadonlyArray<{ instanceId: 
 Outcome<A> = { ok: true; value: A } | { ok: false; refusal: "stale" | "missing" | "closed" | "unavailable" | "refused"; detail: string }
 ```
 
-- `send` with no `session` creates the thread and sends its first message as one act.
+- A new-thread `send` requires the full `model` choice and creates the thread with its first message as one act. A follow-up names the existing `session` and uses its saved model. Retrying an accepted draft revision recovers its original receipt.
 - The host supplies the parent title from its thread shell feed when available. Delegated and subagent sessions with a parent open from Lineage by the composer and link back to the parent. The sidebar and its search list forks as threads.
 - The `agent-models` reading projects T3's provider catalog, per-model traits, and the workspace's saved default. Disabled instances are omitted. The composer groups choices by instance and reads an existing thread's selection from `SessionView.model`.
-- `setModel` writes the T3 project's default when the input omits `session`. With `session`, it writes that T3 thread's selection. The composer keeps a new thread's model and traits in its local draft and sends them with the first message. Without a draft choice or a saved default, the first send points back to the picker.
+- `setModel` with an instance id writes the T3 project's default. With a session ref, the host takes the engine instance from the thread and writes its model and traits. The thread shape accepts a session ref, model and optional traits.
 - `organize` uses `POST /pe/agent-sessions/organize`. Its empty success is encoded as `{ ok: true, value: null }`. The roster feed owns the resulting row, including title changes that arrive after acceptance. The host projects effective snooze and settlement from T3 and republishes when a snooze expires.
 - `autoSettle` on a row says whether the session follows T3's settings. T3's server runs auto-settlement even with Pea as the only client. The settings form exposes the age threshold and merge toggle. A blank age threshold turns off age-based auto-settlement.
 - Export uses `GET /pe/threads/:id/export` to download the session and its Pe receipts as JSON.
@@ -85,6 +87,8 @@ Outcome<A> = { ok: true; value: A } | { ok: false; refusal: "stale" | "missing" 
 The host publishes delivery as `{ busy: false }` or `{ busy: true; run: RunRef }`. A busy composer offers Stop. The host refuses another send while a run or Stop is settling. Drafts stay editable, and a retry of an accepted submission returns its original receipt.
 
 One headless controller in `ts/apps/web/src/workbench/composer-controller.ts` with a thin React binding (`use-composer.ts`). The UI sees only `view(key, alternate)` and `dispatch(intent)`. The controller owns per-session drafts with revisions in `sessionStorage`, compare-and-clear on the acknowledged revision, the primary action (Send or Stop). It reads `SessionView` and calls `AgentHandle`.
+
+The new-thread composer shows the project default from `agent-models`, saves picker changes through `setModel` and waits for acknowledgement. The first Send carries the displayed choice. When a saved model is unavailable, the composer asks for a choice. An existing thread's picker opens at Model and names the engine in its header. The picker footer opens Settings at Pea.
 
 The `agent-composer-commands` reading scopes slash commands and user-invocable skills to the selected provider instance and Pea workspace. The slash picker inserts `/name ` into the draft. The engine translates a selected skill to the provider's skill token and adds a reference to the Pe context record when a message includes @ mentions. T3 expands that reference into provider input. The Pe session view restores the original draft wording for the transcript.
 

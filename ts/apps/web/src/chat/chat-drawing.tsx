@@ -1,4 +1,4 @@
-import { useContext, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { RegistryContext } from "@effect/atom-react";
 import { useRouter } from "@tanstack/react-router";
 import { type SessionRef, type SessionView } from "@pe/agent-contracts/pea-session";
@@ -38,7 +38,7 @@ function sessionStorageForTab() {
 }
 
 export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
-  const { ref, open, prompt, turn, composing } = useSessionAddress();
+  const { ref, open, prompt, turn, composing, missing, replaceMissing } = useSessionAddress();
   const router = useRouter();
   const compact = useSurfaceHost().shell.mount === "compact";
   const { remote } = useEnvironmentAccess();
@@ -59,6 +59,10 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
     }),
   );
   const reading = useSession(ref);
+  useEffect(() => {
+    if (remote && ref && reading.state === "absent" && router.state.location.search.thread === ref)
+      replaceMissing();
+  }, [remote, ref, reading.state, router, replaceMissing]);
   const session = previousOf(reading);
   const { parent, parentTitle = "Parent session" } = session?.lineage ?? {};
   const key = ref ? { session: ref } : newDraft;
@@ -87,18 +91,8 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
         )
       : session?.runs.at(-1)
   )?.phase;
-  if (compact && !ref && !prompt && !composing)
-    return (
-      <RegisterTray
-        head={
-          <p className="m-0 flex justify-end px-2 py-1 hairline-b">
-            <Button kind="quiet" label="Start a new Pea thread" onClick={() => open()}>
-              New thread
-            </Button>
-          </p>
-        }
-      />
-    );
+  // The tray's idle Chat is its register; Threads' pane act is the one way to start a thread.
+  if (compact && !ref && !prompt && !composing) return <RegisterTray />;
   return (
     <div
       data-chat="surface"
@@ -121,7 +115,8 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
                 <span className="truncate">{session.title}</span>
               </span>
             ) : (
-              (session?.title ?? (ref ? "Reading thread" : "New thread"))
+              // An unsent draft is no thread yet, so it has no title.
+              (session?.title ?? (ref ? "Reading thread" : null))
             )}
           </span>
           {phase ? <span role="status">{phase}</span> : null}
@@ -155,6 +150,9 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
         >
           {forkError?.ref === ref && forkError ? <p role="alert">{forkError.message}</p> : null}
           {reading.state === "failed" ? <p role="alert">{reading.message}</p> : null}
+          {!ref && missing ? (
+            <p role="status">This chat is unavailable, so Pea opened a new draft.</p>
+          ) : null}
           {reading.state === "loading" && !shown.current ? (
             <Work pending label="Opening thread…" />
           ) : null}
@@ -186,7 +184,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
               !composer.view.error
             }
           >
-            {({ noEngine }) => (
+            {() => (
               <ComposerDrawing
                 key={ref ? `session:${ref}` : "local:new"}
                 composer={composer}
@@ -195,8 +193,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
                 messages={switching ? undefined : messages}
                 remote={remote}
                 draft={!ref}
-                noEngine={noEngine}
-                onOpenSetup={() => open()}
+                onNewChat={() => open()}
                 openSession={open}
                 prompt={typeof prompt === "string" ? prompt : undefined}
               />
