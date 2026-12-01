@@ -1677,6 +1677,20 @@ test("Pea gives a visible browser to the person and resumes the same signed-in t
     await writeFile(join(dir, filename), Buffer.from(data, "base64"));
   };
   const field = 'textarea[aria-label="Message"],input[aria-label="Message"]';
+  const reveal = async () => {
+    await chat.until(
+      async () =>
+        (await chat.count(field)) > 0 ||
+        (await chat.has(/^Expand chat$/i)) ||
+        (await chat.has(/^Expand pea$/i)),
+      "the composer is available",
+      60_000,
+    );
+    if (!(await chat.count(field)) && (await chat.has(/^Expand pea$/i)))
+      await chat.click(/^Expand pea$/i);
+    if (!(await chat.count(field)))
+      await chat.click(/^Expand chat$/i, undefined, async () => (await chat.count(field)) > 0);
+  };
   const send = async (prompt: string) => {
     await chat.clickAt(field);
     await chat.type(prompt);
@@ -1691,17 +1705,7 @@ test("Pea gives a visible browser to the person and resumes the same signed-in t
       )!;
       expect(original).toBeDefined();
       await chat.open(new URL(seed.workUrl, base).href);
-      await chat.until(
-        async () =>
-          (await chat.count(field)) > 0 ||
-          (await chat.has(/^Expand chat$/i)) ||
-          (await chat.has(/^Expand pea$/i)),
-        "the composer is available",
-        60_000,
-      );
-      if (!(await chat.count(field)) && (await chat.has(/^Expand pea$/i)))
-        await chat.click(/^Expand pea$/i);
-      if (!(await chat.count(field))) await chat.click(/^Expand chat$/i);
+      await reveal();
       await send(`fixture-browser handoff ${login}`);
       await chat.waitText("Sign in in the browser window", 60_000);
       await chat.waitText('"refused":true', 60_000);
@@ -1757,6 +1761,10 @@ test("Pea gives a visible browser to the person and resumes the same signed-in t
         await controlled.disconnect();
       }
       await chat.dump(dir, "03-chat-handoff");
+      await chat.gestures.shot(
+        join(dir, "03-handoff-control.png"),
+        '[aria-label="Browser handoff"]',
+      );
       await chat.click(/^Hand back to Pea$/);
       await chat.waitText(marker, 60_000);
       const appAfter = await chat.text();
@@ -1771,9 +1779,7 @@ test("Pea gives a visible browser to the person and resumes the same signed-in t
       // A distinct tab and chat receive the retained profile's HttpOnly cookie.
       await chat.open(new URL(seed.workUrl, base).href);
       expect(new URL(await chat.url()).searchParams.has("thread")).toBe(false);
-      if (!(await chat.count(field)) && (await chat.has(/^Expand pea$/i)))
-        await chat.click(/^Expand pea$/i);
-      if (!(await chat.count(field))) await chat.click(/^Expand chat$/i);
+      await reveal();
       await send(`fixture-browser reopen ${login}`);
       await chat.waitText(marker, 60_000);
       expect(await chat.text()).not.toContain(loginCode);
