@@ -86,10 +86,8 @@ async function fixture(sessions = [inventory(first), inventory(second)]) {
       const sent = capabilityActRequestSchema.parse(body);
       const key = sent.key.replace(/^op:/, "");
       const input = (sent.input ?? {}) as Record<string, unknown>;
-      const { session: _session, ...target } = (sent.target ?? { kind: "host" }) as Record<
-        string,
-        unknown
-      > & { kind: string; key: DocumentKey };
+      const target = sent.target ?? { kind: "host" as const };
+      if (target.kind === "document") delete target.session;
       const readOnly = readsOnly(key, input);
       const basis = admitCrossing(caller, target, path, readOnly);
       if (target.kind !== "document") return Response.json({ caller, target, basis });
