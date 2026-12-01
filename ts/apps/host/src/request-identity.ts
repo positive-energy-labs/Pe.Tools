@@ -36,12 +36,11 @@ import {
   OPAQUE_ORIGIN,
   PAGE_LOAD_HEADER,
   PAGE_LOAD_QUERY,
-  pageLoadOf,
-  pageRoot,
   REFUSAL_HEADER,
   type RoutePermission,
 } from "./control.ts";
 import { Refused } from "@pe/host-internal/refused";
+import { loadOffItsPage, opaqueAdmitted, pageCors, pagePreflight } from "./page-identity.ts";
 import { recordHostFact, type ReceiptExporter } from "./receipt-export.ts";
 import { recordBoundMcpCall } from "./mcp-analytics.ts";
 import { HostLifecycle } from "./host-lifecycle.ts";
@@ -71,24 +70,6 @@ export interface IdentityOptions {
     read(): Promise<MachineShare>;
     observe(result: IdentityResult, path: string, from: string): void;
   };
-}
-
-/** A Page's own static file: what a module script or stylesheet it imports reads, with no token. */
-const PAGE_ASSET =
-  /^\/pages\/[^/]+\/(?:[^/]+\/)*[^/]+\.(?:m?js|css|json|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|otf|wasm|txt|csv)$/i;
-/**
- * An opaque origin this host admits (ADR 0062): a live Page load this host minted, or a plain read
- * of a Page's static file. Any other opaque origin is another site's sandbox. Either way the caller
- * is the Page or anonymous, never the person (`callerOf`).
- */
-function opaqueAdmitted(
-  headers: Readonly<Record<string, string | undefined>>,
-  path: string,
-  method: string,
-) {
-  if (headers.origin !== OPAQUE_ORIGIN) return false;
-  if (pageLoadOf(headers[PAGE_LOAD_HEADER])) return true;
-  return method === "GET" && PAGE_ASSET.test(path.split("?")[0]!);
 }
 
 /** Only URL authority normalization is allowed; no credentials, path, or forwarded-host fallback. */
@@ -314,16 +295,8 @@ export async function readRequestIdentity(
       serviceAuthorized && result.principal.kind === "local"
         ? { caller: { kind: "service", service: hostOwnership.serviceName } as Caller }
         : callerOf(result.principal, headers);
-    // ADR 0062 rule 3: a load names its Page only on that Page's own paths. Anywhere else (`/call`,
-    // `/pe/resources`, another Page) the request is refused, never read as that Page or as no one.
-    if ("caller" in minted && minted.caller.kind === "page" && minted.caller.load) {
-      const root = pageRoot(minted.caller.page);
-      if (pathname !== root && !pathname.startsWith(`${root}/`))
-        return refuse(
-          "page.use-page-door",
-          `This request carries the load of ${minted.caller.page}, which works only under ${root}/.`,
-        );
-    }
+    const offPage = "caller" in minted ? loadOffItsPage(minted.caller, pathname) : null;
+    if (offPage) return refuse("page.use-page-door", offPage);
     if (
       device?.audience === "browser" &&
       headers.origin !== OPAQUE_ORIGIN &&
@@ -430,13 +403,6 @@ function countRefusal(telemetry: ReceiptExporter | undefined, code: string) {
   else recordHostFact(fact);
 }
 
-/** What a sandboxed Page may read across its opaque origin: never with credentials. */
-const pageCors = {
-  "access-control-allow-origin": OPAQUE_ORIGIN,
-  "access-control-expose-headers": "*",
-  vary: "origin",
-} as const;
-
 /** A global router middleware also covers unmatched/static requests and WebSocket upgrades. */
 export type IdentityLayerOptions = Omit<IdentityOptions, "frontendOrigin"> & {
   /** Read on each request's fiber: the dev frontend's URL settles after the layer is built. */
@@ -450,23 +416,13 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
     (handler) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
-        // A sandboxed Page's request is cross-origin (ADR 0062). Its preflight grants nothing: the
-        // request itself is admitted below, and only as the Page or anonymous. No credentials are
-        // allowed, so the wildcards hold.
+        // A sandboxed Page's request is cross-origin (ADR 0062); its preflight grants nothing.
         if (
           request.method === "OPTIONS" &&
           request.headers.origin === OPAQUE_ORIGIN &&
           request.headers["access-control-request-method"]
         )
-          return HttpServerResponse.empty({
-            status: 204,
-            headers: {
-              ...pageCors,
-              "access-control-allow-methods": "*",
-              "access-control-allow-headers": "*",
-              "access-control-max-age": "600",
-            },
-          });
+          return HttpServerResponse.empty({ status: 204, headers: pagePreflight });
         let serviceAuthorized = false;
         if (
           request.method === "POST" &&
