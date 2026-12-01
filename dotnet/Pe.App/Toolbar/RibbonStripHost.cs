@@ -151,12 +151,17 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     protected override HandleRef BuildWindowCore(HandleRef parent) {
         ObjectDisposedException.ThrowIf(this._removed, this);
         var slot = this._slots.Build(parent.Handle, this.Id, (int)this.Width, this.OnPopupOpen);
+        slot.Button.IsVisibleChanged += (_, args) =>
+            Log.Information("Toolbar pane button for {Tier} slot {Slot}: visible={Visible}; popup={Popup}",
+                this._tier, slot.Handle, args.NewValue, slot.InPopup(this._owner.MainWindowHandle));
         // AdWindows associates its HwndHost with the handle after BuildWindowCore returns.
         this._owner.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => {
             if (!this._slots.All.Contains(slot)) return;
             var source = HwndSource.FromHwnd(parent.Handle);
             var root = source?.RootVisual ?? ComponentManager.Ribbon;
-            if (root is not null) slot.VisibilityFix = RibbonHwndVisibility.Adopt(root, slot.Handle, this._slots.QueueChanged);
+            if (root is not null)
+                slot.VisibilityFix = RibbonHwndVisibility.Adopt(root, slot.Handle, this._slots.QueueChanged,
+                    () => this.RetireSlot(slot.Handle));
             this.ApplyTheme();
             this._slots.QueueChanged();
         });
@@ -323,9 +328,11 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         }
     }
 
-    protected override void DestroyWindowCore(HandleRef window) {
-        if (this._slot?.Handle == window.Handle) this._overlay?.AnchorTo(null, null);
-        this._slots.Destroy(window.Handle);
+    protected override void DestroyWindowCore(HandleRef window) => this.RetireSlot(window.Handle);
+
+    private void RetireSlot(nint window) {
+        if (this._slot?.Handle == window) this._overlay?.AnchorTo(null, null);
+        this._slots.Destroy(window);
     }
 
     internal void Remove() {

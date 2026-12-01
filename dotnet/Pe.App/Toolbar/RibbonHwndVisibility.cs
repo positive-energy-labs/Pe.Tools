@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace Pe.App.Toolbar;
 
@@ -17,11 +18,14 @@ internal sealed class RibbonHwndVisibility : IDisposable {
         DependencyPropertyDescriptor.FromProperty(UIElement.VisibilityProperty, typeof(UIElement));
     private readonly WeakReference<HwndHost> _host;
     private readonly Action _onPresentationChanged;
+    private readonly Action _onDetached;
     private bool _observingLayout;
+    private bool _disposed;
 
-    private RibbonHwndVisibility(HwndHost host, Action onPresentationChanged) {
+    private RibbonHwndVisibility(HwndHost host, Action onPresentationChanged, Action onDetached) {
         this._host = new(host);
         this._onPresentationChanged = onPresentationChanged;
+        this._onDetached = onDetached;
         host.Loaded += this.OnLoaded;
         host.Unloaded += this.OnUnloaded;
         host.IsVisibleChanged += this.OnHostVisibilityChanged;
@@ -30,15 +34,24 @@ internal sealed class RibbonHwndVisibility : IDisposable {
     }
 
     // The ribbon's own HwndHost for `window` lives in the ribbon's visual tree, not ours; find it by its child window.
-    internal static RibbonHwndVisibility? Adopt(DependencyObject ribbon, nint window, Action onPresentationChanged) =>
+    internal static RibbonHwndVisibility? Adopt(DependencyObject ribbon, nint window, Action onPresentationChanged,
+        Action onDetached) =>
         Descendants(ribbon).OfType<HwndHost>().FirstOrDefault(host => host.Handle == window) is { } host
-            ? new RibbonHwndVisibility(host, onPresentationChanged)
+            ? new RibbonHwndVisibility(host, onPresentationChanged, onDetached)
             : null;
 
     private void OnHostVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args) =>
         this._onPresentationChanged();
 
-    private void OnSourceChanged(object sender, SourceChangedEventArgs args) => this._onPresentationChanged();
+    private void OnSourceChanged(object sender, SourceChangedEventArgs args) {
+        this._onPresentationChanged();
+        if (args.NewSource is not null) return;
+        var host = (HwndHost)sender;
+        // WPF parks a detached host's HWND. Let the source-change notification finish before retiring it.
+        _ = host.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => {
+            if (!this._disposed && PresentationSource.FromVisual(host) is null) this._onDetached();
+        });
+    }
 
     private void OnLoaded(object sender, RoutedEventArgs args) {
         this.ObserveLayout((HwndHost)sender);
@@ -108,6 +121,7 @@ internal sealed class RibbonHwndVisibility : IDisposable {
     }
 
     public void Dispose() {
+        this._disposed = true;
         if (!this._host.TryGetTarget(out var host)) return;
         this.StopObservingLayout(host);
         host.Loaded -= this.OnLoaded;
