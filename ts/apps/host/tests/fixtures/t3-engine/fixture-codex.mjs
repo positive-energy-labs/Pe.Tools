@@ -466,59 +466,54 @@ for await (const line of createInterface({ input: process.stdin })) {
               (error) => `Browser fixture failed: ${error.message}`,
             );
           }
-          const text =
-            browserResult ??
-            (params.input?.some(({ text }) => text?.startsWith("browser-policy-evidence"))
-              ? await browserPolicyFixture(threadId).catch(
-                  (error) => `Browser policy fixture failed: ${error.message}`,
-                )
-              : delegationProbe
-                ? await delegateFixture(threadId, delegationProbe.text.split(" ")[1]).catch(
-                    (error) => `Delegation fixture failed: ${error.message}`,
-                  )
-                : laneEvidence
-                  ? JSON.stringify({
-                      pid: process.pid,
-                      args: process.env.PE_TEST_CODEX_ARGV,
-                      sqlite: process.env.CODEX_SQLITE_HOME,
-                      home: process.env.CODEX_HOME,
-                      key: fingerprint(process.env.OPENAI_API_KEY),
-                      anthropicKey: fingerprint(process.env.ANTHROPIC_API_KEY),
-                      anthropicToken: fingerprint(process.env.ANTHROPIC_AUTH_TOKEN),
-                    })
-                  : composerProbe
-                    ? JSON.stringify({
-                        effort: params.effort,
-                        tier: params.serviceTier,
-                        input: params.input,
-                      })
-                    : write
-                      ? await (
-                          write.startsWith("fixture-pe-do ")
-                            ? peDo
-                            : write.startsWith("fixture-native-write ")
-                              ? nativeWrite
-                              : writeWork
-                        )(threadId, turn, JSON.parse(write.slice(write.indexOf(" ") + 1))).catch(
-                          (error) => `Fixture MCP failed: ${error.message}`,
+          if (params.input?.some(({ text }) => text?.startsWith("browser-policy-evidence")))
+            browserResult = await browserPolicyFixture(threadId).catch(
+              (error) => `Browser policy fixture failed: ${error.message}`,
+            );
+          const defaultText = delegationProbe
+            ? await delegateFixture(threadId, delegationProbe.text.split(" ")[1]).catch(
+                (error) => `Delegation fixture failed: ${error.message}`,
+              )
+            : laneEvidence
+              ? JSON.stringify({
+                  pid: process.pid,
+                  args: process.env.PE_TEST_CODEX_ARGV,
+                  sqlite: process.env.CODEX_SQLITE_HOME,
+                  home: process.env.CODEX_HOME,
+                  key: fingerprint(process.env.OPENAI_API_KEY),
+                  anthropicKey: fingerprint(process.env.ANTHROPIC_API_KEY),
+                  anthropicToken: fingerprint(process.env.ANTHROPIC_AUTH_TOKEN),
+                })
+              : composerProbe
+                ? JSON.stringify({
+                    effort: params.effort,
+                    tier: params.serviceTier,
+                    input: params.input,
+                  })
+                : write
+                  ? await (
+                      write.startsWith("fixture-pe-do ")
+                        ? peDo
+                        : write.startsWith("fixture-native-write ")
+                          ? nativeWrite
+                          : writeWork
+                    )(threadId, turn, JSON.parse(write.slice(write.indexOf(" ") + 1))).catch(
+                      (error) => `Fixture MCP failed: ${error.message}`,
+                    )
+                  : params.input?.some(({ type, url }) => type === "image" && url === fixtureImage)
+                    ? `PEA_FIXTURE_IMAGE shell=${process.env.PE_AGENT_SHELL}`
+                    : hasCommand("route-cutover-open")
+                      ? await openRoute(threadId, turn.id).catch(
+                          (error) => `Fixture route command failed: ${error.message}`,
                         )
-                      : params.input?.some(
-                            ({ type, url }) => type === "image" && url === fixtureImage,
-                          )
-                        ? `PEA_FIXTURE_IMAGE shell=${process.env.PE_AGENT_SHELL}`
-                        : hasCommand("route-cutover-open")
-                          ? await openRoute(threadId, turn.id).catch(
-                              (error) => `Fixture route command failed: ${error.message}`,
-                            )
-                          : params.input?.some(
-                                ({ text }) => text === "Inspect the retained elements",
-                              )
-                            ? "Review 11001 and 11002. Example `11003`; [11004](https://example.invalid/element)."
-                            : hasCommand("pid")
-                              ? `PID=${process.pid}`
-                              : hasCommand("route-cutover-pages")
-                                ? "[See the readiness breakdown](/pages/chadds-duct-readiness/)\n\n[See the detail](/pages/chadds-duct-detail/?scope=all#airflow)\n\n[External reference](https://example.invalid/reference)"
-                                : "PEA_FIXTURE");
+                      : params.input?.some(({ text }) => text === "Inspect the retained elements")
+                        ? "Review 11001 and 11002. Example `11003`; [11004](https://example.invalid/element)."
+                        : hasCommand("pid")
+                          ? `PID=${process.pid}`
+                          : hasCommand("route-cutover-pages")
+                            ? "[See the readiness breakdown](/pages/chadds-duct-readiness/)\n\n[See the detail](/pages/chadds-duct-detail/?scope=all#airflow)\n\n[External reference](https://example.invalid/reference)"
+                            : "PEA_FIXTURE";
+          const text = browserResult ?? defaultText;
           if (activeTurns.get(threadId)?.id !== turn.id) return;
           const itemId = randomUUID();
           const item = { id: itemId, type: "agentMessage", text: "", phase: null };

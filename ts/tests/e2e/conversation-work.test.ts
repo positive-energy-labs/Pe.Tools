@@ -1760,8 +1760,7 @@ test("Pea gives a visible browser to the person and resumes the same signed-in t
       await chat.click(/^Hand back to Pea$/);
       await chat.waitText(marker);
       const appAfter = await chat.text();
-      expect(appAfter).toContain(target.id);
-      expect(appAfter).toContain('"state":"handed back"');
+      expect(appAfter).toContain(`"resumed":{"state":"handed back","targetId":"${target.id}"}`);
       expect(appAfter).not.toContain(loginCode);
       await chat.dump(dir, "04-pea-readback");
       await chat.until(async () => !(await current()), "the first window is closed");
@@ -1771,6 +1770,7 @@ test("Pea gives a visible browser to the person and resumes the same signed-in t
 
       // A distinct tab and chat receive the retained profile's HttpOnly cookie.
       await chat.open(new URL(seed.workUrl, base).href);
+      expect(new URL(await chat.url()).searchParams.has("thread")).toBe(false);
       if (!(await chat.count(field)) && (await chat.has(/^Expand pea$/i)))
         await chat.click(/^Expand pea$/i);
       if (!(await chat.count(field))) await chat.click(/^Expand chat$/i);
