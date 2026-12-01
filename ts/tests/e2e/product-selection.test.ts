@@ -1,10 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { subjectCode } from "@pe/agent-contracts/subject-ref";
 import { expect, test } from "vite-plus/test";
 import { connectTypedPage, type TypedPage } from "./typed-page.ts";
 
-const systemCode = (name: string) => subjectCode({ keyKind: "system-name", key: name });
 const SYSTEMS = '[data-list-view][aria-label="systems"] [role="option"][data-key]';
 
 async function click(page: TypedPage, selector: string) {
@@ -76,12 +74,6 @@ async function openSystem(page: TypedPage, name: string) {
 function state(page: TypedPage) {
   return page.evaluate((selector) => {
     const url = new URL(location.href);
-    const encoded = url.searchParams.get("system");
-    const subject: unknown = encoded ? JSON.parse(encoded) : null;
-    const system =
-      subject && typeof subject === "object" && "ids" in subject && Array.isArray(subject.ids)
-        ? subject.ids.filter((id): id is string => typeof id === "string")
-        : [];
     const rows = [...document.querySelectorAll<HTMLElement>(selector)].filter(
       (row) => row.getClientRects().length > 0,
     );
@@ -93,15 +85,13 @@ function state(page: TypedPage) {
     const picture = pane?.querySelector("[data-model-picture]");
     return {
       url: url.href,
-      system,
+      place: url.searchParams.get("place"),
       selected,
       rosterVisible: rows.length > 0,
       ready:
         document.readyState === "complete" &&
-        (system.length
-          ? !!picture?.getClientRects().length && !picture.matches('[data-reading="pending"]')
-          : rows.length > 0 &&
-            !!pane?.textContent?.includes("Choose a system to see its picture.")),
+        ((!!picture?.getClientRects().length && !picture.matches('[data-reading="pending"]')) ||
+          !!pane?.textContent?.includes("Choose a system to see its picture.")),
       alerts: [...document.querySelectorAll<HTMLElement>('[role="alert"]')]
         .filter((element) => element.getClientRects().length > 0)
         .map((element) => element.innerText),
@@ -109,7 +99,7 @@ function state(page: TypedPage) {
   }, SYSTEMS);
 }
 
-test("opening a second duct system retains the first through reload and browser history", async () => {
+test("duct system selection stays in one Place and host Places survive reload", async () => {
   const resultPath = process.env.E2E_RESULT_PATH;
   if (!resultPath) throw new Error("E2E_RESULT_PATH is required");
   const url = new URL("/duct-systems?fixture=navigation", process.env.E2E_WEB!);
@@ -120,6 +110,8 @@ test("opening a second duct system retains the first through reload and browser 
   let failure: unknown;
   await mkdir(dirname(resultPath), { recursive: true });
   const assertScope = async (label: string, systems: string[]) => {
+    if (systems.length && !(await state(page)).rosterVisible)
+      await click(page, 'button[aria-label^="Expand systems" i]');
     await expect
       .poll(
         async () => {
@@ -127,23 +119,15 @@ test("opening a second duct system retains the first through reload and browser 
           expect(current.alerts).toEqual([]);
           return {
             ready: current.ready,
-            system: current.system,
+            selected: current.selected,
           };
         },
         { timeout: 20_000, message: label },
       )
       .toEqual({
         ready: true,
-        system: systems.map(systemCode),
+        selected: [...systems].sort(),
       });
-    if (systems.length && !(await state(page)).rosterVisible)
-      await click(page, 'button[aria-label^="Expand systems" i]');
-    await expect
-      .poll(async () => (await state(page)).selected, {
-        timeout: 20_000,
-        message: `${label}: selected rows`,
-      })
-      .toEqual([...systems].sort());
     checkpoints.push({ label, state: await state(page) });
   };
   try {
@@ -157,7 +141,7 @@ test("opening a second duct system retains the first through reload and browser 
         async () => {
           const current = await state(page);
           expect(current.alerts).toEqual([]);
-          return current.ready;
+          return current.ready && !!current.place;
         },
         { timeout: 60_000, message: "cold source workspace ready" },
       )
@@ -165,28 +149,84 @@ test("opening a second duct system retains the first through reload and browser 
     sourceStartupMs = Date.now() - startup;
     console.log(`SELECTION_SOURCE_STARTUP_MS=${sourceStartupMs}`);
     await assertScope("initial whole document", []);
+    const ducts = await state(page);
+    const initialHistory = await page.send("Page.getNavigationHistory");
     await openSystem(page, "SA Lab");
     await assertScope("open SA Lab", ["SA Lab"]);
     await openSystem(page, "SA Office");
     await assertScope("SA Office retains SA Lab", ["SA Lab", "SA Office"]);
+    expect((await state(page)).place).toBe(ducts.place);
+    const selectedHistory = await page.send("Page.getNavigationHistory");
+    expect(selectedHistory.currentIndex).toBe(initialHistory.currentIndex);
+    expect(selectedHistory.entries.map(({ id }) => id)).toEqual(
+      initialHistory.entries.map(({ id }) => id),
+    );
+    await page.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "K",
+      code: "KeyK",
+      modifiers: 10,
+      windowsVirtualKeyCode: 75,
+    });
+    await expect
+      .poll(() => page.evaluate(() => !!document.activeElement?.matches("[data-find-field] input")))
+      .toBe(true);
+    await page.send("Input.insertText", { text: "/pea?fixture=navigation" });
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const active = document.activeElement?.getAttribute("aria-activedescendant");
+          return !!(active && document.getElementById(active)?.matches('[data-key="link"]'));
+        }),
+      )
+      .toBe(true);
+    await page.send("Input.dispatchKeyEvent", {
+      type: "rawKeyDown",
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+    });
+    await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter" });
+    await expect.poll(async () => new URL((await state(page)).url).pathname).toBe("/pea");
+    const peaHistory = await page.send("Page.getNavigationHistory");
+    await page.send("Page.navigateToHistoryEntry", {
+      entryId: peaHistory.entries[peaHistory.currentIndex - 1]!.id,
+    });
+    await assertScope("Back returns to the same selection", ["SA Lab", "SA Office"]);
+    expect((await state(page)).place).toBe(ducts.place);
+    await page.send("Page.navigateToHistoryEntry", {
+      entryId: peaHistory.entries[peaHistory.currentIndex]!.id,
+    });
+    await expect.poll(async () => new URL((await state(page)).url).pathname).toBe("/pea");
+    await page.send("Page.navigateToHistoryEntry", {
+      entryId: peaHistory.entries[peaHistory.currentIndex - 1]!.id,
+    });
+    await assertScope("selection survives a Forward and Back round trip", ["SA Lab", "SA Office"]);
+    expect((await state(page)).place).toBe(ducts.place);
+
+    // Fixture Places live in memory. Exercise reload with a Place owned by the host.
+    const pods = new URL("/pods", url);
+    expect((await page.send("Page.navigate", { url: pods.href })).errorText).toBeUndefined();
+    await expect
+      .poll(
+        async () => {
+          const current = await state(page);
+          return new URL(current.url).pathname === pods.pathname && current.place;
+        },
+        { timeout: 20_000 },
+      )
+      .toBeTruthy();
+    const saved = await state(page);
     const beforeReload = page.loadCount();
     await page.send("Page.reload", { ignoreCache: true });
     await expect.poll(() => page.loadCount(), { timeout: 20_000 }).toBeGreaterThan(beforeReload);
-    await assertScope("reload preserves both systems", ["SA Lab", "SA Office"]);
-    for (const [direction, systems] of [
-      [-1, ["SA Lab"]],
-      [1, ["SA Lab", "SA Office"]],
-    ] as const) {
-      const history = await page.send("Page.getNavigationHistory");
-      const entry = history.entries[history.currentIndex + direction];
-      if (!entry || new URL(entry.url).origin !== url.origin)
-        throw new Error("Missing owned browser history entry");
-      await page.send("Page.navigateToHistoryEntry", { entryId: entry.id });
-      await assertScope(
-        direction < 0 ? "Back restores first system" : "Forward restores both systems",
-        [...systems],
-      );
-    }
+    await expect
+      .poll(() => page.evaluate(() => !!document.querySelector('[data-pane-id="members"]')), {
+        timeout: 20_000,
+      })
+      .toBe(true);
+    expect((await state(page)).place).toBe(saved.place);
+    checkpoints.push({ label: "host Place after reload", state: await state(page) });
     expect(page.errors, "No uncaught browser exceptions").toEqual([]);
   } catch (error) {
     failure = error;
