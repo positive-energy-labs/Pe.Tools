@@ -39,6 +39,13 @@ public sealed class StripOverlayTests {
         Assert.That(StripOverlay.EffectiveState(true, true, false, false, true, true),
             Is.EqualTo((false, false, true)));
 
+    [TestCase(false, false, 0x0014u)]
+    [TestCase(false, true, 0x0010u)]
+    [TestCase(true, true, 0x0014u)]
+    [TestCase(true, false, 0x0010u)]
+    public void Placement_changes_stacking_only_on_a_lift_or_drop(bool wasLifted, bool isLifted, uint flags) =>
+        Assert.That(StripOverlay.PositionFlags(wasLifted, isLifted), Is.EqualTo(flags));
+
     [TestCase(-10, 68)]
     [TestCase(0, 68)]
     [TestCase(68, 68)]

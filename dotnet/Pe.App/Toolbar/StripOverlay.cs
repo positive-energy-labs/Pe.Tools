@@ -15,7 +15,8 @@ internal sealed class StripOverlay : IDisposable {
     internal const int StripHeight = 68;
     private const int MaxHeight = 320;
     private const int ChildClipped = 0x46000000; // WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN
-    private const uint KeepPlacement = 0x0007, NoActivate = 0x0010, ShowWindow = 0x0040, HideWindow = 0x0080;
+    private const uint KeepSizeAndPosition = 0x0003, NoZOrder = 0x0004, NoActivate = 0x0010;
+    private const uint ShowWindow = 0x0040, HideWindow = 0x0080;
     private const uint ObjectShow = 0x8002, ObjectHide = 0x8003, ObjectStateChange = 0x800A, ObjectLocationChange = 0x800B;
     private readonly nint _frame;
     private readonly HwndSource _window;
@@ -29,6 +30,9 @@ internal sealed class StripOverlay : IDisposable {
     private FrameworkElement? _anchor;
     private HwndSource? _slot;
     private Int32Rect? _placed;
+    private nint _restingPredecessor;
+    private nint _restingSuccessor;
+    private bool _lifted;
     private double _extent;
     private bool _pending;
 
@@ -149,20 +153,23 @@ internal sealed class StripOverlay : IDisposable {
             var anchor = this._anchor!;
             var inset = anchor.TranslatePoint(new Point(), (UIElement)this._slot.RootVisual).X;
             if (!state.Enabled || this._extent > StripHeight && !this._canLift()) this._extent = 0;
+            var height = ClampExtent(this._extent);
+            var lifted = height > StripHeight;
             var bounds = FrameBounds(new(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top),
-                new(origin.X, origin.Y), inset, GetDpiForWindow(this._frame), this._extent);
+                new(origin.X, origin.Y), inset, GetDpiForWindow(this._frame), height);
             if (bounds.Width == 0 || rect.Bottom <= rect.Top) {
                 this.Hide();
                 return;
             }
-            if (this._placed == bounds) {
+            if (this._placed == bounds && this._lifted == lifted) {
                 this.SetEnabled(state.Enabled);
                 return;
             }
+            var firstPlacement = !this._placed.HasValue;
             this._placed = bounds;
             // Let WPF deliver the resize to a visible visual while the native window is still hidden.
             this._root.Visibility = Visibility.Visible;
-            if (!SetWindowPos(this.Handle, 0, bounds.X, bounds.Y, bounds.Width, bounds.Height, NoActivate | ShowWindow))
+            if (!this.Place(bounds, lifted, ShowWindow, firstPlacement))
                 throw new Win32Exception();
             this.SetEnabled(state.Enabled);
         } catch (Exception error) {
@@ -171,12 +178,44 @@ internal sealed class StripOverlay : IDisposable {
         }
     }
 
+    private bool Place(Int32Rect bounds, bool lifted, uint placement, bool firstPlacement = false) {
+        var flags = placement | PositionFlags(this._lifted, lifted);
+        nint after = 0;
+        if (!this._lifted && lifted) {
+            this._restingPredecessor = GetWindow(this.Handle, 3); // GW_HWNDPREV
+            this._restingSuccessor = GetWindow(this.Handle, 2); // GW_HWNDNEXT
+            // The tracked drawing HWND is a descendant. Its frame-child branch is not a certified canvas boundary.
+            // Raise to HWND_TOP only for the lift; the drop restores the resting position.
+        } else if (this._lifted && !lifted) {
+            after = this._restingPredecessor;
+            if (after != 0 && GetAncestor(after, 1) != this._frame) {
+                after = GetAncestor(this._restingSuccessor, 1) == this._frame
+                    ? GetWindow(this._restingSuccessor, 3)
+                    : 0;
+            }
+            if (after == 0 || after == this.Handle) flags |= NoZOrder;
+        } else if (!lifted && firstPlacement && this._slot is { Handle: not 0 } slot) {
+            // Child HWNDs can be created behind the ribbon. On first show, insert just above its branch.
+            var ribbon = slot.Handle;
+            for (var parent = GetAncestor(ribbon, 1); parent != 0 && parent != this._frame;
+                 parent = GetAncestor(ribbon, 1)) ribbon = parent;
+            after = GetWindow(ribbon, 3); // A null predecessor means the ribbon itself is first.
+            if (after != this.Handle) flags &= ~NoZOrder;
+        }
+        if (!SetWindowPos(this.Handle, after, bounds.X, bounds.Y, bounds.Width, bounds.Height, flags)) return false;
+        this._lifted = lifted;
+        return true;
+    }
+
+    internal static uint PositionFlags(bool wasLifted, bool isLifted) =>
+        NoActivate | (wasLifted == isLifted ? NoZOrder : 0);
+
     private void Hide() {
         this._extent = 0;
         this.SetEnabled(false);
         if (!this._placed.HasValue) return;
         this._placed = null;
-        _ = SetWindowPos(this.Handle, 0, 0, 0, 0, 0, HideWindow | NoActivate | KeepPlacement);
+        _ = this.Place(Int32Rect.Empty, false, HideWindow | KeepSizeAndPosition);
         this._root.Visibility = Visibility.Hidden;
     }
 
@@ -234,6 +273,9 @@ internal sealed class StripOverlay : IDisposable {
 
     [DllImport("user32.dll")]
     private static extern nint GetAncestor(nint window, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetWindow(nint window, uint command);
 
     private delegate void WinEventProc(nint hook, uint kind, nint hwnd, int objectId, int childId, uint thread,
         uint timestamp);
