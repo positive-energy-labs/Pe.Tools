@@ -33,11 +33,12 @@ export function usePageOpening() {
   const { remote } = useEnvironmentAccess();
   const inventory = useInventory(remote);
   const catalog = useReading<CapabilityCatalog>({ kind: "capabilities" });
-  const sessions = inventoryOf(previousOf(inventory)?.sessions ?? []);
+  const roster = previousOf(inventory)?.sessions;
   const capabilities = previousOf(catalog);
   return {
-    sessions,
+    roster,
     needOf: (slug: string) => pagesOf(capabilities).find((page) => page.slug === slug)?.needs,
-    choose: (slug: string) => pageOpening(slug, capabilities, openDocumentsOf(sessions)),
+    choose: (slug: string) =>
+      pageOpening(slug, capabilities, openDocumentsOf(inventoryOf(roster ?? []))),
   };
 }

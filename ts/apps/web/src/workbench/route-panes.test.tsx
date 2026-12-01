@@ -1130,31 +1130,31 @@ test.each([false, true])(
   },
 );
 
+const paneRoster = (active: DocumentKey): BridgeSessionsListData["sessions"] => [
+  {
+    sessionId: "S",
+    connected: true,
+    openDocumentCount: 2,
+    openDocuments: [tabA.document!, tabB.document!].map((key) => ({
+      key,
+      openId: key,
+      title: key,
+      isFamilyDocument: false,
+      isActive: key === active,
+      projectHome: null,
+    })),
+  },
+];
 test.each(["revit-pane", "web"])(
   "only the Revit pane follows its own session's active document (%s)",
   async (surface) => {
     surfaceHost.surface = surface;
     surfaceHost.paneSession = "S";
     const source = { ...tabA, fields: { ...tabA.fields, contextRadiusFt: "15" } };
-    const read = (active: DocumentKey): BridgeSessionsListData["sessions"] => [
-      {
-        sessionId: "S",
-        connected: true,
-        openDocumentCount: 2,
-        openDocuments: [tabA.document!, tabB.document!].map((key) => ({
-          key,
-          openId: key,
-          title: key,
-          isFamilyDocument: false,
-          isActive: key === active,
-          projectHome: null,
-        })),
-      },
-    ];
-    inventory.sessions = read(tabA.document!);
+    inventory.sessions = paneRoster(tabA.document!);
     await seedPlaces([source]);
     const router = await mount(`/duct-systems?place=${tabA.id}`);
-    inventory.sessions = read(tabB.document!);
+    inventory.sessions = paneRoster(tabB.document!);
     await act(async () => seedPlaces([source]));
     if (surface === "revit-pane") {
       await waitFor(() => expect(search(router).place).not.toBe(source.id));
@@ -1184,4 +1184,21 @@ test("show-place ignores an unknown id or a frame retired before the revision", 
     await Promise.all([unknown, retired]);
   });
   expect(search(router).place).toBe(tabA.id);
+});
+
+test("the pane follows an active document observed before its Place row arrives", async () => {
+  surfaceHost.surface = "revit-pane";
+  surfaceHost.paneSession = "S";
+  inventory.sessions = paneRoster(tabA.document!);
+  await seedPlaces([]);
+  const router = await mount(`/duct-systems?place=${tabA.id}`);
+  inventory.sessions = paneRoster(tabB.document!);
+  await act(async () => seedPlaces([]));
+  expect(places()).toHaveLength(0);
+
+  await act(async () => seedPlaces([tabA]));
+  await waitFor(() => {
+    expect(places().find((row) => row.id === search(router).place)?.document).toBe(tabB.document);
+  });
+  expect(places().find((row) => row.id === tabA.id)).toEqual(tabA);
 });

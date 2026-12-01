@@ -386,18 +386,21 @@ function useNavigationInput() {
         fail(error);
       });
   };
+  const addressed = placeOf(location.searchStr);
+  const addressedRow = tabs.find((tab) => tab.id === addressed);
   useEffect(() => {
-    if (!ready || entered.current === keyOf(location)) return;
+    const paneReceivedPlace =
+      surface === "revit-pane" && shown.current.kind === "none" && addressedRow;
+    if (!ready || (entered.current === keyOf(location) && !paneReceivedPlace)) return;
     enter(location);
-  }, [location.href, location.state.__TSR_key, ready]);
+  }, [location.href, location.state.__TSR_key, ready, surface, addressedRow]);
 
   // This render's view: an entry not yet taken shows its live `?place=` already.
   const pending = entered.current !== keyOf(location);
-  const addressed = pending ? placeOf(location.searchStr) : null;
   const view: Shown = !pending
     ? shown.current
-    : addressed && tabs.some((tab) => tab.id === addressed && tab.route === route)
-      ? { kind: "place", id: addressed }
+    : addressedRow?.route === route && addressedRow
+      ? { kind: "place", id: addressedRow.id }
       : route
         ? { kind: "opening" }
         : { kind: "none" };
@@ -630,40 +633,46 @@ function useNavigationInput() {
   const paneDocument =
     surface === "revit-pane" && paneSession
       ? documentKeySchema.safeParse(
-          pageOpening.sessions
-            .find((session) => session.sessionId === paneSession)
+          pageOpening.roster
+            ?.find((session) => session.connected && session.sessionId === paneSession)
             ?.openDocuments?.find((document) => document.isActive)?.key,
         ).data
       : undefined;
-  const latestPaneDocument = useRef(paneDocument);
-  latestPaneDocument.current = paneDocument;
-  const following = useRef<typeof paneDocument>(undefined);
+  const pageNeed =
+    shownRow?.route === "page"
+      ? pageOpening.needOf(nameOf(routeAddress("page").read(shownRow.fields).page.page))
+      : undefined;
+  const followPair =
+    paneDocument && shownRow?.document && shownRow.document !== paneDocument && pageNeed !== "none"
+      ? `${shownRow.id}:${paneDocument}`
+      : null;
+  const latestFollowPair = useRef(followPair);
+  latestFollowPair.current = followPair;
+  const following = useRef(new Set<string>());
   useEffect(() => {
-    if (following.current === paneDocument) return;
-    following.current = paneDocument;
-    if (!paneDocument || !shownRow?.document || shownRow.document === paneDocument) return;
-    if (shownRow.route === "page") {
-      const page = routeAddress("page").read(shownRow.fields).page.page;
-      if (pageOpening.needOf(nameOf(page)) === "none") return;
-    }
-    const { id } = shownRow;
+    if (!followPair || !paneDocument || !shownRow || following.current.has(followPair)) return;
+    const { id, document } = shownRow;
     const current = () =>
-      latestPaneDocument.current === paneDocument &&
-      placeOf(router.state.location.searchStr) === id;
+      latestFollowPair.current === followPair && placeOf(router.state.location.searchStr) === id;
+    following.current.add(followPair);
     void serial(async () => {
       const row = rowOf(id);
-      if (!row || !current()) return;
+      if (!row || row.document !== document || !current()) return;
       const owned = documentFields(row.route);
       const fields = Object.fromEntries(
         Object.entries(row.fields).filter(([name]) => !owned.includes(name)),
       );
-      const next = await opened(row.route, { document: paneDocument, fields, work: null });
-      if (next.row && current())
-        void navigate(next.row, { replace: true, places: next.places }).landing.catch(fail);
-    }).catch((error) => {
-      if (current()) fail(error);
-    });
-  }, [paneDocument, shownRow?.id]);
+      return opened(row.route, { document: paneDocument, fields, work: null });
+    })
+      .then(async (next) => {
+        if (next?.row && current())
+          await navigate(next.row, { replace: true, places: next.places }).landing;
+      })
+      .catch((error) => {
+        if (current()) fail(error);
+      })
+      .finally(() => following.current.delete(followPair));
+  }, [followPair, paneDocument, shownRow, pageOpening.roster]);
 
   // Pea's open, made in the host; the window showing its conversation follows it to the Place.
   const realThread = Boolean(thread) && knowsThread(snapshot, thread);
