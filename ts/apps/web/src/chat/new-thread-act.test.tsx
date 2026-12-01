@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 /**
- * New thread, a link in Threads' head slot, through the route chrome that turns the declaration
- * into a press: from the open pane's head and from the folded rail, by pointer and by keyboard, it
- * clears the thread from the address, and the frame returns to rest, which shows Chat.
+ * New thread, a link in Threads' head slot that reveals Chat, through the route chrome that turns
+ * the declaration into an anchor: from the open pane's head and from the folded rail, by pointer and
+ * by keyboard, it clears the thread from the address and brings Chat into view, even when the person
+ * folded Chat themselves.
  */
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -25,7 +26,7 @@ import { dockChatAddress } from "#/workbench/hosted-route";
 import { PaneActionSlots } from "../shell/contributions";
 import { SURFACE_SHELLS, type AppSurface } from "@pe/agent-contracts";
 
-const host = vi.hoisted(() => ({ surface: "web" as AppSurface }));
+const host = vi.hoisted((): { surface: AppSurface } => ({ surface: "web" }));
 vi.mock("#/navigation/surface-host", async (original) => ({
   ...(await original<typeof import("#/navigation/surface-host")>()),
   useSurfaceHost: () => ({
@@ -129,7 +130,7 @@ async function mount() {
 
 const chatHidden = () =>
   !!screen.getByRole("region", { name: "Chat", hidden: true }).closest(".hidden");
-const newThread = (where: HTMLElement) => within(where).getByRole("button", { name: "New thread" });
+const newThread = (where: HTMLElement) => within(where).getByRole("link", { name: "New thread" });
 const lip = () =>
   screen
     .getByRole("button", { name: /expand threads/i })
@@ -145,7 +146,7 @@ async function expectNewThread(router: Awaited<ReturnType<typeof mount>>["router
 }
 
 test.each(["pointer", "keyboard"] as const)(
-  "New thread from the open Threads pane's head, by %s, clears the thread and rests on Chat",
+  "New thread from the open Threads pane's head, by %s, clears the thread and reveals Chat",
   async (input) => {
     const { router, dispose } = await mount();
     try {
@@ -177,8 +178,9 @@ test.each(["pointer", "keyboard"] as const)(
       const press = newThread(lip());
       if (input === "pointer") fireEvent.click(press);
       else {
+        // A link answers Enter, never Space: that is the anchor's native contract.
         press.focus();
-        await userEvent.setup().keyboard(" ");
+        await userEvent.setup().keyboard("{Enter}");
       }
       await expectNewThread(router);
     } finally {
@@ -187,6 +189,41 @@ test.each(["pointer", "keyboard"] as const)(
   },
 );
 
+test("New thread is an anchor to the address a plain press goes to", async () => {
+  const { router, dispose } = await mount();
+  try {
+    const link = newThread(lip());
+    expect(link.tagName).toBe("A");
+    const href = link.getAttribute("href")!;
+    const address = new URL(href, "http://pe.local");
+    expect(address.searchParams.get("thread"), "a new thread names none").toBeNull();
+    expect(address.searchParams.get("fixture")).toBe("navigation");
+    fireEvent.click(link);
+    await expectNewThread(router);
+    expect(router.state.location.href).toBe(href);
+  } finally {
+    dispose();
+  }
+});
+
+test("New thread reveals Chat the person folded, and touches no other fold", async () => {
+  // A wide Pea: Threads and Chat side by side, until the person folds Chat.
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 900, 800),
+  );
+  const { router, dispose } = await mount();
+  try {
+    expect(chatHidden(), "a wide Pea shows Chat").toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /fold chat/i }));
+    expect(chatHidden(), "the person folded Chat").toBe(true);
+    fireEvent.click(newThread(screen.getByRole("region", { name: "Threads" })));
+    await expectNewThread(router);
+    expect(screen.getByRole("region", { name: "Threads" }), "Threads stays open").toBeTruthy();
+  } finally {
+    dispose();
+  }
+});
+
 test("the tray's idle window has one way to start a thread: Threads' New thread", async () => {
   host.surface = "tray";
   href = "/?fixture=navigation";
@@ -194,7 +231,11 @@ test("the tray's idle window has one way to start a thread: Threads' New thread"
   const { router, dispose } = await mount();
   try {
     await waitFor(() => expect(screen.getByLabelText("Activity")).toBeTruthy());
-    const starts = screen.getAllByRole("button", { name: /new (pea )?thread/i });
+    const name = /new (pea )?thread/i;
+    const starts = [
+      ...screen.queryAllByRole("button", { name }),
+      ...screen.queryAllByRole("link", { name }),
+    ];
     expect(starts.map((press) => press.getAttribute("aria-label"))).toEqual(["New thread"]);
     fireEvent.click(starts[0]!);
     await waitFor(() => expect(router.state.location.state.peaCompose).toBe(true));

@@ -5,7 +5,7 @@ import { PaneReveal } from "./pane-reveal";
 import { declaredTeaching, type TeachingLayout } from "./teach";
 import { TeachingLayoutView, type TeachingPaneRender } from "./teaching-layout";
 import { TeachReference } from "./use-teach";
-import { reaches, type Ground, type PaneSide, type PaneSlots } from "./pane-resize";
+import { reaches, type Ground, type PaneItem, type PaneSide, type PaneSlots } from "./pane-resize";
 
 export type PaneApi = TeachingPaneRender;
 export type GraphPaneState = {
@@ -21,7 +21,8 @@ export interface GraphLayoutViewProps {
   band?: readonly string[];
   active: (when: Extract<LayoutNode, { kind: "gate" }>["when"]) => boolean;
   bodies: Readonly<Record<string, (pane: PaneApi) => ReactNode>>;
-  /** Each pane's head and foot slots, by pane id; a folded pane carries them on its rail. */
+  /** Each pane's head and foot slots, by pane id; a folded pane carries them on its rail. An item
+   * that `reveals` a pane runs its press, then the layout's one reveal of that pane. */
   slots?: Readonly<Record<string, PaneSlots>>;
   /** Device state. Omit to retain it locally for this mounted graph. */
   state?: { panes: GraphLayoutState; onChange: (next: GraphLayoutState) => void };
@@ -50,9 +51,7 @@ export type GraphSolution = Readonly<{
 }>;
 export type GraphFrameAct =
   | { kind: "size"; split: string; size: number }
-  | { kind: "fold" | "expand" | "focus"; leaf: string }
-  /** Forget which leaf the person expanded and reached for last: the frame returns to rest. */
-  | { kind: "rest" };
+  | { kind: "fold" | "expand" | "focus"; leaf: string };
 
 /** A binary seam: `node` is its declared split, `index` the declared child the seam sizes. */
 type Binding = {
@@ -229,6 +228,25 @@ export function GraphLayoutView({
     if (frame) frame.dispatch({ kind: "expand", leaf: pane });
     else change((prior) => ({ ...prior, [pane]: { ...prior[pane], folded: false } }));
   };
+  const revealing = ({ reveals, ...item }: PaneItem): PaneItem =>
+    reveals
+      ? {
+          ...item,
+          press: () => {
+            const result = item.press();
+            reveal(reveals);
+            return result;
+          },
+        }
+      : item;
+  const pressed =
+    slots &&
+    Object.fromEntries(
+      Object.entries(slots).map(([id, { head, foot }]) => [
+        id,
+        { head: head?.map(revealing), foot: foot?.map(revealing) },
+      ]),
+    );
   const folds = Object.fromEntries(
     projection.bindings.map(({ id, start, end }) => {
       const collapsed = folded(start) ? ("start" as const) : folded(end) ? ("end" as const) : null;
@@ -299,7 +317,7 @@ export function GraphLayoutView({
           layout={projection.layout}
           content={content}
           state={{
-            slots,
+            slots: pressed,
             folds,
             sizes,
             solved,

@@ -55,6 +55,11 @@ export interface PaneItem {
   press: NonNullable<ButtonProps["onPress"]>;
   refusal?: string | null;
   busy?: boolean;
+  /** A link's address: the item is an anchor, and a plain press still runs `press` in place. */
+  href?: string;
+  /** The pane this item brings into view: the layout's one reveal, which unfolds that pane only
+   * when it is folded and leaves the rest to the fit. */
+  reveals?: string;
 }
 /** What a pane draws outside its body: in its head and at its foot, in order. */
 export interface PaneSlots {
@@ -86,6 +91,7 @@ export function PaneSlot({
           refusal={item.refusal}
           busy={item.busy}
           onPress={item.press}
+          href={item.href}
         >
           {!rail ? (
             item.label
@@ -775,12 +781,15 @@ export function PaneSplit({
                     data-slot="pane-aside"
                     data-side={side}
                     onClick={(event) => {
-                      // A keyboard fold hands focus to the lip it made, not to the page.
+                      // A keyboard fold hands focus to the lip's expand press it made, found by
+                      // what it is, never by position: the rail's head slot comes before it.
                       const focused = event.currentTarget === document.activeElement;
                       void move("unfold", () => state.fold(side));
                       if (focused)
                         rootRef.current
-                          ?.querySelector<HTMLElement>(':scope > [data-slot="pane-lip"] button')
+                          ?.querySelector<HTMLElement>(
+                            ':scope > [data-slot="pane-lip"] [data-slot="pane-rail"]',
+                          )
                           ?.focus();
                     }}
                     {...(id && piece(`aside:${id}-${side}`))}

@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type MouseEvent,
   type ReactElement,
   type ReactNode,
 } from "react";
@@ -49,6 +50,10 @@ export type ButtonProps = Omit<
     pressed?: boolean;
     icon?: LucideIcon | ReactElement;
     "data-tone"?: Tone;
+    /** A link's address: the control is an anchor, so open-in-new-tab and copy-address go there,
+     *  while a plain press runs `onPress` in place. An anchor takes none of the button-only
+     *  element props (`type`, a forwarded `ref`, other handlers): only the ones named here. */
+    href?: string;
   };
 
 export function Button({
@@ -65,6 +70,7 @@ export function Button({
   type,
   onClick,
   id,
+  href,
   "data-tone": toneProp,
   ...props
 }: ButtonProps) {
@@ -81,7 +87,7 @@ export function Button({
   const [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<OutcomeLineProps | null>(null);
   const shownOutcome = useContext(ButtonOutcome) ?? outcome;
-  const anchor = useRef<HTMLButtonElement | null>(null);
+  const anchor = useRef<HTMLElement | null>(null);
   const outcomeAnchor = useCallback(() => {
     const control = anchor.current;
     if (!control) return null;
@@ -108,12 +114,17 @@ export function Button({
       label: actionFailed,
       detail: error instanceof Error ? error.message : String(error),
     });
-  const press: ComponentProps<"button">["onClick"] = (event) => {
-    if (inert || running.current) return;
+  const press = (event: MouseEvent<HTMLButtonElement & HTMLAnchorElement>) => {
+    // A link's modified or secondary click is the browser's: a new tab, a new window, a download.
+    const browser = event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey;
+    if (href != null && !inert && browser) return;
+    if (inert || running.current) return void (href != null && event.preventDefault());
     setOutcome(null);
     try {
       const clicked = onClick?.(event);
       const result = onPress && !event.defaultPrevented ? onPress() : clicked;
+      // A plain press of a link runs in place.
+      if (href != null) event.preventDefault();
       if (!result || typeof result.then !== "function") return;
       running.current = true;
       setPending(true);
@@ -141,35 +152,27 @@ export function Button({
   const tipped = Glyph != null || iconOnly || refusal !== undefined || reason != null;
   const tip = refusal ?? reason ?? (Glyph != null || iconOnly ? label : null);
   const named = busy ? `${label}…` : label;
-  const button = (
-    <button
-      {...reachProps()}
-      type={type ?? "button"}
-      className={
-        kind === "framed" || kind === "commit"
-          ? "dl-button dl-control t-small"
-          : "dl-button t-small"
-      }
-      data-kind={kind}
-      data-icon-only={iconOnly ? "" : undefined}
-      data-tone={tone}
-      data-fill={tone === "commit" ? "solid" : undefined}
-      data-wash={toneProp ? "" : undefined}
-      aria-label={named}
-      aria-pressed={pressed}
-      aria-disabled={inert || undefined}
-      // A refused verb says why without a hover: the reason is the control's own description.
-      aria-description={refusal ?? undefined}
-      aria-busy={busy || undefined}
-      onClick={press}
-      {...(!tipped && id ? { id } : {})}
-      {...props}
-      ref={(node) => {
-        anchor.current = node;
-        if (typeof props.ref === "function") return props.ref(node);
-        if (props.ref) props.ref.current = node;
-      }}
-    >
+  const attributes = {
+    ...reachProps(),
+    className:
+      kind === "framed" || kind === "commit" ? "dl-button dl-control t-small" : "dl-button t-small",
+    "data-kind": kind,
+    "data-icon-only": iconOnly ? "" : undefined,
+    "data-tone": tone,
+    "data-fill": tone === "commit" ? "solid" : undefined,
+    "data-wash": toneProp ? "" : undefined,
+    "aria-label": named,
+    "aria-pressed": pressed,
+    "aria-disabled": inert || undefined,
+    // A refused verb says why without a hover: the reason is the control's own description.
+    "aria-description": refusal ?? undefined,
+    "aria-busy": busy || undefined,
+    onClick: press,
+    ...(!tipped && id ? { id } : {}),
+    ref: (node: HTMLElement | null) => void (anchor.current = node),
+  };
+  const content = (
+    <>
       {Glyph == null ? null : isValidElement(Glyph) ? (
         Glyph
       ) : (
@@ -180,8 +183,27 @@ export function Button({
       ) : (
         (children as ReactNode)
       )}
-    </button>
+    </>
   );
+  const button =
+    href == null ? (
+      <button
+        type={type ?? "button"}
+        {...attributes}
+        {...props}
+        ref={(node) => {
+          anchor.current = node;
+          if (typeof props.ref === "function") return props.ref(node);
+          if (props.ref) props.ref.current = node;
+        }}
+      >
+        {content}
+      </button>
+    ) : (
+      <a href={href} {...attributes}>
+        {content}
+      </a>
+    );
   const control = !tipped ? (
     button
   ) : (

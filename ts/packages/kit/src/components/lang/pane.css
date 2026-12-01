@@ -89,6 +89,19 @@
 [data-slot="pane-slot"][data-at="foot"] {
   padding: calc(var(--gutter) / 2);
 }
+/* A head too narrow for its items gives way: a word item ellipsizes, and an item with an icon is its
+   icon alone, its label still its accessible name and tooltip, as on the folded rail.
+   ponytail: a fixed width (the title's floor, 7 controls, plus one labelled item) stands in for
+   "the labels do not fit"; a long label or a busy strip can still ellipsize first. Measure the
+   items if that bites. */
+[data-slot="pane-header"] [data-slot="pane-slot"][data-at="head"] {
+  flex-shrink: 1;
+}
+@container pe-rail (width < 17rem) {
+  [data-slot="pane-slot"][data-at="head"] .dl-button:has(svg) .dl-button-label {
+    display: none;
+  }
+}
 [data-slot="pane-slot"][data-at="foot"] > * {
   flex: 1;
   min-width: 0;

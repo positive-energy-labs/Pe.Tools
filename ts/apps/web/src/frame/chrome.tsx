@@ -12,7 +12,7 @@ import { ValueScope } from "@pe/kit/lang/collection";
 import type { DrawContext } from "@pe/web-kernel/route/typed-route";
 import { gateActive, reasonOf, visibleReads } from "@pe/web-kernel/route/typed-route";
 import { useContext, useMemo, useSyncExternalStore, type ReactNode } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import { GraphLayoutView, reduceLayout } from "@pe/kit";
 import type { PaneItem } from "@pe/kit/lang/pane-resize";
 import { Button } from "@pe/kit/lang/button";
@@ -82,17 +82,17 @@ export function TypedChrome({
   const frame = useFrameSolve(tree, place ?? `route:${spec.key}`);
   const slot = usePaneActionSlot();
   const navigate = useNavigate();
-  // A slot verb is one press, run as the band runs it. A link moves the address, which is no reach
-  // into its pane: the frame forgets the reach that opened the pane and returns to rest.
+  const router = useRouter();
+  // A slot verb is one press, run as the band runs it. A link is an anchor to its address; a plain
+  // press moves there in place and leaves every pane as it was, except the one it `reveals`.
   const item = (entry: SlotEntry): PaneItem => {
     if (typeof entry !== "string")
       return {
         label: entry.label,
         icon: entry.icon,
-        press: () => {
-          void navigate(entry.to);
-          frame.dispatch({ kind: "rest" });
-        },
+        href: router.buildLocation(entry.to).href,
+        press: () => void navigate(entry.to),
+        reveals: entry.reveals,
       };
     const handle = mount.verb(entry);
     // route() refuses a reviewed verb in a slot, so a slot verb is always one press.

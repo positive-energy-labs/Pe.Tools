@@ -26,8 +26,10 @@ import type {
   VerbDecl,
 } from "./typed-route.ts";
 
-/** A browser-only move to an address: it never reaches the host, so it is no verb. */
-export type PaneLink = { label: string; icon: LucideIcon; to: NavigateOptions };
+/** A browser-only move to an address: it never reaches the host, so it is no verb. Navigation
+ * leaves every pane as it was; `reveals` names the one pane of this route the destination needs
+ * in view, which unfolds if folded (over the person's own fold) while the fit decides what yields. */
+export type PaneLink = { label: string; icon: LucideIcon; to: NavigateOptions; reveals?: string };
 /** A pane slot holds a verb the route declared (one press, so never a reviewed verb: a review
  * draws where its plan reads, on the band or in a body) or a link. */
 export type PaneSlotItem<V> =

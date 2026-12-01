@@ -4,12 +4,14 @@
  * icon (or the title without one) under the same accessible name. Every item is a native button in
  * the tab order, pressed here by pointer; the web's new-thread-act test presses one by keyboard.
  */
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { pane, split, type PaneDecl } from "@pe/agent-contracts";
 import { Plus } from "lucide-react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { GraphLayoutView, type PaneApi } from "../src/components/lang/graph-layout";
 import type { PaneSlots } from "../src/components/lang/pane-resize";
+import type { GraphLayoutState } from "../src/components/lang/graph-layout";
 
 const panes = {
   list: { label: "List", purpose: "Choose one.", draws: [], verbs: [] },
@@ -93,4 +95,64 @@ test("the folded rail carries the head above its expand press and the foot below
   press(link);
   press(verb);
   expect(pressed).toEqual(["head link", "foot verb"]);
+});
+
+test("a link item is an anchor to its address, and a plain press runs it in place", () => {
+  const pressed: string[] = [];
+  render(
+    <GraphLayoutView
+      layout={layout}
+      panes={panes}
+      active={() => true}
+      bodies={bodies}
+      slots={{
+        list: {
+          head: [
+            {
+              label: "Open",
+              icon: Plus,
+              href: "/there?x=1",
+              press: () => void pressed.push("in place"),
+            },
+          ],
+        },
+      }}
+      state={{ panes: {}, onChange() {} }}
+    />,
+  );
+  const link = within(screen.getByRole("region", { name: "List" })).getByRole("link", {
+    name: "Open",
+  });
+  expect(link.tagName).toBe("A");
+  expect(link.getAttribute("href")).toBe("/there?x=1");
+  const plain = fireEvent.click(link);
+  expect(plain, "a plain press stays in place").toBe(false);
+  expect(fireEvent.click(link, { ctrlKey: true }), "a modified press is the browser's").toBe(true);
+  expect(pressed).toEqual(["in place"]);
+});
+
+test("a keyboard fold hands focus to the expand press, so Enter reopens the pane", async () => {
+  function Folding() {
+    const [state, setState] = useState<GraphLayoutState>({});
+    return (
+      <GraphLayoutView
+        layout={layout}
+        panes={panes}
+        active={() => true}
+        bodies={bodies}
+        slots={{ list: { head: [{ label: "New item", icon: Plus, press() {} }] } }}
+        state={{ panes: state, onChange: setState }}
+      />
+    );
+  }
+  render(<Folding />);
+  // Enter on a focused native button is its click (the kit has no user-event); the fold reads
+  // focus to tell a keyboard press from a pointer one.
+  const enter = () => fireEvent.click(document.activeElement!);
+  screen.getByRole("button", { name: "Fold List" }).focus();
+  enter();
+  await waitFor(() => expect(screen.queryByRole("region", { name: "List" })).toBeNull());
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Expand List");
+  enter();
+  await waitFor(() => expect(screen.getByRole("region", { name: "List" })).toBeTruthy());
 });

@@ -1,3 +1,4 @@
+import { Plus } from "lucide-react";
 import { handle } from "@pe/agent-contracts/handle";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
@@ -104,6 +105,28 @@ test("a pane slot holds no reviewed verb", () => {
       },
     });
   expect(reviewed).toThrow('verb "apply" has a review, so no pane slot holds it');
+});
+
+test("a link reveals one of its route's own panes, or route() throws", () => {
+  const linking = (reveals: string) => () =>
+    route({
+      key: "verbs-slot-reveal",
+      name: "Slot reveal",
+      needs: "browser",
+      directory,
+      fields: {},
+      panes: {
+        main: {
+          title: "Slot",
+          purpose: "Slot",
+          slots: { head: [{ label: "Go", icon: Plus, to: { to: "." }, reveals }] },
+          body: "scroll",
+          draw: () => scrollBody(null),
+        },
+      },
+    });
+  expect(linking("main")).not.toThrow();
+  expect(linking("chat")).toThrow('link "Go" reveals "chat", no pane of this route');
 });
 
 test("a verb's handle is a catalog key, and a planned handle says how its review reads", () => {

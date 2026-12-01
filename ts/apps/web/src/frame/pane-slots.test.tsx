@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 /**
  * A verb in a pane slot, through the route chrome: drawn under its declared label in the open
- * pane's foot and on the folded rail, and one press, by pointer or by keyboard, runs it. The link
- * item is new-thread-act.test.tsx's.
+ * pane's foot and on the folded rail, and one press, by pointer or by keyboard, runs it. A link that
+ * reveals nothing moves the address and leaves every pane as it was; New thread, a link that
+ * reveals Chat, is new-thread-act.test.tsx's.
  */
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { useSyncExternalStore } from "react";
@@ -16,6 +17,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { z } from "zod";
+import { Filter } from "lucide-react";
 import { workFingerprintSchema } from "@pe/agent-contracts";
 import { handle } from "@pe/agent-contracts/handle";
 import { field } from "@pe/agent-contracts/route";
@@ -38,7 +40,10 @@ const probe = route({
       minWidth: 240,
       title: "List",
       purpose: "Choose one",
-      slots: { foot: ["read"] },
+      slots: {
+        head: [{ label: "Note it", icon: Filter, to: { to: ".", search: { note: "narrowed" } } }],
+        foot: ["read"],
+      },
       body: "scroll",
       draw: () => scrollBody(null),
     },
@@ -108,7 +113,7 @@ async function mount() {
   await router.load();
   render(<RouterProvider router={router} />);
   await waitFor(() => expect(screen.getByRole("region", { name: "Main" })).toBeTruthy());
-  return { run, dispose: () => mounted.dispose() };
+  return { run, router, dispose: () => mounted.dispose() };
 }
 
 const press = async (button: HTMLElement, input: "pointer" | "keyboard") => {
@@ -149,3 +154,30 @@ test.each(["pointer", "keyboard"] as const)(
     }
   },
 );
+
+const shown = (name: string) => {
+  const region = screen.queryByRole("region", { name, hidden: true });
+  return !!region && !region.closest(".hidden");
+};
+
+test("a link that reveals no pane moves the address and leaves every pane as it was", async () => {
+  width = 480;
+  const { router, dispose } = await mount();
+  try {
+    fireEvent.click(screen.getByRole("button", { name: /expand list/i }));
+    const list = screen.getByRole("region", { name: "List" });
+    expect(shown("Main"), "Main yields to List").toBe(false);
+    const link = within(list).getByRole("link", { name: "Note it" });
+    expect(new URL(link.getAttribute("href")!, "http://pe.local").searchParams.get("note")).toBe(
+      "narrowed",
+    );
+    fireEvent.click(link);
+    await waitFor(() =>
+      expect((router.state.location.search as { note?: string }).note).toBe("narrowed"),
+    );
+    expect(shown("List"), "List stays open").toBe(true);
+    expect(shown("Main"), "Main stays folded").toBe(false);
+  } finally {
+    dispose();
+  }
+});

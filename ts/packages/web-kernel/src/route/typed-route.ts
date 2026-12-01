@@ -322,6 +322,15 @@ export function route<
     for (const id of paneVerbs({ slots: pane.slots }))
       if (verbTable[id]?.handle.plan)
         throw Error(`Route ${spec.key}: verb "${id}" has a review, so no pane slot holds it`);
+  // A link reveals one of this route's own panes. ponytail: checked when the route is declared, not
+  // by the compiler: `Reads` (the pane keys) widens to `string` on routes like chat, and a key generic
+  // inferred beside it broke pane inference. A typed key needs the pane keys as their own generic.
+  for (const pane of Object.values(spec.panes))
+    for (const item of [...(pane.slots?.head ?? []), ...(pane.slots?.foot ?? [])])
+      if (typeof item !== "string" && item.reveals && !Object.hasOwn(spec.panes, item.reveals))
+        throw Error(
+          `Route ${spec.key}: link "${item.label}" reveals "${item.reveals}", no pane of this route`,
+        );
   for (const id of Object.keys(verbTable)) {
     const places = placed.filter((at) => at === id).length;
     if (places !== 1)

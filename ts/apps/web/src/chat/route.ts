@@ -50,7 +50,9 @@ export const module = route({
       minWidth: 240,
       title: "Threads",
       purpose: "Choose a conversation",
-      slots: { head: [{ label: "New thread", icon: Plus, to: newThreadAddress }] },
+      slots: {
+        head: [{ label: "New thread", icon: Plus, to: newThreadAddress, reveals: "chat" }],
+      },
       body: "fill",
       draw: draw("fill", () => import("./chat-drawing.tsx"), "ThreadsDrawing"),
     },
