@@ -304,6 +304,17 @@ describe("<pe-do>", () => {
       `<div data-pe-keep-focus><svg id="t" tabindex="0" contenteditable="false"></svg></div>`,
       [],
     ],
+    // review-catalog-integ-8 #1: inside an editor, a non-HTML node asks its nearest HTML ancestor.
+    [
+      "a shape in nested SVG inside an editor keeps it",
+      `<div contenteditable="true"><svg><svg><rect id="t" tabindex="0"></rect></svg></svg></div>`,
+      [],
+    ],
+    [
+      "HTML in an SVG foreignObject inside an editor keeps it",
+      `<div contenteditable="true"><svg><foreignObject><p id="t" tabindex="0">t</p></foreignObject></svg></div>`,
+      [],
+    ],
     [
       "a non-editable button inside its label returns it",
       `<label>Go <button id="t" contenteditable="false">go</button></label>`,
@@ -331,7 +342,10 @@ describe("<pe-do>", () => {
             configurable: true,
             get() {
               if (!(this instanceof proto)) throw new TypeError("Illegal invocation");
-              return getter?.get?.call(this) ?? false;
+              if (getter?.get) return getter.get.call(this);
+              // JSDOM has no isContentEditable: the nearest contenteditable decides, as in Chromium.
+              const holder = (this as Element).closest("[contenteditable]");
+              return !!holder && holder.getAttribute("contenteditable") !== "false";
             },
           });
           // Like Chromium (JSDOM's own does not name a button): a label names its first labelable descendant.

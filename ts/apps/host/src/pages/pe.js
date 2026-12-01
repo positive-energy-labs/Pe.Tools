@@ -872,9 +872,12 @@
   // an SVG asks the HTML element that holds it), the field it is in, and the field its label names.
   const keepsFocus = (node) => {
     if (near(node, "[data-pe-keep-focus]")) return true;
-    const svg = near(node, "svg");
-    const html = svg ? platform(Node, "parentElement", svg) : node;
-    if (platform(HTMLElement, "isContentEditable", html)) return true;
+    // Editability is defined on HTML elements only: from a non-HTML node (SVG, nested SVG, MathML) walk the
+    // platform's parent getter up to the nearest HTML element. HTML inside foreignObject answers for itself.
+    let html = node;
+    while (html && platform(HTMLElement, "isContentEditable", html) === undefined)
+      html = platform(Node, "parentElement", html);
+    if (html && platform(HTMLElement, "isContentEditable", html)) return true;
     if (field(near(node, "input,textarea,select"))) return true;
     const label = near(node, "label");
     return !!label && field(platform(HTMLLabelElement, "control", label));
