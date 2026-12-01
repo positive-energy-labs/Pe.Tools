@@ -59,6 +59,9 @@ import {
   currentCaller,
   mintPageDoor,
   mintPageLoad,
+  pageAssetDirectory,
+  pageLoadOf,
+  pageRoot,
   pairedDevice,
   PAGE_LOAD_HEADER,
   PAGE_LOAD_QUERY,
@@ -67,10 +70,12 @@ import {
 import { Refused } from "@pe/host-internal/refused";
 import {
   listPackages,
+  podHome,
   productPodsRoots,
   type AdmittedPackage,
   type PodsRoots,
 } from "./packages.ts";
+import { pageAssetAddress } from "./page-identity.ts";
 import {
   PackageDiscoveryExceeded,
   packageDiscoveryTimeoutMs,
@@ -530,6 +535,40 @@ const PAGE_ISOLATION = {
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const problem = (status: number, message: string) => json({ error: message, message }, status);
+
+/** The resolved file must stay inside the admitted directory, even through junctions or symlinks. */
+async function readPageFile(directory: string, segments: readonly string[]) {
+  try {
+    const actual = await realpath(join(directory, ...segments));
+    const within = relative(directory, actual);
+    if (!within.startsWith("..") && !isAbsolute(within)) return await readFile(actual);
+  } catch (error) {
+    if (!isMissing(error) && (error as { code?: string }).code !== "EISDIR") throw error;
+  }
+  return null;
+}
+
+const pageFileBytes = (bytes: BodyInit, extension: string) =>
+  new Response(bytes, {
+    headers: {
+      "content-type": PAGE_MEDIA[extension] ?? "application/octet-stream",
+      "cache-control": "no-cache",
+      "x-content-type-options": "nosniff",
+      ...PAGE_ISOLATION,
+    },
+  });
+
+async function serveLoadAsset(method: string, address: RegExpExecArray) {
+  if (method !== "GET") return problem(405, "A Page asset URL serves files only");
+  const [, root, key, path] = address;
+  const segments = path!.split("/");
+  const extension = extname(path!).toLowerCase();
+  if (extension === ".html" || !segments.every((segment) => SEGMENT.test(segment)))
+    return problem(404, "No such Page asset");
+  const directory = pageAssetDirectory(key!, root!);
+  const bytes = directory && (await readPageFile(directory, segments));
+  return bytes ? pageFileBytes(bytes, extension) : problem(404, "No such Page asset");
+}
 /** A door refusal, the shape `/actions` answers: 403, named, never dispatched. */
 const refused = (refusal: Refusal) =>
   Response.json(
@@ -626,6 +665,7 @@ export function createPagesHandler(
           pod: pod.id,
           key: row.key,
           state: join(stored.path, slug),
+          project: !!projectPointer && podHome(pod.directory, projectPointer)?.tier === "project",
         };
     }
     return null;
@@ -690,51 +730,51 @@ export function createPagesHandler(
     url: URL,
     caller: Caller,
     mints: boolean,
+    project: boolean,
   ) {
     if (!segments.every((s) => SEGMENT.test(s)))
       return problem(400, "that is not a page file path");
     const path = join(dir, ...segments);
     try {
-      // The segment check is lexical; a junction or symlink inside the Page could still lead anywhere on the
-      // machine, so the resolved file must stay under the resolved Page folder (as page-export.ts does).
-      const actual = await realpath(path);
-      const within = relative(await realpath(dir), actual);
-      if (within.startsWith("..") || isAbsolute(within))
-        return problem(404, `no ${segments.join("/")} in page ${slug}`);
-      const raw = await readFile(actual);
-      const html = extname(path).toLowerCase() === ".html";
+      const directory = await realpath(dir);
+      const raw = await readPageFile(directory, segments);
+      if (!raw) return missing();
+      const extension = extname(path).toLowerCase();
+      if (extension !== ".html") return pageFileBytes(raw, extension);
       // ADR 0062 rule 7: `mints` is `fromPersonsSurface`, the one mint check. Anyone else served
       // the document (the Page itself, the person from another origin) gets it unloaded.
-      if (html && caller.kind !== "human" && caller.kind !== "page")
+      if (caller.kind !== "human" && caller.kind !== "page")
         return refused({
           code: "context.missing",
           door: `/pages/${slug}/`,
           reason: `A Page document is served into the person's app; open /page?page=${slug} there.`,
         });
       const target = documentKeySchema.safeParse(url.searchParams.get("target"));
-      const bytes = html
-        ? withPageKey(
-            raw.toString("utf8"),
+      const load = mints
+        ? mintPageLoad(
             page,
-            mints ? mintPageLoad(page, target.success ? target.data : null) : undefined,
+            target.success ? target.data : null,
+            undefined,
+            project ? directory : undefined,
           )
-        : raw;
-      return new Response(bytes, {
-        headers: {
-          "content-type": PAGE_MEDIA[extname(path).toLowerCase()] ?? "application/octet-stream",
-          "cache-control": "no-cache",
-          ...PAGE_ISOLATION,
-        },
-      });
+        : undefined;
+      const content = pageLoadOf(load)?.content;
+      const assetBase = content
+        ? `${pageRoot(page)}/~assets/${content.assetKey}/${[...segments.slice(0, -1), ""].join("/")}`
+        : undefined;
+      return pageFileBytes(withPageKey(raw.toString("utf8"), page, load, assetBase), extension);
     } catch (error) {
-      if (isMissing(error) || (error as { code?: string }).code === "EISDIR")
-        return problem(
-          404,
-          segments.length === 1 && segments[0] === "index.html"
-            ? `no page ${slug}: a page is a folder ${dir} holding an index.html`
-            : `no ${segments.join("/")} in page ${slug}`,
-        );
+      if (isMissing(error)) return missing();
       throw error;
+    }
+
+    function missing() {
+      return problem(
+        404,
+        segments.length === 1 && segments[0] === "index.html"
+          ? `no page ${slug}: a page is a folder ${dir} holding an index.html`
+          : `no ${segments.join("/")} in page ${slug}`,
+      );
     }
   }
 
@@ -1326,6 +1366,7 @@ export function createPagesHandler(
       url,
       caller,
       fromPersonsSurface(caller, request),
+      where.project === true,
     );
   }
 }
@@ -1380,6 +1421,8 @@ export const pagesRoute = (
       yield* Effect.addFinalizer(() => Effect.sync(rootsOwner.close));
       const handlers = new Map<string, ReturnType<typeof createPagesHandler>>();
       const handler = HttpEffect.fromWebHandler(async (request) => {
+        const asset = pageAssetAddress(new URL(request.url).pathname);
+        if (asset) return serveLoadAsset(request.method, asset);
         let podRoots = pods();
         let expired = false;
         let timer: ReturnType<typeof setTimeout> | undefined;

@@ -40,7 +40,13 @@ import {
   type RoutePermission,
 } from "./control.ts";
 import { Refused } from "@pe/host-internal/refused";
-import { loadOffItsPage, opaqueAdmitted, pageCors, pagePreflight } from "./page-identity.ts";
+import {
+  loadOffItsPage,
+  opaqueAdmitted,
+  pageAssetAddress,
+  pageCors,
+  pagePreflight,
+} from "./page-identity.ts";
 import { recordHostFact, type ReceiptExporter } from "./receipt-export.ts";
 import { recordBoundMcpCall } from "./mcp-analytics.ts";
 import { HostLifecycle } from "./host-lifecycle.ts";
@@ -141,14 +147,17 @@ export async function readRequestIdentity(
     (headers["sec-fetch-mode"] === "navigate" ||
       ["document", "iframe"].includes(headers["sec-fetch-dest"] ?? ""));
   const staticResource =
-    (method === "GET" || method === "HEAD") &&
-    ((headers["sec-fetch-dest"] === "worker" &&
-      headers["sec-fetch-site"] === "same-origin" &&
-      /^\/assets\/[^/]+\.js$/i.test(pathname)) ||
-      (["script", "style", "image", "font", "manifest"].includes(headers["sec-fetch-dest"] ?? "") &&
-        (/\.(?:m?js|css|png|jpe?g|gif|svg|ico|woff2?|ttf|webmanifest|map)$/i.test(pathname) ||
-          // The app's own manifest; never a general .json allowance.
-          pathname === "/manifest.json")));
+    (method === "GET" && pageAssetAddress(pathname) !== null) ||
+    ((method === "GET" || method === "HEAD") &&
+      ((headers["sec-fetch-dest"] === "worker" &&
+        headers["sec-fetch-site"] === "same-origin" &&
+        /^\/assets\/[^/]+\.js$/i.test(pathname)) ||
+        (["script", "style", "image", "font", "manifest"].includes(
+          headers["sec-fetch-dest"] ?? "",
+        ) &&
+          (/\.(?:m?js|css|png|jpe?g|gif|svg|ico|woff2?|ttf|webmanifest|map)$/i.test(pathname) ||
+            // The app's own manifest; never a general .json allowance.
+            pathname === "/manifest.json"))));
   if (
     browser &&
     !navigation &&

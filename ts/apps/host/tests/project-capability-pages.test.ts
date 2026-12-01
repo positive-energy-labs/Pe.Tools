@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vite-plus/test";
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
-import { mintBrowserContext } from "../src/control.ts";
+import { mintBrowserContext, pageLoadOf, PAGE_LOAD_HEADER } from "../src/control.ts";
 import { serviceHeaders } from "./callers.ts";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -44,10 +44,11 @@ test.each([false, true])(
     await writeFile(join(pageDir, "..", "..", "pod.json"), '{"id":"project-pod"}');
     await writeFile(
       join(pageDir, "index.html"),
-      '<title>Project report</title><link rel="icon" href="mark.svg">',
+      '<title>Project report</title><link rel="icon" href="mark.svg"><link rel="stylesheet" href="./layout.css"><script type="module" src="./details.mjs"></script>',
     );
     await writeFile(join(pageDir, "mark.svg"), '<svg xmlns="http://www.w3.org/2000/svg"/>');
-    await writeFile(join(pageDir, "details.txt"), "Project Page asset");
+    await writeFile(join(pageDir, "layout.css"), "body { color: red; }");
+    await writeFile(join(pageDir, "details.mjs"), "export const projectAsset = true;");
     vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
     const key = fixtureDocumentKey("fixture/project");
     const sessions = [
@@ -102,21 +103,68 @@ test.each([false, true])(
       const favicon = await fetch(`${host.base}/pages/project-pod--report/mark.svg?${query}`);
       expect(favicon.status, await favicon.clone().text()).toBe(200);
       expect(favicon.headers.get("content-type")).toContain("image/svg+xml");
-      const href = `${host.base}/pages/project-pod--report/?${query}`;
-      const page = await fetch(href, { headers: { "x-pe-context": host.terminal } });
-      expect(page.status).toBe(200);
-      expect(await page.text()).toContain("<title>Project report</title>");
-      // A Page's request names its document by its load or `?target=` (ADR 0062), never by a referrer.
-      const asset = await fetch(`${host.base}/pages/project-pod--report/details.txt?${query}`, {
-        headers: { "x-pe-context": host.terminal },
+      // A host document header can resolve a content home even when the Page address has no act target.
+      const href = `${host.base}/pages/project-pod--report/${unscopedFirst ? "" : `?${query}`}`;
+      const page = await fetch(href, {
+        headers: {
+          ...serviceHeaders(),
+          cookie: mintBrowserContext({ kind: "local" }).split(";")[0]!,
+          "sec-fetch-site": "same-origin",
+          referer: `${host.base}/page`,
+          ...(unscopedFirst ? { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(key) } : {}),
+        },
       });
-      expect(asset.status).toBe(200);
-      expect(await asset.text()).toBe("Project Page asset");
+      expect(page.status, await page.clone().text()).toBe(200);
+      const html = await page.text();
+      expect(html).toContain("<title>Project report</title>");
+      const load = /<meta name="pe-page-load" content="([^"]+)">/.exec(html)?.[1];
+      expect(pageLoadOf(load)?.target).toBe(unscopedFirst ? null : key);
+      const assetBase = /<base href="([^"]+)">/.exec(html)?.[1];
+      expect(assetBase).toBeTruthy();
+      const base = new URL(assetBase!, href);
+      expect(base.href).not.toContain(load!);
+      const attachment = sessions.pop()!;
+      try {
+        for (const [element, destination, content] of [
+          [/rel="stylesheet" href="([^"]+)"/, "style", "body { color: red; }"],
+          [/type="module" src="([^"]+)"/, "script", "export const projectAsset = true;"],
+        ] as const) {
+          const relative = element.exec(html)?.[1];
+          expect(relative).toMatch(/^\.\//);
+          const url = new URL(relative!, base);
+          expect(url.search).toBe("");
+          const asset = await fetch(url, {
+            headers: { origin: "null", "sec-fetch-dest": destination },
+          });
+          expect(asset.status, await asset.clone().text()).toBe(200);
+          expect(await asset.text()).toBe(content);
+        }
+        const script = new URL("details.mjs", base);
+        const wrongPage = script.href.replace("/project-pod--report/", "/carriage/");
+        expect((await fetch(wrongPage)).status).toBe(404);
+        expect((await fetch(script, { method: "POST" })).status).toBe(405);
+        expect((await fetch(new URL("index.html", base))).status).toBe(404);
+      } finally {
+        sessions.push(attachment);
+      }
+      const assetKey = base.pathname.split("/").at(-2)!;
+      const act = await fetch(new URL("act", href), {
+        method: "POST",
+        headers: {
+          ...serviceHeaders(),
+          origin: "null",
+          [PAGE_LOAD_HEADER]: assetKey,
+          [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(key),
+        },
+        body: "{}",
+      });
+      expect(act.status).toBe(403);
+      expect(act.headers.get("x-pe-refusal")).toBe("identity.origin");
       const elsewhere = new URLSearchParams({ target: fixtureDocumentKey("foreign/doc") });
       const foreign = `${host.base}/pages/project-pod--report/?${elsewhere}`;
       expect((await fetch(foreign)).status).toBe(404);
       expect(
-        (await fetch(`${host.base}/pages/project-pod--report/details.txt?${elsewhere}`)).status,
+        (await fetch(`${host.base}/pages/project-pod--report/details.mjs?${elsewhere}`)).status,
       ).toBe(404);
       const free = await (
         await fetch(`${host.base}/pe/capabilities`, { headers: { "x-pe-context": host.terminal } })

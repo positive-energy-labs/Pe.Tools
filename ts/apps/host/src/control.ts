@@ -189,19 +189,41 @@ export type PageLoad = {
   readonly target: DocumentKey | null;
   readonly issuedAt: number;
   readonly lifetimeMs: number;
+  readonly content?: { readonly directory: string; readonly assetKey: string };
 };
 export const PAGE_LOAD_HEADER = "x-pe-page-load";
 export const PAGE_LOAD_QUERY = "pe-page-load";
 // ponytail: one day per load, in memory; a host restart ends every load, so an open Page must reload.
 const PAGE_LOAD_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const pageLoads = new Map<string, PageLoad>();
+const pageAssets = new Map<string, PageLoad>();
 /** Mint the load of one served Page document; its token goes into that document only. */
-export function mintPageLoad(page: string, target: DocumentKey | null, now = Date.now()) {
-  for (const [token, load] of pageLoads)
-    if (now - load.issuedAt > load.lifetimeMs) pageLoads.delete(token);
+export function mintPageLoad(
+  page: string,
+  target: DocumentKey | null,
+  now = Date.now(),
+  contentDirectory?: string,
+) {
+  for (const [token, load] of pageLoads) {
+    if (now - load.issuedAt <= load.lifetimeMs) continue;
+    pageLoads.delete(token);
+    if (load.content) pageAssets.delete(load.content.assetKey);
+  }
   const token = randomBytes(24).toString("base64url");
-  pageLoads.set(token, { page, target, issuedAt: now, lifetimeMs: PAGE_LOAD_LIFETIME_MS });
+  const content = contentDirectory
+    ? { directory: contentDirectory, assetKey: randomBytes(24).toString("base64url") }
+    : undefined;
+  const load = { page, target, issuedAt: now, lifetimeMs: PAGE_LOAD_LIFETIME_MS, content };
+  pageLoads.set(token, load);
+  if (content) pageAssets.set(content.assetKey, load);
   return token;
+}
+
+/** A browser-managed URL authorizes files in the admitted directory for this Page load. */
+export function pageAssetDirectory(assetKey: string, root: string, now = Date.now()) {
+  const load = pageAssets.get(assetKey);
+  if (load && now - load.issuedAt <= load.lifetimeMs && pageRoot(load.page) === root)
+    return load.content?.directory;
 }
 /** The live load a token names, or null. */
 export function pageLoadOf(token: string | undefined, now = Date.now()): PageLoad | null {
