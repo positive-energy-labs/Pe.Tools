@@ -217,6 +217,41 @@ describe("<pe-do>", () => {
     expect(element.hasAttribute("aria-busy")).toBe(false);
   });
 
+  // review-catalog-integ-3 #1: focus on a form whose named control shadows `closest` must not lose the outcome.
+  it("a run settles its handle and event when focus sits on a form with shadowing fields", async () => {
+    const key = "script:@witness/src/Witness.cs";
+    const running = Promise.withResolvers<void>();
+    const { window, document } = page(async (url) => {
+      if (url.pathname === "/pe/capabilities") return Response.json({ capabilities: [row(key)] });
+      if (url.pathname === "/pages/todo/act")
+        return Response.json({
+          kind: "executed",
+          result: { kind: "receipt", receipt: { id: "r1", state: "running" } },
+        });
+      if (url.pathname === "/actions") {
+        await running.promise;
+        return Response.json([{ id: "r1", state: "succeeded", result: { status: "Succeeded" } }]);
+      }
+    });
+    targetStream(window);
+    document.body.innerHTML = `<pe-do key="${key}"></pe-do><form tabindex="0"><input name="closest"></form>`;
+    const element = document.querySelector<
+      HTMLElement & { press(): { settled: Promise<unknown> } }
+    >("pe-do")!;
+    await until(() => element.dataset.state === "ready");
+    const form = document.querySelector("form")!;
+    // A browser exposes named controls as form properties; model it in case JSDOM does not.
+    Object.defineProperty(form, "closest", { value: form.querySelector("input") });
+    const event = new Promise<CustomEvent>((ok) =>
+      element.addEventListener("pe-do", (e) => ok(e as CustomEvent)),
+    );
+    const run = element.press();
+    expect(run).toBeDefined();
+    form.focus();
+    running.resolve();
+    await expect(run.settled).resolves.toMatchObject({ key, state: "succeeded" });
+    expect((await event).detail).toMatchObject({ key, state: "succeeded" });
+  });
   it("shows the host's refusal and an unknown key in words, without a second send", async () => {
     const { document, sent } = page((url) => {
       if (url.pathname === "/pe/capabilities")

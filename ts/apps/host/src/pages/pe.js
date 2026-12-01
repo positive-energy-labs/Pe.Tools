@@ -851,14 +851,23 @@
   const FOCUS_RETURN = "pe.focus-return";
   const TYPED =
     /^(?:text|search|email|url|tel|password|number|date|datetime-local|month|week|time)$/;
+  // The platform's methods, never the node's own properties: a form's named controls shadow them
+  // (`<input name="closest">`), and an element adopted from another frame fails this realm's instanceof.
   const keepsFocus = (node) => {
-    const el = node?.closest?.(
-      "input,textarea,select,label,[contenteditable],[data-pe-keep-focus]",
-    );
+    let el;
+    try {
+      el = Element.prototype.closest.call(
+        node,
+        "input,textarea,select,label,[contenteditable],[data-pe-keep-focus]",
+      );
+    } catch {
+      return false; // not an element
+    }
     if (!el) return false;
-    if (el.tagName === "LABEL") return keepsFocus(el.control);
-    if (el.tagName === "INPUT") return TYPED.test(el.type);
-    return el.hasAttribute("contenteditable") ? el.isContentEditable : true;
+    const is = (selector) => Element.prototype.matches.call(el, selector);
+    if (is("label")) return keepsFocus(el.control);
+    if (is("input")) return TYPED.test(el.type);
+    return is("[contenteditable]") ? el.isContentEditable : true;
   };
   /** Hand the keyboard back to the host's drawing window, when one is listening. */
   pe.focusReturn = () => {
@@ -1246,7 +1255,12 @@
                   : `${detail.state}: ${detail.error ?? ""}`.trim(),
             };
             this.#ready();
-            focusSettled();
+            try {
+              focusSettled();
+            } catch (error) {
+              // A focus side effect never changes a finished run's outcome, its event or its handle.
+              console.error("pe-do: could not return focus after a run", error);
+            }
           }
           notifyPress(id, current ? opening : undefined);
           this.dispatchEvent(new CustomEvent("pe-do", { bubbles: true, detail }));
