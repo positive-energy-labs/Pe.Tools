@@ -8,10 +8,12 @@ import {
   callerOf,
   mintBrowserContext,
   mintPageLoad,
+  pageLoadOf,
   PAGE_LOAD_HEADER,
   PAGE_LOAD_QUERY,
 } from "../src/control.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
+import { nativeViewHeader, nativeViews } from "../src/page-native-view.ts";
 import { readRequestIdentity, type IdentityOptions } from "../src/request-identity.ts";
 import { asCaller, human, serviceHeaders } from "./callers.ts";
 
@@ -110,6 +112,64 @@ afterAll(async () => {
 
 /** The app frame's navigation: from the app's own origin (review 3 finding 2). */
 const appFrame = { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" };
+
+test("a stamped Revit iframe mints a view-bound load and its opaque acts need only that load", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pe-page-native-view-"));
+  cleanup.push(root);
+  await mkdir(join(root, "probe"));
+  await writeFile(join(root, "probe", "index.html"), "<title>Probe</title>");
+  const views = nativeViews();
+  const credential = views.register({ surface: "revit-pane", session: "revit-session" });
+  const sent: unknown[] = [];
+  const handle = createPagesHandler(
+    root,
+    undefined,
+    {
+      sessions: async () => [],
+      forward: async (_path, _headers, body) => {
+        sent.push(body);
+        return Response.json({ kind: "opened" });
+      },
+    },
+    undefined,
+    stateFixture(join(root, "state")),
+    undefined,
+    views,
+  );
+  const target = fixtureDocumentKey("a");
+  const url = `${base}/pages/probe/?target=${encodeURIComponent(target)}`;
+  const frame = { "sec-fetch-dest": "iframe" };
+  const loadOf = (html: string) => /<meta name="pe-page-load" content="([^"]+)">/.exec(html)?.[1];
+  const bare = await asCaller(human, handle)(new Request(url, { headers: frame }));
+  expect(loadOf(await bare.text())).toBeUndefined();
+  const loaded = await asCaller(
+    human,
+    handle,
+  )(new Request(url, { headers: { ...frame, [nativeViewHeader]: credential } }));
+  const token = loadOf(await loaded.text());
+  expect(pageLoadOf(token)).toMatchObject({
+    page: "page:@pages/probe",
+    target,
+    view: { id: expect.any(String), surface: "revit-pane", session: "revit-session" },
+  });
+  expect(pageLoadOf(token)?.view?.id).not.toBe(credential);
+  const opaque = { ...sandboxed(), [PAGE_LOAD_HEADER]: token! };
+  const identity = await readRequestIdentity(opaque, "/pages/probe/act", options, "POST");
+  expect(identity).toMatchObject({ caller: { kind: "page" } });
+  if (!("caller" in identity)) throw Error(identity.refusal.detail);
+  await asCaller(
+    identity.caller,
+    handle,
+  )(
+    new Request(`${base}/pages/probe/act`, {
+      method: "POST",
+      headers: opaque,
+      body: JSON.stringify({ key: "route:settings.open" }),
+    }),
+  );
+  expect(sent).toEqual([expect.objectContaining({ surface: "revit-pane" })]);
+});
+
 test("every Page document is served sandboxed, so the browser gives it an opaque origin", async () => {
   const root = await mkdtemp(join(tmpdir(), "pe-page-person-"));
   cleanup.push(root);

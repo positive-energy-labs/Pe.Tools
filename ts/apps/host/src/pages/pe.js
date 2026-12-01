@@ -165,14 +165,13 @@
     return fetch(input, { ...init, headers: h });
   };
   const client = /*pe:client*/ null;
-  // The surface marker a native Revit host writes into the Page (`data-surface`: the strip or the pane). The strip
-  // popovers and the pane's focus return read it. Revit-hosted Pages get no load until the native credential joins
-  // the host's one mint check (ADR 0062 rule 7, `fromPersonsSurface`), so today no served Page carries it.
+  // The Host projects the view's surface when it mints the load. Strip popovers and pane focus
+  // read this marker; Page requests themselves carry the load.
   const nativeView =
     typeof document === "undefined"
       ? null
       : document.querySelector?.('meta[name="pe-native-view"]');
-  const nativeProof = nativeView?.getAttribute("content");
+  const nativeSurface = nativeView?.getAttribute("data-surface");
   // EventSource cannot send headers: the runtime rides the query, as the web app's `runtimeStreamUrl` does.
   const streamUrl = (path) => {
     const url = new URL(path, location.href);
@@ -448,7 +447,7 @@
       throw Object.assign(new Error(outcome.reason), { refusal: outcome });
     if (outcome.kind === "opened") {
       if (canOpen()) {
-        if (nativeProof && nativeView.getAttribute("data-surface") === "revit-strip") {
+        if (nativeSurface === "revit-strip") {
           const native = window.top === window && window.chrome?.webview;
           const id = crypto.randomUUID();
           const opened =
@@ -849,18 +848,14 @@
   /** Hand the keyboard back to the host's drawing window, when one is listening. */
   pe.focusReturn = () => {
     if (window.top === window) window.chrome?.webview?.postMessage({ kind: FOCUS_RETURN });
-    else
-      window.parent.postMessage(
-        { kind: FOCUS_RETURN, ...(nativeProof ? { proof: nativeProof } : {}) },
-        location.origin,
-      );
+    else window.parent.postMessage({ kind: FOCUS_RETURN }, location.origin);
   };
   const focusSettled = () => {
     if (document.hasFocus?.() && !keepsFocus(document.activeElement)) pe.focusReturn();
   };
   if (typeof document !== "undefined" && document.addEventListener) {
     window.addEventListener("message", (event) => {
-      if (nativeView?.getAttribute("data-surface") === "revit-pane") return;
+      if (nativeSurface === "revit-pane") return;
       if (event.origin !== location.origin || event.data?.kind !== FOCUS_RETURN) return;
       if ([...document.querySelectorAll("iframe")].some((f) => f.contentWindow === event.source))
         pe.focusReturn();
@@ -889,11 +884,7 @@
    * closes its open popovers and so reports 0. While lifted, the root keeps the strip's height, so a Page laid out in
    * % of it (not vh) does not move.
    */
-  if (
-    window.top === window &&
-    nativeView?.getAttribute("data-surface") === "revit-strip" &&
-    window.chrome?.webview
-  ) {
+  if (window.top === window && nativeSurface === "revit-strip" && window.chrome?.webview) {
     const native = window.chrome.webview;
     const open = new Set();
     const root = document.documentElement.style;

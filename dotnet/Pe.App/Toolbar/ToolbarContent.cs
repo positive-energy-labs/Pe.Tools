@@ -27,9 +27,8 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
     internal bool IsTarget(CapabilityTarget target) => this._target == target;
     internal CapabilityTarget? Target => this._target;
 
-    internal void Observe(UIApplication app) {
-        var target = CapabilityTarget.Capture(app);
-        if (target != this._target) this.Reset(target);
+    internal void Observe(UIApplication app, CapabilityTarget target, bool renew) {
+        if (renew || target != this._target) this.Reset(target);
         if (target.Session is null || this._opening is not { } opening || !opening.TryBeginRead(Environment.TickCount64))
             return;
         var revision = opening.Revision;

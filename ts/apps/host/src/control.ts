@@ -182,11 +182,16 @@ export const OPAQUE_ORIGIN = "null";
  * own requests (real-browser probe, 2026-11-30), so a Page cannot be named by either. The host mints
  * one record per served Page document and writes its token into that document alone; every request
  * the Page then makes carries it (`PAGE_LOAD_HEADER`, or `PAGE_LOAD_QUERY` on an event stream). The
- * record is a plain value so a later shell can add what it knows of the serving request.
+ * record also carries the identity of the native view when Revit made the document request.
  */
 export type PageLoad = {
   readonly page: string;
   readonly target: DocumentKey | null;
+  readonly view: {
+    readonly id: string;
+    readonly surface: "revit-strip" | "revit-pane";
+    readonly session: string;
+  } | null;
   readonly issuedAt: number;
   readonly lifetimeMs: number;
   readonly content?: { readonly directory: string; readonly assetKey: string };
@@ -203,6 +208,7 @@ export function mintPageLoad(
   target: DocumentKey | null,
   now = Date.now(),
   contentDirectory?: string,
+  view: PageLoad["view"] = null,
 ) {
   for (const [token, load] of pageLoads) {
     if (now - load.issuedAt <= load.lifetimeMs) continue;
@@ -213,7 +219,7 @@ export function mintPageLoad(
   const content = contentDirectory
     ? { directory: contentDirectory, assetKey: randomBytes(24).toString("base64url") }
     : undefined;
-  const load = { page, target, issuedAt: now, lifetimeMs: PAGE_LOAD_LIFETIME_MS, content };
+  const load = { page, target, view, issuedAt: now, lifetimeMs: PAGE_LOAD_LIFETIME_MS, content };
   pageLoads.set(token, load);
   if (content) pageAssets.set(content.assetKey, load);
   return token;
@@ -284,7 +290,11 @@ export function callerOf(
           caller: {
             kind: "page",
             page: load.page,
-            load: { document: load.target, expiresAt: load.issuedAt + load.lifetimeMs },
+            load: {
+              document: load.target,
+              expiresAt: load.issuedAt + load.lifetimeMs,
+              ...(load.view && { view: load.view }),
+            },
           },
         }
       : anonymous;

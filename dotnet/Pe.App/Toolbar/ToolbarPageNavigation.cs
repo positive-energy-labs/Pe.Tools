@@ -8,6 +8,16 @@ using PagePlace = Pe.App.Host.PeRoutes.Page;
 namespace Pe.App.Toolbar;
 
 internal static class ToolbarPageNavigation {
+    internal static Uri WithTarget(Uri address, string? key) {
+        // Keep the Page's own query bytes and fragment. A native Page open with no active document
+        // names an empty target explicitly so the generic Place redirect never chooses another document.
+        var query = address.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Where(pair => WebUtility.UrlDecode(pair.Split('=', 2)[0]) != "target");
+        if (key is not null || IsCanonicalPage(address))
+            query = query.Append("target=" + Uri.EscapeDataString(key ?? ""));
+        return new UriBuilder(address) { Query = string.Join("&", query) }.Uri;
+    }
+
     // Json.NET allows JavaScript extensions. The iframe query accepts only a JSON object of strings.
     private const string JsonSpace = """[ \t\r\n]*""";
     private const string UnicodeScalarEscape = """(?:[0-9a-cA-Ce-fE-F][0-9a-fA-F]{3}|[dD][0-7][0-9a-fA-F]{2})""";
@@ -46,27 +56,25 @@ internal static class ToolbarPageNavigation {
         // The Host can redirect SPA requests to its dev frontend on another loopback port.
         (source.Port == destination.Port || (source.IsLoopback && MatchesOrigin(redirectedFrom, destination))) &&
         (source.PathAndQuery == destination.PathAndQuery && source.Fragment == destination.Fragment ||
-         (MatchesOrigin(redirectedFrom, destination) && MatchesPagePlace(source, destination)));
+         (MatchesOrigin(redirectedFrom, destination) && source.Fragment == destination.Fragment &&
+          MatchesPagePlace(source, destination)));
 
     internal static bool MatchesPaneFrame(Uri shell, Uri frame) =>
         MatchesOrigin(shell, frame) && MatchesPagePlace(shell, frame);
 
-    internal static bool IsMountedPaneFrame(Uri frame, string proof, ulong version, ulong current, JObject? mounted) =>
-        version == current && (string?)mounted?["proof"] == proof &&
-        Uri.TryCreate((string?)mounted?["source"], UriKind.Absolute, out var source) &&
-        MatchesOrigin(source, frame) && source.PathAndQuery == frame.PathAndQuery;
-
     private static bool MatchesPagePlace(Uri source, Uri destination) {
-        if (source.AbsolutePath != PagePlace.Path || !IsCanonicalPage(destination) || source.Fragment != destination.Fragment ||
+        if (source.AbsolutePath != PagePlace.Path || !IsCanonicalPage(destination) ||
             ReadQuery(source) is not { } shell || ReadQuery(destination) is not { } expected) return false;
         var slug = destination.AbsolutePath["/pages/".Length..^1];
         // Hosted Page slugs are single portable segments. A Page's Place (ADR 0062) names one Page subject and the
         // document it opens on, never a session; the rest of the Page's query rides its frame query.
         if (shell.GetValueOrDefault(PagePlace.Keys.Page) != $$"""{"kind":"ids","ids":["name:[\"{{slug}}\"]"]}""" ||
             shell.GetValueOrDefault(PagePlace.Keys.Fragment) is not (null or "\"\"") ||
-            shell.GetValueOrDefault("target") != expected.GetValueOrDefault("target") ||
+            (shell.GetValueOrDefault("target") ?? "") != (expected.GetValueOrDefault("target") ?? "") ||
             shell.ContainsKey("session")) return false;
         expected.Remove("target");
+        // The web runtime adds its service identity to the frame URL, outside the Page's authored query.
+        expected.Remove("peRuntimeService");
         try {
             var encoded = shell.GetValueOrDefault(PagePlace.Keys.Query) ?? "{}";
             if (!FrameQuery.IsMatch(encoded)) return false;

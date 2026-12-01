@@ -45,7 +45,17 @@ export const callerSchema = z.discriminatedUnion("kind", [
      * doors work on it alone; the load ends at `expiresAt` (epoch ms).
      */
     load: z
-      .strictObject({ document: documentKeySchema.nullable(), expiresAt: z.number() })
+      .strictObject({
+        document: documentKeySchema.nullable(),
+        expiresAt: z.number(),
+        view: z
+          .strictObject({
+            id: z.uuid(),
+            surface: z.enum(["revit-strip", "revit-pane"]),
+            session: z.string().min(1),
+          })
+          .optional(),
+      })
       .optional(),
   }),
   // SDK claim token, scoped to its own shutdown/window doors.

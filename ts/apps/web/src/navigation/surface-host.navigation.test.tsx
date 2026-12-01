@@ -14,14 +14,16 @@ import {
   RouterContextProvider,
   RouterProvider,
 } from "@tanstack/react-router";
+import { peClient } from "#/host/pe-client";
 import { SurfaceHostProvider, useSurfaceHost } from "./surface-host";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
-test("A Page's Place hydrates with the browser shell until the native host confirms the mounted Page", async () => {
+test("A Page's Place hydrates and learns its pane surface from the Host record", async () => {
   function Shell() {
     return <output>{useSurfaceHost().surface}</output>;
   }
@@ -55,6 +57,8 @@ test("A Page's Place hydrates with the browser shell until the native host confi
   const postMessage = vi.fn();
   const webview = Object.assign(new EventTarget(), { postMessage });
   vi.stubGlobal("chrome", { webview });
+  const read = Promise.withResolvers<{ surface: "revit-pane" }>();
+  const call = vi.spyOn(peClient, "call").mockImplementation(() => read.promise);
   const recoverable = vi.fn();
   let hydrated: ReturnType<typeof hydrateRoot> | undefined;
   try {
@@ -62,49 +66,10 @@ test("A Page's Place hydrates with the browser shell until the native host confi
       hydrated = hydrateRoot(container, page, { onRecoverableError: recoverable });
     });
     expect(recoverable).not.toHaveBeenCalled();
-    const confirm = () =>
-      webview.dispatchEvent(
-        new MessageEvent("message", { data: { kind: "pe.pane-frame", proof: "signed" } }),
-      );
-    await act(async () => confirm());
     expect(container.textContent).toBe("web");
-    const frame = document.createElement("iframe");
-    frame.dataset.pageViewer = "";
-    frame.src = "/pages/toolbar-journey--mine/?target=project%3Amine";
-    document.body.append(frame);
-    try {
-      const doc = frame.contentDocument!;
-      doc.open();
-      doc.write(
-        '<head><meta name="pe-native-view" data-surface="revit-pane" content="signed"></head>',
-      );
-      doc.close();
-      await waitFor(() => expect(doc.readyState).toBe("complete"));
-      vi.spyOn(doc, "readyState", "get").mockReturnValueOnce("loading");
-      frame.dispatchEvent(new Event("load"));
-      expect(postMessage).not.toHaveBeenCalledWith({ kind: "pe.pane-frame", proof: "signed" });
-      frame.dispatchEvent(new Event("load"));
-      expect(postMessage).toHaveBeenCalledWith({ kind: "pe.pane-frame", proof: "signed" });
-      await act(async () => confirm());
-      expect(container.textContent).toBe("revit-pane");
-      const focus = (origin: string, source: Window | null, proof = "signed") =>
-        window.dispatchEvent(
-          new MessageEvent("message", { data: { kind: "pe.focus-return", proof }, origin, source }),
-        );
-      postMessage.mockClear();
-      focus("https://elsewhere.example", frame.contentWindow);
-      focus(location.origin, window);
-      focus(location.origin, frame.contentWindow, "stale");
-      expect(postMessage).not.toHaveBeenCalled();
-      focus(location.origin, frame.contentWindow);
-      expect(postMessage).toHaveBeenCalledWith({ kind: "pe.focus-return", proof: "signed" });
-      frame.hidden = true;
-      postMessage.mockClear();
-      focus(location.origin, frame.contentWindow);
-      expect(postMessage).not.toHaveBeenCalled();
-    } finally {
-      frame.remove();
-    }
+    expect(call).toHaveBeenCalledWith("page.native-view.read", {});
+    await act(async () => read.resolve({ surface: "revit-pane" }));
+    expect(container.textContent).toBe("revit-pane");
   } finally {
     await act(async () => hydrated?.unmount());
   }

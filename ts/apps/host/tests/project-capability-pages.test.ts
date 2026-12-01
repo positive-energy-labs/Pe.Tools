@@ -8,6 +8,7 @@ import {
   PAGE_LOAD_QUERY,
 } from "../src/control.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
+import { nativeViewHeader } from "../src/page-native-view.ts";
 import { serviceHeaders } from "./callers.ts";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -31,9 +32,14 @@ vi.mock("../src/pe-revit-launch.ts", async (original) => ({
   peRevitLauncher: () => ({ cmd: process.execPath, args: [] }),
 }));
 
-test.each([false, true])(
-  "cold capabilities HTTP page discovery includes only the targeted project's Pages (unscoped first: %s)",
-  async (unscopedFirst) => {
+test.each([
+  [false, null],
+  [true, null],
+  [false, "revit-strip"],
+  [false, "revit-pane"],
+] as const)(
+  "cold capabilities and project Page assets (unscoped first: %s, native surface: %s)",
+  async (unscopedFirst, surface) => {
     const root = await mkdtemp(join(tmpdir(), "pe-cap-pages-"));
     const firm = join(root, "04 PE Software Files", "Pe.Tools"),
       project = join(root, "Projects", "Example", "Pe.Tools");
@@ -114,12 +120,30 @@ test.each([false, true])(
       expect(favicon.headers.get("content-type")).toContain("image/svg+xml");
       // A host document header can resolve a content home even when the Page address has no act target.
       const href = `${host.base}/pages/project-pod--report/${unscopedFirst ? "" : `?${query}`}`;
-      const page = await fetch(href, {
-        headers: {
+      let navigationHeaders: Record<string, string>;
+      if (surface) {
+        const registration = await fetch(`${host.base}/pe/native-view`, {
+          method: "POST",
+          headers: { "x-pe-context": host.terminal, "content-type": "application/json" },
+          body: JSON.stringify({ surface, session: "fixture" }),
+        });
+        expect(registration.status, await registration.clone().text()).toBe(200);
+        const { credential } = await registration.json();
+        navigationHeaders = {
+          [nativeViewHeader]: credential,
+          "sec-fetch-dest": surface === "revit-strip" ? "document" : "iframe",
+        };
+      } else {
+        navigationHeaders = {
           ...serviceHeaders(),
           cookie: mintBrowserContext({ kind: "local" }).split(";")[0]!,
           "sec-fetch-site": "same-origin",
           referer: `${host.base}/page`,
+        };
+      }
+      const page = await fetch(href, {
+        headers: {
+          ...navigationHeaders,
           ...(unscopedFirst ? { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(key) } : {}),
         },
       });
@@ -128,6 +152,7 @@ test.each([false, true])(
       expect(html).toContain("<title>Project report</title>");
       const load = /<meta name="pe-page-load" content="([^"]+)">/.exec(html)?.[1];
       expect(pageLoadOf(load)?.target).toBe(unscopedFirst ? null : key);
+      if (surface) expect(pageLoadOf(load)?.view).toMatchObject({ surface, session: "fixture" });
       const assetBase = /<base href="([^"]+)">/.exec(html)?.[1];
       expect(assetBase).toBeTruthy();
       const base = new URL(assetBase!, href);

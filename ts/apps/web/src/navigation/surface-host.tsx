@@ -16,6 +16,7 @@ import {
   type AppSurface,
   type SurfaceShell,
 } from "@pe/agent-contracts";
+import { peClient } from "#/host/pe-client";
 import { admittedDestination } from "./model";
 import {
   nativeMessageSchema,
@@ -24,29 +25,7 @@ import {
   type NativeMessageEvent,
 } from "@pe/host-contracts/native-adapter";
 import { useTitlebarArea } from "#/frame/measure";
-type NativeWindow = Window & {
-  chrome?: {
-    webview?: NativeWebView & {
-      postMessage(message: { kind: "pe.focus-return" | "pe.pane-frame"; proof: string }): void;
-    };
-  };
-};
-function mountedPaneFrame() {
-  const frames = document.querySelectorAll<HTMLIFrameElement>("iframe[data-page-viewer]");
-  if (frames.length !== 1) return;
-  const frame = frames[0]!;
-  const doc = frame.contentDocument;
-  if (
-    frame.closest("[hidden], [inert]") ||
-    doc?.readyState !== "complete" ||
-    frame.src.split("#")[0] !== doc.URL.split("#")[0]
-  )
-    return;
-  const proof = doc.querySelector<HTMLMetaElement>(
-    'meta[name="pe-native-view"][data-surface="revit-pane"]',
-  )?.content;
-  if (proof) return { frame, proof };
-}
+type NativeWindow = Window & { chrome?: { webview?: NativeWebView } };
 
 export interface SurfaceHost {
   surface: AppSurface;
@@ -153,32 +132,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const webview = (window as NativeWindow).chrome?.webview;
     setNative(!!webview);
-    const observeFrame = (event?: Event) => {
-      if (event && !(event.target instanceof HTMLIFrameElement)) return;
-      const mounted = mountedPaneFrame();
-      if (mounted) webview?.postMessage({ kind: "pe.pane-frame", proof: mounted.proof });
-    };
-    const relayFocus = (event: MessageEvent) => {
-      if (event.origin !== location.origin || event.data?.kind !== "pe.focus-return") return;
-      const mounted = mountedPaneFrame();
-      if (
-        mounted &&
-        event.source === mounted.frame.contentWindow &&
-        event.data.proof === mounted.proof
-      )
-        webview?.postMessage({ kind: "pe.focus-return", proof: mounted.proof });
-    };
     const syncNative = ({ data }: NativeMessageEvent) => {
-      if (
-        typeof data === "object" &&
-        data &&
-        "kind" in data &&
-        data.kind === "pe.pane-frame" &&
-        "proof" in data &&
-        data.proof &&
-        data.proof === mountedPaneFrame()?.proof
-      )
-        setPane(true);
       const parsed = nativeMessageSchema.safeParse(data);
       if (!parsed.success) return;
       if (parsed.data.type === "navigation-request") {
@@ -193,20 +147,22 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
       if (parsed.data.type === "panel-state") syncPinned(parsed.data.pinned);
     };
     webview?.addEventListener("message", syncNative);
-    if (webview) {
-      document.addEventListener("load", observeFrame, true);
-      window.addEventListener("message", relayFocus);
-      observeFrame();
-    }
     postRendererMessage(webview, { type: "chrome-ready" });
+    let active = true;
+    if (webview)
+      peClient.call("page.native-view.read", {}).then(
+        ({ surface }) => {
+          if (active) setPane(surface === "revit-pane");
+        },
+        () => undefined,
+      );
     const media = matchMedia("(display-mode: standalone)");
     const syncMode = () => setStandalone(media.matches);
     syncMode();
     media.addEventListener("change", syncMode);
     return () => {
       webview?.removeEventListener("message", syncNative);
-      document.removeEventListener("load", observeFrame, true);
-      window.removeEventListener("message", relayFocus);
+      active = false;
       media.removeEventListener("change", syncMode);
     };
   }, []);

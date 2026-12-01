@@ -2,6 +2,7 @@ import { pageAddress } from "@pe/agent-contracts";
 import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
 import { useEffect, useRef, useState } from "react";
 import { nameOf } from "@pe/web-kernel/route/typed-route";
+import { useSurfaceHost } from "#/navigation/surface-host";
 import type { PageContext } from "./route";
 
 /**
@@ -43,17 +44,32 @@ export function PageFrame({
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [refusal, setRefusal] = useState<PageFrameMessage | null>(null);
+  const { surface } = useSurfaceHost();
   const src = runtimeFrameUrl(pageAddress(slug, target, query, fragment));
   useEffect(() => {
     setRefusal(null);
     // Only this frame's own window speaks for this Page; the sandboxed Page has an opaque origin.
     const hear = (event: MessageEvent) => {
-      if (event.source === frame.current?.contentWindow && isFrameMessage(event.data))
-        setRefusal(event.data);
+      const viewer = frame.current;
+      if (!viewer || event.source !== viewer.contentWindow) return;
+      if (isFrameMessage(event.data)) setRefusal(event.data);
+      if (
+        surface === "revit-pane" &&
+        event.origin === "null" &&
+        event.data?.kind === "pe.focus-return" &&
+        !viewer.closest("[hidden], [inert]")
+      ) {
+        const native = (
+          window as Window & {
+            chrome?: { webview?: { postMessage(message: { kind: "pe.focus-return" }): void } };
+          }
+        ).chrome?.webview;
+        native?.postMessage({ kind: "pe.focus-return" });
+      }
     };
     window.addEventListener("message", hear);
     return () => window.removeEventListener("message", hear);
-  }, [src]);
+  }, [src, surface]);
   return (
     <>
       {refusal && (

@@ -547,7 +547,7 @@ describe("Page focus return", () => {
       expect(native).toEqual([]);
       expect(parent).toEqual([
         {
-          message: { kind: "pe.focus-return", ...(admitted ? { proof: "signed" } : {}) },
+          message: { kind: "pe.focus-return" },
           origin: "http://127.0.0.1:5180",
         },
       ]);

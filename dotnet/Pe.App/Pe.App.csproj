@@ -39,7 +39,8 @@
     <ItemGroup>
         <!-- Revit Platform -->
         <!-- Revit supplies the managed assemblies and native WebView2 loader. -->
-        <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2045.28" IncludeAssets="compile" PrivateAssets="all" />
+        <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2045.28" IncludeAssets="compile" PrivateAssets="all" Condition="'$(RevitVersion)' == '2025'" />
+        <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2478.35" IncludeAssets="compile" PrivateAssets="all" Condition="'$(RevitVersion)' != '2025'" />
         <PackageReference Include="JetBrains.Annotations" Version="2025.2.4" />
         <PackageReference Include="Nice3point.Revit.Toolkit" Version="$(RevitVersion).*" />
         <!-- ponytail: 2025.2.4 adds long.ToElementId() ambiguous with Pe.Revit.Compat (CS0121); unpin when one owner is chosen -->

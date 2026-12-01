@@ -6,10 +6,12 @@ using Microsoft.Web.WebView2.Wpf;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Pe.App.Host;
+using Pe.Revit.Global.Services.Host;
 using Pe.Shared.Product;
 using Serilog;
 using System.IO;
 using System.Net.Http;
+using System.Text;
 using System.Windows;
 using System.Windows.Threading;
 
@@ -23,6 +25,7 @@ internal sealed class ToolbarWebViews : IDisposable {
     private readonly ToolbarContent _content;
     private UIApplication? _app;
     private CancellationTokenSource? _focus;
+    private int _bridgeGeneration;
     private bool _disposed;
 
     internal ToolbarWebViews(UIControlledApplication application, string tabName) {
@@ -105,7 +108,14 @@ internal sealed class ToolbarWebViews : IDisposable {
         if (sender is UIApplication app) {
             this._app = app;
             this.Focus.ObserveDrawingWindow(app);
-            this._content.Observe(app);
+            var target = CapabilityTarget.Capture(app);
+            var changed = !this._content.IsTarget(target);
+            var generation = HostRuntime.ConnectionGeneration;
+            var renew = generation != this._bridgeGeneration;
+            this._bridgeGeneration = generation;
+            this._content.Observe(app, target, renew);
+            // The same active-document observation resets the strips and reopens the docked Page.
+            if (changed || renew) this.Pane.Follow(target);
         }
     }
 
@@ -125,7 +135,7 @@ internal sealed class ToolbarWebViews : IDisposable {
 // Shared controller setup. Setting WebView2.Source before initialization would start its default
 // environment instead of using the one owned by ToolbarWebViews.
 internal sealed class ToolbarPageView : WebView2 {
-    private sealed record PaneFrame(Uri Source, string Proof, ulong Version, CapabilityTarget Target);
+    private sealed record NativeView(Uri Host, string Credential, IReadOnlySet<string> Origins, string Session, int Generation);
 
     private const string NativeViewHeader = "X-Pe-Native-View";
     private readonly ToolbarWebViews _owner;
@@ -134,7 +144,13 @@ internal sealed class ToolbarPageView : WebView2 {
     private Uri? _destination;
     private Uri? _navigationStart;
     private ulong? _navigationId;
-    private PaneFrame? _paneFrame;
+    private ulong? _frameNavigationId;
+    private Uri? _pendingFrame;
+    private Uri? _loadedFrame;
+    private NativeView? _view;
+    private Task<NativeView>? _registering;
+    private string? _registeringSession;
+    private int _registeringGeneration;
     private bool _configured;
     private bool _ready;
     private bool _navigating;
@@ -159,8 +175,8 @@ internal sealed class ToolbarPageView : WebView2 {
             throw new ArgumentException("Expected a canonical hosted Page URL.", nameof(destination));
         if (this.IsStrip
             ? ToolbarPageNavigation.ShouldSkipNavigation(destination, this._destination, this._ready, this._navigating)
-            : (!reloadPage && this.IsReadyFor(destination)) ||
-              (this._navigating && ToolbarPageNavigation.MatchesPane(this._navigationStart, destination, null))) return;
+            : !reloadPage && (this.IsReadyFor(destination) ||
+              (this._navigating && ToolbarPageNavigation.MatchesPane(this._navigationStart, destination, null)))) return;
         this._destination = destination;
         this.NavigateToDestination(destination);
     }
@@ -182,61 +198,118 @@ internal sealed class ToolbarPageView : WebView2 {
             Uri.TryCreate(this.CoreWebView2?.Source, UriKind.Absolute, out var current) &&
             ToolbarPageNavigation.MatchesPane(current, destination, this._redirected ? this._navigationStart : null));
 
-    internal async Task<bool> HasMountedPage(string? claimedProof = null) {
-        if (this._disposed || this._paneFrame is not { } frame ||
-            (claimedProof is not null && claimedProof != frame.Proof) ||
-            this.CoreWebView2 is not { } core ||
-            !Uri.TryCreate(core.Source, UriKind.Absolute, out var shell) ||
-            !ToolbarPageNavigation.MatchesPaneFrame(shell, frame.Source)) return false;
-        var result = await core.ExecuteScriptAsync("""
-            (() => {
-                const frames = document.querySelectorAll('iframe[data-page-viewer]');
-                if (frames.length !== 1) return null;
-                const frame = frames[0], page = frame.contentDocument;
-                if (frame.closest('[hidden], [inert]') || !frame.checkVisibility({ visibilityProperty: true }) ||
-                    page?.readyState !== 'complete' ||
-                    frame.src.split('#')[0] !== page.URL.split('#')[0]) return null;
-                const meta = page.querySelector('meta[name="pe-native-view"][data-surface="revit-pane"]');
-                return meta && { source: page.URL, proof: meta.content };
-            })()
-            """);
-        return !this._disposed && this._paneFrame == frame && core.Source == shell.OriginalString &&
-            this._owner.IsContentTarget(frame.Target) &&
-            ToolbarPageNavigation.IsMountedPaneFrame(frame.Source, frame.Proof, frame.Version,
-                this.NavigationVersion, JToken.Parse(result) as JObject);
+    internal bool HasMountedPage =>
+        this._ready && this._loadedFrame is { } frame &&
+        Uri.TryCreate(this.CoreWebView2?.Source, UriKind.Absolute, out var shell) &&
+        ToolbarPageNavigation.MatchesPaneFrame(shell, frame);
+
+    internal void Follow(CapabilityTarget target) {
+        if (this._destination is not { } destination) return;
+        if (Uri.TryCreate(this.CoreWebView2?.Source, UriKind.Absolute, out var current) &&
+            this._view?.Origins.Contains(current.GetLeftPart(UriPartial.Authority)) == true &&
+            !this.IsReadyFor(destination))
+            destination = new(destination, current.PathAndQuery + current.Fragment);
+        if (target.Session is null) {
+            this.NavigationVersion++;
+            this._navigationId = null;
+            this.CoreWebView2?.Stop();
+            this._ready = false;
+            this._navigating = false;
+            this.IsEnabled = false;
+            return;
+        }
+        this.Navigate(ToolbarPageNavigation.WithTarget(destination, target.DocumentKey), reloadPage: true);
     }
 
-    private async void OnPaneMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs args) {
+    private void OnPaneMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs args) {
         try {
-            if (!this.IsVisible || this.CoreWebView2 is not { } core || core.Source != args.Source ||
-                JToken.Parse(args.WebMessageAsJson) is not JObject message ||
-                (string?)message["kind"] is not ("pe.focus-return" or "pe.pane-frame") ||
-                (string?)message["proof"] is not { Length: > 0 } proof ||
-                !await this.HasMountedPage(proof) || !this.IsVisible || core.Source != args.Source) return;
-            if ((string?)message["kind"] == "pe.focus-return")
+            if (this.IsVisible && this.IsEnabled && this.HasMountedPage &&
+                this.CoreWebView2?.Source == args.Source &&
+                Uri.TryCreate(args.Source, UriKind.Absolute, out var source) &&
+                this._view?.Origins.Contains(source.GetLeftPart(UriPartial.Authority)) == true &&
+                JToken.Parse(args.WebMessageAsJson) is JObject message &&
+                (string?)message["kind"] == "pe.focus-return")
                 this._owner.Focus.Restore(this.Handle);
-            else
-                core.PostWebMessageAsJson(JsonConvert.SerializeObject(new { kind = "pe.pane-frame", proof }));
         } catch (Exception error) {
-            Log.Debug(error, "Could not verify the Revit pane frame");
+            Log.Debug(error, "Could not return focus from the Revit pane");
         }
     }
 
-    private void NavigateToDestination(Uri destination) {
+    private async void NavigateToDestination(Uri destination) {
         this.NavigationVersion++;
+        var version = this.NavigationVersion;
         this._navigationId = null;
+        this._frameNavigationId = null;
+        this._loadedFrame = null;
         this._navigationStart = destination;
         this._redirected = false;
         this._ready = false;
         this._navigating = true;
+        this.IsEnabled = false;
         this.NavigationAccepted?.Invoke();
         try {
             if (!this._configured) return;
+            if (this._owner.Opening?.Target is not { Session: { } session } target)
+                throw new InvalidOperationException("No Revit session is connected.");
+            var generation = HostRuntime.ConnectionGeneration;
+            if (this._view is not { } view || view.Session != session || view.Generation != generation) {
+                if (this._registering is null || this._registeringSession != session ||
+                    this._registeringGeneration != generation) {
+                    this._registeringSession = session;
+                    this._registeringGeneration = generation;
+                    this._registering = this.RegisterAsync(target, session, generation);
+                }
+                view = await this._registering;
+            }
+            if (this._disposed || version != this.NavigationVersion ||
+                !this._owner.IsContentTarget(target) || generation != HostRuntime.ConnectionGeneration) return;
+            if (!this.IsStrip && !view.Origins.Contains(destination.GetLeftPart(UriPartial.Authority))) {
+                destination = new(view.Host, destination.PathAndQuery + destination.Fragment);
+                this._destination = destination;
+                this._navigationStart = destination;
+            }
+            if (!view.Origins.Contains(destination.GetLeftPart(UriPartial.Authority)))
+                throw new InvalidOperationException("The destination is outside this Revit view's Host origins.");
             this.CoreWebView2.Navigate(destination.AbsoluteUri);
-        } catch {
+        } catch (Exception error) {
+            if (this._disposed || version != this.NavigationVersion) return;
+            if (this._registering?.IsFaulted == true || this._registering?.IsCanceled == true)
+                this._registering = null;
             this._navigating = false;
             this.NavigationSettled?.Invoke(false);
-            throw;
+            Log.Warning(error, "Could not navigate the Revit toolbar WebView to {Destination}", destination);
+        }
+    }
+
+    private async Task<NativeView> RegisterAsync(CapabilityTarget target, string session, int generation) {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var host = await CapabilityCatalogClient.ResolveHostAsync(timeout.Token);
+        using var request = CapabilityCatalogClient.Request(HttpMethod.Post, new(host, "/pe/native-view"), target);
+        request.Content = new StringContent(JsonConvert.SerializeObject(new { surface = this._surface, session }),
+            Encoding.UTF8, "application/json");
+        var answer = await CapabilityCatalogClient.SendAsync(request, timeout.Token);
+        var view = new NativeView(host, (string?)answer["credential"] ?? throw new InvalidDataException("Missing view credential."),
+            answer["origins"]!.Values<string>().OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase),
+            session, generation);
+        if (this._disposed || this._registeringSession != session || this._registeringGeneration != generation)
+            this.Retire(view);
+        else {
+            this.Retire(this._view);
+            this._view = view;
+        }
+        return view;
+    }
+
+    private async void Retire(NativeView? view) {
+        if (view is null) return;
+        try {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var request = CapabilityCatalogClient.Request(HttpMethod.Delete, new(view.Host, "/pe/native-view"),
+                new(view.Session, null, null));
+            request.Headers.Add(NativeViewHeader, view.Credential);
+            await CapabilityCatalogClient.SendAsync(request, timeout.Token);
+        } catch (Exception error) {
+            Log.Debug(error, "Could not retire a Revit view's Host registration");
         }
     }
 
@@ -253,11 +326,19 @@ internal sealed class ToolbarPageView : WebView2 {
             var core = this.CoreWebView2;
             this.FollowRevitTheme();
             if (!this.IsStrip) {
-                core.SourceChanged += this.OnPaneSourceChanged;
                 core.WebMessageReceived += this.OnPaneMessage;
+                core.FrameNavigationStarting += this.OnFrameStarting;
+                core.FrameNavigationCompleted += this.OnFrameCompleted;
             }
-            core.AddWebResourceRequestedFilter("*/pages/*", CoreWebView2WebResourceContext.Document);
-            core.WebResourceRequested += this.BootstrapPage;
+#if REVIT2026_OR_GREATER
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+                CoreWebView2WebResourceRequestSourceKinds.Document);
+#else
+            // Revit 2025 stamps the iframe's initial HTML navigation for the load mint.
+            // Requests from the sandboxed document itself carry the minted load.
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+#endif
+            core.WebResourceRequested += this.Stamp;
             core.NavigationStarting += this.OnNavigationStarting;
             core.NavigationCompleted += this.OnNavigationCompleted;
             this._configured = true;
@@ -269,50 +350,36 @@ internal sealed class ToolbarPageView : WebView2 {
         }
     }
 
-    private void OnPaneSourceChanged(object? sender, CoreWebView2SourceChangedEventArgs args) {
-        if (args.IsNewDocument) return;
-        this.NavigationVersion++;
-        this._paneFrame = null;
+    private void Stamp(object? sender, CoreWebView2WebResourceRequestedEventArgs args) {
+        if (this._view is not { } view || view.Generation != HostRuntime.ConnectionGeneration ||
+            args.Request.Method != "GET" ||
+            !Uri.TryCreate(args.Request.Uri, UriKind.Absolute, out var uri) ||
+            !view.Origins.Contains(uri.GetLeftPart(UriPartial.Authority))) return;
+        var headers = args.Request.Headers;
+        if (headers.Contains("Origin") && headers.GetHeader("Origin") == "null") return;
+        var pageDocument = args.ResourceContext == CoreWebView2WebResourceContext.Document &&
+            (this.IsStrip ? this.MatchesCurrentPage(uri) :
+                Uri.TryCreate(this.CoreWebView2?.Source, UriKind.Absolute, out var shell) &&
+                ToolbarPageNavigation.MatchesPaneFrame(shell, uri));
+        if (pageDocument || !this.IsStrip && uri.AbsolutePath == "/pe/native-view")
+            headers.SetHeader(NativeViewHeader, view.Credential);
     }
 
-    private async void BootstrapPage(object? sender, CoreWebView2WebResourceRequestedEventArgs args) {
-        if (sender is not CoreWebView2 core || this._destination is not { } destination ||
-            args.Request.Method != "GET" ||
-            !Uri.TryCreate(args.Request.Uri, UriKind.Absolute, out var source) ||
-            !ToolbarPageNavigation.IsCanonicalPage(source) ||
-            (this.IsStrip ? !this.MatchesCurrentPage(source) :
-                !args.Request.Headers.Contains("Sec-Fetch-Dest") ||
-                args.Request.Headers.GetHeader("Sec-Fetch-Dest") != "iframe" ||
-                !Uri.TryCreate(core.Source, UriKind.Absolute, out var shell) ||
-                !ToolbarPageNavigation.MatchesPaneFrame(shell, source) ||
-                !ToolbarPageNavigation.MatchesPane(shell, new(destination, source.PathAndQuery),
-                    this._redirected ? this._navigationStart : null))) return;
-        using var deferral = args.GetDeferral();
-        var version = this.NavigationVersion;
-        try {
-            var target = this._owner.Opening?.Target ?? throw new InvalidOperationException("No Revit opening.");
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-            using var request = CapabilityCatalogClient.Request(HttpMethod.Get, new(destination, source.PathAndQuery), target);
-            var claim = new JObject {
-                ["surface"] = this._surface, ["origin"] = source.GetLeftPart(UriPartial.Authority)
-            };
-            if (this._tier is not null) claim["tier"] = this._tier;
-            request.Headers.Add(NativeViewHeader, claim.ToString(Formatting.None));
-            if (target.Fence is { } fence)
-                request.Headers.Add("x-pe-document-fence", Uri.EscapeDataString(
-                    JsonConvert.SerializeObject(new { incarnationId = fence.IncarnationId, openId = fence.OpenId, keyEpoch = fence.KeyEpoch })));
-            var answer = await CapabilityCatalogClient.SendAsync(request, timeout.Token);
-            if (!this._disposed && this.NavigationVersion == version && this._owner.IsContentTarget(target) &&
-                (string?)answer["proof"] is { Length: > 0 } proof) {
-                args.Request.Headers.SetHeader(NativeViewHeader, proof);
-                if (!this.IsStrip) this._paneFrame = new(source, proof, version, target);
-                return;
-            }
-        } catch (Exception error) {
-            Log.Debug(error, "Could not admit the Revit Page");
-        }
-        if (!this._disposed)
-            args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Native Page unavailable", "");
+    private void OnFrameStarting(object? sender, CoreWebView2NavigationStartingEventArgs args) {
+        if (this.CoreWebView2 is not { } core ||
+            !Uri.TryCreate(core.Source, UriKind.Absolute, out var shell) ||
+            !Uri.TryCreate(args.Uri, UriKind.Absolute, out var frame) ||
+            !ToolbarPageNavigation.MatchesPaneFrame(shell, frame)) return;
+        this._frameNavigationId = args.NavigationId;
+        this._pendingFrame = frame;
+        this._loadedFrame = null;
+    }
+
+    private void OnFrameCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args) {
+        if (this._frameNavigationId != args.NavigationId) return;
+        this._frameNavigationId = null;
+        this._loadedFrame = args.IsSuccess && args.HttpStatusCode < 400 ? this._pendingFrame : null;
+        this._pendingFrame = null;
     }
 
     // Each live view sets its own profile's scheme; no profile handle outlives its view.
@@ -327,12 +394,15 @@ internal sealed class ToolbarPageView : WebView2 {
 
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args) {
         Uri.TryCreate(args.Uri, UriKind.Absolute, out var source);
-        if (this.IsStrip && !this.MatchesCurrentPage(source)) {
+        if (source is null ||
+            this._view?.Origins.Contains(source.GetLeftPart(UriPartial.Authority)) != true ||
+            this.IsStrip && !this.MatchesCurrentPage(source)) {
             args.Cancel = true;
             return;
         }
         this.NavigationVersion++;
-        this._paneFrame = null;
+        this._frameNavigationId = null;
+        this._loadedFrame = null;
         this._redirected = args.IsRedirected && this._navigationId == args.NavigationId;
         if (!this._redirected) this._navigationStart = args.IsRedirected ? null : source;
         this._navigationId = args.NavigationId;
@@ -347,6 +417,7 @@ internal sealed class ToolbarPageView : WebView2 {
         this._navigating = false;
         this._ready = args.IsSuccess && args.HttpStatusCode < 400 &&
             (!this.IsStrip || this.MatchesCurrentPage(this.Source));
+        this.IsEnabled = this._ready;
         this.NavigationSettled?.Invoke(this.IsStrip ? this._ready :
             this._destination is { } destination && this.IsReadyFor(destination));
     }
@@ -359,10 +430,13 @@ internal sealed class ToolbarPageView : WebView2 {
         this._ready = false;
         this._navigating = false;
         this.Loaded -= this.Initialize;
+        this.Retire(this._view);
+        this._view = null;
         if (this.CoreWebView2 is { } core) {
             core.WebMessageReceived -= this.OnPaneMessage;
-            core.SourceChanged -= this.OnPaneSourceChanged;
-            core.WebResourceRequested -= this.BootstrapPage;
+            core.FrameNavigationStarting -= this.OnFrameStarting;
+            core.FrameNavigationCompleted -= this.OnFrameCompleted;
+            core.WebResourceRequested -= this.Stamp;
             core.NavigationStarting -= this.OnNavigationStarting;
             core.NavigationCompleted -= this.OnNavigationCompleted;
         }

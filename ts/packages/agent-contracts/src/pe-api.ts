@@ -467,6 +467,9 @@ function hostRouteAxes(
     "device.revoke": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "device.claim": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "device.environment": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
+    "page.native-view.register": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
+    "page.native-view.read": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
+    "page.native-view.retire": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "page.export": axes("Document", "One", ["Metadata"], "Read", "Bounded", []),
     "page.publish": axes("None", "One", ["Metadata"], "SessionWrite", "Mutation", []),
     "page.call": axes(

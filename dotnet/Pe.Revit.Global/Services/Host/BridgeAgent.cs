@@ -143,6 +143,7 @@ internal sealed class BridgeAgent : IDisposable {
         Log.Information("Host bridge agent queued initial document state publish.");
 
         this.IsConnected = true;
+        HostRuntime.MarkConnected();
         RevitReceiptTransport.Sender = this.ForwardEventAsync;
         this.RuntimeFramework = RuntimeInformation.FrameworkDescription;
         this.RevitVersion = uiapp.Application.VersionNumber;
