@@ -230,11 +230,20 @@ export function ProviderControl({
         ]
       : [];
   const words = selected ? [wordOf(selected), reasoning].filter(Boolean).join(" ") : undefined;
+  // The closed control says why there is no model before it asks for one.
+  const unchosen =
+    status === "failed"
+      ? failure
+      : refusal
+        ? refusal
+        : hits.some((hit) => hit.kind === "model")
+          ? "Choose a model"
+          : "No models offered";
   return (
     <ListPopup<Hit>
       key={`${rung ?? 0}:${query ?? ""}`}
       anchor="trigger"
-      face={selected ? "inline" : "icon"}
+      face="inline"
       side="top"
       open={open}
       onOpenChange={onOpenChange}
@@ -243,12 +252,12 @@ export function ProviderControl({
       triggerLabel={
         words
           ? `Choose a model, current ${selected!.label}${reasoning ? `, ${reasoning}` : ""}`
-          : "Choose a model"
+          : unchosen
       }
       title={
         selected && lane
           ? [laneTitle(lane), selected.label, reasoning].filter(Boolean).join(", ")
-          : "Choose a model"
+          : unchosen
       }
       trigger={
         <>
@@ -258,7 +267,9 @@ export function ProviderControl({
               {wordOf(selected)}
               {reasoning ? <span className="text-ink-2">{reasoning}</span> : null}
             </ShedWords>
-          ) : null}
+          ) : (
+            unchosen
+          )}
         </>
       }
       levels={levels}

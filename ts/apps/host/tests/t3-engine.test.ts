@@ -12,8 +12,20 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { Clock, DateTime, Deferred, Effect, Fiber, Layer, Schedule, Schema, Stream } from "effect";
+import {
+  Clock,
+  DateTime,
+  Deferred,
+  Effect,
+  Fiber,
+  FileSystem,
+  Layer,
+  Schedule,
+  Schema,
+  Stream,
+} from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import { ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
 import { expect, vi } from "vite-plus/test";
 import { z } from "zod";
@@ -2375,6 +2387,41 @@ effectTest(
           expect(toolReply(recovered, next)).toBeTruthy();
         }),
       ),
+    ),
+  90_000,
+);
+
+effectTest(
+  "host engine starts with no Codex on PATH and no scoped child processes",
+  () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "pe-no-codex-" });
+        const machine = vi.spyOn(Ownership, "hostState").mockReturnValue(stateTree(root));
+        const firm = vi.spyOn(ProductPaths, "firmHome").mockReturnValue({ root: null, looked: [] });
+        vi.stubEnv("PATH", root);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            vi.unstubAllEnvs();
+            firm.mockRestore();
+            machine.mockRestore();
+          }),
+        );
+        const spawn = vi.fn(() => Effect.die("Engine startup must not use the scoped spawner"));
+        const engine = yield* openHostEngine("http://127.0.0.1", () =>
+          Effect.die("Unexpected gateway read"),
+        ).pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(spawn),
+          ),
+        );
+        expect(engine.providers.lanes().map(({ lane }) => lane.engine)).toContain("codex");
+        expect(engine.providers.codexSetup?.().source).toBeUndefined();
+        yield* engine.providers.list();
+        expect(spawn).not.toHaveBeenCalled();
+      }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
     ),
   90_000,
 );
