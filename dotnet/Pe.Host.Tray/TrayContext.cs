@@ -217,17 +217,18 @@ internal sealed class TrayContext : ApplicationContext {
     }
 
     private async Task InitializeWebAsync() {
+        var stage = "runtime discovery";
         try {
-            DevStage("environment");
             _ = CoreWebView2Environment.GetAvailableBrowserVersionString();
+            stage = "environment creation";
             var profile = WebViewProfileRoot;
             if (_launch.IsDev) profile = Path.Combine(profile, _launch.ProfileKey);
             var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
-            DevStage("controller");
             if (_closing) return;
+            stage = "panel controller";
             await _web.EnsureCoreWebView2Async(environment);
-            DevStage("ready");
             if (_closing) return;
+            stage = "panel configuration";
             var core = _web.CoreWebView2;
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.AreDevToolsEnabled = false;
@@ -301,14 +302,16 @@ internal sealed class TrayContext : ApplicationContext {
             };
             core.HistoryChanged += (_, _) => PostNavigationHistory();
             _ready = true;
+            stage = "notification WebView";
             await InitializeNoticeWebAsync(environment);
+            stage = "initial health check";
             await CheckHealthAsync();
         } catch (Exception error) when (error is WebView2RuntimeNotFoundException or COMException
                                        or InvalidOperationException or IOException or UnauthorizedAccessException) {
             if (_closing) return;
             _ready = false;
-            DevStage("unavailable: " + error.Message);
             _icon.Text = "Pe.Tools: WebView2 unavailable";
+            LogWebStartupFailure(stage, error);
         }
     }
 
@@ -356,11 +359,13 @@ internal sealed class TrayContext : ApplicationContext {
 
     private string NoticeUrl => _service.ViewOrigin + "/?shell=card";
 
-    private void DevStage(string stage) {
-        if (!_launch.IsDev) return;
-        try { File.WriteAllText(Path.Combine(_launch.SourceRoot!, ".artifacts", "dev-tray", "boot.json"),
-            JsonSerializer.Serialize(new { stage, pid = Environment.ProcessId, when = DateTime.UtcNow })); }
-        catch (IOException) { }
+    private static void LogWebStartupFailure(string stage, Exception error) {
+        try {
+            var directory = ProductRuntimeLayout.Current.Logs.RootPath;
+            Directory.CreateDirectory(directory);
+            File.AppendAllText(Path.Combine(directory, "tray.log.txt"),
+                $"{DateTimeOffset.UtcNow:O} WebView2 startup failed at {stage} (HRESULT 0x{error.HResult:X8}){Environment.NewLine}{error}{Environment.NewLine}");
+        } catch (Exception writeError) when (writeError is IOException or UnauthorizedAccessException) { }
     }
 
     private void PostPanelState() => PostNativeMessage(new { type = "panel-state", pinned = _window.TopMost });
@@ -447,7 +452,6 @@ internal sealed class TrayContext : ApplicationContext {
             if (_ready && _connected && !_hasPage && !_navigating) {
                 var path = _pendingPath ?? (_web.Source is { } source && IsViewUrl(source.AbsoluteUri)
                     ? source.PathAndQuery : "/?shell=tray");
-                DevStage("navigate " + _service.ViewOrigin + path);
                 _web.CoreWebView2.Navigate(_service.ViewOrigin + path);
             }
             if (_ready && _connected && !_noticeHasPage && !_noticeNavigating)
