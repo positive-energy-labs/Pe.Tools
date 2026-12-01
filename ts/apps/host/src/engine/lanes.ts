@@ -232,16 +232,6 @@ export function refusedLane(
       what: lane.lane.pays === "firm-key" ? `${what} Your firm must top up its key.` : what,
       act: "check-again",
     };
-  // The pinned Claude adapter can discard the upstream 400 reason. Offer recovery
-  // for its generic terminal refusal without telling the person it was a billing failure.
-  if (
-    lane.lane.engine === "claude" &&
-    lane.lane.pays !== "subscription" &&
-    code === "api_error_400" &&
-    detail.class === "provider_error" &&
-    what === "Claude gave up after repeated API errors."
-  )
-    return { is: "needs", what, act: "check-again" };
   if (!auth) return;
   const act = (
     {

@@ -81,6 +81,22 @@ test.each([
   expect(refusedLane(lanes.codex, failure)).toBeUndefined();
 });
 
+// One request's 400 says nothing about the next request. The thread view supplies the
+// credit reason when the Claude program stated one before T3's generic terminal error.
+test("a Claude 400 without a stated reason leaves the lane available", () => {
+  const lane = laneRoutes({ ...fixtureRoutes, claude: { credential: "firm-key", gateway: "" } })[
+    "pea-claude"
+  ];
+  expect(
+    refusedLane(lane, {
+      class: "provider_error",
+      code: "api_error_400",
+      message: "Claude gave up after repeated API errors.",
+      retryable: null,
+    }),
+  ).toBeUndefined();
+});
+
 test.each([
   ["sign-in", { code: "api_error_401", message: "Claude could not authenticate" }, "sign-in"],
   ["engine missing", { message: "spawn C:/Program Files/claude.exe ENOENT" }, "install"],
@@ -88,16 +104,6 @@ test.each([
   [
     "Claude credit refusal with its reason",
     { class: "provider_error", code: "api_error_400", message: "Credit balance is too low" },
-    "check-again",
-  ],
-  [
-    "Claude credit refusal with its reason hidden by T3",
-    {
-      class: "provider_error",
-      code: "api_error_400",
-      message: "Claude gave up after repeated API errors.",
-      retryable: null,
-    },
     "check-again",
   ],
   [
