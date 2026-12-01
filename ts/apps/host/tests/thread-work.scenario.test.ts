@@ -11,12 +11,13 @@ import { createPeClient } from "@pe/agent-contracts/pe-api";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { openShellState } from "../src/places.ts";
+import { stateTree } from "@pe/host-contracts/service-identity";
 import { hostResourceObserver } from "../src/resource-adapters.ts";
 
 test("explicit Pea opens travel live through world and cannot address another conversation", async () => {
   const root = await mkdtemp(join(tmpdir(), "pe-view-open-"));
   const app = createPeRoutes({
-    shell: openShellState(stateFixture(root)),
+    shell: openShellState(stateTree(root)),
     registrations: createRouteRegistrations(),
     store: fileRouteDocumentStore(stateFixture(root)),
     observeHostResource: hostResourceObserver(),
