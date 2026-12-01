@@ -195,3 +195,15 @@ test("a lane another surface sent the person to fix opens its key field", () => 
   show(lanes, { initialProviderId: "claude-key" });
   expect(screen.getByLabelText("API key for Claude · Your key")).toBeTruthy();
 });
+
+test("the model new chats start on is never folded into N more", () => {
+  const lane = sampleLane("claude", "sub", ready);
+  const models = ["a", "b", "c", "d", "e", "f"].map((id) => ({ model: id, label: `Model ${id}` }));
+  const wide: Lane = { ...lane, state: { is: "ready", models: [models[0]!, ...models.slice(1)] } };
+  show([wide], { defaultChoice: { lane: wide.id, model: "f" } });
+  expect(screen.getByRole("option", { name: /^Model f/ }).textContent).toContain("new chats");
+  cleanup();
+  show([wide]);
+  expect(screen.queryByRole("option", { name: /^Model f/ })).toBeNull();
+  expect(screen.getByText(/3 more/)).toBeTruthy();
+});

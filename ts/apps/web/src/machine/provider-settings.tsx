@@ -231,6 +231,15 @@ export function ProviderSettings({
       ? defaultLane.state.models.find(({ model }) => model === defaultChoice?.model)
       : undefined;
 
+  // The model new chats start on never folds into "N more". A ready section's first row is its
+  // controls (Switch off), so the default's row is its index plus two.
+  const fold = Math.max(
+    FOLD,
+    (defaultLane?.state.is === "ready"
+      ? defaultLane.state.models.findIndex(({ model }) => model === defaultChoice?.model)
+      : -1) + 2,
+  );
+
   return (
     <section aria-label="Providers" className="flex min-w-0 flex-col gap-3">
       {/* Kept beside the list's marker: a folded section can hold the model new chats start on. */}
@@ -278,7 +287,7 @@ export function ProviderSettings({
             {...(defaultChoice ? { startsHere: defaultChoice } : {})}
             action={action}
             below={below}
-            fold={FOLD}
+            fold={fold}
             unready={listed.length}
           />
           {off.length ? (
