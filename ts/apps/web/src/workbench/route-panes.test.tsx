@@ -1,6 +1,6 @@
 import { useSessionAddress } from "#/chat/session-address";
 import { SessionRef } from "@pe/agent-contracts/pea-session";
-import { withTestHistory } from "#/shell/route-address.test-support";
+import { openerAt, withTestHistory } from "#/shell/route-address.test-support";
 import { createMemoryEntryHistory } from "#/shell/router-entry-history";
 import {
   fixtureDocumentKey,
@@ -30,7 +30,6 @@ import {
   routeAddress,
   type Place,
   type DocumentKey,
-  openerOf,
   placeSearch,
   placeLink,
   type WorkKey,
@@ -55,8 +54,10 @@ import {
 } from "#/shell/kernel-root";
 
 const ductFields = (page: Parameters<ReturnType<typeof routeAddress<"duct-systems">>["link"]>[0]) =>
-  openerOf(new URL(routeAddress("duct-systems").link(page), "http://place.invalid").searchParams)
-    .fields;
+  openerAt(
+    "duct-systems",
+    new URL(routeAddress("duct-systems").link(page), "http://place.invalid").searchParams,
+  ).fields;
 
 const ducts: Place = {
   id: "aaaaaaaa-0000-4000-8000-000000000001",
@@ -726,7 +727,9 @@ test("a saved DocumentKey Place keeps its id under StrictMode, /pea and a cross-
     },
   );
   // New enrollment is exercised above through actual Fans admission. This tests saved-Place rebinding.
-  await seedPlaces([{ ...ducts, ...openerOf(new URL(link, "http://x").searchParams) }]);
+  await seedPlaces([
+    { ...ducts, ...openerAt("duct-systems", new URL(link, "http://x").searchParams) },
+  ]);
   const router = await mount(link, true);
   await waitFor(() => expect(shown(router).tab).not.toBeNull());
   await settle();

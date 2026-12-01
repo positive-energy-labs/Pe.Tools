@@ -1,5 +1,6 @@
 import { expect, test } from "vite-plus/test";
-import { canonicalPlace, openerOf } from "@pe/agent-contracts";
+import { canonicalPlace } from "@pe/agent-contracts";
+import { openerAt } from "./route-address.test-support";
 import { faced, faceOf, isDown, putDown, reachOf } from "./desk";
 
 const at = (query: string) => new URLSearchParams(query);
@@ -23,7 +24,7 @@ test("pressing a face shows it, pressing the shown face returns to the tool, and
 });
 
 test("a face never reaches a stored Place", () => {
-  const checked = canonicalPlace("fans", openerOf(at("facing=tutorial")));
+  const checked = canonicalPlace("fans", openerAt("fans", at("facing=tutorial")));
   expect(checked.ok && Object.hasOwn(checked.fields, "facing")).toBe(false);
 });
 
@@ -34,7 +35,7 @@ test("putting the tool down is one window key, and picking it up removes only th
   expect(String(down)).toBe("stage=inputs&facing=tutorial&desk=whole");
   expect(String(putDown(down, false))).toBe("stage=inputs&facing=tutorial");
   expect(isDown(at("desk=rail"))).toBe(false);
-  const checked = canonicalPlace("fans", openerOf(down));
+  const checked = canonicalPlace("fans", openerAt("fans", down));
   expect(checked.ok && Object.hasOwn(checked.fields, "desk")).toBe(false);
 });
 

@@ -74,7 +74,7 @@ test.each(["duct-systems", "fans"] as const)(
       },
     };
     expect(address.schema.safeParse({ ...address.defaults, sceneView: view }).success).toBe(true);
-    expect(address.agent.patch.safeParse({ sceneView: JSON.stringify(view) }).success).toBe(true);
+    expect(address.agent.patch.safeParse({ sceneView: view }).success).toBe(true);
     const crossed = {
       ...view,
       section: {
@@ -95,9 +95,7 @@ test.each(["duct-systems", "fans"] as const)(
     };
     const refused = address.schema.safeParse({ ...address.defaults, sceneView: crossed });
     expect(refused.success).toBe(false);
-    expect(address.agent.patch.safeParse({ sceneView: JSON.stringify(crossed) }).success).toBe(
-      false,
-    );
+    expect(address.agent.patch.safeParse({ sceneView: crossed }).success).toBe(false);
     if (!refused.success)
       expect(refused.error.issues.some((issue) => issue.message.includes("cross"))).toBe(true);
   },

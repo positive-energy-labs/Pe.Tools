@@ -9,7 +9,7 @@ import {
   type CapabilityCatalog,
   type CapabilityRecent,
   type RouteStateSpec,
-  type AdmittedView,
+  type AdmittedListing,
   type PackageProjection,
 } from "@pe/agent-contracts";
 import { commands } from "./product-actions.generated.ts";
@@ -40,7 +40,7 @@ export interface CapabilitySources {
   pages?: readonly Capability[];
   /** Agent policy of an admitted route's fields (the host workspace's admission), else null. */
   /** Live registrations from the workspace's admission owner; withdrawn routes are absent. */
-  admittedRoutes?: () => readonly AdmittedView[];
+  admittedRoutes?: () => readonly AdmittedListing[];
 }
 
 /** Pure projection, ordered by compiled operations/routes, packaged content and scratch Pages. */

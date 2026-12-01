@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
+import { z } from "zod";
 import {
   emptyListSearch,
   pickListPill,
@@ -11,6 +12,7 @@ import {
   canonicalPlace,
   documentFields,
   openerOf,
+  placeField,
   placeLink,
   routeAddress,
   routeAt,
@@ -19,20 +21,67 @@ import {
   windowKeys,
 } from "./route-address.ts";
 
-const fieldsOf = (link: string) => openerOf(new URL(link, "http://x.invalid").searchParams);
+const pod = {
+  address: "/pods/x",
+  place: {
+    q: placeField({ schema: z.number().default(0) }),
+    mode: placeField({ schema: z.enum(["a", "b"]).default("a") }),
+    pick: placeField({ schema: z.string().default(""), document: true }),
+  },
+};
+const fieldsOf = (link: string, route = routeAt(new URL(link, "http://x.invalid").pathname)) => {
+  const read = openerOf(
+    route ?? "some-pod",
+    new URL(link, "http://x.invalid").searchParams,
+    route ? undefined : pod,
+  );
+  if (!read.ok) throw Error(read.error);
+  return read.opener;
+};
 
-test("an admitted Place keeps its owner's field text, drops defaults, and holds no thread", () => {
-  const link =
-    "/fans?inputSort=%22%22&context=%22glass%22&fan=%7B%22kind%22%3A%22ids%22%2C%22ids%22%3A%5B%5D%7D";
-  expect(canonicalPlace("fans", fieldsOf(link))).toEqual({
-    ok: true,
-    fields: {},
+describe("a Place holds values; a link spells each by its type", () => {
+  test("a plain link opens a Place, and its link is that same text", () => {
+    for (const link of ["/pods?runs=pod", "/settings?section=host"]) {
+      const opener = fieldsOf(link);
+      const route = routeAt(new URL(link, "http://x.invalid").pathname)!;
+      const stored = canonicalPlace(route, opener);
+      expect(stored.ok).toBe(true);
+      expect(placeLink(routeAddress(route).path, { route, ...opener })).toBe(link);
+    }
+    expect(fieldsOf("/pods?runs=pod").fields).toEqual({ runs: "pod" });
   });
-  expect(canonicalPlace("fans", fieldsOf("/fans?contextRadiusFt=15"))).toEqual({
-    ok: true,
-    fields: { contextRadiusFt: "15" },
+
+  test("a number is a number, an enum a bare string, a structured value its object", () => {
+    expect(canonicalPlace("fans", fieldsOf("/fans?contextRadiusFt=15"))).toEqual({
+      ok: true,
+      fields: { contextRadiusFt: 15 },
+    });
+    expect(canonicalPlace("duct-loss", fieldsOf("/duct-loss?face=residential&cfm=1200"))).toEqual({
+      ok: true,
+      fields: { face: "residential", cfm: 1200 },
+    });
+    const system = { kind: "ids", ids: ["system-name:SA Lab"] };
+    const link = `/duct-systems?system=${encodeURIComponent(JSON.stringify(system))}&target=A`;
+    expect(fieldsOf(link).fields).toEqual({ system });
   });
-  expect(canonicalPlace("fans", { ...fieldsOf(link), fields: { thread: "x" } }).ok).toBe(false);
+
+  test("a second spelling does not read", () => {
+    expect(() => fieldsOf("/pods?runs=%22pod%22")).not.toThrow();
+    // A quoted enum is no enum: the Place refuses it.
+    expect(canonicalPlace("pods", fieldsOf("/pods?runs=%22pod%22")).ok).toBe(false);
+    expect(() => fieldsOf("/fans?contextRadiusFt=%2215%22")).toThrow(/does not read/);
+    expect(
+      canonicalPlace("fans", { document: null, work: null, fields: { contextRadiusFt: "15" } }).ok,
+    ).toBe(false);
+  });
+
+  test("defaults are absent, and a Place holds no window or shell key", () => {
+    const link = "/fans?inputSort=&context=glass&contextRadiusFt=10";
+    expect(canonicalPlace("fans", fieldsOf(link))).toEqual({ ok: true, fields: {} });
+    expect(canonicalPlace("fans", { document: null, work: null, fields: { thread: "x" } }).ok).toBe(
+      false,
+    );
+  });
 });
 
 describe("an opener keeps window keys and shell keys out of a Place", () => {
@@ -47,24 +96,51 @@ describe("an opener keeps window keys and shell keys out of a Place", () => {
     });
   });
 
-  test("a registered Pod keeps its own fields and its document", () => {
-    const opener = fieldsOf(`/pods/x?target=A&q=1&${windowSearch}`);
-    expect(opener).toEqual({ document: "A", work: null, fields: { q: "1" } });
-    expect(canonicalPlace("some-pod", opener, "/pods/x")).toEqual({ ok: true, fields: { q: "1" } });
+  test("a registered Pod reads its own fields by its admitted declaration", () => {
+    const opener = fieldsOf(`/pods/x?target=A&q=1&mode=b&${windowSearch}`);
+    expect(opener).toEqual({ document: "A", work: null, fields: { q: 1, mode: "b" } });
+    expect(canonicalPlace("some-pod", opener, pod)).toEqual({
+      ok: true,
+      fields: { q: 1, mode: "b" },
+    });
     expect(canonicalPlace("some-pod", opener).ok).toBe(false);
+    expect(placeLink("/pods/x", { route: "some-pod", ...opener }, pod)).toBe(
+      "/pods/x?q=1&mode=b&target=A",
+    );
   });
 
   test("a Place's link is its fields, document and Work", () => {
-    const place = { document: "A" as never, work: null, fields: { face: '"residential"' } };
-    expect(placeLink("/duct-loss", place)).toBe("/duct-loss?face=%22residential%22&target=A");
-    expect(fieldsOf(placeLink("/duct-loss", place))).toEqual(place);
+    const place = {
+      route: "duct-loss",
+      document: "A" as never,
+      work: null,
+      fields: { face: "residential" },
+    };
+    expect(placeLink("/duct-loss", place)).toBe("/duct-loss?face=residential&target=A");
+    const { route: _route, ...opener } = place;
+    expect(fieldsOf(placeLink("/duct-loss", place))).toEqual(opener);
   });
 
-  test("a document's fields are named, and a Place on no document may hold them", () => {
-    const fields = { system: '{"kind":"ids","ids":["system-name:SA Lab"]}' };
+  test("a document's fields are named for every route kind, and a Place on no document holds none", () => {
+    const system = { kind: "ids", ids: ["system-name:SA Lab"] };
     expect(documentFields("duct-systems")).toContain("system");
-    // A fixture's Place has no host document; the move that gives it one resets these.
-    expect(canonicalPlace("duct-systems", { document: null, work: null, fields }).ok).toBe(true);
+    expect(documentFields("some-pod", pod)).toEqual(["pick"]);
+    expect(
+      canonicalPlace("duct-systems", { document: null, work: null, fields: { system } }),
+    ).toEqual({
+      ok: false,
+      error: "a duct-systems Place on no document holds no 'system'",
+    });
+    expect(
+      canonicalPlace("duct-systems", { document: "A" as never, work: null, fields: { system } }).ok,
+    ).toBe(true);
+    expect(
+      canonicalPlace("some-pod", { document: null, work: null, fields: { pick: "x" } }, pod).ok,
+    ).toBe(false);
+    // A document-owned field at its default is absent, so a bare Place on no document stands.
+    expect(
+      canonicalPlace("some-pod", { document: null, work: null, fields: { pick: "" } }, pod).ok,
+    ).toBe(true);
   });
 });
 
@@ -107,9 +183,9 @@ describe("a layers field", () => {
       expect(url).toBe(`/duct-systems?${new URLSearchParams({ layers: JSON.stringify([layer]) })}`);
       expect(ducts.read({ layers: JSON.stringify([layer]) }).page.layers).toEqual([layer]);
     }
-    // One `context` key; no layer aliases it.
+    // One `context` key; no layer aliases it. An enum is its bare text in a link.
     for (const context of ["off", "lines"] as const)
-      expect(ducts.read({ context: JSON.stringify(context) }).page.context).toBe(context);
+      expect(ducts.read({ context }).page.context).toBe(context);
   });
 });
 
@@ -137,7 +213,7 @@ describe("the route address", () => {
     const ducts = routeAddress("duct-systems");
     expect(
       ducts.agent.patch.safeParse({
-        threadSearch: JSON.stringify(pickListPill(emptyListSearch(), "scope", "archived")),
+        threadSearch: pickListPill(emptyListSearch(), "scope", "archived"),
         threadSort: "title",
       }).success,
     ).toBe(true);
@@ -202,13 +278,15 @@ describe("the route address", () => {
     expect(space.transition(current, { mode: "top", viewport: orbit }).ok).toBe(false);
   });
 
-  test("Pea's lease writes and reads its keys as strings", () => {
+  test("Pea's lease writes and takes its keys as values", () => {
     const space = routeAddress("space");
     const agent = space.agent;
     expect(agent.patch.safeParse({ scene: "x" }).success).toBe(false);
     const lease = agent.write(space.defaults);
     expect(lease.mode).toBe("3d");
-    expect(agent.read({ mode: "top" })).toEqual({ mode: "top" });
+    expect(agent.patch.parse({ mode: "top" })).toEqual({ mode: "top" });
+    expect(routeAddress("duct-loss").agent.patch.safeParse({ cfm: 1200 }).success).toBe(true);
+    expect(routeAddress("duct-loss").agent.patch.safeParse({ cfm: "1200" }).success).toBe(false);
   });
 });
 
@@ -225,16 +303,19 @@ describe("the thin routes adopt the contract", () => {
     };
     const params = Object.fromEntries(new URL(ducts.link(patch), "https://pe.test").searchParams);
     expect(ducts.read(params).page).toMatchObject(patch);
-    expect(ducts.agent.patch.safeParse(ducts.write(patch)).success).toBe(true);
+    expect(ducts.agent.patch.safeParse(patch).success).toBe(true);
     expect(ducts.keys).not.toContain("diagnostic");
   });
 
   test("Pea sets what the page shows and nothing the person's press owns", () => {
     expect(routeAddress("duct-loss").agent.keys).toContain("cfm");
-    expect(routeAddress("settings").agent.read({ section: JSON.stringify("none") })).toEqual({
+    expect(routeAddress("settings").agent.patch.parse({ section: "none" })).toEqual({
       section: "none",
     });
-    expect(routeAddress("settings").agent.patch.safeParse({ session: "s" }).success).toBe(false);
+    expect(routeAddress("settings").agent.patch.safeParse({ section: '"none"' }).success).toBe(
+      false,
+    );
+    expect(routeAddress("settings").agent.patch.safeParse({ session: 5 }).success).toBe(false);
     // A Page is a tool (ADR 0062): Pea opens and sets it like any other. Pea does not lease /pea.
     expect(routeAddress("page").agent.keys).toContain("page");
     expect(routeAddress("chat").agent).toBeUndefined();

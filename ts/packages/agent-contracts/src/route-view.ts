@@ -40,6 +40,8 @@ export interface AdmittedView {
   /** The admitted route's Work: Pea's Work doors list it like any builtin's (ADR 0030 rule 1, V3). */
   work?: import("./route-state.ts").RouteStateSpec<import("zod").ZodType>;
 }
+/** A live registration as discovery reads it: no Place field table. */
+export type AdmittedListing = Omit<AdmittedView, "place">;
 /** A route that leases a view, as Pea discovers, opens and sets it. `builtin` names the builtin address. */
 export interface ViewRoute extends Omit<AdmittedView, "fields" | "work" | "place"> {
   fields: AdmittedFields | null;
@@ -64,7 +66,7 @@ export function viewRoute(
     : null;
 }
 /** Every leasing route once: builtin agent addresses, then registered opt-in admissions. */
-export const viewRoutes = (admitted: readonly AdmittedView[]): ViewRoute[] => [
+export const viewRoutes = (admitted: readonly AdmittedListing[]): ViewRoute[] => [
   ...routeViewRoutes.map(
     (key) => viewRoute(key, admitted.find((each) => each.key === key) ?? null)!,
   ),

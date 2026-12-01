@@ -7,8 +7,14 @@ export const THREAD_TABS_MAX = 12;
 export const PLACE_FIELDS_MAX = 8192;
 
 /** A stored value: JSON, so a Place reads back exactly as it was saved. */
-export const jsonValue = z.json();
-export type JsonValue = z.infer<typeof jsonValue>;
+export type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | JsonValue[]
+  | { [key: string]: JsonValue };
+export const jsonValue: z.ZodType<JsonValue> = z.json();
 
 /**
  * A Place's fields: each declared field under its own name, holding its value (a number is a
