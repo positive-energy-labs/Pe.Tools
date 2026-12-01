@@ -155,7 +155,12 @@ async function pickerJourney() {
       await p.send("Emulation.clearDeviceMetricsOverride");
     }
     await p.click(/^Cancel$/, '[aria-label="Providers"]');
-    await p.until(async () => (await p.count(keyField)) === 0, "Cancel closes the key field");
+    await p
+      .until(async () => (await p.count(keyField)) === 0, "Cancel closes the key field")
+      .catch(async (error) => {
+        await p.dump(dir, "settings-key-field-after-cancel");
+        throw error;
+      });
     await p.click(/^Add key: Codex · Your key$/);
     await p.until(async () => (await p.count(keyField)) > 0, "Settings' own fix opens it again");
     await p.open(draftUrl);

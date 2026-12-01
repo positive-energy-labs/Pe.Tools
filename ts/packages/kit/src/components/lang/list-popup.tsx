@@ -208,8 +208,8 @@ export function List<T>(props: ListProps<T>) {
           }
         />
       );
-    const { note, ...slots } = props.row(row.item);
-    if (note) return <Row key={row.key} data-key={row.key} {...slots} />;
+    const slots = props.row(row.item);
+    if (slots.note) return <Row key={row.key} data-key={row.key} {...slots} />;
     return (
       <Row
         key={row.key}

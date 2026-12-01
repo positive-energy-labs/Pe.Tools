@@ -195,6 +195,8 @@ test("a lane another surface sent the person to fix opens its key field", () => 
   const lanes = [sampleLane("claude", "key", needs("key-missing"))];
   show(lanes, { initialProviderId: "claude-key" });
   expect(screen.getByLabelText("API key for Claude · Your key")).toBeTruthy();
+  press("Cancel");
+  expect(screen.queryByLabelText("API key for Claude · Your key")).toBeNull();
 });
 
 test("the model new chats start on is never folded into N more", () => {

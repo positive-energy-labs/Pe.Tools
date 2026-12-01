@@ -157,7 +157,7 @@ export function ProviderSettings({
       keying === lane.id ? (
         <form
           key="key"
-          className="flex min-w-0 gap-1"
+          className="flex w-full min-w-0 gap-1"
           autoComplete="off"
           onSubmit={async (event) => {
             event.preventDefault();
@@ -172,14 +172,16 @@ export function ProviderSettings({
             if (saved) setKeying(undefined);
           }}
         >
-          <Input
-            name="key"
-            type="password"
-            aria-label={`API key for ${title}`}
-            autoComplete="off"
-            required
-            disabled={locked}
-          />
+          <span className="min-w-0 flex-1">
+            <Input
+              name="key"
+              type="password"
+              aria-label={`API key for ${title}`}
+              autoComplete="off"
+              required
+              disabled={locked}
+            />
+          </span>
           <Button label={`Save key: ${title}`} type="submit" refusal={wait}>
             Save
           </Button>
