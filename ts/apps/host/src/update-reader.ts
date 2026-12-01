@@ -143,6 +143,7 @@ const admissionSchema = z.object({
   deadlineAtUtc: z.iso.datetime(),
   port: z.number().int().min(1).max(65535).nullable(),
   revits: z.array(z.object({ pid: z.number(), year: z.number() })),
+  reopenNames: z.array(z.object({ source: z.string(), title: z.string() })),
   receiptObservedAtUtc: z.string().nullable(),
   receipt: receiptSchema.nullable(),
   receiptError: z.string().nullable(),
@@ -287,7 +288,7 @@ export function createUpdateReader(options: {
       if (read.kind === "ok") discardedAtUtc = read.value.discardedAtUtc;
       if (read.kind === "ok" && "requestId" in read.value) {
         admission = read.value;
-        if (!settledState(admission) && !admission.receipt?.stub) {
+        if (!settledState(admission) && !installerStarted(admission.receipt)) {
           const recovery = shortenWait(admission, now());
           if (recovery.deadlineAtUtc !== admission.deadlineAtUtc) {
             try {
@@ -493,6 +494,11 @@ export function createUpdateReader(options: {
           pid,
           year,
         })),
+        reopenNames: (admittedPlan?.revits ?? []).flatMap(({ documents }) =>
+          documents.flatMap(({ reopenSource, title }) =>
+            reopenSource && title ? [{ source: reopenSource, title }] : [],
+          ),
+        ),
         receiptObservedAtUtc: null,
         receipt: null,
         receiptError: null,
@@ -605,7 +611,7 @@ function withReceipt(
   at: string,
   receiptError: string | null,
 ): Admission {
-  const stubStart = receipt.stub?.processStartUtc;
+  const stubStart = installerStarted(receipt);
   return {
     ...record,
     receipt,
@@ -613,13 +619,16 @@ function withReceipt(
     receiptError,
     // A newly witnessed installer grants one restoration window, independent of subsequent polls.
     deadlineAtUtc:
-      receipt.stub && !record.receipt?.stub && hasHandoff(receipt)
-        ? after(
-            stubStart && Number.isFinite(Date.parse(stubStart)) ? stubStart : record.admittedAtUtc,
-            RESTORATION_MS,
-          )
+      stubStart && !installerStarted(record.receipt) && hasHandoff(receipt)
+        ? after(stubStart, RESTORATION_MS)
         : record.deadlineAtUtc,
   };
+}
+
+function installerStarted(receipt: Receipt | null) {
+  const stub = receipt?.stub;
+  const start = stub?.processStartUtc;
+  return stub && stub.pid > 0 && start && Number.isFinite(Date.parse(start)) ? start : null;
 }
 
 const hasHandoff = (receipt: UpdateReceipt | null) =>
@@ -674,7 +683,15 @@ function lifecycle(record: Admission, phase: UpdateProgress["state"], at: number
         if (!legs.some((leg) => leg.name === `reopen:${name}` && leg.status === "ok"))
           missing.push(name);
     }
-    const documents = [...new Set(missing.map((name) => basename(name.replaceAll("\\", "/"))))];
+    const documents = [
+      ...new Set(
+        missing.map(
+          (name) =>
+            record.reopenNames.find(({ source }) => source === name)?.title ??
+            basename(name.replaceAll("\\", "/")),
+        ),
+      ),
+    ];
     if (
       appRestartFailed ||
       documents.length ||

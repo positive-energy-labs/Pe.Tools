@@ -237,26 +237,54 @@ test("old-format admission is discarded and an independently running installer b
 
 test("installer success retains both document reopen and app restart failures", async () => {
   const f = await fixture();
+  const cloudSource = "cld://project/model";
+  const observed: UpdatePlan["revits"][number] = {
+    pid: 11,
+    year: 2025,
+    processStartUtc: null,
+    answering: true,
+    blockers: [],
+    custody: "observed",
+    documents: [
+      {
+        openId: "cloud-model",
+        title: "Cloud Tower",
+        path: null,
+        isModified: false,
+        persistence: "cloud",
+        central: null,
+        reopenSource: cloudSource,
+      },
+    ],
+    idle: true,
+    modal: null,
+    queue: null,
+    sessionId: null,
+    unknown: false,
+  };
+  const reader = f.make((args, detached) =>
+    args[1] === "check"
+      ? Promise.resolve(envelope({ ...plan, revits: [observed] }))
+      : f.run(args, detached),
+  );
   try {
-    await f.reader.refresh();
-    const first = await f.reader.apply(plan.planId);
+    await reader.refresh();
+    const first = await reader.apply(plan.planId);
     const complete = {
       ...receipt(first.requestId!, "ok"),
       outcome: { installation: "ok", restoration: "incomplete", successor: "failed" },
-      legs: [
-        {
-          ...receipt(first.requestId!, "ok").legs[0]!,
-          name: "reopen:C:\\Models\\Tower.rvt",
-          status: "failed",
-        },
-      ],
+      legs: ["C:\\Models\\Tower.rvt", cloudSource].map((source) => ({
+        ...receipt(first.requestId!, "ok").legs[0]!,
+        name: `reopen:${source}`,
+        status: "failed",
+      })),
     };
     f.confirm(complete);
     expect((await f.make().refresh(false)).lifecycle).toMatchObject({
       state: "restore-incomplete",
       installation: "installed",
       restoration: "incomplete",
-      documents: ["Tower.rvt"],
+      documents: ["Tower.rvt", "Cloud Tower"],
       appRestartFailed: true,
     });
   } finally {
