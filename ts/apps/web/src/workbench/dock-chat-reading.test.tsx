@@ -82,7 +82,7 @@ test.each(["/pumps?fixture=scene", "/pipe-systems?fixture=navigation"])(
       const page = render(<RouterProvider router={router} />);
       await waitFor(
         () => {
-          expect(page.getByRole("button", { name: "New thread" })).toBeTruthy();
+          expect(page.getByRole("link", { name: "New thread" })).toBeTruthy();
           expect(page.getByRole("region", { name: "Threads" }).getAttribute("aria-busy")).not.toBe(
             "true",
           );
