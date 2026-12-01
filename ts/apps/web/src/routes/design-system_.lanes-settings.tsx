@@ -8,7 +8,8 @@ const ids = Object.keys(SAMPLE_MACHINES) as SampleMachineId[];
 export const Route = createFileRoute("/design-system_/lanes-settings")({
   validateSearch: (search: Record<string, unknown>) => ({
     machine: ids.find((id) => id === search.machine),
-    w: Number(search.w) || 388,
+    // 0 fills the pane: a wide window is the app at that size, the pane being what it is there.
+    w: search.w === undefined ? 388 : Number(search.w) || 0,
   }),
   component: LanesSettingsRoute,
 });

@@ -47,15 +47,38 @@ export function sampleLane(engine: Lane["engine"], way: Way, shape: Shape): Lane
     id: LaneId.make(`${engine}-${way}`),
     engine,
     ...WAYS[way],
-    label: `${engine} ${way}`,
+    label: `${engine === "codex" ? "Codex" : "Claude"} · ${way}`,
     state: shape.is === "ready" ? { is: "ready", models: [...MODELS[engine]] } : shape,
   };
 }
 
-export function sampleSnapshot(lanes: readonly Lane[]): AgentSettingsSnapshot {
+/** `firm` is the gateway the firm's settings offer; `mine` is one set on this machine. */
+export function sampleSnapshot(
+  lanes: readonly Lane[],
+  gateway: { firm?: string; mine?: string } = {},
+): AgentSettingsSnapshot {
   return {
-    spec: { source: { tag: "fixture", commit: "fixture" }, general: [], drivers: [] },
-    values: {},
+    spec: {
+      source: { tag: "fixture", commit: "fixture" },
+      general: gateway.firm
+        ? [
+            {
+              driver: null,
+              path: ["inferenceGateway"],
+              type: "string",
+              title: "Inference gateway",
+              description: null,
+              choices: [],
+              secret: false,
+              hidden: false,
+              default: "",
+              placeholder: gateway.firm,
+            },
+          ]
+        : [],
+      drivers: [],
+    },
+    values: gateway.mine ? { inferenceGateway: gateway.mine } : {},
     instances: [],
     providers: lanes.map((lane) => ({
       id: lane.id,
@@ -80,12 +103,13 @@ const machine = (
   says: string,
   lanes: readonly Lane[],
   choice?: LaneChoice,
+  gateway?: { firm?: string; mine?: string },
 ): SampleMachine => ({
   name,
   says,
   lanes,
   ...(choice ? { default: choice } : {}),
-  snapshot: sampleSnapshot(lanes),
+  snapshot: sampleSnapshot(lanes, gateway),
 });
 const notInstalled = needs("not-installed");
 
@@ -106,6 +130,7 @@ export const SAMPLE_MACHINES = {
       sampleLane("codex", "gw-key", notInstalled),
     ],
     { lane: LaneId.make("claude-firm"), model: "claude-sonnet-5-5" },
+    { firm: `https://${GATEWAY}` },
   ),
   owner: machine(
     "Owner",
@@ -114,6 +139,7 @@ export const SAMPLE_MACHINES = {
       (["sub", "key", "gw-sub", "gw-key"] as const).map((way) => sampleLane(engine, way, ready)),
     ),
     { lane: LaneId.make("codex-sub"), model: "gpt-5.5-codex" },
+    { mine: `https://${GATEWAY}` },
   ),
   nothing: machine("Nothing ready", "First run: no sign-in, no key, Codex not installed.", [
     sampleLane("claude", "sub", needs("not-signed-in")),
