@@ -1279,14 +1279,21 @@ const activateFixture = Effect.fn("T3Engine.activateFixture")(function* (
       },
     },
   });
-  // updateSettings persists before the provider registry finishes probing the fixture.
+  yield* waitForFixtureLane(engine, entry.instanceId);
+});
+
+// Settings persist before the provider registry finishes probing the fixture.
+const waitForFixtureLane = Effect.fn("T3Engine.waitForFixtureLane")(function* (
+  engine: SessionEngine,
+  id: LaneId,
+) {
   const ready = yield* Deferred.make<void>();
   const stop = engine.observeLanes((reading) => {
     if (
       !("error" in reading) &&
       reading.lanes.some(
-        ({ engine, state }) =>
-          engine === "codex" &&
+        ({ id: lane, state }) =>
+          lane === id &&
           state.is === "ready" &&
           state.models.some(({ model }) => model === fixtureModel.model),
       )
@@ -1320,7 +1327,6 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
         ...options,
         baseDir: join(root, "t3"),
         defaultChoice: fixtureChoice,
-        lanes: fixtureLanes,
         env: {
           ...options.env,
           ...provider.env,
@@ -1329,7 +1335,6 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
       };
       const sidecar = yield* startSidecar(configured.baseDir, configured.env);
       const engine = yield* openEngineOnSidecar(configured, sidecar);
-      yield* activateFixture(engine, provider.binaryPath).pipe(Effect.orDie);
       yield* Deferred.succeed(ready, {
         engine,
         sidecar,
@@ -1412,6 +1417,7 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
   const { engine, sidecar, secret } = yield* Deferred.await(ready).pipe(
     Effect.timeout("90 seconds"),
   );
+  yield* waitForFixtureLane(engine, fixtureChoice.lane);
   const exportSession = (session: SessionRef) =>
     Effect.tryPromise(() =>
       fetch(`${host.base}/pe/threads/${encodeURIComponent(session)}/export`, {
