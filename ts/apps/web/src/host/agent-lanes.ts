@@ -39,10 +39,19 @@ const needCopy = {
   unavailable: (lane) => `${engineName(lane)} is unavailable.`,
 } satisfies Record<LaneNeed, (lane: Lane) => string>;
 
+/** Causes only the firm can clear when the firm pays (its key, or the key its gateway holds). */
+const firmCauses: ReadonlySet<LaneNeed> = new Set([
+  "key-missing",
+  "key-refused",
+  "out-of-credit",
+  "gateway-no-model",
+]);
+
 export function laneNeed(lane: Lane | undefined) {
   if (lane?.state.is !== "needs") return undefined;
   const { why } = lane.state;
-  return { why, act: laneNeedAct(why, lane.pays), detail: needCopy[why](lane) };
+  const firm = (lane.pays === "firm-key" || lane.pays === "gateway-key") && firmCauses.has(why);
+  return { why, act: laneNeedAct(why, lane.pays), detail: needCopy[why](lane), firm };
 }
 
 export function decodeLaneReading(value: unknown): Lanes | undefined {

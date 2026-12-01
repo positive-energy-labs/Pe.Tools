@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { AgentSettingsAct, AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
-import type { Lane } from "@pe/agent-contracts/pea-session";
+import { Schema } from "effect";
+import { SetModelOutcome, type Lane, type LaneChoice } from "@pe/agent-contracts/pea-session";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { decodeLaneReading, LANES_REQUEST, useLaneReading } from "#/host/agent-lanes";
 import { peClient } from "#/host/pe-client";
@@ -17,6 +18,13 @@ interface AgentSettingsState {
 }
 
 const POLL_MS = 1500;
+const decodeSetModel = Schema.decodeUnknownSync(SetModelOutcome);
+
+/** Saves where new chats start: the set-model act with no chat. Settings is its only caller. */
+export async function setNewChatModel(choice: LaneChoice) {
+  const outcome = decodeSetModel(await peClient.call("agent-session.set-model", { body: choice }));
+  if (!outcome.ok) throw new Error(outcome.detail);
+}
 
 let current: AgentSettingsState = {
   snapshot: undefined,
@@ -290,6 +298,7 @@ export function MachineAgentSettings({
       lanes={lanes}
       defaultChoice={defaultChoice}
       initialProviderId={initialProviderId}
+      choose={setNewChatModel}
       apply={async (act) => {
         await apply(act);
       }}
