@@ -1647,8 +1647,9 @@ async function linkJourney() {
     );
     if (!(await composerVisible()) && (await p.has(/^Expand pea$/i)))
       await p.click(/^Expand pea$/i);
-    if (!(await composerVisible()) && (await p.has(/^Expand chat$/i)))
-      await p.click(/^Expand chat$/i, undefined, composerVisible);
+    // A folded Chat keeps its composer laid out off to the side, so unfold by the rail itself.
+    if (await p.has(/^Expand chat$/i))
+      await p.click(/^Expand chat$/i, undefined, async () => !(await p.has(/^Expand chat$/i)));
   };
   const thread = async () => new URL(await p.url()).searchParams.get("thread");
   const back = async () => {
