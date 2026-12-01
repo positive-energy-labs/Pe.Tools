@@ -327,6 +327,7 @@ effectTest("Resume reports an unavailable setup and leaves the held message queu
             id: queued.userMessageId,
             runId: queued.id,
             role: "user",
+            createdBy: "user",
             text: "Keep me queued",
             attachments: [],
           },

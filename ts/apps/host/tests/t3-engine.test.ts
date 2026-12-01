@@ -710,6 +710,9 @@ effectTest(
         Effect.gen(function* () {
           yield* activateFixture(engine, binaryPath);
           const root = yield* sendFixture(engine, "Keep running until released");
+          yield* waitView(engine, root.thread, (v) =>
+            v.runs.some(({ ref, phase }) => ref.turn === root.turn && phase === "running"),
+          );
           const target = yield* activeAttempt(engine, root);
           const rpc = yield* connectT3(sidecar);
           const release = join(dirname(binaryPath), "send-fixture-release");
@@ -745,7 +748,19 @@ effectTest(
             delivery: { kind: "interrupt" as const, ...target },
           };
           const pending = yield* peer.handle.send(replacement).pipe(Effect.forkScoped);
-          yield* Deferred.await(reached).pipe(Effect.timeout("15 seconds"));
+          yield* Deferred.await(reached).pipe(
+            Effect.raceFirst(
+              Fiber.join(pending).pipe(
+                Effect.flatMap((outcome) =>
+                  Effect.fail({
+                    probe: "interrupt did not reach dispatch",
+                    outcome,
+                  }),
+                ),
+              ),
+            ),
+            Effect.timeout("15 seconds"),
+          );
           expect(
             yield* peer.handle.send({ ...replacement, draftRevision: "competing" }),
           ).toMatchObject({
@@ -811,7 +826,19 @@ effectTest(
           const stop = yield* peer.handle
             .cancel({ session: root.thread, target: stopTarget })
             .pipe(Effect.forkScoped);
-          yield* Deferred.await(reached).pipe(Effect.timeout("15 seconds"));
+          yield* Deferred.await(reached).pipe(
+            Effect.raceFirst(
+              Fiber.join(stop).pipe(
+                Effect.flatMap((outcome) =>
+                  Effect.fail({
+                    probe: "Stop did not reach dispatch",
+                    outcome,
+                  }),
+                ),
+              ),
+            ),
+            Effect.timeout("15 seconds"),
+          );
           yield* Effect.tryPromise(() => writeFile(release, ""));
           yield* settledFixture(engine, stopping);
           yield* Deferred.succeed(continueAct, undefined);

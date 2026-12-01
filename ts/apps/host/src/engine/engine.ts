@@ -125,9 +125,11 @@ const readFailure = (error: unknown) => {
     return new ActUnavailable({ refusal: "missing", detail: "The session does not exist" });
   return new ActUnavailable({ refusal: "unavailable", detail: "Pea could not read this chat." });
 };
+const rejectedCommand = Schema.is(
+  Schema.Struct({ _tag: Schema.Literal("OrchestrationV2DispatchCommandError") }),
+);
 const commandFailure = (error: unknown) => {
-  const result = Schema.decodeUnknownOption(errorChain)(error);
-  if (result._tag === "Some" && result.value._tag === "OrchestrationV2DispatchCommandError")
+  if (rejectedCommand(error))
     return new ActUnavailable({
       refusal: "refused",
       detail: "Pea could not apply that change. Check the chat and try again.",
