@@ -161,6 +161,8 @@ class Refused extends Error {
   }
 }
 
+class RenewalRefused extends Refused {}
+
 const refusalOf = (error: unknown) => {
   if (error instanceof Refused) return error.code;
   if (error instanceof PlaceTimeout) return "timeout";
@@ -251,7 +253,7 @@ function useNavigationInput() {
       entry,
       message: error instanceof Error ? error.message : String(error),
       retry:
-        error instanceof PlaceTimeout || retry
+        error instanceof PlaceTimeout || (retry && error instanceof RenewalRefused)
           ? () => {
               setFailure(null);
               if (remote) peReadings.dirty({ kind: "shell" }, "subject");
@@ -414,7 +416,14 @@ function useNavigationInput() {
       ).catch(() => {
         throw new PlaceTimeout();
       });
-      return send({ ...act, requestId: crypto.randomUUID(), incarnation: latest.incarnation });
+      return send({
+        ...act,
+        requestId: crypto.randomUUID(),
+        incarnation: latest.incarnation,
+      }).catch((error: unknown) => {
+        if (error instanceof Refused) throw new RenewalRefused(error.message, error.code);
+        throw error;
+      });
     });
     if (result.kind !== "place-saved") throw Error("The host did not return an opened Place.");
     return readOpened({ id: result.place.id, revision: result.bases.Places });
@@ -844,7 +853,7 @@ function useNavigationInput() {
       return await landing;
     } catch (error) {
       receipt(source, targetRoute, "none", null, refusalOf(error));
-      if (error instanceof PlaceTimeout || error instanceof Refused) {
+      if (error instanceof PlaceTimeout || error instanceof RenewalRefused) {
         fail(error, entryKey, () => {
           void open(
             targetRoute,
