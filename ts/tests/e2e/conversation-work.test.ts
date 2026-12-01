@@ -88,6 +88,26 @@ async function pickerJourney() {
     // The picker is one list of models under a section title per engine and payer (verdict 3b).
     const popupText = () => p.textOf("[data-list-popup]");
     const shows = async (words: string) => (await popupText()).includes(words);
+    // The picker's design-system specimen on its sample machines, for review screenshots only.
+    const specimen = process.env.PE_PICKER_SPECIMEN_SHOTS;
+    if (specimen) {
+      for (const width of [388, 1366]) {
+        await resize(width);
+        for (const machine of ["coworker", "owner", "nothing", "credit", "crowded"])
+          for (const chat of ["new", "started"]) {
+            await p.open(
+              new URL(`/design-system/lanes-picker?machine=${machine}&chat=${chat}`, base).href,
+            );
+            await p.until(
+              async () => (await p.count(options)) > 0,
+              `the ${machine} picker opens`,
+              30_000,
+            );
+            await p.dump(specimen, `picker-${machine}-${chat}-${width}`);
+          }
+      }
+      await p.send("Emulation.clearDeviceMetricsOverride");
+    }
     await p.open(draftUrl);
     await reveal();
     expect(new URL(await p.url()).searchParams.has("thread")).toBe(false);
