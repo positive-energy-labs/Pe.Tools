@@ -110,6 +110,7 @@ export function observeEngine(
     );
   return engine.observeSession(request.session, (result) => {
     if ("error" in result) return publish({ key, kind: "failure", error: result.error });
+    if ("missing" in result) return publish({ key, kind: "snapshot", value: null });
     if ("snapshot" in result)
       return publish({ key, kind: "snapshot", value: sessionSnapshot(key, result.snapshot) });
     const frame = { key, kind: "event", value: encodeItem(result) } as const;

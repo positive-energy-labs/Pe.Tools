@@ -49,7 +49,10 @@ export interface EngineOptions {
 }
 
 type Observed<T> = (value: T | { readonly error: string }) => void;
-type SessionUpdate = { readonly snapshot: SessionView } | Extract<ViewChange, { kind: "item" }>;
+type SessionUpdate =
+  | { readonly snapshot: SessionView }
+  | { readonly missing: true }
+  | Extract<ViewChange, { kind: "item" }>;
 
 const ok = <A>(value: A): Outcome<A> => ({ ok: true, value });
 const refuse = (refusal: Extract<Outcome<never>, { ok: false }>["refusal"], detail: string) =>
@@ -601,11 +604,14 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     };
     parentTitleObservers.add(parentTitleChanged);
     let afterSequence: number | undefined;
-    const watching = Effect.suspend(() =>
-      rpc["orchestration.subscribeThread"]({
+    const watching = Effect.gen(function* () {
+      // A link can arrive before the shell update for a newly created thread.
+      if (!threads.has(session)) yield* projection(session);
+      yield* rpc["orchestration.subscribeThread"]({
         threadId: session,
         ...(afterSequence !== undefined ? { afterSequence } : {}),
       }).pipe(
+        Stream.mapError(readFailure),
         Stream.runForEach(
           Effect.fnUntraced(function* (frame) {
             if (frame.kind === "synchronized") return;
@@ -626,8 +632,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             if (change.kind === "refresh") publish(current);
           }),
         ),
-      ),
-    );
+      );
+    });
     const fiber = observe(
       watching.pipe(
         Effect.catchTag("ReloadProjection", () =>
@@ -635,12 +641,20 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             afterSequence = undefined;
           }),
         ),
-        Effect.catch(() =>
-          Effect.sync(() => emit({ error: "The session reading is unavailable" })).pipe(
-            Effect.andThen(waitBeforeRetry),
-          ),
+        Effect.catch((error) =>
+          error.refusal === "missing"
+            ? Effect.fail(error)
+            : Effect.sync(() => emit({ error: "The session reading is unavailable" })).pipe(
+                Effect.andThen(waitBeforeRetry),
+              ),
         ),
         Effect.forever,
+        Effect.catch(() =>
+          Effect.sync(() => {
+            current = undefined;
+            emit({ missing: true });
+          }),
+        ),
       ),
     );
     return () => {
