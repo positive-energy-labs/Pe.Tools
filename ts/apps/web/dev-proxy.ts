@@ -127,7 +127,12 @@ export function isCheckoutRequest(
     (header === undefined || header === serviceName) &&
     query.every((value) => value === serviceName) &&
     req.headers.host === authority &&
-    (req.headers.origin === undefined || req.headers.origin === `http://${authority}`)
+    // A Page runs on an opaque origin (ADR 0062 rule 7), so its doors arrive as `Origin: null`. This
+    // ingress passes it through unchanged and the host decides: the Page its live load names, or
+    // refused. The authority check above still stops a rebound name.
+    (req.headers.origin === undefined ||
+      req.headers.origin === "null" ||
+      req.headers.origin === `http://${authority}`)
   );
 }
 
@@ -234,7 +239,10 @@ async function checkoutMiddleware(
           ].includes(key)
         )
           headers.set(key, value);
-      headers.set("origin", new URL(target!).origin);
+      // The app's own reads cross as the host's origin; a Page's keep `Origin: null`, which with
+      // its load is how the host names a Page (ADR 0062 rule 7). Rewriting it would make the Page
+      // an anonymous browser request, and a person-shaped one if a Page ever carried a cookie.
+      headers.set("origin", req.headers.origin === "null" ? "null" : new URL(target!).origin);
       if (req.headers.referer)
         headers.set("referer", new URL(new URL(req.headers.referer).pathname, target).href);
       res.setTimeout(0);
@@ -356,6 +364,9 @@ export function devHostProxy(target: string): Record<string, ProxyOptions> {
             )
           )
             return;
+          // A Page's CORS preflight cannot carry the marker either; it grants nothing, and the
+          // request it clears still needs the marker here.
+          if (req.method === "OPTIONS" && req.headers["access-control-request-method"]) return;
           if (
             (req.headers.origin || req.headers["sec-fetch-site"]) &&
             !req.headers[HOST_RUNTIME_SERVICE_HEADER] &&

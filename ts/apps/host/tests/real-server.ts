@@ -161,6 +161,9 @@ export async function bootHost(
     await new Promise((resolve) => setTimeout(resolve, 10));
   return {
     base: `http://127.0.0.1:${file!.port}`,
+    /** The product home (its `Pages` root) and the served web root, for a test's own files. */
+    home,
+    webDir,
     terminal: readFileSync(
       hostContextTokenPath(hostOwnership.rootPath, hostOwnership.serviceName),
       "utf8",

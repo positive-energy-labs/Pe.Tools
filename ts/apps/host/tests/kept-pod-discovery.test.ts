@@ -1,3 +1,4 @@
+import { asCaller, human } from "./callers.ts";
 import { afterEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import * as filesystem from "node:fs/promises";
@@ -298,12 +299,9 @@ test("three quick Page requests reuse one completed census until its disk signat
     return actual(...args);
   });
   vi.useFakeTimers({ toFake: ["Date"] });
-  const handler = createPagesHandler(
-    [],
-    pods,
-    undefined,
-    undefined,
-    stateFixture(join(root, "page-state")),
+  const handler = asCaller(
+    human,
+    createPagesHandler([], pods, undefined, undefined, stateFixture(join(root, "page-state"))),
   );
   for (const path of ["/pages", "/pages/review--tour/", "/pages"]) {
     expect((await handler(new Request(`http://host${path}`))).status).toBe(200);
@@ -460,55 +458,42 @@ test("a changed signature leaves the old request running but cannot publish its 
   ).toEqual(newer);
 });
 
-test.each(["target", "export"])(
-  "a slow %s GET keeps its own rules after discovery answers",
-  async (verb) => {
-    const { pods } = await reviewedPod();
-    const entered = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const actualExport = pageExport.exportPage;
-    if (verb === "export")
-      vi.spyOn(pageExport, "exportPage").mockImplementation(async (input) => {
-        entered.resolve();
-        await release.promise;
-        return actualExport(input);
-      });
-    const bridge = detachedBridge({
-      list:
-        verb === "target"
-          ? Effect.promise(async () => {
-              entered.resolve();
-              await release.promise;
-              return [];
-            })
-          : Effect.succeed([]),
+// `GET /pages/<slug>/target` was deleted with Page bindings (ADR 0062); export is the slow GET left.
+test("a slow export GET keeps its own rules after discovery answers", async () => {
+  const { pods } = await reviewedPod();
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const actualExport = pageExport.exportPage;
+  vi.spyOn(pageExport, "exportPage").mockImplementation(async (input) => {
+    entered.resolve();
+    await release.promise;
+    return actualExport(input);
+  });
+  const server = await serveRoutes(
+    pagesRoute(
+      () => [],
+      () => pods,
+    ).pipe(Layer.provide(ActionJournalService.live(null))),
+    detachedBridge({ list: Effect.succeed([]) }),
+  );
+  let response: Promise<Response> | undefined;
+  try {
+    let answered = false;
+    response = fetch(`${server.base}/pages/review--tour/export`).then((r) => {
+      answered = true;
+      return r;
     });
-    const server = await serveRoutes(
-      pagesRoute(
-        () => [],
-        () => pods,
-      ).pipe(Layer.provide(ActionJournalService.live(null))),
-      bridge,
-    );
-    let response: Promise<Response> | undefined;
-    try {
-      let answered = false;
-      response = fetch(`${server.base}/pages/review--tour/${verb}`).then((r) => {
-        answered = true;
-        return r;
-      });
-      await entered.promise;
-      await new Promise((resolve) => setTimeout(resolve, 5_100));
-      expect(answered).toBe(false);
-      release.resolve();
-      expect((await response).status).toBe(200);
-    } finally {
-      release.resolve();
-      await response;
-      await server.close();
-    }
-  },
-);
+    await entered.promise;
+    await new Promise((resolve) => setTimeout(resolve, 5_100));
+    expect(answered).toBe(false);
+    release.resolve();
+    expect((await response).status).toBe(200);
+  } finally {
+    release.resolve();
+    await response;
+    await server.close();
+  }
+});
 
 test("lifecycle does not stamp an older in-flight scan with the current disk signature", async () => {
   const { root, pods, page } = await reviewedPod();
@@ -731,12 +716,9 @@ test("a discovery-like message without the typed error is not an expiry refusal"
   const error = Error("Pod discovery exceeded an unrelated failure");
   vi.spyOn(packages, "listPackages").mockRejectedValueOnce(error);
   const root = await mkdtemp(join(tmpdir(), "pe-scan-tag-"));
-  const handler = createPagesHandler(
-    [],
-    root,
-    undefined,
-    undefined,
-    stateFixture(join(root, "state")),
+  const handler = asCaller(
+    human,
+    createPagesHandler([], root, undefined, undefined, stateFixture(join(root, "state"))),
   );
   await expect(handler(new Request("http://host/pages"))).rejects.toBe(error);
 });
@@ -771,12 +753,9 @@ test("a slow startup scan publishes activation so the next Page request succeeds
   bindPackageLifecycle(lifecycle);
   await entered.promise;
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const handler = createPagesHandler(
-    [],
-    [pods],
-    undefined,
-    undefined,
-    stateFixture(join(root, "page-state")),
+  const handler = asCaller(
+    human,
+    createPagesHandler([], [pods], undefined, undefined, stateFixture(join(root, "page-state"))),
   );
   const validated = Promise.withResolvers<void>();
   const signature = diskSignature.podsDiskSignature;
@@ -876,12 +855,9 @@ test.each(["/pages/late--tour/", "/pages"])(
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     const started = Date.now();
     let answered = false;
-    const handler = createPagesHandler(
-      [],
-      pods,
-      undefined,
-      undefined,
-      stateFixture(join(root, "page-state")),
+    const handler = asCaller(
+      human,
+      createPagesHandler([], pods, undefined, undefined, stateFixture(join(root, "page-state"))),
     );
     const opening = handler(new Request(`http://host${path}`)).finally(() => {
       answered = true;

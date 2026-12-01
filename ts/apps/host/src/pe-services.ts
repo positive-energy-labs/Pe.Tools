@@ -35,7 +35,6 @@ import { hostMachineFace, machineForRead, type MachineOptions, machineSources } 
 
 import { readWorkCensus, type NavigationSources } from "./navigation.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
-import { observePageTarget } from "./pages-route.ts";
 import { bindPackageLifecycle } from "./package-lifecycle.ts";
 import { bindPackageScanLogger, packageScanLog } from "./packages.ts";
 import { productPagesRoots } from "./page-libraries.ts";
@@ -540,7 +539,6 @@ function* hostPeRoutes(
             publish(resourceSnapshot(readingKey(request), value)),
           )
         : undefined) ??
-      observePageTarget(request, publish) ??
       hostObserve(request, publish, after),
     markReadings: markReadings(marks, (ref, key, at) =>
       ref

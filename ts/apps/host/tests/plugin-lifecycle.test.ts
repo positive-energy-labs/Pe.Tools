@@ -7,7 +7,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { human, actAs } from "./callers.ts";
+import { human, actAs, asCaller } from "./callers.ts";
 import { createContributionContent } from "../src/pe-routes.ts";
 import { createPluginsHandler } from "../src/plugins-handler.ts";
 import {
@@ -124,7 +124,7 @@ test("import into a running production-root lifecycle activates Pages and retain
   const archivePath = join(root, "input.zip");
   await writeFile(archivePath, writeZip(files));
   await importPod({ archivePath });
-  const pages = createPagesHandler(join(root, "Pages"), join(root, "Pods"));
+  const pages = asCaller(human, createPagesHandler(join(root, "Pages"), join(root, "Pods")));
   expect((await pages(new Request("http://host/pages/imported--tour/"))).status).toBe(200);
   const exported = await exportPod({ pod: "imported", archivePath: join(root, "export.zip") });
   expect(exported.members.map((m) => m.path)).toEqual(["pages/tour/index.html", "pod.json"]);
@@ -155,7 +155,7 @@ test("public disable removes Page, script, member, catalog and receipted skill; 
   });
   bindPackageLifecycle(content.lifecycle);
   const manage = createPluginsHandler(content);
-  const pages = createPagesHandler(join(root, "Pages"), pods);
+  const pages = asCaller(human, createPagesHandler(join(root, "Pages"), pods));
   const before = await content.read();
   expect(before.packages.map((p) => p.id)).toEqual(["sample"]);
   expect((await pages(new Request("http://host/pages/sample--tour/"))).status).toBe(200);

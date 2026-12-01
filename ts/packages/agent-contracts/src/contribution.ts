@@ -92,6 +92,22 @@ export function pageOpenUrl(key: string): string | null {
   const slug = pageSlugOf(key);
   return slug === null ? null : `/pages/${slug}/`;
 }
+/**
+ * A Page's frame address (ADR 0062): its slug, its own query and fragment, and the document it works
+ * on as `target`. The one way to write it: the Place pane, the host's redirect and Pea's links use it.
+ */
+export function pageAddress(
+  slug: string,
+  target: string | null,
+  query: Readonly<Record<string, string>> = {},
+  fragment = "",
+): string {
+  const search = new URLSearchParams(query);
+  search.delete("target");
+  if (target) search.set("target", target);
+  const text = search.toString();
+  return `/pages/${encodeURIComponent(slug)}/${text ? `?${text}` : ""}${fragment ? `#${fragment}` : ""}`;
+}
 
 export function contributionKey(reference: ContributionReference): string {
   const { kind, packageId, path } = contributionReferenceSchema.parse(reference);
@@ -119,10 +135,30 @@ export const packageDiagnosticSchema = z.strictObject({
 });
 export type PackageDiagnostic = z.infer<typeof packageDiagnosticSchema>;
 
+/**
+ * What a Page needs to open (ADR 0062), declared in its HTML as `<meta name="pe-needs" content="…">`.
+ * A Page that declares nothing needs no document: most Pages are explanations.
+ */
+export const pageNeedsSchema = z.enum(["none", "document", "project", "family"]);
+export type PageNeeds = z.infer<typeof pageNeedsSchema>;
+/**
+ * ADR 0062 rule 5: the document an opener records for a Page it opens with no target. A Page that
+ * needs nothing opens on none. Otherwise it is the one open document the need accepts; with none or
+ * several, it is none, and the person picks.
+ */
+export function soleOpening<K extends string>(
+  needs: PageNeeds,
+  open: readonly { readonly key: K; readonly family: boolean }[],
+): K | undefined {
+  if (needs === "none") return undefined;
+  const fits = open.filter((doc) => needs === "document" || doc.family === (needs === "family"));
+  return fits.length === 1 ? fits[0]?.key : undefined;
+}
 /** Host-derived navigation metadata cannot grant execution authority. */
 export const capabilityProjectionSchema = z.strictObject({
   openUrl: z.string().min(1).optional(),
   pane: z.string().min(1).optional(),
+  pageNeeds: pageNeedsSchema.optional(),
 });
 export type CapabilityProjection = z.infer<typeof capabilityProjectionSchema>;
 /** Exact admitted revision: scripts commit to the source bundle; other rows to their entry bytes. */

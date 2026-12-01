@@ -2,16 +2,43 @@ import { useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
 import { ListPopup } from "@pe/kit/lang/list-popup";
+import { routeAddress, type CapabilityCatalog } from "@pe/agent-contracts";
+import { nameOf } from "@pe/web-kernel/route/typed-route";
+import { previousOf, useReading } from "#/host/resource-state";
 import { useShellLine } from "#/shell/line-scope";
+import { pagesOf } from "#/page/pages-of";
+import { pageOpening } from "#/page/opening";
 import { toolRefusal, type DeskDoc } from "./model";
 
-type Tool = ReturnType<typeof useShellLine>["allTools"][number];
-type Row = { kind: "tool"; tool: Tool } | { kind: "doc"; tool: Tool; doc: DeskDoc };
-
+/** A builtin tool, or a Pod Page (ADR 0062: a Page is a tool; its slug is the subject it opens on). */
+type Tool = ReturnType<typeof useShellLine>["allTools"][number] & { page?: string };
+/** The plus's first rung: the app bar's tools, then each Pod Page as a tool of its own. */
+export const plusTools = (
+  builtins: readonly Tool[],
+  catalog: CapabilityCatalog | undefined,
+): Tool[] => [
+  ...builtins,
+  ...pagesOf(catalog).map((page) => ({
+    route: "page" as const,
+    name: page.title || page.slug,
+    // A Page's "none" is a route's "nothing": it opens at once, on no document.
+    needs: page.needs === "none" ? ("nothing" as const) : page.needs,
+    page: page.slug,
+  })),
+];
 /** A tool asks for a document only when its own declaration needs one (`needs`); a host or
- *  session tool opens at once, on no document. */
-const needsDocument = (tool: Tool) =>
+ *  session tool, or a Page that declares no need, opens at once, on no document. */
+export const needsDocument = (tool: Pick<Tool, "needs">) =>
   tool.needs === "document" || tool.needs === "project" || tool.needs === "family";
+const toolKey = (tool: Tool) => (tool.page ? `page:${tool.page}` : tool.route);
+/** The Page a Place shows, from its link's `page` subject. */
+const pageOfLink = (link: string) =>
+  nameOf(
+    routeAddress("page").read(
+      Object.fromEntries(new URL(link, "http://place.invalid").searchParams),
+    ).page.page,
+  );
+type Row = { kind: "tool"; tool: Tool } | { kind: "doc"; tool: Tool; doc: DeskDoc };
 
 /**
  * The plus at the desk's foot means one thing: add a Place. It is a ladder: the tool first, from
@@ -20,6 +47,9 @@ const needsDocument = (tool: Tool) =>
  */
 export function DeskPlus({ docs, onWhole }: { docs: readonly DeskDoc[]; onWhole?: () => void }) {
   const line = useShellLine();
+  // The plus lists builtin tools and Pod Pages only (owner ruling 9, 2026-11-30).
+  const catalog = useReading<CapabilityCatalog>({ kind: "capabilities" });
+  const tools = plusTools(line.allTools, previousOf(catalog));
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLSpanElement>(null);
   const picked = useRef(false);
@@ -31,7 +61,11 @@ export function DeskPlus({ docs, onWhole }: { docs: readonly DeskDoc[]; onWhole?
     picked.current = false;
   };
   const placeOn = (row: Extract<Row, { kind: "doc" }>) =>
-    row.doc.places.find((place) => place.tab.route === row.tool.route);
+    row.doc.places.find(
+      (place) =>
+        place.tab.route === row.tool.route &&
+        (!row.tool.page || pageOfLink(place.tab.link) === row.tool.page),
+    );
   return (
     <span ref={anchor} data-desk-plus="">
       <Button
@@ -51,13 +85,19 @@ export function DeskPlus({ docs, onWhole }: { docs: readonly DeskDoc[]; onWhole?
         open={open}
         onOpenChange={close}
         aria-label="Add a Place"
-        keyOf={(row) => (row.kind === "tool" ? row.tool.route : `${row.tool.route}|${row.doc.key}`)}
+        keyOf={(row) =>
+          row.kind === "tool" ? toolKey(row.tool) : `${toolKey(row.tool)}|${row.doc.key}`
+        }
         labelOf={(row) => (row.kind === "tool" ? row.tool.name : row.doc.title)}
         levels={[
           {
             label: "Tool",
-            items: () => line.allTools.map((tool) => ({ kind: "tool" as const, tool })),
-            ends: (row) => row.kind === "tool" && !needsDocument(row.tool),
+            items: () => tools.map((tool) => ({ kind: "tool" as const, tool })),
+            // A Page with one document that fits opens on it at once (ADR 0062 rule 5).
+            ends: (row) =>
+              row.kind === "tool" &&
+              (!needsDocument(row.tool) ||
+                (!!row.tool.page && !!pageOpening(row.tool.page, previousOf(catalog), docs))),
           },
           {
             label: "Document",
@@ -85,7 +125,13 @@ export function DeskPlus({ docs, onWhole }: { docs: readonly DeskDoc[]; onWhole?
           row.kind === "tool"
             ? {
                 label: row.tool.name,
-                sub: needsDocument(row.tool) ? "then its document" : undefined,
+                sub:
+                  [
+                    row.tool.page ? "Page" : null,
+                    needsDocument(row.tool) ? "then its document" : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || undefined,
               }
             : {
                 label: row.doc.title,
@@ -98,7 +144,12 @@ export function DeskPlus({ docs, onWhole }: { docs: readonly DeskDoc[]; onWhole?
           picked.current = true;
           const place = row.kind === "doc" ? placeOn(row) : undefined;
           if (place) line.select(place.tab);
-          else line.openTool(row.tool.route, row.kind === "doc" ? row.doc.key : undefined);
+          else
+            line.openTool(
+              row.tool.route,
+              row.kind === "doc" ? row.doc.key : undefined,
+              row.tool.page,
+            );
         }}
       />
     </span>

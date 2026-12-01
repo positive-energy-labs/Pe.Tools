@@ -118,7 +118,7 @@ export function DeviceSettings({
       cell: (session) => (
         <span>
           {endedDevice(session) ??
-            (session.audience === "browser" ? "Browser access" : "Read only")}
+            (session.audience === "browser" ? "Browser access" : "Names its document per call")}
         </span>
       ),
     },

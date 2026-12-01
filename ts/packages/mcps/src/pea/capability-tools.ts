@@ -56,13 +56,9 @@ import {
   declaredScriptRun,
   parseRouteKey,
   settingsRouteState,
-  pageChoiceSchema,
-  pageSlugOf,
-  pageTargetReadingSchema,
   type Capability,
   type CapabilityCatalog,
   type DocumentRequest,
-  type DocumentKey,
 } from "@pe/agent-contracts";
 import {
   HostRpcCaller,
@@ -93,14 +89,20 @@ async function openToolTab(
   read: (instance: unknown) => Promise<Response>,
   target: Target,
   facing: RouteFacing | undefined,
+  subject: Record<string, string> | undefined,
 ): Promise<
   | { mounted: true; instance: string; mountEpoch: string; revision: number }
   | { mounted: false; outcome: "unmounted"; applied: false; note: string }
 > {
-  // The host builds the link from the route's registered identity; this carries only the target.
+  // The host builds the link from the route's registered identity; this carries the target and subject.
   const opened = await client.response("view.open", {
     params: { route },
-    body: { thread, ...(target ? { target: target.key } : {}), ...(facing ? { facing } : {}) },
+    body: {
+      thread,
+      ...(target ? { target: target.key } : {}),
+      ...(subject ? { subject } : {}),
+      ...(facing ? { facing } : {}),
+    },
   });
   if (!opened.ok) throw Error(`Could not open ${route}: ${await opened.text()}`);
   const { commandId } = (await opened.json()) as { commandId: string };
@@ -286,7 +288,7 @@ export const peRead = createTool({
 export const peDo = createTool({
   id: "pe_do",
   description:
-    "Publish a Page with {kind: 'page', slug, title, html, width?}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Commands run without asking the user. A result that says held means the act is the person's (synchronize with central, or save over or discard a project document's state): nothing was done and nobody declined, so say what is waiting on them and continue. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. External devices and Pages retain separate admission. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
+    "Publish a Page with {kind: 'page', slug, title, html, width?}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Commands run without asking the user. A result that says held means the act is the person's (synchronize with central, or save over or discard a project document's state): nothing was done and nobody declined, so say what is waiting on them and continue. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address; pass documentKey with a Page event to stamp the row with the document you worked on. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
   inputSchema: peDoInputSchema,
   toModelOutput: (output) => {
     const parsed = pagePublicationResultSchema.safeParse(output);
@@ -530,7 +532,7 @@ async function executeTool(
     return refuse(
       row.key,
       principal === "external-mcp"
-        ? "grant.context-cannot-hold: external MCP devices are read-only."
+        ? "grant.context-cannot-hold: a paired MCP device calls operations and scripts only."
         : `'${row.key}' is human-only. Ask the user to press it in the ${row.title.split(":")[0]} workspace.`,
     );
   if (
@@ -541,7 +543,7 @@ async function executeTool(
       .strictObject({ after: z.number().int().nonnegative().optional() })
       .safeParse(coerceJsonObject(input.input)).success
   )
-    return refuse(row.key, "pe_read reads a Page; use pe_do for an event or binding.");
+    return refuse(row.key, "pe_read reads a Page; use pe_do to append an event.");
   const refusal = gate(row);
   if (refusal) return refuse(row.key, refusal);
   // TODO: docs/features/routes/LEDGER.md#s7-eaaaf0f792 a temporary document needs an owner that releases it when the harness turn ends.
@@ -554,12 +556,14 @@ async function executeTool(
     input.target !== undefined &&
     row.kind !== "op" &&
     row.kind !== "script" &&
+    // Pea targets a Page wherever it wants (owner ruling 2): its documentKey stamps the event it appends.
+    row.kind !== "page" &&
     !(row.kind === "route-doc" && row.needs === "document") &&
     !row.key.endsWith(".set-view")
   )
     return refuse(
       row.key,
-      "Target overrides are supported by op: capabilities and document-owned route Work only.",
+      "Target overrides are supported by op: capabilities, Pages and document-owned route Work only.",
     );
   try {
     requireDocumentKey(row.needs, documentTarget(input.target)?.key);
@@ -638,7 +642,8 @@ async function dispatch(
       return { ok: true, target: scopeTarget, result: mentionOf(row, catalog) };
     }
     case "page": {
-      if (input.target) throw Error("A Page shelf takes no Revit target override.");
+      const document = documentTarget(input.target);
+      if (input.target && !document) throw Error("A Page names a document, never a session.");
       if (!row.projection?.openUrl)
         throw Error("Page open URL unavailable from its host descriptor.");
       const open = new URL(row.projection.openUrl, base());
@@ -650,37 +655,31 @@ async function dispatch(
         ok: response.ok,
         result: await response.json(),
       });
-      // pe_do is the Page shelf's event/binding door; these cross their original host checks.
-      if (!Object.hasOwn(payload, "event") && !Object.hasOwn(payload, "binding")) {
-        const cursor = z
-          .strictObject({ after: z.number().int().nonnegative().optional() })
+      if (Object.hasOwn(payload, "event")) {
+        const { event } = z
+          .strictObject({ event: z.record(z.string(), z.unknown()) })
           .parse(payload);
-        const [state, target] = await Promise.all([
-          client.response("page.state", { params, query: cursor }).then(read),
-          client.response("page.target", { params }).then(read),
-        ]);
+        // The row names the document Pea worked on, as a Page's own row names its load's (ADR 0062).
+        const answer = await read(
+          await client.response("page.append", {
+            params,
+            body: event,
+            ...(document ? { query: { target: document.key } } : {}),
+          }),
+        );
         return {
-          ok: state.ok && target.ok,
-          target: scopeTarget,
-          result: { ...state.result, target: target.result },
+          ...answer,
+          target: document ? { session: null, documentKey: document.key } : { session: null },
         };
       }
-      const action = z
-        .union([
-          z.strictObject({ binding: pageChoiceSchema }),
-          z.strictObject({ event: z.record(z.string(), z.unknown()) }),
-        ])
-        .parse(coerceJsonObject(input.input));
-      const bound = "binding" in action ? null : await pageRunTarget(row.key);
-      const answer = await read(
-        "binding" in action
-          ? await client.response("page.bind", { params, body: action.binding })
-          : await client.response("page.append", { params, body: action.event }),
-      );
-      return {
-        ...answer,
-        target: bound ? { session: null, documentKey: bound.key } : { session: null },
-      };
+      if (document)
+        throw Error("A Page's state is one log for every document; documentKey stamps an event.");
+      // Without an event this is pe_read: the Page's shared state.
+      const cursor = z
+        .strictObject({ after: z.number().int().nonnegative().optional() })
+        .parse(payload);
+      const state = await read(await client.response("page.state", { params, query: cursor }));
+      return { ...state, target: scopeTarget };
     }
     case "skill":
     case "member": {
@@ -757,6 +756,18 @@ async function dispatch(
           const facing = face === undefined ? undefined : routeFacingSchema.parse(face);
           if (facing && instance !== undefined)
             throw Error("facing opens the tool: omit instance, mountEpoch, and revision.");
+          const builtin = builtinViewRoute(route);
+          const spec = builtin && routeAddress(builtin).agent;
+          // A subject already in lease form opens in the link (one step); a name the view's facts
+          // must resolve opens the tool, then sets.
+          const subject =
+            instance === undefined &&
+            spec &&
+            !spec.resolve &&
+            Object.keys(rest).length &&
+            spec.patch.safeParse(rest).success
+              ? (rest as Record<string, string>)
+              : undefined;
           if (instance === undefined) {
             // An explicit open is delivered only to a browser showing this conversation.
             // Acquisition names that command, so an older mounted document cannot satisfy it.
@@ -767,17 +778,16 @@ async function dispatch(
               read,
               documentTarget(input.target) ?? null,
               facing,
+              subject,
             );
             if (!opened.mounted) return { ok: true, target: { session: null }, result: opened };
             ({ instance, mountEpoch, revision } = opened);
           }
-          const builtin = builtinViewRoute(route);
-          const spec = builtin && routeAddress(builtin).agent;
           let patch = rest as Record<string, string>;
           let refused: string | null = null;
-          // An open on a face alone sets nothing: the opened view is the answer.
-          const faceOnly = !!facing && !Object.keys(rest).length;
-          if (spec && spec.resolve && !faceOnly) {
+          // An open on a face alone, or on its subject, sets nothing: the opened view is the answer.
+          const openedOnly = (!!facing && !Object.keys(rest).length) || !!subject;
+          if (spec && spec.resolve && !openedOnly) {
             // The view's own facts say which ids exist; a name resolves against them or not at all.
             const lease = (await (await read(instance)).json()) as {
               facts?: Record<string, unknown>;
@@ -788,7 +798,7 @@ async function dispatch(
           }
           response = refused
             ? Response.json({ ok: false, error: refused }, { status: 409 })
-            : faceOnly
+            : openedOnly
               ? await read(instance)
               : await client.response("view.set", {
                   params: { route },
@@ -1021,19 +1031,6 @@ function scriptResultForModel(result: HostOperationCallResult): unknown {
     action: { id: action.id, state: action.state },
     fullReceipt: { key: "op:action.read", input: { id: action.id } },
   };
-}
-
-async function pageRunTarget(page: string): Promise<{ key: DocumentKey } | null> {
-  const slug = pageSlugOf(page);
-  if (!slug) throw Error("Expected a canonical Page key");
-  const response = await createPeClient(base(), fetch).response("page.target", {
-    params: { slug },
-  });
-  if (!response.ok) throw Error(`Page target unavailable: ${await response.text()}`);
-  const reading = pageTargetReadingSchema.parse(await response.json());
-  const resolution = reading.resolution;
-  if (resolution.kind !== "resolved" || resolution.target.kind !== "document") return null;
-  return { key: resolution.target.key };
 }
 
 async function operationTarget(

@@ -21,9 +21,9 @@ vi.mock("#/host/pe-client", () => ({
 
 afterEach(cleanup);
 
-test("paired MCP devices show read-only access without a thread picker", async () => {
+test("paired MCP devices name their document per call, with no thread picker", async () => {
   render(<DeviceSettings refusal={null} remoteUrl={null} />);
   expect(await screen.findByText("Fixture MCP")).toBeTruthy();
-  expect(screen.getByText("Read only")).toBeTruthy();
+  expect(screen.getByText("Names its document per call")).toBeTruthy();
   expect(screen.queryByText("Bind a thread")).toBeNull();
 });

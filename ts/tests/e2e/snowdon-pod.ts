@@ -4,7 +4,7 @@
 //
 // E2E_PAGE_URL  the Page's open URL as the host projects it (copy it from the catalog row for the sample tour)
 // E2E_MUTATE=1  also press the guarded experiment (the open document's title must contain "copy")
-// Preconditions missing => BLOCKED (the page is unbound, no duct systems, no URL), never FAIL.
+// Preconditions missing => BLOCKED (the Page URL has no target, no duct systems, no URL), never FAIL.
 // Red break: rename KEYS.census in pages/tour/index.html => the census assertion fails.
 import { expectText, journey } from "./cdp.ts";
 
@@ -12,24 +12,20 @@ const url = process.env.E2E_PAGE_URL;
 if (!url)
   throw new Error("PRECONDITION: E2E_PAGE_URL (the Page open URL from the catalog) is unset");
 
+if (!new URL(url).searchParams.get("target"))
+  throw new Error("PRECONDITION: E2E_PAGE_URL must name the open sample copy in its target");
+
 await journey("SNOW", async (page, step) => {
   step(`open ${url}`);
   await page.open(url);
 
   step("press Census; the systems table draws from a script reading");
   await page.click("Census");
-  await page
-    .until(
-      async () => /Duct systems[\s\S]*\bSystem\b[\s\S]*\bFittings\b/.test(await page.text()),
-      "systems table",
-      120_000,
-    )
-    .catch(async () => {
-      const text = await page.text();
-      if (/unbound|no document|choose|grant/i.test(text))
-        throw new Error("PRECONDITION: the Page is not bound to the sample copy");
-      throw new Error("ASSERT census: no systems table rendered");
-    });
+  await page.until(
+    async () => /Duct systems[\s\S]*\bSystem\b[\s\S]*\bFittings\b/.test(await page.text()),
+    "systems table",
+    120_000,
+  );
   const afterCensus = await page.text();
   if (/Listed 0|0 duct systems/i.test(afterCensus))
     throw new Error("PRECONDITION: the document has no duct systems");

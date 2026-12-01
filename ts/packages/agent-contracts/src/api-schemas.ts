@@ -29,6 +29,7 @@ export * from "./schedule-grid-data.ts";
 export * from "./world.ts";
 export * from "./target.ts";
 export * from "./caller.ts";
+export { documentKeySchema } from "./document-key.ts";
 export * from "./run-registry.ts";
 export * from "./guards.ts";
 export * from "./principal.ts";

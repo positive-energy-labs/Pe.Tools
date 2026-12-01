@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="pe-needs" content="document">
 <title>Document profiler</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/pages/pe.css">
@@ -11,14 +12,14 @@
 <!-- No stylesheet of its own: plain elements take the house look from pe.css. The one inline style is the page gutter. -->
 <main style="max-width: 980px; margin: 0 auto; padding: 16px 20px 48px">
   <h1>Document profiler</h1>
-  <p id="doc" class="muted">Reading this Page's binding.</p>
+  <p id="doc" class="muted">Reading this Page's document.</p>
   <p class="muted">A large count is a clue, not a cost. Nothing here runs until you press its button, and every run is kept below with its document and time.</p>
 
   <h2>Censuses</h2>
   <div id="censuses"></div>
 
   <h2>Experiments on a disposable copy</h2>
-  <p class="caution">These delete elements, save files or switch views. They ship disabled: each one refuses until <code>src/Settings.cs</code> names your disposable copy, its original, and the acknowledgement sentence. Bind this Page to that copy, never to the original. A Page input cannot arm them.</p>
+  <p class="caution">These delete elements, save files or switch views. They ship disabled: each one refuses until <code>src/Settings.cs</code> names your disposable copy, its original, and the acknowledgement sentence. Open this Page on that copy, never on the original. A Page input cannot arm them.</p>
   <div id="experiments"></div>
 
   <h2>Notes</h2>
@@ -44,7 +45,7 @@ const RUNS = [
     words: "Read-only. Counts elements by category, family and kind, and times repeated API reads. The full evidence is in the artifact file." },
   { path: "src/ReadCostCensus.cs", title: "Read cost", verb: "Measure read cost", seconds: 300,
     args: ["censusBudgetSeconds", "firstTouchSample", "categoryWalk", "orientationSample", "obbSample", "fidelitySample", "chunk", "seed"],
-    words: "Starts no transaction and stops if the document changes, but runs as NoTransaction, so a pinned document refuses it: bind through a thread that holds the document." },
+    words: "Starts no transaction and stops if the document changes, but runs as NoTransaction, so it counts as a write." },
   { path: "src/DeletionExperiment.cs", title: "Compare deletions", verb: "Run deletion experiment", experiment: true, seconds: 600, args: [],
     words: "Deletes the configured candidates inside rolled-back transaction groups and times the survivors. Does not measure drawing or RAM." },
   { path: "src/SaveVariant.cs", title: "Save a deletion variant", verb: "Delete and save variant", experiment: true, seconds: 600, args: [],

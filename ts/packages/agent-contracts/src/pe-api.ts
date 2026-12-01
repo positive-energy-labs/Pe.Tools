@@ -464,7 +464,6 @@ function hostRouteAxes(
     "device.environment": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
     "page.export": axes("Document", "One", ["Metadata"], "Read", "Bounded", []),
     "page.publish": axes("None", "One", ["Metadata"], "SessionWrite", "Mutation", []),
-    "page.target": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
     "page.call": axes(
       "Session",
       "One",
@@ -482,6 +481,8 @@ function hostRouteAxes(
       ["route:actions.admit"],
     ),
     "page.state": axes("None", "One", ["Metadata"], "Read", "Bounded", []),
+    "page.find": axes("Session", "One", ["Metadata"], "Read", "Bounded", []),
+    "page.actions": axes("Session", "One", ["Metadata"], "Read", "Bounded", []),
     "page.append": axes("None", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "page.events": axes("None", "One", ["Metadata"], "Read", "Bounded", []),
     "page.text": axes("None", "One", ["Metadata"], "SessionWrite", "Bounded", []),

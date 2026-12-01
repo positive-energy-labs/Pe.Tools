@@ -57,13 +57,7 @@ test("a script needs authority over its target alone, whatever else is open besi
     fence: fixtureFence({ incarnationId: "S1", openId: "sibling" }),
   };
   const device: Caller = { kind: "external-mcp", context: "m", label: "MCP", device: "d1" };
-  const minted = mintPageDoor(
-    "page:@pages/pin",
-    { kind: "pinned", key: docA.key },
-    "/pages/pin/act",
-    true,
-    docA,
-  );
+  const minted = mintPageDoor("page:@pages/pin", "/pages/pin/act");
   try {
     const identity = callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: minted.token });
     if ("refusal" in identity) throw Error(identity.refusal.detail);
@@ -75,16 +69,11 @@ test("a script needs authority over its target alone, whatever else is open besi
       expect(refusal(() => validateFootprintCaller(caller, footprint, act(sibling)))).toBe(
         "grant.required",
       );
-      // The fence is no grant: a run aimed at the sibling itself still needs authority over it.
-      expect(refusal(() => admitScript(caller, sibling, "/actions", false))).toBe("grant.required");
     }
-    // ADR 0043: the person's pin consents to a ReadOnly run on its own document, and only there.
     expect(admitScript(identity.caller, docA, "/actions", true)).toEqual([]);
-    expect(refusal(() => admitScript(identity.caller, sibling, "/actions", true))).toBe(
-      "grant.required",
-    );
-    // An external device's ReadOnly run stays a write.
-    expect(() => admitScript(device, docA, "/actions", true)).toThrow("read-only");
+    expect(admitScript(identity.caller, sibling, "/actions", true)).toEqual([]);
+    // A paired device's ReadOnly run on the document it names is a read, as Pea's is (ADR 0062).
+    expect(admitScript(device, docA, "/actions", true)).toEqual([]);
   } finally {
     minted.retire();
   }
@@ -118,84 +107,6 @@ test("Pea capability stays independent of thread targets", () => {
   expect(admitCrossing(pea, { kind: "document", key: docA.key }, "/actions")).toBeNull();
 });
 
-test("a human Page pin consents only to the exact minted document lifetime", () => {
-  bind();
-  const minted = mintPageDoor(
-    "page:@pages/pin",
-    { kind: "pinned", key: docA.key },
-    "/pages/pin/act",
-    true,
-    docA,
-  );
-  try {
-    const identity = callerOf({ kind: "local" }, { "x-pe-context": minted.token });
-    if ("refusal" in identity) throw Error(identity.refusal.detail);
-    expect(admitCrossing(identity.caller, act(docA), "/actions")).toEqual({
-      kind: "person-pin",
-      page: "page:@pages/pin",
-      boundBy: "human",
-      lifetime: docA,
-    });
-    expect(
-      refusal(() =>
-        admitCrossing(identity.caller, { kind: "document", key: docA.key }, "/actions"),
-      ),
-    ).toBe("grant.required");
-    const reopened = { ...docA, fence: { ...docA.fence, openId: "A-again" } };
-    expect(refusal(() => admitCrossing(identity.caller, act(reopened), "/actions"))).toBe(
-      "grant.required",
-    );
-    expect(refusal(() => admitCrossing(identity.caller, act(docB), "/actions"))).toBe(
-      "grant.required",
-    );
-    expect(consentedRead(identity.caller, "scripting.execute", {}, docA)).toBe(true);
-    expect(consentedRead(identity.caller, "scripting.execute", {}, docB)).toBe(false);
-    expect(
-      consentedRead(
-        identity.caller,
-        "scripting.execute",
-        { permissionMode: "WriteTransaction" },
-        docA,
-      ),
-    ).toBe(false);
-    expect(refusal(() => admitCrossing(identity.caller, act(docB), "/actions", true))).toBe(
-      "grant.required",
-    );
-    // Even an acquisition elsewhere cannot widen this person's pin to another lifetime.
-    bind((ref) => (ref.key === docB.key ? "acq-other" : null));
-    expect(refusal(() => admitCrossing(identity.caller, act(docB), "/actions"))).toBe(
-      "grant.required",
-    );
-  } finally {
-    minted.retire();
-  }
-});
-test("an agent Page pin cannot borrow a person's write consent", () => {
-  bind();
-  const minted = mintPageDoor(
-    "page:@pages/pin",
-    { kind: "pinned", key: docA.key },
-    "/pages/pin/act",
-    false,
-    docA,
-  );
-  try {
-    const identity = callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: minted.token });
-    if ("refusal" in identity) throw Error(identity.refusal.detail);
-    expect(
-      refusal(() =>
-        admitCrossing(identity.caller, { kind: "document", key: docA.key }, "/actions"),
-      ),
-    ).toBe("grant.required");
-    bind(() => "acq-copy");
-    // An acquisition is of one exact lifetime, so the act names its fence.
-    expect(admitCrossing(identity.caller, { kind: "document", ...docA }, "/actions")).toMatchObject(
-      { kind: "acquisition", id: "acq-copy" },
-    );
-  } finally {
-    minted.retire();
-  }
-});
 const bind = (acquired: (ref: DocumentActTarget) => string | null = () => null) =>
   bindControl({
     acquired,
@@ -248,16 +159,7 @@ test("a retiring host leaves the terminal context another host wrote since", asy
 
 test("a page native read keeps only its minted door through request admission", () => {
   bind();
-  const minted = mintPageDoor(
-    "page:@pages/pin",
-    {
-      kind: "pinned",
-      key: docA.key,
-    },
-    "/pages/pin/act",
-    true,
-    docA,
-  );
+  const minted = mintPageDoor("page:@pages/pin", "/pages/pin/act");
   try {
     const transport = callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: minted.token });
     if ("refusal" in transport) throw Error(transport.refusal.detail);

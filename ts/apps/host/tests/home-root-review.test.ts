@@ -1,4 +1,5 @@
 // Kept reproducers from REVIEW-63beb79e-ev/review63.test.ts, with the owner's rulings.
+import { asCaller, human } from "./callers.ts";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -54,12 +55,9 @@ test.each(["Page", "capture"])(
   "review: owner rule healthy admitted A's %s never waits for B's deadline",
   async (door) => {
     const { root, homes, entered, release } = await fixture();
-    const pages = createPagesHandler(
-      [],
-      homes,
-      undefined,
-      undefined,
-      stateTree(root).directory("page-state"),
+    const pages = asCaller(
+      human,
+      createPagesHandler([], homes, undefined, undefined, stateTree(root).directory("page-state")),
     );
     let answered = false;
     const work = (
@@ -146,12 +144,15 @@ test.each([
     const id = cold ? "blocked" : "new";
     let result: unknown;
     let status: number | undefined;
-    const pages = createPagesHandler(
-      [],
-      homes,
-      undefined,
-      undefined,
-      stateTree(root).directory("cold-page-state"),
+    const pages = asCaller(
+      human,
+      createPagesHandler(
+        [],
+        homes,
+        undefined,
+        undefined,
+        stateTree(root).directory("cold-page-state"),
+      ),
     );
     const work =
       door === "Page"
@@ -184,12 +185,15 @@ test.each([
 // REVIEW-d76b3324-ev/review-d76.test.ts: completed A is not the served projection.
 test("superseded A result cannot hide a current A miss while B search is pending", async () => {
   const { root, homes, release, entered: peerEntered } = await fixture();
-  const pages = createPagesHandler(
-    [],
-    homes,
-    undefined,
-    undefined,
-    stateTree(root).directory("superseded-state"),
+  const pages = asCaller(
+    human,
+    createPagesHandler(
+      [],
+      homes,
+      undefined,
+      undefined,
+      stateTree(root).directory("superseded-state"),
+    ),
   );
   await fs.writeFile(join(homes[0], "healthy", "pages", "hello", "index.html"), "recapture A");
   await fs.writeFile(join(homes[1], "blocked", "pod.json"), '{"id":"healthy"}');

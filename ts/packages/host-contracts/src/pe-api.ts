@@ -87,7 +87,7 @@ export function bootstrapBlockers(rows: readonly SessionObservation[]): string[]
 }
 const object = z.record(z.string(), z.unknown());
 const ok = z.object({ ok: z.boolean() }).passthrough();
-type Principal = "read" | "caller" | "human" | "human-or-pea" | "human-or-page";
+type Principal = "read" | "caller" | "human" | "human-or-pea";
 export type PeRoutePermission = Principal | "admin" | "grant" | "operation" | "pair";
 type Owner = "history" | "pe" | "threads" | "share" | "pages" | "gateway" | "plugins";
 
@@ -164,7 +164,7 @@ export type PeApiSchemas = Record<
   | "routeViewOpenSchema"
   | "routeViewSetSchema"
   | "routeViewAckSchema"
-  | "pageChoiceSchema"
+  | "documentKeySchema"
   | "diagnosticBodySchema"
   | "actionAdmissionSchema"
   | "actionReceiptSchema"
@@ -177,7 +177,6 @@ export type PeApiSchemas = Record<
   | "familiesPartsSchema"
   | "familyRecordSchema"
   | "captureListSchema"
-  | "pageTargetReadingSchema"
   | "documentActTargetSchema"
   | "parsedDocViewSchema",
   z.ZodType
@@ -191,7 +190,7 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
   const routeViewSchema = schemas.routeViewSchema as S["routeViewSchema"];
   const routeViewSetSchema = schemas.routeViewSetSchema as S["routeViewSetSchema"];
   const routeViewAckSchema = schemas.routeViewAckSchema as S["routeViewAckSchema"];
-  const pageChoiceSchema = schemas.pageChoiceSchema as S["pageChoiceSchema"];
+  const documentKeySchema = schema("documentKeySchema");
   const feedbackSchema = z.strictObject({
     comment: z.string().trim().min(1).max(8000),
     url: z.string().max(2048),
@@ -737,11 +736,11 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
     "page.export": route(
       "POST",
       "/pages/:slug/export",
-      z.strictObject({}),
+      z.strictObject({ target: documentKeySchema.optional() }),
       z.unknown(),
-      "human-or-page",
+      "caller",
       "pages",
-      "human-or-page",
+      "caller",
       "asset",
     ),
     "page.publish": route(
@@ -752,15 +751,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "human-or-pea",
       "pages",
       "human-or-pea",
-    ),
-    "page.target": route(
-      "GET",
-      "/pages/:slug/target",
-      none,
-      schemas.pageTargetReadingSchema as S["pageTargetReadingSchema"],
-      "read",
-      "pages",
-      "read",
     ),
     "page.call": route(
       "POST",
@@ -773,9 +763,9 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
         ).optional(),
       }),
       z.unknown(),
-      "human-or-page",
+      "caller",
       "pages",
-      "human-or-page",
+      "operation",
     ),
     "page.act": route(
       "POST",
@@ -788,11 +778,36 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
         ).optional(),
       }),
       object,
-      "human-or-page",
+      "caller",
       "pages",
-      "human-or-page",
+      "operation",
     ),
     "page.state": route("GET", "/pages/:slug/state", none, object, "read", "pages", "read"),
+    // A Page's load works only on its own paths (ADR 0062 rule 3): its catalogue search and its own
+    // acts' outcomes are these two doors, which cross to `capabilities.find` and `actions.read` as it.
+    "page.find": route(
+      "GET",
+      "/pages/:slug/find",
+      none,
+      capabilityCatalogSchema,
+      "read",
+      "pages",
+      "read",
+    ),
+    "page.actions": route(
+      "GET",
+      "/pages/:slug/actions",
+      none,
+      z.array(
+        z.union([
+          schemas.actionReceiptSchema as S["actionReceiptSchema"],
+          schemas.actionStatusSchema as S["actionStatusSchema"],
+        ]),
+      ),
+      "read",
+      "pages",
+      "read",
+    ),
     "page.append": route(
       "POST",
       "/pages/:slug/events",
@@ -820,19 +835,10 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
         text: z.string(),
       }),
       none,
-      "human-or-page",
+      "caller",
       "pages",
-      "human-or-page",
+      "caller",
       "json",
-    ),
-    "page.bind": route(
-      "PUT",
-      "/pe/pages/:slug/binding",
-      pageChoiceSchema,
-      object,
-      "human-or-pea",
-      "pages",
-      "human-or-pea",
     ),
   } as const;
   return peRoutes;
@@ -1323,7 +1329,7 @@ export const builtinLocalCatalog: readonly HostLocalCatalogEntry[] = [
     origin: "host-local",
     displayName: "Import Pod",
     description:
-      "Import a pod .zip archive into a new folder under Pods in the content home (default: the manifest id), without Revit. Bounded, all-or-nothing: refuses an installed id, an existing folder, host state, traversal, links, case twins or oversized entries. Bytes land unchanged; the import record (archive sha256, archive name, date) is this machine's state, not a file in the pod; Pages start unbound; carried captures join this host's store by hash.",
+      "Import a pod .zip archive into a new folder under Pods in the content home (default: the manifest id), without Revit. Bounded, all-or-nothing: refuses an installed id, an existing folder, host state, traversal, links, case twins or oversized entries. Bytes land unchanged; the import record (archive sha256, archive name, date) is this machine's state, not a file in the pod; carried captures join this host's store by hash.",
     visibility: "DefaultVisible",
     costTier: "Mutation",
     needs: "nothing",

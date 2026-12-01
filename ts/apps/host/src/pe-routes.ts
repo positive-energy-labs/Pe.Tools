@@ -701,8 +701,8 @@ export function createPeRoutes(options: PeRoutesOptions) {
               caller.kind === "page"
                 ? `page.use-page-door: Pages act through /pages/<slug>/act, not /pe/route-state.`
                 : caller.kind === "external-mcp"
-                  ? "External MCP devices are read-only."
-                  : "context.missing: Refused at /pe/route-state: no caller context. Anonymous loopback calls are read-only; run this from Pea, the web app, or a bound Page.",
+                  ? "External MCP devices act on documents, not on shared Work."
+                  : "context.missing: Refused at /pe/route-state: no caller context. Anonymous loopback calls are read-only; run this from Pea, the web app, or a Page.",
             refusal: {
               code:
                 caller.kind === "page"
@@ -714,7 +714,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
               reason:
                 caller.kind === "page"
                   ? "Pages act through /pages/<slug>/act."
-                  : "Anonymous loopback calls are read-only.",
+                  : caller.kind === "external-mcp"
+                    ? "External MCP devices act on documents, not on shared Work."
+                    : "Anonymous loopback calls are read-only.",
             },
           },
           {
@@ -872,7 +874,7 @@ export function createContributionContent(options: {
           key: p.key!,
           kind: "page",
           title: p.title,
-          description: "Page shared state and binding.",
+          description: "Page shared state.",
           needs: "nothing",
           effect: "query",
           mutates: false,
@@ -881,7 +883,7 @@ export function createContributionContent(options: {
           source: "pages",
           rank: 1,
           package: { id: "pages", path: `${ref.path}/index.html`, sha256: p.entry.sha256 },
-          projection: { openUrl: p.openUrl!, pane: "page" },
+          projection: { openUrl: p.openUrl!, pane: "page", pageNeeds: p.needs },
         };
       });
   }
@@ -924,7 +926,7 @@ export function createContributionContent(options: {
         }),
     ];
     const pageProjections = new Map(
-      descriptors.map((p) => [p.key, { openUrl: p.openUrl!, pane: "page" }]),
+      descriptors.map((p) => [p.key, { openUrl: p.openUrl!, pane: "page", pageNeeds: p.needs }]),
     );
     const packages = admitted.map((pod) =>
       packageProjectionSchema.parse({

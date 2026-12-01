@@ -3,20 +3,19 @@ import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { bootHost } from "./real-server.ts";
 
 /*
- * Gate c80e644a, /bind live: "Host does not own 'inventory'". The stream door (`observe`) routed
- * `inventory` to the session-inventory owner, and the read graph's resource door did not, so
- * `bind.picker` fell through to the adapter's default branch. One whole host, one real read.
+ * The Page subject picker's roster (ADR 0062) is a real read through the read door: one whole host,
+ * one real read. (Gate c80e644a found a picker read that fell through to the adapter's default.)
  */
-test("bind.picker reads the session inventory and Pages through the read door", async () => {
+test("page.roster reads the Pages and their needs through the read door", async () => {
   const host = await bootHost();
   try {
     const response = await fetch(`${host.base}/pe/reads/value`, {
       method: "POST",
       headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: host.terminal },
       body: JSON.stringify({
-        read: "bind.picker",
+        read: "page.roster",
         args: { target: { kind: "host" } },
-        subscription: "bind-picker",
+        subscription: "page-roster",
         generation: 0,
       }),
     });
@@ -26,10 +25,10 @@ test("bind.picker reads the session inventory and Pages through the read door", 
     const wire = JSON.parse(text);
     expect(wire.state, text).toBe("current");
     const { data } = wire.value;
-    expect(Array.isArray(data.inventory.sessions), text).toBe(true);
-    expect(data, text).not.toHaveProperty("threads");
-    // `bootHost` serves one Page, `carriage`.
-    expect(data.pages, text).toContainEqual(expect.objectContaining({ slug: "carriage" }));
+    // `bootHost` serves one Page, `carriage`, which declares no need.
+    expect(data.pages, text).toContainEqual(
+      expect.objectContaining({ slug: "carriage", needs: "none" }),
+    );
   } finally {
     await host.close();
   }

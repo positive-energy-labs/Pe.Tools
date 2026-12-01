@@ -19,7 +19,7 @@ describe("global navigation admission and catalogue", () => {
       "/families/unknown",
     ])
       expect(admittedDestination(path, "https://tools.example")).toBeNull();
-    expect(admittedDestination("/bind", "https://tools.example")).toBe("/bind");
+    expect(admittedDestination("/page", "https://tools.example")).toBe("/page");
     expect(admittedDestination("/design-system/revit#specimen", "https://tools.example")).toBe(
       "/design-system/revit#specimen",
     );

@@ -21,7 +21,7 @@ You work with the Pod `snowdon-ducts`. Find its keys with `pe_find`:
 
 ## Procedure
 
-1. **Bind.** Confirm the thread (or the Page) names one document. If it does not, say so and stop; do not pick one.
+1. **Target.** Confirm the thread (or the Page's address) names one document. If it does not, say so and stop; do not pick one.
 2. **Census.** Read `Census`. Report the systems, their element and fitting counts, and any duct warnings. If there are no duct systems, say the model does not suit this investigation.
 3. **Pick a run.** Select an element of one system (or let `InspectRun` take the largest) and read `InspectRun`. Report fittings with a loss parameter and fittings without. If none carry one, say that plainly: the sample may not store loss on its fittings.
 4. **Show.** Use `revit.context.lens` then `revit.context.show-elements` on the fitting ids so the person sees them. Capture the view when asked.
@@ -34,4 +34,4 @@ Copy the Pod under a new manifest id first; never edit `snowdon-ducts` in place.
 
 ## Export
 
-Export the derivative through the public Pod export operation. Export needs no Revit. Bindings and run output do not travel; observations you recorded in the Page may.
+Export the derivative through the public Pod export operation. Export needs no Revit. Run output does not travel; observations you recorded in the Page may.

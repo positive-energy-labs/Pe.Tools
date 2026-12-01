@@ -160,26 +160,20 @@ test("B16: a healthy Page's act route refuses an unavailable Pod's declared scri
     undefined,
     stateFixture(join(pod.root, "page-state")),
   );
-  const bound = await actAs(human, () =>
-    handler(
-      new Request("http://host/pe/pages/controller--hello/binding", {
-        method: "PUT",
-        body: JSON.stringify({
-          kind: "pinned",
-          key: fixtureDocumentKey("s/d"),
-        }),
-      }),
-    ),
-  );
-  expect(bound.status, await bound.clone().text()).toBe(200);
   await pod.unavailable();
-  const response = await actAs({ kind: "page", page: "page:@controller/pages/hello" }, () =>
-    handler(
-      new Request("http://host/pages/controller--hello/act", {
-        method: "POST",
-        body: JSON.stringify({ key: "script:@probe/Run.csx" }),
-      }),
-    ),
+  const response = await actAs(
+    {
+      kind: "page",
+      page: "page:@controller/pages/hello",
+      load: { document: fixtureDocumentKey("s/d"), expiresAt: Date.now() + 60_000 },
+    },
+    () =>
+      handler(
+        new Request("http://host/pages/controller--hello/act", {
+          method: "POST",
+          body: JSON.stringify({ key: "script:@probe/Run.csx" }),
+        }),
+      ),
   );
   expect(response.status).toBe(503);
   expect(await response.json()).toMatchObject({ code: "pod.discovery.exceeded" });
