@@ -260,7 +260,8 @@ test("installed window Forward skips a closed Place after reload", async () => {
     const a = await address(p, "/settings");
     const b = await address(p, "/pods");
     const c = await address(p, "/ops");
-    const closePods = `[data-desk-layer][data-shown] [data-place="${b}"] [data-place-x] button`;
+    await p.click(/^Open the sidebar$/);
+    const closePods = `[data-desk-layer="sidebar"][data-shown] [data-place="${b}"] [data-place-x] button`;
     await p.clickAt(closePods);
     await p.until(async () => {
       const ids = (await savedRows()).map(({ id }) => id);
