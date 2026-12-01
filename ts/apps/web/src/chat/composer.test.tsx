@@ -206,7 +206,7 @@ test("two open unsent drafts show and send the same newly saved default", async 
 
 test("a draft saves its exact route and model as the new chat default", async () => {
   const firm = {
-    ...firstLane([firstModel]),
+    ...firstLane([{ model: "firm-model", label: "Firm model" }]),
     id: LaneId.make("codex-firm"),
     pays: "firm-key" as const,
     label: "Codex firm key",
@@ -219,22 +219,20 @@ test("a draft saves its exact route and model as the new chat default", async ()
   const pickers = await screen.findAllByRole("button", { name: /^Choose a model/ });
   fireEvent.click(pickers[0]!);
   fireEvent.click(await screen.findByRole("option", { name: "Codex firm key" }));
-  fireEvent.click(await screen.findByRole("option", { name: "First model" }));
-  const choice = { ...instance, lane: firm.id };
+  fireEvent.click(await screen.findByRole("option", { name: "Firm model" }));
+  const choice = { lane: firm.id, model: "firm-model" };
   await waitFor(() => expect(agent.setModel).toHaveBeenCalledWith(choice));
   publishDefault(choice);
+  expect(await screen.findAllByRole("button", { name: /current Firm model/ })).toHaveLength(2);
+  publishDefault(instance);
+  expect(await screen.findAllByRole("button", { name: /current Firm model/ })).toHaveLength(1);
   for (const [i, message] of messages.entries()) {
     fireEvent.change(message, { target: { value: `Draft ${i}` } });
     fireEvent.keyDown(message, { key: "Enter" });
   }
   await waitFor(() => expect(agent.send).toHaveBeenCalledTimes(2));
-  expect(agent.send).toHaveBeenNthCalledWith(
-    1,
-    expect.objectContaining({
-      model: { ...instance, lane: firm.id },
-    }),
-  );
-  expect(agent.send).toHaveBeenNthCalledWith(2, expect.objectContaining({ model: choice }));
+  expect(agent.send).toHaveBeenNthCalledWith(1, expect.objectContaining({ model: choice }));
+  expect(agent.send).toHaveBeenNthCalledWith(2, expect.objectContaining({ model: instance }));
 });
 
 test("a status prefill never costs the draft: only composer commands are offered over it", async () => {

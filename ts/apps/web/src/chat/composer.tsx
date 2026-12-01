@@ -301,7 +301,7 @@ export function ComposerDrawing({
                   {lane ? (
                     <LaneRepair lane={lane} />
                   ) : retired && onNewChat ? (
-                    <Button kind="quiet" label="New chat" onClick={onNewChat}>
+                    <Button kind="quiet" className="shrink-0" label="New chat" onClick={onNewChat}>
                       New chat
                     </Button>
                   ) : null}

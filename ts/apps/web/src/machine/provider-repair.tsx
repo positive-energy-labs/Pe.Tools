@@ -15,6 +15,7 @@ export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () =
     return (
       <Button
         kind="quiet"
+        className="shrink-0"
         label="Open Settings"
         onClick={() => {
           onNavigate?.();
@@ -48,7 +49,7 @@ export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () =
   };
   return (
     <span
-      className="flex flex-col items-start"
+      className="flex shrink-0 flex-col items-start"
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => event.stopPropagation()}
     >

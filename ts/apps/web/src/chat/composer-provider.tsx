@@ -237,7 +237,6 @@ export function ProviderControl({
           ),
         ]
       : [];
-  const routeLabel = !isNew ? lane?.label : undefined;
   const words = selected ? [wordOf(selected), reasoning].filter(Boolean).join(" ") : undefined;
   return (
     <ListPopup<Hit>
@@ -269,7 +268,6 @@ export function ProviderControl({
             <ShedWords>
               {wordOf(selected)}
               {reasoning ? <span className="text-ink-2">{reasoning}</span> : null}
-              {routeLabel ? <span className="text-ink-2">{routeLabel}</span> : null}
             </ShedWords>
           ) : null}
         </>

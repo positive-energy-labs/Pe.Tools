@@ -101,13 +101,19 @@ async function pickerJourney() {
         "picker offers the key setup action",
       );
       await p.dump(shots, "1-draft-picker-1366");
+      await p.press("Escape");
       await resize(388);
       await p.until(() => p.read<boolean>("innerWidth === 388"), "388px viewport");
+      await p.open(draftUrl);
+      await reveal();
+      await p.click(picker);
       await p.until(() => p.has(codexLane, options), "the narrow picker shows engine choices");
       await p.dump(shots, "1-draft-picker-388");
       await p.press("Escape");
       await resize(1366);
       await p.until(() => p.read<boolean>("innerWidth === 1366"), "1366px viewport");
+      await p.open(draftUrl);
+      await reveal();
       await p.click(picker);
     }
     await p.click(codexLane, options);
@@ -187,17 +193,22 @@ async function pickerJourney() {
       await p.open(oldChat.href);
       await reveal();
       await p.waitText("This chat can no longer continue. Start a new chat.");
-      expect(await p.has(/^New chat$/)).toBe(true);
       await p.dump(shots, "4-old-chat");
+      await p.click(/^New chat$/);
+      await p.until(
+        async () => !new URL(await p.url()).searchParams.has("thread"),
+        "New chat opens a draft",
+      );
 
+      await p.open(firstThread);
+      await reveal();
       const { targetId } = await p.send("Target.createTarget", { url: "about:blank" });
       const settings = await connect(Number(CDP_PORT), targetId);
       try {
-        await p.open(firstThread);
-        await reveal();
         await settings.open(address.href);
         const toggle = /^Enable Pea journey fixture$/;
         await settings.click(toggle);
+        await p.send("Page.bringToFront");
         await p.waitText("Codex is switched off. Turn it on in Settings.");
         await p.dump(shots, "6-refusal-off");
         await p.open(draftUrl);
@@ -208,13 +219,17 @@ async function pickerJourney() {
         }, "setup shows the engines that need attention");
         await p.dump(shots, "5-setup-nothing-ready");
 
+        await settings.send("Page.bringToFront");
         await settings.click(toggle);
+        await p.send("Page.bringToFront");
         await p.open(firstThread);
         await reveal();
         await p.until(() => p.has(selected), "Codex is ready after being enabled");
+        await settings.send("Page.bringToFront");
         await settings.click(/^Pea journey fixture\b/);
         await writeFile(join(seed.productHome, "slow-provider-probe"), "");
         await settings.click(/^Refresh status$/);
+        await p.send("Page.bringToFront");
         await p.waitText("Pea is still checking Codex. Try again in a moment.");
         await p.dump(shots, "6-refusal-checking");
       } finally {
