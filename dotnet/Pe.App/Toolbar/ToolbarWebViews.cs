@@ -43,6 +43,7 @@ internal sealed class ToolbarWebViews : IDisposable {
         application.RegisterDockablePane(WebViewPaneHost.PaneId, "PE Tools", this.Pane);
         application.Idling += this.AttachStrips;
         application.Idling += this.ObserveDrawingFocus;
+        application.ThemeChanged += this.OnThemeChanged;
     }
 
     internal WebViewPaneHost Pane { get; }
@@ -71,6 +72,23 @@ internal sealed class ToolbarWebViews : IDisposable {
         return this._environment.Value;
     }
 
+    // Revit's UI theme (not Windows') as the scheme every Pe WebView prefers, so a Page that follows prefers-color-scheme
+    // copies Revit, strip and pane alike.
+    internal static CoreWebView2PreferredColorScheme RevitColorScheme =>
+        UIThemeManager.CurrentTheme == UITheme.Dark
+            ? CoreWebView2PreferredColorScheme.Dark
+            : CoreWebView2PreferredColorScheme.Light;
+
+    private void OnThemeChanged(object? sender, ThemeChangedEventArgs args) {
+        if (args.ThemeChangedType != ThemeType.UITheme) return;
+        foreach (var view in this._strips.Values.Select(strip => strip.Page).Append(this.Pane.Page))
+            view?.FollowRevitTheme();
+        // Revit swaps its ribbon brushes after this event; read them once that settles.
+        _ = this.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () => {
+            foreach (var strip in this._strips.Values) strip.ApplyTheme();
+        });
+    }
+
     private void AttachStrips(object? sender, IdlingEventArgs args) {
         if (ComponentManager.Ribbon is not { } ribbon) return;
         ribbon.Dispatcher.VerifyAccess();
@@ -96,6 +114,7 @@ internal sealed class ToolbarWebViews : IDisposable {
         this._disposed = true;
         this._application.Idling -= this.AttachStrips;
         this._application.Idling -= this.ObserveDrawingFocus;
+        this._application.ThemeChanged -= this.OnThemeChanged;
         this.CancelFocus();
         this._content.Dispose();
         foreach (var strip in this._strips.Values) strip.Remove();
@@ -154,6 +173,8 @@ internal sealed class ToolbarPageView : WebView2 {
         (!this.IsStrip || source?.Query == this._destination?.Query);
 
     internal event Action<bool>? NavigationSettled;
+    // A navigation to a new document was accepted (a reload included), before that document can use this view.
+    internal event Action? NavigationAccepted;
 
     // Same-document SPA moves change Core.Source without settling another navigation.
     internal bool IsReadyFor(Uri destination) =>
@@ -208,6 +229,7 @@ internal sealed class ToolbarPageView : WebView2 {
         this._redirected = false;
         this._ready = false;
         this._navigating = true;
+        this.NavigationAccepted?.Invoke();
         try {
             if (!this._configured) return;
             this.CoreWebView2.Navigate(destination.AbsoluteUri);
@@ -229,6 +251,7 @@ internal sealed class ToolbarPageView : WebView2 {
             await this.EnsureCoreWebView2Async(environment);
             if (this._disposed) return;
             var core = this.CoreWebView2;
+            this.FollowRevitTheme();
             if (!this.IsStrip) {
                 core.SourceChanged += this.OnPaneSourceChanged;
                 core.WebMessageReceived += this.OnPaneMessage;
@@ -292,6 +315,16 @@ internal sealed class ToolbarPageView : WebView2 {
             args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Native Page unavailable", "");
     }
 
+    // Each live view sets its own profile's scheme; no profile handle outlives its view.
+    internal void FollowRevitTheme() {
+        try {
+            if (!this._disposed && this.CoreWebView2 is { } core)
+                core.Profile.PreferredColorScheme = ToolbarWebViews.RevitColorScheme;
+        } catch (Exception error) {
+            Log.Debug(error, "Could not apply Revit's theme to a toolbar WebView");
+        }
+    }
+
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args) {
         Uri.TryCreate(args.Uri, UriKind.Absolute, out var source);
         if (this.IsStrip && !this.MatchesCurrentPage(source)) {
@@ -305,6 +338,7 @@ internal sealed class ToolbarPageView : WebView2 {
         this._navigationId = args.NavigationId;
         this._ready = false;
         this._navigating = true;
+        this.NavigationAccepted?.Invoke();
     }
 
     private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args) {

@@ -1252,6 +1252,7 @@ describe("pages", () => {
         clearInterval: () => {},
         document: {
           body,
+          addEventListener: () => {},
           querySelector: (selector: string) =>
             selector === 'meta[name="pe-page"]' ? { getAttribute: () => pageKey } : null,
           getElementById: (id: string) => nodes.get(id) ?? null,

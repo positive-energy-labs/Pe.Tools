@@ -394,6 +394,9 @@
       catalogReading = undefined;
     };
   };
+  // The target each catalog answer was read for, by row object. A `<pe-do>` handed a `pe.find` row (its `row`
+  // property) checks its row still answers the current opening. Weak: an answer nobody holds is not kept.
+  const answeredFor = new WeakMap();
   const readCatalog = async (query, target) => {
     const { capabilities } = await json(
       await whenDiscovered(() =>
@@ -406,6 +409,7 @@
         }),
       ),
     );
+    for (const row of capabilities) answeredFor.set(row, target);
     return capabilities;
   };
 
@@ -839,6 +843,86 @@
     });
   }
 
+  /*
+   * Strip popovers. A strip WebView is a child of Revit's ribbon and clipped at the strip's edge. A strip Page shows a
+   * dropdown with the HTML `popover` attribute and nothing else. This runtime tells native how far the open popovers
+   * reach (0 when none is open) whenever that changes; native applies the latest value only while this Page holds
+   * the keyboard, lifting this same WebView (no reload) into a taller window over the canvas, at most 320px. There are
+   * no replies: a close always starts here, from the Page losing focus (a canvas click, another tab, Alt+Tab), which
+   * closes its open popovers and so reports 0. While lifted, the root keeps the strip's height, so a Page laid out in
+   * % of it (not vh) does not move.
+   */
+  if (
+    window.top === window &&
+    nativeView?.getAttribute("data-surface") === "revit-strip" &&
+    window.chrome?.webview
+  ) {
+    const native = window.chrome.webview;
+    const open = new Set();
+    const root = document.documentElement.style;
+    let reach = 0;
+    let strip = innerHeight;
+    const pin = () => {
+      const lifted = reach > strip && innerHeight > strip;
+      if (!lifted) strip = innerHeight;
+      for (const property of ["height", "min-height", "max-height"])
+        if (lifted) root.setProperty(property, `${strip}px`, "important");
+        else root.removeProperty(property);
+    };
+    // The platform's methods, never the element's own properties: a form's named controls shadow them, an element
+    // adopted from another frame fails this realm's instanceof, and SVG has no popover API (that call throws).
+    const isPopover = (el) => {
+      try {
+        return Element.prototype.hasAttribute.call(el, "popover");
+      } catch {
+        return false; // not an element
+      }
+    };
+    const hide = (el) => {
+      try {
+        HTMLElement.prototype.hidePopover.call(el);
+      } catch {} // ponytail: SVG (no popover API) only; a hidden popover's hide is already a no-op
+    };
+    const box = (el) => Element.prototype.getBoundingClientRect.call(el);
+    const report = () => {
+      const bottom = Math.ceil(Math.max(0, ...[...open].map((el) => box(el).bottom)));
+      if (bottom !== reach)
+        native.postMessage({ kind: "pe.strip-extent", height: (reach = bottom) });
+    };
+    addEventListener("resize", () => {
+      pin();
+      report();
+    });
+    // Every popover, not only those whose toggle event has arrived (the browser queues it): hiding a closed one is a
+    // no-op. `hide` and `isPopover` are defined above `report`.
+    addEventListener("blur", () => {
+      for (const el of document.querySelectorAll("[popover]")) hide(el);
+    });
+    let sizes; // made at the first open popover: a Page that never opens one needs none
+    document.addEventListener(
+      "toggle",
+      (event) => {
+        const el = event.target;
+        if (!isPopover(el)) return;
+        // An open that arrives after the Page lost focus (its toggle was queued before the blur) closes again.
+        if (event.newState === "open" && !document.hasFocus()) {
+          hide(el);
+          return;
+        }
+        sizes ??= new ResizeObserver(report);
+        if (event.newState === "open") {
+          open.add(el);
+          sizes.observe(el);
+        } else {
+          open.delete(el);
+          sizes.unobserve(el);
+        }
+        report();
+      },
+      true,
+    );
+  }
+
   const DO_KINDS = ["op", "script", "page", "tool", "revit"];
   const pressKey = (key, target) =>
     JSON.stringify([
@@ -869,6 +953,8 @@
       class PeDo extends HTMLElement {
         static observedAttributes = ["key"];
         #row = null;
+        #receipt = null; // the last run's outcome, display only: the next press replaces it
+        #seed = null;
         #seen = 0;
         #unfollow;
         #pressChanged = (id, settledRow) => {
@@ -881,8 +967,14 @@
             void this.resolve();
             return;
           }
-          this.button = Object.assign(document.createElement("button"), { type: "button" });
-          this.button.className = "pe-do";
+          // As an option (presentation="option", in a listbox its page drives), the element itself is the one
+          // selectable item, carrying its name, aria-disabled and refusal reason: no nested button.
+          const option = this.getAttribute("presentation") === "option";
+          this.button = option
+            ? this
+            : Object.assign(document.createElement("button"), { type: "button" });
+          if (option) this.setAttribute("role", "option");
+          else this.button.className = "pe-do";
           this.icon = document.createElement("span");
           this.icon.className = "pe-do-icon";
           this.icon.setAttribute("aria-hidden", "true");
@@ -891,45 +983,62 @@
             className: "pe-do-status",
           });
           this.status.id = `pe-do-${crypto.randomUUID()}`;
-          this.status.setAttribute("role", "status");
+          if (!option) this.status.setAttribute("role", "status");
           this.button.setAttribute("aria-describedby", this.status.id);
-          this.button.append(this.icon, this.label);
-          this.append(this.button, this.status);
-          this.button.addEventListener("click", () => void this.press());
+          if (option) this.append(this.icon, this.label, this.status);
+          else {
+            this.button.append(this.icon, this.label);
+            this.append(this.button, this.status);
+          }
+          this.button.addEventListener("click", () => this.press());
           void this.resolve();
+        }
+        /** A row from a `pe.find` answer: shown at once and in place, with no read of its own, while it answers the
+         * current opening. The page hands in each newer answer; a button removed and mounted again reads afresh. */
+        set row(row) {
+          if (row === this.#seed) return;
+          this.#seed = row;
+          if (this.button && this.isConnected) void this.resolve();
         }
         disconnectedCallback() {
           pressListeners.delete(this.#pressChanged);
           this.#unfollow?.();
+          this.#seed = null;
           this.#row = null;
           ++this.#seen;
         }
         attributeChangedCallback() {
           if (this.button && this.isConnected) void this.resolve();
         }
-        #show(state, text) {
-          if (state === "running") this.setAttribute("aria-busy", "true");
+        // Busy is its own attribute: a running act never hides why the row cannot run now.
+        #show(state, text, busy = false) {
+          if (busy) this.setAttribute("aria-busy", "true");
           else this.removeAttribute("aria-busy");
           this.dataset.state = state;
           this.status.textContent = text;
+          this.status.title = text; // a clipped reason reads in full on hover
         }
         #ready() {
           const { row, id } = this.#row;
           const busy = pendingPresses.has(id);
           const off = row.availability?.state === "unavailable";
-          this.button.disabled = busy || off;
-          this.#show(
-            busy ? "running" : off ? "refused" : "ready",
-            busy ? "Running…" : off ? (row.availability.reason ?? "Unavailable") : "",
-          );
+          this.#disable(busy || off);
+          // Availability is the current row's, every time, ahead of a run in flight; a receipt shows only while the
+          // row can run again.
+          if (off) this.#show("refused", row.availability.reason ?? "Unavailable", busy);
+          else if (busy) this.#show("running", "Running…", busy);
+          else if (this.#receipt) this.#show(this.#receipt.state, this.#receipt.text);
+          else this.#show("ready", "");
         }
         async resolve() {
           const key = this.getAttribute("key") ?? "";
           const seen = ++this.#seen;
-          if (!this.#row || this.#row.id !== pressKey(key, targetOf(catalogReading))) {
+          const seed = this.#seed?.key === key && answeredFor.has(this.#seed) ? this.#seed : null;
+          if (seed && DO_KINDS.includes(seed.kind)) this.#render(seed, answeredFor.get(seed));
+          else if (!this.#row || this.#row.id !== pressKey(key, targetOf(catalogReading))) {
             this.#row = null;
             delete this.dataset.receipt;
-            this.button.disabled = true;
+            this.#disable(true);
             this.label.textContent = key;
             this.icon.hidden = true;
             this.#show("resolving", "");
@@ -937,7 +1046,12 @@
           let rows, target;
           try {
             target = await currentCatalogTarget();
-            rows = await readCatalog({ key }, target);
+            if (seen !== this.#seen) return;
+            // A seed read for this opening is the answer; any other opening reads the catalog.
+            rows =
+              seed && pressKey(key, answeredFor.get(seed)) === pressKey(key, target)
+                ? [seed]
+                : await readCatalog({ key }, target);
           } catch (error) {
             if (seen === this.#seen) this.#refuse(error.message);
             return;
@@ -948,19 +1062,30 @@
             return this.#refuse(
               row ? `${key} is not an action` : `Nothing in the catalog is named ${key}`,
             );
-          const id = pressKey(key, target);
-          this.#row =
-            this.#row?.id === id ? Object.assign(this.#row, { row }) : { row, target, id };
+          this.#render(row, target);
+        }
+        #render(row, target) {
+          const id = pressKey(row.key, target);
+          if (this.#row?.id === id) Object.assign(this.#row, { row });
+          else {
+            this.#row = { row, target, id };
+            this.#receipt = null;
+            delete this.dataset.receipt;
+          }
           this.label.textContent = row.title;
           this.button.title = row.description;
+          if (this.button === this) this.setAttribute("aria-label", row.title);
+          // A newer answer updates the button in place: an unchanged icon is not rebuilt, so it does not flicker.
           if ("image" in row.icon) {
-            const image = Object.assign(document.createElement("img"), {
-              alt: "",
-              width: 16,
-              height: 16,
-              src: row.icon.image,
-            });
-            this.icon.replaceChildren(image);
+            if (this.icon.firstElementChild?.getAttribute("src") !== row.icon.image)
+              this.icon.replaceChildren(
+                Object.assign(document.createElement("img"), {
+                  alt: "",
+                  width: 16,
+                  height: 16,
+                  src: row.icon.image,
+                }),
+              );
           } else {
             const glyphs = /*pe:glyphs*/ null;
             const name = Object.hasOwn(glyphs.assets, row.icon.glyph)
@@ -975,17 +1100,26 @@
         }
         #refuse(message) {
           this.#row = null;
-          this.button.disabled = true;
+          this.#disable(true);
           delete this.dataset.receipt;
           this.#show("refused", message);
         }
-        async press() {
-          if (!this.isConnected || !this.#row || this.button.disabled) return;
+        /** Starts the action unless it is unresolved, unavailable or already running, and answers whether it started.
+         * The outcome (`{ key, state, receipt, error }`) is the bubbling `pe-do` event, shown here until the next
+         * press; a finished or failed action can run again. */
+        press() {
+          if (!this.isConnected || !this.#row) return false;
           const opening = this.#row;
+          if (opening.row.availability?.state === "unavailable" || pendingPresses.has(opening.id))
+            return false;
+          pendingPresses.set(opening.id, opening);
+          this.#receipt = null;
+          notifyPress(opening.id);
+          void this.#run(opening);
+          return true;
+        }
+        async #run(opening) {
           const { row, target, id } = opening;
-          if (pendingPresses.has(id)) return;
-          pendingPresses.set(id, opening);
-          notifyPress(id);
           const isCurrent = () =>
             this.isConnected &&
             this.#row === pendingPresses.get(id) &&
@@ -1017,18 +1151,23 @@
           const current = isCurrent();
           pendingPresses.delete(id);
           if (current) {
-            this.button.disabled = false;
             this.dataset.receipt = detail.receipt?.id ?? "";
-            this.#show(
-              detail.state,
-              detail.state === "succeeded"
-                ? "Done"
-                : `${detail.state}: ${detail.error ?? ""}`.trim(),
-            );
+            this.#receipt = {
+              state: detail.state,
+              text:
+                detail.state === "succeeded"
+                  ? "Done"
+                  : `${detail.state}: ${detail.error ?? ""}`.trim(),
+            };
+            this.#ready();
             focusSettled();
           }
           notifyPress(id, current ? opening : undefined);
           this.dispatchEvent(new CustomEvent("pe-do", { bubbles: true, detail }));
+        }
+        #disable(off) {
+          if (this.button === this) this.setAttribute("aria-disabled", String(off));
+          else this.button.disabled = off;
         }
       },
     );
