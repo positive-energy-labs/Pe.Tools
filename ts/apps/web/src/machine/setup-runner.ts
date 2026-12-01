@@ -1,3 +1,4 @@
+import { engineDetail } from "#/host/agent-lanes";
 import type { Lane, LaneId } from "@pe/agent-contracts/pea-session";
 import {
   type AgentSettingsAct,
@@ -301,7 +302,7 @@ function errorMessage(caught: unknown, fallback: string, redactSecret?: string):
     if (redactSecret && caught.message.includes(redactSecret)) {
       return fallback;
     }
-    return caught.message;
+    return engineDetail(caught.message);
   }
   return fallback;
 }
@@ -311,7 +312,7 @@ function readinessFailureReason(
   lanes: readonly Lane[] | undefined,
 ): string {
   const state = laneForProvider(provider, lanes)?.state;
-  return state?.is === "needs" ? state.what : "The engine lane has not finished checking.";
+  return state?.is === "needs" ? state.what : "The engine has not finished checking.";
 }
 
 class RunCancelledError extends Error {
@@ -929,7 +930,7 @@ export async function runSetupSteps(
               ? { wait: "retrying model list…" }
               : { fail: state.what };
           if (state?.is === "off") return { fail: "The engine is disabled." };
-          return { wait: "checking engine lane…" };
+          return { wait: "checking engine…" };
         },
         "check",
       );

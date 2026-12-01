@@ -99,7 +99,7 @@ test("Settings offers managed engines without an Add instance control", () => {
   expect(view.getByRole("button", { name: "All providers" })).toBeTruthy();
 });
 
-test("Settings opens the chosen lane and saves it as the new chat default", async () => {
+test("Settings names the saved engine choice and exact model", async () => {
   const subscription: Lane = {
     id: LaneId.make("codex-subscription"),
     engine: "codex",
@@ -115,7 +115,6 @@ test("Settings opens the chosen lane and saves it as the new chat default", asyn
     label: "Codex firm key",
   };
   const choice = { lane: firm.id, model: "shared-model" };
-  const call = vi.spyOn(peClient, "call").mockResolvedValue({ ok: true, value: choice });
   const view = render(
     <ProviderSettings
       snapshot={{
@@ -143,11 +142,9 @@ test("Settings opens the chosen lane and saves it as the new chat default", asyn
       apply={async () => {}}
     />,
   );
-  fireEvent.click(view.getByRole("button", { name: /^Codex firm key/ }));
-  fireEvent.click(view.getByRole("button", { name: "Use as default for new chats" }));
-  await waitFor(() =>
-    expect(call).toHaveBeenCalledWith("agent-session.set-model", { body: choice }),
-  );
+  expect(view.getByText("New chats start with")).toBeTruthy();
+  expect(view.getByText("Codex subscription · Shared model")).toBeTruthy();
+  expect(view.queryByRole("button", { name: "Use as default for new chats" })).toBeNull();
 });
 
 test("reusable setup, account, and environment parts work standalone for another surface", async () => {

@@ -5,12 +5,11 @@ import type {
   AgentSettingsSnapshot,
   ProviderReading,
 } from "@pe/agent-contracts/agent-settings";
-import { Button } from "@pe/kit/lang/button";
-import { sessionPorts } from "#/workbench/session-ports";
 import { Accordion, type AccordionGroup } from "@pe/kit/lang/accordion";
 import { FactChip } from "@pe/kit/lang/chip";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { Row } from "@pe/kit/lang/row";
+import { engineDetail } from "#/host/agent-lanes";
 import { Section } from "@pe/kit/lang/section";
 import { Switch } from "@pe/kit/lang/switch";
 import { ProviderMark } from "#/components/lang/provider-mark";
@@ -58,7 +57,9 @@ export function ProviderSettings({
       return true;
     } catch (caught) {
       setError(
-        caught instanceof Error ? caught.message : "The provider request could not be completed.",
+        caught instanceof Error
+          ? engineDetail(caught.message)
+          : "The provider request could not be completed.",
       );
       return false;
     } finally {
@@ -153,26 +154,23 @@ export function ProviderSettings({
   ];
 
   const statusError = error ?? staleError;
-  const selectedLane = laneForProvider(provider, lanes);
-  const makeDefault = async () => {
-    if (locked || selectedLane?.state.is !== "ready") return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      const result = await sessionPorts.agent.setModel({
-        lane: selectedLane.id,
-        model: selectedLane.state.models[0].model,
-      });
-      if (!result.ok) setError(result.detail);
-    } catch {
-      setError("Could not save the default for new chats.");
-    } finally {
-      setBusy(false);
-    }
-  };
+  const defaultLane = lanes?.find(({ id }) => id === defaultChoice?.lane);
+  const defaultModel =
+    defaultLane?.state.is === "ready"
+      ? defaultLane.state.models.find(({ model }) => model === defaultChoice?.model)
+      : undefined;
 
   return (
     <section aria-label="Providers" className="flex min-w-0 flex-col gap-2">
+      <OutcomeLine
+        kind="advisory"
+        label="New chats start with"
+        says={
+          defaultModel && defaultLane
+            ? `${defaultLane.label} · ${defaultModel.label}`
+            : "Choose an engine and model when you start a chat."
+        }
+      />
       {provider ? (
         <>
           <ProviderDetailView
@@ -195,20 +193,6 @@ export function ProviderSettings({
               setError(undefined);
             }}
           />
-          {selectedLane?.state.is === "ready" ? (
-            defaultChoice?.lane === selectedLane.id ? (
-              <FactChip title="Used when opening a new chat">Default for new chats</FactChip>
-            ) : (
-              <Button
-                kind="quiet"
-                label="Use as default for new chats"
-                refusal={locked ? "Settings are unavailable" : undefined}
-                onClick={() => void makeDefault()}
-              >
-                Use as default for new chats
-              </Button>
-            )
-          ) : null}
         </>
       ) : (
         <>

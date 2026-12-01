@@ -143,14 +143,14 @@ export const laneActLabel: Record<LaneAct, string> = {
 export function needsAgentSettingsPolling(
   snapshot: AgentSettingsSnapshot | null | undefined,
   error: boolean,
+  checkingEngines = false,
 ): boolean {
-  if (error || !snapshot || !snapshot.providers) return true;
+  if (error || checkingEngines || !snapshot || !snapshot.providers) return true;
   return snapshot.providers.some(
     (provider) =>
       isProviderInstalling(provider) ||
       isProviderSigningIn(provider) ||
-      isProviderUpdating(provider) ||
-      provider.status === "Checking status",
+      isProviderUpdating(provider),
   );
 }
 

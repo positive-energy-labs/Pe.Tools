@@ -2,7 +2,7 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { AgentSettingsAct, AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
 import type { Lane } from "@pe/agent-contracts/pea-session";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { LANES_REQUEST, useLaneReading } from "#/host/agent-lanes";
+import { decodeLaneReading, LANES_REQUEST, useLaneReading } from "#/host/agent-lanes";
 import { peClient } from "#/host/pe-client";
 import { previousOf } from "#/host/resource-state";
 import { peReadings } from "#/host/resource-stream";
@@ -28,6 +28,7 @@ let revision = 0;
 let inFlightSaves = 0;
 let hadConcurrentSaves = false;
 let subscribers = 0;
+let checkingEngines = false;
 let inflight: AbortController | undefined;
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let unsubscribeLanes: (() => void) | undefined;
@@ -66,7 +67,7 @@ function clearTimer() {
 function schedulePoll() {
   clearTimer();
   if (subscribers === 0) return;
-  if (!needsAgentSettingsPolling(current.snapshot, current.error)) return;
+  if (!needsAgentSettingsPolling(current.snapshot, current.error, checkingEngines)) return;
   pollTimer = setTimeout(() => {
     pollTimer = undefined;
     void fetchAgentSettings();
@@ -165,9 +166,12 @@ function attachSharedTransport() {
         return;
       }
       if (frame.kind !== "snapshot") return;
+      checkingEngines =
+        decodeLaneReading(frame.value)?.lanes.some(({ state }) => state.is === "checking") ?? false;
       // The initial mount reads directly. Lane changes and recovery after staleness refresh it.
       if (!seenFirst && !current.stale) {
         seenFirst = true;
+        schedulePoll();
         return;
       }
       seenFirst = true;
@@ -188,6 +192,7 @@ function attachSharedTransport() {
 }
 
 function detachSharedTransport() {
+  checkingEngines = false;
   clearTimer();
   inflight?.abort();
   inflight = undefined;

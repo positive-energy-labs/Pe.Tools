@@ -1,4 +1,4 @@
-import { useLaneReading } from "#/host/agent-lanes";
+import { laneRefusal, useLaneReading } from "#/host/agent-lanes";
 import type { Lane } from "@pe/agent-contracts/pea-session";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, RefreshCw } from "lucide-react";
@@ -18,6 +18,7 @@ import { Switcher } from "@pe/kit/lang/switcher";
 import { ComposerFrame } from "#/components/lang/conversation";
 import { ProviderMark } from "#/components/lang/provider-mark";
 import { setHostSetupWorkNotice, useAgentSettings } from "./agent-settings";
+import { LaneRepair } from "./provider-repair";
 import { ProviderSignInFlow } from "./provider-parts";
 import {
   isProviderSigningIn,
@@ -183,6 +184,11 @@ export function PeaSetupFrame({
   );
   const state = laneForProvider(activeProvider, lanes)?.state;
   const need = state?.is === "needs" ? state : undefined;
+  const needs = (lanes ?? []).filter(({ state }) => state.is === "needs");
+  const orderedNeeds = [
+    ...needs.filter(({ id }) => id === activeProvider?.id),
+    ...needs.filter(({ id }) => id !== activeProvider?.id),
+  ];
   const activeEngineName = engineDisplayName(snapshot, targetEngine);
   const apiKey = keyDraft?.engine === targetEngine ? keyDraft.value : "";
   const keySaved = hasSavedApiKey(activeProvider);
@@ -522,7 +528,23 @@ export function PeaSetupFrame({
             </>
           }
         >
-          {need ? <OutcomeLine kind="advisory" label={need.what} /> : null}
+          {orderedNeeds.length ? (
+            <div className="hairline-rows" role="group" aria-label="Engines that need attention">
+              {orderedNeeds.map((lane) => (
+                <Row
+                  key={lane.id}
+                  lines={2}
+                  label={lane.label}
+                  sub={laneRefusal(lane)}
+                  aside={
+                    lane.id === activeProvider?.id && repairAct ? undefined : (
+                      <LaneRepair lane={lane} />
+                    )
+                  }
+                />
+              ))}
+            </div>
+          ) : null}
           <div className="hairline-rows" role="group" aria-label="Setup steps">
             {steps.map((step) => {
               const field =

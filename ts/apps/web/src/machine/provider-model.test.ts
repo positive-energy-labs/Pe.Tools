@@ -131,18 +131,11 @@ describe("readGatewayState", () => {
   });
 });
 
-test("needsAgentSettingsPolling stops when all providers are settled", () => {
+test("Settings polling follows checking state independently of provider status text", () => {
   expect(needsAgentSettingsPolling(makeSnapshot([makeProvider()]), false)).toBe(false);
-  expect(
-    needsAgentSettingsPolling(
-      makeSnapshot([
-        makeProvider({
-          status: "Checking status",
-        }),
-      ]),
-      false,
-    ),
-  ).toBe(true);
+  const misleadingText = makeSnapshot([makeProvider({ status: "Checking status" })]);
+  expect(needsAgentSettingsPolling(misleadingText, false)).toBe(false);
+  expect(needsAgentSettingsPolling(makeSnapshot([makeProvider()]), false, true)).toBe(true);
   expect(
     needsAgentSettingsPolling(
       makeSnapshot([

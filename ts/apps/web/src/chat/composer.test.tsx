@@ -204,14 +204,14 @@ test("two open unsent drafts show and send the same newly saved default", async 
   for (const [input] of agent.send.mock.calls) expect(input).not.toHaveProperty("session");
 });
 
-test("one new draft picks a second Codex lane without changing the other draftâ€™s default", async () => {
+test("a draft saves its exact route and model as the new chat default", async () => {
   const firm = {
     ...firstLane([firstModel]),
     id: LaneId.make("codex-firm"),
     pays: "firm-key" as const,
     label: "Codex firm key",
   };
-  const { agent, messages } = mount({
+  const { agent, messages, publishDefault } = mount({
     isNew: true,
     localKeys: ["one", "two"],
     catalog: { ...CATALOG, lanes: [firstLane([firstModel]), firm] },
@@ -220,6 +220,9 @@ test("one new draft picks a second Codex lane without changing the other draftâ€
   fireEvent.click(pickers[0]!);
   fireEvent.click(await screen.findByRole("option", { name: "Codex firm key" }));
   fireEvent.click(await screen.findByRole("option", { name: "First model" }));
+  const choice = { ...instance, lane: firm.id };
+  await waitFor(() => expect(agent.setModel).toHaveBeenCalledWith(choice));
+  publishDefault(choice);
   for (const [i, message] of messages.entries()) {
     fireEvent.change(message, { target: { value: `Draft ${i}` } });
     fireEvent.keyDown(message, { key: "Enter" });
@@ -231,8 +234,7 @@ test("one new draft picks a second Codex lane without changing the other draftâ€
       model: { ...instance, lane: firm.id },
     }),
   );
-  expect(agent.send).toHaveBeenNthCalledWith(2, expect.objectContaining({ model: instance }));
-  expect(agent.setModel).not.toHaveBeenCalled();
+  expect(agent.send).toHaveBeenNthCalledWith(2, expect.objectContaining({ model: choice }));
 });
 
 test("a status prefill never costs the draft: only composer commands are offered over it", async () => {
@@ -280,7 +282,7 @@ test("picker offers models only from the ready lane", async () => {
   fireEvent.click(await screen.findByRole("option", { name: "Codex, direct" }));
   fireEvent.click(await screen.findByRole("option", { name: "First model" }));
   await waitFor(() => expect(editor().model).toEqual(instance));
-  expect(agent.setModel).not.toHaveBeenCalled();
+  expect(agent.setModel).toHaveBeenCalledWith(instance);
 });
 
 test("modified Enter sends what is typed; a command given words it takes none of says so", async () => {
@@ -459,4 +461,19 @@ test("the strip's list filters by kind, and a model mention's source turn is its
   await act(() => Promise.resolve());
   expect(screen.getByRole("button", { name: "Go to turn 1" })).toBeTruthy();
   moment.remove();
+});
+
+test.each([
+  ["checking", "Pea is still checking Codex. Try again in a moment."],
+  ["off", "Codex is switched off. Turn it on in Settings."],
+] as const)("a started chat shows the %s status and keeps its text", async (is, messageText) => {
+  const { message, agent } = mount({
+    draft: { text: "Keep this text", attachments: [], context: {} },
+    catalog: { lanes: [{ ...firstLane([firstModel]), state: { is } }] },
+  });
+  expect(await screen.findByText(messageText)).toBeTruthy();
+  if (is === "off") expect(screen.getByRole("button", { name: "Open Settings" })).toBeTruthy();
+  fireEvent.keyDown(message, { key: "Enter" });
+  expect(agent.send).not.toHaveBeenCalled();
+  expect(message.value).toBe("Keep this text");
 });

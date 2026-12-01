@@ -1,3 +1,4 @@
+import { engineDetail } from "#/host/agent-lanes";
 import {
   type AgentHandle,
   type AssetPort,
@@ -152,7 +153,7 @@ export function createComposer(deps: {
     }
   };
   const requireAccepted = <A>(outcome: { ok: true; value: A } | { ok: false; detail: string }) => {
-    if (!outcome.ok) throw Error(outcome.detail);
+    if (!outcome.ok) throw Error(engineDetail(outcome.detail));
     return outcome.value;
   };
   const patch = (key: DraftKey, slot: Slot, value: Partial<Omit<Editor, "revision">>) =>
@@ -174,7 +175,9 @@ export function createComposer(deps: {
         if (!view(key).canChooseModel) return;
         if ("local" in key) {
           patch(key, slot, { model: intent.choice });
-          return;
+          return run(slot, "pending", async () => {
+            requireAccepted(await deps.agent.setModel(intent.choice));
+          });
         }
         return run(slot, "pending", async () => {
           const { model, options } = intent.choice;

@@ -22,13 +22,14 @@ import { assetCount, CaptureStrip, referModel, threadAssets } from "./capture-st
 import { useComposerCommands, type ComposerCommand } from "./composer-commands";
 import { ContextGauge, contextReading, SubagentGauge, subagentWord } from "./composer-gauges";
 import {
-  LaneRepair,
   PICKER_RUNG,
   ProviderControl,
   traitRungs,
   traitWord,
   useComposerModels,
 } from "./composer-provider";
+import { LaneRepair } from "#/machine/provider-repair";
+import { laneRefusal as engineRefusal, retiredEngineDetail } from "#/host/agent-lanes";
 import { DocumentProposalHead } from "./proposal-head";
 import { useComposerMentions } from "./composer-mentions";
 import { chatReading, type ChatReadingHandle } from "./owner-ports";
@@ -53,7 +54,7 @@ export function ComposerDrawing({
   messages,
   remote,
   draft: isNew,
-  onOpenSetup,
+  onNewChat,
   prompt,
   openSession,
 }: {
@@ -63,7 +64,7 @@ export function ComposerDrawing({
   messages?: ChatMessage[];
   remote: boolean;
   draft: boolean;
-  onOpenSetup?: () => void;
+  onNewChat?: () => void;
   prompt?: string;
   openSession: (ref: SessionRef) => void;
 }) {
@@ -112,19 +113,18 @@ export function ComposerDrawing({
     });
   };
   const models = useComposerModels(session, isNew, editor.model);
-  const laneState = models.lane?.state;
+  const retired = !isNew && session && models.status === "ready" && !models.lane;
   const laneRefusal =
-    laneState?.is === "needs"
-      ? laneState.what
-      : !isNew && session && models.status === "ready" && !models.lane
-        ? "This chat’s lane is no longer available. Start a new chat to continue."
-        : isNew
-          ? models.defaultModel
-            ? undefined
-            : "Choose a model before starting a thread."
-          : models.status === "ready" && !models.selected
-            ? "This model is no longer offered."
-            : undefined;
+    (models.lane && engineRefusal(models.lane)) ??
+    (retired
+      ? retiredEngineDetail
+      : isNew
+        ? models.defaultModel
+          ? undefined
+          : "Choose a model before starting a chat."
+        : models.status === "ready" && !models.selected
+          ? "This model is no longer offered."
+          : undefined);
   const children = session?.children ?? [];
   const attachRefusal = !remote
     ? "Fixture: nothing here reaches a host"
@@ -250,7 +250,7 @@ export function ComposerDrawing({
           {
             name: "engine" as const,
             word: lane.label,
-            what: "Lane for your next message",
+            what: "Engine for your next message",
           },
         ]
       : []),
@@ -298,11 +298,11 @@ export function ComposerDrawing({
               {remote && laneRefusal && !isNew ? (
                 <div className="flex items-center justify-between gap-2" role="status">
                   <span className="t-small text-ink-2">{laneRefusal}</span>
-                  {lane?.state.is === "needs" ? (
+                  {lane ? (
                     <LaneRepair lane={lane} />
-                  ) : onOpenSetup ? (
-                    <Button kind="quiet" label="Open setup" onClick={onOpenSetup}>
-                      Open setup
+                  ) : retired && onNewChat ? (
+                    <Button kind="quiet" label="New chat" onClick={onNewChat}>
+                      New chat
                     </Button>
                   ) : null}
                 </div>

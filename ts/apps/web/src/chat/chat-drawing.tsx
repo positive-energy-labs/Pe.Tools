@@ -195,7 +195,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
                 messages={switching ? undefined : messages}
                 remote={remote}
                 draft={!ref}
-                onOpenSetup={() => open()}
+                onNewChat={() => open()}
                 openSession={open}
                 prompt={typeof prompt === "string" ? prompt : undefined}
               />

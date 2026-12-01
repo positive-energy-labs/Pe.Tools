@@ -1362,3 +1362,32 @@ test("setup draws the host's missing-engine sentence and install action", () => 
   expect(view.getByText("Codex is missing from this machine.")).toBeTruthy();
   expect(view.getByRole("button", { name: "Install engine" })).toBeTruthy();
 });
+
+test("setup shows both repair actions with the armed engine first", () => {
+  const other: Lane = {
+    ...readyLane,
+    id: LaneId.make("other"),
+    engine: "claude",
+    label: "Claude with your key",
+    state: { is: "needs", act: "add-key", what: "Add your Claude API key." },
+  };
+  const first: Lane = {
+    ...readyLane,
+    label: "Codex subscription",
+    state: { is: "needs", act: "sign-in", what: "Sign in to Codex." },
+  };
+  const snapshot = makeSnapshot([makeProvider({ installed: true })]);
+  const view = render(
+    <PeaSetupFrame
+      snapshot={snapshot}
+      lanes={[other, first]}
+      disabled={false}
+      apply={async () => snapshot}
+      refresh={async () => snapshot}
+    />,
+  );
+  const rows = view.getByRole("group", { name: "Engines that need attention" });
+  expect(rows.textContent).toMatch(/Sign in to Codex.*Add your Claude API key/);
+  expect(view.getByRole("button", { name: "Sign in" })).toBeTruthy();
+  expect(view.getByRole("button", { name: "Add API key" })).toBeTruthy();
+});

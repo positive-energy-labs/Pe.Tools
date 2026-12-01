@@ -13,57 +13,11 @@ import { ShedWords } from "@pe/kit/lang/shed-words";
 import { Button } from "@pe/kit/lang/button";
 import { ProviderMark } from "#/components/lang/provider-mark";
 import { previousOf } from "#/host/resource-state";
-import { providerSettingsDestination, settingsDestination } from "#/machine/model";
+import { settingsDestination } from "#/machine/model";
 import { useDestination } from "#/navigation/state";
 
-import { applyAgentSettingsAct } from "#/machine/agent-settings";
-import { laneActLabel } from "#/machine/provider-model";
-import { useLaneReading } from "#/host/agent-lanes";
-
-export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () => void }) {
-  const go = useDestination();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  if (lane.state.is !== "needs") return null;
-  const { act } = lane.state;
-  const repair = async () => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      if (act === "check-again" || act === "install" || act === "sign-in")
-        await applyAgentSettingsAct({ kind: act, instanceId: lane.id });
-      if (act !== "check-again") {
-        onNavigate?.();
-        go(providerSettingsDestination(lane.id));
-      }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not complete the engine action.");
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <span
-      className="flex flex-col items-start"
-      onClick={(event) => event.stopPropagation()}
-      onKeyDown={(event) => event.stopPropagation()}
-    >
-      <Button
-        kind="quiet"
-        label={laneActLabel[act]}
-        refusal={busy ? "Working" : undefined}
-        onClick={() => void repair()}
-      >
-        {laneActLabel[act]}
-      </Button>
-      {error ? (
-        <span role="alert" className="t-small">
-          {error}
-        </span>
-      ) : null}
-    </span>
-  );
-}
+import { LaneRepair } from "#/machine/provider-repair";
+import { laneRefusal, useLaneReading } from "#/host/agent-lanes";
 
 type ReadyLane = Lane & { state: Extract<Lane["state"], { is: "ready" }> };
 
@@ -80,7 +34,7 @@ export function useComposerModels(
 ) {
   const reading = useLaneReading();
   const catalog = previousOf(reading);
-  const failure = "The engine lanes could not be read";
+  const failure = "Engine choices could not be read";
   const { items: lanes, status } = listOf(
     reading.state === "ready" && !catalog ? { state: "failed", message: failure } : reading,
     (value) => value?.lanes ?? [],
@@ -197,7 +151,7 @@ export function ProviderControl({
   const wordOf = (model: Model) => modelWord(model.label, lane?.engine ?? "");
   const rungs = traitRungs(selected?.traits);
   const reasoning = traitWord(current, rungs[0]!.trait);
-  const refusal = status !== "ready" ? "Waiting for the engine lanes" : undefined;
+  const refusal = status !== "ready" ? "Waiting for engine choices" : undefined;
   const traitRefusal = selected ? refusal : undefined;
   const offered = new Set(selected?.traits?.map(({ id }) => id));
   const kept = (current?.options ?? []).filter(({ id }) => offered.has(id));
@@ -283,6 +237,7 @@ export function ProviderControl({
           ),
         ]
       : [];
+  const routeLabel = !isNew ? lane?.label : undefined;
   const words = selected ? [wordOf(selected), reasoning].filter(Boolean).join(" ") : undefined;
   return (
     <ListPopup<Hit>
@@ -314,6 +269,7 @@ export function ProviderControl({
             <ShedWords>
               {wordOf(selected)}
               {reasoning ? <span className="text-ink-2">{reasoning}</span> : null}
+              {routeLabel ? <span className="text-ink-2">{routeLabel}</span> : null}
             </ShedWords>
           ) : null}
         </>
@@ -348,19 +304,9 @@ export function ProviderControl({
           ? hit.lane.state.is === "ready"
             ? {}
             : {
-                refusal:
-                  hit.lane.state.is === "needs"
-                    ? hit.lane.state.what
-                    : hit.lane.state.is === "checking"
-                      ? "Checking engine status."
-                      : "Engine is disabled.",
+                refusal: laneRefusal(hit.lane),
                 lines: 2,
-                sub:
-                  hit.lane.state.is === "needs"
-                    ? hit.lane.state.what
-                    : hit.lane.state.is === "checking"
-                      ? "Checking engine status."
-                      : "Engine is disabled.",
+                sub: laneRefusal(hit.lane),
                 persistentActions: true,
                 actions: <LaneRepair lane={hit.lane} onNavigate={() => onOpenChange(false)} />,
               }

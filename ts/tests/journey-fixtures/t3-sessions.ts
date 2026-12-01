@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { delimiter, dirname, join } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 import { Effect, Schedule } from "effect";
 import { stateRoot, stateTree } from "../../packages/host-contracts/src/service-identity.ts";
 import { connectT3 } from "../../apps/host/src/engine/rpc.ts";
@@ -14,9 +16,11 @@ import {
   fixtureProvider,
 } from "../../apps/host/tests/fixtures/t3-engine/provider.ts";
 
+export const retiredFixtureThread = "cac00000-0000-4000-8000-000000000004";
+
 export async function seedT3Sessions(
   home: string,
-  sessions: readonly { id: string; title: string; prompt?: string }[],
+  sessions: readonly { id: string; title: string; prompt?: string; retired?: boolean }[],
 ) {
   const machine = stateTree(stateRoot("dev", home, home));
   const provider = await fixtureProvider(home, "codex");
@@ -24,11 +28,47 @@ export async function seedT3Sessions(
     ...provider.env,
     PATH: [dirname(provider.binaryPath), process.env.PATH].join(delimiter),
   };
+  if (sessions.some(({ retired }) => retired)) {
+    const fixtureScript = providerEnv.PE_TEST_CODEX_SCRIPT;
+    const modules = pathToFileURL(
+      join(dirname(fixtureScript), "../../../node_modules/@modelcontextprotocol/client/dist/"),
+    ).href.replace(/\/$/, "");
+    const instrumented = (await readFile(fixtureScript, "utf8"))
+      .replace('"@modelcontextprotocol/client"', JSON.stringify(`${modules}/index.mjs`))
+      .replace('"@modelcontextprotocol/client/stdio"', JSON.stringify(`${modules}/stdio.mjs`))
+      .replace(
+        '    case "account/read":',
+        `    case "account/read":
+      if (existsSync(join(process.env.PE_TEST_CODEX_ROOT, "slow-provider-probe")))
+        await delay(6500);`,
+      );
+    const script = join(home, "fixture-codex-review.mjs");
+    await writeFile(
+      script,
+      `import { existsSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+${instrumented}`,
+    );
+    providerEnv.PE_TEST_CODEX_SCRIPT = script;
+  }
   const views = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const sidecar = yield* startSidecar(join(machine.state, "t3"), providerEnv);
         const rpc = yield* connectT3(sidecar);
+        if (sessions.some(({ retired }) => retired)) {
+          yield* rpc.settings.updateSettings({
+            patch: {},
+            providerInstanceMutation: {
+              operation: "upsert",
+              instanceId: "codex",
+              instance: {
+                driver: "codex",
+                config: { binaryPath: provider.binaryPath, setupMode: "existing" },
+              },
+            },
+          });
+        }
         yield* rpc.settings.updateSettings({
           patch: {},
           providerInstanceMutation: {
@@ -64,7 +104,7 @@ export async function seedT3Sessions(
         yield* Effect.sync(() =>
           writeState(defaultLaneKind.in(machine), JSON.stringify(fixtureChoice)),
         );
-        return yield* Effect.forEach(sessions, ({ id, title, prompt }) =>
+        return yield* Effect.forEach(sessions, ({ id, title, prompt, retired }) =>
           Effect.gen(function* () {
             const launched = yield* rpc["orchestration.launchThread"]({
               commandId: randomUUID(),
@@ -72,14 +112,17 @@ export async function seedT3Sessions(
               projectId: project.id,
               title,
               generateTitle: false,
-              modelSelection: fixtureModel,
+              modelSelection: retired ? { ...fixtureModel, instanceId: "codex" } : fixtureModel,
               runtimeMode: "full-access",
               interactionMode: "default",
               workspaceStrategy: { type: "root" },
               ...(prompt ? { initialMessage: { text: prompt, attachments: [] } } : {}),
             });
             if (!prompt)
-              return new ThreadView(launched.projection).snapshot(undefined, fixtureLanes[0].lane);
+              return new ThreadView(launched.projection).snapshot(
+                undefined,
+                retired ? undefined : fixtureLanes[0].lane,
+              );
             return yield* rpc["orchestration.getThreadProjection"]({ threadId: id }).pipe(
               Effect.map((projection) =>
                 new ThreadView(projection).snapshot(undefined, fixtureLanes[0].lane),

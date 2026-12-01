@@ -138,7 +138,7 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
   const placeId = "cac00000-0000-4000-8000-000000000011";
   const placeUrl = `${workUrl}&contextRadiusFt=${encodeURIComponent(retainedPage)}`;
   const unsavedUrl = `/fans?target=${encodeURIComponent(UNSAVED_REF)}`;
-  const { seedT3Sessions } = await import("./t3-sessions.ts");
+  const { seedT3Sessions, retiredFixtureThread } = await import("./t3-sessions.ts");
   const { views, providerEnv } = await seedT3Sessions(home, [
     {
       id: CONVERSATION_THREADS.office,
@@ -147,6 +147,9 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
     },
     { id: CONVERSATION_THREADS.empty, title: "Conversation without Work" },
     { id: CONVERSATION_THREADS.unsaved, title: "Inspect unsaved design" },
+    ...(process.env.PE_LANES_REVIEW_SHOTS
+      ? [{ id: retiredFixtureThread, title: "Earlier Codex chat", retired: true }]
+      : []),
   ]);
   const office = views.find(({ ref }) => ref === CONVERSATION_THREADS.office);
   const run = office?.runs.find(({ phase }) => phase === "completed");
