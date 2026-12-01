@@ -215,18 +215,31 @@ test("old-format admission is discarded and an independently running installer b
         installerActive: () => installedUpdaterActive(f.dir),
       },
     );
+    const oldRequest = crypto.randomUUID();
     await writeFile(
       f.path,
-      JSON.stringify({ requestId: crypto.randomUUID(), planId: plan.planId, automatic: false }),
+      JSON.stringify({
+        requestId: oldRequest,
+        planId: plan.planId,
+        admittedAtUtc: new Date(clock).toISOString(),
+        receiptObservedAtUtc: new Date(clock).toISOString(),
+        receipt: receipt(oldRequest),
+        receiptError: null,
+        candidate: plan.latest,
+        automatic: false,
+        discardedAtUtc: null,
+      }),
     );
-    await reader.refresh();
+    expect((await reader.refresh()).lifecycle.state).toBe("idle");
     await expect(reader.apply(plan.planId, "web")).rejects.toThrow(
       "A Pe.Tools installer is still running.",
     );
     expect(f.calls).toHaveLength(0);
     child.kill();
     await exited;
-    expect((await reader.apply(plan.planId, "web")).requestId).toBeTruthy();
+    const admitted = await reader.apply(plan.planId, "web");
+    expect(admitted.requestId).toBeTruthy();
+    expect(admitted.requestId).not.toBe(oldRequest);
     expect(f.calls.filter(({ args }) => args[1] === "apply")).toHaveLength(1);
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill();
@@ -234,6 +247,39 @@ test("old-format admission is discarded and an independently running installer b
     await f.close();
   }
 }, 25_000);
+
+test("a stalled installer releases the app at its deadline while live evidence prevents another install", async () => {
+  const f = await fixture();
+  let clock = Date.now();
+  let installerActive = false;
+  const now = () => new Date(clock).toISOString();
+  const reader = f.make(
+    async (args, detached) => {
+      const result = await f.run(args, detached);
+      if (!detached) return result;
+      const active = {
+        ...(result.result as UpdateReceipt),
+        stub: { pid: 1234, processStartUtc: now() },
+      };
+      f.confirm(active);
+      return envelope(active, 4);
+    },
+    { now, installerActive: async () => installerActive },
+  );
+  try {
+    await reader.refresh();
+    const applied = await reader.apply(plan.planId);
+    expect(applied.lifecycle.state).toBe("handing-off");
+    installerActive = true;
+    clock += 15 * 60_000;
+    expect(reader.current().lifecycle.state).toBe("unknown");
+    await expect(reader.apply(crypto.randomUUID())).rejects.toThrow(
+      "A Pe.Tools installer is still running.",
+    );
+  } finally {
+    await f.close();
+  }
+});
 
 test("installer success retains both document reopen and app restart failures", async () => {
   const f = await fixture();
@@ -433,6 +479,43 @@ test("GET carries the full validated plan, POST returns persisted request and re
   }
 });
 
+test("Recheck publishes a fresh plan without waiting for the Machine census", async () => {
+  const f = await fixture();
+  const refreshedPlan = { ...plan, planId: crypto.randomUUID() };
+  const run = vi
+    .fn<UpdateRunner>()
+    .mockResolvedValueOnce(envelope(plan))
+    .mockResolvedValueOnce(envelope(refreshedPlan));
+  const reader = f.make(run);
+  const updated = vi.fn();
+  const unsubscribe = reader.observe(updated);
+  const web = HttpRouter.toWebHandler(
+    updateRoutes.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Layer.succeed(UpdateReader, reader),
+          Layer.succeed(HostLifecycle, await hostLifecycle()),
+        ),
+      ),
+    ),
+    { disableLogger: true },
+  );
+  try {
+    await reader.refresh();
+    updated.mockClear();
+    const response = await web.handler(
+      new Request("http://host/host/update?recheck=1"),
+      Context.empty() as never,
+    );
+    expect((await response.json()).plan.planId).toBe(refreshedPlan.planId);
+    expect(updated).toHaveBeenCalledWith(expect.objectContaining({ plan: refreshedPlan }));
+  } finally {
+    unsubscribe();
+    await web.dispose();
+    await f.close();
+  }
+});
+
 test("lost acknowledgement recovers exactly the admitted id and never applies twice", async () => {
   const f = await fixture();
   try {
@@ -539,6 +622,7 @@ test("admission publishes before the SDK runs, and a successor does not repeat h
   const stop = reader.observe(({ lifecycle }) => phases.push(lifecycle.state));
   try {
     await reader.refresh();
+    phases.length = 0;
     const applying = reader.apply(plan.planId, "pwa");
     await expect(reader.apply("d8125ca6-8a92-4668-a43c-6176d8849f5c", "tray")).rejects.toThrow(
       "Another update is already in progress.",

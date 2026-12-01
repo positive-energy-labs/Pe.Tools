@@ -429,7 +429,8 @@ export function createUpdateReader(options: {
           : Promise.resolve(),
         applying ? Promise.resolve() : recover(),
       ]);
-      return current();
+      // An explicit Recheck reaches every observer even while the Machine census is busy.
+      return checkFeed ? publish() : current();
     })().finally(() => {
       refreshing = undefined;
     });
