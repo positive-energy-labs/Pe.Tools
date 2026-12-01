@@ -848,29 +848,10 @@ effectTest(
           yield* engine.settings.updateSettings({
             patch: { textGenerationModelSelection: fixtureModel },
           });
-          const project = yield* rpc["projects.mutate"]({
-            type: "project.create",
-            projectId: "maintenance-only-project",
-            commandId: crypto.randomUUID(),
-            title: "Maintenance fixture",
-            workspaceRoot: join(dirname(binaryPath), "maintenance"),
-            createWorkspaceRootIfMissing: true,
-          });
-          const compact = yield* rpc["orchestration.launchThread"]({
-            commandId: crypto.randomUUID(),
-            projectId: project.id,
-            title: "/compact",
-            generateTitle: false,
-            modelSelection: fixtureModel,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            workspaceStrategy: { type: "root" },
-            initialMessage: { text: "/compact", attachments: [] },
-          });
-          yield* waitView(engine, compact.threadId, (v) => v.runs.length > 0 && !v.delivery.busy);
-          expect((yield* engine.readSession(compact.threadId)).title).toBe("/compact");
-          yield* sendFixture(engine, "Ordinary follow-up", compact.threadId);
-          yield* waitView(engine, compact.threadId, (v) => v.title === "Duct sizing summary");
+          const compact = yield* sendFixture(engine, "/compact");
+          expect((yield* settledFixture(engine, compact)).title).toBe("/compact");
+          yield* sendFixture(engine, "Ordinary follow-up", compact.thread);
+          yield* waitView(engine, compact.thread, (v) => v.title === "Duct sizing summary");
         }),
       ),
     ),
