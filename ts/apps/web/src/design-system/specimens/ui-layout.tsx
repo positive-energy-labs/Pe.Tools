@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Pane, PaneSplit, paneRecipe } from "@pe/kit/lang/pane";
-import { paneSplitRecipe, type PaneAct, type PaneSide } from "@pe/kit/lang/pane-resize";
+import { paneSplitRecipe, type PaneSide, type PaneSlots } from "@pe/kit/lang/pane-resize";
 import { Plus } from "lucide-react";
 import { Switch, switchRecipe } from "@pe/kit/lang/switch";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@pe/kit/lang/tooltip";
@@ -10,9 +10,12 @@ import { RecipeGrid, SpecimenFrame } from "./recipe-grid";
 
 export function UiLayoutSpecimens() {
   const [collapsed, onCollapsedChange] = useState<PaneSide | null>("end");
-  const [actFolded, setActFolded] = useState<PaneSide | null>(null);
+  const [slotsFolded, setSlotsFolded] = useState<PaneSide | null>(null);
   const [made, setMade] = useState(0);
-  const act: PaneAct = { label: "New note", icon: Plus, press: () => setMade((n) => n + 1) };
+  const slots: PaneSlots = {
+    head: [{ label: "New note", icon: Plus, press: () => setMade((n) => n + 1) }],
+    foot: [{ label: "Clear", press: () => setMade(0) }],
+  };
   return (
     <>
       <SpecimenFrame name="Surface" importPath="@pe/kit/lang/surface">
@@ -83,13 +86,13 @@ export function UiLayoutSpecimens() {
           />
         </div>
       </SpecimenFrame>
-      <SpecimenFrame name="Pane act" importPath="@pe/kit/lang/pane-resize">
+      <SpecimenFrame name="Pane slots" importPath="@pe/kit/lang/pane-resize">
         <div className="h-40 w-96">
           <PaneSplit
             axis="horizontal"
             start={
-              <Pane title="Notes" act={act}>
-                Fold me: the act stays at the lip's foot
+              <Pane title="Notes" slots={slots}>
+                Fold me: the head and foot stay on the lip
               </Pane>
             }
             end={<Pane title="Note">{`${made} made`}</Pane>}
@@ -98,9 +101,9 @@ export function UiLayoutSpecimens() {
               defaultSize: 160,
               minSize: 120,
               collapse: {
-                collapsed: actFolded,
-                onCollapsedChange: setActFolded,
-                start: { title: "Notes", act },
+                collapsed: slotsFolded,
+                onCollapsedChange: setSlotsFolded,
+                start: { title: "Notes", slots },
               },
             }}
           />

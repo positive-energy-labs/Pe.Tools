@@ -64,6 +64,12 @@ function readPose(key: string, initial: Pose = NO_POSE): Entry {
 /** Pointer drags, rail presses and focus land here; the solve renders what results. */
 function dispatchPose(key: string, act: GraphFrameAct, initial?: Pose) {
   const { pose, history } = readPose(key, initial);
+  if (act.kind === "rest") {
+    if (history === NO_HISTORY) return;
+    entries.set(key, { pose, history: NO_HISTORY });
+    for (const listener of listeners) listener();
+    return;
+  }
   const folded = new Set(pose.folded);
   if (act.kind === "focus" && history.focused === act.leaf) return;
   if (act.kind === "fold") folded.add(act.leaf);

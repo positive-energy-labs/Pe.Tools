@@ -26,6 +26,14 @@ import type {
   VerbDecl,
 } from "./typed-route.ts";
 
+/** A browser-only move to an address: it never reaches the host, so it is no verb. */
+export type PaneLink = { label: string; icon: LucideIcon; to: NavigateOptions };
+/** A pane slot holds a verb the route declared (one press, so never a reviewed verb: a review
+ * draws where its plan reads, on the band or in a body) or a link. */
+export type PaneSlotItem<V> =
+  | ({ [K in keyof V]: V[K] extends { plan: object } ? never : K }[keyof V] & string)
+  | PaneLink;
+
 /** What a review says: one sentence, or a sentence over its rows and cells (`presentationSchema` decodes it). */
 export type Presentation =
   | string
@@ -189,13 +197,11 @@ export type Specification<
       read?: Reads[K];
       /** The verbs this pane's body draws. A verb is on the band or in exactly one pane. */
       verbs?: readonly (keyof NoInfer<V> & string)[];
-      /** The pane's one primary act, a move to an address. The kit draws it labelled at the open
-       * pane's foot and as its icon at the folded lip's foot; `reveals` brings that pane into view. */
-      act?: {
-        label: string;
-        icon: LucideIcon;
-        to: NavigateOptions;
-        reveals?: string;
+      /** What the kit draws outside the body, in order: in the pane's head and at its foot, and on
+       * its folded rail. A verb here is placed here, so it is on no band and in no other pane. */
+      slots?: {
+        head?: readonly PaneSlotItem<NoInfer<V>>[];
+        foot?: readonly PaneSlotItem<NoInfer<V>>[];
       };
       bindings?(
         ctx: DrawContext<

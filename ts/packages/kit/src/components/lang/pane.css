@@ -77,19 +77,28 @@
 [data-slot="pane-lip"][data-axis="horizontal"] {
   flex-direction: column;
 }
-/* A pane's primary act (pane-resize.tsx PaneAct) sits across the pane's foot; on a folded lip the
-   same act keeps the same place as its icon alone, the lip's width. */
-[data-slot="pane-act"] {
+/* A pane's slots (pane-resize.tsx PaneSlot): head items in the head's trail, foot items across the
+   pane's foot. A folded lip keeps both in the same places, head above the lip's press and foot
+   below it, each item the lip's thickness. */
+[data-slot="pane-slot"] {
   display: flex;
   flex-shrink: 0;
+  min-width: 0;
+  gap: calc(var(--gutter) / 2);
+}
+[data-slot="pane-slot"][data-at="foot"] {
   padding: calc(var(--gutter) / 2);
 }
-[data-slot="pane-act"] .dl-button {
+[data-slot="pane-slot"][data-at="foot"] > * {
   flex: 1;
   min-width: 0;
 }
-[data-slot="pane-lip"] > [data-slot="pane-act"] {
+[data-slot="pane-lip"] > [data-slot="pane-slot"] {
   padding: 0;
+  gap: 0;
+}
+[data-slot="pane-lip"][data-axis="horizontal"] > [data-slot="pane-slot"] {
+  flex-direction: column;
 }
 .dl-button[data-slot="pane-rail"][data-axis] {
   flex: 1;

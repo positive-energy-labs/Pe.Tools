@@ -18,7 +18,7 @@ function valueRefusal(error: unknown, read: string): string {
     `Value unavailable (${read}): the model reading does not match its contract. Refresh to try again.`,
   );
 }
-import { visibleReads } from "@pe/web-kernel/route/typed-route";
+import { paneVerbs, visibleReads } from "@pe/web-kernel/route/typed-route";
 import {
   applyPatches,
   bindWork,
@@ -1502,7 +1502,7 @@ export function mountTypedRoute(
       placement: () => ({
         band: spec.band,
         panes: Object.fromEntries(
-          Object.entries(spec.panes).map(([id, pane]) => [id, pane.verbs ?? []]),
+          Object.entries(spec.panes).map(([id, pane]) => [id, paneVerbs(pane)]),
         ) as Readonly<Record<string, readonly string[]>>,
       }),
       verb(id: string): VerbHandle {

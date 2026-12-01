@@ -17,7 +17,7 @@ import {
 
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, type LucideIcon } from "lucide-react";
 
-import { Button } from "./button";
+import { Button, type ButtonProps } from "./button";
 import { move, piece } from "./move";
 import { tv } from "../../lib/tv";
 import { TooltipHint } from "./tooltip";
@@ -47,27 +47,59 @@ export function PaneRailTitle({
   );
 }
 
-/** A pane's one primary act, declared once. The open pane draws it labelled across its foot; its
- * folded lip draws the icon at the lip's foot, the same place, so the two drawings cannot drift. */
-export interface PaneAct {
+/** One press a pane draws outside its body. `label` names it everywhere; a press that returns a
+ * promise reports its failure at the control, as any kit button does. */
+export interface PaneItem {
   label: string;
-  icon: LucideIcon;
-  press: () => void;
+  icon?: LucideIcon;
+  press: NonNullable<ButtonProps["onPress"]>;
+  refusal?: string | null;
+  busy?: boolean;
+}
+/** What a pane draws outside its body: in its head and at its foot, in order. */
+export interface PaneSlots {
+  head?: readonly PaneItem[];
+  foot?: readonly PaneItem[];
 }
 
-/** The act at a pane's foot: labelled across an open pane, its icon alone across a lip. */
-export function PaneActPress({ act, folded = false }: { act: PaneAct; folded?: boolean }) {
+/** One slot's items. Open, each is labelled: quiet in the head, framed across the foot. On a
+ * folded rail (`rail`, the rail title's orientation) each is its icon, or its title without one;
+ * the label stays its accessible name and tooltip. */
+export function PaneSlot({
+  at,
+  items,
+  rail,
+}: {
+  at: keyof PaneSlots;
+  items?: readonly PaneItem[];
+  rail?: "horizontal" | "vertical";
+}) {
+  if (!items?.length) return null;
   return (
-    <div data-slot="pane-act">
-      <Button kind="framed" label={act.label} icon={act.icon} onClick={act.press}>
-        {folded ? undefined : act.label}
-      </Button>
+    <div data-slot="pane-slot" data-at={at}>
+      {items.map((item) => (
+        <Button
+          key={item.label}
+          kind={at === "foot" && !rail ? "framed" : "quiet"}
+          label={item.label}
+          icon={item.icon}
+          refusal={item.refusal}
+          busy={item.busy}
+          onPress={item.press}
+        >
+          {!rail ? (
+            item.label
+          ) : item.icon ? undefined : (
+            <PaneRailTitle title={item.label} orientation={rail} />
+          )}
+        </Button>
+      ))}
     </div>
   );
 }
 
-/** What a folded side becomes: its rail, the title under an expand press, and the pane's act at
- * its foot. Nothing else. */
+/** What a folded side becomes: its rail, the title under an expand press, with the pane's head
+ * slot above it and its foot slot below. Nothing else. */
 export interface PaneRail {
   title: string;
   /** Requested sizes under this fold the side; unset, it is the side's floor (`minSize` for the
@@ -77,7 +109,7 @@ export interface PaneRail {
   refusal?: string;
   /** The folded child's id (a pane id or a split id): focus finds the reopened side by it. */
   expands?: string;
-  act?: PaneAct;
+  slots?: PaneSlots;
 }
 
 /** A chevron points the way the seam moves: toward the edge a side goes aside to, or back out. */
@@ -97,7 +129,7 @@ function Lip({
   refusal,
   expands,
   expand,
-}: Omit<PaneRail, "act"> & {
+}: Omit<PaneRail, "slots"> & {
   split?: string;
   side: PaneSide;
   axis: "horizontal" | "vertical";
@@ -638,6 +670,8 @@ export function PaneSplit({
     minimumWidth,
   );
 
+  // A rail's slots run the way its title does: down a side-by-side seam's lip, across a stacked one's.
+  const railTitle = horizontal ? "vertical" : "horizontal";
   const renderSide = (side: PaneSide, child: ReactNode) => {
     const rail = hidden === side;
     const style = horizontal
@@ -651,6 +685,7 @@ export function PaneSplit({
             data-axis={horizontal ? "horizontal" : "vertical"}
             style={style}
           >
+            <PaneSlot at="head" items={railSpec.slots?.head} rail={railTitle} />
             <Lip
               {...railSpec}
               split={id}
@@ -658,7 +693,7 @@ export function PaneSplit({
               axis={horizontal ? "horizontal" : "vertical"}
               expand={() => expand(side)}
             />
-            {railSpec.act && <PaneActPress act={railSpec.act} folded />}
+            <PaneSlot at="foot" items={railSpec.slots?.foot} rail={railTitle} />
           </div>
         )}
         <div

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
- * Threads' one act, New thread, through the route chrome that turns the declaration into a press:
- * from the open pane's foot and from the folded lip, by pointer and by keyboard, it clears the
- * thread from the address and brings Chat into view.
+ * New thread, a link in Threads' head slot, through the route chrome that turns the declaration
+ * into a press: from the open pane's head and from the folded rail, by pointer and by keyboard, it
+ * clears the thread from the address, and the frame returns to rest, which shows Chat.
  */
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -129,7 +129,7 @@ async function mount() {
 
 const chatHidden = () =>
   !!screen.getByRole("region", { name: "Chat", hidden: true }).closest(".hidden");
-const act = (where: HTMLElement) => within(where).getByRole("button", { name: "New thread" });
+const newThread = (where: HTMLElement) => within(where).getByRole("button", { name: "New thread" });
 const lip = () =>
   screen
     .getByRole("button", { name: /expand threads/i })
@@ -145,14 +145,17 @@ async function expectNewThread(router: Awaited<ReturnType<typeof mount>>["router
 }
 
 test.each(["pointer", "keyboard"] as const)(
-  "New thread from the open Threads pane, by %s, clears the thread and reveals Chat",
+  "New thread from the open Threads pane's head, by %s, clears the thread and rests on Chat",
   async (input) => {
     const { router, dispose } = await mount();
     try {
       expect(threadOf(router)).toBe("office");
       fireEvent.click(screen.getByRole("button", { name: /expand threads/i }));
       expect(chatHidden(), "Chat folds while Threads is open in a narrow Pea").toBe(true);
-      const press = act(screen.getByRole("region", { name: "Threads" }));
+      const head = screen
+        .getByRole("region", { name: "Threads" })
+        .querySelector<HTMLElement>("[data-slot=pane-header]")!;
+      const press = newThread(head);
       if (input === "pointer") fireEvent.click(press);
       else {
         press.focus();
@@ -166,12 +169,12 @@ test.each(["pointer", "keyboard"] as const)(
 );
 
 test.each(["pointer", "keyboard"] as const)(
-  "New thread from the folded Threads lip, by %s, clears the thread and keeps Chat in view",
+  "New thread from the folded Threads rail, by %s, clears the thread and keeps Chat in view",
   async (input) => {
     const { router, dispose } = await mount();
     try {
       expect(chatHidden(), "a fresh narrow Pea shows Chat").toBe(false);
-      const press = act(lip());
+      const press = newThread(lip());
       if (input === "pointer") fireEvent.click(press);
       else {
         press.focus();
@@ -184,7 +187,7 @@ test.each(["pointer", "keyboard"] as const)(
   },
 );
 
-test("the tray's idle window has one way to start a thread: Threads' act", async () => {
+test("the tray's idle window has one way to start a thread: Threads' New thread", async () => {
   host.surface = "tray";
   href = "/?fixture=navigation";
   window.history.replaceState({}, "", href);

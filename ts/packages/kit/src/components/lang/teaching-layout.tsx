@@ -3,7 +3,7 @@ import { Pane } from "./pane";
 import {
   PaneSplit,
   type Ground,
-  type PaneAct,
+  type PaneSlots,
   type PaneSide,
   type PaneSolved,
 } from "./pane-resize";
@@ -42,8 +42,8 @@ type Furniture = Pick<
 export type TeachingPaneRender = (body: ReactNode, furniture?: Furniture) => ReactNode;
 type TeachingContent = (pane: TeachingPaneRender) => ReactNode;
 type TeachingLayoutState = {
-  /** Each pane's one primary act by leaf id: drawn at its foot open, and at its lip's foot folded. */
-  acts?: Readonly<Record<string, PaneAct>>;
+  /** Each pane's slots by leaf id: drawn on the open pane, and on its rail folded. */
+  slots?: Readonly<Record<string, PaneSlots>>;
   /** A frame's ground for every split of this tree; nested trees keep the kit's. */
   ground?: Ground;
   resizeReveal?: ComponentProps<typeof PaneSplit>["resizeReveal"];
@@ -201,7 +201,7 @@ export function TeachingLayoutView<const L extends TeachingLayout>({
         <TeachPane value={`${instance}:${node.id}`}>
           <Pane
             {...furniture}
-            act={state.acts?.[node.id]}
+            slots={state.slots?.[node.id]}
             id={node.id}
             title={furniture.title ?? node.label}
             help={node.purpose}
@@ -230,7 +230,7 @@ export function TeachingLayoutView<const L extends TeachingLayout>({
           ...rail,
           title: (side === "start" ? fold?.startTitle : fold?.endTitle) ?? rail.title,
           expands: (side === "start" ? node.start : node.end).id,
-          act: state.acts?.[(side === "start" ? node.start : node.end).id],
+          slots: state.slots?.[(side === "start" ? node.start : node.end).id],
           refusal: choice && side === closed ? refusal : undefined,
         },
       ]),
