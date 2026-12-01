@@ -22,7 +22,7 @@ import { laneRefusal, useLaneReading } from "#/host/agent-lanes";
 
 type ReadyLane = Lane & { state: Extract<Lane["state"], { is: "ready" }> };
 
-export function readyLanes(lanes: readonly Lane[]): readonly ReadyLane[] {
+function readyLanes(lanes: readonly Lane[]): readonly ReadyLane[] {
   return lanes.flatMap((lane) =>
     lane.state.is === "ready" ? [{ ...lane, state: lane.state }] : [],
   );

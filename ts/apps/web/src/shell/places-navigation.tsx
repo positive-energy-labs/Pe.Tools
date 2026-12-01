@@ -134,7 +134,7 @@ const reached = (outcome: Outcome, at: Drawn) =>
 class Refused extends Error {}
 
 /** The path a Place of `route` shows at. */
-export function placePath(route: string) {
+function placePath(route: string) {
   const builtin = routeOf(route);
   return publicRoutes.declaration(route)?.address ?? (builtin ? routeAddress(builtin).path : null);
 }

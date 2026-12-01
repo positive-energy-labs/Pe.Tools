@@ -54,7 +54,7 @@ export function withView(search: URLSearchParams, view: URLSearchParams) {
 }
 
 /** The href a write of `search` lands on: the entry's path and hash, `search`'s query. */
-export function admittedHref(at: { pathname: string; hash: string }, search: URLSearchParams) {
+function admittedHref(at: { pathname: string; hash: string }, search: URLSearchParams) {
   const query = search.toString();
   return `${at.pathname}${query ? `?${query}` : ""}${at.hash}`;
 }

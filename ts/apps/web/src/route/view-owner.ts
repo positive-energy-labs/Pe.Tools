@@ -115,5 +115,3 @@ export function createViewOwner<P>(
     },
   };
 }
-
-export type ViewOwner<P> = ReturnType<typeof createViewOwner<P>>;
