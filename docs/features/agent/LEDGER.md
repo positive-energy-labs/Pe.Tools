@@ -258,6 +258,7 @@ restated here.
 
 ## Owed
 
+- 2026-11-30, the host does not log Settings actions by name. A field export shows the engine's resulting files and errors, never what the person pressed or what Settings showed at each save; the 0.7.34 timeline had to be rebuilt from engine config timestamps (`.artifacts/runs/maddox-export-20261130/REPORT.md`). One host log line per Settings act (act name, lane id, outcome, no values) closes it; the diagnostics pod then carries it for free.
 - 2026-11-28, keyless Claude through Aperture. The pinned T3 sidecar reports Pea Claude unauthenticated with only the gateway URL (`.artifacts/accept/s12-credentials/ev/gateway-applied.json`, 2026-11-28). Claude needs its own subscription or personal key until the harness accepts the keyless route. A placeholder would reach Anthropic as a caller key.
 - 2026-11-28, Codex first-run setup on an API-key or gateway route. T3 v0.1.13 offers installation only in managed mode. Pea needs its own installer for existing mode on a machine without a T3-installed or local Codex executable.
 
