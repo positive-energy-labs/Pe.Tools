@@ -462,10 +462,12 @@ export const RevitBridgeLive = Layer.effect(
               docTitle: registration.state.activeDocumentTitle ?? null,
               documents: rosterKeys(yield* Ref.get(session.state)),
             });
+            // Any change the shared comparison sees, including a new active document; an identical roster is only `connected`.
             if (
               replacementRosterChange &&
               (replacementRosterChange.closedDocuments.length ||
-                replacementRosterChange.openedDocuments.length)
+                replacementRosterChange.openedDocuments.length ||
+                replacementRosterChange.docChanged)
             )
               yield* emit(replacementRosterChange);
             // Re-adoption: a request inFlight lists is still held, because the carried-over session

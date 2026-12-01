@@ -95,11 +95,13 @@ effectTest("a reconnect after a drop never resets or reuses the bridge epoch", (
   }).pipe(Effect.provide(logs.layer));
 });
 
-for (const changed of [false, true]) {
+for (const changed of ["none", "documents", "active"] as const) {
   effectTest(
-    changed
+    changed === "documents"
       ? "a replacement registration publishes closed and opened document lifetimes"
-      : "an unchanged replacement roster emits only connected and leaves Page admission alone",
+      : changed === "active"
+        ? "a replacement registration that switches the active document publishes the change"
+        : "an unchanged replacement roster emits only connected and leaves Page admission alone",
     () =>
       Effect.gen(function* () {
         const bridge = yield* RevitBridge;
@@ -108,22 +110,31 @@ for (const changed of [false, true]) {
           Effect.sync(() => bridge.subscribe((event) => events.push(event))),
           (release) => Effect.sync(release),
         );
-        const first = yield* connectTestBridge();
+        const first = yield* connectTestBridge(
+          42,
+          {},
+          { activeDocumentKey: fixtureDocumentKey("C:/model.rvt") },
+        );
         const [closed, kept] = first.openDocuments;
         const opened = { ...closed!, key: fixtureDocumentKey("new-opening") };
         const replacement = yield* connectTestBridge(
           42,
           {},
           {
-            openDocuments: changed ? [kept!, opened] : [kept!, closed!],
+            openDocuments: changed === "documents" ? [kept!, opened] : [kept!, closed!],
+            // review-catalog-fast-9 #1: the same open documents, but Revit switched to the other one meanwhile.
+            activeDocumentKey:
+              changed === "active" ? kept!.key : fixtureDocumentKey("C:/model.rvt"),
           },
         );
         expect(replacement.target.session).toBe(first.target.session);
         yield* turns();
         expect(events.map(({ kind }) => kind)).toEqual(
-          changed ? ["connected", "connected", "state-sync"] : ["connected", "connected"],
+          changed === "none"
+            ? ["connected", "connected"]
+            : ["connected", "connected", "state-sync"],
         );
-        if (changed) {
+        if (changed === "documents") {
           expect(events[2]).toMatchObject({
             sessionId: first.target.session,
             documents: [kept!.key, opened.key],
@@ -131,6 +142,12 @@ for (const changed of [false, true]) {
             openedDocuments: [opened.key],
           });
         }
+        if (changed === "active")
+          expect(events[2]).toMatchObject({
+            sessionId: first.target.session,
+            docChanged: true,
+            closedDocuments: [],
+          });
       }).pipe(
         Effect.provide(
           RevitBridgeLive.pipe(Layer.provide(Layer.succeed(RevitProcessAlive, () => true))),
