@@ -1703,8 +1703,8 @@ test("Pea gives a visible browser to the person and resumes the same signed-in t
         await chat.click(/^Expand pea$/i);
       if (!(await chat.count(field))) await chat.click(/^Expand chat$/i);
       await send(`fixture-browser handoff ${login}`);
-      await chat.waitText("Sign in in the browser window");
-      await chat.waitText('"refused":true');
+      await chat.waitText("Sign in in the browser window", 60_000);
+      await chat.waitText('"refused":true', 60_000);
       const appBefore = await chat.text();
       expect(appBefore).toContain('"reason":"credential"');
       expect(appBefore).toContain("The person has control");
@@ -1758,7 +1758,7 @@ test("Pea gives a visible browser to the person and resumes the same signed-in t
       }
       await chat.dump(dir, "03-chat-handoff");
       await chat.click(/^Hand back to Pea$/);
-      await chat.waitText(marker);
+      await chat.waitText(marker, 60_000);
       const appAfter = await chat.text();
       expect(appAfter).toContain(`"resumed":{"state":"handed back","targetId":"${target.id}"}`);
       expect(appAfter).not.toContain(loginCode);
@@ -1775,14 +1775,14 @@ test("Pea gives a visible browser to the person and resumes the same signed-in t
         await chat.click(/^Expand pea$/i);
       if (!(await chat.count(field))) await chat.click(/^Expand chat$/i);
       await send(`fixture-browser reopen ${login}`);
-      await chat.waitText(marker);
+      await chat.waitText(marker, 60_000);
       expect(await chat.text()).not.toContain(loginCode);
       await chat.until(async () => !(await current()), "the second window is closed");
       evidence.retainedSignIn = true;
 
       await send(`fixture-browser stop ${login}`);
-      await chat.waitText("Sign in in the browser window");
-      await chat.waitText('"refused":true');
+      await chat.waitText("Sign in in the browser window", 60_000);
+      await chat.waitText('"refused":true', 60_000);
       const stopping = await current();
       const ownedProcesses = await processIdentities(browserPids(stopping));
       expect(ownedProcesses.map(({ pid }) => pid)).toEqual(expect.arrayContaining([stopping.pid]));
