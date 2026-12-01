@@ -1682,9 +1682,11 @@ async function linkJourney() {
       ([root, want]) => {
         for (const e of document.querySelectorAll("[data-e2e-copy]"))
           e.removeAttribute("data-e2e-copy");
-        [...document.querySelectorAll(`${root} code[role="button"]`)]
-          .find((c) => c.textContent?.trim() === want)
-          ?.setAttribute("data-e2e-copy", "");
+        const found = [...document.querySelectorAll(`${root} code[role="button"]`)].find(
+          (c) => c.textContent?.trim() === want,
+        );
+        found?.setAttribute("data-e2e-copy", "");
+        return Boolean(found);
       },
       [transcript, text] as const,
     );
