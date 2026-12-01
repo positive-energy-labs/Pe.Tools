@@ -5,7 +5,8 @@ using System.Threading.Tasks;
 class FixtureCodex {
     static int Main(string[] args) {
         if (args.Length > 0 && args[0] == "--version") {
-            Console.WriteLine("codex-cli 0.159.0");
+            var version = System.Reflection.Assembly.GetExecutingAssembly().Location + ".fixture-version";
+            Console.WriteLine("codex-cli " + (System.IO.File.Exists(version) ? System.IO.File.ReadAllText(version).Trim() : "0.159.0"));
             return 0;
         }
         int output = Array.IndexOf(args, "--output-last-message");

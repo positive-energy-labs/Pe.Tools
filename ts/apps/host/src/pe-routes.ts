@@ -1556,6 +1556,18 @@ const settingsResponse = Effect.fn("AgentSettingsDoor.respond")(function* (
         const [status, error] = settingsRefusals[problem];
         return Effect.succeed(HttpServerResponse.jsonUnsafe({ error }, { status }));
       },
+      SettingsWriteTimeout: ({ stage }) =>
+        Effect.succeed(
+          HttpServerResponse.jsonUnsafe(
+            {
+              error:
+                stage === "waiting"
+                  ? "Settings are still being saved. Try again shortly."
+                  : "The settings request timed out. Check the current setting and try again.",
+            },
+            { status: stage === "waiting" ? 409 : 504 },
+          ),
+        ),
       // Sidecar errors can include config or credential values. Keep the HTTP response fixed.
       AgentSettingsUnavailable: ({ offline }) =>
         Effect.succeed(

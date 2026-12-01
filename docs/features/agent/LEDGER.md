@@ -11,7 +11,7 @@ restated here.
 
 ## Decided
 
-- 2026-12-01, Pea verifies one executable per engine and uses that reading for all billing setups. Subscription status comes from the shared engine home, and a gateway outage keeps its configured setups visible while withdrawing current model choices.
+- 2026-12-01, Pea applies one verified executable per engine. Codex tries Pe-managed releases newest first, then the T3 copy and PATH, so a verified copy Pea just updated stays selected. A gateway outage withdraws model choices and retains setups while this host has the last good catalog in memory.
 - 2026-12-01, Install, Sign in, Check again and Switch on stay where the person pressed them. Add key and Fix gateway focus the form in the existing compatible Settings tab.
 
 - 2026-11-09, kaitpw's preferred long-term document reader for Pea is LlamaParse, LlamaIndex's hosted cloud API, and its key already exists as `LLAMA_CLOUD_API_KEY` in `ts/.env`. It is blocked because Pea has no way to distribute hosted or keyed services: no auth and no hosted server. LiteParse, local and keyless, is the stand-in. It ships as one top-level tool, `read_document` (`ts/packages/mcps/src/shared/read-document.ts`), beside `read_image` and `revit_docs_fetch`, because its result carries page images that a `pe_read` row cannot. It returns spatial text to locate a value and, with `image: true` and an optional `crop`, a page render to read it, because a text layer drops red strike-throughs and revision clouds (the lesson of an earlier run where an agent read schedules and charts off page crops). Spatial `text` output, not LiteParse's markdown: on the Greenheck ESD-403 submittal the markdown kept only the table's row labels. `family.attach-spec` calls the shared hosted parser; the web `pdf-audit/parse` route was deleted on 2026-11-18.
@@ -276,7 +276,7 @@ restated here.
 
 ## Owed
 
-- 2026-12-01, verify the shared subscription reading after an external sign-out.
+- 2026-12-01, verify external sign-out against the shared subscription reading. Check again and the one-minute poll request a fresh account report. A cold start during a gateway outage can still retire gateway setups because the last good catalog is in memory.
 
 - 2026-12-01, Pea's in-chat message hides the last failed turn's notices whenever the chat's setup now needs something, so a later sign-out can explain an earlier, unrelated failure as a sign-in problem (`ts/apps/web/src/chat/pea-guidance.tsx:67`, `ts/apps/host/src/engine/view.ts:181`). Tie the hiding to the refusal recorded on that turn. From the stage 3 review.
 - 2026-12-01, a withdrawn model is named by its id in Pea's message (“gpt-5.2 is no longer offered by …”): the reading no longer carries its display name.

@@ -11,6 +11,7 @@ import { laneKeyName } from "../t3-provider-homes.ts";
 import generated from "./agent-settings.generated.json" with { type: "json" };
 import type { ProviderRuntime } from "./provider-wire.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
+import { SettingsWriteTimeout, withSettingsWrite } from "./settings-write.ts";
 import { accountNeedsSignIn } from "./lanes.ts";
 
 const instance = Schema.StructWithRest(
@@ -68,6 +69,10 @@ class AgentSettingsUnavailable extends Schema.TaggedError<AgentSettingsUnavailab
 const offline = Schema.is(Schema.Struct({ _tag: Schema.Literal("EngineUnavailable") }));
 const settingsFailure = (operation: "read" | "update") => (cause: unknown) =>
   new AgentSettingsUnavailable({ operation, offline: offline(cause) });
+const updateFailure = (cause: unknown) =>
+  cause instanceof AgentSettingsRefusal || cause instanceof SettingsWriteTimeout
+    ? cause
+    : settingsFailure("update")(cause);
 
 const objectValue = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null && Object.hasOwn(value, key)
@@ -135,7 +140,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
   runtime?: () => ProviderRuntime | undefined,
 ) {
   const spec = yield* Schema.decodeUnknownEffect(agentSettingsSpecSchema)(generated);
-  // T3 replaces the whole instance. Extra provider writes are refused while one reads and saves.
+  // A provider edit waits for the preceding read and write to finish within its deadline.
   const providerWrites = yield* Semaphore.make(1);
   const decodeSettings = Schema.decodeUnknownEffect(serverSettings);
   const settings = Effect.suspend(() => client.getSettings()).pipe(
@@ -392,7 +397,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           { kind: "refresh-provider", instanceId },
           lane.engine === "codex" ? "codex" : "claudeAgent",
         )
-        .pipe(Effect.mapError(settingsFailure("update")));
+        .pipe(Effect.mapError(updateFailure));
       applied();
       return project(yield* settings);
     }
@@ -401,11 +406,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
         return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
       yield* port.inference
         .setKey(entry, act.kind === "set-environment" ? act.value : undefined)
-        .pipe(
-          Effect.mapError((cause) =>
-            cause instanceof AgentSettingsRefusal ? cause : settingsFailure("update")(cause),
-          ),
-        );
+        .pipe(Effect.mapError(updateFailure));
       applied();
       return project(yield* settings);
     }
@@ -482,13 +483,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           yield* checkedField([gatewayField], act);
           if (typeof act.value !== "string")
             return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
-          yield* inference
-            .setGateway(act.value)
-            .pipe(
-              Effect.mapError((cause) =>
-                cause instanceof AgentSettingsRefusal ? cause : settingsFailure("update")(cause),
-              ),
-            );
+          yield* inference.setGateway(act.value).pipe(Effect.mapError(updateFailure));
           forgetSends();
           applied();
           return yield* read();
@@ -498,7 +493,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           (rest, key, index) => ({ [key]: index === path.length - 1 ? act.value : rest }),
           {},
         );
-        const response = yield* update({ patch });
+        const response = yield* withSettingsWrite(providerWrites, update({ patch }));
         applied();
         forgetSends();
         return runtime?.() ? yield* read() : response;
@@ -506,7 +501,8 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
       const port = runtime?.();
       const entry = port?.lanes?.().find(({ lane }) => lane.id === act.instanceId);
       const writes = (entry && port?.providerWrites?.(act, entry)) ?? providerWrites;
-      const result = yield* writes.withPermit(
+      const result = yield* withSettingsWrite(
+        writes,
         mutate(act, applied).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
@@ -519,6 +515,10 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
       return runtime?.() ? yield* read() : result;
     },
     Effect.catchDefect(settingsFailure("update")),
+    Effect.timeoutOrElse({
+      duration: "60 seconds",
+      orElse: () => new SettingsWriteTimeout({ stage: "saving" }),
+    }),
   );
   return {
     read,
@@ -585,9 +585,11 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
                   ? error.offline
                     ? "engine-unavailable"
                     : error.operation
-                  : exit._tag === "Failure"
-                    ? "unexpected"
-                    : undefined,
+                  : error instanceof SettingsWriteTimeout
+                    ? `${error.stage}-timeout`
+                    : exit._tag === "Failure"
+                      ? "unexpected"
+                      : undefined,
           });
         }),
       );

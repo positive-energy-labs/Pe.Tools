@@ -3,6 +3,8 @@ import type { SessionEngine } from "./engine.ts";
 import { makeGatewayModelReader } from "./gateway-models.ts";
 import { openHostEngine } from "./production.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
+import { laneRoute } from "./lanes.ts";
+import type { Lanes } from "@pe/agent-contracts/pea-session";
 
 export type SessionEnginePort = Pick<
   SessionEngine,
@@ -20,6 +22,12 @@ export class EngineUnavailable extends Schema.TaggedError<EngineUnavailable>()(
 
 const error = "The session engine is unavailable.";
 const unavailable = Effect.succeed({ ok: false, refusal: "unavailable", detail: error } as const);
+const checkingLanes: Lanes = {
+  lanes: (["codex", "claude"] as const).map((name) => ({
+    ...laneRoute(name, { gateway: "", credential: "subscription" }).lane,
+    state: { is: "checking" },
+  })),
+};
 
 export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: string) {
   const gatewayModels = yield* makeGatewayModelReader();
@@ -29,7 +37,7 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
   const observers = new Set<(engine: SessionEngine | undefined) => void>();
   yield* Effect.forkScoped(
     Effect.gen(function* () {
-      const engine = yield* openHostEngine(base, gatewayModels);
+      const engine = yield* openHostEngine(base, gatewayModels).pipe(Effect.timeout("60 seconds"));
       ready = engine;
       for (const observe of observers) observe(engine);
       while (true) {
@@ -56,6 +64,7 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
   function observe<A>(
     emit: (value: A | { readonly error: string }) => void,
     attach: (engine: SessionEngine) => () => void,
+    pending?: A,
   ) {
     if (ended) {
       emit({ error });
@@ -65,7 +74,7 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
     const start = (engine: SessionEngine | undefined) => {
       release?.();
       release = engine ? attach(engine) : undefined;
-      if (!engine) emit({ error });
+      if (!engine) emit(!ended && pending !== undefined ? pending : { error });
     };
     observers.add(start);
     start(ready);
@@ -118,7 +127,7 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
     },
     assets: { stage: (input) => Effect.suspend(() => ready?.assets.stage(input) ?? unavailable) },
     observeRoster: (emit) => observe(emit, (owner) => owner.observeRoster(emit)),
-    observeLanes: (emit) => observe(emit, (owner) => owner.observeLanes(emit)),
+    observeLanes: (emit) => observe(emit, (owner) => owner.observeLanes(emit), checkingLanes),
     observeCommands: (id, emit) => observe(emit, (owner) => owner.observeCommands(id, emit)),
     observeSession: (ref, emit) => observe(emit, (owner) => owner.observeSession(ref, emit)),
     readSession: (ref) =>

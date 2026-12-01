@@ -173,11 +173,26 @@ export const machineFacts = (): HomeFacts => ({
 
 export const defaultFirmHome = String.raw`G:\Shared drives\PE Team Folder\04 PE Software Files\Pe.Tools`;
 export type FirmHome = { readonly root: string | null; readonly looked: readonly string[] };
+const firmHomeCandidate = () => toldHome("firm")?.path ?? defaultFirmHome;
+const firmHomePresent = (root: string) =>
+  process.env[testHomeRootVariable] && root === defaultFirmHome
+    ? Promise.resolve(false)
+    : stat(root).then(
+        (info) => info.isDirectory(),
+        () => false,
+      );
 
 /** Settings, else the literal default. The environment path is retained for dev/test isolation. */
 export function firmHome(facts: HomeFacts = machineFacts()): FirmHome {
-  const root = toldHome("firm")?.path ?? defaultFirmHome;
+  const root = firmHomeCandidate();
   return { root: facts.exists(root) ? insideTestRoot(root) : null, looked: [root] };
+}
+
+export async function firmHomeAsync(signal?: AbortSignal): Promise<FirmHome> {
+  const root = firmHomeCandidate();
+  const present = await firmHomePresent(root);
+  signal?.throwIfAborted();
+  return { root: present ? insideTestRoot(root) : null, looked: [root] };
 }
 
 export const noFirmHomeText = (_firm: Pick<FirmHome, "looked">): string =>
@@ -495,17 +510,12 @@ export async function resolveHomes(
   if (!userPath) throw Error("Documents known folder unreadable");
   const user = await check(userPath);
   options.onUser?.(user);
-  const root = toldHome("firm")?.path ?? defaultFirmHome;
+  const root = firmHomeCandidate();
   const present =
     process.env[testHomeRootVariable] && root === defaultFirmHome
       ? false
       : // Any stat failure is "no firm home", as in the sync resolver and the C# twin: a drive that errors is not a firm home.
-        await track(root, () =>
-          stat(root).then(
-            (info) => info.isDirectory(),
-            () => false,
-          ),
-        );
+        await track(root, () => firmHomePresent(root));
   const firm = present ? await check(root) : null;
   const firmReport: FirmHome = { root: firm, looked: [root] };
   options.onFirm?.(firmReport);

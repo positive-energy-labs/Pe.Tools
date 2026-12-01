@@ -24,6 +24,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { mkdir, readFile, writeFile, rename, rm } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import {
   derivedStoreOf,
@@ -313,6 +314,15 @@ function readStored<T>(path: string, schema: z.ZodType<T>, policy: ReadRule): St
   } catch (error) {
     return refuse(path, null, policy, message(error));
   }
+  return decodeStored(path, bytes, schema, policy);
+}
+
+function decodeStored<T>(
+  path: string,
+  bytes: Buffer | null,
+  schema: z.ZodType<T>,
+  policy: ReadRule,
+): StoredRead<T> {
   if (!bytes) return { kind: "missing" };
   try {
     // An editor's byte-order mark is not corruption.
@@ -464,6 +474,28 @@ export function read<T>(
 export function read<T>(file: StoredFile<T, At>): Stored<T> {
   StoredFile.assert(file);
   return settled(readStored(file.path, file.kind.schema, policyOf(file)));
+}
+
+/** Authored files can live on a shared drive. Read their bytes without blocking the caller. */
+export async function readHomeAsync<T>(file: StoredFile<T, "home">, signal?: AbortSignal) {
+  StoredFile.assert(file, ["home"]);
+  const { path, kind } = file;
+  const policy = policyOf(file);
+  for (let attempt = 0; ; attempt++) {
+    let bytes: Buffer;
+    try {
+      bytes = await readFile(path, { signal });
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (errno(error) === "ENOENT") return settled({ kind: "missing" });
+      if (attempt >= 3 || !TRANSIENT.has(errno(error)))
+        return settled(refuse(path, null, policy, message(error)));
+      await delay(25 * 2 ** attempt, undefined, { signal });
+      continue;
+    }
+    signal?.throwIfAborted();
+    return settled(decodeStored(path, bytes, kind.schema, policy));
+  }
 }
 
 /** The one way to write into a home: a compare-and-swap on the hash the writer read (`null`: the file must not exist). */

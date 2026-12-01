@@ -9,6 +9,7 @@ export {
   storedNoticeSchema,
   sha256Hex,
   read,
+  readHomeAsync,
   writeHome,
   writeState,
   setAside,

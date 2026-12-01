@@ -22,22 +22,22 @@ export function AgentSettingsForm({
   disabled?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string>();
   return (
     <section aria-label="Agent defaults">
-      {error ? <OutcomeLine kind="error" label="The setting could not be saved." /> : null}
+      {error ? <OutcomeLine kind="error" label={error} /> : null}
       <SettingsFields
         fields={snapshot.spec.general}
         values={snapshot.values}
         disabled={disabled || busy}
         save={async (act) => {
           setBusy(true);
-          setError(false);
+          setError(undefined);
           try {
             await apply(act);
             return true;
-          } catch {
-            setError(true);
+          } catch (cause) {
+            setError(cause instanceof Error ? cause.message : "The setting could not be saved.");
             return false;
           } finally {
             setBusy(false);

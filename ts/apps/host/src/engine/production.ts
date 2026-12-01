@@ -1,11 +1,19 @@
 import { LaneChoice, LaneIdentity, type Lane, type LaneId } from "@pe/agent-contracts/pea-session";
 import { randomBytes, randomUUID } from "node:crypto";
 import { delimiter, dirname, join, resolve } from "node:path";
-import { Effect, FileSystem, Option, Schema, Semaphore } from "effect";
+import { Clock, Effect, FileSystem, Option, Schema, Semaphore } from "effect";
 import { z } from "zod";
-import { resolveKey } from "@pe/host-contracts/shared-keys";
-import { homeKind, note, read, sha256Hex, stateKind, writeState } from "@pe/host-contracts/kinds";
-import { firmHome } from "@pe/host-contracts/product-paths";
+import { keyForRole, sharedKeysAsync } from "@pe/host-contracts/shared-keys";
+import {
+  homeKind,
+  note,
+  read,
+  readHomeAsync,
+  sha256Hex,
+  stateKind,
+  writeState,
+} from "@pe/host-contracts/kinds";
+import { firmHomeAsync } from "@pe/host-contracts/product-paths";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { T3_CONTEXT_SECRET_VARIABLE } from "@pe/runtime/context";
 import { hostOwnership, hostState } from "../host-ownership.ts";
@@ -25,6 +33,7 @@ import {
 import { withNativeCodexAuth, type ProviderRuntime } from "./provider-wire.ts";
 import { gatewayReference } from "./diagnostic.ts";
 import { makeEngineProgram, programsOnPath } from "./programs.ts";
+import { withSettingsWrite } from "./settings-write.ts";
 
 const providerSettings = Schema.Struct({
   providerInstances: Schema.Record(Schema.String, Schema.JsonObject),
@@ -74,12 +83,14 @@ class InferencePolicyFailure extends Schema.TaggedError<InferencePolicyFailure>(
 ) {}
 
 const inferencePolicy = (machine: ReturnType<typeof hostState>) => ({
-  gateway: () =>
-    Effect.try({
-      try: () => {
+  gateway: (firmRoot?: string | null) =>
+    Effect.tryPromise({
+      try: async (signal) => {
         const override = read(gatewayOverrideKind.in(machine));
-        const root = firmHome().root;
-        const firm = root ? read(firmGatewayKind.in({ root, tier: "firm", machine })) : undefined;
+        const root = firmRoot === undefined ? (await firmHomeAsync(signal)).root : firmRoot;
+        const firm = root
+          ? await readHomeAsync(firmGatewayKind.in({ root, tier: "firm", machine }), signal)
+          : undefined;
         if (
           (override.kind !== "ok" && override.kind !== "missing") ||
           (firm && firm.kind !== "ok" && firm.kind !== "missing")
@@ -259,7 +270,6 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     entry: LaneRoute,
     saved: Schema.JsonObject | undefined,
     key?: string,
-    path = binary(entry.lane.engine),
   ) {
     const { lane, route, instanceId } = entry;
     const identity = identityKind.in(machine, instanceId);
@@ -271,6 +281,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     if (lane.pays === "firm-key") knownFirmSetups.set(lane.id, lane);
     if (key) diagnosticSecrets.add(key);
     const isCodex = lane.engine === "codex";
+    const selected = program(lane.engine);
     const config = gatewayModelConfig(
       {
         ...asObject(saved?.config),
@@ -278,12 +289,12 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
           ? {
               setupMode: "existing",
               homePath: codexHome,
-              binaryPath: path,
+              ...(selected.state === "installed" ? { binaryPath: selected.path } : {}),
               launchArgs: codexLaneArgs(route),
             }
           : {
               homePath: claudeHome,
-              binaryPath: path,
+              ...(selected.state === "installed" ? { binaryPath: selected.path } : {}),
               launchArgs: homes.claudeLaunchArgs(route.gateway),
             }),
       },
@@ -379,7 +390,8 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const pendingRetirements = new Set<string>();
   const reconcileLanes = Effect.fn("InferencePolicy.reconcile")(function* (refreshNew?: LaneId) {
     const { providerInstances, projectSettingsOverrides } = yield* readSettings();
-    const { override, firm } = yield* policy.gateway();
+    const { root: firmRoot } = yield* Effect.promise(firmHomeAsync);
+    const { override, firm } = yield* policy.gateway(firmRoot);
     const preferred = override === "direct" ? "" : override || firm;
     const gateways = [...new Set([preferred, firm].filter(Boolean))];
     for (const address of gatewayCatalogs.keys()) {
@@ -410,6 +422,9 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     });
     const prior = engine.providers.lanes();
     const privateHomes = (yield* fs.exists(sqliteRoot)) ? yield* fs.readDirectory(sqliteRoot) : [];
+    const sharedKeys = yield* Effect.promise((signal) =>
+      sharedKeysAsync(machine, firmRoot, signal),
+    );
     const firmKeys = new Map<string, string>();
     const wanted = [
       ...gatewayLanes.filter(
@@ -432,10 +447,9 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         ({ route }) => route.gateway === preferred && route.credential === "gateway-key",
       ),
       ...engines.flatMap((kind) => {
-        const key = resolveKey(
-          undefined,
+        const key = keyForRole(
+          sharedKeys,
           kind === "codex" ? "openai.api-key" : "anthropic.api-key",
-          machine,
         );
         if ("refused" in key && key.refused !== "no-shared-key") {
           const retained = [...knownFirmSetups.values()].filter(
@@ -462,7 +476,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         const entry = laneRoute(
           kind,
           { gateway: "", credential: "firm-key" },
-          value ? sha256Hex(JSON.stringify([firmHome().root, value])) : undefined,
+          value ? sha256Hex(JSON.stringify([firmRoot, value])) : undefined,
         );
         if (value) {
           firmKeys.set(entry.instanceId, value);
@@ -553,22 +567,30 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     programs[name].verify(
       force,
       (selected, checking, applied) =>
-        providerWrites.withPermit(
+        withSettingsWrite(
+          providerWrites,
           Effect.gen(function* () {
             const routes = engine.providers.lanes();
             const affected = routes.filter(({ lane }) => lane.engine === name);
             if (!affected.length) return applied();
             checking();
             const { providerInstances } = yield* readSettings();
-            for (const route of affected) {
-              if (route.firmKeyUnreadable && !providerInstances[route.instanceId]) continue;
-              yield* configure(
-                route,
-                providerInstances[route.instanceId],
-                undefined,
-                selected.path,
-              );
+            // The pin replaces the whole provider map in one atomic settings write.
+            const updated = { ...providerInstances };
+            let changed = false;
+            for (const { instanceId } of affected) {
+              const instance = providerInstances[instanceId];
+              if (!instance) continue;
+              const config = asObject(instance.config);
+              if (config.binaryPath === selected.path) continue;
+              updated[instanceId] = {
+                ...instance,
+                config: { ...config, binaryPath: selected.path },
+              };
+              changed = true;
             }
+            if (changed)
+              yield* engine.settings.updateSettings({ patch: { providerInstances: updated } });
             const enabled = affected.filter(
               ({ instanceId, missingKey, firmKeyUnreadable }) =>
                 !missingKey &&
@@ -592,7 +614,23 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       concurrency: 2,
     });
   yield* checkPrograms();
-  yield* reconcileLanes();
+  yield* withSettingsWrite(providerWrites, reconcileLanes());
+  let nextAccountCheck = (yield* Clock.currentTimeMillis) + 60_000;
+  const refreshAccounts = Effect.fn("InferencePolicy.refreshAccounts")(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    if (now < nextAccountCheck) return;
+    nextAccountCheck = now + 60_000;
+    const routes = engine.providers.lanes();
+    yield* Effect.forEach(
+      routes.filter(
+        (route) =>
+          program(route.lane.engine).state === "installed" &&
+          subscriptionSource(route, routes) === route.instanceId,
+      ),
+      (route) => refresh(route).pipe(Effect.ignore),
+      { concurrency: 2 },
+    ).pipe(Effect.forkIn(scope));
+  });
   const claudeProviders = yield* withClaudeSetup(
     engine.providers,
     direct("claude").instanceId,
@@ -636,7 +674,10 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   return {
     ...engine,
     reconcile: () =>
-      checkPrograms().pipe(Effect.andThen(providerWrites.withPermit(reconcileLanes()))),
+      checkPrograms().pipe(
+        Effect.andThen(refreshAccounts()),
+        Effect.andThen(withSettingsWrite(providerWrites, reconcileLanes())),
+      ),
     providers: {
       ...providers,
       lanes: engine.providers.lanes,
@@ -663,7 +704,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
               .lanes()
               .find(({ instanceId }) => instanceId === act.instanceId);
             if (entry?.firmKeyUnreadable)
-              yield* providerWrites.withPermit(reconcileLanes(entry.instanceId));
+              yield* withSettingsWrite(providerWrites, reconcileLanes(entry.instanceId));
             return yield* verifyProgram(name, true);
           }).pipe(
             Effect.flatMap((program) => {
@@ -691,7 +732,8 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         gateway: policy.gateway,
         gatewayReading: (address) => Effect.sync(() => gatewayReading(address)),
         setGateway: (value: string) =>
-          providerWrites.withPermit(
+          withSettingsWrite(
+            providerWrites,
             policy.setGateway(value).pipe(Effect.andThen(reconcileLanes())),
           ),
         setKey,

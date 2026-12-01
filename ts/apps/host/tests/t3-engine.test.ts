@@ -6,6 +6,7 @@ import { stateRoot, stateTree } from "@pe/host-contracts/service-identity";
 import * as Ownership from "../src/host-ownership.ts";
 import * as CodexSetup from "../src/engine/codex-setup.ts";
 import { openHostEngine } from "../src/engine/production.ts";
+import { startHostEngine } from "../src/engine/background.ts";
 import { execFile } from "node:child_process";
 import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -692,6 +693,16 @@ effectTest(
         const root = yield* Effect.tryPromise(() => mkdtemp(join(tmpdir(), "pe-lanes-")));
         const { binaryPath, env } = yield* Effect.tryPromise(() => fixtureProvider(root));
         const machine = stateTree(stateRoot("dev", root, root));
+        const fs = yield* FileSystem.FileSystem;
+        const directoryRead = yield* Deferred.make<void>();
+        let stallDirectoryRead = false;
+        const fixtureFs = {
+          ...fs,
+          readDirectory: (path: string, options?: { recursive?: boolean }) =>
+            stallDirectoryRead && path === join(machine.state, "t3", "lane-state")
+              ? Deferred.succeed(directoryRead, undefined).pipe(Effect.andThen(Effect.never))
+              : fs.readDirectory(path, options),
+        } satisfies FileSystem.FileSystem;
         const fingerprint = (value: string) => createHash("sha256").update(value).digest("hex");
         const firmCredential = crypto.randomUUID();
         const firstCredential = crypto.randomUUID();
@@ -700,22 +711,25 @@ effectTest(
         const orphan = laneRoute("codex", { gateway: partial, credential: "subscription" });
         const secondPartial = laneRoute("codex", { gateway: partial, credential: "gateway-key" });
         let failSecondWrite = true;
+        let selectedBinary = binaryPath;
+        let batchFailures = 0;
+        let batchWrites = 0;
         let unreadableFirmKey = false;
         const machineState = vi.spyOn(Ownership, "hostState").mockReturnValue(machine);
         const firmHome = vi
-          .spyOn(ProductPaths, "firmHome")
-          .mockReturnValue({ root: null, looked: [] });
+          .spyOn(ProductPaths, "firmHomeAsync")
+          .mockResolvedValue({ root: null, looked: [] });
         const binary = vi
           .spyOn(CodexSetup, "codexCandidates")
-          .mockReturnValue(Effect.succeed([{ path: binaryPath, source: "path" as const }]));
+          .mockImplementation(() =>
+            Effect.sync(() => [{ path: selectedBinary, source: "path" as const }]),
+          );
         const firmKey = vi
-          .spyOn(SharedKeys, "resolveKey")
-          .mockImplementation((_key, role) =>
-            role === "openai.api-key" && unreadableFirmKey
+          .spyOn(SharedKeys, "sharedKeysAsync")
+          .mockImplementation(async () =>
+            unreadableFirmKey
               ? { refused: "keys-unreadable" }
-              : role === "openai.api-key"
-                ? { value: firmCredential, from: "shared" }
-                : { refused: "no-shared-key" },
+              : { keys: { "openai.api-key": firmCredential } },
           );
         let sidecar: Effect.Success<ReturnType<typeof startSidecar>> | undefined;
         const open = vi.spyOn(Engine, "openEngine").mockImplementation((options) =>
@@ -743,6 +757,13 @@ effectTest(
               settings: {
                 ...engine.settings,
                 updateSettings: (input) => {
+                  if (input.patch.providerInstances) {
+                    batchWrites++;
+                    if (batchFailures > 0) {
+                      batchFailures--;
+                      return new T3SettingsFailure({ operation: "update" });
+                    }
+                  }
                   const mutation = input.providerInstanceMutation;
                   if (failSecondWrite && mutation?.instanceId === secondPartial.instanceId) {
                     failSecondWrite = false;
@@ -773,7 +794,9 @@ effectTest(
             ],
           }),
         );
-        const engine = yield* openHostEngine("http://127.0.0.1", readGateway);
+        const engine = yield* openHostEngine("http://127.0.0.1", readGateway).pipe(
+          Effect.provideService(FileSystem.FileSystem, fixtureFs),
+        );
         expect(readGateway).not.toHaveBeenCalled();
         if (!sidecar || !engine.pid) throw Error("Missing fixture sidecar");
         const pid = engine.pid;
@@ -840,7 +863,6 @@ effectTest(
         expect(
           settings(yield* rpc.settings.getSettings()).providerInstances[firm.id],
         ).toBeDefined();
-        const fs = yield* FileSystem.FileSystem;
         expect(yield* fs.exists(firmPrivateState)).toBe(true);
         unreadableFirmKey = false;
         yield* door.act({ kind: "check-again", instanceId: firm.id });
@@ -849,6 +871,31 @@ effectTest(
           (lane) => lane.engine === "codex" && lane.pays === "personal-key",
         )!;
         expect(personal.state).toEqual({ is: "needs", why: "key-missing" });
+        yield* Effect.gen(function* () {
+          stallDirectoryRead = true;
+          const saving = yield* door
+            .act({ kind: "field", path: ["inferenceGateway"], value: "" })
+            .pipe(Effect.flip, Effect.forkScoped);
+          yield* Deferred.await(directoryRead);
+          const edit = door.act({
+            kind: "enable-provider",
+            instanceId: fixtureChoice.lane,
+            enabled: true,
+          });
+          const waiting = yield* edit.pipe(Effect.flip, Effect.forkScoped);
+          yield* TestClock.adjust("10 seconds");
+          expect(yield* Fiber.join(waiting)).toMatchObject({
+            _tag: "SettingsWriteTimeout",
+            stage: "waiting",
+          });
+          yield* TestClock.adjust("35 seconds");
+          expect(yield* Fiber.join(saving)).toMatchObject({
+            _tag: "SettingsWriteTimeout",
+            stage: "saving",
+          });
+          stallDirectoryRead = false;
+          expect(yield* edit).toBeDefined();
+        }).pipe(Effect.provide(TestClock.layer()));
 
         const draft = (text: string) => ({
           draftRevision: crypto.randomUUID(),
@@ -918,6 +965,45 @@ effectTest(
           run: keep.value.run,
         });
         const routed = withGateway.lanes.find((lane) => lane.pays === "gateway-key")!;
+        const migrated = withGateway.lanes.filter(
+          ({ engine, pays }) => engine === "codex" && pays !== "personal-key",
+        );
+        expect(migrated).toHaveLength(4);
+        const paths = Effect.gen(function* () {
+          const saved = settings(yield* rpc.settings.getSettings()).providerInstances;
+          return migrated.map(
+            ({ id }) =>
+              Schema.decodeUnknownSync(Schema.Struct({ binaryPath: Schema.String }))(
+                saved[id]?.config,
+              ).binaryPath,
+          );
+        });
+        const replacementProgram = yield* Effect.tryPromise(() =>
+          fixtureProvider(root, "next-codex"),
+        );
+        selectedBinary = replacementProgram.binaryPath;
+        batchFailures = 1;
+        yield* engine.reconcile();
+        expect(new Set(yield* paths)).toEqual(new Set([binaryPath]));
+        yield* engine.reconcile();
+        expect(new Set(yield* paths)).toEqual(new Set([replacementProgram.binaryPath]));
+        selectedBinary = binaryPath;
+        batchFailures = 3;
+        for (let failure = 0; failure < 3; failure++) {
+          yield* engine.reconcile();
+          expect(new Set(yield* paths)).toEqual(new Set([replacementProgram.binaryPath]));
+          expect(engine.providers.program?.("codex").state).toBe("failed");
+        }
+        yield* engine.reconcile();
+        expect(new Set(yield* paths)).toEqual(new Set([binaryPath]));
+        expect(batchWrites).toBe(6);
+        yield* lanes(({ lanes }) =>
+          migrated.every(({ id }) => lanes.some((entry) => entry.id === id && ready(entry))),
+        );
+        const firmAfterUpdate = yield* start("lane-evidence", firmChoice);
+        expect(readEvidence(yield* completed(firmAfterUpdate.session))).toMatchObject({
+          key: fingerprint(firmCredential),
+        });
         const gatewayChoice = { lane: routed.id, model: fixtureModel.model };
         const gatewayAnswer = yield* start("lane-evidence", gatewayChoice);
         const routeEvidence = readEvidence(yield* completed(gatewayAnswer.session));
@@ -2417,14 +2503,27 @@ effectTest(
 );
 
 effectTest(
-  "host engine starts without either engine in its private discovery roots",
+  "cold startup publishes checking during a hung lookup in private discovery roots",
   () =>
     TestClock.withLive(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "pe-no-codex-" });
         const machine = vi.spyOn(Ownership, "hostState").mockReturnValue(stateTree(root));
-        const firm = vi.spyOn(ProductPaths, "firmHome").mockReturnValue({ root: null, looked: [] });
+        const firm = vi
+          .spyOn(ProductPaths, "firmHomeAsync")
+          .mockResolvedValue({ root: null, looked: [] });
+        let discoveryAt = 0;
+        const discovery = vi.spyOn(CodexSetup, "codexCandidates").mockReturnValue(
+          Clock.currentTimeMillis.pipe(
+            Effect.tap((now) =>
+              Effect.sync(() => {
+                discoveryAt = now;
+              }),
+            ),
+            Effect.andThen(Effect.never),
+          ),
+        );
         vi.stubEnv("PATH", root);
         vi.stubEnv("USERPROFILE", root);
         vi.stubEnv("HOME", root);
@@ -2433,21 +2532,40 @@ effectTest(
             vi.unstubAllEnvs();
             firm.mockRestore();
             machine.mockRestore();
+            discovery.mockRestore();
           }),
         );
         const spawn = vi.fn(() => Effect.die("Engine startup must not use the scoped spawner"));
-        const engine = yield* openHostEngine("http://127.0.0.1", () =>
-          Effect.die("Unexpected gateway read"),
-        ).pipe(
+        const starting = yield* startHostEngine("http://127.0.0.1").pipe(
           Effect.provideService(
             ChildProcessSpawner.ChildProcessSpawner,
             ChildProcessSpawner.make(spawn),
           ),
         );
-        expect(engine.providers.lanes().map(({ lane }) => lane.engine)).toContain("codex");
-        expect(engine.providers.program?.("codex").state).toBe("missing");
-        expect(engine.providers.program?.("claude").state).toBe("missing");
-        yield* engine.providers.list();
+        const done = yield* Deferred.make<void>();
+        const frames: string[] = [];
+        const started = yield* Clock.currentTimeMillis;
+        const decode = Schema.decodeUnknownSync(Lanes);
+        const release = observeEngine(starting.engine, { kind: "agent-lanes" }, (frame) => {
+          if (frame.kind === "failure") frames.push("failure");
+          if (frame.kind !== "snapshot") return;
+          const codex = decode(frame.value).lanes.find(({ engine }) => engine === "codex");
+          if (!codex) return;
+          frames.push(codex.state.is === "needs" ? codex.state.why : codex.state.is);
+          if (codex.state.is === "needs") Deferred.doneUnsafe(done, Effect.void);
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => release?.()));
+        expect(frames).toEqual(["checking"]);
+        const firstFrameMs = (yield* Clock.currentTimeMillis) - started;
+        yield* Deferred.await(done).pipe(Effect.timeout("50 seconds"));
+        const lookupMs = (yield* Clock.currentTimeMillis) - discoveryAt;
+        expect(frames).toEqual(["checking", "did-not-start"]);
+        expect(firstFrameMs).toBeLessThan(100);
+        expect(lookupMs).toBeGreaterThanOrEqual(8_000);
+        console.info("Cold executable lookup witness", { firstFrameMs, lookupMs, frames });
+        expect(starting.providers()?.program?.("codex").state).toBe("failed");
+        expect(starting.providers()?.program?.("claude").state).toBe("missing");
+        yield* starting.providers()?.list() ?? Effect.void;
         expect(spawn).not.toHaveBeenCalled();
       }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
     ),

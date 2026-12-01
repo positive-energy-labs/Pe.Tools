@@ -5,7 +5,7 @@
  */
 import { z } from "zod";
 import { firmHome, noFirmHomeText } from "./product-paths.ts";
-import { homeKind, read, type StateRoot } from "./kinds.ts";
+import { homeKind, read, readHomeAsync, type StateRoot, type Stored } from "./kinds.ts";
 
 /** Frozen: these are the names a firm writes into `keys.json` (homes freeze shape 9). */
 export const keyRoles = ["openai.api-key", "anthropic.api-key", "llamaparse.api-key"] as const;
@@ -35,19 +35,36 @@ const keysKind = homeKind({
  * value leaves only to the reader that asked for it by role, never into Work, receipts, logs, Pea
  * context, telemetry or error text. A refusal names the file, never its bytes.
  */
-export function sharedKeys(
-  machine: StateRoot,
-): { keys: Record<string, string> } | { refused: KeyRefusal } {
+type SharedKeys = { keys: Record<string, string> } | { refused: KeyRefusal };
+export function sharedKeys(machine: StateRoot): SharedKeys {
   const root = firmHome().root;
   if (root === null) return { refused: "no-shared-root" };
+  return interpretKeys(read(keysKind.in({ root, tier: "firm", machine })));
+}
+
+export async function sharedKeysAsync(
+  machine: StateRoot,
+  root: string | null,
+  signal?: AbortSignal,
+): Promise<SharedKeys> {
+  if (root === null) return { refused: "no-shared-root" };
+  return interpretKeys(await readHomeAsync(keysKind.in({ root, tier: "firm", machine }), signal));
+}
+
+function interpretKeys(result: Stored<Record<string, string>>): SharedKeys {
   // An authored file: one that does not decode is kept and refused, and its reason stays unread
   // here because a decode reason can quote the bytes.
-  const result = read(keysKind.in({ root, tier: "firm", machine }));
   return result.kind === "ok"
     ? { keys: result.value }
     : result.kind === "missing"
       ? { keys: {} }
       : { refused: "keys-unreadable" };
+}
+
+export function keyForRole(shared: SharedKeys, role: KeyRole): ResolvedKey {
+  if ("refused" in shared) return shared;
+  const value = Object.hasOwn(shared.keys, role) ? shared.keys[role] : undefined;
+  return value ? { value, from: "shared" } : { refused: "no-shared-key" };
 }
 
 /** The person's own key wins; else the firm key of that role; else a typed refusal. */
@@ -57,10 +74,7 @@ export function resolveKey(
   machine: StateRoot,
 ): ResolvedKey {
   if (user?.trim()) return { value: user.trim(), from: "user" };
-  const shared = sharedKeys(machine);
-  if ("refused" in shared) return shared;
-  const value = Object.hasOwn(shared.keys, role) ? shared.keys[role] : undefined;
-  return value ? { value, from: "shared" } : { refused: "no-shared-key" };
+  return keyForRole(sharedKeys(machine), role);
 }
 
 /** What a refusal says to a person: the reason and where it looked, never a key byte. */

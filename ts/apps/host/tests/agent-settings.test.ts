@@ -1,5 +1,5 @@
 import { fixtureLanes } from "./fixtures/t3-engine/provider.ts";
-import { Cause, Deferred, Effect, Fiber, Layer } from "effect";
+import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, Semaphore } from "effect";
 import { HttpRouter } from "effect/http";
 import { TestClock } from "effect/testing";
 import { expect, test, vi } from "vite-plus/test";
@@ -12,6 +12,7 @@ import { httpProblems } from "../src/http-problems.ts";
 import { requestIdentityLayer } from "../src/request-identity.ts";
 import { contextHeaders } from "./callers.ts";
 import { captureLogs, effectTest, settle } from "./effect-test.ts";
+import { withSettingsWrite } from "../src/engine/settings-write.ts";
 
 const lanes = () => fixtureLanes;
 const codexLane = fixtureLanes[0].lane.id;
@@ -374,6 +375,49 @@ effectTest(
     expect(updateSettings).toHaveBeenCalledTimes(2);
   }),
 );
+effectTest("a stalled gateway read times out its save and a queued edit can retry", () =>
+  Effect.gen(function* () {
+    const lock = yield* Semaphore.make(1);
+    const started = yield* Deferred.make<void>();
+    const wire = { providerInstances: {} };
+    const door = yield* makeAgentSettingsDoor(
+      { getSettings: () => Effect.succeed(wire), updateSettings: () => Effect.succeed(wire) },
+      () => ({
+        ...baseRuntime,
+        providerWrites: () => lock,
+        inference: {
+          gateway: () => Effect.succeed({ override: "", firm: "" }),
+          gatewayReading: () => Effect.succeed(undefined),
+          setGateway: () =>
+            withSettingsWrite(
+              lock,
+              Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+            ),
+          setKey: () => Effect.void,
+        },
+      }),
+    );
+    const at = yield* Clock.currentTimeMillis;
+    const saving = yield* door
+      .act({ kind: "field", path: ["inferenceGateway"], value: "https://fixture.test" })
+      .pipe(Effect.forkScoped);
+    yield* Deferred.await(started);
+    const edit = door.act({ kind: "name-provider", instanceId: codexLane, name: "Office" });
+    const waiting = yield* edit.pipe(Effect.forkScoped);
+    yield* TestClock.adjust("10 seconds");
+    const waiter = yield* Fiber.await(waiting);
+    expect(Exit.isFailure(waiter) && Cause.squash(waiter.cause)).toMatchObject({
+      stage: "waiting",
+    });
+    expect((yield* Clock.currentTimeMillis) - at).toBe(10_000);
+    yield* TestClock.adjust("35 seconds");
+    const holder = yield* Fiber.await(saving);
+    expect(Exit.isFailure(holder) && Cause.squash(holder.cause)).toMatchObject({ stage: "saving" });
+    expect((yield* Clock.currentTimeMillis) - at).toBe(45_000);
+    expect(yield* edit).toBeDefined();
+  }),
+);
+
 test("the settings HTTP door maps invalid input and a missing instance to 400 and 409", async () => {
   const wire = { providerInstances: {} };
   const door = await settle(

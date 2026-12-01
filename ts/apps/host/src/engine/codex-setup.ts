@@ -22,9 +22,35 @@ export const codexCandidates = Effect.fn("CodexSetup.candidates")(function* (
   searchPath: string | undefined,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const active = yield* fs
-    .readFileString(join(t3Tools, "active.json"))
-    .pipe(Effect.flatMap(Schema.decodeUnknownEffect(activeVersion)), Effect.option);
+  const unavailable = (source: string) =>
+    engineDiagnostics.event("program-discovery", {
+      engine: "codex",
+      source,
+      outcome: "unavailable",
+    });
+  const [active, managed] = yield* Effect.all(
+    [
+      fs.readFileString(join(t3Tools, "active.json")).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(activeVersion)),
+        Effect.map(Option.some),
+        Effect.timeout("2 seconds"),
+        Effect.catch((error) =>
+          error._tag === "PlatformError" && error.reason._tag === "NotFound"
+            ? Effect.succeed(Option.none())
+            : unavailable("t3").pipe(Effect.as(Option.none())),
+        ),
+      ),
+      fs.readDirectory(peReleases).pipe(
+        Effect.timeout("2 seconds"),
+        Effect.catch((error) =>
+          error._tag === "PlatformError" && error.reason._tag === "NotFound"
+            ? Effect.succeed([])
+            : unavailable("pe").pipe(Effect.as([])),
+        ),
+      ),
+    ],
+    { concurrency: 2 },
+  );
   const t3 = Option.isSome(active)
     ? [
         {
@@ -38,21 +64,16 @@ export const codexCandidates = Effect.fn("CodexSetup.candidates")(function* (
         } satisfies ProgramPath,
       ]
     : [];
-  const releases = (yield* fs.readDirectory(peReleases).pipe(
-    Effect.catchIf(
-      (error) => error.reason._tag === "NotFound",
-      () => Effect.succeed([]),
-    ),
-  ))
+  const releases = managed
     .filter((name) => version.test(name))
     .sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
   // Install, restart and recheck all select the first verified candidate in this order.
   return [
-    ...t3,
-    ...programsOnPath("codex", searchPath),
     ...releases.map(
       (release): ProgramPath => ({ source: "pe", path: peExecutable(peReleases, release) }),
     ),
+    ...t3,
+    ...programsOnPath("codex", searchPath),
   ];
 });
 
@@ -174,9 +195,12 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
     installation = {
       ...state,
       phase: "succeeded",
-      version: installedVersion,
+      version: verified.version,
       installedVersion: verified.version,
-      message: `Codex ${installedVersion} installed.`,
+      message:
+        verified.version === installedVersion && verified.source === "pe"
+          ? `Codex ${verified.version} installed.`
+          : `Codex ${verified.version} is in use from another installation.`,
     };
   });
 

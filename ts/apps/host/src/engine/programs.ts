@@ -110,7 +110,7 @@ export const makeEngineProgram = Effect.fn("EngineProgram.make")(function* (
         publish(selected);
         return current;
       }
-      // A partial apply must settle without certifying the newly selected executable.
+      // Certify the selection only after the settings write succeeds.
       yield* apply(
         selected,
         () => publish({ state: "checking" }),
