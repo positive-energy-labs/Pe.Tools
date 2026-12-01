@@ -79,8 +79,7 @@ function OptionControl({ option }: { option: SettingsOption }) {
   );
 }
 
-/** Quick and full projections render the same descriptors and bindings. */
-export function SettingsProjection({
+export function useSettingsProjection({
   subject,
   quick = false,
   appearance = true,
@@ -89,8 +88,7 @@ export function SettingsProjection({
   quick?: boolean;
   /** A tool's own settings face leaves the app's appearance to the app's settings. */
   appearance?: boolean;
-}) {
-  useThemeMode();
+} = {}) {
   const host = useSurfaceHost();
   const route = useRouteOptions();
   const relevant = route && (!subject || subject === route.route) ? route : null;
@@ -102,41 +100,62 @@ export function SettingsProjection({
   const globalSubject = subject ?? route?.route;
   const eligible = (option: SettingsOption) =>
     option.surfaces.includes(host.surface) && option.projections.includes(quick ? "quick" : "form");
-  const globalSections = globals.filter(
-    (section) =>
-      (!globalSubject ? !quick : section.route === globalSubject) && section.options.some(eligible),
-  );
+  const sections: {
+    key: string;
+    name: string;
+    label: string;
+    options: readonly SettingsOption[];
+  }[] = globals
+    .filter((section) => (!globalSubject ? !quick : section.route === globalSubject))
+    .map((section) => ({
+      key: `global:${section.route}`,
+      name: section.name,
+      label: `${section.name} settings`,
+      options: section.options.filter(eligible),
+    }));
+  if (relevant) {
+    sections.push({
+      key: `page:${relevant.route}`,
+      name: relevant.name,
+      label: `${relevant.name} options`,
+      options: relevant.options.filter(eligible),
+    });
+  }
+  return {
+    quick,
+    appearance: appearance ? appearanceOptions.filter(eligible) : [],
+    sections: sections.filter((section) => section.options.length > 0),
+  };
+}
+
+export function AppearanceSettings() {
+  useThemeMode();
+  return <SettingsProjection projection={useSettingsProjection()} />;
+}
+
+/** Quick and full projections render the same descriptors and bindings. */
+export function SettingsProjection({
+  projection: { quick, appearance, sections },
+}: {
+  projection: ReturnType<typeof useSettingsProjection>;
+}) {
   return (
     <div className="flex flex-col gap-3" data-settings-projection={quick ? "quick" : "full"}>
-      {(appearance ? appearanceOptions : []).filter(eligible).map((option) => (
+      {appearance.map((option) => (
         <OptionControl key={option.id} option={option} />
       ))}
-      {globalSections.map((section) => (
+      {sections.map((section) => (
         <section
-          key={section.route}
+          key={section.key}
           className="flex flex-col gap-2 hairline-t pt-2"
-          aria-label={`${section.name} settings`}
+          aria-label={section.label}
         >
           <h2 className="t-head">{section.name}</h2>
-          {section.options.filter(eligible).map((option) => (
+          {section.options.map((option) => (
             <OptionControl key={option.id} option={option} />
           ))}
         </section>
       ))}
-      {relevant && (
-        <section
-          className="flex flex-col gap-2 hairline-t pt-2"
-          aria-label={`${relevant.name} options`}
-        >
-          <h2 className="t-head">{relevant.name}</h2>
-          {relevant.options.filter(eligible).map((option) => (
-            <OptionControl key={option.id} option={option} />
-          ))}
-        </section>
-      )}
-      {subject && !relevant && globalSections.length === 0 && (
-        <p className="text-ink-mute">Page controls stay in the page's Settings menu.</p>
-      )}
     </div>
   );
 }

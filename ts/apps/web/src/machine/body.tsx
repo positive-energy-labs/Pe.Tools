@@ -19,7 +19,7 @@ import { HomesSettings, HostGroup } from "./host";
 import { useLanes } from "#/host/agent-lanes";
 import { MachineAgentSettings, useAgentSettings } from "./agent-settings";
 import { providersHeaderState } from "./provider-model";
-import { SettingsProjection } from "../navigation/options";
+import { AppearanceSettings } from "../navigation/options";
 import { SettingsActions } from "../navigation/options-actions";
 import { OsNoticeSettings } from "./os-notices";
 import { StartupSettings } from "./startup";
@@ -180,7 +180,7 @@ export function SettingsBody({
             key: "appearance",
             label: "Appearance",
             state: "theme",
-            body: <SettingsProjection />,
+            body: <AppearanceSettings />,
           },
         ]
       : []),

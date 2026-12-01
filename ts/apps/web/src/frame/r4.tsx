@@ -26,7 +26,7 @@ import { BandDestination } from "#/navigation/route-controls";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { SHELL_REGIONS } from "#/route/teaching";
 import { HELP_CHORD, TutorialFace } from "#/route/help";
-import { SettingsProjection } from "#/navigation/options";
+import { SettingsProjection, useSettingsProjection } from "#/navigation/options";
 import { useScopeKeys } from "@pe/kit/keys";
 import { DeskDoors, useDeskDoor, useFace } from "#/shell/desk";
 import { FrameCompact, useCaptionVariables } from "./measure";
@@ -101,6 +101,9 @@ function Page(props: FrameProps) {
   const parts = useDockParts(props);
   const navigation = useShellNavigation();
   const place = navigation?.active?.id;
+  const route = navigation?.route;
+  const settings = useSettingsProjection({ subject: route ?? undefined, appearance: false });
+  const hasSettingsFace = !!route && settings.sections.length > 0;
   const line = useShellLine();
   // A Place put up, or Pea's open of one, reveals a folded tools pane: the open asked for that
   // tool. With no tool the pane is the whole desk, so nothing folds it back.
@@ -153,10 +156,16 @@ function Page(props: FrameProps) {
               body(
                 <Desk
                   sheet={column(
-                    <ToolFaces>{parts.tools}</ToolFaces>,
+                    <ToolFaces
+                      settings={
+                        hasSettingsFace ? <SettingsProjection projection={settings} /> : null
+                      }
+                    >
+                      {parts.tools}
+                    </ToolFaces>,
                     parts.toolHead,
                     place,
-                    <FaceDoors />,
+                    <FaceDoors hasSettingsFace={hasSettingsFace} />,
                   )}
                   pane={frame.solution.splits["route-dock"]?.sizes[0] ?? 0}
                   floor={frame.minimums.end?.width ?? 0}
@@ -264,12 +273,12 @@ function useDockParts({ children, renderRoute }: FrameProps) {
 
 /** The up tool's sheet shows its face: the tool, its Tutorial or its own settings. The tool stays
  *  mounted under a face, so turning back loses nothing. */
-function ToolFaces({ children }: { children: ReactNode }) {
+function ToolFaces({ children, settings }: { children: ReactNode; settings: ReactNode }) {
   const { face } = useFace();
   const route = useShellNavigation()?.route;
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const name = (route && publicRoutes.declaration(route)?.name) ?? "This tool";
-  const shown = route ? face : "tool";
+  const shown = route && (face !== "settings" || settings) ? face : "tool";
   return (
     <>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" hidden={shown !== "tool"}>
@@ -282,7 +291,7 @@ function ToolFaces({ children }: { children: ReactNode }) {
           ) : (
             <div data-tool-settings="" className="flex flex-col gap-3 px-8 py-6">
               <h1 className="t-title">{name} settings</h1>
-              <SettingsProjection subject={route ?? undefined} appearance={false} />
+              {settings}
             </div>
           )}
         </Scroll>
@@ -291,14 +300,14 @@ function ToolFaces({ children }: { children: ReactNode }) {
   );
 }
 
-/** The two faces' doors, at the sheet's foot: one icon each, pressed while it is shown. */
-function FaceDoors() {
+/** The sheet's face doors, pressed while their face is shown. */
+function FaceDoors({ hasSettingsFace }: { hasSettingsFace: boolean }) {
   const { face, toggle } = useFace();
   const route = useShellNavigation()?.route;
   if (!route) return null;
   const name = publicRoutes.declaration(route)?.name ?? "this tool";
   return (
-    <span data-face-doors="" role="group" aria-label={`${name}: tutorial and settings`}>
+    <span data-face-doors="" role="group" aria-label={`${name} views`}>
       <Button
         kind="quiet"
         icon={GraduationCap}
@@ -307,13 +316,15 @@ function FaceDoors() {
         label={face === "tutorial" ? `Back to ${name} (Alt+/)` : `Tutorial for ${name} (Alt+/)`}
         onClick={() => void toggle("tutorial")}
       />
-      <Button
-        kind="quiet"
-        icon={Settings2}
-        pressed={face === "settings"}
-        label={face === "settings" ? `Back to ${name}` : `${name} settings`}
-        onClick={() => void toggle("settings")}
-      />
+      {hasSettingsFace && (
+        <Button
+          kind="quiet"
+          icon={Settings2}
+          pressed={face === "settings"}
+          label={face === "settings" ? `Back to ${name}` : `${name} settings`}
+          onClick={() => void toggle("settings")}
+        />
+      )}
     </span>
   );
 }
