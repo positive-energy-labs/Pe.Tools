@@ -12,6 +12,7 @@ import {
   type CapabilityRecent,
   type CapabilitySearch,
   type CapabilitySourceStatus,
+  type DocumentKey,
   type RouteStateSpec,
   type AdmittedView,
   type PackageProjection,
@@ -130,7 +131,8 @@ type RevitCommandListing = ListedRows & {
 };
 type CatalogChange =
   | { kind: "content" }
-  | { kind: "connected" | "disconnected" | "documents"; sessionId: string };
+  | { kind: "connected" | "disconnected"; sessionId: string }
+  | { kind: "documents"; sessionId: string; documentKeys?: readonly DocumentKey[] };
 type NativeRows = {
   operations?: OpsCatalogEntry[];
   bridgeSessionId?: string;
@@ -481,6 +483,12 @@ export function createCapabilityCatalogSource(options: {
         if (seen(pages)) tasks.push(invalidateSource(entry, pages, reads.pages));
       } else {
         if (!hasCatalogTarget(entry.scope) || !inSession(entry, event.sessionId)) continue;
+        if (
+          event.kind === "documents" &&
+          event.documentKeys &&
+          !event.documentKeys.some((key) => key === entry.scope.documentKey)
+        )
+          continue;
         const nativeSample = native.sample?.value;
         const ribbonSample = revit.sample?.value;
         if (event.kind === "connected") {

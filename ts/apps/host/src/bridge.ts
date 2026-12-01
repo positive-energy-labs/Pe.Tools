@@ -108,6 +108,15 @@ function rosterChange(sessionId: string, before: BridgeStateSnapshot, after: Bri
     documents: rosterKeys(after),
     closedDocuments: removedLifetimes(before, after),
     openedDocuments: removedLifetimes(after, before),
+    changedDocuments: rosterKeys({
+      openDocuments: after.openDocuments.filter((next) =>
+        before.openDocuments.some(
+          (previous) =>
+            previous.key === next.key &&
+            (previous.projectHome !== next.projectHome || previous.isActive !== next.isActive),
+        ),
+      ),
+    }),
     docTitle: after.activeDocumentTitle ?? null,
     ...(before.activeDocumentKey !== after.activeDocumentKey
       ? { docChanged: true, prevDocTitle: before.activeDocumentTitle ?? null }

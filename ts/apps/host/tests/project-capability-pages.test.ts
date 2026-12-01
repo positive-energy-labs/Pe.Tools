@@ -1,7 +1,13 @@
 import { expect, test, vi } from "vite-plus/test";
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
-import { mintBrowserContext, pageLoadOf, PAGE_LOAD_HEADER } from "../src/control.ts";
+import {
+  mintBrowserContext,
+  pageLoadOf,
+  PAGE_LOAD_HEADER,
+  PAGE_LOAD_QUERY,
+} from "../src/control.ts";
+import { hostOwnership } from "../src/host-ownership.ts";
 import { serviceHeaders } from "./callers.ts";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,7 +16,10 @@ import { createHash } from "node:crypto";
 import { bootHost } from "./real-server.ts";
 import { detachedBridge, sessionView } from "./effect-test.ts";
 import { RevitBridge, type HostBridgeEvent } from "@pe/host-internal/bridge";
-import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/contracts";
+import {
+  HOST_RPC_DOCUMENT_KEY_HEADER,
+  HOST_RUNTIME_SERVICE_QUERY,
+} from "@pe/host-contracts/contracts";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -343,6 +352,7 @@ test("a Page catalog with no document does no native work and a scoped read read
   const session = "fixture";
   const listeners = new Set<(event: HostBridgeEvent) => void>();
   let closed = false;
+  let canPost = true;
   const bridge = detachedBridge({
     subscribe: (listener) => {
       listeners.add(listener);
@@ -363,10 +373,10 @@ test("a Page catalog with no document does no native work and a scoped read read
       }),
     ]),
   });
-  const read = vi.spyOn(bridge, "invoke").mockReturnValue(
+  const read = vi.spyOn(bridge, "invoke").mockImplementation(() =>
     Effect.succeed({
       value: {
-        rows: [{ id: "ID_WALL", title: "Wall", canPost: true }],
+        rows: [{ id: "ID_WALL", title: "Wall", canPost }],
         page: { totalCount: 1, returnedCount: 1, isTruncated: false },
       },
       target: { session, document: "active", documentKey: key, ranOn: null },
@@ -388,6 +398,7 @@ test("a Page catalog with no document does no native work and a scoped read read
       ),
     }),
   });
+  const streams = new AbortController();
   try {
     const headers = {
       cookie: mintBrowserContext({ kind: "local" }).split(";")[0]!,
@@ -450,6 +461,82 @@ test("a Page catalog with no document does no native work and a scoped read read
     const native = (capabilities: Capability[]) =>
       capabilities.find(({ key }) => key === "op:revit.context.summary")?.availability?.state;
     expect(native(scoped.capabilities)).toBe("available");
+
+    const base = host.base + "/pages/carriage/";
+    const openPage = async (document: typeof key) => {
+      const html = await (
+        await fetch(base + "?" + new URLSearchParams({ target: document }), {
+          headers,
+        })
+      ).text();
+      const load = /<meta name="pe-page-load" content="([^"]+)">/.exec(html)?.[1];
+      expect(load).toBeTruthy();
+      const find = async () => {
+        const response = await fetch(base + "find", {
+          headers: { ...serviceHeaders(), origin: "null", [PAGE_LOAD_HEADER]: load! },
+        });
+        expect(response.status).toBe(200);
+        return response.json();
+      };
+      const catalog = await find();
+      const stream = await fetch(
+        base +
+          "events?" +
+          new URLSearchParams({
+            [HOST_RUNTIME_SERVICE_QUERY]: hostOwnership.serviceName,
+            [PAGE_LOAD_QUERY]: load!,
+          }),
+        { headers: { origin: "null" }, signal: streams.signal },
+      );
+      expect(stream.status).toBe(200);
+      const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+      const through = async (marker: string) => {
+        let frames = "";
+        const timeout = setTimeout(() => streams.abort(), 5_000);
+        try {
+          while (!frames.includes(marker)) {
+            const { value, done } = await reader.read();
+            if (done) throw Error(`Page stream closed before ${marker}`);
+            frames += value;
+          }
+          return frames;
+        } finally {
+          clearTimeout(timeout);
+        }
+      };
+      return { catalog, find, through };
+    };
+    const active = await openPage(key);
+    const other = await openPage(otherKey);
+    const wall = (catalog: { capabilities: Capability[] }) =>
+      catalog.capabilities.find(({ key }) => key === "revit:ID_WALL")?.availability?.state;
+    expect(wall(active.catalog)).toBe("available");
+    canPost = false;
+    for (const listener of listeners)
+      listener({
+        kind: "event",
+        sessionId: session,
+        eventName: "document-changed",
+        changedDocuments: [key],
+      });
+    await vi.waitFor(async () => expect(wall(await active.find())).toBe("unavailable"));
+    const marker = "catalog-test-boundary";
+    expect(
+      (
+        await fetch(base + "events", {
+          method: "POST",
+          headers: { ...headers, "content-type": "application/json" },
+          body: JSON.stringify({ type: marker }),
+        })
+      ).status,
+    ).toBe(201);
+    const [activeFrames, otherFrames] = await Promise.all([
+      active.through(marker),
+      other.through(marker),
+    ]);
+    expect(activeFrames).toContain("event: catalog");
+    expect(otherFrames).not.toContain("event: catalog");
+
     closed = true;
     for (const listener of listeners)
       listener({ kind: "state-sync", sessionId: session, closedDocuments: [key] });
@@ -459,6 +546,7 @@ test("a Page catalog with no document does no native work and a scoped read read
       expect(native(updated.capabilities)).toBe("unknown");
     });
   } finally {
+    streams.abort();
     await host.close();
   }
 }, 30_000);

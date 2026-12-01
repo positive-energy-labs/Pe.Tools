@@ -79,7 +79,7 @@ export type HostBridgeEvent = {
   readonly closedDocuments?: readonly DocumentKey[];
   /** state-sync only: keys with a new open lifetime. */
   readonly openedDocuments?: readonly DocumentKey[];
-  /** document-changed only: the keys that changed. Absent means any of `documents` may have. */
+  /** Changed keys: model edits on document-changed, or binding/active changes on state-sync. */
   readonly changedDocuments?: readonly DocumentKey[];
 };
 

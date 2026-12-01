@@ -597,14 +597,24 @@ function* hostPeRoutes(
           const { kind, sessionId } = event;
           if (kind === "connected" || kind === "disconnected") {
             void catalog.changed({ kind, sessionId });
-          } else if (
-            (kind === "state-sync" &&
-              (event.docChanged ||
-                event.openedDocuments?.length ||
-                event.closedDocuments?.length)) ||
-            (kind === "event" && event.eventName === "document-changed")
-          ) {
-            void catalog.changed({ kind: "documents", sessionId });
+          } else if (kind === "state-sync") {
+            const documentKeys = [
+              ...(event.openedDocuments ?? []),
+              ...(event.closedDocuments ?? []),
+              ...(event.changedDocuments ?? []),
+            ];
+            if (documentKeys.length || event.docChanged)
+              void catalog.changed({
+                kind: "documents",
+                sessionId,
+                documentKeys: documentKeys.length ? documentKeys : undefined,
+              });
+          } else if (kind === "event" && event.eventName === "document-changed") {
+            void catalog.changed({
+              kind: "documents",
+              sessionId,
+              documentKeys: event.changedDocuments ?? event.documents,
+            });
           }
         }),
       ),

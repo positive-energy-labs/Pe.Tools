@@ -242,8 +242,9 @@ type PageForward =
   | typeof capabilityActPath
   | `${typeof CATALOGUE}?${string}`
   | `/actions?${string}`;
+type PageCatalogScope = { documentKey?: DocumentKey; bridgeSessionId?: string };
 /** The catalog's own change publications for one document scope (the store behind `/pe/capabilities`). */
-type CatalogObserver = (notify: () => void, scope: { documentKey?: DocumentKey }) => () => void;
+type CatalogObserver = (notify: () => void, scope: PageCatalogScope) => () => void;
 let pageCatalog: CatalogObserver | undefined;
 /** Bound at boot by the service that owns the catalog store, as `bindControl` binds its sources. */
 export const bindPageCatalog = (observe: CatalogObserver) => {
@@ -261,7 +262,7 @@ export type PageLive = {
    */
   forward(path: PageForward, headers: Record<string, string>, body?: unknown): Promise<Response>;
   /** The catalog's changes for one document, which a Page's event stream carries as `catalog`. */
-  subscribeCatalog?(scope: { documentKey?: DocumentKey }, notify: () => void): () => void;
+  subscribeCatalog?(scope: PageCatalogScope, notify: () => void): () => void;
 };
 const noLive: PageLive = {
   sessions: async () => [],
@@ -874,6 +875,45 @@ export function createPagesHandler(
     }
   }
 
+  /** Search and its observer address the same catalog entry as Pea and the app. */
+  async function catalogScope(documentKey: DocumentKey | null): Promise<PageCatalogScope> {
+    if (!documentKey) return {};
+    const resolution = resolvePageTarget(documentKey, await live.sessions());
+    const target = resolution.kind === "resolved" ? resolution.target : undefined;
+    return {
+      documentKey,
+      bridgeSessionId: target?.kind === "document" ? target.session : undefined,
+    };
+  }
+
+  function followCatalog(
+    document: DocumentKey | null,
+    scope: PageCatalogScope,
+    notify: () => void,
+  ) {
+    let unsubscribe = live.subscribeCatalog?.(scope, notify);
+    let revision = 0;
+    const stopInventory = document
+      ? live.subscribeInventory?.(() => {
+          const requested = ++revision;
+          void catalogScope(document)
+            .then((next) => {
+              if (requested !== revision || next.bridgeSessionId === scope.bridgeSessionId) return;
+              unsubscribe?.();
+              scope = next;
+              unsubscribe = live.subscribeCatalog?.(scope, notify);
+              notify();
+            })
+            .catch((error) => console.error("Could not resolve the Page catalog scope", error));
+        })
+      : undefined;
+    return () => {
+      revision++;
+      stopInventory?.();
+      unsubscribe?.();
+    };
+  }
+
   /**
    * A Page's catalogue search and its own acts' outcomes, on its own paths: its load works nowhere
    * else (ADR 0062 rule 3). Each crosses as the Page, so `/actions` answers only this Page's acts.
@@ -901,18 +941,10 @@ export function createPagesHandler(
     if (verb === "find") {
       query.delete("target");
       query.delete("session");
-      if (document) {
-        query.set("target", document);
-        // In the session the host finds it open in, as the Page's acts are routed: the scope Pea and the app read,
-        // so the catalogue they warmed answers the Page's keystrokes.
-        const resolution = resolvePageTarget(document, await live.sessions());
-        if (
-          resolution.kind === "resolved" &&
-          resolution.target.kind === "document" &&
-          resolution.target.session
-        )
-          query.set("session", resolution.target.session);
-      }
+      query.delete("sdk");
+      const scope = await catalogScope(document);
+      if (scope.documentKey) query.set("target", scope.documentKey);
+      if (scope.bridgeSessionId) query.set("session", scope.bridgeSessionId);
       return cross(page, at, `${host}?${query}`, {});
     }
     // So do its act outcomes (review 3): `/actions` reads the session scope's document, as the
@@ -1337,16 +1369,13 @@ export function createPagesHandler(
         url.searchParams.get("after") ?? request.headers.get("last-event-id") ?? 0,
       );
       const load = caller.kind === "page" ? caller.load : undefined;
-      const subscribeCatalog = live.subscribeCatalog;
+      const scope = load && live.subscribeCatalog ? await catalogScope(load.document) : undefined;
       return sse(
         request,
         state,
         Number.isFinite(after) ? after : 0,
         load?.expiresAt,
-        load && subscribeCatalog
-          ? (notify) =>
-              subscribeCatalog(load.document ? { documentKey: load.document } : {}, notify)
-          : undefined,
+        load && scope ? (notify) => followCatalog(load.document, scope, notify) : undefined,
       );
     }
     if (request.method !== "GET")
