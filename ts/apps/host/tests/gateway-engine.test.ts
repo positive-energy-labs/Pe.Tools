@@ -323,7 +323,9 @@ effectTest(
           }),
         );
 
-      const send = (revision: string, failed: boolean) =>
+      // `hidden` is the shape recorded in the 0.7.34 field export: the Claude program states the
+      // reason in an assistant frame, then T3's terminal error replaces it with a generic one.
+      const send = (revision: string, failed: boolean, hidden = false) =>
         Effect.gen(function* () {
           thread.mockImplementation(() => {
             const [{ initialMessage }] = launch.mock.lastCall as [
@@ -349,16 +351,38 @@ effectTest(
                 ],
                 turnItems: failed
                   ? [
+                      ...(hidden
+                        ? [
+                            {
+                              id: "reason",
+                              ordinal: 1,
+                              threadId: session,
+                              runId: revision,
+                              type: "assistant_message",
+                              status: "completed" as const,
+                              title: null,
+                              nativeItemRef: null,
+                              text: "Credit balance is too low",
+                            },
+                          ]
+                        : []),
                       {
                         id: "fail",
-                        ordinal: 1,
+                        ordinal: 2,
                         threadId: session,
                         runId: revision,
                         type: "error",
                         status: "failed" as const,
                         title: null,
                         nativeItemRef: null,
-                        failure: { code: "api_error_402", message: "Credit balance is too low" },
+                        failure: hidden
+                          ? {
+                              class: "provider_error",
+                              code: "api_error_400",
+                              message: "Claude gave up after repeated API errors.",
+                              retryable: null,
+                            }
+                          : { code: "api_error_402", message: "Credit balance is too low" },
                       },
                     ]
                   : [],
@@ -406,8 +430,10 @@ effectTest(
       });
       yield* waitState((state) => state.is === "ready");
 
-      yield* send("refused-again", true);
-      yield* waitCredit;
+      yield* send("refused-again", true, true);
+      yield* waitState(
+        (state) => state.is === "needs" && state.what.startsWith("Credit balance is too low"),
+      );
       yield* Queue.offer(updates, [{ ...provider, auth: { status: "unauthenticated" } }]);
       yield* waitState((state) => state.is === "needs" && state.act === "sign-in");
       yield* Queue.offer(updates, [provider]);
