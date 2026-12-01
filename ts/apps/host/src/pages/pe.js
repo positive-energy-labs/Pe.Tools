@@ -881,17 +881,18 @@
       report();
     });
     // Every popover, not only those whose toggle event has arrived (the browser queues it): hiding a closed one is a
-    // no-op. HTML elements only: a stray `popover` attribute on SVG has no hidePopover and must not stop the sweep.
+    // no-op. Anything with hidePopover, not `instanceof HTMLElement`: a stray `popover` attribute on SVG has none and
+    // must not stop the sweep, and an element adopted from another frame has it but fails this realm's instanceof.
     addEventListener("blur", () => {
       for (const el of document.querySelectorAll("[popover]"))
-        if (el instanceof HTMLElement) el.hidePopover();
+        if (typeof el.hidePopover === "function") el.hidePopover();
     });
     let sizes; // made at the first open popover: a Page that never opens one needs none
     document.addEventListener(
       "toggle",
       (event) => {
         const el = event.target;
-        if (!(el instanceof Element) || !el.hasAttribute("popover")) return;
+        if (!el?.hasAttribute?.("popover")) return; // not instanceof: an adopted element fails this realm's check
         // An open that arrives after the Page lost focus (its toggle was queued before the blur) closes again.
         if (event.newState === "open" && !document.hasFocus()) {
           el.hidePopover();

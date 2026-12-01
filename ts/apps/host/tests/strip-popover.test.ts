@@ -106,7 +106,14 @@ test("blur closes a popover whose toggle has not arrived, and a toggle-open whil
       let focused = true;
       window.document.hasFocus = () => focused;
       window.eval(pageLibrary("/pages/pe.js")!);
+      // review-popover-8 #1: a menu adopted from another frame fails this realm's instanceof but must still close.
+      const foreign = new JSDOM('<div id="menu" popover="manual"></div>').window;
+      window.document
+        .getElementById("menu")!
+        .replaceWith(window.document.adoptNode(foreign.document.getElementById("menu")!));
       const menu = window.document.getElementById("menu")!;
+      if (menu instanceof window.HTMLElement)
+        throw new Error("fixture: menu must come from another realm");
       let open = true; // showPopover has run; its toggle event is queued
       menu.getBoundingClientRect = () => ({ bottom: open ? 240 : 0 }) as DOMRect;
       const toggle = (newState: string) =>
