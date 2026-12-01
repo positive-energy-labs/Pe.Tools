@@ -1,6 +1,7 @@
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { NodeServices } from "@effect/platform-node";
 import * as SharedKeys from "@pe/host-contracts/shared-keys";
+import * as ProductPaths from "@pe/host-contracts/product-paths";
 import { stateRoot, stateTree } from "@pe/host-contracts/service-identity";
 import * as Ownership from "../src/host-ownership.ts";
 import * as CodexSetup from "../src/engine/codex-setup.ts";
@@ -593,6 +594,9 @@ effectTest(
         const { binaryPath, env } = yield* Effect.tryPromise(() => fixtureProvider(root));
         const machine = stateTree(stateRoot("dev", root, root));
         const machineState = vi.spyOn(Ownership, "hostState").mockReturnValue(machine);
+        const firmHome = vi
+          .spyOn(ProductPaths, "firmHome")
+          .mockReturnValue({ root: null, looked: [] });
         const binary = vi
           .spyOn(CodexSetup, "resolveCodexBinary")
           .mockReturnValue(Effect.succeed({ path: binaryPath, source: "path" as const }));
@@ -630,6 +634,7 @@ effectTest(
           Effect.sync(() => {
             open.mockRestore();
             firmKey.mockRestore();
+            firmHome.mockRestore();
             binary.mockRestore();
             machineState.mockRestore();
           }),

@@ -8,7 +8,7 @@ import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/pr
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { createHash } from "node:crypto";
-import { productPathNames } from "../../packages/host-contracts/src/contracts.ts";
+import { productPathNames } from "../../packages/host-contracts/src/contracts/product.ts";
 
 const exec = promisify(execFile);
 const { values } = parseArgs({
