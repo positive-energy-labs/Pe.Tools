@@ -6,6 +6,7 @@ import {
   type Place,
 } from "@pe/agent-contracts";
 import { subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
+import { registeredPlace } from "#/shell/places";
 import type { OutcomeKind } from "@pe/kit/lang/outcome";
 import { useEnvironmentReading } from "#/host/environment-state";
 import { previousOf } from "#/host/resource-state";
@@ -105,7 +106,7 @@ function subjectWord(route: string, query: URLSearchParams, raw: string, noun: s
 
 function placeOf(entry: ShellLine["places"][number]): Omit<DeskPlace, "tell"> {
   const { tab } = entry;
-  const query = placeSearch(tab);
+  const query = placeSearch(tab, registeredPlace(tab.route));
   const decl = publicRoutes.declaration(tab.route);
   const raw = decl?.subject ? query.get(decl.subject.field) : null;
   const chosen = raw && !raw.replace(/\s/g, "").endsWith('"ids":[]}') ? raw : null;

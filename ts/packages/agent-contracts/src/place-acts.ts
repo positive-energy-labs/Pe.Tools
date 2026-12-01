@@ -1,18 +1,37 @@
 import type { DocumentKey, DocumentLineageEvent } from "./document-key.ts";
-import { THREAD_TABS_MAX, type Place } from "./places.ts";
-import { canonicalPlace, documentFields, placeBinding } from "./route-address.ts";
+import { canonicalRouteJson } from "./route-graph.ts";
+import { THREAD_TABS_MAX, type JsonValue, type Place, type PlaceFields } from "./places.ts";
+import {
+  canonicalPlace,
+  documentFields,
+  placeBinding,
+  type RegisteredPlace,
+} from "./route-address.ts";
 import type { PlaceAct, PlaceCommit, ShellActRefusal } from "./shell-state.ts";
 
-export type AdmittedRoutes = () => readonly { key: string; address: string }[];
+/** The live registrations: each route's key, path and field table. */
+export type AdmittedRoutes = () => readonly (RegisteredPlace & { key: string })[];
 
 type Saved = Omit<Extract<PlaceCommit, { kind: "place-saved" }>, "bases">;
 type Closed = Omit<Extract<PlaceCommit, { kind: "place-closed" }>, "bases">;
 type Applied = (Saved | Closed) & { places: readonly Place[] };
 
-/** Two field records hold the same codec text under the same names. */
-const sameFields = (a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>) =>
+/** One spelling of a value, whatever order its keys were written in. */
+const spelled = (value: JsonValue) => {
+  try {
+    return canonicalRouteJson(value);
+  } catch {
+    // A lone surrogate has no canonical form; its plain JSON still tells it apart.
+    return JSON.stringify(value);
+  }
+};
+/** Two stored values are the same JSON, whatever order their keys were written in. */
+export const samePlaceValue = (a: JsonValue | undefined, b: JsonValue | undefined) =>
+  a !== undefined && b !== undefined && spelled(a) === spelled(b);
+/** Two field records hold the same values under the same names. */
+const sameFields = (a: PlaceFields, b: PlaceFields) =>
   Object.keys(a).length === Object.keys(b).length &&
-  Object.entries(a).every(([name, value]) => b[name] === value);
+  Object.entries(a).every(([name, value]) => samePlaceValue(value, b[name]));
 
 const refuse = (reason: Exclude<ShellActRefusal["reason"], "invalid-place-link">) =>
   ({ kind: "refused", reason }) as const satisfies ShellActRefusal;
@@ -41,8 +60,7 @@ export function applyPlaceIntent(
   roster: readonly string[] = [],
   admittedRoutes?: AdmittedRoutes,
 ): Applied | ShellActRefusal {
-  const registered = (route: string) =>
-    admittedRoutes?.().find(({ key }) => key === route)?.address;
+  const registered = (route: string) => admittedRoutes?.().find(({ key }) => key === route);
   const unchanged = (place: Place): Applied => ({ kind: "place-saved", place, places });
   const saved = (place: Place, rows = places.map((row) => (row.id === place.id ? place : row))) =>
     ({ kind: "place-saved", place, places: rows }) satisfies Applied;
@@ -74,7 +92,9 @@ export function applyPlaceIntent(
         (row) =>
           row.route === act.route &&
           placeBinding(row.route, row) === binding &&
-          Object.entries(checked.fields).every(([name, value]) => row.fields[name] === value),
+          Object.entries(checked.fields).every(([name, value]) =>
+            samePlaceValue(row.fields[name], value),
+          ),
       );
     if (found) return unchanged(found);
     const { id, route, document, work } = act;
@@ -101,7 +121,7 @@ export function applyPlaceIntent(
     // Already there: the move this act asks for is the row's, whoever made it.
     if (current.document === act.document) return unchanged(current);
     // The fields its old document owned reset: nothing is remembered per document (ruling 5).
-    const owned = new Set(documentFields(current.route));
+    const owned = new Set(documentFields(current.route, registered(current.route)));
     const fields = Object.fromEntries(
       Object.entries(current.fields).filter(([name]) => !owned.has(name)),
     );
@@ -113,7 +133,7 @@ export function applyPlaceIntent(
   // the old document, so it is refused and never re-applied.
   const expected = act.on === null ? null : renamedSince(act.on, journal, act.basis);
   if (current.document !== expected) return refuse("moved");
-  const fields: Record<string, string> = { ...current.fields };
+  const fields: Record<string, JsonValue> = { ...current.fields };
   for (const [name, value] of Object.entries(act.patch))
     if (value === null) delete fields[name];
     else fields[name] = value;

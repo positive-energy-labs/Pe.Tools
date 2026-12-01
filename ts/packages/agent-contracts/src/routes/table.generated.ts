@@ -4,11 +4,11 @@ import { listSearchCodec } from "../list-search.ts";
 import { sceneViewSchema } from "../scene-view.ts";
 import type { Immutable } from "../route-kernel-data.ts";
 import { subjectSchema, focusSelectionSchema } from "../route-kernel-codecs.ts";
-import { jsonCodec, textCodec, type RouteDeclaration } from "../route-field.ts";
+import { codecOf, textCodec, type RouteDeclaration } from "../route-field.ts";
 import { sessionAdminAddress } from "./g4-splits.ts";
 import { spaceAddress } from "./space.ts";
-const field = <S extends z.ZodType>(schema: S) => ({ schema, agent: "set" as const, codec: jsonCodec(schema) });
-const personField = <S extends z.ZodType>(schema: S) => ({ schema, codec: jsonCodec(schema) });
+const field = <S extends z.ZodType>(schema: S) => ({ schema, agent: "set" as const, codec: codecOf(schema) });
+const personField = <S extends z.ZodType>(schema: S) => ({ schema, codec: codecOf(schema) });
 /** Every route's address, by route key. A row with `module` is a builtin declared in that web folder. */
 export const routeAddresses = {
 "chat": { path: "/pea" as const, title: "Pea", fields: {

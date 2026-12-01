@@ -21,7 +21,7 @@ export function faced(search: URLSearchParams, face: RouteFacing) {
   return next;
 }
 
-/** The face in front and its one door: each press is a named move in history, so Back undoes it. */
+/** The face in front and its one door: a press replaces the history entry, so Back switches Places. */
 export function useFace() {
   const router = useRouter();
   const nav = useShellNavigation();
@@ -71,7 +71,7 @@ export function useDeskAddress() {
   return {
     tool: !!nav?.route,
     down,
-    /** Put down (true) or pick up (false); a named move in history. */
+    /** Put down (true) or pick up (false); it replaces the history entry, adding no Back step. */
     put: (next: boolean) => nav?.write(putDown(rawQuery(router), next)),
   };
 }

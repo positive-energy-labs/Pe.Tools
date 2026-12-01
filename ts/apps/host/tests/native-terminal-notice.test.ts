@@ -138,7 +138,7 @@ test.each(["failed", "incomplete"])("native unknown appends to the %s parent not
   });
   const parent = rows.find((row) => row.key === "action:parent");
   if (state === "incomplete") expect(parent?.says).toContain("clean up before running it again");
-  expect(parent).toMatchObject({ revision: 3, url: "/settings?section=%22revit%22#align-addins" });
+  expect(parent).toMatchObject({ revision: 3, url: "/settings?section=revit#align-addins" });
   expect(rows).toHaveLength(2);
   const next = buildRuns({ ...sources, receipts: [{ revision: 4, action: receipt }] }, 1);
   expect(next.find((row) => row.key === "action:parent")?.revision).toBe(4);

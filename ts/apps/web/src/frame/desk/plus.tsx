@@ -32,8 +32,8 @@ export const needsDocument = (tool: Pick<Tool, "needs">) =>
   tool.needs === "document" || tool.needs === "project" || tool.needs === "family";
 const toolKey = (tool: Tool) => (tool.page ? `page:${tool.page}` : tool.route);
 /** The Page a Place shows, from its `page` subject field. */
-const pageOf = (fields: Record<string, string>) =>
-  nameOf(routeAddress("page").read(fields).page.page);
+const pageOf = (fields: Record<string, unknown>) =>
+  nameOf(routeAddress("page").pageOf(fields).page);
 type Row = { kind: "tool"; tool: Tool } | { kind: "doc"; tool: Tool; doc: DeskDoc };
 
 /**

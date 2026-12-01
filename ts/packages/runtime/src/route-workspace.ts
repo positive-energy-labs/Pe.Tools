@@ -1,4 +1,12 @@
-import { captureAdmittedHostBindings, type AdmittedRoute } from "@pe/agent-contracts";
+import {
+  captureAdmittedHostBindings,
+  focusSelectionSchema,
+  placeField,
+  spellingCodec,
+  type AdmittedFields,
+  type AdmittedRoute,
+  type PlaceFieldTable,
+} from "@pe/agent-contracts";
 import type { HostAdmittedRoute, HostWorkRegistration } from "@pe/agent-contracts";
 import {
   bindWork,
@@ -30,6 +38,7 @@ import {
   type HistoryMetaRefusalCode,
 } from "@pe/agent-contracts";
 import type { RouteStateSpec } from "@pe/agent-contracts";
+import { INVALID } from "@pe/agent-contracts/page-keys";
 
 import { z } from "zod";
 import type { RouteFingerprint } from "../../agent-contracts/src/route-kernel-admission.ts";
@@ -227,6 +236,36 @@ export class SaveAsOccupied extends Error {
 
 type WorkActor = Extract<ShellTimelineActor, { kind: WorkAuthor }>;
 
+/**
+ * An admitted route's Place fields: each declared field's admitted schema, default, owner and the
+ * link spelling its declaration recorded (`link`), so the host reads a Pod's links as its page does.
+ */
+// ponytail: a Pod field that declares its own codec records no spelling; the host then refuses a
+// link naming it. Carry the codec through admission if a Pod ever needs one.
+/** A field the host has no spelling for: its link text never reads. Its values compare as JSON. */
+const unread = { encode: JSON.stringify, decode: () => INVALID };
+function placeTable(fields: AdmittedFields, schemas: Readonly<Record<string, z.ZodType>>) {
+  return Object.fromEntries(
+    Object.entries(fields).map(([name, field]) => {
+      if (field.role === "selection")
+        return [name, placeField({ schema: focusSelectionSchema, document: true })];
+      const schema = schemas[field.schema];
+      if (!schema) throw Error(`${name} names no admitted schema '${field.schema}'`);
+      const codec = "link" in field && field.link ? spellingCodec(field.link, schema) : unread;
+      return [
+        name,
+        placeField({
+          schema,
+          codec,
+          initial: field.initial,
+          share: field.share,
+          document: field.document,
+        }),
+      ];
+    }),
+  ) satisfies PlaceFieldTable;
+}
+
 export class RouteWorkspace {
   readonly #registry = new Map<string, RouteWorkspaceRegistration>();
   readonly #admissionListeners = new Map<string, Set<() => void>>();
@@ -238,6 +277,8 @@ export class RouteWorkspace {
       readings: import("@pe/agent-contracts").RouteGraphJson["readings"];
       /** The admitted graph's fields: the host's attention fence reads their agent policy, never a codec. */
       fields: import("@pe/agent-contracts").AdmittedFields;
+      /** Its Place fields, from the same declaration with the admitted schemas (`canonicalPlace`). */
+      place: import("@pe/agent-contracts").PlaceFieldTable;
       /** The admitted sheet slot: `sheet.plan` derives Revit writes from it (ADR 0035 rule 3). */
       sheet: import("@pe/agent-contracts").RouteGraphJson["sheet"];
       title: string;
@@ -342,6 +383,8 @@ export class RouteWorkspace {
       receipt.deactivate();
       return { ready: prior.ready, close() {} };
     }
+    // Built before anything registers: a table that cannot build leaves no half-admitted route.
+    const place = placeTable(route.data.fields, bindings.schemas);
     prior?.close();
     const spec: RouteStateSpec<z.ZodType> =
       "workState" in bindings && bindings.workState
@@ -374,6 +417,7 @@ export class RouteWorkspace {
       workRoute: work.route,
       readings: route.data.readings,
       fields: route.data.fields,
+      place,
       sheet: route.data.sheet,
       title: route.data.name,
       address: route.data.address,
@@ -413,9 +457,9 @@ export class RouteWorkspace {
    * address and agent policy (ADR 0030 rule 10). Withdrawal removes the row; nothing is cached.
    */
   admittedRoutes(): import("@pe/agent-contracts").AdmittedView[] {
-    return [...this.#admissions].map(([key, { title, address, fields, workRoute }]) => {
+    return [...this.#admissions].map(([key, { title, address, fields, place, workRoute }]) => {
       const work = this.#registry.get(workRoute)?.spec;
-      return { key, title, address, fields, ...(work ? { work } : {}) };
+      return { key, title, address, fields, place, ...(work ? { work } : {}) };
     });
   }
 

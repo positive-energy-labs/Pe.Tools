@@ -36,6 +36,7 @@ const open = {
 } as const;
 
 const current = {
+  format: 2,
   places,
   delivered: {},
   seen: {},
@@ -45,6 +46,7 @@ const current = {
   saveAs: [],
 };
 const { saveAs: _saveAs, ...withoutSaveAs } = current;
+const { format: _format, ...textFields } = current;
 /** The retired shapes (ruling 5 and 1): a link per Place, and per-document parks. No migration. */
 const retired = {
   ...current,
@@ -59,6 +61,14 @@ test.each([
   ["a Places file with extra keys", JSON.stringify({ ...current, disposition })],
   ["a Places file missing its journal", JSON.stringify(withoutSaveAs)],
   ["a Places file with links and parks", JSON.stringify(retired)],
+  // Fields as link text (`"\"pod\""`), before Places held values: set aside whole, never re-read.
+  [
+    "a Places file of field text",
+    JSON.stringify({
+      ...textFields,
+      places: [{ ...places[0], fields: { contextRadiusFt: "15" } }],
+    }),
+  ],
   ["malformed Places JSON", '{"places":'],
 ])("%s starts empty and the first persist writes the current shape", (_label, bytes) => {
   const root = machine();

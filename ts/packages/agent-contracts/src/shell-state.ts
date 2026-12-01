@@ -2,7 +2,7 @@ import { z } from "zod";
 import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
 import { registerRowSchema } from "./notice-feed.ts";
 import { navigationSnapshotSchema } from "./navigation.ts";
-import { placeSchema } from "./places.ts";
+import { jsonValue, placeSchema } from "./places.ts";
 
 export const shellDomains = ["Machine", "Inventory", "Places", "Threads", "Work", "Runs"] as const;
 export type ShellDomain = (typeof shellDomains)[number];
@@ -72,8 +72,8 @@ const placeActSchemas = [
     at,
   }),
   /**
-   * A person's (or Pea's) field change on Place `id`: each named field set to its codec text, or
-   * reset. `on` is the document the person saw the Place on and `basis` the length of the Save As
+   * A person's (or Pea's) field change on Place `id`: each named field set to its value, or reset
+   * (`null`; a field whose default is `null` resets either way). `on` is the document the person saw the Place on and `basis` the length of the Save As
    * journal their window had seen: the host saves the patch while the row is on `on`, as the Save
    * Ases after `basis` renamed it, and refuses it `moved` otherwise. A patch never moves a Place.
    */
@@ -83,7 +83,7 @@ const placeActSchemas = [
     id: placeId,
     on: documentKeySchema.nullable(),
     basis: counter,
-    patch: z.record(z.string().min(1).max(128), z.string().nullable()),
+    patch: z.record(z.string().min(1).max(128), jsonValue),
     at,
   }),
   z.strictObject({ kind: z.literal("close-place"), reads: placeReads, id: placeId }),

@@ -156,8 +156,8 @@ export function opRow(op: OpsCatalogEntry): Capability {
 /** A route that leases its view (`viewRoute`) gets one read and one set, both over the person's open page. */
 function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRoute): Capability[] {
   const spec = builtin && routeAddress(builtin).agent;
-  // An admitted route projects its keys from the admitted graph's agent policy; the browser owner
-  // holds the codecs, so each settable key is the text the view shows (ADR 0030 rule 10).
+  // An admitted route projects its keys from the admitted graph's agent policy; each settable key
+  // is a value its admitted schema checks where the Place is saved (ADR 0030 rule 10).
   const settable = admitted && agentFields(admitted, "set").map(([key]) => key);
   const {
     policy,
@@ -167,11 +167,11 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
     finds = [],
   } = settable
     ? {
-        policy: "Read the view, then patch a key in the form the view shows it.",
+        policy: "Read the view, then patch a key with a value of the kind the view shows.",
         words: undefined,
         keys: agentFields(admitted!).map(([key]) => key),
         fields: z.object(
-          Object.fromEntries(settable.map((key) => [key, spec?.fields.shape[key] ?? z.string()])),
+          Object.fromEntries(settable.map((key) => [key, spec?.fields.shape[key] ?? z.json()])),
         ),
         finds: spec ? spec.finds : [],
       }
@@ -212,6 +212,8 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
           ...fields.partial().shape,
           ...words?.partial().shape,
         }),
+        // A field's value schema may refine or transform; Pea writes its input side.
+        { io: "input", unrepresentable: "any" },
       ) as Record<string, unknown>,
       source: "browser Page",
       rank: 2,

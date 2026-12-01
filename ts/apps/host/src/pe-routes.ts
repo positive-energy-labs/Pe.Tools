@@ -10,7 +10,7 @@ import {
 import type { ShellState } from "./shell-state.ts";
 import type { ShellDomain } from "../../../packages/agent-contracts/src/shell-state.ts";
 import { workKeySchema as mountedWorkKeySchema } from "@pe/agent-contracts";
-import { sdkSessionSelectionSchema, type DocumentKey } from "@pe/agent-contracts";
+import { sdkSessionSelectionSchema, type DocumentKey, type JsonValue } from "@pe/agent-contracts";
 import {
   documentKeySchema,
   bindWork,
@@ -263,7 +263,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
   async function openPlace(
     route: string,
     document: DocumentKey | null,
-    fields?: Record<string, string>,
+    fields?: Record<string, JsonValue>,
   ) {
     if (!shell) return { ok: false as const, status: 503, error: "Shell state unavailable" };
     const result = await shell.answer({

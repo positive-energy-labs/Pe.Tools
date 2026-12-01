@@ -45,7 +45,7 @@ const owner = (persist = () => {}) =>
       seen: {},
     },
     persist,
-    admittedRoutes: () => [{ key: "plans", address: "/plans" }],
+    admittedRoutes: () => [{ key: "plans", address: "/plans", place: {} }],
   });
 const roster = (key = fromKey, events = [] as (typeof lineage)[]) => ({
   documents: [{ key, fence: key === fromKey ? fromFence : toFence }],

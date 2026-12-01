@@ -1,17 +1,20 @@
 import { z } from "zod";
-import { routeAddress, routeViewRoutes, type RouteViewRoute } from "./route-address.ts";
+import { jsonValue, type JsonValue } from "./places.ts";
+import {
+  routeAddress,
+  routeViewRoutes,
+  type PlaceFieldTable,
+  type RouteViewRoute,
+} from "./route-address.ts";
 import type { RouteGraphJson } from "./route-kernel-data.ts";
 
 /**
- * The one codec a leased view crosses the browser/host boundary with: `write` the owner's Page as
- * the strings `RouteView.page` carries, `read` Pea's string patch back into the owner's values.
- * The builtin address's `agent` is one; an admitted route projects one from its graph's agent
- * fields through `bindings.codecs` (ADR 0030 rule 10). The host never decodes: it fences keys and
- * strings, and the Page owner's decode is the only decode.
+ * How a leased view crosses the browser/host boundary: `write` the owner's Page as the values
+ * `RouteView.page` carries. The builtin address's `agent` is one; an admitted route projects one
+ * from its graph's agent fields (ADR 0030 rule 10).
  */
 export interface ViewCodec {
-  write(page: object): Record<string, string>;
-  read(patch: Record<string, string>): object;
+  write(page: object): Record<string, JsonValue>;
 }
 
 /** An admitted graph's field table (the kernel graph, not the RouteGraph projection). */
@@ -32,11 +35,15 @@ export interface AdmittedView {
   title: string;
   address: string;
   fields: AdmittedFields;
+  /** Its Place fields: each value's schema, link codec, default and owner (`canonicalPlace`). */
+  place: PlaceFieldTable;
   /** The admitted route's Work: Pea's Work doors list it like any builtin's (ADR 0030 rule 1, V3). */
   work?: import("./route-state.ts").RouteStateSpec<import("zod").ZodType>;
 }
+/** A live registration as discovery reads it: no Place field table. */
+export type AdmittedListing = Omit<AdmittedView, "place">;
 /** A route that leases a view, as Pea discovers, opens and sets it. `builtin` names the builtin address. */
-export interface ViewRoute extends Omit<AdmittedView, "fields" | "work"> {
+export interface ViewRoute extends Omit<AdmittedView, "fields" | "work" | "place"> {
   fields: AdmittedFields | null;
   builtin: RouteViewRoute | null;
 }
@@ -45,7 +52,10 @@ export interface ViewRoute extends Omit<AdmittedView, "fields" | "work"> {
  * lease, or a live registration (`admitted`, from the admission owner) that opts a field in.
  * An unregistered key, and a registered Pod whose fields are all agent "none", lease nothing.
  */
-export function viewRoute(route: string, admitted: AdmittedView | null): ViewRoute | null {
+export function viewRoute(
+  route: string,
+  admitted: Pick<AdmittedView, "key" | "title" | "address" | "fields"> | null,
+): ViewRoute | null {
   const builtin = builtinViewRoute(route);
   if (builtin) {
     const { title, path } = routeAddress(builtin);
@@ -56,7 +66,7 @@ export function viewRoute(route: string, admitted: AdmittedView | null): ViewRou
     : null;
 }
 /** Every leasing route once: builtin agent addresses, then registered opt-in admissions. */
-export const viewRoutes = (admitted: readonly AdmittedView[]): ViewRoute[] => [
+export const viewRoutes = (admitted: readonly AdmittedListing[]): ViewRoute[] => [
   ...routeViewRoutes.map(
     (key) => viewRoute(key, admitted.find((each) => each.key === key) ?? null)!,
   ),
@@ -65,14 +75,14 @@ export const viewRoutes = (admitted: readonly AdmittedView[]): ViewRoute[] => [
   ),
 ];
 /**
- * The fields an open puts a Place on: a builtin's subject, as its lease writes it (the `view.set`
- * patch), which is its codecs' text. A registered Pod's fields are its owner's, so it opens on a
- * document only and its fields are set once open.
+ * The fields an open puts a Place on: a builtin's subject, as values (the `view.set` patch). A
+ * registered Pod's fields are its owner's, so it opens on a document only and its fields are set
+ * once open.
  */
 export function viewOpenFields(
   view: ViewRoute,
-  subject?: Record<string, string>,
-): { ok: true; fields?: Record<string, string> } | { ok: false; error: string } {
+  subject?: Record<string, JsonValue>,
+): { ok: true; fields?: Record<string, JsonValue> } | { ok: false; error: string } {
   if (!subject) return { ok: true };
   if (!view.builtin)
     return { ok: false, error: `${view.key} opens on a document only; set its fields once open` };
@@ -92,7 +102,7 @@ export const routeViewMountSchema = z.strictObject({
   thread: z.string().min(1),
   instance: z.uuid(),
   surface: z.enum(["chat", "route"]),
-  page: z.record(z.string(), z.string()),
+  page: z.record(z.string(), jsonValue),
   /** Identity of what is shown (reading, document, Work). */
   context: z.record(z.string(), z.unknown()),
   /** What the shown page derives (counts, rule help, group ids). Read-only for Pea. */
@@ -119,8 +129,8 @@ export type RouteFacing = z.infer<typeof routeFacingSchema>;
 export const routeViewOpenSchema = z.strictObject({
   thread: z.string().min(1).max(256),
   target: z.string().max(8192).optional(),
-  /** What the tool opens on, as its lease writes it (the `view.set` patch): a builtin only. */
-  subject: z.record(z.string().max(128), z.string().max(8192)).optional(),
+  /** What the tool opens on, as values (the `view.set` patch): a builtin only. */
+  subject: z.record(z.string().max(128), jsonValue).optional(),
   facing: routeFacingSchema.optional(),
 });
 export type RouteViewOpen = z.infer<typeof routeViewOpenSchema>;
@@ -135,11 +145,11 @@ export type RouteViewOpenIntent = z.infer<typeof routeViewOpenedSchema> & {
   route: RouteView["route"];
 };
 
-/** Pea's field change on Place `place`: the host saves it (`patch-place`) and answers. */
+/** Pea's field change on Place `place`, each key its value: the host saves it (`patch-place`) and answers. */
 export const routeViewSetSchema = z.strictObject({
   thread: z.string().min(1),
   place: z.uuid(),
-  patch: z.record(z.string(), z.string()),
+  patch: z.record(z.string().max(128), jsonValue),
 });
 export type RouteViewSet = z.infer<typeof routeViewSetSchema>;
 /** Why a Page refused a move: the one list a Page owner's refusals use. */

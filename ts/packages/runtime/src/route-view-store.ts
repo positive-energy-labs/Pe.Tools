@@ -2,7 +2,7 @@ import {
   agentFields,
   routeAddress,
   viewRoute,
-  type AdmittedView,
+  type AdmittedListing,
   type RouteFacing,
   type RouteView,
   type RouteViewMount,
@@ -48,7 +48,7 @@ export class ViewDeliveryBroker {
   readonly mounts = new MountIndex(this.records);
   private readonly listeners = new Set<(intent: RouteViewOpenIntent) => void>();
 
-  constructor(private readonly registered: () => readonly AdmittedView[] = () => []) {}
+  constructor(private readonly registered: () => readonly AdmittedListing[] = () => []) {}
 
   admission(route: string) {
     return viewRoute(route, this.registered().find((each) => each.key === route) ?? null);

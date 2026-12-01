@@ -12,7 +12,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { workFingerprintSchema } from "@pe/agent-contracts";
+import { placeSearch, workFingerprintSchema } from "@pe/agent-contracts";
 import { patched, withView } from "../shell/typed-address";
 import { hostList } from "../shell/kernel-places.test-support";
 import { machineFixture } from "../../../../packages/agent-contracts/tests/machine-fixture";
@@ -215,9 +215,7 @@ test.each([
   places.seed([
     { id, route: key, document: ref, work: null, fields: {}, at: new Date().toISOString() },
   ]);
-  const follow = places.readings.subscribe(() =>
-    updateSearch(new URLSearchParams({ ...places.read()[0]!.fields, target: ref })),
-  );
+  const follow = places.readings.subscribe(() => updateSearch(placeSearch(places.read()[0]!)));
   const transport: typeof fetch = async (input, init) => {
     const url = new URL(
       input instanceof Request ? input.url : String(input),
@@ -283,7 +281,7 @@ test.each([
     routeTree: createRootRoute({ component: Surface }),
     history: createMemoryHistory({ initialEntries: [`/${key}`] }),
   });
-  const call = async (name: string, patch = {}) => {
+  const call = async (name: unknown, patch = {}) => {
     let result: any;
     await act(async () => {
       void withInvocationContext(
@@ -325,10 +323,11 @@ test.each([
     };
     const encoded = JSON.stringify(choice);
     if (scenario === "move") deliverRoster = false;
-    const result = await call(encoded, scenario === "move" ? { view: JSON.stringify(PLAN) } : {});
+    // Pea sets values; the page's address spells them by their codecs.
+    const result = await call(choice, scenario === "move" ? { view: PLAN } : {});
     expect(result, JSON.stringify(result)).toMatchObject({
       ok: true,
-      result: { place: { id, fields: { [field]: encoded } } },
+      result: { place: { id, fields: { [field]: choice } } },
     });
     expect(search.get(field)).toBe(encoded);
     if (scenario === "move" || scenario === "cold") {

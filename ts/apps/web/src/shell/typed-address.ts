@@ -15,7 +15,7 @@ export interface AdmittedAddressPort {
   read(): URLSearchParams;
   /** The person's (or Pea's) field move. The one write that saves a Place (`patch-place`). */
   patch(fields: FieldPatch): void;
-  /** A move of the window keys only (`at`, `compare`, ...): a new history entry, never a save. */
+  /** A move of the window keys only (`at`, `compare`, ...): it replaces the entry, never a save. */
   view(search: URLSearchParams): void;
   subscribe(listener: () => void): () => void;
   ownLease?: boolean;
@@ -61,7 +61,7 @@ function admittedHref(at: { pathname: string; hash: string }, search: URLSearchP
 
 /**
  * A page with no Place (chat's own page, a route mounted outside the desk) keeps its fields in the
- * router's address. A field move replaces the entry: Back never undoes one.
+ * router's address. A field or window-key move replaces the entry: Back never undoes one.
  */
 export function admittedRouterAddress(history: RouterHistory): AdmittedAddressPort {
   const search = () => new URLSearchParams(history.location.search);
@@ -73,7 +73,7 @@ export function admittedRouterAddress(history: RouterHistory): AdmittedAddressPo
         history.location.state,
       ),
     view: (next) =>
-      history.push(
+      history.replace(
         admittedHref(history.location, withView(search(), next)),
         history.location.state,
       ),

@@ -158,7 +158,7 @@ const jiti = createJiti(import.meta.url, {
 });
 const { canonicalRouteJson, projectKernelDirectory } =
   await jiti.import<typeof import("@pe/agent-contracts")>("@pe/agent-contracts");
-const { textCodec } = await jiti.import<
+const { textCodec, spellingOf } = await jiti.import<
   typeof import("../../../packages/agent-contracts/src/route-field.ts")
 >("../../../packages/agent-contracts/src/route-field.ts");
 const { listSearchCodec } = await jiti.import<
@@ -224,6 +224,15 @@ for (const key of keys) {
             : null;
       if (field.codec && !codecName)
         throw Error(`${key}: the declared field codec has no address projection`);
+      // The page and its address row must spell a field alike in a link: a schema whose type the
+      // JSON projection changes would give the host and the browser two spellings.
+      if (
+        !field.codec &&
+        key !== "sceneView" &&
+        field.role !== "subject" &&
+        spellingOf(field.schema) !== spellingOf(z.fromJSONSchema(json))
+      )
+        throw Error(`${key}: its JSON projection spells it differently in a link; declare a codec`);
       const codec = codecName ? `, codec: ${codecName}` : "";
       // A target field is the document's: it resets when the Place moves to another document.
       const owned = field.target ? ", document: true" : "";
