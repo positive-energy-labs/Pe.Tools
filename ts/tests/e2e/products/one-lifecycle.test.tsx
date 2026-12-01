@@ -4,6 +4,7 @@ import { expect, test, vi } from "vite-plus/test";
 import { address } from "@pe/agent-contracts";
 import { historySnapshotSchema } from "../../../apps/web/src/shell/history.ts";
 import { direct, mountTypedRoute, planned } from "../../../apps/web/src/shell/typed-mount.ts";
+import { patched, withView } from "../../../apps/web/src/shell/typed-address.ts";
 import {
   testAdmission,
   withTestHistory,
@@ -176,8 +177,11 @@ test("optional Work and invocation arguments share one typed scope", async () =>
     admission: testAdmission,
     address: withTestHistory({
       read: () => new URLSearchParams(search),
-      write: (next: URLSearchParams) => {
-        search = new URLSearchParams(next);
+      patch: (fields) => {
+        search = patched(search, fields);
+      },
+      view: (next) => {
+        search = withView(search, next);
       },
       subscribe: () => () => {},
     }),
