@@ -117,6 +117,9 @@ An agent or a person drops a folder of HTML under the product home and the host 
 
 ## Owed
 - Pages draw picture marks themselves; a kit component would keep them from being dropped.
+- 2026-11-30, review 2: another site can link the person to `/pages/<slug>/?<query it picks>`, which lands on the Page's Place in the person's app with that query. Pod Page code is trusted, so the exposure is the query it accepts. No mitigation yet.
+- 2026-11-30, review 2: Pages in Revit's own UI (ribbon strips, the dockable pane) need a load minted through their native credential. The mint point is `file()` in `ts/apps/host/src/pages-route.ts`, which today mints only for the person's browser frame. This is the toolbar run's to attach.
+- 2026-11-30, review 1 item 9: native scripting from a Page and held acts are out of this branch by ruling.
 
 - 2026-11-14: Hydronic sizing Page firm limits and marked pictures. The retired route read `Settings/hydronic.json` through `ctx.files.firm`; no equivalent Page door was established. Local limits name their defaults. Port a marked `pe.picture` with real element correspondence and prove the declared diameter heal on a disposable Revit model.
 
