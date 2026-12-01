@@ -170,6 +170,11 @@ try {
     await mkdir(home, { recursive: true });
     await mkdir(env.LOCALAPPDATA!, { recursive: true });
     await mkdir(env.APPDATA!, { recursive: true });
+    if (values.suite === "place-navigation") {
+      env[productPathNames.sharedRootVariable] = join(home, "fixture-firm");
+      const { seedPlaces } = await import("../journey-fixtures/places.fixture.ts");
+      await seedPlaces(home);
+    }
     if (conversation) {
       // A substituted inference run must never load the real firm's credentials or gateway.
       env[productPathNames.sharedRootVariable] = join(home, "fixture-firm");

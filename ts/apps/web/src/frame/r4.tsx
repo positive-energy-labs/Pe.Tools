@@ -48,7 +48,8 @@ type FrameProps = { children: ReactNode; renderRoute: (body: ReactNode) => React
 
 export function R4Frame(props: FrameProps) {
   const host = useSurfaceHost();
-  const failure = useShellNavigation()?.failure;
+  const navigation = useShellNavigation();
+  const failure = navigation?.failure;
   const root = useFrameSolve(null, "frame:root", host.titlebarArea);
   useCaptionVariables(root.solution.caption, root.viewport, host.overlay);
   const face = useFace();
@@ -80,9 +81,19 @@ export function R4Frame(props: FrameProps) {
                 {failure && (
                   <div className="px-3 py-1">
                     <p role="alert" className="m-0">
-                      This tool didn’t open.
+                      {navigation?.retry ? failure : "This tool didn’t open."}
                     </p>
-                    <OutcomeDetails detail={failure} />
+                    {!navigation?.retry && <OutcomeDetails detail={failure} />}
+                    {navigation?.retry && (
+                      <Button
+                        kind="nav"
+                        direction="forward"
+                        label="Try again"
+                        onPress={navigation.retry}
+                      >
+                        Try again
+                      </Button>
+                    )}
                   </div>
                 )}
                 <Page {...props} />

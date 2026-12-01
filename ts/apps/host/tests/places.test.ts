@@ -113,6 +113,34 @@ test("a current Places file round-trips unchanged", () => {
   );
 });
 
+test("startup prunes only the Places that no longer fit their declarations", () => {
+  const root = machine();
+  const file = placesKind.in(root);
+  mkdirSync(root.state);
+  writeFileSync(
+    file.path,
+    JSON.stringify({
+      ...current,
+      places: [
+        ...places,
+        { ...places[0], id: "00000000-0000-4000-8000-000000000002", route: "withdrawn" },
+        {
+          ...places[0],
+          id: "00000000-0000-4000-8000-000000000003",
+          fields: { withdrawnField: true },
+        },
+      ],
+      delivered: { existing: 1 },
+    }),
+  );
+  const shell = openShellState(root);
+  expect(shell.read().Places.outcome).toEqual({ kind: "success", value: { places } });
+  expect(JSON.parse(readFileSync(file.path, "utf8"))).toEqual({
+    ...current,
+    delivered: { existing: 1 },
+  });
+});
+
 test("unreadable Places and incarnation files do not prevent startup", () => {
   const root = machine();
   const file = placesKind.in(root);

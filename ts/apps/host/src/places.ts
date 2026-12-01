@@ -1,4 +1,8 @@
-import { documentLineageEventSchema, placesFileSchema } from "@pe/agent-contracts";
+import {
+  documentLineageEventSchema,
+  matchesPlaceDeclaration,
+  placesFileSchema,
+} from "@pe/agent-contracts";
 import { read, stateKind, writeState, type StateRoot } from "@pe/host-contracts/kinds";
 import { z } from "zod";
 import { createShellState } from "./shell-state.ts";
@@ -52,23 +56,34 @@ export function openShellState(root: StateRoot, admittedRoutes?: AdmittedRoutes)
         lineageThrough: {},
         saveAs: [],
       };
+  const declarations = admittedRoutes?.() ?? [];
+  const current = places.filter((place) =>
+    matchesPlaceDeclaration(
+      place,
+      declarations.find(({ key }) => key === place.route),
+    ),
+  );
+  const persist = (
+    state: Parameters<NonNullable<Parameters<typeof createShellState>[0]["persist"]>>[0],
+  ) =>
+    writeState(
+      file,
+      JSON.stringify({
+        format: PLACES_FORMAT,
+        ...state.places,
+        delivered: state.delivered,
+        seen: state.seen,
+        selected: state.selected,
+        lineage: state.lineage,
+        lineageThrough: state.lineageThrough,
+        saveAs: state.saveAs,
+      }),
+    );
+  if (current.length !== places.length) persist({ ...state, places: { places: current } });
   return createShellState({
     incarnation,
     admittedRoutes,
-    initial: { ...state, places: { places } },
-    persist: (state) =>
-      writeState(
-        file,
-        JSON.stringify({
-          format: PLACES_FORMAT,
-          ...state.places,
-          delivered: state.delivered,
-          seen: state.seen,
-          selected: state.selected,
-          lineage: state.lineage,
-          lineageThrough: state.lineageThrough,
-          saveAs: state.saveAs,
-        }),
-      ),
+    initial: { ...state, places: { places: current } },
+    persist,
   });
 }

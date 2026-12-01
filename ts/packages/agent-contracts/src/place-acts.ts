@@ -33,6 +33,29 @@ const sameFields = (a: PlaceFields, b: PlaceFields) =>
   Object.keys(a).length === Object.keys(b).length &&
   Object.entries(a).every(([name, value]) => samePlaceValue(value, b[name]));
 
+/** Newest-created Place on the binding holding every field named by an opener. */
+export function matchingPlace(
+  places: readonly Place[],
+  route: string,
+  opener: Pick<Place, "document" | "work" | "fields">,
+) {
+  const binding = placeBinding(route, opener);
+  return places.findLast(
+    (row) =>
+      row.route === route &&
+      placeBinding(route, row) === binding &&
+      Object.entries(opener.fields).every(([name, value]) =>
+        samePlaceValue(row.fields[name], value),
+      ),
+  );
+}
+
+/** A saved row must already be canonical under the current declaration. */
+export function matchesPlaceDeclaration(place: Place, registered?: RegisteredPlace) {
+  const checked = canonicalPlace(place.route, place, registered);
+  return checked.ok && sameFields(place.fields, checked.fields);
+}
+
 const refuse = (reason: Exclude<ShellActRefusal["reason"], "invalid-place-link">) =>
   ({ kind: "refused", reason }) as const satisfies ShellActRefusal;
 
@@ -85,17 +108,7 @@ export function applyPlaceIntent(
     // whose one abstract value stands for the fields a link names).
     const checked = canonical(act.route, { ...act, fields: act.fields ?? {} });
     if (checked.kind === "refused") return checked;
-    const binding = placeBinding(act.route, { ...act, fields: checked.fields });
-    const found = [...places]
-      .reverse()
-      .find(
-        (row) =>
-          row.route === act.route &&
-          placeBinding(row.route, row) === binding &&
-          Object.entries(checked.fields).every(([name, value]) =>
-            samePlaceValue(row.fields[name], value),
-          ),
-      );
+    const found = matchingPlace(places, act.route, { ...act, fields: checked.fields });
     if (found) return unchanged(found);
     const { id, route, document, work } = act;
     return added({ id, route, document, work, fields: checked.fields, at: act.at });

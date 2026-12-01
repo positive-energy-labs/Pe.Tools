@@ -30,7 +30,7 @@ import { createShellKernel, type PlacePublication, type RouteHandle } from "./ke
 import { KernelContext } from "./kernel-scope";
 import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
 import { localPlaces } from "./local-places";
-import { placeOf, PublishedPlace, restorePlaceFocus, sendHostPlace } from "./places-navigation";
+import { placeOf, PublishedPlace, sendHostPlace } from "./places-navigation";
 import { reachedRouterEntry, routerEntryToken } from "./router-entry-history";
 import type { AdmittedAddressPort } from "./typed-address";
 
@@ -58,10 +58,7 @@ export function ShellKernelRoot({
   const [kernel] = useState(() =>
     createShellKernel({ sendPlace, fixtureDocuments: sendPlace !== sendHostPlace }),
   );
-  useLayoutEffect(() => {
-    restorePlaceFocus(kernel.root);
-    return readings.subscribe(kernel.root.offer);
-  }, [kernel, readings]);
+  useLayoutEffect(() => readings.subscribe(kernel.root.offer), [kernel, readings]);
   useLayoutEffect(() => {
     const reach = () => {
       const entry = reachedRouterEntry(router.history.location.state);

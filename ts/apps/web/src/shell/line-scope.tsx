@@ -314,12 +314,23 @@ function useLineValue(compact: boolean) {
     retarget: (tab: Place, key: string) => nav?.retarget(tab, key),
     duplicate: () => void nav?.duplicate(),
     /** Open a tool, on a document when it names one; a Page names its slug as the subject. */
-    openTool: (route: NonNullable<ReturnType<typeof routeOf>>, target?: string, page?: string) =>
-      arrive(() =>
+    openTool: (
+      route: NonNullable<ReturnType<typeof routeOf>>,
+      target?: string,
+      page?: string,
+      source: "plus" | "picker" | "find" = "picker",
+    ) => {
+      const needs = allTools.find((tool) => tool.route === route)?.needs;
+      const binding =
+        page || needs === "document" || needs === "project" || needs === "family"
+          ? { target: target ?? (source === "plus" || page ? undefined : picked?.key) }
+          : {};
+      return arrive(() =>
         page
-          ? nav?.open("page", { page: oneName(page) }, target ? { target } : undefined)
-          : nav?.open(route, undefined, target ? { target } : undefined),
-      ),
+          ? nav?.open("page", { page: oneName(page) }, binding, false, source)
+          : nav?.open(route, undefined, binding, false, source),
+      );
+    },
   };
 }
 

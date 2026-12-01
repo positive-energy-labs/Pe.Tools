@@ -135,7 +135,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
         near: fits && doc ? 1 : 0,
         sub: doc ? `Open on ${doc.title}` : null,
         refusal: fits ? null : `${name} needs a ${needs} document.`,
-        open: () => line.openTool(route, doc?.key),
+        open: () => line.openTool(route, doc?.key, undefined, "find"),
       };
     }),
     ...documents.map(

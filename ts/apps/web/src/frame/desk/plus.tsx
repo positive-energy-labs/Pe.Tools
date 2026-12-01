@@ -2,8 +2,7 @@ import { useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
 import { ListPopup } from "@pe/kit/lang/list-popup";
-import { routeAddress, type CapabilityCatalog } from "@pe/agent-contracts";
-import { nameOf } from "@pe/web-kernel/route/typed-route";
+import type { CapabilityCatalog } from "@pe/agent-contracts";
 import { previousOf, useReading } from "#/host/resource-state";
 import { useShellLine } from "#/shell/line-scope";
 import { pagesOf } from "#/page/pages-of";
@@ -31,9 +30,6 @@ export const plusTools = (
 export const needsDocument = (tool: Pick<Tool, "needs">) =>
   tool.needs === "document" || tool.needs === "project" || tool.needs === "family";
 const toolKey = (tool: Tool) => (tool.page ? `page:${tool.page}` : tool.route);
-/** The Page a Place shows, from its `page` subject field. */
-const pageOf = (fields: Record<string, unknown>) =>
-  nameOf(routeAddress("page").pageOf(fields).page);
 type Row = { kind: "tool"; tool: Tool } | { kind: "doc"; tool: Tool; doc: DeskDoc };
 
 /**
@@ -56,12 +52,6 @@ export function DeskPlus({ docs, onWhole }: { docs: readonly DeskDoc[]; onWhole?
       requestAnimationFrame(() => anchor.current?.querySelector("button")?.focus());
     picked.current = false;
   };
-  const placeOn = (row: Extract<Row, { kind: "doc" }>) =>
-    row.doc.places.find(
-      (place) =>
-        place.tab.route === row.tool.route &&
-        (!row.tool.page || pageOf(place.tab.fields) === row.tool.page),
-    );
   return (
     <span ref={anchor} data-desk-plus="">
       <Button
@@ -132,20 +122,17 @@ export function DeskPlus({ docs, onWhole }: { docs: readonly DeskDoc[]; onWhole?
             : {
                 label: row.doc.title,
                 sub: `${row.doc.revit} · ${row.doc.family ? "family" : "project"}`,
-                aside: placeOn(row) ? "on the desk" : undefined,
                 refusal: toolRefusal(row.tool.name, row.tool.needs, row.doc),
               }
         }
         onPick={(row) => {
           picked.current = true;
-          const place = row.kind === "doc" ? placeOn(row) : undefined;
-          if (place) line.select(place.tab);
-          else
-            line.openTool(
-              row.tool.route,
-              row.kind === "doc" ? row.doc.key : undefined,
-              row.tool.page,
-            );
+          line.openTool(
+            row.tool.route,
+            row.kind === "doc" ? row.doc.key : undefined,
+            row.tool.page,
+            "plus",
+          );
         }}
       />
     </span>

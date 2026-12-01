@@ -17,6 +17,29 @@ type EntryEvent = Readonly<{
   token: EntryToken;
   rejectedTraversal?: "BACK" | "FORWARD" | "GO";
 }>;
+type PlaceHistory = {
+  available(id: string): boolean | undefined;
+  skipped(href: string, action: "back" | "forward"): void;
+};
+
+const placeHistories = new WeakMap<
+  RouterHistory,
+  { places?: PlaceHistory; backFromClosed(): boolean }
+>();
+
+export function watchPlaceHistory(history: RouterHistory, places: PlaceHistory) {
+  const owner = placeHistories.get(history);
+  if (!owner) return;
+  owner.places = places;
+  return () => {
+    delete owner.places;
+  };
+}
+
+export const backFromClosedPlace = (history: RouterHistory) =>
+  placeHistories.get(history)?.backFromClosed() ?? false;
+
+const placeIn = (url: URL) => url.searchParams.get("place");
 
 export function routerEntryToken(state: EntryState): EntryToken {
   const token = state.peRouterEntry;
@@ -75,6 +98,47 @@ export function createRouterEntryHistory(
   let rollback: { index: number; type: NonNullable<EntryEvent["rejectedTraversal"]> } | undefined;
   let popGeneration = 0;
   const index = () => current.state.__TSR_index;
+  // The browser owns the history. Remember observed entries only on browsers without the
+  // Navigation API, where inactive entries' URLs cannot otherwise be read.
+  const observed = new Map([[index(), current.href]]);
+  const remember = (push = false) => {
+    if (win.navigation) return;
+    if (push) for (const at of observed.keys()) if (at >= index()) observed.delete(at);
+    observed.set(index(), current.href);
+  };
+  const entries = (here: number) => {
+    const navigation = win.navigation;
+    const browserIndex = navigation?.currentEntry?.index;
+    if (!navigation || browserIndex === undefined || browserIndex < 0) return observed;
+    return new Map(
+      navigation
+        .entries()
+        .flatMap((entry) =>
+          entry.url && entry.sameDocument ? [[here + entry.index - browserIndex, entry.url]] : [],
+        ),
+    );
+  };
+  const available = (href: string) => {
+    const id = placeIn(new URL(href, win.location.href));
+    return !id || owner.places?.available(id) !== false;
+  };
+  const samePlace = (href: string) => {
+    const from = new URL(current.href, win.location.href);
+    const to = new URL(href, from);
+    const id = placeIn(from);
+    return (
+      id !== null &&
+      id === placeIn(to) &&
+      from.searchParams.get("thread") === to.searchParams.get("thread")
+    );
+  };
+  const nextLive = (at: number, direction: number, known: ReadonlyMap<number, string>) => {
+    for (let cursor = at; ; cursor += direction) {
+      const href = known.get(cursor);
+      if (!href) return undefined;
+      if (available(href) && !samePlace(href)) return cursor;
+    }
+  };
   const emit = (kind: EntryEvent["kind"], rejectedTraversal?: EntryEvent["rejectedTraversal"]) =>
     trace?.({
       kind,
@@ -97,6 +161,7 @@ export function createRouterEntryHistory(
     if (push) native.pushState(nativeState(next, token), "", href);
     else native.replaceState(nativeState(next, token), "", href);
     current = next;
+    remember(push);
     emit(push ? "PUSH" : "REPLACE");
   };
   const history = createHistory({
@@ -119,6 +184,16 @@ export function createRouterEntryHistory(
       win.removeEventListener("beforeunload", beforeUnload);
     },
   });
+  const owner = {
+    places: undefined as PlaceHistory | undefined,
+    backFromClosed() {
+      const previous = nextLive(index() - 1, -1, entries(index()));
+      if (previous === undefined) return false;
+      move(previous - index(), true);
+      return true;
+    },
+  };
+  placeHistories.set(history, owner);
   async function pop() {
     const pending = expected;
     expected = undefined;
@@ -133,7 +208,24 @@ export function createRouterEntryHistory(
     }
     const next = locationAt(win.location.href, { ...nativeEntry, __TSR_index: nextIndex });
     const delta = nextIndex - index();
+    if (!delta && next.href === current.href) return;
     const type = pending?.go || Math.abs(delta) !== 1 ? "GO" : delta < 0 ? "BACK" : "FORWARD";
+    if (delta && (!available(next.href) || samePlace(next.href))) {
+      const direction = Math.sign(delta);
+      const known = entries(nextIndex);
+      const live = nextLive(nextIndex + direction, direction, known);
+      if (!available(next.href)) owner.places?.skipped(next.href, delta < 0 ? "back" : "forward");
+      // Do not publish a skipped URL to the router. If the rest of this direction is exhausted,
+      // return to the entry that is still drawn.
+      const destination = live ?? index();
+      expected = {
+        index: destination,
+        skip: pending?.skip ?? false,
+        go: pending?.go ?? false,
+      };
+      native.go(destination - nextIndex);
+      return;
+    }
     if (!pending?.skip) {
       for (const { blockerFn } of blockers) {
         const rejected = await blockerFn({
@@ -154,6 +246,7 @@ export function createRouterEntryHistory(
     const token = claim(next);
     if (unstamped) native.replaceState(nativeState(next, token), "");
     current = next;
+    remember();
     emit(type);
     history.notify(type === "GO" ? { type, index: delta } : { type });
   }

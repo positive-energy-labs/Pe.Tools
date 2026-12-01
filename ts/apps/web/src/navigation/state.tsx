@@ -8,6 +8,12 @@ import { peReadings } from "#/host/resource-stream";
 import { admittedDestination } from "./model";
 import { useSurfaceHost } from "./surface-host";
 
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    pePlaceSource?: "link" | "internal";
+  }
+}
+
 export function useNavigation() {
   const cut = useShellCut();
   const work = cut?.Work.outcome;
@@ -50,7 +56,7 @@ export function useDestination() {
         if (!query.has(key) && current.has(key)) query.set(key, current.get(key)!);
       if (host.surface === "tray") query.set("shell", "tray");
       void commitAddress(router, url.pathname, query, {
-        state: {},
+        state: { pePlaceSource: "link" },
         hash: url.hash,
       });
       return true;

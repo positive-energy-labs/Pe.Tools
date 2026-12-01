@@ -55,13 +55,3 @@ test("web source contains no retired browser list key", () => {
     .filter((path) => readFileSync(path, "utf8").includes("pe" + ".places"));
   expect(matches).toEqual([]);
 });
-test("two windows can focus different Places without writing the host list", () => {
-  const host = hostList();
-  const a = testShell(host),
-    b = testShell(host);
-  a.root.focus("first");
-  b.root.focus("second");
-  expect(a.read().focus).toBe("first");
-  expect(b.read().focus).toBe("second");
-  expect(host.read()).toEqual([]);
-});

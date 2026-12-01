@@ -9,7 +9,12 @@
  * refused, or unreachable. A refused batch is discarded and counted; it is never resent.
  */
 import { useSyncExternalStore } from "react";
-import { receiptBodySchema, type ReceiptBody, type ReceiptFaultCode } from "@pe/agent-contracts";
+import {
+  receiptBodySchema,
+  type NavigationReceipt,
+  type ReceiptBody,
+  type ReceiptFaultCode,
+} from "@pe/agent-contracts";
 
 import { peClient } from "./pe-client";
 
@@ -19,6 +24,7 @@ export type DiagnosticFact = {
   readingKind?: string;
   streamKind?: string;
   routeCode?: string;
+  navigation?: NavigationReceipt;
 };
 type Body = Extract<ReceiptBody, { kind: "diagnostic" }>;
 type Pending = { at: string; body: Body; message: string | null };
@@ -213,6 +219,9 @@ const diagnostics = new Diagnostics();
 /** Every caught fault in the web goes through this one call. */
 export const reportFault = (fact: DiagnosticFact, error?: unknown) =>
   diagnostics.report(fact, error);
+
+export const reportNavigation = (navigation: NavigationReceipt) =>
+  diagnostics.report({ code: "navigation", navigation });
 
 export const useDiagnostics = (owner: Diagnostics = diagnostics): DiagnosticsState =>
   useSyncExternalStore(owner.subscribe, owner.getState, owner.getState);

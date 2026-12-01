@@ -118,13 +118,17 @@ test("a losing enrollment should converge when another window saved the same lin
 test("a field patch waits for the changed Place to draw without changing the address", async () => {
   const host = owner([tab]);
   const intents: Parameters<Send>[0][] = [];
-  const window = mountWindow(host, async (intent) => {
-    intents.push(intent);
-    const result = host.act(intent);
-    if (result.kind === "held") throw Error("Unexpected held Place act");
-    return result;
-  });
   const href = "/duct-systems?place=" + tab.id;
+  const window = mountWindow(
+    host,
+    async (intent) => {
+      intents.push(intent);
+      const result = host.act(intent);
+      if (result.kind === "held") throw Error("Unexpected held Place act");
+      return result;
+    },
+    href,
+  );
   await waitFor(() => expect(window.history.location.href).toBe(href));
   window.hold();
   let landing!: Promise<Landing>;

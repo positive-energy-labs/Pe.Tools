@@ -68,7 +68,6 @@ export type ShellFrame = Readonly<{
   ready: boolean;
   error: string | null;
   cut: ShellCut | null;
-  focus: string | null;
 }>;
 
 export interface FrameHandle {
@@ -87,8 +86,10 @@ export interface RouteHandle extends AdmissionPort {
 export interface RootHandle {
   offer(cut: ShellCut | null, fresh: boolean): void;
   reach(entry: string): void;
-  focus(id: string | null): void;
-  actPlace(act: PlaceAct): Promise<PlaceCommit | Extract<ShellActResult, { kind: "refused" }>>;
+  actPlace(
+    act: PlaceAct,
+    signal?: AbortSignal,
+  ): Promise<PlaceCommit | Extract<ShellActResult, { kind: "refused" }>>;
   attach(
     key: string,
     port: Pick<AdmissionPort, "entry" | "current">,
@@ -102,7 +103,7 @@ export interface RootHandle {
 }
 
 export function createShellKernel(options: {
-  sendPlace(act: PlaceAct): Promise<ShellActResult>;
+  sendPlace(act: PlaceAct, signal?: AbortSignal): Promise<ShellActResult>;
   /** A fixture shell admits Work on the document its route admitted, outside the host roster. */
   fixtureDocuments?: boolean;
 }) {
@@ -120,7 +121,6 @@ export function createShellKernel(options: {
   let admissionBasis = {};
   let places: readonly Place[] = Object.freeze([]);
   let documents = new Set<DocumentKey>();
-  let focus: string | null = null;
   let ready = false;
   let error: string | null = null;
   let current: VersionedFrameView;
@@ -137,7 +137,6 @@ export function createShellKernel(options: {
         ready,
         error,
         cut: host.cut,
-        focus,
       }),
     );
     for (const listener of listeners) listener();
@@ -230,14 +229,9 @@ export function createShellKernel(options: {
             : null;
       publish();
     },
-    focus(id) {
-      if (focus === id) return;
-      focus = id;
-      publish();
-    },
-    async actPlace(act) {
+    async actPlace(act, signal) {
       if (!ready) throw Error("Places are not available from the host yet.");
-      const result = await options.sendPlace(act);
+      const result = await options.sendPlace(act, signal);
       if (result.kind === "committed") throw Error("The host did not return a Places receipt.");
       return result;
     },

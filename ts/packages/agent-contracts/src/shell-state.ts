@@ -39,7 +39,7 @@ const placeActSchemas = [
   /**
    * An opener: a link with fields and no live Place (a paste, a bookmark, a Page's link, Pea's
    * open). The host shows the newest Place with this binding (route, document, Work, and a Page's
-   * `page`), its fields replaced by `fields` when they are given, or enrolls one as `id`. The
+   * `page`) that already holds each named field, or enrolls one as `id`. The
    * document must be one the roster holds.
    */
   z.strictObject({

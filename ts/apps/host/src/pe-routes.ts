@@ -167,6 +167,13 @@ export interface PeRoutesOptions {
   /** Wraps every served Reading, Work included, e.g. with the host's document change mark. */
   markReadings?: (observe: ResourceObserver) => ResourceObserver;
   telemetry?: ReceiptExporter;
+  navigationLog?: (
+    receipt: import("@pe/agent-contracts").NavigationReceipt,
+    join?: {
+      browserSessionId?: string;
+      requestId?: string;
+    },
+  ) => void;
   /** The running turn and harness behind a thread, for an agent report's stamps. */
   reportContext?: (thread: string) => AgentReportContext | null;
   /** The log from the composing HostLogService. */
@@ -264,6 +271,8 @@ export function createPeRoutes(options: PeRoutesOptions) {
     route: string,
     document: DocumentKey | null,
     fields?: Record<string, JsonValue>,
+    source: "page" | "pea" | "typed" = "typed",
+    requestId?: string,
   ) {
     if (!shell) return { ok: false as const, status: 503, error: "Shell state unavailable" };
     const result = await shell.answer({
@@ -276,6 +285,16 @@ export function createPeRoutes(options: PeRoutesOptions) {
       ...(fields ? { fields } : {}),
       at: new Date().toISOString(),
     });
+    options.navigationLog?.(
+      {
+        source,
+        destination: route,
+        history: "none",
+        place: result.kind === "place-saved" ? result.place.id : null,
+        refusal: result.kind === "refused" ? result.reason : null,
+      },
+      { requestId },
+    );
     return result.kind === "place-saved"
       ? { ok: true as const, place: result.place, revision: result.bases.Places }
       : { ok: false as const, status: 409, ...placeRefusal(result) };
@@ -587,7 +606,13 @@ export function createPeRoutes(options: PeRoutesOptions) {
                 "This tool is unavailable in the Revit pane.",
               );
             const facing = routeFacingSchema.optional().parse(sent.input?.facing);
-            const result = await openPlace(route, document, fields);
+            const result = await openPlace(
+              route,
+              document,
+              fields,
+              principal.kind === "pea" || principal.kind === "page" ? principal.kind : "typed",
+              invocation.requestId,
+            );
             if (!result.ok)
               return actRefusal(result.reason ?? "capability.open-failed", result.error);
             if (principal.kind === "pea")
@@ -723,7 +748,22 @@ export function createPeRoutes(options: PeRoutesOptions) {
         const parsed = diagnosticsSchema.safeParse(await body());
         if (!parsed.success) return json({ error: "invalid diagnostics" }, 400);
         try {
-          await telemetry.diagnostics(parsed.data, request.headers.get("x-pe-web-build"));
+          const { facts, browserSessionId } = parsed.data;
+          for (const { body } of facts)
+            if (body.kind === "diagnostic" && body.navigation)
+              options.navigationLog?.(body.navigation, {
+                browserSessionId,
+                requestId: invocation.requestId,
+              });
+          await telemetry.diagnostics(
+            {
+              ...parsed.data,
+              facts: facts.filter(
+                ({ body }) => body.kind !== "diagnostic" || body.code !== "navigation",
+              ),
+            },
+            request.headers.get("x-pe-web-build"),
+          );
           return json({ accepted: true });
         } catch {
           return json({ error: "Diagnostic receipt persistence failed" }, 503);
@@ -775,7 +815,13 @@ export function createPeRoutes(options: PeRoutesOptions) {
           : null;
         if (document === undefined)
           return json({ ok: false, error: `not a document key: ${parsed.data.target}` }, 400);
-        const result = await openPlace(route, document, fields.fields);
+        const result = await openPlace(
+          route,
+          document,
+          fields.fields,
+          caller.kind === "pea" ? "pea" : "typed",
+          invocation.requestId,
+        );
         if (!result.ok) {
           const { status, ...refusal } = result;
           return json(refusal, status);

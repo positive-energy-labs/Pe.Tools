@@ -44,10 +44,10 @@ function cut(epoch: number, rev: number, failure?: string): ShellCut {
 test("a retained frame reads immutable bytes and only a minted view reads", () => {
   const { frame, root } = kernel();
   const before = frame.view();
-  root.focus("place");
+  root.offer(cut(1, 1), true);
   const current = frame.view();
-  expect(frame.read(current)?.focus).toBe("place");
-  expect(frame.read(before)?.focus).toBeNull();
+  expect(frame.read(current)?.cut?.Places.basis.rev).toBe(1);
+  expect(frame.read(before)?.cut).toBeNull();
   expect(frame.read({ ...current })).toBeUndefined();
 });
 
