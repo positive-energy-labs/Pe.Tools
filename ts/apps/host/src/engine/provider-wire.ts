@@ -110,7 +110,7 @@ export const providerRpcs = [
   }),
 ] as const;
 
-export type RuntimeProvider = typeof provider.Type;
+type RuntimeProvider = typeof provider.Type;
 type PublicSetupAct = Exclude<
   ProviderAct,
   { kind: "enable-provider" | "name-provider" | "set-environment" | "remove-environment" }
