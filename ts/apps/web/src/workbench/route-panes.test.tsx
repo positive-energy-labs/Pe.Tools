@@ -1307,3 +1307,48 @@ test.each(["place-limit", "ambiguous", "closed"] as const)(
     }
   },
 );
+
+test("the pane stays on its current Place when another window retargets the reopened Place", async () => {
+  surfaceHost.surface = "revit-pane";
+  surfaceHost.paneSession = "S";
+  pageNeed.value = "document";
+  const third = fixtureDocumentKey("C:/Jobs/Level C.rvt");
+  const source: Place = {
+    ...tabA,
+    route: "page",
+    fields: openerOf(
+      new URL(routeAddress("page").link({ page: oneName("report") }), "http://place.invalid")
+        .searchParams,
+    ).fields,
+  };
+  inventory.sessions = paneRoster(tabA.document!);
+  await seedPlaces([source]);
+  let redirected: Place | undefined;
+  const acts = vi.spyOn(shellTestPorts, "sendPlace").mockImplementationOnce(async (act) => {
+    const receipt = await host.sendPlace(act);
+    if (receipt.kind !== "place-saved") throw Error("Expected a successful open");
+    expect(receipt.place.document).toBe(tabB.document);
+    const moved = await host.sendPlace({
+      kind: "retarget-place",
+      id: receipt.place.id,
+      document: third,
+      at: new Date().toISOString(),
+      reads: {},
+    });
+    if (moved.kind !== "place-saved") throw Error("Expected the concurrent retarget");
+    redirected = moved.place;
+    return receipt;
+  });
+  try {
+    const router = await mount(`/page?place=${source.id}`);
+    inventory.sessions = paneRoster(tabB.document!);
+    await act(async () => host.seedThreads(["T", "U", "switch"]));
+    expect(redirected).toMatchObject({ document: third });
+    expect(acts).toHaveBeenCalledTimes(1);
+    expect(search(router).place).toBe(source.id);
+    expect(places()).toContainEqual(redirected);
+  } finally {
+    acts.mockRestore();
+    host.seedThreads(["T", "U"]);
+  }
+});

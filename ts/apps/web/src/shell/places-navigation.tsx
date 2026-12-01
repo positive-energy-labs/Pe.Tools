@@ -679,8 +679,9 @@ function useNavigationInput() {
       return opened(row.route, { document: paneDocument, fields, work: null });
     })
       .then(async (next) => {
-        if (next?.row && current())
-          await navigate(next.row, { replace: true, places: next.places }).landing;
+        const live = next?.row && rowOf(next.row.id);
+        if (next && live?.document === paneDocument && current())
+          await navigate(live, { replace: true, places: next.places }).landing;
       })
       .catch((error) => {
         if (current()) fail(error);
