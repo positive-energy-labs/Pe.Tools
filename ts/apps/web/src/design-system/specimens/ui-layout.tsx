@@ -98,6 +98,7 @@ export function UiLayoutSpecimens() {
         </div>
       </SpecimenFrame>
       <SpecimenFrame name="Pane slots" importPath="@pe/kit/lang/pane-resize">
+        {/* Notes opens at the narrowest pane a route allows (240): its head items are icons. */}
         <div className="h-40 w-96">
           <PaneSplit
             axis="horizontal"
@@ -109,7 +110,7 @@ export function UiLayoutSpecimens() {
             end={<Pane title="Note">{`${made} made`}</Pane>}
             resize={{
               target: "start",
-              defaultSize: 160,
+              defaultSize: 240,
               minSize: 120,
               collapse: {
                 collapsed: slotsFolded,

@@ -98,6 +98,11 @@
   flex-shrink: 1;
 }
 @container pe-rail (width < 17rem) {
+  [data-slot="pane-slot"][data-at="head"] .dl-button:has(svg) {
+    flex-shrink: 0;
+    min-width: var(--control-h);
+    justify-content: center;
+  }
   [data-slot="pane-slot"][data-at="head"] .dl-button:has(svg) .dl-button-label {
     display: none;
   }
