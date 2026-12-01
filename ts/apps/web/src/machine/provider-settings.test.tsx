@@ -180,6 +180,25 @@ test("each section's controls send the Settings act they always were", async () 
   ).toBe("true");
 });
 
+test("Fix gateway opens the gateway address and Save sends it", async () => {
+  const lanes = [sampleLane("claude", "gw-sub", needs("gateway-no-model"))];
+  const { apply } = show(lanes, {
+    snapshot: sampleSnapshot(lanes, { firm: "https://aperture.firm.example" }),
+  });
+  press("Fix gateway: Claude · Your subscription through aperture.firm.example");
+  fireEvent.change(screen.getByLabelText("Inference gateway"), {
+    target: { value: "https://gw.mine.example" },
+  });
+  press("Save Inference gateway");
+  await waitFor(() =>
+    expect(apply).toHaveBeenCalledWith({
+      kind: "field",
+      path: ["inferenceGateway"],
+      value: "https://gw.mine.example",
+    }),
+  );
+});
+
 test("the foot names the gateway and who set it", () => {
   const lanes = [sampleLane("claude", "gw-sub", ready)];
   show(lanes, {
