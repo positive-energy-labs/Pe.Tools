@@ -10,6 +10,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using Visibility = System.Windows.Visibility;
 using UIApplication = Autodesk.Revit.UI.UIApplication;
 
 namespace Pe.App.Toolbar;
@@ -27,6 +28,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     private RibbonHwndVisibility? _visibility;
     private DockPanel? _layout;
     private Border? _anchor;
+    private Button? _popupButton;
     private FrameworkElement? _leadingControl;
     private Uri? _destination;
     private ToolbarPageView? _page;
@@ -158,7 +160,13 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         };
         var window = this._window = new HwndSource(parameters);
         var layout = this._layout = new DockPanel { Height = StripHeight, Background = SystemColors.ControlBrush };
-        this._anchor = new Border();
+        this._popupButton = new Button {
+            Content = "Open in pane", Height = 24, Padding = new Thickness(8, 0, 8, 0),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+            Visibility = Visibility.Hidden
+        };
+        this._popupButton.Click += this.OnPopupOpen;
+        this._anchor = new Border { Child = this._popupButton };
         layout.Children.Add(this._anchor);
         window.RootVisual = layout;
         AddLeadingControl(layout, this._leadingControl);
@@ -187,6 +195,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
 
     private void UpdatePage() {
         if (this._destination is not { } destination) {
+            this.ShowPopupButton(false);
             this.ReleasePage();
             return;
         }
@@ -196,12 +205,12 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             var page = new ToolbarPageView(this._owner, this._tier);
             try {
                 this._overlay = new StripOverlay(this._owner.MainWindowHandle, page, this.RibbonVisible, this.CanLift,
-                    error => Log.Warning(error, "Could not place the toolbar Page")) {
+                    error => Log.Warning(error, "Could not place the toolbar Page"), this.ShowPopupButton) {
                     Background = this._layout?.Background
                 };
             } catch (Exception error) {
                 page.Dispose();
-                this._focus?.Cancel();
+                this.ShowPopupButton(true);
                 Log.Warning(error, "Could not create the toolbar Page's frame child");
                 return;
             }
@@ -238,12 +247,30 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         if (message["kind"] is not JValue { Value: "pe.pane-open" } ||
             message["href"] is not JValue { Value: string href } ||
             this._destination is not { } source ||
-            ToolbarPageNavigation.SameOrigin(source, href) is not { } destination ||
-            this._owner.Opening is not { } opening) return;
+            ToolbarPageNavigation.SameOrigin(source, href) is not { } destination) return;
         var version = page.NavigationVersion;
+        await this.OpenPaneAsync(destination, () => this._overlay is { CanInteract: true } &&
+            this._page == page && page.NavigationVersion == version && page.IsCurrentPage(core.Source));
+    }
+
+    private void ShowPopupButton(bool show) {
+        if (this._popupButton is { } button)
+            button.Visibility = show && this._destination is not null ? Visibility.Visible : Visibility.Hidden;
+        if (show) this._focus?.Cancel();
+    }
+
+    private async void OnPopupOpen(object sender, RoutedEventArgs args) {
+        if (this._popupButton is not { IsVisible: true, IsEnabled: true } ||
+            this._destination is not { } destination) return;
+        await this.OpenPaneAsync(destination,
+            () => ToolbarPageNavigation.MatchesDestination(this._destination, destination));
+    }
+
+    private async Task OpenPaneAsync(Uri destination, Func<bool> isCurrent) {
+        if (this._owner.Opening is not { } opening) return;
         try {
             await PaletteThreading.RunRevitAsync(() => {
-                if (this._overlay is not { CanInteract: true } || this._page != page || page.NavigationVersion != version || !page.IsCurrentPage(core.Source))
+                if (!this._owner.IsContentTarget(opening.Target) || !isCurrent())
                     return false;
                 this._owner.Pane.Show(opening.App, destination);
                 return true;
@@ -298,6 +325,8 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         this._visibility = null;
         this._overlay?.AnchorTo(null, null);
         this._anchor = null;
+        if (this._popupButton is { } button) button.Click -= this.OnPopupOpen;
+        this._popupButton = null;
         this._layout?.Children.Clear();
         this._layout = null;
         window?.Dispose();
