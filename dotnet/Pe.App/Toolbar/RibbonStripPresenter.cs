@@ -1,5 +1,6 @@
 using Autodesk.Windows;
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -9,7 +10,9 @@ namespace Pe.App.Toolbar;
 
 internal interface IRibbonStripPresentation : INotifyPropertyChanged {
     bool HasPanePage { get; }
-    void OpenInPane();
+    bool IsEnabled { get; }
+    nint FrameHandle { get; }
+    void OpenInPane(Func<bool> canInvoke);
 }
 
 // The AdWindows flyout is a per-pixel WPF popup. Its Page affordance must participate in the popup's WPF
@@ -18,10 +21,16 @@ internal sealed class RibbonStripPresenter : ContentControl {
     private const string OpenLabel = "Open in pane";
     private static readonly DataTemplateKey FrameTemplateKey = new(typeof(RibbonHwnd));
     private IRibbonStripPresentation? _strip;
+    private nint _stateHook;
+    private readonly WinEventProc _onStateChanged;
 
     public RibbonStripPresenter() {
+        this._onStateChanged = (_, _, _, objectId, childId, _, _) => {
+            if (objectId == 0 && childId == 0) this.UpdateEnabled();
+        };
         this.DataContextChanged += (_, _) => this.Present();
         PresentationSource.AddSourceChangedHandler(this, (_, _) => this.Present());
+        this.IsEnabledChanged += (_, _) => this.UpdateEnabled();
     }
 
     internal static DataTemplate Template(Type itemType) => new(itemType) {
@@ -37,18 +46,29 @@ internal sealed class RibbonStripPresenter : ContentControl {
             if (strip is not null) strip.PropertyChanged += this.OnStripChanged;
         }
         if (strip is null) {
+            this.StopWatching();
             this.Content = null;
             this.ContentTemplate = null;
             return;
         }
         if (source!.UsesPerPixelOpacity && strip.HasPanePage) {
-            if (this.Content is Button) return;
+            if (this.Content is Button) {
+                this.UpdateEnabled();
+                return;
+            }
             var button = new Button { Content = OpenLabel, Height = 24, Padding = new Thickness(8, 0, 8, 0) };
             AutomationProperties.SetName(button, OpenLabel);
-            button.Click += (_, _) => this._strip?.OpenInPane();
+            button.Click += (_, _) => {
+                if (this.CanInvoke()) this._strip?.OpenInPane(this.CanInvoke);
+            };
             this.ContentTemplate = null;
             this.Content = button;
+            const uint objectStateChange = 0x800A;
+            this._stateHook = SetWinEventHook(objectStateChange, objectStateChange, 0, this._onStateChanged,
+                (uint)Environment.ProcessId, 0, 0);
+            this.UpdateEnabled();
         } else {
+            this.StopWatching();
             this.ContentTemplate = (DataTemplate)this.FindResource(FrameTemplateKey);
             this.Content = strip;
         }
@@ -56,5 +76,26 @@ internal sealed class RibbonStripPresenter : ContentControl {
 
     private void OnStripChanged(object? sender, PropertyChangedEventArgs args) {
         if (args.PropertyName == nameof(IRibbonStripPresentation.HasPanePage)) this.Present();
+        if (args.PropertyName == nameof(IRibbonStripPresentation.IsEnabled)) this.UpdateEnabled();
     }
+
+    private bool CanInvoke() =>
+        this._strip is { } strip && PresentationSource.FromVisual(this) is HwndSource source &&
+        StripOverlay.EffectiveInputEnabled(strip.IsEnabled, this.IsEnabled,
+            StripOverlay.NativeInputEnabled(source.Handle, strip.FrameHandle));
+
+    private void UpdateEnabled() {
+        if (this.Content is Button button) button.IsEnabled = this.CanInvoke();
+    }
+
+    private void StopWatching() {
+        if (this._stateHook == 0) return;
+        _ = UnhookWinEvent(this._stateHook);
+        this._stateHook = 0;
+    }
+
+    private delegate void WinEventProc(nint hook, uint kind, nint window, int objectId, int childId, uint thread, uint time);
+    [DllImport("user32.dll")] private static extern nint SetWinEventHook(uint min, uint max, nint module,
+        WinEventProc callback, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")] private static extern bool UnhookWinEvent(nint hook);
 }

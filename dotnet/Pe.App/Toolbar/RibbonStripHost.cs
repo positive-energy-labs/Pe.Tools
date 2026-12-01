@@ -47,6 +47,7 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
 
     internal ToolbarPageView? Page => this._page;
     bool IRibbonStripPresentation.HasPanePage => this._destination is not null;
+    nint IRibbonStripPresentation.FrameHandle => this._owner.MainWindowHandle;
 
 
     internal void Attach(RibbonTab tab) {
@@ -263,10 +264,10 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
             this._page == page && page.NavigationVersion == version && page.IsCurrentPage(core.Source));
     }
 
-    async void IRibbonStripPresentation.OpenInPane() {
+    async void IRibbonStripPresentation.OpenInPane(Func<bool> canInvoke) {
         if (this._removed || this._destination is not { } destination) return;
         await this.OpenPaneAsync(destination,
-            () => !this._removed && ToolbarPageNavigation.MatchesDestination(this._destination, destination));
+            () => !this._removed && canInvoke() && ToolbarPageNavigation.MatchesDestination(this._destination, destination));
     }
 
     private async Task OpenPaneAsync(Uri destination, Func<bool> isCurrent) {

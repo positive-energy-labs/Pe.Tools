@@ -5,6 +5,14 @@ using System.Windows;
 namespace Pe.Shared.Tests;
 
 public sealed class StripOverlayTests {
+    [TestCase(true, true, true, true)]
+    [TestCase(false, true, true, false)]
+    [TestCase(true, false, true, false)]
+    [TestCase(true, true, false, false)]
+    public void Input_requires_the_item_WPF_ancestors_and_native_windows_to_be_enabled(
+        bool item, bool ancestors, bool native, bool enabled) =>
+        Assert.That(StripOverlay.EffectiveInputEnabled(item, ancestors, native), Is.EqualTo(enabled));
+
     [TestCase(96u, 1)]
     [TestCase(192u, 2)]
     public void The_slot_maps_to_frame_client_pixels_at_the_current_dpi(uint dpi, int scale) {

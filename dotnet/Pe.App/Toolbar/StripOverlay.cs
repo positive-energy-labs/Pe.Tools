@@ -119,8 +119,15 @@ internal sealed class StripOverlay : IDisposable {
         if (this._anchor is not { IsVisible: true, ActualWidth: > 0, ActualHeight: > 0 } anchor ||
             this._slot is not { Handle: not 0 } slot) return default;
         return EffectiveState(this._ribbonVisible(), IsWindowVisible(slot.Handle),
-            GetAncestor(slot.Handle, 2) == this._frame, IsIconic(this._frame), anchor.IsEnabled, AncestorsEnabled(slot.Handle));
+            GetAncestor(slot.Handle, 2) == this._frame, IsIconic(this._frame), anchor.IsEnabled,
+            NativeInputEnabled(slot.Handle, this._frame));
     }
+
+    internal static bool NativeInputEnabled(nint surface, nint frame) =>
+        frame != 0 && surface != 0 && AncestorsEnabled(frame) && AncestorsEnabled(surface);
+
+    internal static bool EffectiveInputEnabled(bool itemEnabled, bool ancestorsEnabled, bool nativeEnabled) =>
+        itemEnabled && ancestorsEnabled && nativeEnabled;
 
     private static bool AncestorsEnabled(nint window) {
         for (; window != 0; window = GetAncestor(window, 1)) // GA_PARENT excludes owners.
@@ -219,7 +226,7 @@ internal sealed class StripOverlay : IDisposable {
     internal static (bool Visible, bool Enabled) EffectiveState(bool ribbonVisible, bool slotVisible, bool inFrame,
         bool frameMinimized, bool anchorEnabled, bool nativeEnabled) {
         var visible = ribbonVisible && slotVisible && inFrame && !frameMinimized;
-        return (visible, visible && anchorEnabled && nativeEnabled);
+        return (visible, visible && EffectiveInputEnabled(true, anchorEnabled, nativeEnabled));
     }
 
     internal static double ClampExtent(double extent) =>
