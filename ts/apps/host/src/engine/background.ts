@@ -1,7 +1,7 @@
 import { Cause, Effect, Schema } from "effect";
 import type { SessionEngine } from "./engine.ts";
 import { makeGatewayModelReader } from "./gateway-models.ts";
-import { openHostEngine, type InferencePlan } from "./production.ts";
+import { openHostEngine } from "./production.ts";
 
 export type SessionEnginePort = Pick<
   SessionEngine,
@@ -26,41 +26,15 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
   type RunningEngine = Effect.Success<ReturnType<typeof openHostEngine>>;
   let ready: RunningEngine | undefined;
   let ended = false;
-  let checking = false;
-  let inFlight = 0;
   const observers = new Set<(engine: SessionEngine | undefined) => void>();
   yield* Effect.forkScoped(
     Effect.gen(function* () {
-      let plan: InferencePlan | undefined;
+      const engine = yield* openHostEngine(base, gatewayModels);
+      ready = engine;
+      for (const observe of observers) observe(engine);
       while (true) {
-        plan = yield* Effect.scoped(
-          Effect.gen(function* () {
-            const engine = yield* openHostEngine(base, gatewayModels, plan);
-            ready = engine;
-            for (const observe of observers) observe(engine);
-            while (true) {
-              yield* Effect.sleep("2 seconds");
-              const desired = yield* engine.reconcile().pipe(Effect.orElseSucceed(() => undefined));
-              if (!desired || inFlight) continue;
-              checking = true;
-              const idle = yield* engine.canRecycle();
-              if (!idle) {
-                checking = false;
-                continue;
-              }
-              if (desired.kind === "models") {
-                // A provider config write replaces the driver. Keep the same idle gate as a route change.
-                yield* desired.apply.pipe(Effect.ignore);
-                checking = false;
-                continue;
-              }
-              checking = false;
-              ready = undefined;
-              for (const observe of observers) observe(undefined);
-              return desired.plan;
-            }
-          }),
-        );
+        yield* Effect.sleep("2 seconds");
+        yield* engine.reconcile().pipe(Effect.ignore);
       }
     }).pipe(
       Effect.catchCause((cause) =>
@@ -102,15 +76,7 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
 
   const dispatch = <A>(act: (owner: SessionEngine) => Effect.Effect<A>) =>
     Effect.suspend((): Effect.Effect<A | Effect.Success<typeof unavailable>> => {
-      if (!ready || checking) return unavailable;
-      inFlight++;
-      return act(ready).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            inFlight--;
-          }),
-        ),
-      );
+      return ready ? act(ready) : unavailable;
     });
 
   const engine: SessionEnginePort = {

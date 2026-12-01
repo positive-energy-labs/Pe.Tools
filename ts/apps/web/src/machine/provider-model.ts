@@ -150,7 +150,6 @@ export function needsAgentSettingsPolling(
       isProviderInstalling(provider) ||
       isProviderSigningIn(provider) ||
       isProviderUpdating(provider) ||
-      provider.inference?.pending === true ||
       provider.status === "Checking status",
   );
 }

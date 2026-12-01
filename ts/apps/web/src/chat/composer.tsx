@@ -111,13 +111,13 @@ export function ComposerDrawing({
       },
     });
   };
-  const models = useComposerModels(session, isNew);
+  const models = useComposerModels(session, isNew, editor.model);
   const laneState = models.lane?.state;
   const laneRefusal =
     laneState?.is === "needs"
       ? laneState.what
-      : !isNew && session && !session.model.lane
-        ? "This thread uses an unmanaged engine. Start a new thread to use Pea."
+      : !isNew && session && models.status === "ready" && !models.lane
+        ? "This chat’s lane is no longer available. Start a new chat to continue."
         : isNew
           ? models.defaultModel
             ? undefined

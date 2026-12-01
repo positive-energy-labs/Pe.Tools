@@ -73,7 +73,11 @@ export function readyLanes(lanes: readonly Lane[]): readonly ReadyLane[] {
   );
 }
 
-export function useComposerModels(session: SessionView | undefined, isNew: boolean) {
+export function useComposerModels(
+  session: SessionView | undefined,
+  isNew: boolean,
+  draftModel?: LaneChoice,
+) {
   const reading = useLaneReading();
   const catalog = previousOf(reading);
   const failure = "The engine lanes could not be read";
@@ -81,7 +85,8 @@ export function useComposerModels(session: SessionView | undefined, isNew: boole
     reading.state === "ready" && !catalog ? { state: "failed", message: failure } : reading,
     (value) => value?.lanes ?? [],
   );
-  const current = isNew ? (status === "ready" ? catalog?.default : undefined) : session?.model;
+  const choice = status === "ready" ? (draftModel ?? catalog?.default) : undefined;
+  const current = isNew ? choice : session?.model;
   const lane = lanes.find(({ id }) => id === current?.lane);
   const selected =
     lane?.state.is === "ready"
@@ -89,7 +94,7 @@ export function useComposerModels(session: SessionView | undefined, isNew: boole
       : undefined;
   return {
     current,
-    defaultModel: isNew && selected ? catalog?.default : undefined,
+    defaultModel: isNew && selected ? choice : undefined,
     lane,
     selected,
     lanes,
@@ -234,7 +239,12 @@ export function ProviderControl({
           lane: shownLane.id,
         })) ?? [],
       onPick: (hit) => {
-        if (hit.rung !== "model" || refusal || hit.model === selected) return;
+        if (
+          hit.rung !== "model" ||
+          refusal ||
+          (hit.lane === current?.lane && hit.model.model === selected?.model)
+        )
+          return;
         onPick({ lane: hit.lane, model: hit.model.model });
       },
     },

@@ -130,11 +130,12 @@ export function PeaSetupFrame({
   refresh: (signal?: AbortSignal) => Promise<AgentSettingsSnapshot | null | undefined>;
 }) {
   const gateway = useMemo(() => readGatewayState(snapshot), [snapshot]);
-  const providers = useMemo(() => snapshot.providers ?? [], [snapshot]);
   const selectableEngines = useMemo(() => {
-    const known = providers.filter((p) => p.inference !== undefined);
-    return known.length > 0 ? known : providers;
-  }, [providers]);
+    return (["codex", "claude"] as const).flatMap((engine) => {
+      const provider = findProvider(snapshot, engine);
+      return provider ? [provider] : [];
+    });
+  }, [snapshot]);
 
   const [engine, setEngine] = useState<Lane["engine"]>(() => defaultSetupEngine(snapshot));
   const [path, setPath] = useState<SetupPath>(() => {
@@ -171,7 +172,15 @@ export function PeaSetupFrame({
   lanesRef.current = lanes;
 
   const targetEngine = path === "gateway" && findProvider(snapshot, "codex") ? "codex" : engine;
-  const activeProvider = findProvider(snapshot, targetEngine);
+  const effectiveGateway = (
+    gateway.firm && !gatewayDraft.trim() ? gateway.firm : gatewayDraft
+  ).trim();
+  const activeProvider = findProvider(
+    snapshot,
+    targetEngine,
+    path,
+    parseSetupGatewayUrl(effectiveGateway) ?? "",
+  );
   const state = laneForProvider(activeProvider, lanes)?.state;
   const need = state?.is === "needs" ? state : undefined;
   const activeEngineName = engineDisplayName(snapshot, targetEngine);
@@ -200,9 +209,6 @@ export function PeaSetupFrame({
     };
   }, []);
 
-  const effectiveGateway = (
-    gateway.firm && !gatewayDraft.trim() ? gateway.firm : gatewayDraft
-  ).trim();
   const config = useMemo(
     () => ({
       path,

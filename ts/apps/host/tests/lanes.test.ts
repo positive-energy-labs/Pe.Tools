@@ -1,20 +1,21 @@
 import { expect, test } from "vite-plus/test";
-import { laneForInstance, laneRoutes, refusedLane } from "../src/engine/lanes.ts";
-import { fixtureRoutes } from "./fixtures/t3-engine/provider.ts";
+import { laneRoute, refusedLane } from "../src/engine/lanes.ts";
+import { fixtureLanes } from "./fixtures/t3-engine/provider.ts";
 
-const lanes = laneRoutes(fixtureRoutes);
+const [codex, claude] = fixtureLanes;
+const personal = laneRoute("codex", { gateway: "", credential: "personal-key" }, "key-one");
 
-test("an instance has one applied lane and a route change replaces its ID", () => {
-  expect(laneForInstance(lanes, "codex")).toBe(lanes.codex);
-  expect(laneForInstance(lanes, "pea-claude")).toBe(lanes["pea-claude"]);
-  expect(laneForInstance(lanes, "claudeAgent")).toBeUndefined();
-  const after = laneRoutes({
-    ...fixtureRoutes,
-    codex: { gateway: "https://firm.test", credential: "firm-key" },
-  });
-  expect(Object.keys(after)).toEqual(Object.keys(lanes));
-  expect(after.codex.lane.id).not.toBe(lanes.codex.lane.id);
-  expect(after["pea-claude"].lane.id).toBe(lanes["pea-claude"].lane.id);
+test("payer, route and key revision determine the provider instance", () => {
+  const gateway = "https://gateway.test";
+  const variants = [
+    codex,
+    personal,
+    laneRoute("codex", { gateway, credential: "subscription" }),
+    laneRoute("codex", { gateway, credential: "gateway-key" }),
+    laneRoute("codex", { gateway: "", credential: "personal-key" }, "key-two"),
+  ];
+  expect(new Set(variants.map(({ instanceId }) => instanceId)).size).toBe(variants.length);
+  expect(variants.every(({ lane, instanceId }) => lane.id === instanceId)).toBe(true);
 });
 
 test.each([
@@ -29,7 +30,7 @@ test.each([
   ["policy 403", { code: "api_error_403", message: "Unauthorized model under workspace policy" }],
   ["unknown", { message: "The provider stopped processing the request" }],
 ])("%s leaves the lane available", (_label, failure) => {
-  expect(refusedLane(lanes.codex, failure)).toBeUndefined();
+  expect(refusedLane(codex, failure)).toBeUndefined();
 });
 
 test.each([
@@ -42,6 +43,6 @@ test.each([
     "check-again",
   ],
 ] as const)("%s keeps the provider's reason and offers a repair", (name, failure, act) => {
-  const lane = name === "sign-in" || name === "engine missing" ? lanes["pea-claude"] : lanes.codex;
+  const lane = name === "sign-in" || name === "engine missing" ? claude : personal;
   expect(refusedLane(lane, failure)).toEqual({ is: "needs", what: failure.message, act });
 });

@@ -99,6 +99,57 @@ test("Settings offers managed engines without an Add instance control", () => {
   expect(view.getByRole("button", { name: "All providers" })).toBeTruthy();
 });
 
+test("Settings opens the chosen lane and saves it as the new chat default", async () => {
+  const subscription: Lane = {
+    id: LaneId.make("codex-subscription"),
+    engine: "codex",
+    pays: "subscription",
+    via: { kind: "direct" },
+    label: "Codex subscription",
+    state: { is: "ready", models: [{ model: "shared-model", label: "Shared model" }] },
+  };
+  const firm: Lane = {
+    ...subscription,
+    id: LaneId.make("codex-firm"),
+    pays: "firm-key",
+    label: "Codex firm key",
+  };
+  const choice = { lane: firm.id, model: "shared-model" };
+  const call = vi.spyOn(peClient, "call").mockResolvedValue({ ok: true, value: choice });
+  const view = render(
+    <ProviderSettings
+      snapshot={{
+        spec: Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated),
+        values: {},
+        instances: [],
+        providers: [subscription, firm].map((lane) => ({
+          id: lane.id,
+          mark: lane.engine,
+          driver: lane.engine,
+          label: lane.label,
+          displayName: lane.label,
+          enabled: true,
+          values: {},
+          environment: [],
+          canInstall: false,
+          canSignIn: false,
+          canSignOut: false,
+          canUpdate: false,
+        })),
+      }}
+      lanes={[subscription, firm]}
+      defaultChoice={{ ...choice, lane: subscription.id }}
+      disabled={false}
+      apply={async () => {}}
+    />,
+  );
+  fireEvent.click(view.getByRole("button", { name: /^Codex firm key/ }));
+  fireEvent.click(view.getByRole("button", { name: "Use as default for new chats" }));
+  await waitFor(() =>
+    expect(call).toHaveBeenCalledWith("agent-session.set-model", { body: choice }),
+  );
+});
+
 test("reusable setup, account, and environment parts work standalone for another surface", async () => {
   const save = vi.fn(async () => true);
   const provider = {
@@ -311,7 +362,6 @@ test("Settings renders the lane refusal and its fixing action", async () => {
             inference: {
               credential: "gateway-key",
               gateway: "https://gateway.test",
-              pending: false,
             },
           },
         ],

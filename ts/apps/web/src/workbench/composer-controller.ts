@@ -2,7 +2,7 @@ import {
   type AgentHandle,
   type AssetPort,
   MessageDraft,
-  type LaneChoice,
+  LaneChoice,
   SendInput,
   type RunRef,
   type SessionRef,
@@ -10,7 +10,11 @@ import {
 } from "@pe/agent-contracts/pea-session";
 import { Schema, type Effect } from "effect";
 
-const Editor = Schema.Struct({ ...MessageDraft.fields, revision: Schema.String });
+const Editor = Schema.Struct({
+  ...MessageDraft.fields,
+  revision: Schema.String,
+  model: Schema.optionalKey(LaneChoice),
+});
 const Draft = Schema.Struct({
   normal: Editor,
   submission: Schema.optionalKey(SendInput),
@@ -31,10 +35,10 @@ type Intent =
   | { kind: "submit"; context?: MessageDraft["context"]; model?: LaneChoice }
   | { kind: "stop"; run: RunRef };
 
-const editor = (value: MessageDraft = { text: "", attachments: [], context: {} }): Editor => ({
-  text: value.text,
-  attachments: value.attachments,
-  context: value.context,
+const editor = (
+  value: Omit<Editor, "revision"> = { text: "", attachments: [], context: {} },
+): Editor => ({
+  ...value,
   revision: crypto.randomUUID(),
 });
 const hasContent = (draft: Editor) =>
@@ -151,7 +155,7 @@ export function createComposer(deps: {
     if (!outcome.ok) throw Error(outcome.detail);
     return outcome.value;
   };
-  const patch = (key: DraftKey, slot: Slot, value: Partial<MessageDraft>) =>
+  const patch = (key: DraftKey, slot: Slot, value: Partial<Omit<Editor, "revision">>) =>
     write(key, slot, { ...slot.draft, normal: editor({ ...slot.draft.normal, ...value }) });
 
   // A retired controller can still receive an acknowledgement after the pane has remounted.
@@ -168,14 +172,18 @@ export function createComposer(deps: {
     switch (intent.kind) {
       case "chooseModel":
         if (!view(key).canChooseModel) return;
+        if ("local" in key) {
+          patch(key, slot, { model: intent.choice });
+          return;
+        }
         return run(slot, "pending", async () => {
           const { model, options } = intent.choice;
           requireAccepted(
-            await deps.agent.setModel(
-              "session" in key
-                ? { session: key.session, model, ...(options === undefined ? {} : { options }) }
-                : intent.choice,
-            ),
+            await deps.agent.setModel({
+              session: key.session,
+              model,
+              ...(options === undefined ? {} : { options }),
+            }),
           );
         });
       case "patch":
@@ -237,7 +245,8 @@ export function createComposer(deps: {
             const nextSlot = slotOf(destinationKey);
             const latest = (stored(key) ?? slot.draft).normal;
             if (hasContent(latest) && !hasContent(nextSlot.draft.normal)) {
-              write(destinationKey, nextSlot, { ...nextSlot.draft, normal: latest });
+              const { model: _draftModel, ...continued } = latest;
+              write(destinationKey, nextSlot, { ...nextSlot.draft, normal: continued });
               if (slot.draft.normal.revision === latest.revision)
                 write(key, slot, { normal: editor() });
             }

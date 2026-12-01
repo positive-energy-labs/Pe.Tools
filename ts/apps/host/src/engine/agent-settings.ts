@@ -7,6 +7,7 @@
   type ProviderReading,
 } from "@pe/agent-contracts/agent-settings";
 import { Context, Effect, Option, Schema, Semaphore } from "effect";
+import { laneKeyName } from "../t3-provider-homes.ts";
 import generated from "./agent-settings.generated.json" with { type: "json" };
 import { makeGatewayModelReader, type GatewayModelReader } from "./gateway-models.ts";
 import type { ProviderRuntime } from "./provider-wire.ts";
@@ -39,7 +40,9 @@ const serverSettings = Schema.StructWithRest(
 );
 type Instance = typeof instance.Type;
 
-type ProviderInstanceMutation = { operation: "upsert"; instanceId: string; instance: Instance };
+type ProviderInstanceMutation =
+  | { operation: "upsert"; instanceId: string; instance: Instance }
+  | { operation: "remove"; instanceId: string };
 
 /** The S1 wire adapter supplies both responses in T3's redacted client encoding. */
 export interface T3SettingsClient<E = unknown> {
@@ -110,19 +113,12 @@ function checkedField(
     : new AgentSettingsRefusal({ problem: "invalid-field" });
 }
 
-const lockedRuntimeFields = (id: string) =>
-  id === "codex"
-    ? ["homePath", "shadowHomePath", "setupMode", "binaryPath", "launchArgs"]
-    : id === "pea-claude"
-      ? ["homePath", "launchArgs"]
-      : [];
-
 const gatewayField: AgentSettingsField = {
   path: ["inferenceGateway"],
   type: "string",
   title: "Inference gateway URL",
   description:
-    "Applies to Codex and Pea Claude. Leave blank to inherit the firm default, or enter direct to bypass it.",
+    "Adds gateway choices for new chats. Leave blank to use the firm gateway, or enter direct to bypass it.",
   choices: [],
   default: "",
   secret: false,
@@ -153,7 +149,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
   const project = (current: typeof serverSettings.Type): AgentSettingsSnapshot => ({
     spec,
     values: projectValues(spec.general, current),
-    instances: Object.values(runtime?.()?.lanes ?? {}).flatMap(({ instanceId, lane }) => {
+    instances: (runtime?.()?.lanes?.() ?? []).flatMap(({ instanceId, lane }) => {
       const instance = current.providerInstances[instanceId];
       const driver = spec.drivers.find((definition) => definition.driver === instance?.driver);
       return instance && driver
@@ -195,47 +191,45 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
       { concurrency: 2 },
     );
     const projected = yield* Effect.forEach(
-      Object.values(port.lanes ?? {}),
-      ({ instanceId: id, lane }) =>
+      port.lanes?.() ?? [],
+      ({ instanceId: id, setupInstanceId: setupId, lane, route, missingKey }) =>
         Effect.gen(function* () {
           const driver = lane.engine === "codex" ? "codex" : "claudeAgent";
+          const directStatus = providers.find((row) => row.instanceId === setupId);
           const actual = providers.find((row) => row.instanceId === id);
+          const installed = directStatus?.installed || actual?.installed;
           const saved = Object.hasOwn(current.providerInstances, id)
             ? current.providerInstances[id]
             : undefined;
           const definition = spec.drivers.find((row) => row.driver === driver);
           const label = definition?.label ?? driver;
           const enabled = saved?.enabled ?? actual?.enabled ?? false;
-          const nativeClaude = port.nativeClaude === id;
-          const nativeCodex = port.nativeCodex === id;
-          const codexSetup = id === "codex" ? port.codexSetup?.() : undefined;
-          const route = port.inference?.applied(id);
+          const nativeClaude = port.nativeClaude === setupId;
+          const nativeCodex = port.nativeCodex === setupId;
+          const codexSetup = lane.engine === "codex" ? port.codexSetup?.() : undefined;
           const canInstall = codexSetup
             ? codexSetup.source === undefined
-            : (nativeClaude && !actual?.installed) || actual?.setup?.canInstall === true;
+            : (nativeClaude && !installed) || actual?.setup?.canInstall === true;
           const canSignIn =
             nativeClaude || nativeCodex
-              ? actual?.installed === true
-              : actual?.setup?.canAuthenticate === true;
+              ? installed === true && lane.pays === "subscription"
+              : lane.pays === "subscription" && directStatus?.setup?.canAuthenticate === true;
           const [runtimeInstallation, signIn] = yield* Effect.all(
             [
               !codexSetup && (nativeClaude || canInstall)
-                ? port.installation(id).pipe(Effect.orElseSucceed(() => undefined))
+                ? port.installation(setupId).pipe(Effect.orElseSucceed(() => undefined))
                 : Effect.succeed(undefined),
               nativeClaude || canSignIn
-                ? port.signIn(id).pipe(Effect.orElseSucceed(() => undefined))
+                ? port.signIn(setupId).pipe(Effect.orElseSucceed(() => undefined))
                 : Effect.succeed(undefined),
             ],
             { concurrency: 2 },
           );
           const installation = codexSetup ? codexSetup.installation : runtimeInstallation;
           const signedIn = actual?.auth.status === "authenticated";
-          const accountSignedIn = route
-            ? route.credential === "subscription"
-            : nativeClaude
-              ? signIn?.phase === "succeeded" ||
-                (signedIn && actual.auth.type !== "apiKey" && actual.auth.type !== "bedrock")
-              : signedIn;
+          const accountSignedIn =
+            lane.pays === "subscription" &&
+            (signIn?.phase === "succeeded" || directStatus?.auth.status === "authenticated");
           const status = !enabled
             ? "Disabled"
             : !actual
@@ -260,21 +254,16 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
             status,
             displayName: saved?.displayName ?? actual?.displayName ?? label,
             mark: lane.engine,
-            lockedFields: lockedRuntimeFields(id),
+            lockedFields: port.inference
+              ? (definition?.fields.map(({ path }) => path[0]!) ?? [])
+              : [],
             values: projectValues(definition?.fields ?? [], saved?.config),
-            ...(actual ? { installed: actual.installed } : {}),
+            ...(installed !== undefined ? { installed } : {}),
             ...(version ? { version } : {}),
             ...(actual?.message ? { detail: actual.message } : {}),
             ...(actual?.auth.label ? { account: actual.auth.label } : {}),
             signedIn: accountSignedIn,
-            ...(route
-              ? {
-                  inference: {
-                    ...route,
-                    pending: port.inference?.pending() ?? false,
-                  },
-                }
-              : {}),
+            ...(port.inference ? { inference: route } : {}),
             ...(actual?.runtimePaths ? { home: actual.runtimePaths.homePath } : {}),
             canInstall,
             canSignIn,
@@ -290,11 +279,17 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
               : {}),
             ...(installation ? { installation } : {}),
             ...(signIn ? { signIn } : {}),
-            environment: (saved?.environment ?? []).map(
-              ({ name, value, sensitive, valueRedacted, secret }) =>
-                sensitive || valueRedacted || secret
-                  ? { name, secret: true }
-                  : { name, secret: false, value: value ?? "" },
+            environment: (missingKey
+              ? []
+              : port.inference
+                ? (saved?.environment ?? []).filter(
+                    ({ name }) => lane.pays === "personal-key" && name === laneKeyName[lane.engine],
+                  )
+                : (saved?.environment ?? [])
+            ).map(({ name, value, sensitive, valueRedacted, secret }) =>
+              sensitive || valueRedacted || secret
+                ? { name, secret: true }
+                : { name, secret: false, value: value ?? "" },
             ),
           } satisfies ProviderReading;
         }),
@@ -338,10 +333,40 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
 
   const mutate = Effect.fn("AgentSettingsDoor.mutate")(function* (act: AgentSettingsAct) {
     const port = runtime?.();
-    const entry = Object.values(port?.lanes ?? {}).find(({ lane }) => lane.id === act.instanceId);
+    const entry = port?.lanes?.().find(({ lane }) => lane.id === act.instanceId);
     if (!entry || !port) return yield* new AgentSettingsRefusal({ problem: "missing-instance" });
     const { instanceId, lane } = entry;
-    if (act.kind === "check-again") return project(yield* settings);
+    if (act.kind === "check-again") {
+      yield* port
+        .act(
+          { kind: "refresh-provider", instanceId },
+          lane.engine === "codex" ? "codex" : "claudeAgent",
+        )
+        .pipe(
+          Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "read", cause })),
+        );
+      return project(yield* settings);
+    }
+    if (port.inference && (act.kind === "set-environment" || act.kind === "remove-environment")) {
+      if (act.name.toUpperCase() !== laneKeyName[lane.engine])
+        return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
+      yield* port.inference
+        .setKey(entry, act.kind === "set-environment" ? act.value : undefined)
+        .pipe(
+          Effect.mapError((cause) =>
+            cause instanceof AgentSettingsRefusal
+              ? cause
+              : new AgentSettingsUnavailable({ operation: "update", cause }),
+          ),
+        );
+      return project(yield* settings);
+    }
+    if (
+      port.inference &&
+      (act.kind === "field" || (entry.missingKey && act.kind === "enable-provider"))
+    )
+      return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
+
     const { providerInstances } = yield* settings;
     const current = providerInstances[instanceId] ?? {
       driver: lane.engine === "codex" ? "codex" : "claudeAgent",
@@ -363,34 +388,25 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
       return yield* save(act.name.trim() ? { ...rest, displayName: act.name.trim() } : rest);
     }
     if (act.kind === "set-environment" || act.kind === "remove-environment") {
-      const peRoute = port?.inference?.applied(instanceId);
-      const keyName = current.driver === "codex" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
-      const managedKey = peRoute && act.name.toUpperCase() === keyName;
-      const reserved =
-        peRoute &&
-        /^(?:OPENAI_BASE_URL|ANTHROPIC_BASE_URL|CODEX_HOME|CLAUDE_CONFIG_DIR|ANTHROPIC_AUTH_TOKEN)$/i.test(
-          act.name,
-        );
-      if (reserved && act.kind === "set-environment")
-        return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
-      const name = managedKey ? keyName : act.name;
-      const environment = (current.environment ?? []).filter((entry) =>
-        managedKey ? entry.name.toUpperCase() !== name : entry.name !== name,
-      );
+      const { name } = act;
+      const environment = (current.environment ?? []).filter((entry) => entry.name !== name);
       return yield* save({
         ...current,
         environment:
           act.kind === "set-environment"
-            ? [
-                ...environment,
-                { name, value: act.value, sensitive: managedKey ? true : act.secret },
-              ]
+            ? [...environment, { name, value: act.value, sensitive: act.secret }]
             : environment,
       });
     }
     if (act.kind !== "field") {
       yield* port
-        .act({ ...act, instanceId }, current.driver)
+        .act(
+          {
+            ...act,
+            instanceId: act.kind === "refresh-provider" ? instanceId : entry.setupInstanceId,
+          },
+          current.driver,
+        )
         .pipe(
           Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "update", cause })),
         );
@@ -399,8 +415,6 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
     const driver = spec.drivers.find((driver) => driver.driver === current.driver);
     const field = yield* checkedField(driver?.fields ?? [], act);
     const [key] = field.path;
-    if (lockedRuntimeFields(instanceId).includes(key))
-      return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
     const siblings = yield* Schema.decodeUnknownEffect(Schema.JsonObject)(
       current.config ?? {},
     ).pipe(
@@ -429,8 +443,6 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
                   : new AgentSettingsUnavailable({ operation: "update", cause }),
               ),
             );
-          const port = runtime?.();
-          for (const { lane } of Object.values(port?.lanes ?? {})) port?.forgetSend?.(lane.id);
           return yield* read();
         }
         const { path } = yield* checkedField(spec.general, act);

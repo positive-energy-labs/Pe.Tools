@@ -48,9 +48,8 @@ function makeProvider(overrides: Partial<ProviderReading> = {}): ProviderReading
     values: {},
     environment: [],
     inference: {
-      credential: "none",
+      credential: "subscription",
       gateway: "",
-      pending: false,
     },
     ...overrides,
   };
@@ -85,7 +84,6 @@ describe("runSetupSteps", () => {
               inference: {
                 credential: "gateway-key",
                 gateway: String(action.value),
-                pending: false,
               },
             }),
           ],
@@ -112,7 +110,6 @@ describe("runSetupSteps", () => {
               inference: {
                 credential: "gateway-key",
                 gateway: "https://aperture.firm.ts.net",
-                pending: false,
               },
             }),
           ],
@@ -150,7 +147,6 @@ describe("runSetupSteps", () => {
               inference: {
                 credential: "gateway-key",
                 gateway: "https://aperture.firm.ts.net",
-                pending: false,
               },
             }),
           ],
@@ -206,7 +202,6 @@ describe("runSetupSteps", () => {
           inference: {
             credential: "gateway-key",
             gateway,
-            pending: false,
           },
         }),
       ],
@@ -259,7 +254,7 @@ describe("runSetupSteps", () => {
       [
         makeProvider({
           installed: false,
-          inference: { credential: "gateway-key", gateway, pending: false },
+          inference: { credential: "gateway-key", gateway },
         }),
       ],
       { values: { inferenceGateway: gateway }, gatewayProbe },
@@ -285,7 +280,7 @@ describe("runSetupSteps", () => {
                   canRemove: false,
                   message: "Checksum mismatch.",
                 },
-                inference: { credential: "gateway-key", gateway, pending: false },
+                inference: { credential: "gateway-key", gateway },
               }),
             ],
             { values: { inferenceGateway: gateway }, gatewayProbe },
@@ -297,7 +292,7 @@ describe("runSetupSteps", () => {
                 installed: true,
                 version: "0.165.0",
                 status: "Ready",
-                inference: { credential: "gateway-key", gateway, pending: false },
+                inference: { credential: "gateway-key", gateway },
               }),
             ],
             { values: { inferenceGateway: gateway }, gatewayProbe },
@@ -351,7 +346,7 @@ describe("runSetupSteps", () => {
       makeProvider({
         installed: true,
         status: "Sign-in required",
-        inference: { credential: "none", gateway: "", pending: false },
+        inference: { credential: "subscription", gateway: "" },
       }),
     ]);
     let models: Lane[] = [];
@@ -363,7 +358,8 @@ describe("runSetupSteps", () => {
           makeProvider({
             installed: true,
             status: "Ready",
-            inference: { credential: "personal-key", gateway: "", pending: false },
+            inference: { credential: "personal-key", gateway: "" },
+            environment: [{ name: "OPENAI_API_KEY", secret: true }],
           }),
         ]);
         models = [readyLane];
@@ -476,7 +472,7 @@ describe("gateway route safety (Item 1)", () => {
       makeProvider({
         installed: true,
         status: "Ready",
-        inference: { credential: "none", gateway: "", pending: false },
+        inference: { credential: "subscription", gateway: "" },
       }),
     ]);
     const models: Lane[] = [readyLane];
@@ -498,7 +494,7 @@ describe("gateway route safety (Item 1)", () => {
                 makeProvider({
                   installed: true,
                   status: "Ready",
-                  inference: { credential: "gateway-key", gateway: canonical, pending: false },
+                  inference: { credential: "gateway-key", gateway: canonical },
                 }),
               ],
               {
@@ -554,7 +550,6 @@ describe("gateway route safety (Item 1)", () => {
                   inference: {
                     credential: "gateway-key",
                     gateway: String(action.value),
-                    pending: false,
                   },
                 }),
               ],
@@ -612,7 +607,6 @@ describe("gateway route safety (Item 1)", () => {
                   inference: {
                     credential: "gateway-key",
                     gateway: String(action.value),
-                    pending: false,
                   },
                 }),
               ],
@@ -666,7 +660,6 @@ describe("gateway route safety (Item 1)", () => {
                   inference: {
                     credential: "gateway-key",
                     gateway: String(action.value),
-                    pending: true,
                   },
                 }),
               ],
@@ -808,7 +801,7 @@ describe("typed API key safety (Item 2)", () => {
         installed: true,
         status: "Ready",
         environment: [{ name: "OPENAI_API_KEY", secret: true }],
-        inference: { credential: "personal-key", gateway: "", pending: false },
+        inference: { credential: "personal-key", gateway: "" },
       }),
     ]);
     const view = render(
@@ -869,7 +862,7 @@ describe("typed API key safety (Item 2)", () => {
         installed: true,
         status: "Authenticated",
         signedIn: true,
-        inference: { credential: "subscription", gateway: "", pending: false },
+        inference: { credential: "subscription", gateway: "" },
       }),
     ]);
 
@@ -883,7 +876,7 @@ describe("typed API key safety (Item 2)", () => {
             signedIn: true,
             environment: [{ name: "OPENAI_API_KEY", secret: true }],
             // Subscription still takes precedence over personal key!
-            inference: { credential: "subscription", gateway: "", pending: false },
+            inference: { credential: "subscription", gateway: "" },
           }),
         ]);
       }
@@ -959,7 +952,7 @@ describe("bounded waits and host-work notices (Item 4)", () => {
       makeProvider({
         installed: true,
         status: "Ready",
-        inference: { credential: "none", gateway: "", pending: false },
+        inference: { credential: "subscription", gateway: "" },
       }),
     ]);
 
@@ -1001,7 +994,7 @@ describe("bounded waits and host-work notices (Item 4)", () => {
     const state = makeSnapshot([
       makeProvider({
         installed: false,
-        inference: { credential: "none", gateway: "", pending: false },
+        inference: { credential: "subscription", gateway: "" },
       }),
     ]);
 
@@ -1156,7 +1149,6 @@ describe("final check transient vs settled modelUnavailableReason (Item 7)", () 
           inference: {
             credential: "gateway-key",
             gateway,
-            pending: false,
           },
         }),
       ],
@@ -1167,7 +1159,7 @@ describe("final check transient vs settled modelUnavailableReason (Item 7)", () 
         makeProvider({
           installed: true,
           status: "Ready",
-          inference: { credential: "gateway-key", gateway, pending: false },
+          inference: { credential: "gateway-key", gateway },
         }),
       ],
       { values: { inferenceGateway: gateway }, gatewayProbe },
@@ -1210,7 +1202,6 @@ describe("final check transient vs settled modelUnavailableReason (Item 7)", () 
           inference: {
             credential: "gateway-key",
             gateway,
-            pending: false,
           },
         }),
       ],

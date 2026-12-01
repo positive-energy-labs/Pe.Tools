@@ -2,8 +2,9 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { AgentSettingsAct, AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
 import type { Lane } from "@pe/agent-contracts/pea-session";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { LANES_REQUEST } from "#/host/agent-lanes";
+import { LANES_REQUEST, useLaneReading } from "#/host/agent-lanes";
 import { peClient } from "#/host/pe-client";
+import { previousOf } from "#/host/resource-state";
 import { peReadings } from "#/host/resource-stream";
 import { ProviderSettings } from "./provider-settings";
 import { needsAgentSettingsPolling } from "./provider-model";
@@ -164,9 +165,7 @@ function attachSharedTransport() {
         return;
       }
       if (frame.kind !== "snapshot") return;
-      // The initial mount already issues a direct read; subsequent model stream updates (sidecar
-      // recycle, gateway model changes, provider install completion) or recovery after staleness
-      // trigger an immediate refresh.
+      // The initial mount reads directly. Lane changes and recovery after staleness refresh it.
       if (!seenFirst && !current.stale) {
         seenFirst = true;
         return;
@@ -225,7 +224,7 @@ export function resetAgentSettingsStoreForTests() {
 /**
  * Shared agent-settings reading across Settings header, Settings body, and Chat setup.
  * Event-driven via the `agent-lanes` SSE stream plus window focus; polls at 1.5 s only while an
- * install, sign-in, update, or pending route change is in flight.
+ * install, sign-in, update, or status check is in flight.
  */
 export function useAgentSettings(remote: boolean) {
   const state = useSyncExternalStore(subscribeStore, getStoreSnapshot, getStoreSnapshot);
@@ -269,6 +268,7 @@ export function MachineAgentSettings({
   initialProviderId?: string;
 }) {
   const { snapshot, error, stale: streamStale, apply } = useAgentSettings(remote);
+  const defaultChoice = previousOf(useLaneReading(remote))?.default;
   if (!remote) return <OutcomeLine kind="refused" label="Agent settings require the host" />;
   if (!snapshot) {
     return error || snapshot === null ? (
@@ -283,6 +283,7 @@ export function MachineAgentSettings({
       disabled={stale || error || streamStale}
       staleError={error || streamStale ? "Waiting for current provider status" : undefined}
       lanes={lanes}
+      defaultChoice={defaultChoice}
       initialProviderId={initialProviderId}
       apply={async (act) => {
         await apply(act);

@@ -9,62 +9,71 @@ import {
 import type { InferenceRoute } from "../t3-provider-homes.ts";
 import {
   gatewayModelMatch,
-  type AppliedGatewayCatalog,
+  type GatewayReading,
   type GatewayModelRoute,
 } from "./gateway-models.ts";
-import { managedClaude } from "./provider-ids.ts";
 import type { ProviderModel, Providers, TurnItem } from "./wire.ts";
-import type { Effect } from "effect";
 
-export type LaneRoutes = Record<Lane["engine"], InferenceRoute>;
 type Needs = Extract<Lane["state"], { is: "needs" }>;
 export type LaneResult = { model: Model } | Needs;
-type ManagedInstance = "codex" | typeof managedClaude;
-export type LaneRoute<Instance extends ManagedInstance = ManagedInstance> = {
-  instanceId: Instance;
+export type LaneRoute = {
+  instanceId: LaneId;
+  setupInstanceId: LaneId;
   lane: Omit<Lane, "state">;
   route: InferenceRoute;
+  gatewayRoute?: GatewayModelRoute;
+  reading?: GatewayReading;
+  missingKey: boolean;
 };
-export type AppliedLanes = { readonly [Instance in ManagedInstance]: LaneRoute<Instance> };
+export type AppliedLanes = readonly LaneRoute[];
 
-export function laneRoutes(routes: LaneRoutes): AppliedLanes {
-  const entry = <Instance extends ManagedInstance>(instanceId: Instance): LaneRoute<Instance> => {
-    const engine = instanceId === "codex" ? "codex" : "claude";
-    const route = routes[engine];
-    const { gateway, credential } = route;
-    const pays = credential === "none" ? "subscription" : credential;
-    const via = gateway
-      ? { kind: "gateway" as const, name: new URL(gateway).host }
-      : { kind: "direct" as const };
-    const name = engine === "codex" ? "Codex" : "Claude";
-    const payer = {
-      subscription: "Subscription",
-      "personal-key": "Your API key",
-      "gateway-key": "Gateway key",
-      "firm-key": "Firm key",
-    }[pays];
-    const id = LaneId.make(
-      createHash("sha256")
-        .update(JSON.stringify([engine, pays, gateway]))
-        .digest("hex"),
-    );
-    return {
-      instanceId,
-      route,
-      lane: {
-        id,
-        engine,
-        pays,
-        via,
-        label: `${name} · ${payer}, ${via.kind === "gateway" ? `via ${via.name}` : "direct"}`,
-      },
-    };
+const instanceIdFor = (engine: Lane["engine"], route: InferenceRoute, revision?: string) =>
+  LaneId.make(
+    // T3 provider instance slugs have a 64-character limit.
+    `pea-${createHash("sha256")
+      .update(JSON.stringify([engine, route.credential, route.gateway, revision]))
+      .digest("hex")
+      .slice(0, 60)}`,
+  );
+
+export function laneRoute(
+  engine: Lane["engine"],
+  route: InferenceRoute,
+  keyRevision?: string,
+): LaneRoute {
+  const { gateway, credential: pays } = route;
+  const via = gateway
+    ? { kind: "gateway" as const, name: new URL(gateway).host }
+    : { kind: "direct" as const };
+  const name = engine === "codex" ? "Codex" : "Claude";
+  const payer = {
+    subscription: "Subscription",
+    "personal-key": "Your API key",
+    "gateway-key": "Gateway key",
+    "firm-key": "Firm key",
+  }[pays];
+  const id = instanceIdFor(engine, route, keyRevision);
+  return {
+    instanceId: id,
+    setupInstanceId: instanceIdFor(engine, { gateway: "", credential: "subscription" }),
+    route,
+    missingKey: (pays === "personal-key" || pays === "firm-key") && !keyRevision,
+    ...(gateway && (pays === "subscription" || pays === "gateway-key")
+      ? {
+          gatewayRoute: {
+            endpoint: engine === "codex" ? "/v1/responses" : "/v1/messages",
+            credential: pays,
+          },
+        }
+      : {}),
+    lane: {
+      id,
+      engine,
+      pays,
+      via,
+      label: `${name} · ${payer}, ${via.kind === "gateway" ? `via ${via.name}` : "direct"}`,
+    },
   };
-  return { codex: entry("codex"), [managedClaude]: entry(managedClaude) };
-}
-
-export function laneForInstance(lanes: AppliedLanes, id: string) {
-  return id === "codex" || id === managedClaude ? lanes[id] : undefined;
 }
 
 function modelTrait(
@@ -87,12 +96,19 @@ function modelTrait(
 }
 
 export function laneState(
-  { route, lane }: LaneRoute,
+  { lane, gatewayRoute, reading, missingKey }: LaneRoute,
   provider: (typeof Providers.Type)[number] | undefined,
-  gatewayRoute: GatewayModelRoute | undefined,
-  reading: Effect.Success<AppliedGatewayCatalog["read"]> | undefined,
   result: LaneResult | undefined,
+  subscription: (typeof Providers.Type)[number] | undefined,
 ): Lane["state"] {
+  if (missingKey)
+    return lane.pays === "personal-key"
+      ? { is: "needs", act: "add-key", what: "Add your API key to use this lane." }
+      : {
+          is: "needs",
+          act: "check-again",
+          what: "Your firm must add its API key to use this lane.",
+        };
   if (provider?.enabled === false) return { is: "off" };
   if (result && "is" in result) return result;
 
@@ -133,7 +149,17 @@ export function laneState(
         provider.message?.trim() ||
         `${lane.engine === "codex" ? "Codex" : "Claude"} is not installed.`,
     };
+  const account = (gatewayRoute ? subscription : provider)?.auth;
+  if (
+    lane.pays === "subscription" &&
+    (account?.status === "unauthenticated" ||
+      (account?.type &&
+        ["apiKey", "bedrock", "amazonBedrock", "customEndpoint"].includes(account.type)))
+  )
+    return { is: "needs", act: "sign-in", what: "Sign in to use your subscription on this lane." };
   if (gatewayRoute) {
+    if (lane.pays === "subscription" && subscription?.auth?.status !== "authenticated")
+      return { is: "checking" };
     const match = gatewayModelMatch(
       gatewayRoute,
       reading,
@@ -143,7 +169,7 @@ export function laneState(
       return { is: "needs", act: reading ? "fix-gateway" : "check-again", what: match };
     return ready(models.filter(({ model }) => match.has(model))) ?? { is: "checking" };
   }
-  if (route.credential === "none" || provider.auth?.status === "unauthenticated")
+  if (provider.auth?.status === "unauthenticated")
     return {
       is: "needs",
       act:

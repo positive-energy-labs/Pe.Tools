@@ -204,6 +204,37 @@ test("two open unsent drafts show and send the same newly saved default", async 
   for (const [input] of agent.send.mock.calls) expect(input).not.toHaveProperty("session");
 });
 
+test("one new draft picks a second Codex lane without changing the other draft’s default", async () => {
+  const firm = {
+    ...firstLane([firstModel]),
+    id: LaneId.make("codex-firm"),
+    pays: "firm-key" as const,
+    label: "Codex firm key",
+  };
+  const { agent, messages } = mount({
+    isNew: true,
+    localKeys: ["one", "two"],
+    catalog: { ...CATALOG, lanes: [firstLane([firstModel]), firm] },
+  });
+  const pickers = await screen.findAllByRole("button", { name: /^Choose a model/ });
+  fireEvent.click(pickers[0]!);
+  fireEvent.click(await screen.findByRole("option", { name: "Codex firm key" }));
+  fireEvent.click(await screen.findByRole("option", { name: "First model" }));
+  for (const [i, message] of messages.entries()) {
+    fireEvent.change(message, { target: { value: `Draft ${i}` } });
+    fireEvent.keyDown(message, { key: "Enter" });
+  }
+  await waitFor(() => expect(agent.send).toHaveBeenCalledTimes(2));
+  expect(agent.send).toHaveBeenNthCalledWith(
+    1,
+    expect.objectContaining({
+      model: { ...instance, lane: firm.id },
+    }),
+  );
+  expect(agent.send).toHaveBeenNthCalledWith(2, expect.objectContaining({ model: instance }));
+  expect(agent.setModel).not.toHaveBeenCalled();
+});
+
 test("a status prefill never costs the draft: only composer commands are offered over it", async () => {
   const draft = {
     text: "Check @Model A",
@@ -235,7 +266,7 @@ test("picker offers models only from the ready lane", async () => {
     label: "Claude · Firm key",
     state: { is: "needs", what: "Credit balance is too low", act: "check-again" },
   };
-  const { agent } = mount({
+  const { agent, editor } = mount({
     isNew: true,
     catalog: { lanes: [blocked, firstLane([firstModel])] },
   });
@@ -248,7 +279,8 @@ test("picker offers models only from the ready lane", async () => {
   expect(agent.setModel).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole("option", { name: "Codex, direct" }));
   fireEvent.click(await screen.findByRole("option", { name: "First model" }));
-  await waitFor(() => expect(agent.setModel).toHaveBeenCalledWith(instance));
+  await waitFor(() => expect(editor().model).toEqual(instance));
+  expect(agent.setModel).not.toHaveBeenCalled();
 });
 
 test("modified Enter sends what is typed; a command given words it takes none of says so", async () => {

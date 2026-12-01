@@ -4,13 +4,13 @@ import { Effect, Schedule } from "effect";
 import { stateRoot, stateTree } from "../../packages/host-contracts/src/service-identity.ts";
 import { connectT3 } from "../../apps/host/src/engine/rpc.ts";
 import { startSidecar } from "../../apps/host/src/engine/sidecar.ts";
-import { managedClaude } from "../../apps/host/src/engine/provider-ids.ts";
 import { defaultLaneKind } from "../../apps/host/src/engine/production.ts";
 import { writeState } from "../../packages/host-contracts/src/kinds.ts";
 import { ThreadView } from "../../apps/host/src/engine/view.ts";
 import {
   fixtureChoice,
   fixtureModel,
+  fixtureLanes,
   fixtureProvider,
 } from "../../apps/host/tests/fixtures/t3-engine/provider.ts";
 
@@ -38,7 +38,6 @@ export async function seedT3Sessions(
               driver: "codex",
               displayName: "Pea journey fixture",
               config: { binaryPath: provider.binaryPath, setupMode: "existing" },
-              environment: [{ name: "OPENAI_API_KEY", value: "fixture-only", sensitive: true }],
             },
           },
         });
@@ -46,7 +45,7 @@ export async function seedT3Sessions(
           patch: {},
           providerInstanceMutation: {
             operation: "upsert",
-            instanceId: managedClaude,
+            instanceId: fixtureLanes[1].instanceId,
             instance: {
               driver: "claudeAgent",
               enabled: true,
@@ -79,9 +78,12 @@ export async function seedT3Sessions(
               workspaceStrategy: { type: "root" },
               ...(prompt ? { initialMessage: { text: prompt, attachments: [] } } : {}),
             });
-            if (!prompt) return new ThreadView(launched.projection).snapshot();
+            if (!prompt)
+              return new ThreadView(launched.projection).snapshot(undefined, fixtureLanes[0].lane);
             return yield* rpc["orchestration.getThreadProjection"]({ threadId: id }).pipe(
-              Effect.map((projection) => new ThreadView(projection).snapshot()),
+              Effect.map((projection) =>
+                new ThreadView(projection).snapshot(undefined, fixtureLanes[0].lane),
+              ),
               Effect.repeat({
                 schedule: Schedule.spaced("250 millis"),
                 until: (view) =>

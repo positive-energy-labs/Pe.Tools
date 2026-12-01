@@ -306,7 +306,7 @@ test("the folded Pea providers header surfaces broken or ready engine state", as
         canSignOut: false,
         values: {},
         environment: [],
-        inference: { credential: "none", gateway: "", pending: false },
+        inference: { credential: "subscription", gateway: "" },
       },
     ],
   });

@@ -1,61 +1,51 @@
 import { createHash } from "node:crypto";
-import { join } from "node:path";
-import { NodeServices } from "@effect/platform-node";
 import { DateTime, Deferred, Effect, Queue, Schema, Stream } from "effect";
-import { TestClock } from "effect/testing";
 import { expect, vi } from "vite-plus/test";
 import { SessionRef, type Lane, type Lanes } from "@pe/agent-contracts/pea-session";
-import {
-  openEngineOnSidecar,
-  type EngineOptions,
-  type SessionEngine,
-} from "../src/engine/engine.ts";
-import { makeGatewayModelReader, type GatewayModelRoute } from "../src/engine/gateway-models.ts";
+import { openEngineOnSidecar, type SessionEngine } from "../src/engine/engine.ts";
+import { makeGatewayModelReader, type GatewayReading } from "../src/engine/gateway-models.ts";
 import * as Rpc from "../src/engine/rpc.ts";
 import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
-import { laneRoutes, type LaneRoutes } from "../src/engine/lanes.ts";
+import { laneRoute, type AppliedLanes } from "../src/engine/lanes.ts";
 import type { ModelSelection, Projection, Providers } from "../src/engine/wire.ts";
-import * as Engine from "../src/engine/engine.ts";
-import * as GatewayModels from "../src/engine/gateway-models.ts";
-import * as Production from "../src/engine/production.ts";
-import * as ProviderHomes from "../src/t3-provider-homes.ts";
-import { startHostEngine } from "../src/engine/background.ts";
-import { hostState } from "../src/host-ownership.ts";
-import { RunRegistry } from "../src/run-registry.ts";
 import { effectTest } from "./effect-test.ts";
 
 const gateway = "https://gateway.test";
-const fixtureRoutes = (throughGateway: boolean): LaneRoutes => ({
-  codex: throughGateway
-    ? { gateway, credential: "gateway-key" }
-    : { gateway: "", credential: "subscription" },
-  claude: { gateway: "", credential: "subscription" },
-});
+const directCodex = laneRoute("codex", { gateway: "", credential: "subscription" });
+const gatewayCodex = laneRoute("codex", { gateway, credential: "gateway-key" });
+const directClaude = laneRoute("claude", { gateway: "", credential: "subscription" });
 const choice = (
   { instanceId: _id, ...selection }: typeof ModelSelection.Type,
   throughGateway = true,
-) => ({ ...selection, lane: laneRoutes(fixtureRoutes(throughGateway)).codex.lane.id });
+) => ({ ...selection, lane: (throughGateway ? gatewayCodex : directCodex).lane.id });
 const codex = (value: Lanes) => value.lanes.find(({ engine }) => engine === "codex")!;
 const modelsOf = ({ state }: Lane) => (state.is === "ready" ? state.models : []);
 
 const workspaceRoot = "fixture-world";
 const session = SessionRef.make("saved-thread");
-const original = { instanceId: "codex", model: "gpt-5.6-sol" };
-const replacement = { instanceId: "codex", model: "gpt-6.2-sol" };
+const original = { instanceId: directCodex.instanceId, model: "gpt-5.6-sol" };
+const replacement = { instanceId: directCodex.instanceId, model: "gpt-6.2-sol" };
 const updatedAt = DateTime.makeUnsafe(0);
 const threadMissing = Effect.fail({
   cause: { name: "ProjectionStoreThreadNotFoundError" },
 });
 
 const engineFixture = (
-  gatewayCatalog?: EngineOptions["gatewayCatalog"],
+  gatewayCatalog?: { read: Effect.Effect<GatewayReading | undefined> },
   saved: typeof ModelSelection.Type | null = original,
   fixtureProviders?: readonly (typeof import("../src/engine/wire.ts").Providers.Type)[number][],
-  selectedRoutes?: LaneRoutes,
-  defaultChoice?: EngineOptions["defaultChoice"],
+  selectedRoutes?: AppliedLanes,
+  defaultChoice?: Lanes["default"],
   readReports?: Stream.Stream<typeof Providers.Type>,
 ) =>
   Effect.gen(function* () {
+    const reading = gatewayCatalog ? yield* gatewayCatalog.read : undefined;
+    const configured = selectedRoutes ?? [
+      gatewayCatalog ? gatewayCodex : directCodex,
+      directClaude,
+    ];
+    const lanes = configured.map((lane) => (lane.gatewayRoute ? { ...lane, reading } : lane));
+    const codexId = lanes.find(({ lane }) => lane.engine === "codex")!.instanceId;
     const project = {
       id: "fixture-project",
       workspaceRoot,
@@ -66,7 +56,7 @@ const engineFixture = (
       thread: {
         id: session,
         title: "Saved thread",
-        modelSelection: original,
+        modelSelection: { ...original, instanceId: codexId },
         updatedAt,
         archivedAt: null,
         lineage: { rootThreadId: session, parentThreadId: null, relationshipToParent: null },
@@ -101,7 +91,7 @@ const engineFixture = (
     const config = {
       providers: fixtureProviders ?? [
         {
-          instanceId: "codex",
+          instanceId: codexId,
           enabled: true,
           models: [original, replacement].map(({ model }) => ({
             slug: model,
@@ -180,22 +170,18 @@ const engineFixture = (
       {
         baseDir: "",
         workspaceRoot,
-        routes: selectedRoutes ?? fixtureRoutes(Boolean(gatewayCatalog)),
+        lanes,
         ...(defaultChoice
           ? { defaultChoice }
           : saved
             ? { defaultChoice: choice(saved, Boolean(gatewayCatalog)) }
             : {}),
-        ...(gatewayCatalog ? { gatewayCatalog } : {}),
       },
       { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined },
     );
     return { engine, dispatch, get, launch, projection, thread };
   });
 
-const routes = new Map<string, GatewayModelRoute>([
-  ["codex", { endpoint: "/v1/responses", credential: "gateway-key" }],
-]);
 const storeRows = (models: readonly string[]) =>
   Response.json({
     data: models.map((id) => ({
@@ -225,7 +211,7 @@ effectTest("publishes and sends the first gateway model and refuses a stale stor
       .mockImplementation(async () => storeRows([replacement.model]));
     yield* Effect.addFinalizer(() => Effect.sync(() => fetch.mockRestore()));
     const read = yield* makeGatewayModelReader();
-    const applied = { routes, read: read(gateway) };
+    const applied = { read: read(gateway) };
     const stale = yield* engineFixture(applied);
     expect((yield* firstCatalog(stale.engine)).default).toBeUndefined();
     const { engine, dispatch, launch } = yield* engineFixture(applied, null);
@@ -238,7 +224,7 @@ effectTest("publishes and sends the first gateway model and refuses a stale stor
       undefined,
       choice(original, false),
     );
-    expect((yield* firstCatalog(retiredDefault.engine)).default).toEqual(choice(replacement));
+    expect((yield* firstCatalog(retiredDefault.engine)).default).toBeUndefined();
     expect(modelsOf(codex(first))).toEqual([
       { model: replacement.model, label: replacement.model },
     ]);
@@ -260,7 +246,9 @@ effectTest("publishes and sends the first gateway model and refuses a stale stor
       ok: true,
     });
     expect(launch).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ modelSelection: replacement }),
+      expect.objectContaining({
+        modelSelection: { ...replacement, instanceId: gatewayCodex.instanceId },
+      }),
     );
   }),
 );
@@ -298,7 +286,7 @@ effectTest(
   () =>
     Effect.gen(function* () {
       const provider = {
-        instanceId: "codex",
+        instanceId: directCodex.instanceId,
         enabled: true,
         installed: true,
         auth: { status: "authenticated" },
@@ -381,14 +369,23 @@ effectTest(
       const waitCredit = waitState((state) => state.is === "needs" && state.act === "check-again");
       yield* send("refused", true);
       yield* waitCredit;
-      const nextRoute = yield* engineFixture(undefined, null, [provider], {
-        ...fixtureRoutes(false),
-        codex: { gateway: "", credential: "personal-key" },
-      });
+      const personal = laneRoute(
+        "codex",
+        { gateway: "", credential: "personal-key" },
+        "fixture-key",
+      );
+      const nextRoute = yield* engineFixture(
+        undefined,
+        null,
+        [{ ...provider, instanceId: personal.instanceId }],
+        [personal, directClaude],
+      );
       const replacementLane = codex(yield* firstCatalog(nextRoute.engine));
       expect(replacementLane.id).not.toBe(choice(original, false).lane);
       expect(replacementLane.state.is).toBe("ready");
-      const saved = { providerInstances: { codex: { driver: "codex", enabled: true } } };
+      const saved = {
+        providerInstances: { [directCodex.instanceId]: { driver: "codex", enabled: true } },
+      };
       const settings = yield* makeAgentSettingsDoor(
         { getSettings: () => Effect.succeed(saved), updateSettings: () => Effect.succeed(saved) },
         () => ({ ...engine.providers, list: () => Effect.succeed([]) }),
@@ -418,45 +415,23 @@ effectTest(
     }),
 );
 
-effectTest("an active model observer sees gateway changes without a T3 catalog frame", () =>
+effectTest("an active observer sees replacement gateway evidence without a T3 status frame", () =>
   Effect.gen(function* () {
-    let rows = [replacement.model];
-    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => storeRows(rows));
-    yield* Effect.addFinalizer(() => Effect.sync(() => fetch.mockRestore()));
-    const read = yield* makeGatewayModelReader();
-    const { engine } = yield* engineFixture({ routes, read: read(gateway) }, null);
-    const first = yield* Deferred.make<Lanes>();
-    const updated = yield* Deferred.make<Lanes>();
-    const unavailable = yield* Deferred.make<Lanes>();
-    const release = engine.observeLanes((next) => {
-      if ("error" in next) return;
-      if (next.default?.model === replacement.model)
-        Deferred.doneUnsafe(first, Effect.succeed(next));
-      if (next.default?.model === original.model)
-        Deferred.doneUnsafe(updated, Effect.succeed(next));
-      if (codex(next).state.is === "needs") Deferred.doneUnsafe(unavailable, Effect.succeed(next));
+    const reading = (id: string) => ({
+      gateway,
+      models: [{ id, endpoints: ["/v1/responses"], requiresClientAuth: false }],
     });
-    yield* Effect.addFinalizer(() => Effect.sync(release));
-    expect(modelsOf(codex(yield* Deferred.await(first))).map(({ model }) => model)).toEqual([
-      replacement.model,
-    ]);
-    rows = [original.model];
-    yield* TestClock.adjust("55 seconds");
-    expect(fetch).toHaveBeenCalledTimes(1);
-    yield* TestClock.adjust("10 seconds");
-    expect(modelsOf(codex(yield* Deferred.await(updated))).map(({ model }) => model)).toEqual([
-      original.model,
-    ]);
-    expect(fetch).toHaveBeenCalledTimes(2);
-
-    fetch.mockImplementation(async () => new Response(null, { status: 503 }));
-    yield* TestClock.adjust("1 minute");
-    expect(yield* Deferred.isDone(unavailable)).toBe(false);
-    yield* TestClock.adjust("20 seconds");
-    expect(codex(yield* Deferred.await(unavailable)).state).toEqual({
+    const { engine } = yield* engineFixture(
+      { read: Effect.succeed(reading(replacement.model)) },
+      null,
+    );
+    expect((yield* firstCatalog(engine)).default).toEqual(choice(replacement));
+    engine.replaceLanes([{ ...gatewayCodex, reading: reading(original.model) }, directClaude]);
+    expect((yield* firstCatalog(engine)).default).toEqual(choice(original));
+    engine.replaceLanes([gatewayCodex, directClaude]);
+    expect(codex(yield* firstCatalog(engine)).state).toMatchObject({
       is: "needs",
       act: "check-again",
-      what: "The gateway did not answer the model-list request.",
     });
   }),
 );
@@ -474,7 +449,6 @@ effectTest("recovers an accepted first send after a lost reply and a failed gate
       | undefined;
     const read = vi.fn(() => reading);
     const { engine, get, launch, projection } = yield* engineFixture({
-      routes,
       read: Effect.sync(read),
     });
     const draft = {
@@ -515,6 +489,7 @@ effectTest("recovers an accepted first send after a lost reply and a failed gate
       createHash("sha256").update(JSON.stringify(parts)).digest("hex");
     const thread = hash("session", hash("send", "", draft.draftRevision));
     reading = undefined;
+    engine.replaceLanes([gatewayCodex, directClaude]);
     read.mockClear();
     expect(yield* engine.handle.send(draft)).toEqual({
       ok: true,
@@ -542,7 +517,7 @@ effectTest(
           requiresClientAuth: false,
         })),
       });
-      const { engine, launch } = yield* engineFixture({ routes, read }, saved);
+      const { engine, launch } = yield* engineFixture({ read }, saved);
       const catalog = yield* firstCatalog(engine);
       expect(modelsOf(codex(catalog))[0]?.model).toBe(original.model);
       expect(catalog.default).toEqual(choice(saved));
@@ -555,7 +530,11 @@ effectTest(
           context: {},
         }),
       ).toMatchObject({ ok: true });
-      expect(launch).toHaveBeenCalledWith(expect.objectContaining({ modelSelection: saved }));
+      expect(launch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          modelSelection: { ...saved, instanceId: gatewayCodex.instanceId },
+        }),
+      );
     }),
 );
 
@@ -563,7 +542,7 @@ effectTest("a missing program blocks launch and unmanaged engines never offer mo
   Effect.gen(function* () {
     const model = { slug: original.model, name: original.model };
     const { engine, launch } = yield* engineFixture(undefined, null, [
-      { instanceId: "codex", enabled: true, installed: false, models: [model] },
+      { instanceId: directCodex.instanceId, enabled: true, installed: false, models: [model] },
       { instanceId: "other-codex", enabled: true, installed: true, models: [model] },
       { instanceId: "other-claude", enabled: true, installed: true, models: [model] },
     ]);
@@ -583,15 +562,12 @@ effectTest("a missing program blocks launch and unmanaged engines never offer mo
 
 effectTest("keyless Claude uses gateway model evidence ahead of its signed-out report", () =>
   Effect.gen(function* () {
-    const selectedRoutes = {
-      ...fixtureRoutes(false),
-      claude: { gateway, credential: "gateway-key" },
-    } as const;
     const model = "claude-fixture";
-    const lane = laneRoutes(selectedRoutes)["pea-claude"].lane.id;
+    const claude = laneRoute("claude", { gateway, credential: "gateway-key" });
+    const lane = claude.lane.id;
+    const selectedRoutes = [directCodex, claude];
     const { engine, get, launch, projection } = yield* engineFixture(
       {
-        routes: new Map([["pea-claude", { endpoint: "/v1/messages", credential: "gateway-key" }]]),
         read: Effect.succeed({
           gateway,
           models: [{ id: model, endpoints: ["/v1/messages"], requiresClientAuth: false }],
@@ -600,7 +576,7 @@ effectTest("keyless Claude uses gateway model evidence ahead of its signed-out r
       null,
       [
         {
-          instanceId: "pea-claude",
+          instanceId: lane,
           enabled: true,
           installed: true,
           availability: "unavailable",
@@ -638,7 +614,7 @@ effectTest("keyless Claude uses gateway model evidence ahead of its signed-out r
         thread: {
           ...projection.thread,
           id: threadId,
-          modelSelection: { instanceId: "pea-claude", model },
+          modelSelection: { instanceId: lane, model },
         },
         messages: [
           {
@@ -671,130 +647,7 @@ effectTest("keyless Claude uses gateway model evidence ahead of its signed-out r
       }),
     );
     expect(launch).toHaveBeenCalledWith(
-      expect.objectContaining({ modelSelection: { instanceId: "pea-claude", model } }),
+      expect.objectContaining({ modelSelection: { instanceId: lane, model } }),
     );
   }),
-);
-
-effectTest("direct startup creates no gateway cache and writes only to remove managed ids", () =>
-  Effect.gen(function* () {
-    const { engine } = yield* engineFixture();
-    const state = hostState().state;
-    const codexConfig = {
-      setupMode: "managed",
-      homePath: join(state, "t3-provider-homes", "codex"),
-      customModels: ["personal-model"],
-    };
-    let config: Record<string, Schema.Json> = codexConfig;
-    let unmanaged = false;
-    const settings = () => ({
-      ...(unmanaged
-        ? {
-            projectSettingsOverrides: {
-              project: {
-                defaultAutoPull: true,
-                providerInstances: { office: { enabled: true }, codex: { enabled: true } },
-              },
-            },
-          }
-        : {}),
-      providerInstances: {
-        ...(unmanaged ? { office: { driver: "cursor", enabled: true } } : {}),
-        codex: { driver: "codex", config },
-        claudeAgent: { driver: "claudeAgent", enabled: false },
-        "pea-claude": {
-          driver: "claudeAgent",
-          displayName: "Claude",
-          config: { homePath: join(state, "t3-provider-homes", "claude"), launchArgs: "fixture" },
-        },
-      },
-    });
-    const writes = vi.fn((_input: Parameters<typeof engine.settings.updateSettings>[0]) =>
-      Effect.succeed(settings()),
-    );
-    const open = vi.spyOn(Engine, "openEngine").mockReturnValue(
-      Effect.succeed({
-        ...engine,
-        settings: { getSettings: () => Effect.sync(settings), updateSettings: writes },
-      }),
-    );
-    const homes = vi
-      .spyOn(ProviderHomes, "registerT3ProviderHomes")
-      .mockReturnValue(Effect.succeed({ claudeLaunchArgs: "fixture" }));
-    const reader = vi.spyOn(GatewayModels, "makeGatewayModelReader");
-    const production = Production.openHostEngine;
-    const applied = {
-      codex: { gateway: "", credential: "none" },
-      claude: { gateway: "", credential: "none" },
-      codexMode: "managed",
-    } as const;
-    const ready = yield* Deferred.make<void>();
-    const start = vi
-      .spyOn(Production, "openHostEngine")
-      .mockImplementation((base, read) =>
-        production(base, read, applied).pipe(Effect.tap(() => Deferred.succeed(ready, undefined))),
-      );
-    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => storeRows([]));
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        fetch.mockRestore();
-        start.mockRestore();
-        reader.mockRestore();
-        homes.mockRestore();
-        open.mockRestore();
-      }),
-    );
-
-    const running = yield* startHostEngine("http://127.0.0.1");
-    yield* Deferred.await(ready);
-    expect(writes).not.toHaveBeenCalled();
-    expect(fetch).not.toHaveBeenCalled();
-    expect(reader).not.toHaveBeenCalled();
-
-    config = {
-      ...codexConfig,
-      customModels: ["personal-model", "gpt-6.2-sol"],
-      peaGatewayModelIds: ["gpt-6.2-sol"],
-    };
-    yield* production("http://127.0.0.1", running.gatewayModels, applied);
-    expect(writes).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        providerInstanceMutation: expect.objectContaining({
-          instanceId: "codex",
-          instance: { driver: "codex", config: codexConfig },
-        }),
-      }),
-    );
-    expect(reader).not.toHaveBeenCalled();
-
-    writes.mockClear();
-    config = codexConfig;
-    unmanaged = true;
-    yield* production("http://127.0.0.1", running.gatewayModels, applied);
-    expect(writes.mock.calls.map(([request]) => request)).toEqual([
-      {
-        patch: {},
-        providerInstanceMutation: {
-          operation: "upsert",
-          instanceId: "office",
-          instance: { driver: "cursor", enabled: false },
-        },
-      },
-      {
-        patch: {
-          projectSettingsOverrides: {
-            project: {
-              defaultAutoPull: true,
-              providerInstances: { office: { enabled: false }, codex: { enabled: true } },
-            },
-          },
-        },
-      },
-    ]);
-
-    yield* running.gatewayModels(gateway);
-    yield* running.gatewayModels("https://other-gateway.test");
-    expect(reader).toHaveBeenCalledTimes(1);
-    expect(fetch).toHaveBeenCalledTimes(2);
-  }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
 );

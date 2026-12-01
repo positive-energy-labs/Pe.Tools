@@ -1,10 +1,12 @@
-import type { Lane } from "@pe/agent-contracts/pea-session";
+import type { Lane, LaneChoice } from "@pe/agent-contracts/pea-session";
 import { useState } from "react";
 import type {
   AgentSettingsAct,
   AgentSettingsSnapshot,
   ProviderReading,
 } from "@pe/agent-contracts/agent-settings";
+import { Button } from "@pe/kit/lang/button";
+import { sessionPorts } from "#/workbench/session-ports";
 import { Accordion, type AccordionGroup } from "@pe/kit/lang/accordion";
 import { FactChip } from "@pe/kit/lang/chip";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
@@ -23,6 +25,7 @@ export function ProviderSettings({
   apply,
   lanes,
   initialProviderId,
+  defaultChoice,
 }: {
   snapshot: AgentSettingsSnapshot;
   disabled: boolean;
@@ -31,18 +34,19 @@ export function ProviderSettings({
   lanes?: readonly Lane[];
   /** Open a single engine's detail directly instead of the compact picker. */
   initialProviderId?: string;
+  defaultChoice?: LaneChoice;
 }) {
   const initialLane = lanes?.find(({ id }) => id === initialProviderId);
   const fixGateway = initialLane?.state.is === "needs" && initialLane.state.act === "fix-gateway";
-  const [selected, setSelected] = useState<ProviderReading["mark"]>(() =>
-    fixGateway ? undefined : snapshot.providers?.find(({ id }) => id === initialProviderId)?.mark,
+  const [selected, setSelected] = useState<ProviderReading["id"] | undefined>(() =>
+    fixGateway ? undefined : snapshot.providers?.find(({ id }) => id === initialProviderId)?.id,
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [openExtra, setOpenExtra] = useState<string | null>(fixGateway ? "defaults" : null);
 
   const rows = snapshot.providers ?? [];
-  const provider = selected ? rows.find(({ mark }) => mark === selected) : undefined;
+  const provider = selected ? rows.find(({ id }) => id === selected) : undefined;
   const locked = busy || disabled;
 
   const save: ApplySetting = async (act) => {
@@ -77,7 +81,7 @@ export function ProviderSettings({
     const badge = laneBadge(lane);
     const facts = [row.version, row.enabled && row.account ? row.account : null].filter(Boolean);
     const openDetail = () => {
-      setSelected(row.mark);
+      setSelected(row.id);
       setError(undefined);
     };
     return (
@@ -104,7 +108,7 @@ export function ProviderSettings({
                   size="sm"
                   aria-label={`Enable ${row.displayName}`}
                   checked={row.enabled}
-                  disabled={locked}
+                  disabled={locked || (lane?.state.is === "needs" && lane.state.act === "add-key")}
                   onCheckedChange={(checked) =>
                     void save({
                       kind: "enable-provider",
@@ -149,30 +153,63 @@ export function ProviderSettings({
   ];
 
   const statusError = error ?? staleError;
+  const selectedLane = laneForProvider(provider, lanes);
+  const makeDefault = async () => {
+    if (locked || selectedLane?.state.is !== "ready") return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const result = await sessionPorts.agent.setModel({
+        lane: selectedLane.id,
+        model: selectedLane.state.models[0].model,
+      });
+      if (!result.ok) setError(result.detail);
+    } catch {
+      setError("Could not save the default for new chats.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <section aria-label="Providers" className="flex min-w-0 flex-col gap-2">
       {provider ? (
-        <ProviderDetailView
-          provider={provider}
-          fields={fields}
-          lane={laneForProvider(provider, lanes)}
-          startKeyEntry={
-            provider.id === initialProviderId &&
-            initialLane?.state.is === "needs" &&
-            initialLane.state.act === "add-key"
-          }
-          save={save}
-          locked={locked}
-          onFixGateway={() => {
-            setSelected(undefined);
-            setOpenExtra("defaults");
-          }}
-          onBack={() => {
-            setSelected(undefined);
-            setError(undefined);
-          }}
-        />
+        <>
+          <ProviderDetailView
+            provider={provider}
+            fields={fields}
+            lane={laneForProvider(provider, lanes)}
+            startKeyEntry={
+              provider.id === initialProviderId &&
+              initialLane?.state.is === "needs" &&
+              initialLane.state.act === "add-key"
+            }
+            save={save}
+            locked={locked}
+            onFixGateway={() => {
+              setSelected(undefined);
+              setOpenExtra("defaults");
+            }}
+            onBack={() => {
+              setSelected(undefined);
+              setError(undefined);
+            }}
+          />
+          {selectedLane?.state.is === "ready" ? (
+            defaultChoice?.lane === selectedLane.id ? (
+              <FactChip title="Used when opening a new chat">Default for new chats</FactChip>
+            ) : (
+              <Button
+                kind="quiet"
+                label="Use as default for new chats"
+                refusal={locked ? "Settings are unavailable" : undefined}
+                onClick={() => void makeDefault()}
+              >
+                Use as default for new chats
+              </Button>
+            )
+          ) : null}
+        </>
       ) : (
         <>
           <Section

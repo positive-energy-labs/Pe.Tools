@@ -421,9 +421,6 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
       "agent-session.set-model",
       "agent-session.send",
       "agent-session.cancel",
-      "agent-session.set-model",
-      "agent-session.set-model",
-      "agent-session.set-model",
       "agent-session.send",
     ]);
   } finally {

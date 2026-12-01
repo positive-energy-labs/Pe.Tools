@@ -1,5 +1,4 @@
-import { laneRoutes } from "../src/engine/lanes.ts";
-import { fixtureRoutes } from "./fixtures/t3-engine/provider.ts";
+import { fixtureLanes } from "./fixtures/t3-engine/provider.ts";
 import { Deferred, Effect, Fiber, Layer } from "effect";
 import { HttpRouter } from "effect/http";
 import { TestClock } from "effect/testing";
@@ -13,9 +12,9 @@ import { requestIdentityLayer } from "../src/request-identity.ts";
 import { contextHeaders } from "./callers.ts";
 import { effectTest, settle } from "./effect-test.ts";
 
-const lanes = laneRoutes(fixtureRoutes);
-const codexLane = lanes.codex.lane.id;
-const claudeLane = lanes["pea-claude"].lane.id;
+const lanes = () => fixtureLanes;
+const codexLane = fixtureLanes[0].lane.id;
+const claudeLane = fixtureLanes[1].lane.id;
 const baseRuntime = {
   lanes,
   list: () => Effect.succeed([]),
@@ -67,17 +66,13 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
             Effect.sync(() => {
               override = value;
             }),
-          applied: (id) =>
-            id === "pea-claude" && firm && override !== "direct"
-              ? { gateway: firm, credential: "gateway-key" }
-              : undefined,
-          pending: () => false,
+          setKey: () => Effect.void,
         },
       }),
     );
     const direct = yield* door.read();
     expect(direct).not.toHaveProperty("gatewayProbe");
-    expect(direct.providers?.find(({ id }) => id === claudeLane)).not.toHaveProperty("inference");
+    expect(direct.providers?.find(({ id }) => id === claudeLane)?.inference?.gateway).toBe("");
     expect(request).not.toHaveBeenCalled();
     override = "";
     firm = "";
@@ -145,7 +140,7 @@ effectTest(
       signIn: () => Effect.succeed(undefined),
       codexSetup: () => ({ source, installation }),
     } satisfies ProviderRuntime;
-    const wire = { providerInstances: { codex: { driver: "codex", enabled: true } } };
+    const wire = { providerInstances: { [codexLane]: { driver: "codex", enabled: true } } };
     const door = yield* makeAgentSettingsDoor(
       { getSettings: () => Effect.succeed(wire), updateSettings: () => Effect.succeed(wire) },
       () => port,
@@ -225,39 +220,22 @@ effectTest(
       .mockResolvedValue(new Response(null, { status: 503 }));
     yield* Effect.addFinalizer(() => Effect.sync(() => request.mockRestore()));
     let override = "";
-    const codex = { driver: "codex", enabled: true };
-    const wire = { providerInstances: { codex } };
-    const updateSettings = vi.fn<T3SettingsClient["updateSettings"]>(
-      ({ providerInstanceMutation }) =>
-        Effect.sync(() => {
-          expect(providerInstanceMutation).toMatchObject({
-            operation: "upsert",
-            instanceId: "codex",
-            instance: { environment: [{ name: "OPENAI_API_KEY", sensitive: true }] },
-          });
-          return {
-            providerInstances: {
-              codex: {
-                ...codex,
-                environment: [{ name: "OPENAI_API_KEY", value: "", valueRedacted: true }],
-              },
-            },
-          };
-        }),
-    );
+    const wire = { providerInstances: { [codexLane]: { driver: "codex", enabled: true } } };
+    const updateSettings = vi.fn<T3SettingsClient["updateSettings"]>(() => Effect.succeed(wire));
     const forgetSend = vi.fn<(lane: typeof codexLane) => void>();
+    const setKey = vi.fn(() => Effect.void);
+    const refresh = vi.fn(() => Effect.void);
     const port = {
       ...baseRuntime,
       forgetSend,
+      act: refresh,
       inference: {
         gateway: () => Effect.sync(() => ({ override, firm: "https://firm.test" })),
         setGateway: (value) =>
           Effect.sync(() => {
             override = value;
           }),
-        applied: (id) =>
-          id === "codex" ? { gateway: "https://firm.test", credential: "gateway-key" } : undefined,
-        pending: () => override !== "",
+        setKey,
       },
     } satisfies ProviderRuntime;
     const door = yield* makeAgentSettingsDoor(
@@ -270,12 +248,11 @@ effectTest(
       value: "https://machine.test",
     });
     expect(changed.values.inferenceGateway).toBe("https://machine.test");
-    expect(forgetSend.mock.calls).toEqual([[codexLane], [claudeLane]]);
+    expect(forgetSend).not.toHaveBeenCalled();
     forgetSend.mockClear();
     expect(changed.providers?.find(({ id }) => id === codexLane)?.inference).toEqual({
-      credential: "gateway-key",
-      gateway: "https://firm.test",
-      pending: true,
+      credential: "subscription",
+      gateway: "",
     });
     expect(updateSettings).not.toHaveBeenCalled();
     expect(
@@ -296,9 +273,14 @@ effectTest(
       value: "personal-fixture",
       secret: false,
     });
-    expect(updateSettings).toHaveBeenCalledTimes(1);
+    expect(setKey).toHaveBeenCalledWith(fixtureLanes[0], "personal-fixture");
+    expect(updateSettings).not.toHaveBeenCalled();
     expect(forgetSend.mock.calls).toEqual([[codexLane]]);
     yield* door.act({ kind: "check-again", instanceId: claudeLane });
+    expect(refresh).toHaveBeenCalledWith(
+      { kind: "refresh-provider", instanceId: claudeLane },
+      "claudeAgent",
+    );
     expect(forgetSend.mock.calls).toEqual([[codexLane], [claudeLane]]);
     expect(JSON.stringify(result)).not.toContain("personal-fixture");
   }),

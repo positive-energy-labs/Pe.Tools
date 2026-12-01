@@ -238,3 +238,26 @@ it("rejects the retired flat model catalog and rejects models on an unavailable 
     }),
   ).toThrow();
 });
+
+it("keeps same-engine models and defaults addressed by lane", () => {
+  const direct = {
+    id: "codex-subscription",
+    engine: "codex",
+    pays: "subscription",
+    via: { kind: "direct" },
+    label: "Codex subscription",
+    state: { is: "ready", models: [{ model: "shared-model", label: "Shared model" }] },
+  };
+  const firm = { ...direct, id: "codex-firm", pays: "firm-key", label: "Codex firm key" };
+  const choice = { lane: direct.id, model: "shared-model" };
+  const catalog = Schema.decodeUnknownSync(Lanes, { onExcessProperty: "error" })({
+    lanes: [direct, firm],
+    default: choice,
+  });
+  expect(catalog.lanes).toEqual([direct, firm]);
+  expect(catalog.default).toEqual(choice);
+  expect(Schema.decodeUnknownSync(SetModelInput)({ ...choice, lane: firm.id })).toEqual({
+    ...choice,
+    lane: firm.id,
+  });
+});

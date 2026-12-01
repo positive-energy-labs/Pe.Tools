@@ -36,7 +36,6 @@ function makeProvider(overrides: Partial<ProviderReading> = {}): ProviderReading
     inference: {
       credential: "gateway-key",
       gateway: "https://aperture.firm.ts.net",
-      pending: false,
     },
     ...overrides,
   };
@@ -138,7 +137,7 @@ test("needsAgentSettingsPolling stops when all providers are settled", () => {
     needsAgentSettingsPolling(
       makeSnapshot([
         makeProvider({
-          inference: { credential: "gateway-key", gateway: "https://a.test", pending: true },
+          status: "Checking status",
         }),
       ]),
       false,

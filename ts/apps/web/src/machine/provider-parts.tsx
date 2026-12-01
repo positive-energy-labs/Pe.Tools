@@ -450,7 +450,9 @@ export function ProviderEnvironmentSection({
             locked={locked}
           />
         ))}
-        <ProviderEnvironmentRow provider={provider} save={save} locked={locked} />
+        {!provider.inference ? (
+          <ProviderEnvironmentRow provider={provider} save={save} locked={locked} />
+        ) : null}
       </div>
     </Section>
   );
@@ -506,7 +508,7 @@ export function ProviderDetailView({
             size="sm"
             aria-label={`Enable ${provider.displayName}`}
             checked={provider.enabled}
-            disabled={locked}
+            disabled={locked || need?.act === "add-key"}
             onCheckedChange={(checked) =>
               void save({
                 kind: "enable-provider",
@@ -617,7 +619,9 @@ export function ProviderDetailView({
         </form>
       </Section>
 
-      <ProviderEnvironmentSection provider={provider} save={save} locked={locked} />
+      {!provider.inference || (lane?.pays === "personal-key" && provider.environment.length > 0) ? (
+        <ProviderEnvironmentSection provider={provider} save={save} locked={locked} />
+      ) : null}
 
       <Section label="Runtime">
         <div className="flex min-w-0 flex-col gap-1 pt-1">

@@ -1,7 +1,6 @@
 import { Cache, Effect, Option, Schema } from "effect";
-import type { InferenceCredential } from "../t3-provider-homes.ts";
 
-type GatewayReading = {
+export type GatewayReading = {
   gateway: string;
   models: readonly {
     id: string;
@@ -14,12 +13,7 @@ type GatewayReading = {
 
 export type GatewayModelRoute = {
   endpoint: "/v1/responses" | "/v1/messages";
-  credential: InferenceCredential;
-};
-
-export type AppliedGatewayCatalog = {
-  routes: ReadonlyMap<string, GatewayModelRoute>;
-  read: Effect.Effect<GatewayReading | undefined>;
+  credential: "subscription" | "gateway-key";
 };
 
 const gatewayModelList = Schema.Struct({ data: Schema.Array(Schema.Unknown) });
@@ -142,8 +136,6 @@ export function gatewayModelMatch(
 ): ReadonlySet<string> | string {
   if (!reading) return "The gateway did not answer the model-list request.";
   const { endpoint, credential } = route;
-  if (credential === "none" || credential === "firm-key")
-    return "The applied credential cannot be used through the gateway.";
   const requiresClientAuth = credential !== "gateway-key";
   const listed = models ? reading.models.filter(({ id }) => models.has(id)) : reading.models;
   if (!listed.length) return "The gateway does not list the model.";

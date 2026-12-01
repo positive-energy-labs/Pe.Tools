@@ -97,6 +97,7 @@ class CodexSetupFailed extends Schema.TaggedError<CodexSetupFailed>()("CodexSetu
 
 export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(function* (
   runtime: ProviderRuntime,
+  instanceId: string,
   peReleases: string,
   initial: CodexBinary | undefined,
   resolve: Effect.Effect<CodexBinary | undefined, unknown>,
@@ -173,9 +174,7 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
         };
       }).pipe(Effect.uninterruptible),
     );
-    yield* runtime
-      .act({ kind: "refresh-provider", instanceId: "codex" }, "codex")
-      .pipe(Effect.ignore);
+    yield* runtime.act({ kind: "refresh-provider", instanceId }, "codex").pipe(Effect.ignore);
   });
 
   return {
@@ -184,7 +183,7 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
       ...auth,
       ...(supportsInstall ? { codexSetup: () => ({ source: binary?.source, installation }) } : {}),
       act: Effect.fn("CodexSetup.act")(function* (act, driver) {
-        if (!supportsInstall || act.instanceId !== "codex") return yield* auth.act(act, driver);
+        if (!supportsInstall || act.instanceId !== instanceId) return yield* auth.act(act, driver);
         if (act.kind === "cancel-install") {
           if (!installFiber || installation?.operationId !== act.operationId)
             return yield* new CodexSetupFailed({ problem: "source-changed" });
