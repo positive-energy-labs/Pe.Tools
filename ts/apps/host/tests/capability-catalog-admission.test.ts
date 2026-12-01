@@ -428,3 +428,104 @@ test("a document change uses the resolved Page attachment and leaves B and globa
     await completion;
   }
 });
+
+test("opening a document recovers an SDK-selected scope whose admission previously refused it", async () => {
+  const a = sdkScope("new document");
+  let opened = false;
+  vi.stubGlobal("fetch", async (url: string) =>
+    Response.json(
+      !url.endsWith("/ops")
+        ? { result: { recents: [] } }
+        : opened
+          ? { operations: [operation], bridgeSessionId: "A" }
+          : { bridgeCatalogError: "document-closed" },
+    ),
+  );
+  const pages = vi.fn(async () => ({ rows: [page], status: ready }));
+  const catalog = owner({
+    pages,
+    pageScope: async () => (opened ? { pointer: "A-project", bridgeSessionId: "A" } : undefined),
+    revitCommands: async () => {
+      if (!opened) throw Error("No active Revit document is available.");
+      return ribbon("A");
+    },
+  });
+  expect((await catalog.read(a)).sources.catalog).toEqual(unknown("document-closed"));
+  opened = true;
+  await catalog.changed({ kind: "documents", sessionId: "A" });
+  expect(pages).toHaveBeenCalledTimes(1);
+  const admitted = await catalog.search(a, "actions");
+  expect(admitted.sources).toMatchObject({
+    catalog: ready,
+    pages: ready,
+    "Revit commands": ready,
+  });
+  expect(admitted.capabilities.map(({ key }) => key)).toEqual(
+    expect.arrayContaining([page.key, "revit:ID_WALL"]),
+  );
+});
+
+test("reconnect supersedes offline native and ribbon reads already in flight", async () => {
+  const a = sdkScope("reconnecting");
+  let online = true;
+  const gate = Promise.withResolvers<void>();
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (!url.endsWith("/ops")) return Response.json({ result: { recents: [] } });
+    if (online) return Response.json({ operations: [operation], bridgeSessionId: "A" });
+    await gate.promise;
+    return Response.json({ bridgeCatalogError: "offline" });
+  });
+  const read = vi.fn(async () => {
+    if (online) return ribbon("A");
+    await gate.promise;
+    throw Error("offline");
+  });
+  const catalog = owner({ revitCommands: read });
+  await catalog.read(a);
+  online = false;
+  const disconnected = catalog.changed({ kind: "disconnected", sessionId: "A" });
+  try {
+    await turn();
+    expect(read).toHaveBeenCalledTimes(2);
+    online = true;
+    const connected = catalog.changed({ kind: "connected", sessionId: "A" });
+    gate.resolve();
+    await Promise.all([disconnected, connected]);
+    const recovered = await catalog.search(a, "actions");
+    expect(recovered.sources).toMatchObject({ catalog: ready, "Revit commands": ready });
+    expect(recovered.capabilities.some(({ key }) => key === "revit:ID_WALL")).toBe(true);
+    expect(read).toHaveBeenCalledTimes(3);
+  } finally {
+    gate.resolve();
+    await disconnected;
+  }
+});
+
+test("disconnect supersedes the first ribbon flight before an SDK scope has attachment metadata", async () => {
+  const a = sdkScope("cold");
+  const gate = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  const read = vi
+    .fn()
+    .mockImplementationOnce(async () => {
+      entered.resolve();
+      await gate.promise;
+      return ribbon("A");
+    })
+    .mockRejectedValueOnce(Error("offline"));
+  const catalog = owner({ revitCommands: read });
+  const first = catalog.search(a, "revit", true);
+  try {
+    await entered.promise;
+    const disconnected = catalog.changed({ kind: "disconnected", sessionId: "A" });
+    gate.resolve();
+    await disconnected;
+    const result = await first;
+    expect(result.sources["Revit commands"]).toEqual(unknown("offline"));
+    expect(result.capabilities).toEqual([]);
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    gate.resolve();
+    await first;
+  }
+});

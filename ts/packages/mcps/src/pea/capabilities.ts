@@ -180,6 +180,19 @@ const hasCatalogTarget = (scope: HostSessionScope) =>
 const scopeKey = (scope: HostSessionScope) =>
   JSON.stringify([scope.bridgeSessionId, scope.documentKey, scope.documentFence, scope.session]);
 
+function inSession(entry: Entry, sessionId: string): boolean {
+  const { native, revit, pages } = entry.parts;
+  const attachments = [
+    entry.scope.bridgeSessionId,
+    native.sample?.value.bridgeSessionId,
+    revit.sample?.value.bridgeSessionId,
+    pages.sample?.value?.bridgeSessionId,
+  ];
+  return (
+    attachments.includes(sessionId) || attachments.every((attachment) => attachment === undefined)
+  );
+}
+
 /** The scope owns every source sample, flight, subscription and ribbon icon. */
 export function createCapabilityCatalogSource(options: {
   hostBaseUrl: string;
@@ -466,35 +479,39 @@ export function createCapabilityCatalogSource(options: {
       if (event.kind === "content") {
         if (seen(content)) tasks.push(invalidateSource(entry, content, reads.content));
         if (seen(pages)) tasks.push(invalidateSource(entry, pages, reads.pages));
-      } else if (event.kind === "connected") {
-        if (!hasCatalogTarget(entry.scope)) continue;
+      } else {
+        if (!hasCatalogTarget(entry.scope) || !inSession(entry, event.sessionId)) continue;
         const nativeSample = native.sample?.value;
         const ribbonSample = revit.sample?.value;
-        const pageSample = pages.sample?.value;
-        if (!nativeSample?.bridgeSessionId || nativeSample.bridgeCatalogError)
-          tasks.push(refresh(entry, native, reads.native));
-        if (
-          options.revitCommands &&
-          (!ribbonSample?.bridgeSessionId || ribbonSample.status.state === "unknown")
-        )
-          tasks.push(refresh(entry, revit, reads.revit));
-        if (
-          options.pageScope &&
-          (!pageSample?.bridgeSessionId || pageSample.status.state === "unknown")
-        )
-          tasks.push(refresh(entry, pages, reads.pages));
-        continue;
-      } else if (
-        entry.scope.bridgeSessionId === event.sessionId ||
-        native.sample?.value.bridgeSessionId === event.sessionId ||
-        revit.sample?.value.bridgeSessionId === event.sessionId ||
-        pages.sample?.value?.bridgeSessionId === event.sessionId
-      ) {
+        if (event.kind === "connected") {
+          if (!nativeSample?.bridgeSessionId || nativeSample.bridgeCatalogError)
+            tasks.push(invalidateSource(entry, native, reads.native));
+          if (
+            options.revitCommands &&
+            (!ribbonSample?.bridgeSessionId || ribbonSample.status.state === "unknown")
+          )
+            tasks.push(invalidateSource(entry, revit, reads.revit));
+
+          if (tasks.length !== before) affected.push(entry);
+          const pageSample = pages.sample?.value;
+          if (
+            options.pageScope &&
+            (!pageSample?.bridgeSessionId || pageSample.status.state === "unknown")
+          )
+            tasks.push(refresh(entry, pages, reads.pages));
+          continue;
+        }
         if (event.kind === "disconnected") {
+          const reason = "The Revit bridge attachment disconnected.";
           tasks.push(
-            invalidateSource(entry, native, reads.native, {
-              bridgeCatalogError: "The Revit bridge attachment disconnected.",
-            }),
+            invalidateSource(
+              entry,
+              native,
+              reads.native,
+              nativeSample?.bridgeSessionId === event.sessionId
+                ? { bridgeCatalogError: reason }
+                : undefined,
+            ),
           );
           if (options.revitCommands)
             tasks.push(
@@ -502,7 +519,7 @@ export function createCapabilityCatalogSource(options: {
                 entry,
                 revit,
                 reads.revit,
-                noRibbon("The Revit bridge attachment disconnected."),
+                ribbonSample?.bridgeSessionId === event.sessionId ? noRibbon(reason) : undefined,
               ),
             );
         } else {
