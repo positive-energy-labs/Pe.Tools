@@ -15,9 +15,19 @@ public class TrayResumeTests {
 
     [Test]
     public void UpdateRouteStaysUntilTaken() {
-        TrayResume.Save(_path, "/settings?section=update", Now, update: true);
-        Assert.That(TrayResume.Take(_path, Now.AddHours(2)), Is.EqualTo("/settings?section=update"));
-        Assert.That(TrayResume.Take(_path, Now.AddHours(2)), Is.Null);
+        var requestId = Guid.NewGuid();
+        TrayResume.Save(_path, "/settings?section=update", Now, requestId);
+        Assert.That(TrayResume.Take(_path, Now.AddHours(2), requestId), Is.EqualTo("/settings?section=update"));
+        Assert.That(TrayResume.Take(_path, Now.AddHours(2), requestId), Is.Null);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void UnrelatedLaunchDropsAnAbandonedUpdatesRoute(bool anotherUpdate) {
+        var abandoned = Guid.NewGuid();
+        TrayResume.Save(_path, "/settings?section=update", Now, abandoned);
+        Assert.That(TrayResume.Take(_path, Now, anotherUpdate ? Guid.NewGuid() : null), Is.Null);
+        Assert.That(TrayResume.Take(_path, Now, abandoned), Is.Null);
     }
 
     [Test]

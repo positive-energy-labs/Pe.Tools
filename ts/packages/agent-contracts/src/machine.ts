@@ -122,39 +122,42 @@ const updateAttempt = z.object({
 });
 const updateProgress = updateAttempt.extend({
   state: z.enum(["preparing", "handing-off", "host-stopping", "host-starting"]),
-  waitingFor: z.enum(["installer-handoff", "host-exit", "installer-result"]),
   deadlineAtUtc: z.string(),
+  overdue: z.boolean(),
+  dismissed: z.boolean(),
   revitWindows: z.number().int().nonnegative(),
 });
-const updateOutcome = updateAttempt.extend({ finishedAtUtc: z.string() });
-const updateClosure = z.object({
-  closed: z.array(z.string()),
-  stayedOpen: z.array(z.string()),
+export const updateVerdictSchema = z.enum([
+  "succeeded",
+  "failed",
+  "not-confirmed",
+  "not-attempted",
+]);
+export type UpdateVerdict = z.infer<typeof updateVerdictSchema>;
+const updateEvidence = z.object({
+  installation: updateVerdictSchema,
+  reopening: updateVerdictSchema,
+  restart: updateVerdictSchema,
+  documents: z.array(z.string()),
+  closure: z.array(z.object({ session: z.string(), verdict: updateVerdictSchema })),
+  reason: z.string().nullable(),
 });
 const updateLifecycleSchema = z.discriminatedUnion("state", [
   z.object({ state: z.literal("idle") }),
   z.object({ state: z.literal("unavailable"), reason: z.string() }),
-  updateProgress,
-  updateOutcome.extend({
-    state: z.literal("done"),
-    installation: z.literal("installed"),
-    restoration: z.enum(["complete", "none"]),
+  updateProgress.extend({ evidence: updateEvidence.nullable() }),
+  updateAttempt.extend({
+    state: z.literal("result"),
+    finishedAtUtc: z.string(),
+    evidence: updateEvidence,
   }),
-  updateOutcome.extend({
-    state: z.literal("restore-incomplete"),
-    installation: z.literal("installed"),
-    restoration: z.enum(["incomplete", "unknown"]),
-    documents: z.array(z.string()),
-    appRestartFailed: z.boolean(),
-  }),
-  updateOutcome.extend({ state: z.literal("failed"), reason: z.string(), closure: updateClosure }),
-  updateOutcome.extend({ state: z.literal("unknown"), reason: z.string() }),
 ]);
 export type UpdateLifecycle = z.infer<typeof updateLifecycleSchema>;
-export type UpdateProgress = z.infer<typeof updateProgress>;
-export type UpdateResult = Extract<UpdateLifecycle, { finishedAtUtc: string }>;
+export type UpdateProgress = Extract<UpdateLifecycle, { overdue: boolean }>;
+export type UpdateResult = Extract<UpdateLifecycle, { state: "result" }>;
+export type UpdateEvidence = UpdateResult["evidence"];
 export const updateInProgress = (state: UpdateLifecycle): state is UpdateProgress =>
-  "waitingFor" in state;
+  "overdue" in state;
 
 export const machineUpdateSchema = z
   .object({
@@ -167,6 +170,8 @@ export const machineUpdateSchema = z
     automatic: z.boolean(),
     lifecycle: updateLifecycleSchema,
     showUpdateResult: z.boolean(),
+    applyRefusal: z.string().nullable().optional(),
+    automaticPaused: z.boolean().optional(),
   })
   .readonly();
 /** Desired sharing intent never proves an active mapping. */
@@ -306,7 +311,11 @@ export function attention(machine: Machine): string[] {
   const plan = planWaits(machine);
   if (plan && plan.blockers.length) out.push(`Update ${plan.latest} blocked by ${blockedBy(plan)}`);
   else if (plan) out.push(`Update ${plan.latest} waits for you`);
-  else if (machine.update.lifecycle.state === "failed") out.push("Update failed");
+  else if (
+    machine.update.lifecycle.state === "result" &&
+    machine.update.lifecycle.evidence.installation === "failed"
+  )
+    out.push("Update failed");
   for (const session of machine.revit.sessions ?? [])
     if (session.row.case === "controlled-active" && session.row.dialogs)
       out.push(`Revit ${session.row.year} shows a dialog`);

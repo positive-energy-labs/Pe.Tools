@@ -89,7 +89,6 @@ const kinds: Kind[] = [
 ];
 const updates = (path: string) =>
   createUpdateReader({
-    installerActive: async () => false,
     file: updateFixture(path),
     run: async () => {
       throw Error("no SDK in this test");

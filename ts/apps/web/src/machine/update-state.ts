@@ -26,16 +26,11 @@ export type UpdateStatus =
  * no other surface needs to see it.
  */
 export function updateStatus(machine: Machine, checking: boolean): UpdateStatus {
-  const { plan, planLeg, receipt, lifecycle } = machine.update;
+  const { plan, planLeg, lifecycle } = machine.update;
   if (updateInProgress(lifecycle))
-    return { state: "applying", label: updateProgressWords(lifecycle, receipt) };
+    return { state: "applying", label: updateProgressWords(lifecycle) };
   const waiting = planWaits(machine);
-  if (
-    (lifecycle.state === "failed" ||
-      lifecycle.state === "unknown" ||
-      lifecycle.state === "unavailable") &&
-    !waiting
-  )
+  if (lifecycle.state === "unavailable" && !waiting)
     return {
       state: "failed",
       during: "apply",

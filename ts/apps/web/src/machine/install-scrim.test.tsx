@@ -60,7 +60,9 @@ test("a gone host keeps the scrim, polls, and reloads once a different build ans
     />,
   );
   await settle();
-  expect(screen.getByRole("dialog").textContent).toContain("Waiting for Tools to restart");
+  expect(screen.getByRole("dialog").textContent).toContain(
+    "This window lost its connection. The update may still be running. We will keep checking.",
+  );
   expect(probe).toHaveBeenCalledWith("0.7.0", 18422);
   expect(reload).not.toHaveBeenCalled();
   await tick(SUCCESSOR_POLL_MS);
@@ -72,7 +74,7 @@ test("a gone host keeps the scrim, polls, and reloads once a different build ans
   expect(probe).toHaveBeenCalledTimes(3);
 });
 
-test("a slow restart offers reload and dismiss while still looking for the host", async () => {
+test("a disconnected window keeps checking for each minute of a ten-minute update", async () => {
   const probe = vi.fn(async () => "down" as const);
   const reload = vi.fn();
   render(
@@ -84,23 +86,64 @@ test("a slow restart offers reload and dismiss while still looking for the host"
     />,
   );
   await settle();
-  await tick(SUCCESSOR_WAIT_MS);
-  expect(screen.getByRole("dialog").textContent).toContain("Reopen Pe.Tools from the Start menu.");
-  const calls = probe.mock.calls.length;
-  await tick(SUCCESSOR_POLL_MS * 5);
-  expect(probe).toHaveBeenCalledTimes(calls + 5);
-  expect(reload).not.toHaveBeenCalled();
-  act(() => screen.getByRole("button", { name: "dismiss" }).click());
+  for (let minute = 0; minute <= 10; minute++) {
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain(
+      "This window lost its connection. The update may still be running. We will keep checking.",
+    );
+    expect(dialog.textContent).not.toContain("Start menu");
+    expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+    if (minute < 10) await tick(60_000);
+  }
+  await tick(SUCCESSOR_WAIT_MS - 10 * 60_000);
+  expect(screen.getByRole("dialog").textContent).toContain(
+    "To find Pe.Tools at its current address, open Pe.Tools Tray from the Start menu.",
+  );
+  act(() => screen.getByRole("button", { name: "Dismiss" }).click());
   expect(screen.queryByRole("dialog")).toBeNull();
+  const calls = probe.mock.calls.length;
+  await tick(SUCCESSOR_POLL_MS);
+  expect(probe.mock.calls.length).toBe(calls + 1);
+  expect(reload).not.toHaveBeenCalled();
 });
 
-test.each(["done", "failed"] as const)(
-  "a fresh or reconnected surface sees the %s result",
-  async (state) => {
+test("a late handoff warns a surface after the shared dialog was dismissed", () => {
+  const machine = MACHINE_SEEDS.disconnected.previous;
+  const lifecycle = machine.update.lifecycle;
+  if (!updateInProgress(lifecycle)) throw Error("Expected an in-progress fixture");
+  const draw = (state: typeof lifecycle.state, dismissed: boolean) => (
+    <InstallGate
+      fixture={false}
+      reading={{
+        state: "ready",
+        observation: {
+          ...machine,
+          update: {
+            ...machine.update,
+            lifecycle: { ...lifecycle, state, dismissed, overdue: true },
+          },
+        },
+      }}
+    />
+  );
+  const { rerender } = render(draw("preparing", false));
+  expect(screen.getByRole("dialog").textContent).toContain(
+    "The update has not reported yet. Pe.Tools is still checking.",
+  );
+  rerender(draw("preparing", true));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  rerender(draw("handing-off", false));
+  expect(screen.getByRole("dialog").textContent).toContain(
+    "Pe.Tools will close shortly so the installer can run.",
+  );
+});
+
+test.each(["succeeded", "failed"] as const)(
+  "a fresh or reconnected surface sees %s installation evidence",
+  async (installation) => {
     const machine = MACHINE_SEEDS.disconnected.previous;
     const lifecycle = machine.update.lifecycle;
     if (!updateInProgress(lifecycle)) throw Error("Expected an in-progress fixture");
-    const attempt = { ...lifecycle, finishedAtUtc: new Date().toISOString() };
     const reading = {
       state: "ready" as const,
       observation: {
@@ -108,20 +151,19 @@ test.each(["done", "failed"] as const)(
         update: {
           ...machine.update,
           showUpdateResult: true,
-          lifecycle:
-            state === "done"
-              ? {
-                  ...attempt,
-                  state,
-                  installation: "installed" as const,
-                  restoration: "none" as const,
-                }
-              : {
-                  ...attempt,
-                  state,
-                  reason: "The installer could not finish the update.",
-                  closure: { closed: [], stayedOpen: [] },
-                },
+          lifecycle: {
+            ...lifecycle,
+            state: "result" as const,
+            finishedAtUtc: new Date().toISOString(),
+            evidence: {
+              installation,
+              reopening: "not-attempted" as const,
+              restart: "not-attempted" as const,
+              reason: null,
+              documents: [],
+              closure: [],
+            },
+          },
         },
       },
     };
@@ -136,13 +178,14 @@ test.each(["done", "failed"] as const)(
     rerender(<InstallGate reading={reading} fixture={false} />);
     await settle();
     expect(screen.queryByRole("dialog")).toBeNull();
-    const text =
-      state === "done" ? "Updated to 0.7.1" : "The installer could not finish the update.";
-    expect(screen.getByText(text)).toBeTruthy();
+    const line =
+      installation === "succeeded"
+        ? "Updated to 0.7.1."
+        : "The installer could not install the update.";
+    expect(screen.getByText(line)).toBeTruthy();
     cleanup();
     render(<InstallGate reading={reading} fixture={false} />);
-    await settle();
-    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.getByText(line)).toBeTruthy();
   },
 );
 

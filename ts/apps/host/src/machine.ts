@@ -147,7 +147,7 @@ export interface MachineSources {
   ): Effect.Effect<MachineSession["holdings"], unknown>;
   attachments(this: void): Effect.Effect<readonly AttachmentRead[], unknown>;
   years(this: void): Effect.Effect<readonly number[], unknown>;
-  readonly update: Omit<UpdateReader["Service"], "resumePort">;
+  readonly update: Omit<UpdateReader["Service"], "resumeHandoff" | "respond" | "refuseApply">;
   readonly share: MachineShareAdapter;
   subscribe?(this: void, notify: () => void): () => void;
 }
@@ -546,6 +546,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
         !plan.revits.length &&
         !plan.blockers.length &&
         !update.planLeg.error &&
+        !update.automaticPaused &&
         (attemptState?.candidate !== candidate || tickAt >= attemptState.notBefore) &&
         !updateInProgress(update.lifecycle)
       ) {

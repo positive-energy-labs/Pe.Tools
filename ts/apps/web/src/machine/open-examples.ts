@@ -400,7 +400,9 @@ const HANDOFF = withUpdate(
     receiptLeg: read,
     lifecycle: {
       state: "handing-off",
-      waitingFor: "host-exit",
+      overdue: false,
+      dismissed: false,
+      evidence: null,
       deadlineAtUtc: "2026-10-08T17:35:00.000Z",
       revitWindows: 3,
       requestId: RECEIPT.requestId,
@@ -422,7 +424,7 @@ const HANDOFF = withUpdate(
 const receiptAt = (lifecycle: Machine["update"]["lifecycle"], legs: UpdateReceipt["legs"]) =>
   withUpdate({
     plan: plan(SESSIONS, false),
-    receipt: { ...RECEIPT, state: lifecycle.state === "failed" ? "failed" : "running", legs },
+    receipt: { ...RECEIPT, state: lifecycle.state === "result" ? "failed" : "running", legs },
     requestId: RECEIPT.requestId,
     admittedPlanId: RECEIPT.planId,
     receiptLeg: read,
@@ -438,7 +440,9 @@ const DOWNLOADING = receiptAt(
   {
     ...exampleAttempt,
     state: "preparing",
-    waitingFor: "installer-handoff",
+    overdue: false,
+    dismissed: false,
+    evidence: null,
     deadlineAtUtc: "2026-10-08T17:35:00.000Z",
     revitWindows: 3,
   },
@@ -455,9 +459,15 @@ const DOWNLOADING = receiptAt(
 const FAILED = receiptAt(
   {
     ...exampleAttempt,
-    state: "failed",
-    closure: { closed: [], stayedOpen: [] },
-    reason: "Tools could not download or verify the update.",
+    state: "result",
+    evidence: {
+      installation: "not-attempted",
+      reopening: "not-attempted",
+      restart: "not-attempted",
+      closure: [],
+      documents: [],
+      reason: "Tools could not download or verify the update.",
+    },
     finishedAtUtc: "2026-10-08T17:20:19.000Z",
   },
   [

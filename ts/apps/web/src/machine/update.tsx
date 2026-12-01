@@ -7,20 +7,23 @@
 import type { Machine, Reading } from "@pe/agent-contracts";
 
 import { Button } from "@pe/kit/lang/button";
-import { LegStrip } from "#/components/lang/leg-strip";
-import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
+import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { PidChip } from "#/components/lang/process";
 import { SwitchRow } from "@pe/kit/lang/switch-row";
 import { dirty } from "#/host/resource-stream";
 import { useAction } from "#/actions/use-action";
-import { recheckUpdate } from "#/host/install";
+import { recheckUpdate, respondToUpdate } from "#/host/install";
 import { automaticUpdatesRpc } from "../../../../packages/mcps/src/shared/rpc-client";
 
-import { blockersOf, updateInProgress, type UpdateResult } from "@pe/agent-contracts";
-import { disconnected, hhmm, machineOf, updateProgressWords } from "./model";
+import {
+  blockersOf,
+  updateInProgress,
+  type UpdateEvidence,
+  type UpdateVerdict,
+} from "@pe/agent-contracts";
+import { disconnected, hhmm, machineOf } from "./model";
 import { updateStatus } from "./update-state";
 import { SEED_REFUSAL, useUpdateConsent } from "./use-machine";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
 
 const mb = (bytes: number) => `${Math.round(bytes / 1_048_576)} MB`;
 
@@ -51,90 +54,104 @@ export function AutomaticUpdates({
         refusal={fixture ? SEED_REFUSAL : disconnected(reading) ? "Tools is disconnected." : null}
       />
       {toggle.error ? (
-        <OutcomeLine
-          kind="error"
-          label="The automatic update setting couldn’t be saved."
-          detail={toggle.error.message}
-        />
+        <OutcomeLine kind="error" label="The automatic update setting couldn’t be saved." />
       ) : null}
     </>
   );
 }
 
-export function UpdateResultLine({ update }: { update: UpdateResult }) {
-  const installed = update.state === "done" || update.state === "restore-incomplete";
-  const title = installed
-    ? update.version
-      ? `Updated to ${update.version}`
-      : "Update installed"
-    : update.state === "failed"
-      ? "Update failed"
-      : "Update result unknown";
+const closureWords: Record<UpdateVerdict, string> = {
+  succeeded: "Closed",
+  failed: "Could not close",
+  "not-confirmed": "Could not confirm closure of",
+  "not-attempted": "No closure attempted for",
+};
+
+export function UpdateResultLine({
+  evidence,
+  version,
+}: {
+  evidence: UpdateEvidence;
+  version: string | null;
+}) {
+  const installed = evidence.installation === "succeeded";
+  const installation = {
+    succeeded: version ? `Updated to ${version}.` : "The update was installed.",
+    failed: "The installer could not install the update.",
+    "not-confirmed": "Installation has not been confirmed.",
+    "not-attempted": "No installation was attempted.",
+  }[evidence.installation];
+  const names = evidence.documents.join(", ");
+  const reopening = {
+    succeeded: "Revit documents reopened.",
+    failed: names ? `Could not reopen ${names}.` : "Some Revit documents did not reopen.",
+    "not-confirmed": "Reopening Revit documents has not been confirmed.",
+    "not-attempted": "The update did not attempt to reopen any Revit documents.",
+  }[evidence.reopening];
+  const restart = {
+    succeeded: "Pe.Tools restarted.",
+    failed: "Pe.Tools did not restart automatically.",
+    "not-confirmed": "A Pe.Tools restart has not been confirmed.",
+    "not-attempted": "No Pe.Tools restart was attempted.",
+  }[evidence.restart];
   return (
-    <div>
+    <div role="status">
       <OutcomeLine
-        kind={update.state === "restore-incomplete" ? "advisory" : installed ? "receipt" : "error"}
-        label={title}
+        kind={
+          evidence.installation === "failed"
+            ? "error"
+            : installed && evidence.reopening !== "failed" && evidence.restart !== "failed"
+              ? "receipt"
+              : "advisory"
+        }
+        label={installation}
       />
-      {"reason" in update ? <p className="text-ink-2">{update.reason}</p> : null}
-      {update.state === "restore-incomplete" ? (
-        <div className="text-ink-2">
-          {update.documents.length ? (
-            <p>
-              {update.restoration === "unknown"
-                ? "Could not confirm reopening"
-                : "Could not reopen"}{" "}
-              {update.documents.join(", ")}.
-            </p>
-          ) : null}
-          {update.appRestartFailed ? <p>Tools did not restart automatically.</p> : null}
-          {!update.documents.length && !update.appRestartFailed ? (
-            <p>Tools could not confirm that Revit restored your work.</p>
-          ) : null}
-        </div>
-      ) : null}
-      {update.state === "failed" && update.closure.closed.length ? (
-        <div className="text-ink-2">
-          <p>Closed {update.closure.closed.join(", ")}.</p>
-          {update.closure.stayedOpen.length ? (
-            <p>Stayed open {update.closure.stayedOpen.join(", ")}.</p>
-          ) : null}
-        </div>
-      ) : null}
+      {evidence.reason ? <p>{evidence.reason}</p> : null}
+      <p>{reopening}</p>
+      <p>{restart}</p>
+      {evidence.closure.map(({ session, verdict }) => (
+        <p key={session}>
+          {closureWords[verdict]} {session}.
+        </p>
+      ))}
     </div>
   );
 }
 
 function Receipt({ machine, gap }: { machine: Machine; gap: boolean }) {
-  const receipt = machine.update.receipt;
-  const { requestId, receiptLeg, lifecycle } = machine.update;
-  if (!receipt && !requestId && !receiptLeg.error && lifecycle.state !== "unavailable") return null;
-  const last = receipt?.legs.at(-1);
+  const { lifecycle, applyRefusal } = machine.update;
+  const abandon = useAction<string, void>((requestId) => respondToUpdate(requestId, "abandon"));
+  const mayAbandon =
+    updateInProgress(lifecycle) &&
+    lifecycle.overdue &&
+    (lifecycle.state === "preparing" || lifecycle.state === "host-starting");
   return (
     <div className="flex flex-col gap-1 pt-1" aria-label="Update progress">
-      <LegStrip
-        legs={receipt?.legs ?? []}
-        unobserved={gap ? "Waiting for Tools to reconnect." : undefined}
-      />
-      <div className="text-ink-2">
-        {gap ? (
-          <>Tools lost its connection. The update status is unavailable.</>
-        ) : "finishedAtUtc" in lifecycle ? (
-          <UpdateResultLine update={lifecycle} />
-        ) : lifecycle.state === "unavailable" ? (
-          <OutcomeLine kind="error" label={lifecycle.reason} />
-        ) : updateInProgress(lifecycle) && !receiptLeg.error ? (
-          updateProgressWords(lifecycle, receipt)
-        ) : null}
-      </div>
-      {receiptLeg.error && updateInProgress(lifecycle) ? (
-        <OutcomeLine kind="refused" label="Tools couldn’t confirm the update." />
+      {gap ? <p>This window lost its connection. The update may still be running.</p> : null}
+      {!gap && lifecycle.state === "unavailable" ? <p>{lifecycle.reason}</p> : null}
+      {!gap && "evidence" in lifecycle && lifecycle.evidence ? (
+        <UpdateResultLine evidence={lifecycle.evidence} version={lifecycle.version} />
       ) : null}
-      <OutcomeDetails
-        detail={[requestId, last?.name, last?.observedAtUtc, last?.detail, receiptLeg.error]
-          .filter(Boolean)
-          .join("\n")}
-      />
+      {!gap && machine.update.automaticPaused && machine.update.automatic ? (
+        <p>Automatic installation is paused until you choose to start an update.</p>
+      ) : null}
+      {!gap && applyRefusal && lifecycle.state !== "unavailable" ? <p>{applyRefusal}</p> : null}
+      {!gap && mayAbandon ? (
+        <div>
+          <p>
+            The installer may still be running. Abandoning stops Pe.Tools from checking this
+            request. Wait for the installer to finish before starting again.
+          </p>
+          <Button
+            label="Abandon update request"
+            kind="quiet"
+            busy={abandon.isPending}
+            onClick={() => abandon.mutate(lifecycle.requestId)}
+          >
+            Abandon update request
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -180,9 +197,7 @@ export function UpdateGroup({
       >
         recheck
       </Button>
-      {check.error ? (
-        <OutcomeLine kind="error" label="The update check failed." detail={check.error.message} />
-      ) : null}
+      {check.error ? <OutcomeLine kind="error" label="The update check failed." /> : null}
     </>
   );
   if (status.state === "idle" || status.state === "checking" || status.state === "failed") {
@@ -196,11 +211,7 @@ export function UpdateGroup({
           ) : status.state === "failed" ? (
             // An apply's reason is the receipt's own line below; a check has no receipt to say it.
             status.during === "check" ? (
-              <OutcomeLine
-                kind="error"
-                label="Update information is unavailable."
-                detail={status.message}
-              />
+              <OutcomeLine kind="error" label="Update information is unavailable." />
             ) : null
           ) : status.state === "idle" && plan ? (
             <>
@@ -215,11 +226,7 @@ export function UpdateGroup({
           <span className="ml-auto">{recheck}</span>
         </span>
         {status.state === "idle" && status.checkError ? (
-          <OutcomeLine
-            kind="error"
-            label="The last update check failed."
-            detail={status.checkError}
-          />
+          <OutcomeLine kind="error" label="The last update check failed." />
         ) : null}
         <AutomaticUpdates reading={reading} fixture={fixture} />
         <Receipt machine={machine} gap={gap} />
@@ -253,11 +260,6 @@ export function UpdateGroup({
           from <span className="face-mono">{plan.current}</span>
           {plan.msi ? ` · ${mb(plan.msi.size)}` : ""}
         </span>
-        <TooltipHint
-          content={`consent binds to ${plan.planId}; a changed Revit re-plans and asks again`}
-        >
-          <span className="ml-auto face-mono text-ink-2">{plan.planId.slice(-9)}</span>
-        </TooltipHint>
       </span>
       {blockers.map(({ blocker, revit }) => (
         <div
@@ -276,8 +278,13 @@ export function UpdateGroup({
             ) : null}
             {revit ? <span className="text-ink-2">Revit {revit.year}</span> : null}
           </span>
-          <span className="text-ink-2">{blocker.detail}</span>
-          <OutcomeDetails detail={blocker.code} />
+          <span className="text-ink-2">
+            {revit?.unknown
+              ? "Tools could not check this Revit window."
+              : revit
+                ? "Resolve any open dialogs and save your work before trying again."
+                : "The installer cannot start with the current update plan. Check for updates again."}
+          </span>
         </div>
       ))}
       <span className="text-ink-2">
@@ -301,7 +308,7 @@ export function UpdateGroup({
               ? "Update"
               : `close ${closing} Revit${closing === 1 ? "" : "s"} and update`
           }
-          reason={consent.refusal ?? `pe-revit update apply ${plan.planId}`}
+          reason={consent.refusal ?? "Install this update."}
           refusal={consent.refusal}
           busy={consent.pending}
           onClick={() => void consent.consent()}
@@ -314,13 +321,6 @@ export function UpdateGroup({
       </span>
       {consent.refusal && blockers.length ? (
         <span data-tone="caution">Consent waits for the blocker above.</span>
-      ) : null}
-      {consent.error ? (
-        <OutcomeLine
-          kind="error"
-          label="The update request failed."
-          detail={consent.error.message}
-        />
       ) : null}
       <AutomaticUpdates reading={reading} fixture={fixture} />
       <Receipt machine={machine} gap={gap} />

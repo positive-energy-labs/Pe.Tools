@@ -21,6 +21,15 @@ export async function acknowledgeUpdate(planId: string, surface: AppSurface): Pr
     );
 }
 
+export async function respondToUpdate(requestId: string, action: "dismiss" | "abandon") {
+  const response = await hostFetch("/host/update", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ requestId, action }),
+  });
+  if (!response.ok) throw Error("The update changed. Check its current status in Settings.");
+}
+
 export async function recheckUpdate(): Promise<void> {
   const response = await hostFetch("/host/update?recheck=1");
   const body = (await response.json()) as { planLeg?: { error: string | null } };

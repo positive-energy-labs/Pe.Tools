@@ -1,7 +1,6 @@
 import { requireHostMount } from "./command-registry.ts";
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { updateSurfaceSchema } from "@pe/agent-contracts";
@@ -62,7 +61,7 @@ export const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
     child.on("error", (error) => {
       reject(new UpdateLaunchFailure("Tools could not start the updater.", { cause: error }));
     });
-    child.on("close", () => {
+    child.on(detached ? "exit" : "close", () => {
       clearTimeout(readTimeout);
       if (settled) return;
       try {
@@ -75,38 +74,9 @@ export const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
   });
 };
 
-/** The pinned SDK has no product-wide update lease. The worker and its MSI both name
- * the request directory even if the launcher died before recording the handoff. */
-export async function installedUpdaterActive(root: string): Promise<boolean> {
-  const command = String.raw`
-    $ErrorActionPreference = 'Stop'
-    $processes = Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='msiexec.exe' OR Name='pe-revit.exe' OR Name='Pe.Revit.Cli.exe'"
-    $active = $processes | Where-Object {
-      ($_.Name -in 'powershell.exe', 'msiexec.exe' -and
-       $_.CommandLine -match '\\Pe\.Revit\.Sdk\\update\\[0-9a-f-]{36}\\(?:update\.ps1|[^"]+\.msi)(?:"|\s|$)') -or
-      ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($env:PE_UPDATE_CENSUS_ROOT, [StringComparison]::OrdinalIgnoreCase) -and
-       $_.CommandLine -match '\bupdate\s+apply\b')
-    }
-    if ($active) { 'running' } else { 'clear' }
-  `;
-  const { stdout } = await promisify(execFile)(
-    "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", command],
-    {
-      env: { ...process.env, PE_UPDATE_CENSUS_ROOT: join(root, "\\") },
-      windowsHide: true,
-      timeout: 8_000,
-    },
-  );
-  const answer = stdout.trim();
-  if (answer !== "clear" && answer !== "running")
-    throw Error("Updater process census did not answer.");
-  return answer === "running";
-}
-
 export const makeInstalledUpdateReader = (
   fact?: (fact: UpdateFact) => void,
-  handoff?: () => void,
+  handoff?: (requestId: string, warningMs: number) => void,
   boundPort?: () => number | null,
 ) =>
   createUpdateReader({
@@ -118,7 +88,6 @@ export const makeInstalledUpdateReader = (
     installed: hostOwnership.lane === "installed",
     pid: process.pid,
     boundPort,
-    installerActive: () => installedUpdaterActive(hostOwnership.rootPath),
     manifest: join(hostOwnership.rootPath, "product.payloads.json"),
   });
 
@@ -156,14 +125,28 @@ export const updateRoutes = Layer.mergeAll(
       const body = (yield* request.json.pipe(Effect.catch(() => Effect.succeed(null)))) as {
         planId?: unknown;
         surface?: unknown;
+        requestId?: unknown;
+        action?: unknown;
       } | null;
+      const reader = yield* UpdateReader;
+      if (
+        (body?.action === "dismiss" || body?.action === "abandon") &&
+        isUpdatePlanId(body.requestId)
+      ) {
+        const { requestId, action } = body;
+        return yield* Effect.tryPromise(() => reader.respond(requestId, action)).pipe(
+          Effect.map(() => Response.jsonUnsafe({ accepted: true })),
+          Effect.catch((error) =>
+            Effect.succeed(Response.jsonUnsafe({ error: error.message }, { status: 409 })),
+          ),
+        );
+      }
       const planId = body?.planId;
       if (!isUpdatePlanId(planId))
         return Response.jsonUnsafe(
           { error: "An update planId must be a canonical UUID." },
           { status: 400 },
         );
-      const reader = yield* UpdateReader;
       const surface = updateSurfaceSchema.optional().safeParse(body?.surface);
       if (!surface.success)
         return Response.jsonUnsafe({ error: "Unknown update surface." }, { status: 400 });
@@ -171,24 +154,24 @@ export const updateRoutes = Layer.mergeAll(
       const outcome = yield* Effect.tryPromise({
         try: () => reader.apply(planId, surface.data ?? "command"),
         catch: (error) => error,
-      }).pipe(Effect.catch((error) => Effect.succeed({ error: String(error) })));
+      }).pipe(Effect.catch((error) => Effect.succeed(reader.refuseApply(error))));
       if ("error" in outcome) return Response.jsonUnsafe(outcome, { status: 409 });
       const receipt = outcome.receipt;
-      const failure = outcome.lifecycle.state === "failed" ? outcome.lifecycle : null;
-      const unknown = outcome.lifecycle.state === "unknown" ? outcome.lifecycle : null;
-      // No receipt means the acknowledgement was lost: the request exists (requestId) and its
-      // outcome is unknown. Recovery and the exit handoff belong to the reader, never to this reply.
+      const result = outcome.lifecycle.state === "result" ? outcome.lifecycle.evidence : null;
+      const error =
+        result?.reason ??
+        (result?.installation === "failed" ? "The installer could not install the update." : null);
       return Response.jsonUnsafe(
         {
-          accepted: receipt !== null && !failure && !unknown,
-          status: unknown ? "unknown" : (receipt?.state ?? (failure ? "failed" : "unknown")),
+          accepted: !error,
+          status: receipt?.state ?? (error ? "failed" : "pending"),
           requestId: outcome.requestId,
           planId,
           receiptPath: receipt?.receiptPath ?? null,
           receipt,
-          error: failure?.reason ?? unknown?.reason ?? outcome.receiptLeg.error,
+          error,
         },
-        { status: failure ? 409 : 202 },
+        { status: error ? 409 : 202 },
       );
     }),
   ),

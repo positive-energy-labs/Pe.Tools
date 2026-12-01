@@ -1,6 +1,5 @@
 import { routeAddress } from "@pe/agent-contracts";
 import { SETTINGS_SECTIONS } from "../../../../packages/agent-contracts/src/settings-sections.ts";
-import type { UpdateReceipt } from "@pe/host-contracts/pe-revit-contract";
 /**
  * The Machine reading, said in words: the version chip, the status line, and each group's
  * critical state. Runtime ownership comes from the host's enforced connections; stale readings
@@ -39,16 +38,16 @@ export const machineOf = (reading: Reading<Machine>): Machine | null =>
 export const disconnected = (reading: Reading<Machine>) =>
   reading.state === "stale" && reading.reason === "disconnected";
 
-export function updateProgressWords(state: UpdateProgress, receipt: UpdateReceipt | null) {
-  const last = receipt?.legs.at(-1);
-  if (last?.status === "waiting" && last.detail) return last.detail;
+export function updateProgressWords(state: UpdateProgress) {
+  if (state.overdue && (state.state === "preparing" || state.state === "host-starting"))
+    return "The update has not reported yet. Pe.Tools is still checking.";
   switch (state.state) {
     case "preparing":
       return state.revitWindows
         ? `Preparing ${state.version ?? "the update"}. Tools will close ${state.revitWindows} Revit ${state.revitWindows === 1 ? "window" : "windows"} before installing.`
         : `Preparing ${state.version ?? "the update"}`;
     case "handing-off":
-      return "Handing off to the installer";
+      return "Pe.Tools will close shortly so the installer can run.";
     case "host-stopping":
       return "Tools is closing so the installer can run";
     case "host-starting":

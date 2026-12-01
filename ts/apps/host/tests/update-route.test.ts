@@ -4,8 +4,6 @@ import { stateMachine } from "../../../tests/isolated-home/storage.ts";
 import { dirname as storedParent } from "node:path";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context, Deferred, Effect, Layer } from "effect";
@@ -22,9 +20,10 @@ import {
   type UpdateFact,
   UpdateLaunchFailure,
   UPDATE_EVIDENCE_MS,
+  LATE_HANDOFF_WARNING_MS,
 } from "../src/update-reader.ts";
 import { HostLifecycle } from "../src/host-lifecycle.ts";
-import { installedUpdaterActive, updateRoutes } from "../src/update-route.ts";
+import { updateRoutes } from "../src/update-route.ts";
 import { sdkBinary, sdkCommand } from "./sdk-replay.ts";
 
 vi.mock("../src/host-ownership.ts", async (original) => {
@@ -122,7 +121,6 @@ async function fixture() {
     createUpdateReader({
       file: updateFixture(path),
       run: runner,
-      installerActive: async () => false,
       installed: true,
       pid: 123,
       manifest: MANIFEST,
@@ -145,7 +143,7 @@ async function fixture() {
 }
 
 test.each(["child-exit", "successor-no-receipt", "successor-no-installer-id"])(
-  "%s releases the app at the evidence deadline and retains the result",
+  "%s makes the dialog dismissible without settling the request",
   async (scenario) => {
     const f = await fixture();
     let clock = Date.now();
@@ -172,13 +170,15 @@ test.each(["child-exit", "successor-no-receipt", "successor-no-installer-id"])(
       );
       clock++;
       expect(reader.current()).toMatchObject({
-        lifecycle: { state: "unknown", reason: "Tools could not confirm how the update ended." },
-        showUpdateResult: true,
-      });
-      clock += 120_000;
-      expect(reader.current()).toMatchObject({
-        lifecycle: { state: "unknown" },
+        lifecycle: { overdue: true, dismissed: false },
         showUpdateResult: false,
+      });
+      await reader.respond(first.current().requestId!, "dismiss");
+      expect(reader.current().lifecycle).toMatchObject({ overdue: true, dismissed: true });
+      f.confirm(receipt(first.current().requestId!, "ok"));
+      expect((await reader.refresh(false)).lifecycle).toMatchObject({
+        state: "result",
+        requestId: first.current().requestId,
       });
     } finally {
       await f.close();
@@ -186,96 +186,106 @@ test.each(["child-exit", "successor-no-receipt", "successor-no-installer-id"])(
   },
 );
 
-test("old-format admission is discarded and an independently running installer blocks dispatch", async () => {
-  const f = await fixture();
-  const directory = join(f.dir, "Pe.Revit.Sdk", "update", crypto.randomUUID());
-  await mkdir(directory, { recursive: true });
-  const script = join(directory, "update.ps1");
-  await writeFile(script, "Start-Sleep -Seconds 60");
-  const child = spawn(
-    "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script],
-    {
-      windowsHide: true,
-      stdio: "ignore",
-    },
-  );
-  const exited = once(child, "exit");
-  try {
-    await once(child, "spawn");
+test.each(["handoff", "abandon"])(
+  "an overdue request supports %s with the same shared identity",
+  async (action) => {
+    const f = await fixture();
     let clock = Date.now();
+    let nextPlan = plan.planId;
+    const handoff = vi.fn();
+    const firstWindow = vi.fn();
+    const secondWindow = vi.fn();
     const reader = f.make(
-      async (args, detached) => {
+      async (args) => {
         if (args[1] === "check")
-          return envelope({ ...plan, observedAtUtc: new Date(++clock).toISOString() });
-        return f.run(args, detached);
+          return envelope({
+            ...plan,
+            planId: nextPlan,
+            observedAtUtc: new Date(++clock).toISOString(),
+          });
+        if (args[1] === "apply") throw Error("SDK child exited without output");
+        return f.run(args);
       },
-      {
-        now: () => new Date(clock).toISOString(),
-        installerActive: () => installedUpdaterActive(f.dir),
-      },
+      { now: () => new Date(clock).toISOString(), handoff },
     );
-    const oldRequest = crypto.randomUUID();
-    await writeFile(
-      f.path,
-      JSON.stringify({
-        requestId: oldRequest,
-        planId: plan.planId,
-        admittedAtUtc: new Date(clock).toISOString(),
-        receiptObservedAtUtc: new Date(clock).toISOString(),
-        receipt: receipt(oldRequest),
-        receiptError: null,
-        candidate: plan.latest,
-        automatic: false,
-        discardedAtUtc: null,
-      }),
-    );
-    expect((await reader.refresh()).lifecycle.state).toBe("idle");
-    await expect(reader.apply(plan.planId, "web")).rejects.toThrow(
-      "A Pe.Tools installer is still running.",
-    );
-    expect(f.calls).toHaveLength(0);
-    child.kill();
-    await exited;
-    const admitted = await reader.apply(plan.planId, "web");
-    expect(admitted.requestId).toBeTruthy();
-    expect(admitted.requestId).not.toBe(oldRequest);
-    expect(f.calls.filter(({ args }) => args[1] === "apply")).toHaveLength(1);
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill();
-    await exited;
-    await f.close();
-  }
-}, 25_000);
+    reader.observe(firstWindow);
+    reader.observe(secondWindow);
+    try {
+      await reader.refresh();
+      const first = await reader.apply(nextPlan, "web");
+      const requestId = first.requestId!;
+      clock += UPDATE_EVIDENCE_MS;
+      await expect(reader.apply(crypto.randomUUID())).rejects.toThrow("still being checked");
+      await reader.respond(requestId, "dismiss");
+      expect(reader.current().lifecycle).toMatchObject({ dismissed: true });
+      if (action === "handoff") {
+        f.confirm(receipt(requestId));
+        const recovered = await reader.refresh(false);
+        expect(recovered.lifecycle).toMatchObject({
+          state: "handing-off",
+          overdue: true,
+          dismissed: false,
+        });
+        expect(firstWindow).toHaveBeenLastCalledWith(recovered);
+        expect(secondWindow).toHaveBeenLastCalledWith(recovered);
+        expect(handoff).toHaveBeenCalledWith(requestId, LATE_HANDOFF_WARNING_MS);
+      } else {
+        await reader.respond(requestId, "abandon");
+        expect(reader.current().lifecycle.state).toBe("idle");
+        expect(f.make().resumeHandoff()).toBeNull();
+        expect((await f.make().refresh(false)).automaticPaused).toBe(true);
+        await expect(reader.apply(crypto.randomUUID(), "automatic")).rejects.toThrow(
+          "choose when to start again",
+        );
+        nextPlan = crypto.randomUUID();
+        await reader.refresh();
+        const next = await reader.apply(nextPlan, "web");
+        expect(next.requestId).not.toBe(requestId);
+        expect(next.automaticPaused).toBe(false);
+        await expect(reader.respond(requestId, "abandon")).rejects.toThrow("The update changed");
+        expect(handoff).not.toHaveBeenCalled();
+      }
+    } finally {
+      await f.close();
+    }
+  },
+);
 
-test("a stalled installer releases the app at its deadline while live evidence prevents another install", async () => {
+test("a failed MSI does not stop recovery of later restoration evidence", async () => {
   const f = await fixture();
-  let clock = Date.now();
-  let installerActive = false;
-  const now = () => new Date(clock).toISOString();
-  const reader = f.make(
-    async (args, detached) => {
-      const result = await f.run(args, detached);
-      if (!detached) return result;
-      const active = {
-        ...(result.result as UpdateReceipt),
-        stub: { pid: 1234, processStartUtc: now() },
-      };
-      f.confirm(active);
-      return envelope(active, 4);
-    },
-    { now, installerActive: async () => installerActive },
-  );
   try {
-    await reader.refresh();
-    const applied = await reader.apply(plan.planId);
-    expect(applied.lifecycle.state).toBe("handing-off");
-    installerActive = true;
-    clock += 15 * 60_000;
-    expect(reader.current().lifecycle.state).toBe("unknown");
-    await expect(reader.apply(crypto.randomUUID())).rejects.toThrow(
-      "A Pe.Tools installer is still running.",
-    );
+    const admitted = await f.reader.apply(plan.planId);
+    const initial = admitted.receipt!;
+    const leg = initial.legs[0]!;
+    f.confirm({
+      ...initial,
+      state: "failed",
+      legs: [...initial.legs, { ...leg, name: "install", status: "failed" }],
+    });
+    const successor = f.make();
+    expect((await successor.refresh(false)).lifecycle).toMatchObject({
+      state: "host-starting",
+      evidence: { installation: "failed", restart: "not-confirmed" },
+    });
+    f.confirm({
+      ...initial,
+      state: "failed",
+      legs: [
+        ...initial.legs,
+        { ...leg, name: "install", status: "failed" },
+        { ...leg, name: "reopen:C:/saved.rvt", status: "failed" },
+        { ...leg, name: "successor", status: "failed" },
+      ],
+    });
+    expect((await successor.refresh(false)).lifecycle).toMatchObject({
+      state: "host-starting",
+      evidence: {
+        installation: "failed",
+        reopening: "failed",
+        restart: "failed",
+        documents: ["saved.rvt"],
+      },
+    });
   } finally {
     await f.close();
   }
@@ -319,19 +329,27 @@ test("installer success retains both document reopen and app restart failures", 
     const complete = {
       ...receipt(first.requestId!, "ok"),
       outcome: { installation: "ok", restoration: "incomplete", successor: "failed" },
+      reopen: ["C:\\Models\\Tower.rvt", cloudSource],
       legs: ["C:\\Models\\Tower.rvt", cloudSource].map((source) => ({
         ...receipt(first.requestId!, "ok").legs[0]!,
         name: `reopen:${source}`,
         status: "failed",
       })),
     };
+    const done = complete.legs[0]!;
+    complete.legs.push(
+      { ...done, name: "install", status: "ok" },
+      { ...done, name: "successor", status: "failed" },
+    );
     f.confirm(complete);
     expect((await f.make().refresh(false)).lifecycle).toMatchObject({
-      state: "restore-incomplete",
-      installation: "installed",
-      restoration: "incomplete",
-      documents: ["Tower.rvt", "Cloud Tower"],
-      appRestartFailed: true,
+      state: "result",
+      evidence: {
+        installation: "succeeded",
+        reopening: "failed",
+        restart: "failed",
+        documents: ["Tower.rvt", "Cloud Tower"],
+      },
     });
   } finally {
     await f.close();
@@ -385,8 +403,13 @@ test("a partial Revit closure identifies the sessions in the admitted plan", asy
   try {
     await reader.refresh();
     expect((await reader.apply(plan.planId, "web")).lifecycle).toMatchObject({
-      state: "failed",
-      closure: { closed: ["Revit 2025 (process 11)"], stayedOpen: ["Revit 2026 (process 12)"] },
+      state: "result",
+      evidence: {
+        closure: [
+          { session: "Revit 2025 (process 11)", verdict: "succeeded" },
+          { session: "Revit 2026 (process 12)", verdict: "not-confirmed" },
+        ],
+      },
     });
   } finally {
     await f.close();
@@ -559,7 +582,8 @@ test("successor keeps last confirmed handoff through disconnect and confirms com
     f.confirm(receipt(admitted.requestId!, "ok"));
     const confirmed = await successor.refresh();
     expect(confirmed.lifecycle).toMatchObject({
-      state: "done",
+      state: "result",
+      evidence: { installation: "not-attempted" },
       requestId: admitted.requestId,
       version: "0.8.0",
     });
@@ -599,7 +623,6 @@ test("admission publishes before the SDK runs, and a successor does not repeat h
     finishPreparation = resolve;
   });
   const reader = createUpdateReader({
-    installerActive: async () => false,
     file: updateFixture(f.path),
     run: async (args, detached) => {
       if (args[1] === "apply") {
@@ -633,7 +656,6 @@ test("admission publishes before the SDK runs, and a successor does not repeat h
     expect(phases).toEqual(["preparing", "handing-off", "host-stopping"]);
     expect(exited).toHaveBeenCalledOnce();
     const successor = createUpdateReader({
-      installerActive: async () => false,
       file: updateFixture(f.path),
       run: f.run,
       installed: true,
@@ -650,8 +672,8 @@ test("admission publishes before the SDK runs, and a successor does not repeat h
     const requestId = reader.current().requestId!;
     f.confirm(receipt(requestId, "abandoned"));
     expect((await successor.refresh(false)).lifecycle).toMatchObject({
-      state: "failed",
-      reason: "The installer stopped before reporting a result.",
+      state: "result",
+      evidence: { installation: "not-confirmed" },
       requestId,
     });
   } finally {
@@ -671,8 +693,8 @@ test("a confirmed failure to launch the updater is durable without a fabricated 
     await reader.refresh();
     const { lifecycle } = await reader.apply(plan.planId, "web");
     expect(lifecycle).toMatchObject({
-      state: "failed",
-      reason: "Tools could not start the updater.",
+      state: "result",
+      evidence: { reason: "Tools could not start the updater." },
     });
     expect((await f.make().refresh(false)).lifecycle).toEqual(lifecycle);
     expect(f.calls.some(({ args }) => args[0] === "op")).toBe(false);
@@ -698,7 +720,7 @@ test("a disconnected admission stays pending across restart and blocks a second 
     expect(reading.requestId).toBe(first.requestId);
     expect(reading.admittedPlanId).toBe(plan.planId);
     await expect(successor.apply("d8125ca6-8a92-4668-a43c-6176d8849f5c")).rejects.toThrow(
-      "no confirmed terminal receipt",
+      "still being checked",
     );
     await successor.apply(plan.planId);
     expect(f.calls).toEqual([]);
@@ -864,7 +886,6 @@ test("U-02/U-04: a lost acknowledgement is unknown, and late recovery of a runni
     return recovered(saved);
   });
   const reader = createUpdateReader({
-    installerActive: async () => false,
     file: updateFixture(f.path),
     run,
     installed: true,
