@@ -1707,7 +1707,7 @@ async function linkJourney() {
     );
     const parent = await thread();
     expect(parent).toBeTruthy();
-    const origin = await p.evaluate(() => performance.timeOrigin);
+    const parentUrl = await p.url();
     const links = await drawn();
     await writeFile(join(dir, "links-drawn.json"), JSON.stringify(links, null, 2));
     await p.dump(dir, "links-parent-wide");
@@ -1739,8 +1739,16 @@ async function linkJourney() {
           deviceScaleFactor: 1,
         });
         await p.until(() => p.read<boolean>(`innerWidth === ${width}`), `${width}px viewport`);
+        // A narrow window opens on the chat when only one pane fits, as a person reopening it sees.
+        await p.open(parentUrl);
         await reveal();
+        await p.until(
+          async () => (await p.textOf(transcript)).includes("Child audit"),
+          "the narrow parent draws its links",
+          30_000,
+        );
       }
+      const origin = await p.evaluate(() => performance.timeOrigin);
       // A file path and a malformed target are text: clicking them copies, the window stays.
       const before = await p.url();
       for (const text of [file, "t3-thread://v2/env-only"]) {
@@ -1794,8 +1802,9 @@ async function linkJourney() {
       );
       await p.send("Target.closeTarget", { targetId: opened });
       expect(await p.url()).toBe(before);
+      // No click above reloaded the app.
+      expect(await p.evaluate(() => performance.timeOrigin)).toBe(origin);
     }
-    expect(await p.evaluate(() => performance.timeOrigin)).toBe(origin);
     expect(documents.filter((url) => new URL(url).pathname.startsWith("/C:"))).toEqual([]);
     await p.send("Emulation.clearDeviceMetricsOverride");
   } catch (error) {
