@@ -18,7 +18,7 @@ function valueRefusal(error: unknown, read: string): string {
     `Value unavailable (${read}): the model reading does not match its contract. Refresh to try again.`,
   );
 }
-import { visibleReads } from "@pe/web-kernel/route/typed-route";
+import { paneVerbs, visibleReads } from "@pe/web-kernel/route/typed-route";
 import {
   applyPatches,
   bindWork,
@@ -912,7 +912,7 @@ export function mountTypedRoute(
       return valueAfterWork();
     };
     // The binding lookup: `hostActions` holds the semantic commands and the direct reads, receipt controls,
-    // `ops.read` and `page.bind` beside them.
+    // and `ops.read` beside them.
     const declared = (key: string): Command | undefined =>
       hostActions[key as keyof typeof hostActions];
     /** A command that carries the route's Work handle cannot run before that Work exists (a raw
@@ -1502,7 +1502,7 @@ export function mountTypedRoute(
       placement: () => ({
         band: spec.band,
         panes: Object.fromEntries(
-          Object.entries(spec.panes).map(([id, pane]) => [id, pane.verbs ?? []]),
+          Object.entries(spec.panes).map(([id, pane]) => [id, paneVerbs(pane)]),
         ) as Readonly<Record<string, readonly string[]>>,
       }),
       verb(id: string): VerbHandle {

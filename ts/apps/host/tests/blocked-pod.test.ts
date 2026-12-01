@@ -1,3 +1,4 @@
+import { asCaller, human } from "./callers.ts";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -20,12 +21,9 @@ test("review: a blocked changed Pod must not prevent a healthy Page from answeri
       await fs.writeFile(join(pods, id, "pod.json"), JSON.stringify({ id }));
       await fs.writeFile(join(pods, id, "pages", "hello", "index.html"), `<title>${id}</title>`);
     }
-    const handler = createPagesHandler(
-      [],
-      pods,
-      undefined,
-      undefined,
-      stateFixture(join(root, "state")),
+    const handler = asCaller(
+      human,
+      createPagesHandler([], pods, undefined, undefined, stateFixture(join(root, "state"))),
     );
     expect((await handler(new Request("http://host/pages/healthy--hello/"))).status).toBe(200);
     const blocked = join(pods, "broken", "pages", "hello", "index.html");
@@ -71,12 +69,9 @@ test.each(["open", "lstat"] as const)(
         await fs.writeFile(join(pods, id, "pod.json"), JSON.stringify({ id }));
         await fs.writeFile(page(id), `<title>${id}</title>`);
       }
-      const handler = createPagesHandler(
-        [],
-        pods,
-        undefined,
-        undefined,
-        stateFixture(join(root, "state")),
+      const handler = asCaller(
+        human,
+        createPagesHandler([], pods, undefined, undefined, stateFixture(join(root, "state"))),
       );
       expect((await handler(new Request("http://host/pages/healthy--hello/"))).status).toBe(200);
       for (const id of ids) await fs.writeFile(page(id), `<title>changed ${id}</title>`);

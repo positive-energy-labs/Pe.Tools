@@ -10,7 +10,12 @@ import {
   type RegisterRow,
 } from "@pe/agent-contracts";
 import { DateTime } from "effect";
-import type { SessionRef, SessionRow, SessionView } from "@pe/agent-contracts/pea-session";
+import {
+  sessionLaneEngine,
+  type SessionRef,
+  type SessionRow,
+  type SessionView,
+} from "@pe/agent-contracts/pea-session";
 import { summarizeFailure } from "@pe/host-contracts/failure-summary";
 import type { StoredNotice } from "@pe/host-contracts/kinds";
 import { EARLIER_WORK_PLACE, FIRM_HOME_PLACE, SETTING_WRITE_PLACE } from "./stored-notice-facts.ts";
@@ -53,7 +58,7 @@ function threadRow(
     revision,
     verb,
     what: session.title,
-    where: view?.model.provider ?? "",
+    where: view ? (sessionLaneEngine(view.model.lane) ?? "") : "",
     says,
     at,
     url: routeAddress("chat").link({}, { thread: session.ref }),
@@ -236,8 +241,7 @@ function receiptRow(
   now: number,
   hold: ReturnType<typeof receiptHold>,
 ): NoticeDraft | null {
-  const pin = receipt.basis?.kind === "person-pin" ? receipt.basis : null;
-  const who = pin ? `Page ${pin.page}, as the person who pinned it` : callerWord(receipt.caller);
+  const who = callerWord(receipt.caller);
   // A held act (ADR 0038) is one row that waits on the person, in its own words, never a failure.
   // A held send's one row is its `held` source, which carries Confirm; its receipt adds no second.
   const { heldRefusal, resultHeld, origin } = hold;
@@ -270,7 +274,7 @@ function receiptRow(
     result && typeof result === "object" && "kept" in result && Array.isArray(result.kept)
       ? result.kept.filter((path): path is string => typeof path === "string")
       : [];
-  const group = RECEIPT_GROUP[receipt.state] ?? (kept.length || pin ? "unread" : undefined);
+  const group = RECEIPT_GROUP[receipt.state] ?? (kept.length ? "unread" : undefined);
   if (!group) return null;
   const failure =
     "error" in receipt
@@ -278,9 +282,7 @@ function receiptRow(
       : {
           summary:
             receipt.state === "succeeded"
-              ? pin
-                ? "Finished on the document this person pinned."
-                : "Cleanup finished with kept files."
+              ? "Cleanup finished with kept files."
               : "The outcome is not known. Check Revit before running it again.",
           door: null,
           detail: null,

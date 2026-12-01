@@ -13,8 +13,6 @@ import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { route as declareRoute, scrollBody } from "@pe/web-kernel/route/typed-route";
 import { module as familiesDeclaration } from "../families/route";
 import { routeRegistry } from "#/route/registry";
-import { peReadings } from "#/host/resource-stream";
-import * as catalogClient from "#/host/catalog-client";
 import { workFingerprintSchema } from "@pe/agent-contracts";
 import { systemCode } from "@pe/ducts-web/identity";
 import { namesOf } from "@pe/web-kernel/route/typed-route";
@@ -26,7 +24,7 @@ import { StrictMode, useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import type { BridgeSessionsListData } from "@pe/host-contracts/operation-types";
-import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import {
   createRootRoute,
   createRoute,
@@ -34,13 +32,7 @@ import {
   RouterProvider,
   useRouterState,
 } from "@tanstack/react-router";
-import {
-  address,
-  readingKey,
-  routeAddress,
-  type ThreadTab,
-  type WorkKey,
-} from "@pe/agent-contracts";
+import { address, routeAddress, type ThreadTab, type WorkKey } from "@pe/agent-contracts";
 import { RegistryContext } from "@effect/atom-react";
 import { appAtomRegistry, routeSearch } from "#/shell/owner";
 import { R4Frame } from "#/frame/r4";
@@ -705,77 +697,59 @@ test("route-view-open: same binding keeps the Page and tags the command; another
   ).toBeUndefined();
 });
 
-test.each(["", "#circuits"])("a Bind iframe needs the requested scope (hash %j)", async (hash) => {
-  const reading = vi.spyOn(peReadings, "subscribe").mockImplementation((request, deliver) => {
-    if (request.kind === "publication")
-      deliver({
-        kind: "snapshot",
-        key: readingKey(request),
-        value: { generation: request.generation, version: 0, state: "absent" },
-      });
-    return () => {};
-  });
-  const compose = vi.spyOn(catalogClient, "callCompose").mockResolvedValue({
-    key: "bind.picker",
-    generation: 0,
-    version: 1,
-    state: "current",
-    value: {
-      data: { inventory: { sessions: [] }, pages: [] },
-      evaluation: "bind-fixture",
-      inputs: "bind-fixture",
-      works: [],
-      trace: [],
-      coverage: { requested: [], covered: [], unknown: [], refused: [] },
-      origin: null,
-      freshness: "current",
-    },
-  });
-  onTestFinished(() => {
-    reading.mockRestore();
-    compose.mockRestore();
-  });
+test("route-view-open of a Page key lands on its Place on the named document", async () => {
   const router = await mount("/pea?thread=T", false, false, true);
   await settle();
   const route = "page:@project-pod/pages/report";
-  const path = "/pages/project-pod--report/";
   const link =
-    path + "?" + new URLSearchParams({ target: fixtureDocumentKey(DOC_A), session: "S1" });
+    "/pages/project-pod--report/?" + new URLSearchParams({ target: fixtureDocumentKey(DOC_A) });
   const commandId = "11111111-1111-4111-8111-111111111111";
   const event = { type: "route-view-open", route, link, commandId, acknowledge: true };
   const opened = () => call.mock.calls.filter(([door]) => door === "capabilities.opened");
   act(() => hostEvents.emit({ ...event, thread: "U" }));
-  act(() => hostEvents.emit({ ...event, thread: "T", link: link + "&other=1" }));
+  act(() => hostEvents.emit({ ...event, thread: "T", link: link + "#circuits" }));
   await settle();
   expect(router.state.location.pathname).toBe("/pea");
 
   act(() => hostEvents.emit({ ...event, thread: "T" }));
-  await waitFor(() => expect(router.state.location.pathname).toBe("/bind"));
-  const frame = await screen.findByTitle<HTMLIFrameElement>("Page project-pod--report");
-  const src = new URL(frame.src);
-  expect(src.pathname).toBe(path);
-  expect(Object.fromEntries(src.searchParams)).toEqual({
-    target: fixtureDocumentKey(DOC_A),
-    session: "S1",
-  });
-  const loaded = new DOMParser().parseFromString(
-    `<meta name="pe-page" content="${route}">`,
-    "text/html",
-  );
-  Object.defineProperty(frame, "contentDocument", { value: loaded });
-  Object.defineProperty(loaded, "readyState", { value: "complete" });
-  const wrongSessionUrl = vi.fn(
-    () => new URL(link.replace("session=S1", "session=S2") + hash, window.location.href).href,
-  );
-  Object.defineProperty(loaded, "URL", {
-    configurable: true,
-    get: wrongSessionUrl,
-  });
-  await waitFor(() => expect(wrongSessionUrl).toHaveBeenCalled());
-  expect(opened()).toEqual([]);
-  Object.defineProperty(loaded, "URL", { value: new URL(link + hash, window.location.href).href });
+  await waitFor(() => expect(router.state.location.pathname).toBe("/page"));
+  const search = new URLSearchParams(router.state.location.searchStr);
+  expect(search.get("target")).toBe(fixtureDocumentKey(DOC_A));
+  expect(router.state.location.searchStr).toContain("project-pod--report");
+  // A sandboxed Page frame cannot be read, so its Place rendering is the acknowledgement.
   await waitFor(() =>
     expect(opened()).toEqual([["capabilities.opened", { body: { commandId, thread: "T" } }]]),
+  );
+});
+
+test("route-view-open: an explicit subject updates the saved Place on the same document", async () => {
+  const router = await mount("/pea?thread=T");
+  await settle();
+  const commandId = "11111111-1111-4111-8111-111111111111";
+  const link = routeAddress("duct-systems").link(
+    { system: { kind: "ids", ids: [systemCode("SB")] } },
+    { target: fixtureDocumentKey(DOC_A) },
+  );
+  act(() =>
+    hostEvents.emit({
+      type: "route-view-open",
+      route: "duct-systems",
+      thread: "T",
+      link,
+      subject: true,
+      commandId,
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      (router.state.location.state as { __peViewOpenCommandId?: string }).__peViewOpenCommandId,
+    ).toBe(commandId),
+  );
+  // Mutant, run red once (2026-11-30): kept SA
+  expect(shown(router)).toMatchObject({ tab: tabA.id, system: "SB" });
+  const saved = places().find((tab) => tab.id === tabA.id)!;
+  expect(Object.fromEntries(new URL(saved.link, "http://x").searchParams)).toEqual(
+    Object.fromEntries(new URL(link, "http://x").searchParams),
   );
 });
 

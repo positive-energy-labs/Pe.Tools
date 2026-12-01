@@ -55,7 +55,6 @@ import {
   parseContributionKey,
   parseRouteKey,
   settingsRouteState,
-  pageChoiceSchema,
   pageSlugOf,
   type Capability,
   type CapabilityCatalog,
@@ -230,7 +229,7 @@ export const peRead = createTool({
 export const peDo = createTool({
   id: "pe_do",
   description:
-    "Publish a Page with {kind: 'page', slug, title, html, width?}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Commands run without asking the user. A result that says held means the act is the person's (synchronize with central, or save over or discard a project document's state): nothing was done and nobody declined, so say what is waiting on them and continue. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. External devices and Pages retain separate admission. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
+    "Publish a Page with {kind: 'page', slug, title, html, width?}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Commands run without asking the user. A result that says held means the act is the person's (synchronize with central, or save over or discard a project document's state): nothing was done and nobody declined, so say what is waiting on them and continue. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address; pass documentKey with a Page event to stamp the row with the document you worked on. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
   inputSchema: peDoInputSchema,
   toModelOutput: (output) => {
     const parsed = pagePublicationResultSchema.safeParse(output);
@@ -346,22 +345,19 @@ export const peDo = createTool({
 const pageMutationKey = z.string().refine((key) => pageSlugOf(key) !== null, "Expected a Page key");
 export const pePageAppend = createTool({
   id: "pe_page_append",
-  description: "Append one event to the shared state of a Page.",
-  inputSchema: z.strictObject({ key: pageMutationKey, event: z.record(z.string(), z.unknown()) }),
-  execute: ({ key, event }) =>
+  description:
+    "Append one event to the shared state of a Page. Pass documentKey to stamp the row with the document you worked on; a Page's log is one log for every document it is open on.",
+  inputSchema: z.strictObject({
+    key: pageMutationKey,
+    event: z.record(z.string(), z.unknown()),
+    documentKey: z.string().min(1).optional(),
+  }),
+  // The row names the document Pea worked on, as a Page's own row names its load's (ADR 0062).
+  execute: ({ key, event, documentKey }) =>
     createPeClient(base(), fetch).call("page.append", {
       params: { slug: pageSlugOf(key)! },
       body: event,
-    }),
-});
-export const pePageBind = createTool({
-  id: "pe_page_bind",
-  description: "Change the Page binding through the host's Page admission.",
-  inputSchema: z.strictObject({ key: pageMutationKey, binding: pageChoiceSchema }),
-  execute: ({ key, binding }) =>
-    createPeClient(base(), fetch).call("page.bind", {
-      params: { slug: pageSlugOf(key)! },
-      body: binding,
+      ...(documentKey ? { query: { target: documentKey } } : {}),
     }),
 });
 
@@ -498,7 +494,7 @@ async function executeTool(
     return refuse(
       row.key,
       principal === "external-mcp"
-        ? "grant.context-cannot-hold: external MCP devices are read-only."
+        ? "grant.context-cannot-hold: a paired MCP device calls operations and scripts only."
         : `'${row.key}' is human-only. Ask the user to press it in the ${row.title.split(":")[0]} workspace.`,
     );
   if (
@@ -508,7 +504,7 @@ async function executeTool(
       .strictObject({ after: z.number().int().nonnegative().optional() })
       .safeParse(coerceJsonObject(input.input)).success
   )
-    return refuse(row.key, "pe_read reads a Page. Use pe_page_append or pe_page_bind to write.");
+    return refuse(row.key, "pe_read reads a Page. Use pe_page_append to append an event.");
   const refusal = gate(row);
   if (refusal) return refuse(row.key, refusal);
   // TODO: docs/features/routes/LEDGER.md#s7-eaaaf0f792 a temporary document needs an owner that releases it when the harness turn ends.
@@ -525,7 +521,7 @@ async function executeTool(
   )
     return refuse(
       row.key,
-      "Target overrides are supported by op: capabilities and document-owned route Work only.",
+      "Target overrides are supported by op: capabilities, Pages and document-owned route Work only.",
     );
   try {
     requireDocumentKey(row.needs, documentTarget(input.target)?.key);
@@ -617,15 +613,8 @@ async function dispatch(
       const cursor = z
         .strictObject({ after: z.number().int().nonnegative().optional() })
         .parse(payload);
-      const [state, target] = await Promise.all([
-        client.response("page.state", { params, query: cursor }).then(read),
-        client.response("page.target", { params }).then(read),
-      ]);
-      return {
-        ok: state.ok && target.ok,
-        target: scopeTarget,
-        result: { ...state.result, target: target.result },
-      };
+      const state = await read(await client.response("page.state", { params, query: cursor }));
+      return { ...state, target: scopeTarget };
     }
     case "skill":
     case "member": {

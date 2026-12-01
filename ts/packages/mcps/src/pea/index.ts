@@ -9,7 +9,6 @@ import {
   peFeedback,
   peFind,
   pePageAppend,
-  pePageBind,
   peRead,
   peaHostBaseUrl,
 } from "./capability-tools.ts";
@@ -69,7 +68,6 @@ export const peaProductTools = {
   [peRead.id]: peRead,
   [peDo.id]: peDo,
   [pePageAppend.id]: pePageAppend,
-  [pePageBind.id]: pePageBind,
   [peFeedback.id]: peFeedback,
   [captureView.id]: captureView,
   [readImage.id]: readImage,

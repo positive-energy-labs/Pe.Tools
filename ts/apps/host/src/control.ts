@@ -13,12 +13,7 @@ import type { T3ContextRequest } from "@pe/mcps/server";
 import { Effect, Schema } from "effect";
 import type { RunRegistry } from "./run-registry.ts";
 import { hostOwnership } from "./host-ownership.ts";
-import {
-  pageKeyOf,
-  parseContributionKey,
-  sameOpenFence,
-  shellTimelineActor,
-} from "@pe/agent-contracts";
+import { parseContributionKey, shellTimelineActor } from "@pe/agent-contracts";
 import type {
   Basis,
   Caller,
@@ -26,7 +21,6 @@ import type {
   DocumentKey,
   OpenFence,
   ExecutionTarget,
-  PageChoice,
   Refusal,
   RefusalCode,
   Origin,
@@ -180,19 +174,56 @@ export function writeTerminalContext(serviceName: string) {
   };
 }
 
-/** The write door of a page key: the inverse of `pageKeyOf`. */
-export const pageActDoor = (page: string) => {
+/** What a sandboxed document's requests carry as `Origin`: a Page's, since every Page is sandboxed. */
+export const OPAQUE_ORIGIN = "null";
+
+/*
+ * A Page load (ADR 0062 rule 7). Chromium sends no Referer and no cookie from a sandboxed document's
+ * own requests (real-browser probe, 2026-11-30), so a Page cannot be named by either. The host mints
+ * one record per served Page document and writes its token into that document alone; every request
+ * the Page then makes carries it (`PAGE_LOAD_HEADER`, or `PAGE_LOAD_QUERY` on an event stream). The
+ * record is a plain value so a later shell can add what it knows of the serving request.
+ */
+export type PageLoad = {
+  readonly page: string;
+  readonly target: DocumentKey | null;
+  readonly issuedAt: number;
+  readonly lifetimeMs: number;
+};
+export const PAGE_LOAD_HEADER = "x-pe-page-load";
+export const PAGE_LOAD_QUERY = "pe-page-load";
+// ponytail: one day per load, in memory; a host restart ends every load, so an open Page must reload.
+const PAGE_LOAD_LIFETIME_MS = 24 * 60 * 60 * 1000;
+const pageLoads = new Map<string, PageLoad>();
+/** Mint the load of one served Page document; its token goes into that document only. */
+export function mintPageLoad(page: string, target: DocumentKey | null, now = Date.now()) {
+  for (const [token, load] of pageLoads)
+    if (now - load.issuedAt > load.lifetimeMs) pageLoads.delete(token);
+  const token = randomBytes(24).toString("base64url");
+  pageLoads.set(token, { page, target, issuedAt: now, lifetimeMs: PAGE_LOAD_LIFETIME_MS });
+  return token;
+}
+/** The live load a token names, or null. */
+export function pageLoadOf(token: string | undefined, now = Date.now()): PageLoad | null {
+  const load = token ? pageLoads.get(token) : undefined;
+  return load && now - load.issuedAt <= load.lifetimeMs ? load : null;
+}
+
+/** The path a page key owns (`page:@pages/<slug>` or `page:@<pod>/pages/<page>`): its doors live under it. */
+export const pageRoot = (page: string) => {
   const ref = parseContributionKey(page);
   if (ref?.kind !== "page") throw Error(`'${page}' is not a Page key`);
   return ref.packageId === "pages"
-    ? `/pages/${ref.path}/act`
-    : `/pages/${ref.packageId}--${ref.path.slice("pages/".length)}/act`;
+    ? `/pages/${ref.path}`
+    : `/pages/${ref.packageId}--${ref.path.slice("pages/".length)}`;
 };
+const pageActDoor = (page: string) => `${pageRoot(page)}/act`;
 
 /**
  * Mint the caller from the transport. A token wins and must be one this host minted; a browser
  * may never present one. A browser needs a host-minted, transport-bound HttpOnly cookie.
- * Page Referers still act as Pages; a missing Referer is anonymous.
+ * A request from an opaque origin is a Page or no one, never the person (ADR 0062): every Page
+ * document is served sandboxed, and its requests name their Page by the load the host minted.
  */
 export function callerOf(
   principal: RequestPrincipal,
@@ -224,15 +255,20 @@ export function callerOf(
         };
   }
   const anonymous = { caller: { kind: "anonymous" } } as const;
+  if (headers.origin === OPAQUE_ORIGIN) {
+    const load = pageLoadOf(headers[PAGE_LOAD_HEADER]);
+    return load
+      ? {
+          caller: {
+            kind: "page",
+            page: load.page,
+            load: { document: load.target, expiresAt: load.issuedAt + load.lifetimeMs },
+          },
+        }
+      : anonymous;
+  }
   if (!browser || headers[HOST_RUNTIME_SERVICE_HEADER] === undefined || !headers.referer)
     return anonymous;
-  const path = URL.parse(headers.referer)?.pathname;
-  if (!path) return anonymous;
-  if (path === "/pages" || path.startsWith("/pages/")) {
-    const slug = /^\/pages\/([^/]+)\//.exec(path)?.[1];
-    const page = slug ? pageKeyOf(decodeURIComponent(slug)) : null;
-    return page ? { caller: { kind: "page", page } } : anonymous;
-  }
   const cookie = browserCookiePair(headers)?.slice(BROWSER_CONTEXT_COOKIE.length + 1);
   const minted = cookie ? browserContexts.get(cookie) : undefined;
   return minted?.transport === transportKey(principal) ? { caller: minted.caller } : anonymous;
@@ -249,7 +285,7 @@ export function browserContextHeaders(
   const selected: Record<string, string> = {};
   for (const key of ["origin", "referer", "sec-fetch-site"])
     if (headers[key] !== undefined) selected[key] = headers[key];
-  // A Page keeps its Referer identity, never the human's browser credential.
+  // A Page carries no browser credential; its identity is its load, on its own Page's paths only.
   const cookie = admitted.caller.kind === "human" ? browserCookiePair(headers) : undefined;
   if (cookie) selected.cookie = cookie;
   return selected;
@@ -288,7 +324,6 @@ export function admitRequest(
       "admin",
       "grant",
       "human-or-pea",
-      "human-or-page",
       "service",
       "mcp",
       "pair",
@@ -319,7 +354,7 @@ export function admitRequest(
     throw refuse(
       "grant.context-cannot-hold",
       door,
-      `Refused at ${door}: external MCP devices are read-only.`,
+      `Refused at ${door}: an external MCP device reaches documents through operation routes only.`,
     );
   if (
     (permission === "grant" || permission === "human-or-pea") &&
@@ -330,12 +365,6 @@ export function admitRequest(
       "human.only",
       door,
       `Refused at ${door}: only a human or Pea may select a binding.`,
-    );
-  if (permission === "human-or-page" && caller.kind !== "page" && caller.kind !== "human")
-    throw refuse(
-      "page.binding-not-yours",
-      door,
-      `Refused at ${door}: only a Page or human may use this binding.`,
     );
 }
 
@@ -397,16 +426,13 @@ type Sources = {
   acquired: (lifetime: DocumentActTarget) => string | null;
   /** The held acquisition that started the Revit behind this bridge session. */
   acquiredSession: (session: string) => string | null;
-  /** The current human pin, resolved against the current document inventory. */
-  pagePin?: (page: string) => Promise<DocumentActTarget | null>;
 };
 const sources: Sources = {
   acquired: () => null,
   acquiredSession: () => null,
 };
-/** Bound at boot: independent device/Page targets, acquisition evidence and the run registry. */
+/** Bound at boot: acquisition evidence and the run registry. */
 export const bindControl = (bound: Partial<Sources>) => void Object.assign(sources, bound);
-export const documentAcquisition = (lifetime: DocumentActTarget) => sources.acquired(lifetime);
 export const subscribeRunChanges = (listener: () => void) =>
   sources.runs?.subscribe(listener) ?? (() => {});
 export const assertRunAdmission = (origin: Origin) => {
@@ -473,8 +499,6 @@ function acquisitionBasis(
 type Named = { readonly key: DocumentKey; readonly fence?: OpenFence };
 const exact = (named: Named): DocumentActTarget | null =>
   named.fence ? { key: named.key, fence: named.fence } : null;
-const sameRef = (held: DocumentActTarget, named: Named) =>
-  held.key === named.key && !!named.fence && sameOpenFence(held.fence, named.fence);
 const refText = (ref: Named) => ref.key;
 
 /**
@@ -482,8 +506,8 @@ const refText = (ref: Named) => ref.key;
  * over every open document): native code now fences a run to its target, rolling back whatever it
  * commits in any other document that was open when it started (`RevitScriptExecutionService`
  * `SiblingFence`, fresh Revit 2025, 2026-11-14), so a sibling needs no authority. The boundary that
- * still holds: the target needs write authority unless the run is a consented ReadOnly read
- * (ADR 0043), which has no footprint.
+ * still holds: the target needs write authority unless the run is a ReadOnly read on a named
+ * target, which has no footprint.
  */
 export function admitScript(
   caller: Caller,
@@ -501,8 +525,8 @@ export function admitScript(
 /**
  * A script whose requested mode is ReadOnly (the contract default). Revit rolls back its changes to
  * the target document, so the target needs no write authority, and the native sibling fence rolls
- * back a commit on any other open document (`admitScript`). It is a read for Pea, a human and a
- * Page with read consent for this exact opening.
+ * back a commit on any other open document (`admitScript`). It is a read for a human, and for Pea
+ * or a Page that names its target (ADR 0062).
  * External MCP keeps it a write. NoTransaction and WriteTransaction are always writes.
  */
 export const readsOnly = (key: string, input: unknown): boolean => {
@@ -510,21 +534,18 @@ export const readsOnly = (key: string, input: unknown): boolean => {
   const run = (input ?? {}) as { permissionMode?: unknown; sourcePath?: unknown };
   // A Pod entrypoint run that names no mode takes the mode pod.json declares (native
   // `PodManifest.ModeFor`), which may write, so it is a read only when it says ReadOnly. The Page
-  // Do resolver always names the mode. Inline source defaults to ReadOnly.
+  // door and Pea door always name the mode (`declaredScriptRun`). Inline source defaults to ReadOnly.
   return run.sourcePath == null
     ? (run.permissionMode ?? "ReadOnly") === "ReadOnly"
     : run.permissionMode === "ReadOnly";
 };
 
-/** Who may run a ReadOnly script on `target` without write authority. */
-const readConsent = (caller: Caller, target?: Named): boolean => {
-  const consent = caller.kind === "page" ? pageDoors.get(caller)?.readConsent : null;
-  return (
-    caller.kind === "human" ||
-    (caller.kind === "pea" && !!target) ||
-    !!(consent && target && sameRef(consent, target))
-  );
-};
+/** Who may run a ReadOnly script on `target` without write authority. A Page reads as Pea does (ADR 0062). */
+/** An MCP client a person paired in Sharing settings: it carries the device it was paired as. */
+export const pairedDevice = (caller: Caller) => caller.kind === "external-mcp" && !!caller.device;
+const readConsent = (caller: Caller, target?: Named): boolean =>
+  caller.kind === "human" ||
+  ((caller.kind === "pea" || caller.kind === "page" || pairedDevice(caller)) && !!target);
 export const consentedRead = (
   caller: Caller,
   key: string,
@@ -550,36 +571,24 @@ export function admitCrossing(
     throw refuse(
       "context.missing",
       door,
-      `Refused at ${door}: no caller context. Anonymous loopback calls are read-only; run this from Pea, the web app, or a Page with a document pin.`,
+      `Refused at ${door}: no caller context. Anonymous loopback calls are read-only; run this from Pea, the web app, or a Page.`,
     );
-  if (caller.kind === "page") {
-    const admitted = pageDoors.get(caller);
-    if (!admitted)
-      throw refuse(
-        "page.use-page-door",
-        door,
-        `Pages act through ${pageActDoor(caller.page)}, not ${door}.`,
-      );
-    const reads =
-      scriptReads &&
-      destination.kind === "document" &&
-      admitted.readConsent !== null &&
-      sameRef(admitted.readConsent, destination);
-    if (reads) return null;
-    return admitPage(
-      admitted.slot,
-      destination,
-      admitted.door,
-      false,
-      admitted.personPin ? { page: caller.page, target: admitted.personPin } : undefined,
+  // A Page is admitted as Pea is (ADR 0062), once its door minted it; the door's path names it on
+  // the receipt. A Page's own browser request at `/actions` has no door and is refused.
+  if (caller.kind === "page" && !pageDoors.has(caller))
+    throw refuse(
+      "page.use-page-door",
+      door,
+      `Pages act through ${pageActDoor(caller.page)}, not ${door}.`,
     );
-  }
   if (caller.kind === "human") return { kind: "human" };
-  if (caller.kind === "service" || caller.kind === "external-mcp")
+  // A paired device names its target per call and is admitted as Pea is (ADR 0062, owner ruling 4).
+  // An MCP client a person never paired reads only.
+  if (caller.kind === "service" || (caller.kind === "external-mcp" && !pairedDevice(caller)))
     throw refuse(
       "grant.context-cannot-hold",
       door,
-      `Refused at ${door}: ${caller.kind === "external-mcp" ? "External MCP devices are read-only." : "Service callers have no product write authority."}`,
+      `Refused at ${door}: ${caller.kind === "service" ? "service callers have no product write authority" : "an MCP client writes only once a person pairs it in Sharing settings"}.`,
     );
   if (
     destination.kind === "host" ||
@@ -594,56 +603,11 @@ export function admitCrossing(
 }
 
 /**
- * A Page acts as itself. A person's pin covers its exact lifetime (ADR 0043).
- * An agent can pin an acquired document.
- */
-export function admitPage(
-  slot: PageChoice,
-  destination: ExecutionTarget,
-  door: string,
-  reads = false,
-  pin?: { page: string; target: DocumentActTarget },
-): Basis | null {
-  if (slot.kind === "none")
-    throw refuse(
-      "page.unbound",
-      door,
-      `Refused at ${door}: this Page has no target. Pin a document from the chip.`,
-    );
-  if (reads || destination.kind === "host" || destination.kind === "sdk-session") return null;
-  // ADR 0043 supersedes 0017 rule 8 only for a person's pin, never for another lifetime.
-  if (
-    slot.kind === "pinned" &&
-    pin &&
-    destination.kind === "document" &&
-    sameRef(pin.target, destination)
-  )
-    return { kind: "person-pin", page: pin.page, boundBy: "human", lifetime: pin.target };
-  const acquired = pin ? null : acquisitionBasis(destination);
-  if (acquired) return acquired;
-  const lifetime = destination.kind === "document" ? exact(destination) : null;
-  throw refuse(
-    "grant.required",
-    door,
-    `Refused at ${door}: a pinned Page writes only documents Pea acquired, and ${destination.kind === "session" ? `session '${destination.session}'` : `document ${destination.key}`} is not one.`,
-    lifetime ? { lifetime } : {},
-  );
-}
-
-/**
  * The page doors cross through the host's own `/actions` and `/call` under one context minted per
- * request. Only a caller minted here is admitted under a slot; a page's own browser request to
+ * request. Only a caller minted here may cross; a page's own browser request to
  * `/actions` (a Referer-minted `page`) is `page.use-page-door`.
  */
-const pageDoors = new WeakMap<
-  Caller,
-  {
-    slot: PageChoice;
-    door: string;
-    readConsent: DocumentActTarget | null;
-    personPin: DocumentActTarget | null;
-  }
->();
+const pageDoors = new WeakMap<Caller, string>();
 
 /** An action owns a distinct weak capability; retiring its request still revokes direct reads. */
 export function retainActionCaller(caller: Caller): Caller {
@@ -654,26 +618,11 @@ export function retainActionCaller(caller: Caller): Caller {
   return retained;
 }
 
-export function mintPageDoor(
-  page: string,
-  slot: PageChoice,
-  door: string,
-  humanBound: boolean,
-  target: DocumentActTarget | null,
-  boundScriptRead = false,
-  nativeRead: DocumentActTarget | null = null,
-) {
+export function mintPageDoor(page: string, door: string) {
   const caller: Caller = { kind: "page", page };
   const token = randomBytes(24).toString("base64url");
   contexts.set(token, caller);
-  pageDoors.set(caller, {
-    slot,
-    door,
-    // A declared rollback script can read a pinned opening even after its acquisition ends.
-    readConsent:
-      nativeRead ?? ((humanBound || boundScriptRead) && slot.kind === "pinned" ? target : null),
-    personPin: humanBound && slot.kind === "pinned" ? target : null,
-  });
+  pageDoors.set(caller, door);
   return {
     token,
     retire: () => {
@@ -685,20 +634,9 @@ export function mintPageDoor(
 }
 
 /**
- * A document acquisition or a human Page pin holds while its exact lifetime still matches.
+ * A document acquisition holds while its exact lifetime still matches.
  */
 export async function live(basis: Basis | null, door = "step begin"): Promise<Refused | null> {
-  if (basis?.kind === "person-pin") {
-    const pin = await sources.pagePin?.(basis.page);
-    return pin && sameRef(pin, basis.lifetime)
-      ? null
-      : refuse(
-          "grant.revoked",
-          door,
-          `Refused at ${door}: this Page no longer has a person's pin on the admitted document.`,
-          { lifetime: basis.lifetime },
-        );
-  }
   if (basis?.kind === "acquisition" && basis.scope.kind === "document")
     return sources.acquired(basis.scope.lifetime) === basis.id
       ? null
@@ -727,13 +665,3 @@ export async function live(basis: Basis | null, door = "step begin"): Promise<Re
 /* ── Removal ──────────────────────────────────────────────────────────────────────────── */
 
 export const callerThread = (caller: Caller) => (caller.kind === "pea" ? caller.thread : null);
-
-const pagePinRevokeListeners = new Set<(page: string) => void>();
-export function onPagePinRevoke(listener: (page: string) => void): () => void {
-  pagePinRevokeListeners.add(listener);
-  return () => void pagePinRevokeListeners.delete(listener);
-}
-/** A Page binding change fences dispatch synchronously, including an in-flight pin read. */
-export function emitPagePinRevoke(page: string) {
-  for (const listener of pagePinRevokeListeners) listener(page);
-}

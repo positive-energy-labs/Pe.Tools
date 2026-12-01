@@ -6,21 +6,6 @@ namespace Pe.App.Host;
 
 /// <summary>Every web route's path and shareable URL keys, from the route contract.</summary>
 internal static class PeRoutes {
-    /// <summary>Bind: <c>/bind</c>.</summary>
-    internal static class Bind {
-        public const string Path = "/bind";
-        /// <summary>The URL keys a link may carry.</summary>
-        internal static class Keys {
-            public const string ThreadSearch = "threadSearch";
-            public const string ThreadSort = "threadSort";
-            public const string Query = "query";
-            public const string Fragment = "fragment";
-            public const string Page = "page";
-            public const string View = "view";
-            public const string Selected = "selected";
-        }
-    }
-
     /// <summary>Pea: <c>/pea</c>.</summary>
     internal static class Pea {
         public const string Path = "/pea";
@@ -165,6 +150,20 @@ internal static class PeRoutes {
         }
     }
 
+    /// <summary>Page: <c>/page</c>.</summary>
+    internal static class Page {
+        public const string Path = "/page";
+        /// <summary>The URL keys a link may carry.</summary>
+        internal static class Keys {
+            public const string ThreadSearch = "threadSearch";
+            public const string ThreadSort = "threadSort";
+            public const string Query = "query";
+            public const string Fragment = "fragment";
+            public const string Page = "page";
+            public const string Selected = "selected";
+        }
+    }
+
     /// <summary>Pods: <c>/pods</c>.</summary>
     internal static class Pods {
         public const string Path = "/pods";
@@ -205,6 +204,7 @@ internal static class PeRoutes {
         internal static class Keys {
             public const string ThreadSearch = "threadSearch";
             public const string ThreadSort = "threadSort";
+            public const string Lane = "lane";
             public const string Section = "section";
             public const string Session = "session";
             public const string Selected = "selected";

@@ -1,3 +1,4 @@
+import { asCaller, human } from "./callers.ts";
 import { memoryLanding } from "@pe/runtime";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
@@ -81,12 +82,9 @@ test("an admitted Page whose changed Pod fails mid-read answers try-again, never
     await fs.mkdir(join(page, ".."), { recursive: true });
     await fs.writeFile(join(pods, "probe", "pod.json"), '{"id":"probe"}');
     await fs.writeFile(page, "<title>old</title>");
-    const handler = createPagesHandler(
-      [],
-      pods,
-      undefined,
-      undefined,
-      stateFixture(join(root, "state")),
+    const handler = asCaller(
+      human,
+      createPagesHandler([], pods, undefined, undefined, stateFixture(join(root, "state"))),
     );
     const request = () => handler(new Request("http://host/pages/probe--hello/"));
     expect((await request()).status).toBe(200);
@@ -131,12 +129,9 @@ test.each([
     };
     await make("healthy");
     if (kind !== "new-io") await make("broken");
-    const handler = createPagesHandler(
-      [],
-      pods,
-      undefined,
-      undefined,
-      stateFixture(join(root, "state")),
+    const handler = asCaller(
+      human,
+      createPagesHandler([], pods, undefined, undefined, stateFixture(join(root, "state"))),
     );
     const request = (id: string) => handler(new Request(`http://host/pages/${id}--hello/`));
     expect((await request("healthy")).status).toBe(200);

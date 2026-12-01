@@ -1,3 +1,4 @@
+import { LaneId } from "@pe/agent-contracts/pea-session";
 import { useState } from "react";
 import { Switcher } from "@pe/kit/lang/switcher";
 import { SettingsBody } from "#/machine/body";
@@ -47,7 +48,7 @@ const example: AgentSettingsSnapshot = {
   instances: [],
   providers: [
     {
-      id: "codex",
+      id: LaneId.make("codex"),
       driver: "codex",
       label: "Codex",
       displayName: "Codex",

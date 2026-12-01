@@ -9,7 +9,7 @@ const canonicalFixtures: Record<
   { canonicalReviewUrl: string; fixtureKind: FixtureKind } | undefined
 > = {
   "/": { canonicalReviewUrl: "/", fixtureKind: "inherent-static" },
-  "/bind": { canonicalReviewUrl: "/bind?page=todo", fixtureKind: "live-route" },
+  "/page": { canonicalReviewUrl: "/page?page=todo", fixtureKind: "live-route" },
   "/pea": { canonicalReviewUrl: "/pea?demo=diagram", fixtureKind: "demo-fixture" },
   "/duct-systems": { canonicalReviewUrl: "/duct-systems", fixtureKind: "live-route" },
   "/duct-loss": { canonicalReviewUrl: "/duct-loss", fixtureKind: "inherent-static" },

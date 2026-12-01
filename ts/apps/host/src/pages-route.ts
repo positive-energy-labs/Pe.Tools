@@ -6,23 +6,21 @@ import {
   contentHomes,
   ContentHomeUnavailable,
 } from "./content-roots.ts";
+import { targetHomes } from "@pe/host-internal/target-homes";
 import { HOST_RPC_DOCUMENT_FENCE_HEADER, runSdkBoundary, readSessionScope } from "./sdk-session.ts";
-import { targetHomeDocument } from "@pe/host-internal/target-homes";
-import { httpRoutes, peRouteUrl } from "@pe/agent-contracts/pe-api";
+import { httpRoutes } from "@pe/agent-contracts/pe-api";
 import { servePeRoute, peClientScript, matchPeRoute } from "@pe/mcps/product-catalog";
 import { peRoutes } from "@pe/mcps/product-catalog";
-/** Scratch Pages and admitted Pod Pages share serving, binding and event state. See pe.js for the author API. */
+/** Scratch Pages and admitted Pod Pages share serving and event state. See pe.js for the author API. */
 import { readFileSync, watch } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
-import { wrongPodModel } from "./pod-model.ts";
-import { Context, Effect, Layer, Option } from "effect";
+import { Effect, Option } from "effect";
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http";
 import {
   HOST_CONTEXT_HEADER,
-  HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
   HOST_RPC_ORIGIN_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
@@ -32,8 +30,6 @@ import {
   routeAddress,
   oneName,
   addressSchema,
-  pageBindingSchema,
-  parseContributionKey,
   capabilityActRequestSchema,
   defaultCapabilityIcon,
   DO_CAPABILITY_KINDS,
@@ -41,40 +37,32 @@ import {
   locateInventoryDocument,
   pageKeyOf,
   ROUTE_DIRECTORY,
-  pageChoiceSchema,
   resolveCallTarget,
-  unboundPage,
-  readingKey,
-  nameOf,
   type Caller,
   type DocumentActTarget,
+  type DocumentKey,
   sameOpenFence,
   documentActTargetSchema,
   type OpenFence,
   documentKeySchema,
-  type PageBinding,
-  type PageChoice,
-  type PageTargetReading,
-  type PageWrite,
   type Refusal,
   type TargetInventory,
   type TargetResolution,
+  soleOpening,
 } from "@pe/agent-contracts";
 import { z } from "zod";
 import { lucideSvg } from "./lucide-svg.ts";
 import { parse, type DefaultTreeAdapterMap } from "parse5";
-import { resourceSnapshot, type DemandValue, type ResourceObserver } from "@pe/runtime";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 import {
-  admitPage,
-  bindControl,
   currentCaller,
   mintPageDoor,
-  pageActDoor,
+  mintPageLoad,
+  pairedDevice,
+  PAGE_LOAD_HEADER,
+  PAGE_LOAD_QUERY,
   refusalHeaders,
-  documentAcquisition,
-  emitPagePinRevoke,
 } from "./control.ts";
 import { Refused } from "@pe/host-internal/refused";
 import {
@@ -94,6 +82,7 @@ import {
   productPagesRoots,
   scratchPageDirectory,
   type PagesRoots,
+  needsOf,
 } from "./page-libraries.ts";
 import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
 import { exportPage } from "./page-export.ts";
@@ -111,14 +100,6 @@ import {
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
 import { stateDirectory } from "@pe/host-contracts/service-identity";
-import {
-  nativeViewClaim,
-  nativeViewHeader,
-  nativeViewProofs,
-  nativeViewQuery,
-  type NativePageView,
-} from "./page-native-view.ts";
-import { readRibbonTier } from "./ribbon-settings.ts";
 
 /**
  * Each library file beside its source on the dev lane, so an edit is live on the next request;
@@ -191,8 +172,7 @@ const servedPe = () => {
         header: HOST_RUNTIME_SERVICE_HEADER,
         query: HOST_RUNTIME_SERVICE_QUERY,
         service: hostOwnership.serviceName,
-        nativeViewHeader,
-        nativeViewQuery,
+        load: { header: PAGE_LOAD_HEADER, query: PAGE_LOAD_QUERY },
       }),
     );
   const unfilled = rendered.match(/\/\*pe:[^*]+\*\/\s*null\b/);
@@ -212,58 +192,14 @@ export const pageLibrary = (path: string): string | null => {
 /** One file segment: a leading dot is refused, so editor droppings stay private. */
 const SEGMENT = /^[a-z0-9_-][a-z0-9_.-]*$/i;
 const HEARTBEAT_MS = 15_000;
-/** Waits after a discovery expiry before the page-target Reading asks again; then every 10 s. pe.js keeps the same pace. */
-const discoveryRetryMs = [1_000, 2_000, 5_000];
-function followPageTarget(
-  locate: () => Promise<{
-    read: () => Promise<PageTargetReading>;
-    subscribe: (send: () => void) => (() => void)[];
-  }>,
-  publish: (result: DemandValue<PageTargetReading>) => void,
-) {
-  let closed = false;
-  let turn = 0;
-  let stops: (() => void)[] = [];
-  let retry: ReturnType<typeof setTimeout> | undefined;
-  const fail = (error: unknown, again: () => void, tries: number) => {
-    if (closed) return;
-    publish({ error: error instanceof Error ? error.message : String(error) });
-    if (error instanceof PackageDiscoveryExceeded)
-      retry = setTimeout(again, discoveryRetryMs[tries] ?? 10_000);
-  };
-  const start = async () => {
-    const { read, subscribe } = await locate();
-    if (closed) return;
-    const send = (tries = 0) => {
-      const mine = ++turn;
-      clearTimeout(retry);
-      void read().then(
-        (value) => {
-          if (!closed && mine === turn) publish({ value });
-        },
-        (error: unknown) => {
-          if (mine === turn) fail(error, () => send(tries + 1), tries);
-        },
-      );
-    };
-    stops = subscribe(send);
-    send();
-  };
-  const boot = (tries = 0) =>
-    void start().catch((error: unknown) => fail(error, () => boot(tries + 1), tries));
-  boot();
-  return () => {
-    closed = true;
-    clearTimeout(retry);
-    for (const stop of stops) stop();
-  };
-}
 const isMissing = (error: unknown) => (error as { code?: string } | null)?.code === "ENOENT";
 
 const pageEventRowSchema = z.object({
   seq: z.number(),
   at: z.string(),
   origin: z.string(),
+  /** The document of the Place that wrote it (ADR 0062): two Places of one Page share one log. */
+  document: documentKeySchema.nullable().default(null),
   event: z.unknown(),
 });
 export type PageEventRow = z.infer<typeof pageEventRowSchema>;
@@ -281,8 +217,8 @@ export type PageRow = {
   pod: string | null;
 };
 type Listener = (row: PageEventRow) => void;
-/** A named push on a page's stream that is not a log row: `binding`, `file`. */
-type Signal = (event: "binding" | "file", data: unknown) => void;
+/** A named push on a page's stream that is not a log row: `file`. */
+type Signal = (event: "file", data: unknown) => void;
 
 /** One open document as the bridge lists it. */
 type LiveDocument = {
@@ -293,65 +229,53 @@ type LiveDocument = {
   address?: string | null;
   isFamilyDocument: boolean;
   isActive: boolean;
-  projectHome?: string | null;
 };
-type PageContentScope = {
-  opening: DocumentActTarget;
-  session: string;
-  pointer: string | null;
+const CATALOGUE = peRoutes["capabilities.find"].path;
+const capabilityActPath = httpRoutes["capabilities.act"].path;
+type PageForward =
+  | "/call"
+  | typeof capabilityActPath
+  | `${typeof CATALOGUE}?${string}`
+  | `/actions?${string}`;
+/** The catalog's own change publications for one document scope (the store behind `/pe/capabilities`). */
+type CatalogObserver = (notify: () => void, scope: { documentKey?: DocumentKey }) => () => void;
+let pageCatalog: CatalogObserver | undefined;
+/** Bound at boot by the service that owns the catalog store, as `bindControl` binds its sources. */
+export const bindPageCatalog = (observe: CatalogObserver) => {
+  pageCatalog = observe;
 };
-type NativeRequest = { view: NativePageView; proof?: string };
-type TargetContent = PageContentScope | NativePageView;
 /** A connected Revit; `documents` is null while its state has not arrived. */
 export type LiveSession = { session: string; documents: readonly LiveDocument[] | null };
 /** What the page doors need from the running host; tests hand in their own. */
 export type PageLive = {
   sessions(): Promise<readonly LiveSession[]>;
   subscribeInventory?(notify: () => void): () => void;
-  /** Forward a Page read or a Do request with the minted Page context. */
-  forward(
-    path: "/call" | typeof capabilityActPath,
-    headers: Record<string, string>,
-    body: unknown,
-  ): Promise<Response>;
+  /**
+   * One request into this host's own front door, carrying the minted page-door context: a POST to
+   * `/call` or the Do resolver, or (no body) a GET read of the capability catalogue or `/actions` with its query.
+   */
+  forward(path: PageForward, headers: Record<string, string>, body?: unknown): Promise<Response>;
+  /** The catalog's changes for one document, which a Page's event stream carries as `catalog`. */
+  subscribeCatalog?(scope: { documentKey?: DocumentKey }, notify: () => void): () => void;
 };
 const noLive: PageLive = {
   sessions: async () => [],
   forward: async () => problem(503, "this host has no Revit composition"),
 };
 
-/** A person's pin consents to one exact open lifetime of its key: a reopen is another lifetime. */
-const samePin = (held: DocumentActTarget | undefined, current: DocumentActTarget | null) =>
+/** Two exact openings of one key are the same act only when their fences agree: a reopen is another. */
+const sameAct = (held: DocumentActTarget | undefined, current: DocumentActTarget | null) =>
   !!held && !!current && held.key === current.key && sameOpenFence(held.fence, current.fence);
-/** The exact lifetime a slot resolved to. A resolution that names no fence names no lifetime. */
-const lifetimeOf = (resolution: TargetResolution | null): DocumentActTarget | null =>
-  resolution?.kind === "resolved" &&
+/** The exact opening a key resolved to. A resolution that names no fence names no opening. */
+const lifetimeOf = (resolution: TargetResolution): DocumentActTarget | null =>
+  resolution.kind === "resolved" &&
   resolution.target.kind === "document" &&
   "fence" in resolution.target
     ? { key: resolution.target.key, fence: resolution.target.fence }
     : null;
 
-function resolveContent(scope: TargetContent, sessions: readonly LiveSession[]): TargetResolution {
-  const session = sessions.find((live) => live.session === scope.session);
-  if (!session) return { kind: "choose", reason: "session-gone" };
-  if (!scope.opening) return { kind: "choose", reason: "missing" };
-  const documents = session.documents?.filter((doc) => (doc.projectHome ?? null) === scope.pointer);
-  return resolveSlot(
-    { kind: "pinned", key: scope.opening.key },
-    [{ ...session, documents: documents ?? null }],
-    scope.opening,
-  );
-}
-
-function permissionSlot(slot: PageChoice, view?: NativePageView): PageChoice {
-  return view && (slot.kind !== "pinned" || slot.key !== view.opening?.key)
-    ? { kind: "none" }
-    : slot;
-}
-
 const callBodySchema = peRoutes["page.call"].body;
 const actBodySchema = peRoutes["page.act"].body;
-const capabilityActPath = httpRoutes["capabilities.act"].path;
 
 const inventoryOf = (sessions: readonly LiveSession[]): TargetInventory => ({
   kind: "ready",
@@ -375,14 +299,16 @@ const inventoryOf = (sessions: readonly LiveSession[]): TargetInventory => ({
 });
 
 /**
- * A slot against the live sessions. `none` names nothing: it is `choose`, with one Revit or two,
- * never the active document (K15, ADR 0017 D10).
+ * A Page door's document, from its request (ADR 0062): the key of the Page's address, resolved as
+ * Pea's calls are. No key is the host: a document op then gets the resolver's own `choose: missing`
+ * at `/call` or `/actions`. An `expectedDocument` narrows the key to that exact opening.
  */
-function resolveSlot(
-  slot: PageChoice,
+function resolvePageTarget(
+  key: DocumentKey | undefined,
   sessions: readonly LiveSession[],
   act?: DocumentActTarget,
 ): TargetResolution {
+  if (key === undefined) return { kind: "resolved", target: { kind: "host" } };
   const inventory = inventoryOf(
     act
       ? sessions.map((session) => ({
@@ -394,38 +320,60 @@ function resolveSlot(
         }))
       : sessions,
   );
-  if (slot.kind === "pinned") {
-    const resolved = resolveCallTarget(
-      { needs: "document", target: { kind: "document", key: slot.key } },
-      inventory,
-    );
-    if (resolved.kind === "resolved" && resolved.target.kind === "document") {
-      const match = locateInventoryDocument(slot.key, inventory);
-      if (match) return { ...resolved, target: { ...resolved.target, session: match.session } };
-    }
-    return resolved;
-  }
-  return { kind: "choose", reason: "missing" };
+  const resolved = resolveCallTarget(
+    { needs: "document", target: { kind: "document", key } },
+    inventory,
+  );
+  // The Do resolver routes a document act to its Revit by the session the inventory names.
+  const match =
+    resolved.kind === "resolved" && resolved.target.kind === "document"
+      ? locateInventoryDocument(key, inventory)
+      : undefined;
+  return match && resolved.kind === "resolved" && resolved.target.kind === "document"
+    ? { ...resolved, target: { ...resolved.target, session: match.session } }
+    : resolved;
 }
+
+/**
+ * The app's own origin framing the Page. Cookies ignore ports, so a page on another 127.0.0.1 port
+ * sends the person's cookie too (review 3 finding 2); only the app's origin is the person's surface.
+ */
+const fromAppOrigin = (request: Request) => request.headers.get("sec-fetch-site") === "same-origin";
+
+/**
+ * The one mint check (ADR 0062 rule 7): the request comes from the person's own surface. "Is this
+ * the person" has one answer, the caller `callerOf` (control.ts) resolved; nothing here reads a
+ * credential. Which surface is the second clause: today the app's origin. The toolbar run's native
+ * Revit view joins it here as an OR branch (`fromAppOrigin(request) || fromRevitView(request)`),
+ * never as a second mint path.
+ */
+const fromPersonsSurface = (caller: Caller, request: Request) =>
+  caller.kind === "human" && fromAppOrigin(request);
+
+/** A receipt whose target is not a document: what a Page loaded on no document acted on. */
+const onNoDocument = (row: unknown) =>
+  !(
+    typeof row === "object" &&
+    row !== null &&
+    "target" in row &&
+    typeof row.target === "object" &&
+    row.target !== null &&
+    "kind" in row.target &&
+    row.target.kind === "document"
+  );
 
 /** The host-stamped origin of a row; never a header. */
 const originOf = (caller: Caller) =>
   caller.kind === "page" ? "page" : caller.kind === "human" ? "person" : "agent";
 
-const unboundRefusal = (door: string): Refusal => ({
-  code: "page.unbound",
-  door,
-  reason: `Refused at ${door}: this Page has no target. Pin a document from the chip.`,
-});
-
 /**
- * One Page's log, text projection and binding. They are machine state (ADR 0037 rule 6): `dir` is the
+ * One Page's log and text projection. They are machine state (ADR 0037 rule 6): `dir` is the
  * Page's folder under the state root, never the Page's own folder in a home. Appends are serial
- * per page. Page state is discard class (ADR 0039): a text projection or binding that does not decode is
+ * per page. Page state is discard class (ADR 0039): a text projection that does not decode is
  * deleted with one notice and reads as absent. The event log is append-only and decodes per line:
  * a bad line is left out with one notice, and a read never rewrites the file.
  */
-const pageFileKind = <T>(schema: z.ZodType<T>, name: "binding.json" | "text.json", slug: string) =>
+const pageFileKind = <T>(schema: z.ZodType<T>, name: "text.json", slug: string) =>
   stateKind({
     schema,
     place: () => `Page ${slug}`,
@@ -448,7 +396,7 @@ export class PageState {
   private get dir() {
     return this.storage.path;
   }
-  private stored<T>(file: "text.json" | "binding.json", schema: z.ZodType<T>, missing: T) {
+  private stored<T>(file: "text.json", schema: z.ZodType<T>, missing: T) {
     const read = readStoredFile(pageFileKind(schema, file, basename(this.dir)).in(this.storage));
     return read.kind === "ok" ? read.value : missing;
   }
@@ -456,11 +404,11 @@ export class PageState {
     const read = readLines(pageEventsKind.in(this.storage, basename(this.dir)));
     return read.kind === "ok" ? read.values : [];
   }
-  append(event: unknown, origin: string): Promise<PageEventRow> {
+  append(event: unknown, origin: string, document: DocumentKey | null): Promise<PageEventRow> {
     const job = this.queue.then(async () => {
       // After the last row that reads, not a count: a line left out must not hand its number out twice.
       const seq = lastSeq(await this.rows()) + 1;
-      const row: PageEventRow = { seq, at: new Date().toISOString(), origin, event };
+      const row: PageEventRow = { seq, at: new Date().toISOString(), origin, document, event };
       appendLine(pageEventsKind.in(this.storage, basename(this.dir)), row);
       for (const listen of this.listeners) listen(row);
       return row;
@@ -470,17 +418,6 @@ export class PageState {
       return undefined;
     });
     return job;
-  }
-  /** A binding names a document as data in the file, never in its path. */
-  binding(): PageBinding {
-    return this.stored("binding.json", pageBindingSchema, unboundPage);
-  }
-  writeBinding(value: PageBinding) {
-    writeState(
-      pageFileKind(pageBindingSchema, "binding.json", basename(this.dir)).in(this.storage),
-      JSON.stringify(value, null, 2),
-    );
-    this.signal("binding", {});
   }
   projection() {
     return this.stored("text.json", peRoutes["page.text"].body.nullable(), null);
@@ -579,6 +516,18 @@ export class PageState {
   }
 }
 
+/**
+ * Every Page file is served sandboxed (ADR 0062): a Page document gets an opaque origin wherever it
+ * loads, so the browser never sends it the person's cookie and it cannot script the app. Its own
+ * requests carry no Referer either (Chromium, 2026-11-30), so the host names the Page by the load it
+ * mints into each served document (`mintPageLoad`). Same-origin Pages were not a boundary (ADR 0017
+ * rule 7); with held acts the only gate left, a Page that could pass as the person could release one.
+ */
+const PAGE_ISOLATION = {
+  "content-security-policy":
+    "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; frame-ancestors 'self'",
+} as const;
+
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const problem = (status: number, message: string) => json({ error: message, message }, status);
 /** A door refusal, the shape `/actions` answers: 403, named, never dispatched. */
@@ -587,19 +536,15 @@ const refused = (refusal: Refusal) =>
     { error: refusal.reason, message: refusal.reason, refusal, notDispatched: true },
     { status: 403, headers: refusalHeaders(refusal.code) },
   );
-/** A slot that names no one document (or not yet): 409 with the resolver's own words. */
-const unresolved = (
-  door: string,
-  resolution: Exclude<TargetResolution, { kind: "resolved" }>,
-  guidance = "Bind it from the chip.",
-) => {
+/** A key that names no one open document (or not yet): 409 with the resolver's own words. */
+const unresolved = (door: string, resolution: Exclude<TargetResolution, { kind: "resolved" }>) => {
   const why =
     resolution.kind === "choose"
       ? `choose: ${resolution.reason}`
       : resolution.kind === "failed"
         ? `failed: ${resolution.message}`
         : "checking";
-  const message = `Refused at ${door}: the Page names no document (${why}). ${guidance}`;
+  const message = `Refused at ${door}: the Page's document is not one open document (${why}).`;
   return json({ error: message, message, resolution, notDispatched: true }, 409);
 };
 
@@ -618,6 +563,7 @@ export function createPagesHandler(
   journal?: ActionJournal,
   /** Where Page state lives: one folder per slug under the machine state root, never in a home. */
   stored: StateDirectory = stateScope(hostState(), hostState().pages),
+  /** The project home of the document the request works on: its project Pods are admitted too. */
   projectPointer?: string | null,
 ) {
   /** One budget covers listing and lifecycle; a late listing must not start another wait. */
@@ -696,21 +642,6 @@ export function createPagesHandler(
     }
     return state;
   };
-  bindControl({
-    pagePin: async (page) => {
-      const slug = pageActDoor(page).split("/")[2];
-      if (!slug) return null;
-      const sessions = await live.sessions();
-      // Consent belongs to machine Page state, independent of the current content home.
-      const binding = new PageState("", stateDirectory(stored, slug)).binding();
-      if (binding.boundBy.default !== "human" || binding.slots.default.kind !== "pinned")
-        return null;
-      const pin = binding.pinLifetimes.default;
-      const lifetime = lifetimeOf(resolveSlot(binding.slots.default, sessions, pin));
-      return samePin(pin, lifetime) ? lifetime : null;
-    },
-  });
-
   /** `GET /pages`: the one Page projection, as rows: scratch newest first, then packaged by key. */
   const list = async (requestWait?: DiscoveryWait): Promise<PageRow[]> =>
     (await pageDescriptors(await pagePackages(undefined, requestWait), root)).map((page) => ({
@@ -756,7 +687,9 @@ export function createPagesHandler(
     dir: string,
     page: string,
     segments: string[],
-    native?: Parameters<typeof withPageKey>[2],
+    url: URL,
+    caller: Caller,
+    mints: boolean,
   ) {
     if (!segments.every((s) => SEGMENT.test(s)))
       return problem(400, "that is not a page file path");
@@ -769,14 +702,28 @@ export function createPagesHandler(
       if (within.startsWith("..") || isAbsolute(within))
         return problem(404, `no ${segments.join("/")} in page ${slug}`);
       const raw = await readFile(actual);
-      const bytes =
-        segments.length === 1 && segments[0] === "index.html"
-          ? withPageKey(raw.toString("utf8"), page, native)
-          : raw;
+      const html = extname(path).toLowerCase() === ".html";
+      // ADR 0062 rule 7: `mints` is `fromPersonsSurface`, the one mint check. Anyone else served
+      // the document (the Page itself, the person from another origin) gets it unloaded.
+      if (html && caller.kind !== "human" && caller.kind !== "page")
+        return refused({
+          code: "context.missing",
+          door: `/pages/${slug}/`,
+          reason: `A Page document is served into the person's app; open /page?page=${slug} there.`,
+        });
+      const target = documentKeySchema.safeParse(url.searchParams.get("target"));
+      const bytes = html
+        ? withPageKey(
+            raw.toString("utf8"),
+            page,
+            mints ? mintPageLoad(page, target.success ? target.data : null) : undefined,
+          )
+        : raw;
       return new Response(bytes, {
         headers: {
           "content-type": PAGE_MEDIA[extname(path).toLowerCase()] ?? "application/octet-stream",
-          "cache-control": native ? "no-store" : "no-cache",
+          "cache-control": "no-cache",
+          ...PAGE_ISOLATION,
         },
       });
     } catch (error) {
@@ -791,7 +738,13 @@ export function createPagesHandler(
     }
   }
 
-  function sse(request: Request, state: PageState, after: number) {
+  function sse(
+    request: Request,
+    state: PageState,
+    after: number,
+    endsAt?: number,
+    catalog?: (notify: () => void) => () => void,
+  ) {
     const encoder = new TextEncoder();
     const frame = (row: PageEventRow) =>
       encoder.encode(`id: ${row.seq}\ndata: ${JSON.stringify(row)}\n\n`);
@@ -813,18 +766,27 @@ export function createPagesHandler(
           if (event === "file")
             controller.enqueue(encoder.encode(`event: file\ndata: ${JSON.stringify(data)}\n\n`));
         });
+        // A Page's catalog changed (its document's sources, rows or availability): pe.js starts a new answer.
+        const uncatalog =
+          catalog?.(() => controller.enqueue(encoder.encode("event: catalog\ndata: {}\n\n"))) ??
+          (() => {});
         // A named heartbeat, so pe.js can tell a quiet stream from a dead one (a browser's own
         // EventSource retry was seen to never fire after a dev host restart, 2026-10-04).
         const beat = setInterval(
           () => controller.enqueue(encoder.encode("event: ping\ndata: {}\n\n")),
           HEARTBEAT_MS,
         );
+        // A Page's stream lives no longer than its load; the Page must reload for a new one.
+        const ended =
+          endsAt === undefined ? undefined : setTimeout(() => stop(), endsAt - Date.now());
         stop = () => {
           last = Infinity;
           request.signal.removeEventListener("abort", stop);
           clearInterval(beat);
+          clearTimeout(ended);
           unfollow();
           unhear();
+          uncatalog();
           try {
             controller.close();
           } catch (error) {
@@ -852,130 +814,15 @@ export function createPagesHandler(
     });
   }
 
-  async function target(
-    page: string,
-    state: PageState,
-    content?: TargetContent,
-  ): Promise<PageTargetReading> {
-    const actDoor = pageActDoor(page);
-    const binding = state.binding();
-    const native = content && "surface" in content ? content : undefined;
-    const slot = permissionSlot(binding.slots.default, native);
-    const sessions = await live.sessions();
-    const scoped = content ? resolveContent(content, sessions) : null;
-    if (scoped && !native && scoped.kind !== "resolved")
-      throw Error("The Page's project scope changed. Reopen the Page.");
-    let resolution: PageTargetReading["resolution"] =
-      native && scoped ? scoped : resolveSlot(slot, sessions);
-    const documentKey =
-      resolution.kind === "resolved" && resolution.target.kind === "document"
-        ? resolution.target.key
-        : undefined;
-    const ref = lifetimeOf(resolution);
-    const title = documentKey
-      ? (sessions
-          .filter((session) => !native || session.session === native.session)
-          .flatMap((session) => session.documents ?? [])
-          .find((doc) => doc.key === documentKey)?.title ?? "")
-      : "";
-    const podId = parseContributionKey(page)?.packageId;
-    const model =
-      pods && podId
-        ? (await listPackages({ podsRoots: pods, packageId: podId })).packages.find(
-            (pod) => pod.id === podId,
-          )?.for
-        : undefined;
-    if (model && ref && documentKey) {
-      const response = await cross(
-        page,
-        slot,
-        false,
-        ref,
-        "/pages/target",
-        "/call",
-        {
-          [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(documentKey),
-          [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(ref.fence)),
-          ...(native && { [HOST_RPC_BRIDGE_SESSION_HEADER]: native.session }),
-        },
-        {
-          key: "revit.detail.elements",
-          request: {
-            query: {
-              kind: "ElementReferences",
-              elementIds: model.probes.map((probe) => probe.elementId),
-            },
-          },
-        },
-      );
-      if (!response.ok) throw Error(await response.text());
-      const message = wrongPodModel(model, await response.json());
-      if (message) resolution = { kind: "refused", reason: "wrong-model", message };
-    }
-    let write: PageWrite | null =
-      slot.kind === "none" ? { kind: "read", refusal: unboundRefusal(actDoor) } : null;
-    if (resolution.kind === "refused")
-      write = {
-        kind: "read",
-        refusal: { code: "wrong-model", door: actDoor, reason: resolution.message },
-      };
-    if (resolution.kind === "resolved")
-      try {
-        const basis = admitPage(
-          slot,
-          resolution.target,
-          actDoor,
-          false,
-          samePin(binding.pinLifetimes.default, ref) && ref ? { page, target: ref } : undefined,
-        );
-        write = basis?.kind === "person-pin" ? { kind: "human" } : { kind: "pea" };
-      } catch (error) {
-        if (!(error instanceof Refused)) throw error;
-        write = { kind: "read", refusal: error.refusal };
-      }
-    return {
-      page,
-      slot: "default",
-      binding: binding.slots.default,
-      resolution,
-      document: documentKey ? { key: documentKey, title } : null,
-      write,
-    };
-  }
-
-  /**
-   * Only the page itself (its own browser) or a person drives its doors. Pea reaches a page
-   * through its shelf; a Pea or MCP context here would borrow a binding that is not its own.
-   */
-  function doorRefusal(door: string, caller: Caller): Refusal | null {
-    if (caller.kind === "page" || caller.kind === "human") return null;
-    return caller.kind === "anonymous"
-      ? {
-          code: "context.missing",
-          door,
-          reason: `Refused at ${door}: no caller context. A Page's doors answer its own browser.`,
-        }
-      : {
-          code: "page.binding-not-yours",
-          door,
-          reason: `Refused at ${door}: a Page's doors answer its own browser; a ${caller.kind} call would borrow a binding that is not its own.`,
-        };
-  }
-
   /** One crossing as the page, under a context minted for this request and retired after it. */
   async function cross(
     page: string,
-    slot: PageChoice,
-    humanBound: boolean,
-    target: DocumentActTarget | null,
     door: string,
-    path: "/call" | typeof capabilityActPath,
+    path: PageForward,
     headers: Record<string, string>,
-    body: unknown,
-    boundScriptRead = false,
-    nativeRead: DocumentActTarget | null = null,
+    body?: unknown,
   ) {
-    const minted = mintPageDoor(page, slot, door, humanBound, target, boundScriptRead, nativeRead);
+    const minted = mintPageDoor(page, door);
     try {
       return await live.forward(
         path,
@@ -987,6 +834,68 @@ export function createPagesHandler(
     }
   }
 
+  /**
+   * A Page's catalogue search and its own acts' outcomes, on its own paths: its load works nowhere
+   * else (ADR 0062 rule 3). Each crosses as the Page, so `/actions` answers only this Page's acts.
+   */
+  async function lookup(
+    verb: "find" | "actions",
+    slug: string,
+    page: string,
+    url: URL,
+    caller: Caller,
+  ) {
+    const at = `/pages/${slug}/${verb}`;
+    const host = verb === "find" ? CATALOGUE : "/actions";
+    if (caller.kind !== "page" || !caller.load)
+      return refused({
+        code: caller.kind === "anonymous" ? "context.missing" : "grant.context-cannot-hold",
+        door: at,
+        reason: `Refused at ${at}: only this Page reads through it; anyone else reads ${host}.`,
+      });
+    const query = new URLSearchParams(url.searchParams);
+    query.delete(PAGE_LOAD_QUERY);
+    query.delete(HOST_RUNTIME_SERVICE_QUERY);
+    const document = caller.load.document;
+    // The catalogue answers for the load's document, as every other door of the Page does.
+    if (verb === "find") {
+      query.delete("target");
+      query.delete("session");
+      if (document) {
+        query.set("target", document);
+        // In the session the host finds it open in, as the Page's acts are routed: the scope Pea and the app read,
+        // so the catalogue they warmed answers the Page's keystrokes.
+        const resolution = resolvePageTarget(document, await live.sessions());
+        if (
+          resolution.kind === "resolved" &&
+          resolution.target.kind === "document" &&
+          resolution.target.session
+        )
+          query.set("session", resolution.target.session);
+      }
+      return cross(page, at, `${host}?${query}`, {});
+    }
+    // So do its act outcomes (review 3): `/actions` reads the session scope's document, as the
+    // call door sends it. On no document a Page acts on the host, so it sees only those acts.
+    // Only what pe.js sends crosses (review 4): `/actions?output=` answers an act's stored files
+    // by owner alone, with no document, so it is not this door's.
+    const outcomes = new URLSearchParams(
+      ["id", "wait"].flatMap((name) => {
+        const value = url.searchParams.get(name);
+        return value === null ? [] : [[name, value]];
+      }),
+    );
+    const response = await cross(
+      page,
+      at,
+      `${host}?${outcomes}`,
+      document ? { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(document) } : {},
+    );
+    if (document || !response.ok) return response;
+    const rows: unknown = await response.json();
+    return Response.json(Array.isArray(rows) ? rows.filter(onNoDocument) : rows);
+  }
+
   const stalePageAct = (door: string) =>
     refused({
       code: "stale-fence",
@@ -994,58 +903,94 @@ export function createPagesHandler(
       reason: "The document opening changed. Read it again before acting.",
     });
 
+  /**
+   * The document a Page request works on (ADR 0062 rule 7). A Page's own request works on the
+   * document its load names and nothing else: a retarget reloads the frame, which mints a new load.
+   * Anyone else (a person, Pea, a paired MCP device) names it per call, in `?target=`.
+   */
+  function documentOf(
+    caller: Caller,
+    named: string | null,
+    at: string,
+  ): { key: DocumentKey | undefined } | Response {
+    if (caller.kind === "page") {
+      if (!caller.load)
+        return refused({
+          code: "grant.context-cannot-hold",
+          door: at,
+          reason: `Refused at ${at}: a Page reaches its doors only from a document the host served.`,
+        });
+      const loaded = caller.load.document ?? undefined;
+      if (named !== null && named !== loaded)
+        return refused({
+          code: "page.other-document",
+          door: at,
+          reason: `This Page was opened on ${loaded ?? "no document"}. Open it on ${named} to work there.`,
+        });
+      return { key: loaded };
+    }
+    if (named === null) return { key: undefined };
+    const parsed = documentKeySchema.safeParse(named);
+    return parsed.success ? { key: parsed.data } : problem(400, "target is a document key");
+  }
+
+  /**
+   * A Page door (ADR 0062). The principal is the Page, minted from the path (ADR 0017 D11). The
+   * document is `documentOf`'s: the load's for the Page itself; for a person, Pea or a paired MCP
+   * device, the key it names per call (owner ruling 4), which is not authority. The forwarded
+   * principal is the Page either way.
+   */
   async function door(
     verb: "call" | "act",
     slug: string,
-    state: PageState,
     page: string,
     request: Request,
     caller: Caller,
-    view?: NativePageView,
   ) {
     const at = `/pages/${slug}/${verb}`;
-    const who = doorRefusal(at, caller);
-    if (who) return refused(who);
+    const named = new URL(request.url).searchParams.get("target");
+    if (
+      caller.kind === "anonymous" ||
+      caller.kind === "service" ||
+      (caller.kind === "external-mcp" && !pairedDevice(caller))
+    )
+      return refused(
+        caller.kind === "anonymous"
+          ? { code: "context.missing", door: at, reason: `Refused at ${at}: no caller context.` }
+          : {
+              code: "grant.context-cannot-hold",
+              door: at,
+              reason: `Refused at ${at}: a ${caller.kind} caller cannot act as a Page.`,
+            },
+      );
     const raw: unknown = await request.json().catch((error) => {
       console.error("pages-route: asynchronous operation failed", error);
       return undefined;
     });
-    const binding = state.binding();
-    const slot = permissionSlot(binding.slots.default, view);
-    // A person's pin consents to its resolved document (ADR 0043).
-    const humanBound = (ref: DocumentActTarget | null) =>
-      samePin(binding.pinLifetimes.default, ref);
     try {
-      const scoped = view ? resolveContent(view, await live.sessions()) : null;
-      if (
-        scoped &&
-        scoped.kind !== "resolved" &&
-        (view?.opening || scoped.kind !== "choose" || scoped.reason !== "missing")
-      )
-        return unresolved(at, scoped, "Reopen the Revit Page.");
       if (verb === "call") {
         const body = callBodySchema.safeParse(raw);
-        if (!body.success) return problem(400, "a page call is { key, request? }");
-        const resolution = scoped ?? resolveSlot(slot, await live.sessions());
-        if (resolution.kind !== "resolved") return unresolved(at, resolution);
-        const target = resolution.target.kind === "document" ? resolution.target : null;
-        const ref = lifetimeOf(resolution);
+        if (!body.success)
+          return problem(400, "a page call is { key, request?, expectedDocument? }");
         const expected = body.data.expectedDocument;
-        if (expected && !samePin(expected, ref)) return stalePageAct(at);
-        const fence = expected?.fence ?? view?.opening?.fence;
+        const chosen = documentOf(caller, named ?? expected?.key ?? null, at);
+        if (chosen instanceof Response) return chosen;
+        const key = chosen.key;
+        if (expected && key !== expected.key)
+          return problem(400, "expectedDocument names another document than target");
+        const resolution = resolvePageTarget(key, await live.sessions());
+        if (resolution.kind !== "resolved") return unresolved(at, resolution);
+        const ref = lifetimeOf(resolution);
+        if (expected && !sameAct(expected, ref)) return stalePageAct(at);
         const response = await cross(
           page,
-          slot,
-          humanBound(ref),
-          ref,
           at,
           "/call",
           {
-            ...(target?.key && { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(target.key) }),
-            ...(fence && {
-              [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(fence)),
+            ...(key && { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(key) }),
+            ...(expected && {
+              [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(expected.fence)),
             }),
-            ...(view && { [HOST_RPC_BRIDGE_SESSION_HEADER]: view.session }),
           },
           {
             key: bareOp(body.data.key),
@@ -1053,198 +998,128 @@ export function createPagesHandler(
           },
         );
         if (expected && response.ok) {
-          const key = response.headers.get("x-pe-resolved-document-key");
+          const answeredKey = response.headers.get("x-pe-resolved-document-key");
           const fence = response.headers.get("x-pe-resolved-fence");
           // Exact reads use the lifetime that answered, including a reused retained reply.
           const answered =
-            key && fence
+            answeredKey && fence
               ? documentActTargetSchema.safeParse({
-                  key: decodeURIComponent(key),
+                  key: decodeURIComponent(answeredKey),
                   fence: JSON.parse(decodeURIComponent(fence)),
                 }).data
               : undefined;
-          if (!samePin(answered, expected)) return stalePageAct(at);
+          if (!sameAct(answered, expected)) return stalePageAct(at);
         }
         return response;
       }
       const body = actBodySchema.safeParse(raw);
-      if (!body.success) return problem(400, "a page act is { key, input?, mode? }");
+      if (!body.success)
+        return problem(400, "a page act is { key, input?, mode?, id?, expectedDocument? }");
       const { input, mode, id, expectedDocument: expected } = body.data;
-      const surface = view?.surface ?? "web";
-      const key = body.data.key.includes(":") ? body.data.key : `op:${body.data.key}`;
-      const kind = doCapabilityKindOf(key);
+      const chosen = documentOf(caller, named ?? expected?.key ?? null, at);
+      if (chosen instanceof Response) return chosen;
+      const key = chosen.key;
+      if (expected && key !== expected.key)
+        return problem(400, "expectedDocument names another document than target");
+      // One act resolver: every Page act is a Do key, run by `capabilities.act` as this Page.
+      const doKey = body.data.key.includes(":") ? body.data.key : `op:${body.data.key}`;
+      const kind = doCapabilityKindOf(doKey);
       if (!kind) return problem(400, "Expected a canonical Do key");
-      if ((kind === "tool" || kind === "page") && !expected) {
-        const resolved =
-          scoped ?? (slot.kind === "none" ? null : resolveSlot(slot, await live.sessions()));
-        const target =
-          resolved?.kind === "resolved"
-            ? resolved.target
-            : view
-              ? { kind: "session", session: view.session }
-              : undefined;
+      const sessions = await live.sessions();
+      const exact = resolvePageTarget(key, sessions, expected);
+      const resolution = exact.kind === "resolved" ? exact : resolvePageTarget(key, sessions);
+      // Opening a tool or a Page names where it opens, not an opening it writes: no fence to hold.
+      if ((kind === "tool" || kind === "page") && !expected)
         return cross(
           page,
-          slot,
-          false,
-          null,
           at,
           capabilityActPath,
           {},
-          { key, input, surface, id, target },
+          {
+            key: doKey,
+            input,
+            surface: "web",
+            id,
+            target: resolution.kind === "resolved" ? resolution.target : undefined,
+          },
         );
-      }
-      if (slot.kind === "none" && !scoped) return refused(unboundRefusal(at));
-      const sessions = scoped ? [] : await live.sessions();
-      const exact = scoped ?? resolveSlot(slot, sessions, expected);
-      const resolution = exact.kind === "resolved" ? exact : resolveSlot(slot, sessions);
       if (resolution.kind !== "resolved") return unresolved(at, resolution);
-      const ref = lifetimeOf(resolution);
-      if ((resolution.target.kind === "document" || expected) && !samePin(expected, ref))
+      // A document act names the exact opening it read first (pe.documentAct), so a reopen between
+      // the read and the act is refused rather than written.
+      if (
+        (resolution.target.kind === "document" || expected) &&
+        !sameAct(expected, lifetimeOf(resolution))
+      )
         return stalePageAct(at);
       const target = expected
         ? { ...resolution.target, kind: "document" as const, ...expected }
         : resolution.target;
-      const sent = capabilityActRequestSchema.safeParse({ key, input, surface, target, mode, id });
+      const sent = capabilityActRequestSchema.safeParse({
+        key: doKey,
+        input,
+        surface: "web",
+        target,
+        mode,
+        id,
+      });
       if (!sent.success) return problem(400, "Invalid Do request");
-      // Script admission uses the mode resolved from the captured Pod, including for full runs.
-      if (kind !== "script")
-        admitPage(
-          slot,
-          target,
-          at,
-          false,
-          humanBound(ref) && ref ? { page, target: ref } : undefined,
-        );
-      return await cross(
-        page,
-        slot,
-        humanBound(ref),
-        ref,
-        at,
-        capabilityActPath,
-        {},
-        sent.data,
-        kind === "script",
-        kind === "script" ? (view?.opening ?? null) : null,
-      );
+      return await cross(page, at, capabilityActPath, {}, sent.data);
     } catch (error) {
       if (error instanceof Refused) return refused(error.refusal);
       throw error;
     }
   }
 
-  /**
-   * `page.bind`: a person binds anything; Pea (or an MCP client) only pins a
-   * document open in one of Pea's own Revits.
-   */
-  async function bind(
-    slug: string,
-    state: PageState,
-    page: string,
-    request: Request,
-    caller: Caller,
-  ) {
-    const at = peRouteUrl("page.bind", { params: { slug } });
-    const parsed = pageChoiceSchema.safeParse(
-      await request.json().catch((error) => {
-        console.error("pages-route: asynchronous operation failed", error);
-        return undefined;
-      }),
-    );
-    if (!parsed.success) return problem(400, "a binding is { kind: pinned, key } | { kind: none }");
-    const slot = parsed.data;
-    if (caller.kind === "anonymous")
-      return refused({
-        code: "context.missing",
-        door: at,
-        reason: `Refused at ${at}: no caller context; binding a Page is a person's act, or Pea pinning its own document.`,
-      });
-    if (caller.kind === "page")
-      return refused({
-        code: "human.only",
-        door: at,
-        reason: `Refused at ${at}: a Page cannot bind itself; Bind… opens the picker.`,
-      });
-    const resolution = slot.kind === "pinned" ? resolveSlot(slot, await live.sessions()) : null;
-    const lifetime = lifetimeOf(resolution);
-    if (caller.kind !== "human") {
-      if (!lifetime || documentAcquisition(lifetime) === null)
-        return refused({
-          code: "page.binding-not-yours",
-          door: at,
-          reason: "Pea may pin a Page only to a document it acquired.",
-        });
-    }
-    const current = state.binding();
-    const pinLifetimes = { ...current.pinLifetimes };
-    if (lifetime && caller.kind === "human") pinLifetimes.default = lifetime;
-    else delete pinLifetimes.default;
-    state.writeBinding({
-      pinLifetimes,
-      slots: { ...current.slots, default: slot },
-      boundBy: { ...current.boundBy, default: caller.kind === "human" ? "human" : "agent" },
+  return (request: Request, requestWait?: DiscoveryWait) =>
+    handle(request, requestWait).catch((error: unknown) => {
+      if (!(error instanceof PackageDiscoveryExceeded)) throw error;
+      // A browser opening the Page itself (a tab, or the app's frame) has no pe.js yet to ask again, so
+      // the answer is a document that says the host's words and asks again by itself.
+      // ponytail: a fixed 2 s pause; each ask already spends the 5 s discovery budget before it answers.
+      if (
+        request.method === "GET" &&
+        (request.headers.get("accept") ?? "").includes("text/html") &&
+        !matchPeRoute("GET", new URL(request.url).pathname)
+      )
+        return new Response(
+          `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>Waiting for the Pods folder</title><p role="status" style="margin:0;padding:8px 12px;background:#374151;color:#fff;font:13px/1.4 system-ui,sans-serif;white-space:pre-wrap">waiting for the Pods folder: ${escapeHtml(error.message)}</p>`,
+          {
+            status: 503,
+            headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+          },
+        );
+      // The code tells pe.js this 503 is a wait, not a refusal: it asks again by itself.
+      return json({ error: error.message, message: error.message, code: error.code }, 503);
     });
-    if (
-      current.boundBy?.default === "human" &&
-      current.slots.default?.kind === "pinned" &&
-      (caller.kind !== "human" ||
-        slot.kind !== "pinned" ||
-        slot.key !== current.slots.default.key ||
-        !samePin(current.pinLifetimes.default, lifetime))
-    )
-      emitPagePinRevoke(page);
-    return json(await target(page, state));
+  /**
+   * A plain navigation to a Page opens it as a Place in the app (ADR 0062), which is its only live
+   * viewer. The Page's own query and fragment ride along. The opener records the sole open document
+   * when the address names none, so a second document opening later never moves it.
+   */
+  /** A plain navigation to a Page lands on its Place; the redirect is its opener (ADR 0062 rule 5). */
+  async function pagePlace(slug: string, dir: string, url: URL) {
+    const query = Object.fromEntries(url.searchParams);
+    const { target: named, ...pageQuery } = query;
+    const open = (await live.sessions()).flatMap((session) =>
+      (session.documents ?? []).flatMap((doc) =>
+        doc.key ? [{ key: doc.key, family: doc.isFamilyDocument }] : [],
+      ),
+    );
+    const needs = needsOf(await readFile(join(dir, "index.html"), "utf8").catch(() => ""));
+    const target = named ?? soleOpening(needs, open);
+    const address = routeAddress("page");
+    return new Response(null, {
+      status: 302,
+      headers: {
+        location: address.link(
+          { page: oneName(slug), query: pageQuery },
+          { ...address.read(query).carry, ...(target ? { target } : {}) },
+        ),
+      },
+    });
   }
 
-  const targetReader = async (slug: string, content?: TargetContent) => {
-    const where = pageKeyOf(slug) ? await dirOf(slug) : null;
-    if (!where) throw Error(`no page ${slug}`);
-    const state = stateOf(where);
-    return {
-      read: () => target(where.key, state, content),
-      subscribe: (send: () => void) => [
-        live.subscribeInventory?.(() => send()) ?? (() => {}),
-        state.hear((event) => {
-          if (event === "binding") send();
-        }),
-      ],
-    };
-  };
-
-  return Object.assign(
-    (request: Request, requestWait?: DiscoveryWait, native?: NativeRequest) =>
-      handle(request, requestWait, native).catch((error: unknown) => {
-        if (!(error instanceof PackageDiscoveryExceeded)) throw error;
-        // A browser opening the Page itself (a tab, or the app's frame) has no pe.js yet to ask again, so
-        // the answer is a document that says the host's words and asks again by itself.
-        // ponytail: a fixed 2 s pause; each ask already spends the 5 s discovery budget before it answers.
-        if (
-          request.method === "GET" &&
-          (request.headers.get("accept") ?? "").includes("text/html") &&
-          !matchPeRoute("GET", new URL(request.url).pathname)
-        )
-          return new Response(
-            `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>Waiting for the Pods folder</title><p role="status" style="margin:0;padding:8px 12px;background:#374151;color:#fff;font:13px/1.4 system-ui,sans-serif;white-space:pre-wrap">waiting for the Pods folder: ${escapeHtml(error.message)}</p>`,
-            {
-              status: 503,
-              headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
-            },
-          );
-        // The code tells pe.js this 503 is a wait, not a refusal: it asks again by itself.
-        return json({ error: error.message, message: error.message, code: error.code }, 503);
-      }),
-    {
-      targetReader,
-      observeTarget: (slug: string, publish: (result: DemandValue<PageTargetReading>) => void) =>
-        followPageTarget(() => targetReader(slug), publish),
-    },
-  );
-  async function handle(
-    request: Request,
-    requestWait?: DiscoveryWait,
-    native?: NativeRequest,
-  ): Promise<Response> {
+  async function handle(request: Request, requestWait?: DiscoveryWait): Promise<Response> {
     const caller = currentCaller();
     const url = new URL(request.url);
     if (url.pathname === peRoutes["page.publish"].path && request.method === "POST") {
@@ -1274,16 +1149,6 @@ export function createPagesHandler(
       }
     }
     const parts = url.pathname.split("/").filter(Boolean); // ["pages", slug?, ...rest]
-    if (parts[0] === "pe") {
-      const [, , slug = "", verb, ...more] = parts;
-      const where = await dirOf(slug, requestWait);
-      if (!where || verb !== "binding" || more.length || request.method !== "PUT")
-        return problem(
-          404,
-          `the binding door is ${peRoutes["page.bind"].method} ${peRoutes["page.bind"].path}`,
-        );
-      return bind(slug, stateOf(where), where.key, request, caller);
-    }
     const wantsHtml = (request.headers.get("accept") ?? "").includes("text/html");
     if (parts.length === 1)
       return wantsHtml
@@ -1307,6 +1172,13 @@ export function createPagesHandler(
     if (!where) return problem(404, `no page ${slug}: no admitted package contributes it`);
     if (rest.length === 0 && !url.pathname.endsWith("/"))
       return Response.redirect(`${url.origin}/pages/${slug}/${url.search}`, 308); // relative links need the slash
+    // A Page's load names one Page (ADR 0062 rule 7): it never reaches another Page's routes.
+    if (caller.kind === "page" && caller.page !== where.key)
+      return refused({
+        code: "page.use-page-door",
+        door: url.pathname,
+        reason: `This request belongs to ${caller.page}, not ${where.key}.`,
+      });
     const state = stateOf(where);
     const verb = rest.length === 1 ? rest[0] : undefined;
     if (verb === "export" && (request.method === "GET" || request.method === "POST")) {
@@ -1319,14 +1191,26 @@ export function createPagesHandler(
           : {};
       const parsed = peRoutes["page.export"].body.safeParse(sent);
       if (!parsed.success)
-        return problem(400, "a Page export is {}; destination paths are host-owned");
+        return problem(400, "a Page export is { target? }; destination paths are host-owned");
+      const chosen = documentOf(caller, parsed.data.target ?? null, url.pathname);
+      if (chosen instanceof Response) return chosen;
+      const exported = chosen.key;
       try {
         const result = await exportPage({
           directory: where.dir,
           exports: stateDirectory(stored, basename(where.state), "exports"),
           page: where.key,
           exportedAt: new Date().toISOString(),
-          document: (await target(where.key, state)).document,
+          // The document of the Place that exported it, named as the top bar names it.
+          document: exported
+            ? {
+                key: exported,
+                title:
+                  (await live.sessions())
+                    .flatMap((session) => session.documents ?? [])
+                    .find((doc) => doc.key === exported)?.title ?? "",
+              }
+            : null,
           events: await state.rows(),
           library: async (path) => {
             const text = pageLibrary(path);
@@ -1399,62 +1283,64 @@ export function createPagesHandler(
             `undeclared agent event type; declared types: ${declared.join(", ") || "(none)"}`,
           );
       }
-      return json(await state.append(event, originOf(caller)), 201);
+      // Two Places of one Page share this log; each row names the document of the Place that wrote it.
+      const stamped = documentOf(caller, url.searchParams.get("target"), url.pathname);
+      if (stamped instanceof Response) return stamped;
+      return json(await state.append(event, originOf(caller), stamped.key ?? null), 201);
     }
-    if (verb === "target" && request.method === "GET")
-      return json(await target(where.key, state, native?.view));
     if ((verb === "call" || verb === "act") && request.method === "POST")
-      return door(verb, slug, state, where.key, request, caller, native?.view);
+      return door(verb, slug, where.key, request, caller);
+    if ((verb === "find" || verb === "actions") && request.method === "GET")
+      return lookup(verb, slug, where.key, url, caller);
     if (verb === "events" && request.method === "GET") {
       const after = Number(
         url.searchParams.get("after") ?? request.headers.get("last-event-id") ?? 0,
       );
-      return sse(request, state, Number.isFinite(after) ? after : 0);
+      const load = caller.kind === "page" ? caller.load : undefined;
+      const subscribeCatalog = live.subscribeCatalog;
+      return sse(
+        request,
+        state,
+        Number.isFinite(after) ? after : 0,
+        load?.expiresAt,
+        load && subscribeCatalog
+          ? (notify) =>
+              subscribeCatalog(load.document ? { documentKey: load.document } : {}, notify)
+          : undefined,
+      );
     }
     if (request.method !== "GET")
       return problem(405, `${request.method} has no meaning on a page file`);
+    // A top-level visit to any Page document lands on the Page's Place: a Page runs only framed
+    // in the app, so no link runs one of its files outside it (review 3 finding 2).
     if (
-      request.method === "GET" &&
       request.headers.get("sec-fetch-dest") === "document" &&
-      // The native strip mounts the canonical Page beside its own control.
-      native?.view.surface !== "revit-strip" &&
-      (rest.length === 0 || (rest.length === 1 && rest[0] === "index.html"))
+      (rest.length === 0 || extname(rest.at(-1) ?? "").toLowerCase() === ".html")
     )
-      return new Response(null, {
-        status: 302,
-        headers: {
-          location: routeAddress("bind").link(
-            { page: oneName(slug), view: true, query: Object.fromEntries(url.searchParams) },
-            routeAddress("bind").read(Object.fromEntries(url.searchParams)).carry,
-          ),
-        },
-      });
+      return pagePlace(slug, where.dir, url);
     return file(
       slug,
       where.dir,
       where.key,
       rest.length ? rest : ["index.html"],
-      native?.proof ? { proof: native.proof, surface: native.view.surface } : undefined,
+      url,
+      caller,
+      fromPersonsSurface(caller, request),
     );
   }
 }
 
-export const PageDoors = Context.Service<{
-  fetch: (request: Request) => Promise<Response>;
-  observe: (web: Request, fallback: ResourceObserver) => ResourceObserver;
-}>("PageDoors");
-
-const pageDoors = (
+export const pagesRoute = (
   root: (pointer?: string | null) => PagesRoots = productPagesRoots,
   pods: (pointer?: string | null) => PodsRoots = productPodsRoots,
 ) =>
-  Layer.effect(
-    PageDoors,
+  HttpRouter.use((router) =>
     Effect.gen(function* () {
       const { address } = yield* HttpServer.HttpServer;
       const base = `http://127.0.0.1:${address._tag === "UnixPathAddress" ? 0 : address.port}`;
       const bridge = Option.getOrUndefined(yield* Effect.serviceOption(RevitBridge));
       const live: PageLive = {
+        subscribeCatalog: (scope, notify) => pageCatalog?.(notify, scope) ?? (() => {}),
         subscribeInventory:
           bridge &&
           ((notify) =>
@@ -1477,66 +1363,23 @@ const pageDoors = (
             : [],
         // Back through this host's own front door, so `/call` and `/actions` decide as for anyone.
         forward: (path, headers, body) =>
-          fetch(`${base}${path}`, {
-            method: "POST",
-            headers: { "content-type": "application/json", ...headers },
-            body: JSON.stringify(body),
-          }),
+          fetch(
+            `${base}${path}`,
+            body === undefined
+              ? { headers }
+              : {
+                  method: "POST",
+                  headers: { "content-type": "application/json", ...headers },
+                  body: JSON.stringify(body),
+                },
+          ),
       };
       const journal = yield* ActionJournalService;
       // Page requests wait for content roots without holding up host startup.
       const rootsOwner = acquireContentRoots();
       yield* Effect.addFinalizer(() => Effect.sync(rootsOwner.close));
       const handlers = new Map<string, ReturnType<typeof createPagesHandler>>();
-      const proofs = nativeViewProofs();
-      const pageReferrer = (web: Request) => {
-        const source = URL.parse(web.headers.get("referer") ?? "");
-        return source?.origin === new URL(web.url).origin ||
-          web.headers.get("sec-fetch-site") === "same-origin"
-          ? source
-          : null;
-      };
-      const admitNativeView = (
-        proof: string,
-        slug: string | undefined,
-        caller: Caller,
-        source: URL | null,
-      ) => {
-        if (
-          caller.kind !== "page" ||
-          !slug ||
-          caller.page !== pageKeyOf(slug) ||
-          source?.pathname !== `/pages/${slug}/`
-        )
-          return;
-        const view = proofs.read(proof);
-        return view?.page === caller.page && view.source === source.href ? view : undefined;
-      };
-      const nativeRefusal = (door: string) =>
-        refused({
-          code: "page.binding-not-yours",
-          door,
-          reason: "This native view could not be verified. Reopen the Revit Page.",
-        });
-      const findOpening = (scope: ReturnType<typeof readSessionScope>) =>
-        bridge ? runSdkBoundary(targetHomeDocument(bridge, scope)) : undefined;
-      const ready = async (pointer: string | null | undefined) => {
-        if (root !== productPagesRoots && pods !== productPodsRoots) return;
-        await contentRootsReady(pointer);
-        if (!contentHomes().some((home) => home.tier === "user"))
-          throw new ContentHomeUnavailable();
-      };
-      const pagesFor = (pointer: string | null | undefined, podRoots: PodsRoots) => {
-        const roots = root(pointer);
-        const key = JSON.stringify([roots, podRoots]);
-        let pages = handlers.get(key);
-        if (!pages) {
-          pages = createPagesHandler(roots, podRoots, live, journal, undefined, pointer);
-          handlers.set(key, pages);
-        }
-        return pages;
-      };
-      const fetchPage = async (request: Request) => {
+      const handler = HttpEffect.fromWebHandler(async (request) => {
         let podRoots = pods();
         let expired = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1555,204 +1398,51 @@ const pageDoors = (
           }, packageDiscoveryTimeoutMs);
         });
         const resolvePage = async () => {
-          const scope = readSessionScope(Object.fromEntries(request.headers));
-          const url = new URL(request.url);
-          const route = matchPeRoute(request.method, url.pathname);
-          const proof = request.headers.get(nativeViewHeader);
-          const slug = /^\/pages\/([^/]+)\/$/.exec(url.pathname)?.[1];
-          const page = slug && pageKeyOf(slug);
+          const headerScope = readSessionScope(Object.fromEntries(request.headers));
+          // The request's document picks its project home: its own headers, else a Page's load,
+          // else the address a Page document request opens.
           const caller = currentCaller();
-          const claim = nativeViewClaim(proof);
-          if (claim) {
-            if (
-              !page ||
-              request.method !== "GET" ||
-              caller.kind !== "human" ||
-              caller.via !== "cli" ||
-              !scope.bridgeSessionId
-            )
-              return nativeRefusal(url.pathname);
-            const { documentKey: key, documentFence: fence, bridgeSessionId: session } = scope;
-            const opened = key && fence ? await findOpening(scope) : undefined;
-            if (
-              (key && !opened) ||
-              (!key &&
-                !(await live.sessions()).some((candidate) => candidate.session === session)) ||
-              (url.searchParams.has("target") && url.searchParams.get("target") !== key) ||
-              (url.searchParams.has("session") && url.searchParams.get("session") !== session)
-            )
-              return nativeRefusal(url.pathname);
-            const pointer = opened?.document.projectHome ?? null;
-            if (
-              claim.surface === "revit-strip" &&
-              (await readRibbonTier(claim.tier, pointer)).page?.key !== page
-            )
-              return nativeRefusal(url.pathname);
-            return Response.json(
-              {
-                proof: proofs.issue({
-                  page,
-                  source: claim.origin + url.pathname + url.search,
-                  session,
-                  pointer,
-                  opening: key && fence ? { key: documentKeySchema.parse(key), fence } : null,
-                  ...(claim.surface === "revit-strip"
-                    ? { surface: claim.surface, tier: claim.tier }
-                    : { surface: claim.surface }),
-                }),
-              },
-              { headers: { "cache-control": "no-store" } },
-            );
-          }
-          let native: NativeRequest | undefined;
-          if (proof !== null) {
-            if (route && ["page.target", "page.call", "page.act"].includes(route.id)) {
-              const view = admitNativeView(proof, route.params.slug, caller, pageReferrer(request));
-              if (view) native = { view };
-            } else if (page && request.method === "GET") {
-              const view = proofs.read(proof);
-              const dest = request.headers.get("sec-fetch-dest");
-              const origin =
-                view?.surface === "revit-pane" ? pageReferrer(request)?.origin : url.origin;
-              if (
-                view?.page === page &&
-                origin &&
-                view.source === origin + url.pathname + url.search &&
-                dest === (view.surface === "revit-strip" ? "document" : "iframe")
-              ) {
-                const current = resolveContent(view, await live.sessions());
-                if (
-                  current.kind === "resolved" ||
-                  (!view.opening && current.kind === "choose" && current.reason === "missing")
-                )
-                  native = { view, proof };
-              }
+          const named = documentKeySchema.safeParse(
+            caller.kind === "page"
+              ? caller.load?.document
+              : new URL(request.url).searchParams.get("target"),
+          ).data;
+          const scope =
+            headerScope.documentKey || !named
+              ? headerScope
+              : { ...headerScope, documentKey: named };
+          const { pointer } = bridge ? await runSdkBoundary(targetHomes(bridge, scope)) : {};
+          if (root === productPagesRoots || pods === productPodsRoots) {
+            await contentRootsReady(pointer);
+            if (!contentHomes().some((home) => home.tier === "user")) {
+              const error = new ContentHomeUnavailable();
+              return json(
+                { code: error.code, error: error.message, message: error.message },
+                error.status,
+              );
             }
-            if (!native) return nativeRefusal(url.pathname);
-          }
-          const view = native?.view;
-          // A browser follows the document-scoped Page URL without RPC headers. Its own assets
-          // and Page doors inherit that content scope from the same Page's referrer.
-          const referrer = URL.parse(request.headers.get("referer") ?? "");
-          const pagePath = /^\/pages\/[^/]+/.exec(url.pathname)?.[0];
-          const samePage =
-            referrer?.origin === url.origin &&
-            pagePath &&
-            referrer.pathname.startsWith(`${pagePath}/`);
-          const query = url.searchParams.has("target")
-            ? url.searchParams
-            : samePage
-              ? referrer.searchParams
-              : null;
-          const documentKey = documentKeySchema.safeParse(query?.get("target")).data;
-          const selected =
-            scope.documentKey || !documentKey
-              ? scope
-              : {
-                  ...scope,
-                  documentKey,
-                  bridgeSessionId: scope.bridgeSessionId ?? query?.get("session") ?? undefined,
-                };
-          const opened = view ? undefined : await findOpening(selected);
-          const pointer = view ? view.pointer : opened?.document.projectHome;
-          try {
-            await ready(pointer);
-          } catch (error) {
-            if (!(error instanceof ContentHomeUnavailable)) throw error;
-            return json(
-              { code: error.code, error: error.message, message: error.message },
-              error.status,
-            );
           }
           if (expired) return timeout;
+          const roots = root(pointer);
           podRoots = pods(pointer);
-          const pageHandler = pagesFor(pointer, podRoots);
-          const answer = (input: Request) => pageHandler(input, discoveryWait, native);
-          return route ? servePeRoute(request, answer) : answer(request);
+          const key = JSON.stringify([roots, podRoots]);
+          let pages = handlers.get(key);
+          if (!pages) {
+            pages = createPagesHandler(roots, podRoots, live, journal, undefined, pointer);
+            handlers.set(key, pages);
+          }
+          const pageHandler = pages;
+          const answer = (input: Request) => pageHandler(input, discoveryWait);
+          return matchPeRoute(request.method, new URL(request.url).pathname)
+            ? servePeRoute(request, answer)
+            : answer(request);
         };
         try {
           return await Promise.race([resolvePage(), timeout]);
         } finally {
           clearTimeout(timer);
         }
-      };
-      const observe = (web: Request, fallback: ResourceObserver): ResourceObserver => {
-        const streamCaller = currentCaller();
-        return (request, publish, after, subscription) => {
-          if (request.kind !== "page-target") return fallback(request, publish, after);
-          // Bind can change routes while its tab keeps the same connection.
-          const sourceRequest = subscription ?? web;
-          const caller = subscription ? currentCaller() : streamCaller;
-          const referrer = pageReferrer(sourceRequest);
-          const proof = new URL(sourceRequest.url).searchParams.get(nativeViewQuery);
-          const { slug } = request;
-          const admitted = (async (): Promise<TargetContent | undefined> => {
-            if (proof !== null) {
-              const view = admitNativeView(proof, slug, caller, referrer);
-              if (!view)
-                throw Error("This native view could not be verified. Reopen the Revit Page.");
-              return view;
-            }
-            const bind = routeAddress("bind");
-            const binding =
-              caller.kind === "human" && referrer?.pathname === bind.path
-                ? bind.read(Object.fromEntries(referrer.searchParams)).page
-                : null;
-            if (caller.kind === "page" && (caller.page !== pageKeyOf(slug) || !referrer))
-              throw Error("A Page can follow only its own target.");
-            const query =
-              caller.kind === "page"
-                ? referrer?.searchParams
-                : binding && nameOf(binding.page) === slug
-                  ? new URLSearchParams(binding.query)
-                  : null;
-            const target = query?.get("target") ?? null;
-            const session = target === null ? null : (query?.get("session") ?? null);
-            if (
-              request.opening &&
-              (!binding ||
-                !query ||
-                request.opening.target !== target ||
-                request.opening.session !== session)
-            )
-              throw Error("The Page subscription does not match the current Bind opening.");
-            if (target === null) return;
-            const key = documentKeySchema.parse(target);
-            const match = await findOpening({
-              documentKey: key,
-              bridgeSessionId: session ?? undefined,
-            });
-            if (!match?.document.fence) throw Error("The Page's document opening is unavailable.");
-            return {
-              opening: { key, fence: match.document.fence },
-              session: match.sessionId,
-              pointer: match.document.projectHome ?? null,
-            };
-          })();
-          return followPageTarget(
-            async () => {
-              const content = await admitted;
-              const pointer = content?.pointer;
-              await ready(pointer);
-              return pagesFor(pointer, pods(pointer)).targetReader(slug, content);
-            },
-            (result) => publish(resourceSnapshot(readingKey(request), result)),
-          );
-        };
-      };
-      return PageDoors.of({ fetch: fetchPage, observe });
-    }),
-  );
-
-export const pageDoorsLive = pageDoors();
-export const pagesRoute = (
-  root: (pointer?: string | null) => PagesRoots = productPagesRoots,
-  pods: (pointer?: string | null) => PodsRoots = productPodsRoots,
-) =>
-  HttpRouter.use((router) =>
-    Effect.gen(function* () {
-      const pages = yield* PageDoors;
-      const handler = HttpEffect.fromWebHandler(pages.fetch);
+      });
       // One registration claims the bare `/pages` too (a second `add` is refused at boot; see captures).
       const files = requireHostMount("*", "/pages/*", "File");
       yield* router.add(files.method, files.path, handler);
@@ -1768,10 +1458,4 @@ export const pagesRoute = (
         yield* router.add(declared.method, declared.path, handler);
       }
     }),
-  ).pipe(
-    Layer.provide(
-      root === productPagesRoots && pods === productPodsRoots
-        ? pageDoorsLive
-        : pageDoors(root, pods),
-    ),
   );

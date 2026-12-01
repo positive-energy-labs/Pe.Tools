@@ -22,8 +22,7 @@ test.each(["find", "response-body"])(
       setTimeout: (ok: () => void) => (ok(), 1),
       clearTimeout() {},
       __client: {
-        response: async (route: string) => {
-          if (route === "page.target") return Response.json({ resolution: { kind: "choose" } });
+        response: async () => {
           if (++attempts === 1) {
             if (door === "find") throw new TypeError("Failed to fetch");
             return new Response(

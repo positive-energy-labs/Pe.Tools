@@ -38,7 +38,7 @@ function VoltageDrop() {
   const assertTarget = async () => {
     const target = await api.target(); setBound(target);
     const read = api.getState().reading?.act;
-    if (!api.sameDocumentAct(read, await api.documentAct())) throw new Error('The binding changed since this circuit reading. Read circuits again before acting.');
+    if (!api.sameDocumentAct(read, await api.documentAct())) throw new Error('The document changed since this circuit reading. Read circuits again before acting.');
     return { target, expectedDocument: read };
   };
   const refresh = async () => {
@@ -46,17 +46,17 @@ function VoltageDrop() {
     if (!panelNames.length) throw new Error('Enter at least one panel name before reading circuits.');
     const target = await api.target(); setBound(target);
     const expectedDocument = await api.documentAct();
-    if (target.key !== expectedDocument.key) throw new Error('The binding changed. Read circuits again.');
+    if (target.key !== expectedDocument.key) throw new Error('The document changed. Read circuits again.');
     const catalog = await api.read('revit.catalog.electrical-circuits.roster', { filter: { panelNames } }, expectedDocument);
     const values = await api.do('script:@snowdon-circuits/src/Census.cs', { permissionMode: 'ReadOnly', timeoutSeconds: 60 }, expectedDocument);
     if (!values || values.error) throw new Error(values?.error || 'Circuit census returned no data.');
     const current = await api.documentAct();
-    if (!api.sameDocumentAct(current, expectedDocument)) throw new Error('The binding changed during the reading. Read circuits again.');
+    if (!api.sameDocumentAct(current, expectedDocument)) throw new Error('The document changed during the reading. Read circuits again.');
     await fire({ type: 'reading', reading: { v: SCHEMA_VERSION, panelNames, source: 'revit.catalog.electrical-circuits.roster + script:@snowdon-circuits/src/Census.cs', at: Date.now(), document: target, act: expectedDocument, copyOnly: values.copyOnly, total: values.total, rows: adaptCircuits(catalog, values), issues: catalog.issues || [] } });
   };
   const assertCopy = async () => {
     const { target, expectedDocument } = await assertTarget();
-    if (!/copy|sandbox/i.test(target.title || '') || api.getState().reading?.copyOnly !== true) throw new Error('Wire changes are refused outside a disposable copy. Open a model whose title includes copy or sandbox, bind it, then read circuits.');
+    if (!/copy|sandbox/i.test(target.title || '') || api.getState().reading?.copyOnly !== true) throw new Error('Wire changes are refused outside a disposable copy. Open a model whose title includes copy or sandbox, open this Page on it, then read circuits.');
     return expectedDocument;
   };
   const show = async row => {
@@ -108,7 +108,7 @@ function VoltageDrop() {
     const image = { url, sha: (url.match(/([a-f0-9]{64})/i) || [])[1] || null, at: Date.now(), viewId: lens.viewId, viewName: lens.viewName, registration: response.registration || null };
     const current = await api.documentAct();
     const read = api.getState().reading.document;
-    if (!api.sameDocumentAct(current, expectedDocument)) throw new Error('The binding changed while capturing. Capture the circuit again.');
+    if (!api.sameDocumentAct(current, expectedDocument)) throw new Error('The document changed while capturing. Capture the circuit again.');
     const captured = { ...image, document: read, circuitId: selected.id, panel: selected.panel, number: selected.number };
     setPicture(captured); api.onCapture?.(captured);
   });

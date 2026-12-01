@@ -16,7 +16,7 @@ import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
 // Literal globs mirror routeFolderCandidates in ts/apps/web/route-startup.ts.
 const declarations = import.meta.glob<{
   module: TypedRoute;
-  router?: { dock?: { floor: number } };
+  router?: { dock?: Dock };
 }>(
   [
     "../*/route.ts",
@@ -39,11 +39,18 @@ const closures = import.meta.glob<unknown>(
   },
 );
 
+/** The dock holds its route's one shown pane at `floor`, opens at `size` and grows toward `upTo` (px). */
+interface Dock {
+  readonly floor: number;
+  readonly size: number;
+  readonly upTo: number;
+}
+
 export interface WebRoute {
   readonly key: string;
   readonly module: TypedRoute;
-  /** The dock draws this route at this floor (px); its address renders nothing. */
-  readonly dock: { readonly floor: number } | null;
+  /** The dock draws this route; its address renders nothing. */
+  readonly dock: Dock | null;
   /** The Work fingerprint this build mounts the route under: its builtin closure's. */
   readonly fingerprint: RouteFingerprint;
 }

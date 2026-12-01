@@ -1,3 +1,4 @@
+import { mintPageLoad, OPAQUE_ORIGIN, PAGE_LOAD_HEADER } from "../src/control.ts";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -70,17 +71,17 @@ afterEach(async () => {
 });
 
 test("RHVAC launch requires journaled action admission for authenticated callers", async () => {
+  // A Page's own request (ADR 0062): an opaque origin carrying the load its document holds.
   const page = {
-    origin: server.base,
-    "sec-fetch-site": "same-origin",
-    referer: `${server.base}/pages/refusals/`,
+    origin: OPAQUE_ORIGIN,
+    "sec-fetch-site": "cross-site",
+    [PAGE_LOAD_HEADER]: mintPageLoad("page:@pages/refusals", null),
     ...serviceHeaders(),
   };
   for (const headers of [
     contextHeaders(),
     pea(),
     contextHeaders({ kind: "external-mcp", label: "unpaired" }),
-    page,
   ]) {
     const response = await post(
       "/call",
@@ -93,6 +94,14 @@ test("RHVAC launch requires journaled action admission for authenticated callers
       notDispatched: true,
     });
   }
+  // A Page's load names it only under its own Page's paths (ADR 0062 rule 3); raw /call refuses it.
+  const fromPage = await post(
+    "/call",
+    { key: "rhvac.launch", request: { path: "test.r10" } },
+    page,
+  );
+  expect(fromPage.status).toBe(403);
+  expect(await fromPage.text()).toContain('"page.use-page-door"');
   const anonymous = await post("/call", { key: "rhvac.launch", request: { path: "test.r10" } });
   expect(anonymous.status).toBe(403);
 });

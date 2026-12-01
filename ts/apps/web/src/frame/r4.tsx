@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GraduationCap, Settings2 } from "lucide-react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { pane, routeAddress, split } from "@pe/agent-contracts";
+import { routeAddress } from "@pe/agent-contracts";
 import { GraphLayoutView } from "@pe/kit";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { Scroll } from "@pe/kit/lang/scroll";
@@ -17,7 +17,6 @@ import { leasedRoute } from "#/shell/builtin-contributions";
 import { admittedRouterAddress } from "#/shell/typed-address";
 import { RetainedRoutes, useShellNavigation } from "#/shell/kernel-root";
 import { ShellLineScope, useShellLine } from "#/shell/line-scope";
-import { routeRegistry } from "#/route/registry";
 import { publicRoutes } from "#/route/route-discovery";
 import { noRunningRevit } from "#/machine/model";
 import { useMachineSlice } from "#/machine/use-machine";
@@ -36,27 +35,10 @@ import { SentenceLine } from "./line-sentence";
 import { Desk, DeskStateContext, useDeskState } from "./desk/desk";
 import { RegisterFind } from "./find";
 import { TrayChrome } from "#/navigation/window-chrome";
+import { SHEETS } from "./sheets";
 import "./frame.css";
 import "./r4.css";
 
-const peaFloor = Object.values(routeRegistry).find((row) => row.dock)?.dock?.floor;
-if (peaFloor === undefined) throw Error("The shell requires a registered Pea dock");
-const SHEETS = split(
-  "route-dock",
-  {
-    axis: "h",
-    sized: "end",
-    size: 380,
-    minSize: peaFloor,
-    minOtherSize: 420,
-    rails: {
-      start: { title: "tools", collapseBelow: 420 },
-      end: { title: "pea", collapseBelow: peaFloor },
-    },
-  },
-  pane("end"),
-  pane("start"),
-);
 const PANES = {
   end: { label: "tools", purpose: "Retained tool routes", draws: [], verbs: [] },
   start: { label: "pea", purpose: "Conversation", draws: [], verbs: [] },

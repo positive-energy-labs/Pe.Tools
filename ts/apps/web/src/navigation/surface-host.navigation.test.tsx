@@ -21,19 +21,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("Bind hydrates with the browser shell until the native host confirms the mounted Page", async () => {
+test("A Page's Place hydrates with the browser shell until the native host confirms the mounted Page", async () => {
   function Shell() {
     return <output>{useSurfaceHost().surface}</output>;
   }
   const root = createRootRoute();
-  const bind = createRoute({ getParentRoute: () => root, path: "bind" });
-  const href = routeAddress("bind").link({
-    page: oneName("toolbar-journey--mine"),
-    view: true,
-    query: { target: "project:mine", session: "session-mine" },
-  });
+  const place = createRoute({ getParentRoute: () => root, path: "page" });
+  const href = routeAddress("page").link(
+    { page: oneName("toolbar-journey--mine"), query: {} },
+    { target: "project:mine" },
+  );
   const router = createRouter({
-    routeTree: root.addChildren([bind]),
+    routeTree: root.addChildren([place]),
     history: createMemoryHistory({ initialEntries: [href] }),
   });
   await router.load();
@@ -71,7 +70,7 @@ test("Bind hydrates with the browser shell until the native host confirms the mo
     expect(container.textContent).toBe("web");
     const frame = document.createElement("iframe");
     frame.dataset.pageViewer = "";
-    frame.src = "/pages/toolbar-journey--mine/?target=project%3Amine&session=session-mine";
+    frame.src = "/pages/toolbar-journey--mine/?target=project%3Amine";
     document.body.append(frame);
     try {
       const doc = frame.contentDocument!;

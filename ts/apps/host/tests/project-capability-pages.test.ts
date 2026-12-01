@@ -82,8 +82,12 @@ test.each([false, true])(
           free.capabilities.some((row: { key: string }) => row.key === "page:@pages/project-page"),
         ).toBe(false);
       }
-      const query = new URLSearchParams({ target: key, session: "fixture" });
-      const scoped = await fetch(`${host.base}/pe/capabilities?${query}`, { headers });
+      const scoped = await fetch(
+        `${host.base}/pe/capabilities?${new URLSearchParams({ target: key, session: "fixture" })}`,
+        { headers },
+      );
+      // A Page's address names its document, never a session (ADR 0062).
+      const query = new URLSearchParams({ target: key });
       expect(scoped.status, await scoped.clone().text()).toBe(200);
       const value = await scoped.json();
       expect(value.capabilities, JSON.stringify(value)).toContainEqual(
@@ -102,18 +106,17 @@ test.each([false, true])(
       const page = await fetch(href, { headers: { "x-pe-context": host.terminal } });
       expect(page.status).toBe(200);
       expect(await page.text()).toContain("<title>Project report</title>");
-      const asset = await fetch(new URL("details.txt", href), {
-        headers: {
-          "x-pe-context": host.terminal,
-          referer: href,
-        },
+      // A Page's request names its document by its load or `?target=` (ADR 0062), never by a referrer.
+      const asset = await fetch(`${host.base}/pages/project-pod--report/details.txt?${query}`, {
+        headers: { "x-pe-context": host.terminal },
       });
       expect(asset.status).toBe(200);
       expect(await asset.text()).toBe("Project Page asset");
-      const foreign = href.replace("session=fixture", "session=foreign");
+      const elsewhere = new URLSearchParams({ target: fixtureDocumentKey("foreign/doc") });
+      const foreign = `${host.base}/pages/project-pod--report/?${elsewhere}`;
       expect((await fetch(foreign)).status).toBe(404);
       expect(
-        (await fetch(new URL("details.txt", foreign), { headers: { referer: foreign } })).status,
+        (await fetch(`${host.base}/pages/project-pod--report/details.txt?${elsewhere}`)).status,
       ).toBe(404);
       const free = await (
         await fetch(`${host.base}/pe/capabilities`, { headers: { "x-pe-context": host.terminal } })
@@ -285,7 +288,7 @@ test("the live HTTP catalog serves Page, Pod script and Revit command icons", as
   }
 }, 30_000);
 
-test("an unbound Page catalog does no native work and an exact pin reads only its document", async () => {
+test("a Page catalog with no document does no native work and a scoped read reads only its document", async () => {
   const key = fixtureDocumentKey("fixture/active");
   const otherKey = fixtureDocumentKey("fixture/other");
   const fence = fixtureFence({ openId: "active" });
@@ -350,9 +353,6 @@ test("an unbound Page catalog does no native work and an exact pin reads only it
       expect(reply.status, await reply.clone().text()).toBe(200);
       return reply.json();
     };
-    expect(await get("/pages/carriage/target")).toMatchObject({
-      resolution: { kind: "choose", reason: "missing" },
-    });
     for (const filter of [
       new URLSearchParams(),
       new URLSearchParams({ session }),
@@ -383,18 +383,7 @@ test("an unbound Page catalog does no native work and an exact pin reads only it
         },
       });
     }
-    const pin = await fetch(host.base + "/pe/pages/carriage/binding", {
-      method: "PUT",
-      headers: { "x-pe-context": host.terminal, "content-type": "application/json" },
-      body: JSON.stringify({ kind: "pinned", key }),
-    });
-    expect(pin.status, await pin.clone().text()).toBe(200);
-    const { resolution } = await get("/pages/carriage/target");
-    expect(resolution).toMatchObject({
-      kind: "resolved",
-      target: { kind: "document", key, session, fence },
-    });
-    const scopeUrl = `/pe/capabilities?${new URLSearchParams({ target: resolution.target.key, session: resolution.target.session })}`;
+    const scopeUrl = `/pe/capabilities?${new URLSearchParams({ target: key, session })}`;
     const scoped = await get(scopeUrl);
     expect(scoped.capabilities).toContainEqual(expect.objectContaining({ key: "revit:ID_WALL" }));
     expect(read).toHaveBeenCalledTimes(1);

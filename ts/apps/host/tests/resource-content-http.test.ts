@@ -422,7 +422,7 @@ test("a catalog read during startup settles current: other owners' content is no
     kind: "page" as const,
     icon: { glyph: "PanelTop" },
     title: "Shipped",
-    description: "Page shared state and binding.",
+    description: "Page shared state.",
     needs: "nothing" as const,
     effect: "query" as const,
     mutates: false,
@@ -640,7 +640,7 @@ test("inventory HTTP version ignores a new equal bridge observation, but fences 
     change: "none" | "document" | "incarnation" = "none";
   const bodies: unknown[] = [];
   // The inventory's owner is HostSessionInventory (a138a6e1), for a graph read as for the stream: the
-  // resource adapter refuses it ("Host does not own 'inventory'", gate c80e644a /bind), so it is never asked.
+  // resource adapter refuses it ("Host does not own 'inventory'"), so it is never asked.
   const http = await surface(hostResourceObserver(), () => {
     const n = ++samples;
     const view = sessionView({

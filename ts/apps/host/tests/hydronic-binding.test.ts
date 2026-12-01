@@ -96,5 +96,5 @@ test.each([
   expect(apply).toBeTruthy();
   await apply.props.onClick();
   expect(pe.diff).not.toHaveBeenCalled();
-  expect(JSON.stringify(tree)).toContain("Binding changed. Read again before applying.");
+  expect(JSON.stringify(tree)).toContain("The document changed. Read again before applying.");
 });

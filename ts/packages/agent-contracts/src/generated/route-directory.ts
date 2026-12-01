@@ -2,30 +2,6 @@
 import type { RouteDirectory } from "../route-graph.ts";
 export const routeDirectory: readonly {key: string; product?: string; directory: RouteDirectory}[] = [
   {
-    "key": "bind",
-    "directory": {
-      "label": "Document",
-      "icon": "Link2",
-      "exposure": "Main",
-      "surfaces": {
-        "web": "full",
-        "pwa": "full",
-        "tray": false
-      },
-      "aliases": [
-        "document",
-        "binding"
-      ],
-      "runtimeNeed": "Host document bindings",
-      "listed": false,
-      "satellites": [],
-      "path": "/bind",
-      "title": "Bind",
-      "category": "Start / open work",
-      "blurb": "Bind a Page to a document"
-    }
-  },
-  {
     "key": "chat",
     "directory": {
       "label": "Workbench",
@@ -273,6 +249,30 @@ export const routeDirectory: readonly {key: string; product?: string; directory:
       "title": "Ops",
       "category": "Explore / maintain",
       "blurb": "Inspect catalog operations and original action receipts"
+    }
+  },
+  {
+    "key": "page",
+    "directory": {
+      "label": "Page",
+      "icon": "PanelsTopLeft",
+      "exposure": "Main",
+      "surfaces": {
+        "web": "full",
+        "pwa": "full",
+        "tray": false
+      },
+      "aliases": [
+        "pages",
+        "page"
+      ],
+      "runtimeNeed": "Host; a document when the Page declares one",
+      "listed": false,
+      "satellites": [],
+      "path": "/page",
+      "title": "Page",
+      "category": "Start / open work",
+      "blurb": "Open a Page on a document"
     }
   },
   {

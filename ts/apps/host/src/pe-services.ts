@@ -28,7 +28,7 @@ import {
 import { threadPresenceSchema, type ThreadPresence } from "@pe/host-contracts/pe-api";
 import { matchPeRoute } from "@pe/mcps/product-catalog";
 import { createCapabilityCatalogSource, createRouteRegistrations } from "@pe/mcps";
-import { Effect, FiberSet, Option } from "effect";
+import { Effect, FiberSet } from "effect";
 import { readBridge } from "./bridge.ts";
 import { projectRevitCommandRows } from "./revit-command-rows.ts";
 import { existsSync, unwatchFile, watchFile } from "node:fs";
@@ -46,7 +46,7 @@ import { hostMachineFace, machineForRead, type MachineOptions, machineSources } 
 
 import { readWorkCensus, type NavigationSources } from "./navigation.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
-import { PageDoors } from "./pages-route.ts";
+import { bindPageCatalog } from "./pages-route.ts";
 import { bindPackageLifecycle } from "./package-lifecycle.ts";
 import { bindPackageScanLogger, packageScanLog } from "./packages.ts";
 import { resolvePodActScript } from "./operation-script.ts";
@@ -71,6 +71,7 @@ import { admitCrossing, callerThread, currentCaller } from "./control.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import {
   isActiveRun,
+  sessionLaneEngine,
   SessionRef,
   SendInput,
   type SessionRow,
@@ -108,7 +109,6 @@ function* hostPeRoutes(
   );
   yield* Effect.addFinalizer(() => Effect.promise(flushPackageScanLog));
   const journal = yield* ActionJournalService;
-  const pages = Option.getOrUndefined(yield* Effect.serviceOption(PageDoors));
   const marks = yield* HostDocumentMarks;
   const pictures = yield* PictureCaptureStore;
   const inputContext = yield* Effect.serviceOption(HostInputContext);
@@ -588,6 +588,8 @@ function* hostPeRoutes(
   contributionChanged = () => {
     contributionPublication = catalog.changed({ kind: "content" });
   };
+  // A Page's own event stream carries its document's catalog changes (pe.followCatalog).
+  bindPageCatalog(catalog.observe);
   if (bridge)
     yield* Effect.acquireRelease(
       Effect.sync(() =>
@@ -671,7 +673,6 @@ function* hostPeRoutes(
       await content.settled();
       return content.member(key, hash);
     },
-    observePageTarget: pages?.observe,
     observeHostResource: (request, publish, after) =>
       observeEngine(engine, request, publish) ??
       (request.kind === "thread-pointers"
@@ -688,12 +689,13 @@ function* hostPeRoutes(
     telemetry,
     reportContext: (thread) => {
       const view = sessionViews.get(decodeSession(thread));
-      return view
+      const provider = view ? sessionLaneEngine(view.model.lane) : undefined;
+      return view && provider
         ? {
             turnId:
               view.runs.findLast(({ phase }) => ["starting", "running", "waiting"].includes(phase))
                 ?.ref.turn ?? null,
-            provider: view.model.provider,
+            provider,
             model: view.model.model,
           }
         : null;

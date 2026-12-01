@@ -14,7 +14,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-// Mutants: drop the dispatched document key; bypass the no-target refusal; infer the thread binding;
+// Mutants: drop the dispatched document key; bypass the no-target refusal; infer a Page's target;
 // drop receiptTarget's key. Each must fail through the actual Pea door, not a resolver helper.
 test.each(["read", "do"])(
   "%s names the non-active lifetime in the request and receipt, and requires an explicit key",

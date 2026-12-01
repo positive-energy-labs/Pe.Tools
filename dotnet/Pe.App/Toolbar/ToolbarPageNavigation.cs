@@ -3,7 +3,7 @@ using Newtonsoft.Json.Linq;
 using System.IO;
 using System.Net;
 using System.Text.RegularExpressions;
-using Bind = Pe.App.Host.PeRoutes.Bind;
+using PagePlace = Pe.App.Host.PeRoutes.Page;
 
 namespace Pe.App.Toolbar;
 
@@ -46,28 +46,29 @@ internal static class ToolbarPageNavigation {
         // The Host can redirect SPA requests to its dev frontend on another loopback port.
         (source.Port == destination.Port || (source.IsLoopback && MatchesOrigin(redirectedFrom, destination))) &&
         (source.PathAndQuery == destination.PathAndQuery && source.Fragment == destination.Fragment ||
-         (MatchesOrigin(redirectedFrom, destination) && MatchesBindPage(source, destination)));
+         (MatchesOrigin(redirectedFrom, destination) && MatchesPagePlace(source, destination)));
 
     internal static bool MatchesPaneFrame(Uri shell, Uri frame) =>
-        MatchesOrigin(shell, frame) && MatchesBindPage(shell, frame);
+        MatchesOrigin(shell, frame) && MatchesPagePlace(shell, frame);
 
     internal static bool IsMountedPaneFrame(Uri frame, string proof, ulong version, ulong current, JObject? mounted) =>
         version == current && (string?)mounted?["proof"] == proof &&
         Uri.TryCreate((string?)mounted?["source"], UriKind.Absolute, out var source) &&
         MatchesOrigin(source, frame) && source.PathAndQuery == frame.PathAndQuery;
 
-    private static bool MatchesBindPage(Uri source, Uri destination) {
-        if (source.AbsolutePath != Bind.Path || !IsCanonicalPage(destination) || source.Fragment != destination.Fragment ||
+    private static bool MatchesPagePlace(Uri source, Uri destination) {
+        if (source.AbsolutePath != PagePlace.Path || !IsCanonicalPage(destination) || source.Fragment != destination.Fragment ||
             ReadQuery(source) is not { } shell || ReadQuery(destination) is not { } expected) return false;
         var slug = destination.AbsolutePath["/pages/".Length..^1];
-        // Hosted Page slugs are single portable segments. Bind encodes one name subject and the iframe query.
-        if (shell.GetValueOrDefault(Bind.Keys.Page) != $$"""{"kind":"ids","ids":["name:[\"{{slug}}\"]"]}""" ||
-            shell.GetValueOrDefault(Bind.Keys.View) != "true" ||
-            shell.GetValueOrDefault(Bind.Keys.Fragment) is not (null or "\"\"") ||
+        // Hosted Page slugs are single portable segments. A Page's Place (ADR 0062) names one Page subject and the
+        // document it opens on, never a session; the rest of the Page's query rides its frame query.
+        if (shell.GetValueOrDefault(PagePlace.Keys.Page) != $$"""{"kind":"ids","ids":["name:[\"{{slug}}\"]"]}""" ||
+            shell.GetValueOrDefault(PagePlace.Keys.Fragment) is not (null or "\"\"") ||
             shell.GetValueOrDefault("target") != expected.GetValueOrDefault("target") ||
             shell.ContainsKey("session")) return false;
+        expected.Remove("target");
         try {
-            var encoded = shell.GetValueOrDefault(Bind.Keys.Query) ?? "{}";
+            var encoded = shell.GetValueOrDefault(PagePlace.Keys.Query) ?? "{}";
             if (!FrameQuery.IsMatch(encoded)) return false;
             using var reader = new JsonTextReader(new StringReader(encoded)) { DateParseHandling = DateParseHandling.None };
             var query = JObject.Load(reader, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });

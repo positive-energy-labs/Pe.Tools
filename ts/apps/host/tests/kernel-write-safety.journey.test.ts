@@ -1,7 +1,7 @@
 import { recordRead } from "../src/read-fences.ts";
 import { selectedAct } from "./bridge-fixture.ts";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
-import { regionCode, roomsWork } from "@pe/rooms-contract/product";
+import { roomsWork } from "@pe/rooms-contract/product";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
@@ -23,12 +23,11 @@ import {
 } from "@pe/agent-contracts";
 import { tools } from "@pe/mcps/product-actions";
 import { fixtureNative } from "./fixture-native.ts";
-import { nativeRecordings, nativeRecordingRequest } from "./native-recordings.ts";
+import { nativeRecordings } from "./native-recordings.ts";
 import { testRegistry } from "./effect-test.ts";
 import { bindControl } from "../src/control.ts";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { nativeFixture } from "./fans/fans-native.fixture.ts";
-import { withRoomsSheet } from "@pe/rooms-host/tests/rooms-sheet";
 import { pagesRoute } from "../src/pages-route.ts";
 import { createPeRoutes, peCoreRoutes } from "../src/pe-routes.ts";
 import { opsCatalogRoute } from "../src/ops-catalog.ts";
@@ -157,17 +156,6 @@ async function fixture(withPage = false) {
     submit,
     apply,
     send: (body: unknown, actor: Caller = caller) => post(body, actor),
-    async bindPage(bound = true, actor?: Caller) {
-      const response = await post.request(
-        new Request("http://host/pe/pages/probe/binding", {
-          method: "PUT",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(bound ? { kind: "pinned", key: selectedAct.key } : { kind: "none" }),
-        }),
-        actor,
-      );
-      expect(response.status, await response.clone().text()).toBe(200);
-    },
     pageAct(key: string, input: unknown, id: string, mode?: "full") {
       return post.request(
         new Request("http://host/pages/probe/act", {
@@ -249,114 +237,38 @@ test("R1 a fresh Work handle with identical native intent cannot redeem an older
   }
 });
 
-test("a released Page pin can run a declared ReadOnly full script but cannot write", async () => {
+test("R8 a Page keeps its caller through suspended preparation", async () => {
   const f = await fixture(true);
-  const pod = join(productPodsRootPath(), "release-probe");
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   try {
-    await mkdir(pod, { recursive: true });
-    await writeFile(
-      join(pod, "pod.json"),
-      JSON.stringify({
-        id: "release-probe",
-        entrypoints: [
-          { sourcePath: "Read.csx", mode: "ReadOnly" },
-          { sourcePath: "Write.csx", mode: "WriteTransaction" },
-        ],
-      }),
-    );
-    await writeFile(join(pod, "Read.csx"), "Result(1);");
-    await writeFile(join(pod, "Write.csx"), "Result(2);");
-    f.native.select("retained-script-Succeeded", "retained-host-ops-catalog");
-    f.native.reportTouched("scripting.execute", { kind: "none" });
-    bindControl({ acquired: () => "script-acquisition" });
-    await f.bindPage(true, f.caller);
-    bindControl({ acquired: () => null });
+    const plan = await f.page("parameter-links.apply.plan");
+    expect(await f.native.journal.wait(plan.id)).toMatchObject({
+      state: "succeeded",
+      caller: { kind: "page" },
+    });
+    let held = false;
+    f.native.onRequest(async (key) => {
+      if (key === "revit.detail.parameter-links") {
+        held = true;
+        await hold;
+      }
+    });
     const id = crypto.randomUUID();
-    const read = await f.pageAct("script:@release-probe/Read.csx", {}, id, "full");
-    const answer = await read.json();
-    expect(answer, JSON.stringify(answer)).toMatchObject({
-      kind: "executed",
-      result: {
-        kind: "receipt",
-        receipt: {
-          id,
-          state: "succeeded",
-          basis: null,
-          effects: [],
-          caller: { kind: "page", page: "page:@pages/probe" },
-          target: { kind: "document", ...selectedAct },
-          input: { permissionMode: "ReadOnly" },
-        },
-      },
-    });
-    const refusedId = crypto.randomUUID();
-    const write = await f.pageAct(
-      "script:@release-probe/Write.csx",
-      { permissionMode: "ReadOnly" },
-      refusedId,
-      "full",
+    const apply = f.page("parameter-links.apply", f.key, id);
+    await vi.waitFor(async () =>
+      expect(held, JSON.stringify(await f.native.journal.list(undefined, id))).toBe(true),
     );
-    const denied = await write.json();
-    expect(denied, JSON.stringify(denied)).toMatchObject({
-      kind: "refused",
-      code: "grant.required",
-    });
-    expect(await f.native.journal.list(undefined, refusedId)).toEqual([]);
-    expect(f.native.calls.filter(({ key }) => key === "scripting.execute")).toMatchObject([
-      { input: { sourcePath: "Read.csx", permissionMode: "ReadOnly" } },
-    ]);
+    release();
+    expect(await apply).toMatchObject({ state: "succeeded" });
+    expect(f.native.calls.filter((c) => c.key === "revit.apply.parameter-links")).toHaveLength(1);
   } finally {
-    bindControl({ acquired: () => null });
+    release();
     await f.close();
-    stopPackageDiscovery();
-    await rm(pod, { recursive: true, force: true });
   }
 });
-
-test.each([false, true])(
-  "R8 Page trust after a suspended preparation: revoked=%s",
-  async (revoke) => {
-    const f = await fixture(true);
-    let release = () => {};
-    const hold = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    try {
-      await f.bindPage();
-      const plan = await f.page("parameter-links.apply.plan");
-      expect(await f.native.journal.wait(plan.id)).toMatchObject({
-        state: "succeeded",
-        caller: { kind: "page" },
-      });
-      let held = false;
-      f.native.onRequest(async (key) => {
-        if (key === "revit.detail.parameter-links") {
-          held = true;
-          await hold;
-        }
-      });
-      const id = crypto.randomUUID();
-      const apply = f.page("parameter-links.apply", f.key, id);
-      await vi.waitFor(async () =>
-        expect(held, JSON.stringify(await f.native.journal.list(undefined, id))).toBe(true),
-      );
-      if (revoke) await f.bindPage(false);
-      release();
-      const receipt = await apply;
-      expect(receipt, JSON.stringify(receipt)).toMatchObject(
-        revoke
-          ? { state: "failed", notDispatched: true, refusal: { kind: "trust" } }
-          : { state: "succeeded" },
-      );
-      expect(f.native.calls.filter((c) => c.key === "revit.apply.parameter-links")).toHaveLength(
-        revoke ? 0 : 1,
-      );
-    } finally {
-      release();
-      await f.close();
-    }
-  },
-);
 
 test("E2 a repeated action id preserves exact intent and refuses a changed target without redispatch", async () => {
   const f = await fixture();
@@ -690,82 +602,6 @@ test("C6 a bridge connect settles a lost reply's row with one SDK read and no se
     expect(f.native.opResultReads - reads).toBe(1);
     expect(f.native.calls.filter((c) => c.key === "revit.apply.parameter-links")).toHaveLength(1);
   } finally {
-    await f.close();
-  }
-});
-
-test("E9 a queued Page command loses authority before its first effect", async () => {
-  const f = await fixture(true);
-  let release = () => {};
-  const hold = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let stop = () => {};
-  let pin: import("@pe/agent-contracts").DocumentActTarget | null = f.target;
-  try {
-    await f.bindPage();
-    bindControl({ pagePin: async () => pin });
-    withRoomsSheet(f.workspace);
-    f.native.select("fresh-rooms.write");
-    const rooms = { ...f.key, route: "rooms" };
-    const request = nativeRecordingRequest("fresh-rooms.write");
-    f.native.reportTrackedRooms(request.regions.map((room: { uniqueId: string }) => room.uniqueId));
-    expect(
-      await f.workspace.publish(
-        rooms,
-        "rooms",
-        request.regions.map((room: { uniqueId: string; name: string }) => ({
-          path: ["name", regionCode(room.uniqueId)],
-          value: { edit: { value: room.name } },
-        })),
-        0,
-      ),
-    ).toMatchObject({ ok: true });
-    const firstPlan = await f.page("parameter-links.apply.plan");
-    expect(await f.native.journal.wait(firstPlan.id)).toMatchObject({ state: "succeeded" });
-    const secondPlan = await f.page("sheet.plan", rooms);
-    const receipt = await f.native.journal.wait(secondPlan.id);
-    expect(receipt, JSON.stringify(receipt)).toMatchObject({ state: "succeeded" });
-    let held = false;
-    f.native.onRequest(async (key) => {
-      if (key === "revit.apply.parameter-links") {
-        held = true;
-        await hold;
-      }
-    });
-    const firstId = crypto.randomUUID();
-    const first = f.page("parameter-links.apply", f.key, firstId);
-    await vi.waitFor(() => expect(held).toBe(true));
-    const secondId = crypto.randomUUID();
-    const second = f.page("sheet.apply", rooms, secondId);
-    // The journal reports running while waitForTurn holds it before preparation/effects.
-    await vi.waitFor(async () =>
-      expect((await f.native.journal.list(undefined, secondId))[0]).toMatchObject({
-        state: "running",
-        prepared: { state: "unprepared" },
-        steps: [],
-      }),
-    );
-    stop = f.native.journal.subscribe({ kinds: ["action"] }, (receipt) => {
-      if (
-        receipt.body.kind === "action" &&
-        receipt.body.value.id === firstId &&
-        receipt.body.value.state === "succeeded"
-      )
-        pin = null;
-    });
-    release();
-    expect(await first).toMatchObject({ state: "succeeded" });
-    const queued = await second;
-    expect(queued, JSON.stringify(queued)).toMatchObject({
-      state: "failed",
-      notDispatched: true,
-      refusal: { kind: "trust" },
-    });
-    expect(f.native.calls.filter((call) => call.key === "rooms.write")).toEqual([]);
-  } finally {
-    stop();
-    release();
     await f.close();
   }
 });

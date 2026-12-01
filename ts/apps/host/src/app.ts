@@ -48,7 +48,7 @@ import { getHostStatus } from "./local-ops.ts";
 import { currentMachine } from "./machine.ts";
 import { mcpRoute } from "./mcp-route.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
-import { pageDoorsLive, pagesRoute } from "./pages-route.ts";
+import { pagesRoute } from "./pages-route.ts";
 import { peApiErrorsLayer } from "./pe-routes.ts";
 import { peRoutesLayer } from "./host-program.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
@@ -414,9 +414,7 @@ function liveHttpLive(options: HttpLiveOptions) {
         adminShutdownRoute,
         adminWindowRoute,
         updateRoutes,
-        peRoutesLayer(options.routeRegistrations, share, work, reads.invocation).pipe(
-          Layer.provide(pageDoorsLive),
-        ),
+        peRoutesLayer(options.routeRegistrations, share, work, reads.invocation),
         demoRoutes(),
         webUrl
           ? HttpRouter.add(...requireHostMount("GET", "/*", "Reading").address, (req) =>

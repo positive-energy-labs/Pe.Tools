@@ -15,6 +15,7 @@ The route kernel and every web route's shared shape ([ADR 0026](../../adr/0026-o
 - 2026-11-09, the Timeline belongs to Work and a Place shows every Work it displays; Places live on the host per device. See [ADR 0034](../../adr/0034-timeline-per-work-places-on-host.md).
 - 2026-11-09, undo appends a restore entry and never rewinds the joined Timeline; looking back is a read-only `at` cursor (kaitpw: "yes").
 - 2026-11-09, Timeline entries carry no thread id; an entry records only `by` (you or Pea) (kaitpw: "i think no").
+- 2026-11-27, the line above is reopened. See `docs/features/shell/LEDGER.md`, 2026-11-27.
 - 2026-11-06, `shell/typed-mount.ts` and `shell/typed-shell.tsx` are the kernel composition roots and own the fixture/live boundary for typed modules; route bodies cannot select fixture transport. `RouteGraphJson` is a discovery/catalog projection. Retention captures codec text before Page/target resolution (N-03), because decoded JSON capture dropped document, selection and pose on hide.
 - 2026-11-05, kaitpw (K4): automatic recording must not fail a live read. On capture full or I/O failure, stop capturing, mark coverage truncated at the failed taking, and preserve the actual live answer or original failure. Bounds still refuse further recording; historical misses never fall through to live. The required falsifier uses `maxTakings: 1` and proves that the second live read answers. Dev sessions run with capture off, so their Driver pass cannot prove this path.
 - 2026-11-05, kaitpw (intent for Step 8 Pods, not current scope): HTML pages open from the index at `/pages/<name>/`; targeting stays, and only `/bind` as a route retires. Page writes stay quick and dirty, with no plan or seal: a click in that page is the human's write and runs immediately; a write no click in that page caused gets the normal Reject countdown, including code that writes on load and events Pea appends through `page.append`. Promotion to a route is optional. This needs an ADR 0030 amendment scoped to HTML pages; the Pods muse writes it before any page-write code (Governor ruling; kaitpw may veto). Governor's counsel, **unruled**: keep the binding as a visible target chip, use one transaction per write, and show a Timeline row with the page as author.
@@ -116,6 +117,8 @@ The route kernel and every web route's shared shape ([ADR 0026](../../adr/0026-o
 
 - 2026-11-21, the kernel admits target-scoped Page fields against the exact resolved target. History restores each entry's Page, and the journal refuses foreign Work. Evidence in `.artifacts/runs/product-decl-20261120/targeting-statechart.md` and `.artifacts/runs/product-decl-20261120/drive-90dbe51e/REPORT.md`.
 
+- 2026-11-30, the owner said of listing Settings in the tool picker, “yes, tho maybe it should become part of the app shell? idk, pea needs to be able to touch it too”. Plainly: Settings stays a route, so Pea and links can address it, and the picker lists it; the exclusion at `ts/apps/web/src/shell/line-scope.tsx:176` goes. Moving it into the shell is open.
+
 ## Tried & rejected
 
 - Retired by ADR 0045: pod-pages R-9 (2026-11-14): `ts/apps/web/src/route/kernel-journeys-pods.test.ts:189`, JP2 "H16: a new digest cannot inherit old trust: expected true to be false", is intermittent, and it is an assertion, not a timeout. It failed once in four alone runs at c8384081, and in the full web suite at 7da9aa44 and at 56579118 (`.artifacts/runs/pod-pages-20261114/suite-7da9aa44/web.json`, `suite-56579118/web.json`). It passed in the suite at 1cdea37d. The classing at 56579118 counted one failure in that file, the JP5 wording, and missed this one (`suite-56579118/CLASSES.md:11`). If the product does this, replaced Pod route bytes list as trusted before a person reviews them, which is the one thing route trust guards. If the test does it, `j.routes.list()` after `j.lifecycle.refresh()` still answered the old row. UNPROVEN which. Next step: `diagnose` before any retry or timeout change, and first assert that the listed row's fingerprint is the new one before reading `trusted`. Update (2026-11-14, 5eecd728): with that probe, the assertion held in 7 of 7 runs (5 alone, 2 in the full web suite). Every run listed the new fingerprint with `trusted=false`, and the one failure was a 60 s timeout under load (`.artifacts/runs/pod-pages-20261114/jp2-watch-5eecd728/summary.txt`). Every failing commit (c8384081, 7da9aa44, 56579118) predates the discovery-fresh merge e408d35c, and every passing suite since includes it. That merge validates each served census against a disk signature read after the request arrives, which would stop a stale row being served. So it plausibly closed this. UNPROVEN as the cause. Reopen with `diagnose` if the assertion fails again on a commit that has e408d35c.
@@ -207,8 +210,6 @@ The route kernel and every web route's shared shape ([ADR 0026](../../adr/0026-o
     - The staged design is compared by `JSON.stringify` over positional virtual ids, so an unrelated inference can mark it stale.
     - Two degrade reasons fire for one fact (`component-flows.ts:362,427`).
   - s10b:
-    - The bind roster takes each slug by regex over the catalog `openUrl` (`pages-bind/host.ts:17-19`). Today it drops no Page, PROVEN by reading: the only `kind: "page"` rows (`pe-routes.ts:941`) are scratch Pages with relative `/pages/<slug>/` URLs (`page-libraries.ts:116,150`). The slug should come from the row itself.
-    - "Draws no chooser" is asserted by a regex over source text (`ops/route.test.ts:34`, `pages-bind/route.test.ts:47`).
     - The `"singleton"` branch in `route-graph.ts:257,503-518` is fed only by a test fixture now that `index/graph.ts` is deleted.
     - `nameOf` and `namesOf` answer one question with opposite failure policies.
   - Mutants proposed and not run, each expected to survive:
@@ -217,9 +218,6 @@ The route kernel and every web route's shared shape ([ADR 0026](../../adr/0026-o
     - the virtual-element drop;
     - design matching by witness ids;
     - the ops form following the subject;
-    - the bind roster's page filter;
-    - the bind body slug;
-    - the `/pages/<slug>/bind` redirect.
 - pod-pages R-6 (2026-11-14, integrator at 56579118): `ts/apps/web/src/route/kernel-journeys-geometry.test.tsx` and `route/pod-admission.test.tsx` are red only under load, and the geometry file also failed alone on main 9c526aa2. A red here stops a merge check for a change that did not touch either route. Evidence: `.artifacts/runs/pod-pages-20261114/suite-56579118/CLASSES.md:18`. Next step: run each alone three times on the tip and read where the time goes, because a test near its timeout is a performance finding first.
 - `route/kernel-journeys-reads.test.ts` is flaky alone: at c80e644a one of two alone runs failed and the other passed 9/9, under load from parallel writers. Cause not run down.
 - Host `tests/dev-takeover.test.ts` is flaky alone: at b2caafd3 one of two alone runs failed and the other passed, and it took 237 s in the gate. Cause not run down.

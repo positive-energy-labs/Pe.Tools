@@ -12,6 +12,8 @@ import {
   pageOpenUrl,
   type Capability,
   type CapabilityIcon,
+  pageNeedsSchema,
+  type PageNeeds,
 } from "@pe/agent-contracts";
 import { imageMediaType, isPackageMember, type AdmittedPackage } from "./packages.ts";
 import { productPathNames } from "@pe/host-contracts/contracts";
@@ -30,6 +32,8 @@ export type PageDescriptor = {
   openUrl: string | null;
   title: string;
   icon: CapabilityIcon;
+  /** What the Page needs to open, from `<meta name="pe-needs">` (ADR 0062). */
+  needs: PageNeeds;
   /** The contributing package's manifest id; null for a scratch Page. */
   pod: string | null;
   /** The admitted entry: the package member's bytes and hash, or the scratch file's. */
@@ -45,12 +49,37 @@ export function scopedPageUrl(path: string, scope: HostSessionScope): string {
   if (!scope.documentKey) return path;
   const url = new URL(path, "http://page.invalid");
   url.searchParams.set("target", scope.documentKey);
-  if (scope.bridgeSessionId) url.searchParams.set("session", scope.bridgeSessionId);
   return url.pathname + url.search + url.hash;
 }
 
 const titleOf = (html: string, slug: string) =>
   /<title>([^<]*)<\/title>/i.exec(html)?.[1]?.trim() || slug;
+/** The first `<meta name="pe-needs">` in the parsed document; comments are not elements. */
+function declaredNeed(node: DefaultTreeAdapterMap["node"]): string | undefined {
+  if (
+    "tagName" in node &&
+    node.tagName === "meta" &&
+    node.attrs.some(({ name, value }) => name === "name" && value.toLowerCase() === "pe-needs")
+  )
+    return node.attrs.find(({ name }) => name === "content")?.value ?? "";
+  if ("childNodes" in node) {
+    for (const child of node.childNodes) {
+      const declared = declaredNeed(child);
+      if (declared !== undefined) return declared;
+    }
+  }
+}
+
+/**
+ * A Page's declared need. None declared is `none` (owner ruling 2026-11-29). A value outside the four
+ * reads as `document`: a misspelt need asks for a document rather than opening a model Page on none.
+ */
+export const needsOf = (html: string): PageNeeds => {
+  const declared = declaredNeed(parse(html));
+  return declared === undefined
+    ? "none"
+    : (pageNeedsSchema.safeParse(declared.trim().toLowerCase()).data ?? "document");
+};
 
 function* iconLinks(node: DefaultTreeAdapterMap["node"]): Generator<string> {
   if ("tagName" in node && node.tagName === "link") {
@@ -116,7 +145,7 @@ export function pageCapabilityRows(descriptors: readonly PageDescriptor[]): Capa
         kind: "page",
         icon: page.icon,
         title: page.title,
-        description: "Page shared state and binding.",
+        description: "Page shared state.",
         needs: "nothing",
         effect: "query",
         mutates: false,
@@ -129,7 +158,7 @@ export function pageCapabilityRows(descriptors: readonly PageDescriptor[]): Capa
           path: contributionSourcePath(ref),
           sha256: page.entry.sha256,
         },
-        projection: { pane: "page" },
+        projection: { pane: "page", pageNeeds: page.needs },
       },
     ];
   });
@@ -270,6 +299,7 @@ export async function scratchPageDescriptors(pagesRoots?: PagesRoots): Promise<P
       openUrl,
       title: titleOf(html, folder),
       icon: await pageIcon(html, openUrl, (path) => scratchOwnsAsset(directory, path)),
+      needs: needsOf(html),
       pod: null,
       entry: { path: "index.html", sha256: sha(bytes), bytes },
       modifiedAt: modified.toISOString(),
@@ -314,6 +344,7 @@ export async function packagePageDescriptors(
               icon: pageIcon(html, openUrl, (path) =>
                 pod.members.some((asset) => asset.path === `${row.path}/${path}`),
               ),
+              needs: needsOf(html),
               pod: pod.id,
               entry: { path: member.path, sha256: member.sha256, bytes: member.bytes },
               modifiedAt: null,

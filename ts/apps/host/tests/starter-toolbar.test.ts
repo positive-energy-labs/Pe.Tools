@@ -42,7 +42,8 @@ const settle = () => new Promise((ok) => setTimeout(ok, 30));
 /**
  * The exact Page and pe.js in JSDOM. `gate(query)` holds that search's answer, `only(query, ...ids)` narrows it,
  * `holdActs()` holds act replies until released, `sources` is each answer's source status, `catalogChanged()`
- * pushes a capability change on the catalog stream, and `switchTo(openId)` binds the Page to another opening.
+ * sends `catalog` on the Page's own event stream, and `switchTo(openId)` reopens the Page's document: the host names
+ * another opening and sends `catalog` (ADR 0062: the Page's document is fixed by its address).
  */
 function quickCommand() {
   const rows = [row("ID_WALL", "Wall"), row("ID_WINDOW", "Window")];
@@ -62,26 +63,29 @@ function quickCommand() {
       sources: structuredClone(sources),
       diagnostics: [],
     });
-  const streams: { url: string; onmessage?: (event: { data: string }) => void; closed: boolean }[] =
-    [];
+  const streams: { url: string; listeners: Map<string, () => void>; closed: boolean }[] = [];
   let bound = target;
-  const binding = () =>
-    JSON.stringify({
-      kind: "snapshot",
-      value: { resolution: { kind: "resolved", target: bound } },
-    });
   const live = () => streams.filter((stream) => !stream.closed);
   const dom = new JSDOM(source.slice(0, source.lastIndexOf("<script>")), {
-    url: "http://127.0.0.1:5180/pages/starter/",
+    url: `http://127.0.0.1:5180/pages/starter/?${new URLSearchParams({ target: target.key })}`,
     runScripts: "outside-only",
   });
   const { window } = dom;
   const { document } = window;
   window.fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = new URL(String(input), window.location.href);
-    if (url.pathname.endsWith("/target"))
-      return Response.json({ resolution: { kind: "resolved", target: bound } });
-    if (url.pathname === "/pe/capabilities") {
+    // The opening read: the host names the exact opening of the load's document in its resolved headers.
+    if (url.pathname === "/pages/starter/call")
+      return Response.json(
+        {},
+        {
+          headers: {
+            "x-pe-resolved-document-key": encodeURIComponent(bound.key),
+            "x-pe-resolved-fence": encodeURIComponent(JSON.stringify(bound.fence)),
+          },
+        },
+      );
+    if (url.pathname === "/pages/starter/find") {
       // Every lookup asks for all actions, with their sources' status.
       expect(url.searchParams.get("actions")).toBe("true");
       const key = url.searchParams.get("key");
@@ -116,11 +120,14 @@ function quickCommand() {
   });
   class EventSource {
     onmessage?: (event: { data: string }) => void;
+    listeners = new Map<string, () => void>();
     closed = false;
     constructor(readonly url: string) {
       streams.push(this);
     }
-    addEventListener() {} // pe.js's own file-watch stream
+    addEventListener(type: string, listener: () => void) {
+      this.listeners.set(type, listener);
+    }
     close() {
       this.closed = true;
     }
@@ -154,20 +161,15 @@ function quickCommand() {
     searches,
     lookups: () => exactLookups,
     sources,
-    // The Page's own capability stream (opened once the page-target stream names the opening) reports a change.
+    // The Page's own event stream reports a catalog change for its document.
     catalogChanged() {
-      live()
-        .find((stream) => stream.url.includes("page-target"))
-        ?.onmessage?.({ data: binding() });
-      const capabilities = live().find((stream) => stream.url.includes("capabilities"));
-      expect(capabilities).toBeDefined();
-      capabilities!.onmessage?.({ data: JSON.stringify({ kind: "snapshot", value: {} }) });
+      const events = live().find((stream) => stream.url.includes("/pages/starter/events"));
+      expect(events).toBeDefined();
+      events!.listeners.get("catalog")!();
     },
     switchTo(openId: string) {
       bound = { ...target, fence: { ...target.fence, openId } };
-      live()
-        .find((stream) => stream.url.includes("page-target"))!
-        .onmessage?.({ data: binding() });
+      this.catalogChanged();
     },
     gate(query: string) {
       const held = Promise.withResolvers<void>();
@@ -619,9 +621,10 @@ it("catalog: a row whose availability is unknown is not chosen first and does no
   page.window.close();
 });
 
-// review-catalog-integ-1 #1: a query is its words and the document opening. Another opening is a new query, which
-// drops a held Enter as a keystroke does: the Enter never runs against an opening it was not pressed for.
-it("catalog: an Enter held for one opening does not run after the Page is bound to another", async () => {
+// review-catalog-integ-1 #1, under ADR 0062: a Page's document is fixed by its address, so a reopen of it is a
+// catalog change, a new answer to the same words. An Enter held across it waits for that answer and runs on the new
+// opening, never the one read before the change.
+it("catalog: an Enter held across a reopen of the Page's document runs on the new opening", async () => {
   const page = quickCommand();
   page.input.focus();
   page.type("wa");
@@ -631,11 +634,6 @@ it("catalog: an Enter held for one opening does not run after the Page is bound 
   page.key("Enter");
   page.switchTo("second");
   held.resolve();
-  await settle();
-  expect(page.acts).toHaveLength(0);
-  await until(() => page.list.getAttribute("aria-busy") === null);
-  // A fresh Enter on the new opening's answer runs there.
-  page.key("Enter");
   await until(() => page.acts.length === 1);
   expect(
     (page.acts[0] as unknown as { expectedDocument: { fence: { openId: string } } })
@@ -712,41 +710,7 @@ it("catalog: a success whose option a refresh removed still clears the line, clo
   page.window.close();
 });
 
-// review-catalog-integ-2 #1: each run settles only the query it was pressed for. A success in the old opening leaves
-// the same command, pressed again in the new opening, to its own run.
-it("catalog: a success for the old opening does not close the line for the same command run in the new one", async () => {
-  const page = quickCommand();
-  page.input.focus();
-  page.type("wa");
-  await until(() => page.options().filter((el) => el.dataset.state === "ready").length === 2);
-  const runs = page.holdEachAct();
-  page.key("Enter");
-  await until(() => runs.length === 1);
-  page.switchTo("second");
-  await until(
-    () =>
-      page.list.getAttribute("aria-busy") === null &&
-      page.option("ID_WALL")?.dataset.state === "ready",
-  );
-  page.key("Enter");
-  await until(() => runs.length === 2);
-  expect(
-    page.acts.map(
-      (act) =>
-        (act as unknown as { expectedDocument: { fence: { openId: string } } }).expectedDocument
-          .fence.openId,
-    ),
-  ).toEqual(["open", "second"]);
-  runs[0].resolve();
-  await settle();
-  expect([page.input.value, page.open(), page.focusReturns()]).toEqual(["wa", true, 0]);
-  runs[1].resolve();
-  await until(() => page.input.value === "");
-  expect([page.open(), page.focusReturns()]).toEqual([false, 1]);
-  page.window.close();
-});
-
-// review-catalog-integ-2 #3: the query is its normalized words and opening, compared by value. A trailing space
+// review-catalog-integ-2 #3: the query is its normalized words, compared by value. A trailing space
 // leaves it the same query, so the success still closes it.
 it("catalog: a trailing space typed while a command runs leaves the same query, which its success closes", async () => {
   const page = quickCommand();

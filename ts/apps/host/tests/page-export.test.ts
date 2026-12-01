@@ -26,7 +26,7 @@ const exportsOf = (directory: string) => join(directory, "..", "state", "exports
 const basis = {
   page: "page:@pages/test",
   exportedAt: "2026-10-13T12:00:00.000Z",
-  document: { session: "s", openId: "d", title: "Model" },
+  document: { key: "project:file:c:/model.rvt", title: "Model" },
   events: [
     {
       seq: 1,
@@ -106,8 +106,8 @@ it("pins local scripts, imported CSS and relative assets, event log, document an
   expect(window.pe!.read).toBeUndefined();
   // Shipped Pages can inspect snapshot provenance without acquiring a live document.
   expect(typeof window.pe!.target).toBe("function");
-  expect(await window.pe!.target()).toEqual(basis.document);
-  await expect(window.pe!.target("another document")).rejects.toThrow("exported Page");
+  // An exported Page names its document by title alone; the key is a live address, not provenance shown.
+  expect(await window.pe!.target()).toEqual({ title: "Model" });
 });
 
 it("downloads the same host-persisted artifact and rejects destination path injection", async () => {

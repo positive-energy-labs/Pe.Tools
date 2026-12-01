@@ -471,7 +471,7 @@ test("Pea sends the same five keys and its opens settle only on the matching con
     }
     expect(opened).toEqual([
       "/pages/todo/",
-      `/pages/project-pod--report/?${new URLSearchParams({ target: key, session: "S1" })}`,
+      `/pages/project-pod--report/?${new URLSearchParams({ target: key })}`,
       "/settings",
     ]);
   } finally {
@@ -500,7 +500,7 @@ test("Pea refuses an open whose conversation never acknowledges", async () => {
   }
 });
 
-test("the Page door forwards all five keys with its minted identity and exact pin", async () => {
+test("the Page door forwards all five keys with its minted identity and its load's document", async () => {
   const { post } = host();
   const directory = await mkdtemp(join(tmpdir(), "toolbar-act-"));
   const root = join(directory, "Pages");
@@ -547,32 +547,33 @@ test("the Page door forwards all five keys with its minted identity and exact pi
     actAs(caller, () =>
       pages(new Request(`http://127.0.0.1:9${path}`, { method, body: JSON.stringify(body) })),
     );
+  // A load names the document the host served the Page on (ADR 0062); a Page opened on none still opens.
+  const loaded = (document: typeof key | null) => ({
+    ...page,
+    load: { document, expiresAt: Date.now() + 60_000 },
+  });
   for (const actKey of [keys.page, keys.tool])
-    expect(await (await pagePost("/pages/todo/act", "POST", { key: actKey })).json()).toMatchObject(
-      { kind: "opened" },
-    );
-  expect((await pagePost("/pe/pages/todo/binding", "PUT", { kind: "pinned", key }, human)).ok).toBe(
-    true,
-  );
+    expect(
+      await (await pagePost("/pages/todo/act", "POST", { key: actKey }, loaded(null))).json(),
+    ).toMatchObject({ kind: "opened" });
   for (const [actKey, href] of [
-    [
-      keys.projectPage,
-      `/pages/project-pod--report/?${new URLSearchParams({ target: key, session: "S1" })}`,
-    ],
+    [keys.projectPage, `/pages/project-pod--report/?${new URLSearchParams({ target: key })}`],
     [keys.tool, `/settings?target=${encodeURIComponent(key)}`],
   ]) {
-    expect(await (await pagePost("/pages/todo/act", "POST", { key: actKey })).json()).toMatchObject(
-      { kind: "opened", destination: { href } },
-    );
+    expect(
+      await (await pagePost("/pages/todo/act", "POST", { key: actKey }, loaded(key))).json(),
+    ).toMatchObject({ kind: "opened", destination: { href } });
     expect(sent.at(-1)?.body).toMatchObject({ target: { kind: "document", key, fence } });
   }
   for (const actKey of [keys.op, keys.script, keys.revit])
     expect(
       await (
-        await pagePost("/pages/todo/act", "POST", {
-          key: actKey,
-          expectedDocument: { key, fence },
-        })
+        await pagePost(
+          "/pages/todo/act",
+          "POST",
+          { key: actKey, expectedDocument: { key, fence } },
+          loaded(key),
+        )
       ).json(),
     ).toMatchObject({ kind: actKey === keys.revit ? "posted" : "executed" });
   expect(sent.map(({ path }) => path)).toEqual(Array(7).fill("/pe/do"));

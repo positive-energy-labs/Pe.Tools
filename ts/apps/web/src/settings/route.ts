@@ -39,6 +39,7 @@ export const settingsSheet = {
   ),
 } as const satisfies SheetSlot;
 export const query = {
+  lane: field(z.string().optional(), undefined, "query", "push"),
   section: field(z.enum(["none", ...SETTINGS_SECTIONS]).optional(), undefined, "query", "push"),
 };
 export type SettingsContext = ContextOf<typeof fields & typeof query, typeof loaded, never, never>;

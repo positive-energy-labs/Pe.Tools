@@ -20,7 +20,23 @@ const row = (key: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-/** The served pe.js in a real DOM at /pages/todo/, with the host's answers and every request recorded. */
+type Opening = { key: string; fence: Record<string, unknown> };
+/** The host's answer to the Page's opening read: the exact opening of its load's document, in resolved headers. */
+const openingReply = (opening: Opening) =>
+  Response.json(
+    {},
+    {
+      headers: {
+        "x-pe-resolved-document-key": encodeURIComponent(opening.key),
+        "x-pe-resolved-fence": encodeURIComponent(JSON.stringify(opening.fence)),
+      },
+    },
+  );
+
+/**
+ * The served pe.js in a real DOM at /pages/todo/ (on `document` when given: its address's target), with the host's
+ * answers and every request recorded. `catalog()` sends `catalog` on the Page's own event stream.
+ */
 // The quick command's matches are a popover; JSDOM has none, so model togglePopover(force).
 const quickCommandPopover = (window: { HTMLElement: { prototype: object } }) =>
   Reflect.set(window.HTMLElement.prototype, "togglePopover", function (force?: boolean) {
@@ -31,11 +47,13 @@ function page(
   {
     framed = false,
     html = "",
+    document,
     setup = (_window: Window) => {},
-  }: { framed?: boolean; html?: string; setup?: (window: Window) => void } = {},
+  }: { framed?: boolean; html?: string; document?: string; setup?: (window: Window) => void } = {},
 ) {
+  const address = `http://127.0.0.1:5180/pages/todo/${document ? `?${new URLSearchParams({ target: document })}` : ""}`;
   const dom = new JSDOM(`<!doctype html><body>${html}</body>`, {
-    url: "http://127.0.0.1:5180/pages/todo/",
+    url: address,
     runScripts: "outside-only",
   });
   const { window } = dom;
@@ -52,14 +70,25 @@ function page(
       url: url.pathname + url.search,
       body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
     });
-    return (
-      (await answer(url, init)) ??
-      (url.pathname === "/pages/todo/target"
-        ? Response.json({ resolution: { kind: "choose" } })
-        : new Response(null, { status: 404 }))
-    );
+    return (await answer(url, init)) ?? new Response(null, { status: 404 });
   };
-  Object.assign(window, { Response, Headers, Request });
+  const streams: { url: string; listeners: Map<string, () => void> }[] = [];
+  Object.assign(window, {
+    Response,
+    Headers,
+    Request,
+    EventSource: class {
+      listeners = new Map<string, () => void>();
+      constructor(readonly url: string) {
+        expect(new URL(url).pathname).toBe("/pages/todo/events");
+        streams.push(this);
+      }
+      addEventListener(type: string, listener: () => void) {
+        this.listeners.set(type, listener);
+      }
+      close() {}
+    },
+  });
   Object.defineProperty(window, "crypto", { value: globalThis.crypto });
   // `top` and `parent` are unforgeable in a window, so a framed Page sees them through its own `window`.
   const frame = {
@@ -76,42 +105,20 @@ function page(
   });
   setup(window as unknown as Window);
   window.eval(`((window) => {${pageLibrary("/pages/pe.js")!}})(window.__frame)`);
-  return { window, document: window.document, sent, native, parent, opened };
+  const catalog = () => {
+    for (const stream of streams) stream.listeners.get("catalog")?.();
+  };
+  return { window, document: window.document, sent, native, parent, opened, catalog };
 }
 const settle = () => new Promise((ok) => setTimeout(ok, 0));
 const until = async (check: () => boolean) => {
   for (let i = 0; i < 200 && !check(); i++) await new Promise((ok) => setTimeout(ok, 5));
   expect(check()).toBe(true);
 };
-function targetStream(window: Window) {
-  let snapshot = (_value: unknown) => {};
-  let catalog = () => {};
-  Reflect.set(
-    window,
-    "EventSource",
-    class {
-      onmessage?: (event: { data: string }) => void;
-      constructor(url: string) {
-        expect(new URL(url).pathname).toBe("/pe/resources");
-        const keys = JSON.parse(new URL(url).searchParams.get("keys")!);
-        const send = (value: unknown) =>
-          this.onmessage?.({ data: JSON.stringify({ kind: "snapshot", value }) });
-        if (keys[0].kind === "capabilities") catalog = () => send(null);
-        else {
-          expect(keys).toEqual([{ kind: "page-target", slug: "todo" }]);
-          snapshot = send;
-        }
-      }
-      close() {}
-    },
-  );
-  return Object.assign((value: unknown) => snapshot(value), { catalog: () => catalog() });
-}
-
 describe("<pe-do>", () => {
   it("draws the catalog's Lucide glyph and falls back when the key is unknown", async () => {
     const { document } = page((url) =>
-      url.pathname === "/pe/capabilities"
+      url.pathname === "/pages/todo/find"
         ? Response.json({
             capabilities: [
               row("op:known", { icon: { glyph: "Wrench" } }),
@@ -135,33 +142,34 @@ describe("<pe-do>", () => {
       session: "s1",
       fence: { incarnationId: "s1", openId: "open", keyEpoch: 0 },
     };
-    const reading = { resolution: { kind: "resolved", target } };
     let title = `Title of ${key}`;
-    const { window, document, sent, native } = page(async (url) => {
-      if (url.pathname === "/pages/todo/target") return Response.json(reading);
-      if (url.pathname === "/pe/capabilities")
-        return Response.json({
-          capabilities: [row(`${key}x`), row(key, { title, needs: "document" })],
-        });
-      if (url.pathname === "/pages/todo/act")
-        return Response.json({
-          kind: "executed",
-          result: { kind: "receipt", receipt: { id: "r1", state: "running" } },
-        });
-      if (url.pathname === "/actions") {
-        await running.promise;
-        return Response.json([
-          { id: "r1", state: "succeeded", result: { status: "Succeeded", data: "witness" } },
-        ]);
-      }
-    });
-    const snapshot = targetStream(window);
+    const { document, sent, native, catalog } = page(
+      async (url) => {
+        if (url.pathname === "/pages/todo/call") return openingReply(target);
+        if (url.pathname === "/pages/todo/find")
+          return Response.json({
+            capabilities: [row(`${key}x`), row(key, { title, needs: "document" })],
+          });
+        if (url.pathname === "/pages/todo/act")
+          return Response.json({
+            kind: "executed",
+            result: { kind: "receipt", receipt: { id: "r1", state: "running" } },
+          });
+        if (url.pathname === "/pages/todo/actions") {
+          await running.promise;
+          return Response.json([
+            { id: "r1", state: "succeeded", result: { status: "Succeeded", data: "witness" } },
+          ]);
+        }
+      },
+      { document: target.key },
+    );
     const html = `<pe-do key="${key}" mode="full"></pe-do>`;
     document.body.innerHTML = html;
     const element = document.querySelector<HTMLElement>("pe-do")!;
     const button = element.querySelector("button")!;
     await until(() => !button.disabled);
-    const find = sent.find(({ url }) => url.startsWith("/pe/capabilities?"))!;
+    const find = sent.find(({ url }) => url.startsWith("/pages/todo/find?"))!;
     expect(new URL(find.url, "http://h").searchParams.get("key")).toBe(key);
     expect(button.textContent).toBe(`Title of ${key}`);
     expect(button.title).toBe(`About ${key}`);
@@ -179,7 +187,7 @@ describe("<pe-do>", () => {
     }
     button.click();
     await until(() => sent.some(({ url }) => url === "/pages/todo/act"));
-    snapshot(reading);
+    catalog();
     await settle();
     button.click();
     if (peer) {
@@ -207,7 +215,7 @@ describe("<pe-do>", () => {
       return;
     }
     title = "Write (refreshed)";
-    snapshot({ ...reading, document: { title: "Model renamed" } });
+    catalog();
     await until(() => button.textContent === title);
     expect.soft(element.getAttribute("aria-busy")).toBe("true");
     button.click();
@@ -230,18 +238,17 @@ describe("<pe-do>", () => {
     const key = "script:@witness/src/Witness.cs";
     const running = Promise.withResolvers<void>();
     const { window, document } = page(async (url) => {
-      if (url.pathname === "/pe/capabilities") return Response.json({ capabilities: [row(key)] });
+      if (url.pathname === "/pages/todo/find") return Response.json({ capabilities: [row(key)] });
       if (url.pathname === "/pages/todo/act")
         return Response.json({
           kind: "executed",
           result: { kind: "receipt", receipt: { id: "r1", state: "running" } },
         });
-      if (url.pathname === "/actions") {
+      if (url.pathname === "/pages/todo/actions") {
         await running.promise;
         return Response.json([{ id: "r1", state: "succeeded", result: { status: "Succeeded" } }]);
       }
     });
-    targetStream(window);
     document.body.innerHTML = `<pe-do key="${key}"></pe-do><form tabindex="0"><input name="closest"></form>`;
     const element = document.querySelector<
       HTMLElement & { press(): { settled: Promise<unknown> } }
@@ -264,16 +271,15 @@ describe("<pe-do>", () => {
   it("a non-editable form's shadowing field does not keep the keyboard after a run", async () => {
     const key = "script:@witness/src/Witness.cs";
     const { window, document, native } = page(async (url) => {
-      if (url.pathname === "/pe/capabilities") return Response.json({ capabilities: [row(key)] });
+      if (url.pathname === "/pages/todo/find") return Response.json({ capabilities: [row(key)] });
       if (url.pathname === "/pages/todo/act")
         return Response.json({
           kind: "executed",
           result: { kind: "receipt", receipt: { id: "r1", state: "running" } },
         });
-      if (url.pathname === "/actions")
+      if (url.pathname === "/pages/todo/actions")
         return Response.json([{ id: "r1", state: "succeeded", result: { status: "Succeeded" } }]);
     });
-    targetStream(window);
     document.body.innerHTML = `<pe-do key="${key}"></pe-do><form tabindex="0" contenteditable="false"><input name="isContentEditable"></form>`;
     const element = document.querySelector<
       HTMLElement & { press(): { settled: Promise<unknown> } }
@@ -324,13 +330,13 @@ describe("<pe-do>", () => {
     const key = "script:@witness/src/Witness.cs";
     const { window, document, native } = page(
       async (url) => {
-        if (url.pathname === "/pe/capabilities") return Response.json({ capabilities: [row(key)] });
+        if (url.pathname === "/pages/todo/find") return Response.json({ capabilities: [row(key)] });
         if (url.pathname === "/pages/todo/act")
           return Response.json({
             kind: "executed",
             result: { kind: "receipt", receipt: { id: "r1", state: "running" } },
           });
-        if (url.pathname === "/actions")
+        if (url.pathname === "/pages/todo/actions")
           return Response.json([{ id: "r1", state: "succeeded", result: { status: "Succeeded" } }]);
       },
       {
@@ -360,7 +366,6 @@ describe("<pe-do>", () => {
         },
       },
     );
-    targetStream(window);
     document.body.innerHTML = `<pe-do key="${key}"></pe-do>${html}`;
     const element = document.querySelector<
       HTMLElement & { press(): { settled: Promise<unknown> } }
@@ -375,7 +380,7 @@ describe("<pe-do>", () => {
   });
   it("shows the host's refusal and an unknown key in words, without a second send", async () => {
     const { document, sent } = page((url) => {
-      if (url.pathname === "/pe/capabilities")
+      if (url.pathname === "/pages/todo/find")
         return Response.json({
           capabilities: url.searchParams.get("key") === "op:a.b" ? [row("op:a.b")] : [],
         });
@@ -402,52 +407,49 @@ describe("<pe-do>", () => {
     expect(sent.filter(({ url }) => url === "/pages/todo/act")).toHaveLength(1);
   });
 
-  it("a standalone declarative Revit button follows the binding across two openings", async () => {
+  it("a standalone declarative Revit button follows a reopen of its Page's document", async () => {
     const key = "revit:ID_LINE";
     const opening = (session: string) => ({
-      kind: "document",
-      key: `C:/fixture-${session}.rvt`,
-      session,
+      key: "C:/fixture.rvt",
       fence: { incarnationId: session, openId: `open-${session}`, keyEpoch: 0 },
     });
     const [first, second] = [opening("s1"), opening("s2")];
-    const target = (target: ReturnType<typeof opening>) => ({
-      resolution: { kind: "resolved", target },
-    });
-    const { window, document, sent } = page((url) => {
-      if (url.pathname === "/pages/todo/target") return Response.json(target(second!));
-      if (url.pathname === "/pe/capabilities") {
-        const session = url.searchParams.get("session");
-        return Response.json({
-          capabilities: session
-            ? [row(key, { title: `Line in ${session}`, needs: "document" })]
-            : [],
-        });
-      }
-      if (url.pathname === "/pages/todo/act")
-        return Response.json({ kind: "posted", commandId: "ID_LINE" });
-    });
-    const onTarget = targetStream(window);
+    let current = second;
+    const { document, sent, catalog } = page(
+      (url) => {
+        if (url.pathname === "/pages/todo/call") return openingReply(current);
+        if (url.pathname === "/pages/todo/find")
+          return Response.json({
+            capabilities: [
+              row(key, { title: `Line in ${current.fence.incarnationId}`, needs: "document" }),
+            ],
+          });
+        if (url.pathname === "/pages/todo/act")
+          return Response.json({ kind: "posted", commandId: "ID_LINE" });
+      },
+      { document: "C:/fixture.rvt" },
+    );
     document.body.innerHTML = `<pe-do key="${key}"></pe-do>`;
     const button = document.querySelector<HTMLButtonElement>("pe-do button")!;
     await until(() => button.textContent === "Line in s2" && !button.disabled);
-    onTarget(target(first!));
+    current = first;
+    catalog();
     await until(() => button.textContent === "Line in s1" && !button.disabled);
     button.click();
     await until(() => document.querySelector("pe-do")?.getAttribute("data-state") === "succeeded");
     expect(sent.find(({ url }) => url === "/pages/todo/act")?.body).toMatchObject({
       key,
-      expectedDocument: { key: first!.key, fence: first!.fence },
+      expectedDocument: { key: first.key, fence: first.fence },
     });
   });
 
   it.each([
     { kind: "refused", reason: "Old refusal" },
     { kind: "opened", destination: { kind: "tool", href: "/tool" } },
-  ])("a delayed $kind outcome cannot navigate or repaint after a rebind", async (result) => {
+  ])("a delayed $kind outcome cannot navigate or repaint after its key changes", async (result) => {
     const pending = Promise.withResolvers<void>();
     const { window, document, sent, opened } = page((url) => {
-      if (url.pathname === "/pe/capabilities")
+      if (url.pathname === "/pages/todo/find")
         return Response.json({
           capabilities: [
             row("route:old.open", { kind: "tool" }),
@@ -493,7 +495,7 @@ describe("<pe-do>", () => {
       availability: { state: "unavailable", reason: "No report" },
     });
     const { window, document, sent } = page((url) =>
-      url.pathname === "/pe/capabilities" ? Response.json({ capabilities: [shared] }) : undefined,
+      url.pathname === "/pages/todo/find" ? Response.json({ capabilities: [shared] }) : undefined,
     );
     expect(await window.eval('pe.find("report")')).toMatchObject({ capabilities: [shared] });
     document.body.innerHTML = '<pe-do key="op:report"></pe-do>';
@@ -501,7 +503,7 @@ describe("<pe-do>", () => {
     expect(document.querySelector("pe-do svg.lucide-zap")).not.toBeNull();
     expect(document.querySelector('[role="status"]')?.textContent).toBe("No report");
     const queries = sent
-      .filter(({ url }) => url.startsWith("/pe/capabilities?"))
+      .filter(({ url }) => url.startsWith("/pages/todo/find?"))
       .map(({ url }) => Object.fromEntries(new URL(url, "http://h").searchParams));
     expect(queries).toEqual([{ query: "report" }, { key: "op:report", actions: "true" }]);
   });
@@ -567,9 +569,9 @@ it("refreshes the existing quick-command rows in place and reports an unknown so
   let sources = {
     "Revit commands": { state: "ready" },
   } as Record<string, { state: string; reason?: string }>;
-  const { document, window } = page(
+  const { document, window, catalog } = page(
     (url) => {
-      if (url.pathname !== "/pe/capabilities") return;
+      if (url.pathname !== "/pages/todo/find") return;
       const key = url.searchParams.get("key");
       return Response.json({
         capabilities: key ? rows.filter((row) => row.key === key) : rows,
@@ -578,13 +580,11 @@ it("refreshes the existing quick-command rows in place and reports an unknown so
     },
     { html },
   );
-  const stream = targetStream(window as unknown as Window);
   quickCommandPopover(window);
   // A catalog change asks again only while the box has the keyboard; JSDOM reports no document focus.
   Reflect.set(document, "hasFocus", () => true);
   window.eval(document.querySelector("script:not([src])")!.textContent!);
   try {
-    stream({ resolution: { kind: "resolved", target: { kind: "session", session: "s1" } } });
     const input = document.querySelector<HTMLInputElement>("#cmd")!;
     input.value = "command";
     input.focus();
@@ -598,7 +598,7 @@ it("refreshes the existing quick-command rows in place and reports an unknown so
       "Revit commands": { state: "unknown", reason: "Ribbon read offline" },
       pages: { state: "unknown", reason: "Page folders could not be read" },
     };
-    stream.catalog();
+    catalog();
     await until(
       () =>
         document.querySelector("pe-do") === action &&
@@ -665,14 +665,16 @@ it("cached Revit matches and their buttons render within the final keystroke bud
   });
   const { window, document, sent } = page(
     (url) => {
-      if (url.pathname === "/pages/todo/target") {
-        return Response.json({
-          resolution: { kind: "resolved", target: { kind: "document", ...target } },
-        });
+      if (url.pathname === "/pages/todo/call") return openingReply(target);
+      if (url.pathname === "/pages/todo/find") {
+        // As the host's find door crosses: the load's document, in the session it is open in.
+        const crossed = new URL(`http://catalog.test/pe/capabilities${url.search}`);
+        crossed.searchParams.set("target", key);
+        crossed.searchParams.set("session", target.session);
+        return routes.fetch(new Request(crossed));
       }
-      if (url.pathname === "/pe/capabilities") return routes.fetch(new Request(url));
     },
-    { html: body },
+    { html: body, document: key },
   );
   try {
     // Start the slow read on the same scope the shipped Page uses for all-actions search.

@@ -129,12 +129,14 @@ export const ModelOption = Schema.Struct({
   id: Schema.NonEmptyString,
   value: ModelOptionValue,
 });
-export const ModelChoice = Schema.Struct({
-  instanceId: Schema.NonEmptyString,
+export const LaneId = Schema.NonEmptyString.pipe(Schema.brand("LaneId"));
+export type LaneId = typeof LaneId.Type;
+export const LaneChoice = Schema.Struct({
+  lane: LaneId,
   model: Schema.NonEmptyString,
   options: optional(Schema.Array(ModelOption)),
 });
-export type ModelChoice = typeof ModelChoice.Type;
+export type LaneChoice = typeof LaneChoice.Type;
 const optionDescriptor = { id: Schema.NonEmptyString, label: Schema.String };
 export const ModelTrait = Schema.Union([
   Schema.Struct({
@@ -150,20 +152,129 @@ export const ModelTrait = Schema.Union([
   }),
 ]);
 export type ModelTrait = typeof ModelTrait.Type;
-export const AgentModels = Schema.Struct({
-  defaultModel: optional(ModelChoice),
-  models: Schema.Array(
-    Schema.Struct({
-      instanceId: ModelChoice.fields.instanceId,
-      model: ModelChoice.fields.model,
-      provider: Schema.String,
-      label: Schema.String,
-      enabled: Schema.Boolean,
-      traits: optional(Schema.Array(ModelTrait)),
-    }),
-  ),
+export const Model = Schema.Struct({
+  model: Schema.NonEmptyString,
+  label: Schema.String,
+  traits: optional(Schema.Array(ModelTrait)),
 });
-export type AgentModels = typeof AgentModels.Type;
+export type Model = typeof Model.Type;
+export const LaneAct = Schema.Literals([
+  "install",
+  "sign-in",
+  "add-key",
+  "fix-gateway",
+  "check-again",
+]);
+export type LaneAct = typeof LaneAct.Type;
+export const LaneEngine = Schema.Literals(["codex", "claude"]);
+export const LaneNeed = Schema.Literals([
+  "not-installed",
+  "not-signed-in",
+  "sign-in-refused",
+  "subscription-unconfirmed",
+  "key-missing",
+  "key-refused",
+  "out-of-credit",
+  "quota-exhausted",
+  "gateway-unreachable",
+  "gateway-no-model",
+  "did-not-start",
+  "unavailable",
+]);
+export type LaneNeed = typeof LaneNeed.Type;
+export const LaneIdentity = Schema.Struct({
+  id: LaneId,
+  engine: LaneEngine,
+  pays: Schema.Literals(["subscription", "personal-key", "gateway-key", "firm-key"]),
+  via: Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("direct") }),
+    Schema.Struct({ kind: Schema.Literal("gateway"), name: Schema.NonEmptyString }),
+  ]),
+  label: Schema.String,
+});
+export type LaneIdentity = typeof LaneIdentity.Type;
+export const Lane = Schema.Struct({
+  ...LaneIdentity.fields,
+  state: Schema.Union([
+    Schema.Struct({ is: Schema.Literal("ready"), models: Schema.NonEmptyArray(Model) }),
+    Schema.Struct({ is: Schema.Literal("needs"), why: LaneNeed }),
+    Schema.Struct({ is: Schema.Literal("checking") }),
+    Schema.Struct({ is: Schema.Literal("off") }),
+  ]),
+});
+export type Lane = typeof Lane.Type;
+
+export function laneNeedAct(why: LaneNeed, pays: Lane["pays"]): LaneAct {
+  switch (why) {
+    case "not-installed":
+      return "install";
+    case "not-signed-in":
+    case "sign-in-refused":
+      return "sign-in";
+    case "key-missing":
+      return pays === "personal-key" ? "add-key" : "check-again";
+    case "key-refused":
+      return pays === "gateway-key"
+        ? "fix-gateway"
+        : pays === "personal-key"
+          ? "add-key"
+          : "check-again";
+    case "gateway-no-model":
+      return "fix-gateway";
+    case "subscription-unconfirmed":
+    case "out-of-credit":
+    case "quota-exhausted":
+    case "gateway-unreachable":
+    case "did-not-start":
+    case "unavailable":
+      return "check-again";
+  }
+}
+export const Lanes = Schema.Struct({
+  default: optional(LaneChoice),
+  lanes: Schema.Array(Lane),
+});
+export type Lanes = typeof Lanes.Type;
+
+/** The ready model and the part of the selection it still offers. */
+export function resolveLaneChoice(lanes: readonly Lane[], choice: LaneChoice) {
+  const lane = lanes.find(({ id }) => id === choice.lane);
+  const model =
+    lane?.state.is === "ready"
+      ? lane.state.models.find((row) => row.model === choice.model)
+      : undefined;
+  if (!model) return undefined;
+  const options = choice.options?.filter(({ id, value }) => {
+    const trait = model.traits?.find((option) => option.id === id);
+    return trait?.kind === "boolean"
+      ? typeof value === "boolean"
+      : trait?.choices.some((option) => option.id === value);
+  });
+  return {
+    model,
+    valid: options?.length === choice.options?.length,
+    choice: { lane: choice.lane, model: choice.model, ...(options?.length ? { options } : {}) },
+  };
+}
+
+export const SessionLane = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("live"), ...LaneIdentity.fields }),
+  Schema.Struct({ kind: Schema.Literal("retired"), ...LaneIdentity.fields }),
+  Schema.Struct({ kind: Schema.Literal("legacy"), id: LaneId, engine: LaneEngine }),
+  Schema.Struct({ kind: Schema.Literal("unknown"), id: LaneId }),
+]);
+export type SessionLane = typeof SessionLane.Type;
+
+export const sessionLaneEngine = (lane: SessionLane) =>
+  lane.kind === "unknown" ? undefined : lane.engine;
+
+export function retiredChatSentence(lane: SessionLane) {
+  if (lane.kind === "live" || lane.kind === "retired")
+    return `This chat started on ${lane.label}, which is no longer set up. Start a new chat to continue.`;
+  if (lane.kind === "legacy")
+    return `This chat used an earlier ${lane.engine === "codex" ? "Codex" : "Claude"} setup. Start a new chat to continue.`;
+  return "This chat can no longer continue. Start a new chat.";
+}
 
 export const ComposerCommands = Schema.Array(
   Schema.Struct({
@@ -190,10 +301,9 @@ export const SessionView = Schema.Struct({
     forkedFrom: optional(Schema.Struct({ session: SessionRef, message: MessageRef })),
   }),
   model: Schema.Struct({
-    provider: Schema.String,
     model: Schema.String,
-    instanceId: optional(Schema.NonEmptyString),
-    options: ModelChoice.fields.options,
+    lane: SessionLane,
+    options: LaneChoice.fields.options,
   }),
   runs: Schema.Array(
     Schema.Struct({
@@ -232,21 +342,28 @@ export type Outcome<A> =
   | { readonly ok: true; readonly value: A }
   | { readonly ok: false; readonly refusal: typeof Refusal.Type; readonly detail: string };
 
-export const SendInput = Schema.Struct({
-  session: optional(SessionRef),
-  model: optional(ModelChoice),
+const sendFields = {
   draftRevision: Schema.String,
   text: Schema.String,
   attachments: Schema.Array(AssetRef),
   context: PeContext,
-});
+};
+export const SendInput = Schema.Union([
+  Schema.Struct({ ...sendFields, session: SessionRef, model: optional(Schema.Never) }),
+  Schema.Struct({ ...sendFields, session: optional(Schema.Never), model: LaneChoice }),
+]);
 export const CancelInput = Schema.Struct({ session: SessionRef, run: optional(RunRef) });
 export const ForkInput = Schema.Struct({ session: SessionRef, at: optional(MessageRef) });
-export const SetModelInput = Schema.Struct({
-  session: optional(SessionRef),
-  ...ModelChoice.fields,
-});
-export const SetModelOutcome = Outcome(ModelChoice);
+export const SetModelInput = Schema.Union([
+  Schema.Struct({
+    session: SessionRef,
+    model: LaneChoice.fields.model,
+    options: LaneChoice.fields.options,
+    lane: optional(Schema.Never),
+  }),
+  Schema.Struct({ ...LaneChoice.fields, session: optional(Schema.Never) }),
+]);
+export const SetModelOutcome = Outcome(LaneChoice);
 export const SendOutcome = Outcome(
   Schema.Struct({
     session: SessionRef,
@@ -284,10 +401,10 @@ export const ForkOutcome = Outcome(Schema.Struct({ session: SessionRef }));
 export const AgentSessionReading = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("agent-sessions") }),
   Schema.Struct({ kind: Schema.Literal("agent-session"), session: SessionRef }),
-  Schema.Struct({ kind: Schema.Literal("agent-models") }),
+  Schema.Struct({ kind: Schema.Literal("agent-lanes") }),
   Schema.Struct({
     kind: Schema.Literal("agent-composer-commands"),
-    instanceId: Schema.NonEmptyString,
+    lane: LaneId,
   }),
 ]);
 export const SessionItemUpdate = Schema.Struct({

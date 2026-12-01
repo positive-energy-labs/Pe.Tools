@@ -1,3 +1,4 @@
+import { asCaller, human } from "./callers.ts";
 import { memoryLanding } from "@pe/runtime";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
@@ -54,12 +55,9 @@ test("a known by-key capture follows a renamed folder and its Page serves withou
   expect(captured.sourceBundle.files.find((file) => file.path === "Run.csx")?.bytesBase64).toBe(
     Buffer.from("Result(1);").toString("base64"),
   );
-  const pages = createPagesHandler(
-    [],
-    homes,
-    undefined,
-    undefined,
-    stateTree(root).directory("page-state"),
+  const pages = asCaller(
+    human,
+    createPagesHandler([], homes, undefined, undefined, stateTree(root).directory("page-state")),
   );
   expect(await (await pages(new Request("http://host/pages/requested--hello/"))).text()).toContain(
     "<title>requested</title>",

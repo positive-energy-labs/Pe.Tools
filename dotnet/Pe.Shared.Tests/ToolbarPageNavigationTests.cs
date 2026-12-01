@@ -26,7 +26,7 @@ public sealed class ToolbarPageNavigationTests {
 
     [TestCase("/pages/Mine.Page/", true)]
     [TestCase("/pages/project-pod--strip/?target=project-one", true)]
-    [TestCase("/bind/", false)]
+    [TestCase("/page/", false)]
     [TestCase("/pages/", false)]
     [TestCase("/pages/foo/index.html", false)]
     public void Strip_navigation_marks_only_canonical_page_addresses(string path, bool expected) =>
@@ -44,15 +44,15 @@ public sealed class ToolbarPageNavigationTests {
     public void Hosted_page_identity(string source, bool expected) =>
         Assert.That(ToolbarPageNavigation.MatchesHostedPage(new Uri(source), Destination), Is.EqualTo(expected));
 
-    [TestCase("/pages/foo/?target=A&session=S1", "/bind?view=true", true, false)]
+    [TestCase("/pages/foo/?target=A", "/page", true, false)]
     [TestCase("/settings?target=A", "/settings?target=A", false, true)]
     [TestCase("/settings?target=A", "/settings?target=B", true, false)]
     [TestCase("/settings?target=A", "/ducts?target=A", true, false)]
     [TestCase("/settings?target=A", "/settings/?target=A", true, false)]
     [TestCase("/settings?target=A", "http://localhost:5175/settings?target=A", true, true)]
     [TestCase("/settings?target=A", "http://localhost:5175/settings?target=A", false, false)]
-    [TestCase("/settings?target=A", "/bind?view=true", true, false)]
-    [TestCase("/pages/foo/?target=A&session=S1", "http://elsewhere.test/bind?view=true", true, false)]
+    [TestCase("/settings?target=A", "/page", true, false)]
+    [TestCase("/pages/foo/?target=A", "http://elsewhere.test/page", true, false)]
     public void Pane_load_must_match_the_destination_or_its_hosted_page_shell(
         string destination, string loaded, bool redirected, bool expected) {
         var target = new Uri(Destination, destination);
@@ -67,29 +67,27 @@ public sealed class ToolbarPageNavigationTests {
         Assert.That(ToolbarPageNavigation.MatchesPane(source, target, source), Is.False);
     }
 
-    [TestCase("foo", "A", "A", "S1", true, true)]
-    [TestCase("bar", "A", "A", "S1", true, false)]
-    [TestCase("foo", "B", "A", "S1", true, false)]
-    [TestCase("foo", "A", "B", "S1", true, false)]
-    [TestCase("foo", "A", "A", "S2", true, false)]
-    [TestCase("foo", "A", "A", null, true, false)]
-    [TestCase("foo", "A", "A", "S1", false, false)]
-    public void Bind_redirect_requires_the_exact_page_view_and_scope(
-        string slug, string shellTarget, string frameTarget, string? session, bool view, bool expected) {
+    [TestCase("foo", "A", "{}", false, true)]
+    [TestCase("bar", "A", "{}", false, false)]
+    [TestCase("foo", "B", "{}", false, false)]
+    [TestCase("foo", "A", "{}", true, false)]
+    [TestCase("foo", "A", """{"view":"1"}""", false, true)]
+    [TestCase("foo", "A", """{"view":"2"}""", false, false)]
+    [TestCase("foo", "A", """{"target":"A","view":"1"}""", false, false)]
+    public void Place_redirect_requires_the_exact_page_and_document(
+        string slug, string shellTarget, string frameQuery, bool session, bool expected) {
         var page = Uri.EscapeDataString($$"""{"kind":"ids","ids":["name:[\"{{slug}}\"]"]}""");
-        var query = Uri.EscapeDataString(session is null ? $$"""{"target":"{{frameTarget}}"}"""
-            : $$"""{"target":"{{frameTarget}}","session":"{{session}}"}""");
-        var source = new Uri($"http://localhost:5175/bind?page={page}&view={view.ToString().ToLowerInvariant()}&query={query}&target={shellTarget}");
-        var target = new Uri(Destination, "/pages/foo/?target=A&session=S1");
+        var source = new Uri($"http://localhost:5175/page?page={page}&query={Uri.EscapeDataString(frameQuery)}" +
+            $"&target={shellTarget}{(session ? "&session=S1" : "")}");
+        var target = new Uri(Destination, frameQuery.Contains("view") ? "/pages/foo/?target=A&view=1" : "/pages/foo/?target=A");
         Assert.That(ToolbarPageNavigation.MatchesPane(source, target, target), Is.EqualTo(expected));
     }
 
     [Test]
     public void Reopening_after_a_pane_spa_move_requires_the_new_frame() {
-        var target = new Uri(Destination, "/pages/foo/?target=A&session=S1");
+        var target = new Uri(Destination, "/pages/foo/?target=A");
         var page = Uri.EscapeDataString("""{"kind":"ids","ids":["name:[\"foo\"]"]}""");
-        var query = Uri.EscapeDataString("""{"target":"A","session":"S1"}""");
-        var bind = new Uri(target, $"/bind?page={page}&view=true&query={query}&target=A");
+        var bind = new Uri(target, $"/page?page={page}&target=A");
         var old = new JObject { ["source"] = target.AbsoluteUri, ["proof"] = "first" };
         Assert.That(ToolbarPageNavigation.MatchesPane(bind, target, target), Is.True);
         Assert.That(ToolbarPageNavigation.IsMountedPaneFrame(target, "first", 1, 1, old), Is.True);
@@ -100,12 +98,12 @@ public sealed class ToolbarPageNavigationTests {
     }
 
     [Test]
-    public void Bind_redirect_accepts_the_host_codec_link_for_a_path_with_a_line_separator() {
-        // Captured from the Host's routeAddress("bind").link for a target containing U+2028.
+    public void Place_redirect_accepts_the_host_codec_link_for_a_path_with_a_line_separator() {
+        // The Host's routeAddress("page").link shape for a target containing U+2028.
         const string scope = "file%3AC%3A%2FModels%2FArea%E2%80%A8One.rvt";
-        var target = new Uri(Destination, $"/pages/foo/?target={scope}&session=S1");
-        var source = new Uri("http://localhost:5175/bind?page=%7B%22kind%22%3A%22ids%22%2C%22ids%22%3A%5B%22name%3A%5B%5C%22foo%5C%22%5D%22%5D%7D" +
-            $"&view=true&query=%7B%22target%22%3A%22{scope}%22%2C%22session%22%3A%22S1%22%7D&target={scope}");
+        var target = new Uri(Destination, $"/pages/foo/?target={scope}");
+        var source = new Uri("http://localhost:5175/page?page=%7B%22kind%22%3A%22ids%22%2C%22ids%22%3A%5B%22name%3A%5B%5C%22foo%5C%22%5D%22%5D%7D" +
+            $"&target={scope}");
         Assert.That(ToolbarPageNavigation.MatchesPane(source, target, target), Is.True);
     }
 
@@ -114,9 +112,9 @@ public sealed class ToolbarPageNavigationTests {
     [TestCase("""{"target":"A","session":"\uD800"}""")]
     [TestCase("""{"target":"A","session":1}""")]
     [TestCase("""[{"target":"A","session":"S1"}]""")]
-    public void Bind_redirect_refuses_duplicate_or_invalid_frame_scope(string query) {
+    public void Place_redirect_refuses_duplicate_or_invalid_frame_query(string query) {
         const string page = "%7B%22kind%22%3A%22ids%22%2C%22ids%22%3A%5B%22name%3A%5B%5C%22foo%5C%22%5D%22%5D%7D";
-        var source = new Uri($"http://localhost:5175/bind?page={page}&view=true&query={Uri.EscapeDataString(query)}&target=A");
+        var source = new Uri($"http://localhost:5175/page?page={page}&query={Uri.EscapeDataString(query)}&target=A");
         var target = new Uri(Destination, "/pages/foo/?target=A&session=S1");
         Assert.That(ToolbarPageNavigation.MatchesPane(source, target, target), Is.False);
     }

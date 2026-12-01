@@ -307,7 +307,7 @@ function packageRows(
               : "Runs the admitted source through scripting.execute; ReadOnly rolls back changes."
             : reference.kind === "member"
               ? "Read or mention this member. It cannot execute."
-              : "Read this Page's shared state and binding; append events or request your own binding through pe_do."),
+              : "Read this Page's shared state or append events through pe_do."),
         needs: reference.kind === "script" ? "document" : "nothing",
         effect: writes ? "command" : "query",
         mutates: writes,

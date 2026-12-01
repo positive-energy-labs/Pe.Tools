@@ -16,7 +16,7 @@ import { detachedBridge, sessionView } from "./effect-test.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { serveRoutes } from "./real-server.ts";
 
-test("a scoped browser navigation opens Bind even with a claimed strip header", async ({
+test("a scoped browser navigation opens the Page's Place even with a claimed strip header", async ({
   onTestFinished,
 }) => {
   const f = await projectFixture(false);
@@ -42,7 +42,8 @@ test("a scoped browser navigation opens Bind even with a claimed strip header", 
   onTestFinished(() => server.close());
   const navigate = (path: string, surface?: string) =>
     fetch(
-      `${server.base}${path}?${new URLSearchParams({ target: f.target.key, session: f.session })}`,
+      // A Page's address names its document, never a session (ADR 0062).
+      `${server.base}${path}?${new URLSearchParams({ target: f.target.key })}`,
       {
         redirect: "manual",
         headers: {
@@ -55,10 +56,10 @@ test("a scoped browser navigation opens Bind even with a claimed strip header", 
     );
   const strip = await navigate("/pages/strip-test/", "revit-strip");
   expect(strip.status).toBe(302);
-  expect(strip.headers.get("location")).toMatch(/^\/bind\?/);
+  expect(strip.headers.get("location")).toMatch(/^\/page\?/);
   const browser = await navigate("/pages/strip-test/");
   expect(browser.status).toBe(302);
-  expect(browser.headers.get("location")).toMatch(/^\/bind\?/);
+  expect(browser.headers.get("location")).toMatch(/^\/page\?/);
   expect((await navigate("/pages/strip-test/index.html", "revit-strip")).status).toBe(302);
   expect((await navigate("/pages/missing/", "revit-strip")).status).toBe(302);
 });

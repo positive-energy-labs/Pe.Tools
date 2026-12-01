@@ -1,9 +1,12 @@
 // Review of fa689643: pe.js read boundaries (empty 4xx, typed refusal banner, pe.do probe, buffered headers, null-body statuses).
 import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 
-async function page(send: (key: string, input: any) => Promise<Response>) {
+async function page(
+  send: (key: string, input: any) => Promise<Response>,
+  parent?: { postMessage: (message: unknown, origin: string) => void },
+) {
   const source = (await readFile(new URL("../src/pages/pe.js", import.meta.url), "utf8"))
     .replace(
       "/*pe:runtime*/ null",
@@ -12,7 +15,7 @@ async function page(send: (key: string, input: any) => Promise<Response>) {
     .replace("/*pe:client*/ null", "__client");
   const nodes: any[] = [];
   let waits = 0;
-  const window: any = { addEventListener() {} };
+  const window: any = { addEventListener() {}, parent, origin: "null" };
   runInNewContext(source, {
     window,
     location: new URL("http://host/pages/probe/"),
@@ -43,6 +46,29 @@ test("an empty HTTP 404 retains its status in the error", async () => {
   const error = await pe.read("optional.read").catch((e: any) => e);
   expect(error.message).toContain("404");
   expect(error.status).toBe(404);
+});
+test("a framed Page sends a refusal to the serving URL origin", async () => {
+  const postMessage = vi.fn();
+  const { pe, nodes } = await page(
+    async () =>
+      Response.json(
+        { message: "No document", issues: [{ code: "DocumentRequired", path: "$" }] },
+        { status: 400 },
+      ),
+    { postMessage },
+  );
+  await expect(pe.read("model.read")).rejects.toThrow("No document");
+  expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+    {
+      pe: "page",
+      kind: "refusal",
+      code: "page.refused",
+      door: "/pages/probe/",
+      reason: "No document",
+    },
+    "http://host",
+  );
+  expect(nodes).toEqual([]);
 });
 test("an untyped JSON 404 poll keeps its status and raises no banner; a typed refusal banners the host words", async () => {
   let calls = 0;
@@ -135,8 +161,6 @@ test.each(["do", "script", "diff"])(
             headers: { "x-pe-page-act": encodeURIComponent(JSON.stringify(newer)) },
           },
         );
-      if (key === "page.target")
-        return Response.json({ resolution: { target: { kind: "document", ...newer } } });
       return Response.json({ state: "refused", message: "expectedDocument is required" });
     });
     const input = { savedElement: 42 };
@@ -147,7 +171,6 @@ test.each(["do", "script", "diff"])(
           ? pe.script("Result(42);", { input })
           : pe.diff({ script: "Result(42);", input }, []);
     await expect(result).rejects.toThrow();
-    expect(calls.some(({ key }) => key === "page.target")).toBe(false);
     expect(
       calls.find(({ key }) => key === "page.act")?.input?.body?.expectedDocument,
     ).toBeUndefined();

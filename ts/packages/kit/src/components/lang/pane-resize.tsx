@@ -15,9 +15,9 @@ import {
   type ReactNode,
 } from "react";
 
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, type LucideIcon } from "lucide-react";
 
-import { Button } from "./button";
+import { Button, type ButtonProps } from "./button";
 import { move, piece } from "./move";
 import { tv } from "../../lib/tv";
 import { TooltipHint } from "./tooltip";
@@ -47,7 +47,65 @@ export function PaneRailTitle({
   );
 }
 
-/** What a folded side becomes: its rail, the title under an expand press. Nothing else. */
+/** One press a pane draws outside its body. `label` names it everywhere; a press that returns a
+ * promise reports its failure at the control, as any kit button does. */
+export interface PaneItem {
+  label: string;
+  icon?: LucideIcon;
+  press: NonNullable<ButtonProps["onPress"]>;
+  refusal?: string | null;
+  busy?: boolean;
+  /** A link's address: the item is an anchor, and a plain press still runs `press` in place. */
+  href?: string;
+  /** The pane this item brings into view: the layout's one reveal, which unfolds that pane only
+   * when it is folded and leaves the rest to the fit. */
+  reveals?: string;
+}
+/** What a pane draws outside its body: in its head and at its foot, in order. */
+export interface PaneSlots {
+  head?: readonly PaneItem[];
+  foot?: readonly PaneItem[];
+}
+
+/** One slot's items. Open, each is labelled: quiet in the head, framed across the foot. On a
+ * folded rail (`rail`, the rail title's orientation) each is its icon, or its title without one;
+ * the label stays its accessible name and tooltip. */
+export function PaneSlot({
+  at,
+  items,
+  rail,
+}: {
+  at: keyof PaneSlots;
+  items?: readonly PaneItem[];
+  rail?: "horizontal" | "vertical";
+}) {
+  if (!items?.length) return null;
+  return (
+    <div data-slot="pane-slot" data-at={at}>
+      {items.map((item) => (
+        <Button
+          key={item.label}
+          kind={at === "foot" && !rail ? "framed" : "quiet"}
+          label={item.label}
+          icon={item.icon}
+          refusal={item.refusal}
+          busy={item.busy}
+          onPress={item.press}
+          href={item.href}
+        >
+          {!rail ? (
+            item.label
+          ) : item.icon ? undefined : (
+            <PaneRailTitle title={item.label} orientation={rail} />
+          )}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+/** What a folded side becomes: its rail, the title under an expand press, with the pane's head
+ * slot above it and its foot slot below. Nothing else. */
 export interface PaneRail {
   title: string;
   /** Requested sizes under this fold the side; unset, it is the side's floor (`minSize` for the
@@ -57,6 +115,7 @@ export interface PaneRail {
   refusal?: string;
   /** The folded child's id (a pane id or a split id): focus finds the reopened side by it. */
   expands?: string;
+  slots?: PaneSlots;
 }
 
 /** A chevron points the way the seam moves: toward the edge a side goes aside to, or back out. */
@@ -76,7 +135,7 @@ function Lip({
   refusal,
   expands,
   expand,
-}: PaneRail & {
+}: Omit<PaneRail, "slots"> & {
   split?: string;
   side: PaneSide;
   axis: "horizontal" | "vertical";
@@ -143,6 +202,8 @@ interface PaneSizeSpec {
 export interface PaneSolved {
   mode: "fit" | "stack" | "rail";
   size?: number;
+  /** The frame's floor for the sized side: a resize under it folds, as the frame would. */
+  floor?: number;
   folded: PaneSide | null;
 }
 
@@ -484,7 +545,7 @@ export function PaneSplit({
   const spec = resize ?? NO_RESIZE;
   const own = spec.target === "start" ? startMinimum : endMinimum;
   const other = spec.target === "start" ? endMinimum : startMinimum;
-  const ownOpen = Math.max(spec.minSize, own.open);
+  const ownOpen = Math.max(spec.minSize, own.open, solved?.floor ?? 0);
   // An explicit opposite floor lets that branch yield internally before this seam folds it.
   const otherOpen = spec.minOtherSize ?? Math.max(spec.minSize, other.open);
   const ownCompact = Math.max(spec.minSize, own.compact);
@@ -615,6 +676,8 @@ export function PaneSplit({
     minimumWidth,
   );
 
+  // A rail's slots run the way its title does: down a side-by-side seam's lip, across a stacked one's.
+  const railTitle = horizontal ? "vertical" : "horizontal";
   const renderSide = (side: PaneSide, child: ReactNode) => {
     const rail = hidden === side;
     const style = horizontal
@@ -623,7 +686,12 @@ export function PaneSplit({
     return (
       <>
         {rail && railSpec && (
-          <div data-slot="pane-lip" style={style}>
+          <div
+            data-slot="pane-lip"
+            data-axis={horizontal ? "horizontal" : "vertical"}
+            style={style}
+          >
+            <PaneSlot at="head" items={railSpec.slots?.head} rail={railTitle} />
             <Lip
               {...railSpec}
               split={id}
@@ -631,6 +699,7 @@ export function PaneSplit({
               axis={horizontal ? "horizontal" : "vertical"}
               expand={() => expand(side)}
             />
+            <PaneSlot at="foot" items={railSpec.slots?.foot} rail={railTitle} />
           </div>
         )}
         <div
@@ -712,12 +781,15 @@ export function PaneSplit({
                     data-slot="pane-aside"
                     data-side={side}
                     onClick={(event) => {
-                      // A keyboard fold hands focus to the lip it made, not to the page.
+                      // A keyboard fold hands focus to the lip's expand press it made, found by
+                      // what it is, never by position: the rail's head slot comes before it.
                       const focused = event.currentTarget === document.activeElement;
                       void move("unfold", () => state.fold(side));
                       if (focused)
                         rootRef.current
-                          ?.querySelector<HTMLElement>(':scope > [data-slot="pane-lip"] button')
+                          ?.querySelector<HTMLElement>(
+                            ':scope > [data-slot="pane-lip"] [data-slot="pane-rail"]',
+                          )
                           ?.focus();
                     }}
                     {...(id && piece(`aside:${id}-${side}`))}

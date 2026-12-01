@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import type { RegisterRow } from "@pe/agent-contracts";
 import { Copy, RotateCcw } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
@@ -127,11 +126,10 @@ function ResumeThread({ id, title, onSent }: { id: string; title: string; onSent
   );
 }
 
-export function RegisterTray({ head }: { head?: ReactNode }) {
+export function RegisterTray() {
   const register = currentRegister(useShellCut());
   return (
     <div className="flex min-h-0 flex-1 flex-col" aria-label="Activity">
-      {head}
       <Scroll className="flex-1 px-(--gutter)">
         <RegisterRows register={register} />
         {register && !register.rows.length && (

@@ -1,0 +1,391 @@
+import { existsSync } from "node:fs";
+import { mkdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, test } from "vite-plus/test";
+import { capabilityActRequestSchema, type Caller, type DocumentKey } from "@pe/agent-contracts";
+import { httpRoutes } from "@pe/agent-contracts/pe-api";
+import { HOST_CONTEXT_HEADER, HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/contracts";
+import { CommandRejected } from "@pe/host-internal/command-executor";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
+import {
+  admitCrossing,
+  admitRequest,
+  admitScript,
+  bindControl,
+  callerOf,
+  mintContext,
+  readsOnly,
+  retireContext,
+} from "../src/control.ts";
+import { guardSave } from "../src/guards.ts";
+import { scratchPageDescriptors } from "../src/page-libraries.ts";
+import { createPagesHandler, type LiveSession, type PageLive } from "../src/pages-route.ts";
+import { asCaller, human } from "./callers.ts";
+
+/*
+ * ADR 0062: a Page is a tool, and its document is in its address. A Page's own request works on
+ * the document its load names; a person, Pea or a paired device names one per call. Each is
+ * admitted as Pea is, and keeps only the held acts of ADR 0038/0052.
+ */
+/** The principal the door forwards: the Page, with no load (it never reaches a door itself). */
+const page = { kind: "page", page: "page:@pages/probe" } as const;
+/** The Page's own browser request, carrying the load the host minted for one served address. */
+const loadedOn = (doc: { key: DocumentKey } | null, expiresAt = Date.now() + 60_000): Caller => ({
+  ...page,
+  load: { document: doc?.key ?? null, expiresAt },
+});
+type Open = { session: string; openId: string; key: DocumentKey };
+const open = (session: string, openId: string): Open => ({
+  session,
+  openId,
+  key: fixtureDocumentKey(`${session}/${openId}`),
+});
+const first = open("a", "first");
+const second = open("b", "second");
+const fenceOf = (doc: Open) => fixtureFence({ incarnationId: doc.session, openId: doc.openId });
+const inventory = (doc: Open, key = doc.key): LiveSession => ({
+  session: doc.session,
+  documents: [
+    {
+      openId: doc.openId,
+      key,
+      fence: fenceOf(doc),
+      title: doc.openId,
+      isFamilyDocument: false,
+      isActive: true,
+    },
+  ],
+});
+/** What pe.js sends for an act: the opening it read (pe.documentAct), never a target. */
+const actOn = (doc: Open) => ({ expectedDocument: { key: doc.key, fence: fenceOf(doc) } });
+
+async function fixture(sessions = [inventory(first), inventory(second)]) {
+  const root = await mkdtemp(join(tmpdir(), "pe-page-target-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const pageDir = join(root, "Pages", "probe");
+  const state = join(root, "state", "Pages");
+  await mkdir(pageDir, { recursive: true });
+  await writeFile(join(pageDir, "index.html"), "<title>Probe</title>");
+  bindControl({ acquired: () => null, acquiredSession: () => null });
+  const forwarded: { path: string; headers: Record<string, string>; body: unknown }[] = [];
+  const live: PageLive = {
+    sessions: async () => sessions,
+    forward: async (path, headers, body) => {
+      forwarded.push({ path, headers, body });
+      const identity = callerOf({ kind: "local" }, headers);
+      if ("refusal" in identity) throw Error(identity.refusal.detail);
+      const { caller } = identity;
+      if (path === "/call") return Response.json({ caller });
+      // The act door crosses to the one Do resolver (capabilities.act); this models the action it admits: the bare
+      // operation, its input, and the exact opening (the resolver routes by session, which the action never names).
+      const sent = capabilityActRequestSchema.parse(body);
+      const key = sent.key.replace(/^op:/, "");
+      const input = (sent.input ?? {}) as Record<string, unknown>;
+      const { session: _session, ...target } = (sent.target ?? { kind: "host" }) as Record<
+        string,
+        unknown
+      > & { kind: string; key: DocumentKey };
+      const readOnly = readsOnly(key, input);
+      const basis = admitCrossing(caller, target, path, readOnly);
+      if (target.kind !== "document") return Response.json({ caller, target, basis });
+      if (key === "instances.save") {
+        try {
+          guardSave(caller, input.to === "central" ? "central" : "self", {
+            key: target.key,
+            title: target.key,
+            isFamily: false,
+          });
+        } catch (error) {
+          if (!(error instanceof CommandRejected)) throw error;
+          return Response.json({ caller, refusal: error.refusal }, { status: 409 });
+        }
+      }
+      const footprint =
+        key === "scripting.execute" ? admitScript(caller, target, path, readOnly) : undefined;
+      return Response.json({ caller, target, basis, footprint });
+    },
+  };
+  const handle = createPagesHandler(
+    join(root, "Pages"),
+    undefined,
+    live,
+    undefined,
+    stateFixture(state),
+  );
+  const request = (caller: Caller, path: string, body: unknown) =>
+    asCaller(
+      caller,
+      handle,
+    )(new Request(`http://host${path}`, { method: "POST", body: JSON.stringify(body) }));
+  const send = (verb: "call" | "act", body: unknown, caller: Caller = loadedOn(first)) =>
+    request(caller, `/pages/probe/${verb}`, body);
+  return { send, request, forwarded, state, handle, root };
+}
+
+const cleanup: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  while (cleanup.length) await cleanup.pop()!();
+});
+
+test("one Page writes two documents, one per load, with no grant, pin, acquisition or binding file", async () => {
+  const f = await fixture();
+  for (const doc of [first, second]) {
+    const response = await f.send(
+      "act",
+      { key: "revit.context.lens", ...actOn(doc) },
+      loadedOn(doc),
+    );
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(await response.json()).toEqual({
+      caller: page,
+      target: { kind: "document", key: doc.key, fence: fenceOf(doc) },
+      basis: null,
+    });
+  }
+  // One act resolver: a Page act crosses to capabilities.act.
+  const act = httpRoutes["capabilities.act"].path;
+  expect(f.forwarded.map(({ path }) => path)).toEqual([act, act]);
+  expect(existsSync(join(f.state, "probe", "binding.json"))).toBe(false);
+});
+
+test("a document act that names no opening it read is refused stale, and nothing crosses", async () => {
+  const f = await fixture();
+  const response = await f.send("act", { key: "revit.context.lens" });
+  expect(response.status).toBe(403);
+  expect(await response.json()).toMatchObject({ refusal: { code: "stale-fence" } });
+  const reopened = await f.send("act", {
+    key: "revit.context.lens",
+    expectedDocument: { key: first.key, fence: fixtureFence({ openId: "earlier" }) },
+  });
+  expect(await reopened.json()).toMatchObject({ refusal: { code: "stale-fence" } });
+  expect(f.forwarded).toEqual([]);
+});
+
+test("a targeted Page ReadOnly script has no write footprint", async () => {
+  const f = await fixture();
+  const response = await f.send("act", {
+    key: "scripting.execute",
+    ...actOn(first),
+    input: { permissionMode: "ReadOnly", scriptContent: "Result(1);" },
+  });
+  expect(await response.json()).toMatchObject({
+    target: { kind: "document", key: first.key },
+    footprint: [],
+  });
+});
+
+test("a Page opened on no document forwards no document header and uses a host action target", async () => {
+  const f = await fixture();
+  const call = await f.send("call", { key: "bridge.sessions.list" }, loadedOn(null));
+  expect(await call.json()).toEqual({ caller: page });
+  expect(f.forwarded[0]).toMatchObject({ path: "/call", body: { key: "bridge.sessions.list" } });
+  expect(f.forwarded[0]!.headers[HOST_RPC_DOCUMENT_KEY_HEADER]).toBeUndefined();
+  const act = await f.send("act", { key: "test.host" }, loadedOn(null));
+  expect(await act.json()).toMatchObject({ caller: page, target: { kind: "host" }, basis: null });
+});
+
+const outsiders: [Caller, string][] = [
+  [{ kind: "anonymous" }, "context.missing"],
+  [{ kind: "service", service: "sdk" }, "grant.context-cannot-hold"],
+];
+test.each(outsiders)(
+  "the Page door refuses a %o caller before forwarding",
+  async (caller, code) => {
+    const f = await fixture();
+    const response = await f.send("act", { key: "revit.context.lens", ...actOn(first) }, caller);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ refusal: { code } });
+    expect(f.forwarded).toEqual([]);
+  },
+);
+
+test("a paired device enters the Page door as Pea does, and the Page is the forwarded principal", async () => {
+  const f = await fixture();
+  const device: Caller = { kind: "external-mcp", context: "c", label: "Laptop", device: "d" };
+  const response = await f.send("act", { key: "revit.context.lens", ...actOn(first) }, device);
+  expect(await response.json()).toMatchObject({ caller: page, basis: null });
+});
+
+test("a Pea token enters the Page door and the path supplies the forwarded principal", async () => {
+  const f = await fixture();
+  const token = mintContext({ kind: "pea", thread: "any-thread" });
+  try {
+    const identity = callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: token });
+    if ("refusal" in identity) throw Error(identity.refusal.detail);
+    expect(identity.caller.kind).toBe("pea");
+    admitRequest(identity.caller, httpRoutes["page.act"].permission, "/pages/probe/act");
+    const response = await f.send(
+      "act",
+      { key: "revit.context.lens", ...actOn(first) },
+      identity.caller,
+    );
+    expect(await response.json()).toMatchObject({ caller: page, basis: null });
+  } finally {
+    retireContext(token);
+  }
+});
+
+test.each(["self", "central"] as const)(
+  "the forwarded Page principal still holds project save %s",
+  async (to) => {
+    const f = await fixture();
+    const response = await f.send("act", { key: "instances.save", ...actOn(first), input: { to } });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      caller: page,
+      refusal: {
+        kind: "held",
+        act: to === "central" ? "synchronize" : "overwrite-or-discard",
+        identity: { documentKey: first.key },
+      },
+    });
+  },
+);
+
+test("malformed, closed and ambiguous target keys never forward", async () => {
+  const f = await fixture([inventory(first), inventory(second, first.key)]);
+  const device: Caller = { kind: "external-mcp", context: "c", label: "Laptop", device: "d" };
+  const named = (target: string) =>
+    f.request(device, `/pages/probe/call?target=${encodeURIComponent(target)}`, {
+      key: "revit.context.summary",
+    });
+  expect((await named("")).status).toBe(400);
+  const call = (target: DocumentKey) =>
+    f.send("call", { key: "revit.context.summary" }, loadedOn({ key: target }));
+  const closed = await call(fixtureDocumentKey("c/closed"));
+  expect(closed.status).toBe(409);
+  expect(await closed.json()).toMatchObject({ resolution: { reason: "document-closed" } });
+  const ambiguous = await call(first.key);
+  expect(ambiguous.status).toBe(409);
+  expect(await ambiguous.json()).toMatchObject({ resolution: { reason: "ambiguous" } });
+  expect(f.forwarded).toEqual([]);
+});
+
+test("two Places of one Page share one log, each row stamped with its load's document", async () => {
+  const f = await fixture();
+  const append = (doc: Open | null, event: object) =>
+    f.request(loadedOn(doc), "/pages/probe/events", event);
+  expect(await (await append(first, { type: "note", n: 1 })).json()).toMatchObject({
+    seq: 1,
+    document: first.key,
+  });
+  expect(await (await append(second, { type: "note", n: 2 })).json()).toMatchObject({
+    seq: 2,
+    document: second.key,
+  });
+  expect(await (await append(null, { type: "note", n: 3 })).json()).toMatchObject({
+    seq: 3,
+    document: null,
+  });
+});
+
+test("a Page loaded on one document is refused at another, by query, opening or stamp", async () => {
+  const f = await fixture();
+  const onFirst = loadedOn(first);
+  const asks = [
+    f.request(onFirst, `/pages/probe/call?target=${encodeURIComponent(second.key)}`, {
+      key: "revit.context.summary",
+    }),
+    f.send("act", { key: "revit.context.lens", ...actOn(second) }, onFirst),
+    f.request(onFirst, `/pages/probe/events?target=${encodeURIComponent(second.key)}`, {
+      type: "note",
+    }),
+  ];
+  for (const response of await Promise.all(asks)) {
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ refusal: { code: "page.other-document" } });
+  }
+  // A Page with no load (only a forwarded crossing has one) never reaches its own doors.
+  const bare = await f.send("act", { key: "revit.context.lens", ...actOn(first) }, page);
+  expect(await bare.json()).toMatchObject({ refusal: { code: "grant.context-cannot-hold" } });
+  expect(f.forwarded).toEqual([]);
+});
+
+// ADR 0062 rule 5 at the host's opener: a plain navigation to a Page lands on its Place, which
+// records the sole open document only for a Page that needs one. Mutant, run red once
+// (2026-11-30): the redirect filled the sole document for a Page that needs none.
+test.each([
+  ["none", 0, undefined],
+  ["none", 1, undefined],
+  ["none", 2, undefined],
+  ["document", 0, undefined],
+  ["document", 1, "first"],
+  ["document", 2, undefined],
+] as const)(
+  "a raw navigation to a Page needing %s with %i open lands on %s",
+  async (needs, count, expected) => {
+    const f = await fixture([inventory(first), inventory(second)].slice(0, count));
+    const head = needs === "none" ? "" : `<meta name="pe-needs" content="${needs}">`;
+    await writeFile(join(f.root, "Pages", "probe", "index.html"), `${head}<title>Probe</title>`);
+    const response = await asCaller(
+      human,
+      f.handle,
+    )(new Request("http://host/pages/probe/", { headers: { "sec-fetch-dest": "document" } }));
+    expect(response.status).toBe(302);
+    const landed = new URL(response.headers.get("location")!, "http://host");
+    expect(landed.pathname).toBe("/page");
+    expect(landed.searchParams.get("target") ?? undefined).toBe(
+      expected === undefined ? undefined : first.key,
+    );
+  },
+);
+
+test("a Page's event stream closes when its load expires", async () => {
+  const f = await fixture();
+  const handle = asCaller(loadedOn(first, Date.now() + 300), f.handle);
+  const stream = await handle(new Request("http://host/pages/probe/events"));
+  expect(stream.headers.get("content-type")).toBe("text/event-stream");
+  const reader = stream.body!.getReader();
+  const ended = (async () => {
+    while (!(await reader.read()).done);
+    return "closed";
+  })();
+  const late = new Promise((resolve) => setTimeout(() => resolve("still open"), 3_000));
+  expect(await Promise.race([ended, late])).toBe("closed");
+});
+
+test.each([
+  // Mutant, run red once (2026-11-30): the old regex misses the reversed attribute order.
+  ["reordered attributes", "family", '<meta content="family" name="pe-needs">'],
+  // Mutant, run red once (2026-11-30): the old regex reads a declaration inside a comment.
+  ["a commented declaration", "none", '<!-- <meta name="pe-needs" content="family"> -->'],
+  // Baseline passed (2026-11-30): a title alone has no declaration.
+  ["only a title", "none", "<title>Plain</title>"],
+])("a Page with %s declares %s", async (_scenario, expected, html) => {
+  const root = await mkdtemp(join(tmpdir(), "pe-page-needs-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "probe"));
+  await writeFile(join(root, "probe", "index.html"), html);
+  expect((await scratchPageDescriptors(root)).map((page) => page.needs)).toEqual([expected]);
+});
+
+test("a Page declares what it needs; a misspelt need asks for a document", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pe-page-needs-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const declared: Record<string, string> = {
+    doc: '<meta name="pe-needs" content="document">',
+    proj: "<meta name='pe-needs' content=' project '>",
+    fam: '<META NAME="PE-NEEDS" CONTENT="FaMiLy">',
+    none: '<meta name="pe-needs" content="none">',
+    typo: '<meta name="pe-needs" content="famly">',
+  };
+  for (const [slug, html] of Object.entries(declared)) {
+    await mkdir(join(root, slug), { recursive: true });
+    await writeFile(join(root, slug, "index.html"), html);
+  }
+  const needs = Object.fromEntries(
+    (await scratchPageDescriptors(root)).map((page) => [page.slug, page.needs]),
+  );
+  expect(needs).toEqual({
+    doc: "document",
+    proj: "project",
+    fam: "family",
+    none: "none",
+    typo: "document",
+  });
+});

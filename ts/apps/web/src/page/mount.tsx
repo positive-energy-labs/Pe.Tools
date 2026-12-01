@@ -1,0 +1,89 @@
+import { pageAddress } from "@pe/agent-contracts";
+import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
+import { useEffect, useRef, useState } from "react";
+import { nameOf } from "@pe/web-kernel/route/typed-route";
+import type { PageContext } from "./route";
+
+/**
+ * What a framed Page posts to the app (ADR 0062, the Page frame contract). A closed union: a later
+ * kind (a size, for a Page drawn in a reply) is a new member, never a new channel.
+ */
+export type PageFrameMessage = {
+  pe: "page";
+  kind: "refusal";
+  code: string;
+  door: string;
+  reason: string;
+  remedy?: string;
+};
+const isFrameMessage = (data: unknown): data is PageFrameMessage =>
+  !!data &&
+  typeof data === "object" &&
+  "pe" in data &&
+  data.pe === "page" &&
+  "kind" in data &&
+  data.kind === "refusal" &&
+  "reason" in data &&
+  typeof data.reason === "string";
+
+/**
+ * A Page on its document: an iframe of its address, keyed by the Page and the target, so a new
+ * target reloads the Page rather than changing its document under it while it runs.
+ */
+export function PageFrame({
+  slug,
+  target,
+  query,
+  fragment,
+}: {
+  slug: string;
+  target: string | null;
+  query: Readonly<Record<string, string>>;
+  fragment: string;
+}) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [refusal, setRefusal] = useState<PageFrameMessage | null>(null);
+  const src = runtimeFrameUrl(pageAddress(slug, target, query, fragment));
+  useEffect(() => {
+    setRefusal(null);
+    // Only this frame's own window speaks for this Page; the sandboxed Page has an opaque origin.
+    const hear = (event: MessageEvent) => {
+      if (event.source === frame.current?.contentWindow && isFrameMessage(event.data))
+        setRefusal(event.data);
+    };
+    window.addEventListener("message", hear);
+    return () => window.removeEventListener("message", hear);
+  }, [src]);
+  return (
+    <>
+      {refusal && (
+        <p
+          role="alert"
+          data-refusal-code={refusal.code}
+          className="bg-destructive/10 text-destructive px-3 py-2 text-sm whitespace-pre-wrap"
+        >
+          {refusal.reason}
+          {refusal.remedy ? ` ${refusal.remedy}` : ""}
+        </p>
+      )}
+      <iframe
+        key={`${slug}\n${target ?? ""}`}
+        ref={frame}
+        className="size-full flex-1 border-0"
+        title={`Page ${slug}`}
+        // The host serves the Page sandboxed; the frame keeps it so across the Page's own
+        // navigations (ADR 0062). No allow-same-origin: a Page is never the person.
+        sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"
+        src={src}
+      />
+    </>
+  );
+}
+
+export function PageBody({ ctx }: { ctx: PageContext }) {
+  const page = ctx.page.read();
+  const slug = nameOf(page.page);
+  const target = ctx.target?.kind === "document" ? ctx.target.key : null;
+  if (!slug) return <p role="status">Choose a Page.</p>;
+  return <PageFrame slug={slug} target={target} query={page.query} fragment={page.fragment} />;
+}

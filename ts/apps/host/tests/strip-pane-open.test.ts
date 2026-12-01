@@ -19,10 +19,13 @@ test.each([
     const popup = vi.fn();
     const fetch = vi.fn((input: RequestInfo | URL) => {
       const path = new URL(input instanceof Request ? input.url : input, stripUrl).pathname;
-      if (path.endsWith("/target")) return Response.json({ resolution: { kind: "choose" } });
-      if (path === "/pe/capabilities")
+      // The opening read (the summary call) names no opening; the Page's find door answers the row.
+      if (path.endsWith("/call")) return Response.json({});
+      if (path.endsWith("/find"))
         return Response.json({
           capabilities: [{ key, kind, title: key, needs: "nothing", icon: { glyph: "Wrench" } }],
+          sources: {},
+          diagnostics: [],
         });
       return pending.promise;
     });

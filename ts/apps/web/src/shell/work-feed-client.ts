@@ -118,10 +118,6 @@ export async function sendCommand(
     method = "GET";
   } else if (route.startsWith("action.")) {
     path = "/actions/" + route.slice("action.".length);
-  } else if (route === "page.bind") {
-    path = "/pe/pages/" + encodeURIComponent(String(admission.input.slug)) + "/binding";
-    method = "PUT";
-    body = admission.input.binding;
   } else if (route === "operation.call") {
     const op = z.object({ key: z.string(), effect: z.string() }).parse(admission.input.op);
     if (!isReadEffect(op.effect)) throw Error(`${command.key} requires a native Read`);

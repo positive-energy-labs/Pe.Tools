@@ -530,7 +530,6 @@ test.each([false, true])(
           agent: { note: "text" },
           events: [{ seq: 10 }],
         };
-    const target = { page: key, resolution: { kind: "unbound" } };
     const cursors: (string | null)[] = [];
     vi.stubGlobal("fetch", async (input: string | URL | Request) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
@@ -557,16 +556,15 @@ test.each([false, true])(
         cursors.push(url.searchParams.get("after"));
         return Response.json(state);
       }
-      if (url.pathname === "/pages/todo/target") return Response.json(target);
       throw Error(`unexpected ${url}`);
     });
     expect(await run(peRead, { key, timeoutSeconds: 5 })).toMatchObject({
       ok: true,
-      result: { ...state, target },
+      result: state,
     });
     expect(await run(peRead, { key, input: { after: 9 }, timeoutSeconds: 5 })).toMatchObject({
       ok: true,
-      result: { ...state, target },
+      result: state,
     });
     expect(cursors).toEqual([null, "9"]);
   },
@@ -1374,7 +1372,7 @@ test("Pea dispatches roster and sheet through the registered read door without a
 test("person-only admin routes expose no Page fields in builtin or admitted capability discovery", () => {
   for (const admitted of [
     [],
-    ["bind", "ops"].map((key) => ({ key, name: key, address: `/${key}`, fields: {} })),
+    ["ops"].map((key) => ({ key, name: key, address: `/${key}`, fields: {} })),
   ]) {
     const rows = buildCapabilities({
       ops: [],
@@ -1387,7 +1385,7 @@ test("person-only admin routes expose no Page fields in builtin or admitted capa
           return { key: data.key, title: data.name, address: data.address, fields: data.fields };
         }),
     });
-    for (const key of ["bind", "ops"]) {
+    for (const key of ["ops"]) {
       expect(rows.filter((row) => row.key.startsWith(`route:${key}.`))).toEqual([]);
     }
     expect(rows.some((row) => row.key === "route:duct-systems.view.edit")).toBe(true);

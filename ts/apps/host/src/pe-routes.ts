@@ -1,6 +1,6 @@
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
 import { sessionDoor } from "./engine/host.ts";
-import { EngineUnavailable, type SessionEnginePort } from "./engine/background.ts";
+import type { SessionEnginePort } from "./engine/background.ts";
 import {
   contentRootsReady,
   ContentHomeUnavailable,
@@ -165,7 +165,6 @@ export interface PeRoutesOptions {
   revitCommandIcon?: (hash: string) => Buffer | null;
   contributionRead?: (key: string, sha256?: string) => unknown;
   observeHostResource?: ResourceObserver;
-  observePageTarget?: (request: Request, fallback: ResourceObserver) => ResourceObserver;
   /** Wraps every served Reading, Work included, e.g. with the host's document change mark. */
   markReadings?: (observe: ResourceObserver) => ResourceObserver;
   telemetry?: ReceiptExporter;
@@ -299,7 +298,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
       release();
     };
   };
-  const observeFor = (request: Request) => options.observePageTarget?.(request, observe) ?? observe;
 
   // Read at each use: a composition without a journal fails closed there, not at construction.
   const receiptsNow: TimelineReceipts =
@@ -556,7 +554,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
             if (sent.surface === "revit-strip" && principal.kind !== "pea") {
               const builtin =
                 destination.kind === "page"
-                  ? appRouteByKey("bind")
+                  ? appRouteByKey("page")
                   : appRouteByKey(destination.route);
               if (builtin && !appRouteMount(builtin.path, "revit-pane")) return false;
             }
@@ -681,7 +679,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     if (method === "GET" && declared.id === "resources.stream")
       return resourceResponse(
         request,
-        invocation.observe ?? observeFor(request),
+        invocation.observe ?? observe,
         undefined,
         observe,
         invocation.closeResources,
@@ -855,8 +853,8 @@ export function createPeRoutes(options: PeRoutesOptions) {
               caller.kind === "page"
                 ? `page.use-page-door: Pages act through /pages/<slug>/act, not /pe/route-state.`
                 : caller.kind === "external-mcp"
-                  ? "External MCP devices are read-only."
-                  : "context.missing: Refused at /pe/route-state: no caller context. Anonymous loopback calls are read-only; run this from Pea, the web app, or a bound Page.",
+                  ? "External MCP devices act on documents, not on shared Work."
+                  : "context.missing: Refused at /pe/route-state: no caller context. Anonymous loopback calls are read-only; run this from Pea, the web app, or a Page.",
             refusal: {
               code:
                 caller.kind === "page"
@@ -868,7 +866,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
               reason:
                 caller.kind === "page"
                   ? "Pages act through /pages/<slug>/act."
-                  : "Anonymous loopback calls are read-only.",
+                  : caller.kind === "external-mcp"
+                    ? "External MCP devices act on documents, not on shared Work."
+                    : "Anonymous loopback calls are read-only.",
             },
           },
           {
@@ -914,7 +914,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
   return {
     workspace: work,
     observe,
-    observeFor,
     fetch: handle,
     agentSettings: options.agentSettings,
   };
@@ -1492,7 +1491,6 @@ const telemetryOf = (options: { telemetry?: ReceiptExporter }) =>
 const settingsRefusals = {
   "invalid-act": [400, "Invalid agent settings change."],
   "invalid-field": [400, "This setting does not accept that value."],
-  "unknown-driver": [400, "Unknown provider driver."],
   "missing-instance": [409, "The provider instance is unavailable."],
   busy: [409, "A provider change is still being saved."],
 } as const;
@@ -1515,7 +1513,7 @@ const settingsResponse = Effect.fn("AgentSettingsDoor.respond")(function* (
         Effect.flatMap(
           Schema.decodeUnknownEffect(agentSettingsActSchema, { onExcessProperty: "error" }),
         ),
-        Effect.mapError((cause) => new AgentSettingsRefusal({ problem: "invalid-act", cause })),
+        Effect.mapError(() => new AgentSettingsRefusal({ problem: "invalid-act" })),
         Effect.flatMap(door.act),
       );
   return yield* result.pipe(
@@ -1526,13 +1524,13 @@ const settingsResponse = Effect.fn("AgentSettingsDoor.respond")(function* (
         return Effect.succeed(HttpServerResponse.jsonUnsafe({ error }, { status }));
       },
       // Sidecar errors can include config or credential values. Keep the HTTP response fixed.
-      AgentSettingsUnavailable: ({ cause }) =>
+      AgentSettingsUnavailable: ({ offline }) =>
         Effect.succeed(
           HttpServerResponse.jsonUnsafe(
-            cause instanceof EngineUnavailable
+            offline
               ? { error: "Agent settings are unavailable." }
               : { error: "The engine could not complete the settings request." },
-            { status: cause instanceof EngineUnavailable ? 503 : 502 },
+            { status: offline ? 503 : 502 },
           ),
         ),
     }),
@@ -1611,7 +1609,7 @@ export const addPeHttpRoutes = (
 export const peOwnerHandler =
   (routes: ReturnType<typeof createPeRoutes>, invocation?: PeInvocationFactory) =>
   async (request: Request, context: Context.Context<RequestIdentityKey>) => {
-    const ports = await invocation?.(context, request, routes.observeFor(request));
+    const ports = await invocation?.(context, request, routes.observe);
     let result: { response: Response } | { error: unknown };
     try {
       result = {

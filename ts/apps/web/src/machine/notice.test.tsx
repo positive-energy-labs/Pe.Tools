@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { LaneId } from "@pe/agent-contracts/pea-session";
 import type { Reading, RegisterRow } from "@pe/agent-contracts";
 import type { SessionView } from "@pe/agent-contracts/pea-session";
 import type { NativeMessageEvent } from "@pe/host-contracts/native-adapter";
@@ -20,7 +21,10 @@ vi.mock(import("#/workbench/session-reading"), async (original) => {
     ref,
     title: "Fixture session",
     lineage: { root: ref },
-    model: { provider: "fixture", model: "fixture" },
+    model: {
+      lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" },
+      model: "fixture",
+    },
     runs: [],
     items: [],
     children: [],

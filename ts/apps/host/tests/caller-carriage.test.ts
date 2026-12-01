@@ -5,7 +5,13 @@ import { randomUUID } from "node:crypto";
 import ts from "typescript";
 import { expect, test, vi } from "vite-plus/test";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
-import { mintBrowserContext, mintContext } from "../src/control.ts";
+import {
+  mintBrowserContext,
+  mintContext,
+  mintPageLoad,
+  OPAQUE_ORIGIN,
+  PAGE_LOAD_HEADER,
+} from "../src/control.ts";
 import { bootHost } from "./real-server.ts";
 
 vi.mock("../src/pe-revit-launch.ts", async (original) => ({
@@ -39,6 +45,13 @@ const send = async (
   return { status: response.status, code, text };
 };
 const token = (value: string) => ({ [HOST_CONTEXT_HEADER]: value });
+/** What a sandboxed Page's request carries (ADR 0062): an opaque origin and the load its document holds. */
+const fromPage = (page: string) => ({
+  ...serviceHeaders(),
+  origin: OPAQUE_ORIGIN,
+  "sec-fetch-site": "cross-site",
+  [PAGE_LOAD_HEADER]: mintPageLoad(page, null),
+});
 const browser = (base: string, path: string) => ({
   cookie: mintBrowserContext({ kind: "local" }).split(";")[0]!,
   ...serviceHeaders(),
@@ -117,7 +130,7 @@ test("/actions sees each principal's real carriage through the real HTTP server"
       "grant.context-cannot-hold",
     );
     expect(await post(browser(host.base, "/open"))).not.toBe("context.missing");
-    expect(await post(browser(host.base, "/pages/carriage/"))).toBe("page.use-page-door");
+    expect(await post(fromPage("page:@pages/carriage"))).toBe("page.use-page-door");
   } finally {
     await host.close();
   }
@@ -132,7 +145,7 @@ test("administration doors refuse every principal except a human", async () => {
   const host = await bootHost();
   try {
     const doors: [string, string, unknown][] = [
-      ["POST", "/pe/agent-settings", { kind: "remove-instance", instanceId: "nobody" }],
+      ["POST", "/pe/agent-settings", { kind: "check-again", instanceId: "nobody" }],
       ["POST", "/host/update/automatic", { enabled: "not-a-boolean" }],
       ["POST", "/host/update", { planId: "not-a-plan" }],
       ["PUT", "/pe/share", {}],
@@ -145,11 +158,13 @@ test("administration doors refuse every principal except a human", async () => {
       for (const headers of [
         token(mintContext({ kind: "pea", thread: "t-admin" })),
         token(mintContext({ kind: "external-mcp", label: "ext" })),
-        browser(host.base, "/pages/carriage/"),
       ]) {
         const refused = await at(headers);
         expect([refused.status, refused.code], door).toEqual([403, "human.only"]);
       }
+      // A Page's load works only on its own paths (ADR 0062 rule 3): refused before any door.
+      const page = await at(fromPage("page:@pages/carriage"));
+      expect([page.status, page.code], door).toEqual([403, "page.use-page-door"]);
       for (const headers of [token(host.terminal), browser(host.base, "/settings")]) {
         const reached = await at(headers);
         expect(reached.status, `${door}: ${reached.text}`).not.toBe(403);
@@ -159,7 +174,13 @@ test("administration doors refuse every principal except a human", async () => {
       `${host.base}/pe/agent-sessions/send`,
       "POST",
       token(host.terminal),
-      { draftRevision: "fixture", text: "hello", attachments: [], context: {} },
+      {
+        draftRevision: "fixture",
+        text: "hello",
+        model: { lane: "fixture-lane", model: "fixture" },
+        attachments: [],
+        context: {},
+      },
     );
     expect(JSON.parse(pending.text)).toMatchObject({ ok: false, refusal: "unavailable" });
     expect((await send(`${host.base}/pe/agent-settings`, "GET", token(host.terminal))).status).toBe(
@@ -178,7 +199,7 @@ test("the scope, Page and route-state doors carry their caller through the real 
   const host = await bootHost();
   const pea = token(mintContext({ kind: "pea", thread: "t-doors" }));
   const human = token(host.terminal);
-  const page = browser(host.base, "/pages/carriage/");
+  const page = fromPage("page:@pages/carriage");
   const at = (method: string, path: string, headers: Record<string, string>, body?: unknown) =>
     send(`${host.base}${path}`, method, headers, body);
   const humanReached = (answer: Answer) => {
@@ -186,16 +207,10 @@ test("the scope, Page and route-state doors carry their caller through the real 
     expect(answer.code, answer.text).not.toBe("human.only");
   };
   try {
-    // PUT /pe/pages/:slug/binding: a person binds; a Page never binds itself.
-    const binding = "/pe/pages/carriage/binding";
-    expect((await at("PUT", binding, {}, { kind: "none" })).code).toBe("context.missing");
-    expect((await at("PUT", binding, page, { kind: "none" })).status).toBe(403);
-    const bound = await at("PUT", binding, human, { kind: "none" });
-    expect(bound.status, bound.text).toBe(200);
-    // POST /pages/:slug/act: the Page or a person; Pea would borrow a binding.
+    // POST /pages/:slug/act: the Page, a person or Pea (ADR 0062); anonymous never.
     const act = "/pages/carriage/act";
     expect((await at("POST", act, {}, { key: "x" })).code).toBe("context.missing");
-    expect((await at("POST", act, pea, { key: "x" })).code).toBe("page.binding-not-yours");
+    humanReached(await at("POST", act, pea, { key: "x" }));
     humanReached(await at("POST", act, human, { key: "x" }));
     humanReached(await at("POST", act, page, { key: "x" }));
     // C2 bounds only agent events; a person and a Page keep their own vocabulary.
@@ -220,7 +235,7 @@ test("the scope, Page and route-state doors carry their caller through the real 
     const write = "/pe/route-state/families/apply";
     const patch = { patches: [], expectedRevision: 0, press: crypto.randomUUID() };
     expect((await at("POST", write, {}, patch)).code).toBe("context.missing");
-    expect((await at("POST", write, page, patch)).code).toBe("human.only");
+    expect((await at("POST", write, page, patch)).code).toBe("page.use-page-door");
     humanReached(await at("POST", write, human, patch));
   } finally {
     await host.close();

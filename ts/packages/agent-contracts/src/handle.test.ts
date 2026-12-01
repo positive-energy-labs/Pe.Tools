@@ -20,13 +20,13 @@ test("handle() mints a command from the generated table, with its plan when it i
 });
 
 test("handle() mints a pe-api route key and a raw native key, and the door reads the transport from `via`", () => {
-  const bind = handle("page.bind");
-  expect(bind).toMatchObject({
-    key: "page.bind",
+  const cancel = handle("action.cancel");
+  expect(cancel).toMatchObject({
+    key: "action.cancel",
     effect: "SessionWrite",
-    via: { route: "page.bind" },
+    via: { route: "action.cancel" },
   });
-  expectTypeOf(bind).toExtend<CommandHandle<"page.bind">>();
+  expectTypeOf(cancel).toExtend<CommandHandle<"action.cancel">>();
   const raw = handle("ducts.apply");
   expect(raw).toMatchObject({ key: "ducts.apply", effect: "ModelWrite", via: "command" });
   expectTypeOf<InputOf<typeof raw>>().toEqualTypeOf<OpRequestOf<"ducts.apply">>();

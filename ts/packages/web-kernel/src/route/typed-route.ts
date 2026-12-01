@@ -249,6 +249,16 @@ export type AnyVerb = {
   present?(result: unknown, ctx: VerbContext): Presentation;
 };
 export type ReadData<R extends HostRead> = NonNullable<z.output<R["output"]>["value"]>["data"];
+/** The verbs a pane places: the ones its body draws, then the ones in its head and foot slots. */
+export const paneVerbs = (pane: {
+  verbs?: readonly string[];
+  slots?: { head?: readonly unknown[]; foot?: readonly unknown[] };
+}): string[] => [
+  ...(pane.verbs ?? []),
+  ...[...(pane.slots?.head ?? []), ...(pane.slots?.foot ?? [])].filter(
+    (item): item is string => typeof item === "string",
+  ),
+];
 /** The shell executes this typed module. Data is a one-way discovery/host admission projection. */
 export function route<
   D,
@@ -302,11 +312,29 @@ export function route<
       : {};
   // Drawn once: a verb is on the band or in exactly one pane. The kernel's sheet verb is the band's.
   const band: readonly string[] = [...(spec.band ?? []), ...Object.keys(sheetVerb)];
-  const placed = [...band, ...Object.values(spec.panes).flatMap((pane) => pane.verbs ?? [])];
+  const placed = [...band, ...Object.values(spec.panes).flatMap(paneVerbs)];
   const verbTable: Readonly<Record<string, AnyVerb>> = { ...declaredVerbs, ...sheetVerb };
   for (const id of placed)
     if (!Object.hasOwn(verbTable, id))
       throw Error(`Route ${spec.key}: "${id}" is placed but is not a declared verb`);
+  // A slot holds one press; a reviewed verb draws its review where its plan reads, never in a slot.
+  for (const pane of Object.values(spec.panes))
+    for (const id of paneVerbs({ slots: pane.slots }))
+      if (verbTable[id]?.handle.plan)
+        throw Error(`Route ${spec.key}: verb "${id}" has a review, so no pane slot holds it`);
+  // A link reveals one of this route's own panes. ponytail: checked when the route is declared, not
+  // by the compiler: `Reads` (the pane keys) widens to `string` on routes like chat, and a key generic
+  // inferred beside it broke pane inference. A typed key needs the pane keys as their own generic.
+  for (const pane of Object.values(spec.panes))
+    for (const item of [...(pane.slots?.head ?? []), ...(pane.slots?.foot ?? [])])
+      if (
+        typeof item !== "string" &&
+        item.reveals !== undefined &&
+        !Object.hasOwn(spec.panes, item.reveals)
+      )
+        throw Error(
+          `Route ${spec.key}: link "${item.label}" reveals "${item.reveals}", no pane of this route`,
+        );
   for (const id of Object.keys(verbTable)) {
     const places = placed.filter((at) => at === id).length;
     if (places !== 1)
@@ -495,7 +523,7 @@ export function route<
           label: p.title,
           purpose: p.purpose,
           draws: p.read ? [readIds.get(p.read)!] : [],
-          verbs: [...(p.verbs ?? [])],
+          verbs: paneVerbs(p),
         },
       ]),
     ),

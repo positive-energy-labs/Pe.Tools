@@ -12,6 +12,7 @@ import {
   type RouteFacing,
   THREAD_TABS_MAX,
   withoutWindowKeys,
+  nameOf,
   type Carry,
   type LinkPage,
   type PlaceAct,
@@ -38,6 +39,7 @@ import { focusQuiet } from "@pe/kit/lib/utils";
 import { subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { useEnvironmentAccess } from "#/host/environment-state";
+import { usePageOpening } from "#/page/opening";
 import { peClient } from "#/host/pe-client";
 import { useHostEvents } from "#/host/resource-stream";
 import { useSurfaceHost } from "#/navigation/surface-host";
@@ -201,10 +203,10 @@ function withTarget(link: string, target: string | null | undefined) {
   return `${query.pathname}${query.search}`;
 }
 
-/** Reuse only an exact target/work binding; published Pages also bind their page id. */
+/** Reuse only an exact target/work binding; a Page Place is also its Page (ADR 0062). */
 const bindingOf = (route: string, link: string) => {
   const { target, work } = placeCarry(route, link);
-  const page = route === "bind" ? routeAddress("bind").read(params(link)).page.page : null;
+  const page = route === "page" ? routeAddress("page").read(params(link)).page.page : null;
   return JSON.stringify([target ?? null, work ?? null, page]);
 };
 
@@ -240,6 +242,14 @@ function useNavigationInput() {
     (ClosedWork & { thread: string; reason: string | null; place: string }) | null
   >(null);
   const read = () => frame.read(frame.view())?.places ?? [];
+  // ADR 0062 rule 5: a Page opened with no target is recorded on the sole document it needs, or none.
+  const opening = usePageOpening();
+  const pageOpened = (link: string) => {
+    const at = routeAddress("page");
+    const read = at.read(params(link));
+    const target = read.carry.target ? undefined : opening(nameOf(read.page.page));
+    return target ? at.link(read.page, { ...read.carry, target }) : link;
+  };
   const focus = (id: string | null) => {
     root.focus(id);
     try {
@@ -511,7 +521,12 @@ function useNavigationInput() {
     }
     try {
       const at = routeAddress(targetRoute);
-      const binding = explicit ?? { target: carry.target, work: carry.work };
+      // A Page never borrows this window's document: it opens on the one its link names, else on
+      // its opening (ADR 0062 rules 1 and 5).
+      const binding =
+        targetRoute === "page"
+          ? placeCarry(targetRoute, pageOpened(at.link(page, explicit)))
+          : (explicit ?? { target: carry.target, work: carry.work });
       const wanted = bindingOf(targetRoute, at.link(page, binding));
       const existing = read().find(
         (tab) =>
@@ -540,97 +555,60 @@ function useNavigationInput() {
         !routeViewOpenedSchema.safeParse({
           thread: event.thread,
           link: event.link,
+          subject: event.subject,
           facing: event.facing,
         }).success ||
         !z.uuid().safeParse(event.commandId).success
       )
         return;
       if (event.thread !== router.state.location.search.thread) return;
-      const acknowledge = async (move: ReturnType<typeof navigate>, pageDrawn?: () => boolean) => {
+      const acknowledge = async (move: ReturnType<typeof navigate>) => {
         const landing = await move.landing;
         if (!event.acknowledge || (landing.kind === "stayed" && landing.reason !== "unchanged"))
           return;
         await move.rendered;
-        const current = () => {
-          const at = router.state.location;
-          return (
-            at.search.thread === event.thread &&
-            historyOf(at.state).__peViewOpenCommandId === event.commandId
-          );
-        };
-        if (pageDrawn) {
-          const until = Date.now() + 5000;
-          while (current() && Date.now() < until && !pageDrawn())
-            await new Promise((resolve) => setTimeout(resolve, 50));
-          if (!pageDrawn()) return;
-        }
-        if (!current()) return;
+        const at = router.state.location;
+        if (
+          at.search.thread !== event.thread ||
+          historyOf(at.state).__peViewOpenCommandId !== event.commandId
+        )
+          return;
         await peClient.call("capabilities.opened", {
           body: { commandId: event.commandId, thread: event.thread },
         });
       };
-      const page = pageOpenUrl(event.route);
-      if (page) {
-        const slug = pageSlugOf(event.route);
-        if (slug === null) return;
-        if (page !== event.link && !event.link.startsWith(`${page}?`)) return;
-        const expected = new URL(event.link, window.location.origin);
-        const query = Object.fromEntries(expected.searchParams);
+      // A Page key the Do resolver opens lands on its Place (ADR 0062), the one Page open path: its
+      // address names the Page and the document it opens on, never a session.
+      const pageSlug = pageOpenUrl(event.route) ? pageSlugOf(event.route) : null;
+      const route = pageSlug === null ? event.route : "page";
+      let link = event.link;
+      if (pageSlug !== null) {
+        const sent = new URL(event.link, window.location.origin);
+        const target = sent.searchParams.get("target");
         if (
-          event.link.includes("#") ||
-          expected.searchParams.size !== Object.keys(query).length ||
-          (event.link !== page &&
-            (!documentKeySchema.safeParse(query.target).success ||
-              query.session === "" ||
-              Object.keys(query).some((key) => key !== "target" && key !== "session")))
+          sent.pathname !== pageOpenUrl(event.route) ||
+          sent.hash ||
+          (target !== null && !documentKeySchema.safeParse(target).success)
         )
           return;
-        const bind = routeAddress("bind");
-        const link = bind.link({
-          page: oneName(slug),
-          view: true,
-          query,
-        });
-        const matches = (href: string, loaded = false) => {
-          const actual = URL.parse(href);
-          if (!actual) return false;
-          // The Page can set its fragment before the shell observes the completed load.
-          if (loaded) actual.hash = "";
-          actual.searchParams.sort();
-          return actual.href === expected.href;
-        };
-        expected.searchParams.sort();
-        const drawn = () =>
-          router.state.location.pathname === bind.path &&
-          Array.from(document.querySelectorAll<HTMLIFrameElement>("iframe[data-page-viewer]")).some(
-            (frame) => {
-              if (frame.closest("[hidden], [inert]") || !matches(frame.src)) return false;
-              const doc = frame.contentDocument;
-              return (
-                doc?.readyState === "complete" &&
-                matches(doc.URL, true) &&
-                doc.querySelector('meta[name="pe-page"]')?.getAttribute("content") === event.route
-              );
-            },
-          );
-        void acknowledge(navigate(link, null, { command: event.commandId }), drawn).catch(fail);
-        return;
+        link = routeAddress("page").link(
+          { page: oneName(pageSlug), query: {} },
+          target ? { target } : {},
+        );
       }
-      const checked = canonical(event.route, event.link);
+      const checked = canonical(route, route === "page" ? pageOpened(link) : link);
       if (!checked.ok) return;
-      const wanted = bindingOf(event.route, checked.link);
-      // The exact binding's Place is focused with its saved Page unchanged (Pea patches only the
-      // fields it names next); a new binding opens at the base link's default Page.
+      const wanted = bindingOf(route, checked.link);
+      // An explicit subject replaces the saved link. An open on the binding alone restores it.
       const existing = read().find(
-        (tab) => tab.route === event.route && bindingOf(tab.route, tab.link) === wanted,
+        (tab) => tab.route === route && bindingOf(tab.route, tab.link) === wanted,
       );
       void (async () => {
-        const saved = existing ?? (await put(event.route, checked.link)).place;
-        const move = navigate(saved.link, saved.id, {
-          command: event.commandId,
-          facing: event.facing,
-        });
-        await acknowledge(move);
+        const saved =
+          existing && !event.subject ? existing : (await put(route, checked.link, existing)).place;
+        await acknowledge(
+          navigate(saved.link, saved.id, { command: event.commandId, facing: event.facing }),
+        );
       })().catch(fail);
     },
     [router, thread, remote, surface],

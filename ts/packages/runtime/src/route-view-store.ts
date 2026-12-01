@@ -126,14 +126,17 @@ export class ViewDeliveryBroker {
   open(route: string, input: RouteViewOpen) {
     const view = this.admission(route);
     if (!view) return { ok: false as const, error: `${route} is not a registered view` };
+    const opened = viewOpenLink(view, input.target, input.subject);
+    if (!opened.ok) return opened;
+    const { link } = opened;
     const commandId = crypto.randomUUID();
-    const link = viewOpenLink(view, input.target);
     this.broadcastOpen({
       type: "route-view-open",
       route,
       thread: input.thread,
       link,
       commandId,
+      ...(input.subject !== undefined ? { subject: true } : {}),
       ...(input.facing ? { facing: input.facing } : {}),
     });
     return { ok: true as const, commandId };
