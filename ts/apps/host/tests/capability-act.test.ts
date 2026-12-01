@@ -584,7 +584,7 @@ test("pe_do opens the Page on its load's document and reuses the saved Place", a
       kind: "opened",
       place: {
         route: "page",
-        fields: { page: expect.stringContaining("todo") },
+        fields: { page: { kind: "ids", ids: [expect.stringContaining("todo")] } },
         document: key,
       },
     },

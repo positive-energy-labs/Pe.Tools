@@ -1159,7 +1159,7 @@ test.each(["revit-pane", "web"])(
   async (surface) => {
     surfaceHost.surface = surface;
     surfaceHost.paneSession = "S";
-    const source = { ...tabA, fields: { ...tabA.fields, contextRadiusFt: "15" } };
+    const source = { ...tabA, fields: { ...tabA.fields, contextRadiusFt: 15 } };
     inventory.sessions = paneRoster(tabA.document!);
     await seedPlaces([source]);
     const router = await mount(`/duct-systems?place=${tabA.id}`);
@@ -1170,7 +1170,7 @@ test.each(["revit-pane", "web"])(
       expect(places().find((row) => row.id === search(router).place)).toMatchObject({
         route: source.route,
         document: tabB.document,
-        fields: { contextRadiusFt: "15" },
+        fields: { contextRadiusFt: 15 },
       });
       expect(places().find((row) => row.id === search(router).place)?.fields).not.toHaveProperty(
         "system",
