@@ -132,9 +132,12 @@ function startedOn(lanes: Lanes, chat: LaneChoice): SessionView["model"] {
 export function LanesPickerSpecimen({
   machine,
   started,
+  width,
 }: {
   machine: PickerMachine;
   started: boolean;
+  /** The composer column's width in px (388: the narrow dock); absent, the pane's width. */
+  width?: number | undefined;
 }) {
   const sample = PICKER_MACHINES[machine];
   const [open, setOpen] = useState(true);
@@ -147,7 +150,7 @@ export function LanesPickerSpecimen({
     draft,
   );
   return (
-    <div className="flex min-h-[720px] flex-col justify-end gap-1 p-2">
+    <div className="flex min-h-[720px] flex-col justify-end gap-1 p-2" style={{ width }}>
       <p className="m-0 t-small text-ink-2">
         {sample.name} · {started ? "started chat" : "new draft"}
       </p>

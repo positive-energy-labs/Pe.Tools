@@ -1,6 +1,6 @@
 /**
  * /design-system/lanes-picker — the composer's model picker on sample machines.
- * URL: ?machine=coworker|owner|nothing|credit|crowded&chat=new|started
+ * URL: ?machine=coworker|owner|nothing|credit|crowded&chat=new|started&width=388
  */
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -16,17 +16,19 @@ export const Route = createFileRoute("/design-system_/lanes-picker")({
         ? (search.machine as PickerMachine)
         : "coworker",
     chat: search.chat === "started" ? ("started" as const) : ("new" as const),
+    width: Number(search.width) > 0 ? Number(search.width) : undefined,
   }),
   component: LanesPickerRoute,
 });
 
 function LanesPickerRoute() {
-  const { machine, chat } = Route.useSearch();
+  const { machine, chat, width } = Route.useSearch();
   return (
     <LanesPickerSpecimen
       key={`${machine}:${chat}`}
       machine={machine}
       started={chat === "started"}
+      width={width}
     />
   );
 }

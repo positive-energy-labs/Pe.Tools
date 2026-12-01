@@ -91,21 +91,18 @@ async function pickerJourney() {
     // The picker's design-system specimen on its sample machines, for review screenshots only.
     const specimen = process.env.PE_PICKER_SPECIMEN_SHOTS;
     if (specimen) {
-      for (const width of [388, 1366]) {
-        await resize(width);
+      // The shell keeps its Desk in front of a design page below 400 px, so the narrow composer
+      // is a 388 px column in the wide window; the real narrow composer is PE_LANES_REVIEW_SHOTS.
+      await resize(1366);
+      for (const width of [388, 1366])
         for (const machine of ["coworker", "owner", "nothing", "credit", "crowded"])
           for (const chat of ["new", "started"]) {
             await p.open(
-              new URL(`/design-system/lanes-picker?machine=${machine}&chat=${chat}`, base).href,
+              new URL(
+                `/design-system/lanes-picker?machine=${machine}&chat=${chat}&width=${width}`,
+                base,
+              ).href,
             );
-            // A narrow window opens on the Desk; the specimen is the tool behind it.
-            const desk = /^Back to the tool \(Ctrl\+\.\)$/;
-            await p.until(
-              async () => (await p.has(/^Choose a model/)) || (await p.has(desk)),
-              "the specimen or the Desk",
-              30_000,
-            );
-            if (await p.has(desk)) await p.click(desk);
             await p
               .until(
                 async () => (await p.count(options)) > 0,
@@ -114,7 +111,6 @@ async function pickerJourney() {
               )
               .finally(() => p.dump(specimen, `picker-${machine}-${chat}-${width}`));
           }
-      }
       await p.send("Emulation.clearDeviceMetricsOverride");
     }
     await p.open(draftUrl);
