@@ -98,12 +98,13 @@ async function pickerJourney() {
             await p.open(
               new URL(`/design-system/lanes-picker?machine=${machine}&chat=${chat}`, base).href,
             );
-            await p.until(
-              async () => (await p.count(options)) > 0,
-              `the ${machine} picker opens`,
-              30_000,
-            );
-            await p.dump(specimen, `picker-${machine}-${chat}-${width}`);
+            await p
+              .until(
+                async () => (await p.count(options)) > 0,
+                `the ${machine} picker opens`,
+                30_000,
+              )
+              .finally(() => p.dump(specimen, `picker-${machine}-${chat}-${width}`));
           }
       }
       await p.send("Emulation.clearDeviceMetricsOverride");
