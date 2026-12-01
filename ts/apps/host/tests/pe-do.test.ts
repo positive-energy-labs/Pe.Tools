@@ -542,26 +542,12 @@ it("a framed Page asks its owner to open the Host-admitted destination", async (
 });
 
 describe("Page focus return", () => {
-  it("a top-level Page tells native on Escape and relays only its own frames", async () => {
-    const { window, document, native } = page(() => undefined, { html: "<iframe></iframe>" });
+  it("a strip returns focus directly to Revit on Escape", () => {
+    const { window, document, native } = page(() => undefined);
     document.body.dispatchEvent(
       new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
     );
     expect(native).toEqual([{ kind: "pe.focus-return" }]);
-    const frame = document.querySelector("iframe")!.contentWindow;
-    const send = (source: unknown, origin = "http://127.0.0.1:5180") =>
-      window.dispatchEvent(
-        new window.MessageEvent("message", {
-          data: { kind: "pe.focus-return" },
-          origin,
-          source: source as Window,
-        }),
-      );
-    send(frame);
-    send(window);
-    send(frame, "http://elsewhere.example");
-    await settle();
-    expect(native).toHaveLength(2);
   });
 
   it.each([false, true])(

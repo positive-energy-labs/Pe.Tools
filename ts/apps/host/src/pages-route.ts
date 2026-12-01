@@ -1218,11 +1218,9 @@ export function createPagesHandler(
       return json({ error: error.message, message: error.message, code: error.code }, 503);
     });
   /**
-   * A plain navigation to a Page opens it as a Place in the app (ADR 0062), which is its only live
-   * viewer. The Page's own query and fragment ride along. The opener records the sole open document
-   * when the address names none, so a second document opening later never moves it.
+   * A browser navigation opens a Page Place (ADR 0062). A registered Revit strip loads the Page
+   * itself. The redirect carries the authored query and chooses a sole document only at open time.
    */
-  /** A plain navigation to a Page lands on its Place; the redirect is its opener (ADR 0062 rule 5). */
   async function pagePlace(slug: string, dir: string, url: URL) {
     const query = Object.fromEntries(url.searchParams);
     const { target: named, ...pageQuery } = query;

@@ -7,6 +7,9 @@ import { PageFrame, type PageFrameMessage } from "./mount";
 import { navigatePage } from "./open";
 import { peClient } from "#/host/pe-client";
 
+const host = vi.hoisted(() => ({ surface: "web" }));
+vi.mock("#/navigation/surface-host", () => ({ useSurfaceHost: () => host }));
+
 vi.mock("./open", async (original) => ({
   ...(await original<typeof import("./open")>()),
   navigatePage: vi.fn(),
@@ -15,6 +18,29 @@ vi.mock("./open", async (original) => ({
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  host.surface = "web";
+});
+
+test("the pane relays focus only from its own opaque Page frame", () => {
+  host.surface = "revit-pane";
+  const postMessage = vi.fn();
+  vi.stubGlobal("chrome", { webview: { postMessage } });
+  render(<PageFrame slug="report" target={null} query={{}} fragment="" />);
+  const frame = screen.getByTitle("Page report") as HTMLIFrameElement;
+  post(window, { kind: "pe.focus-return" });
+  post(frame.contentWindow, { kind: "pe.focus-return" });
+  expect(postMessage).not.toHaveBeenCalled();
+  act(() =>
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: frame.contentWindow,
+        origin: "null",
+        data: { kind: "pe.focus-return" },
+      }),
+    ),
+  );
+  expect(postMessage).toHaveBeenCalledExactlyOnceWith({ kind: "pe.focus-return" });
 });
 
 const refusal: PageFrameMessage = {

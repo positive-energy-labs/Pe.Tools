@@ -876,12 +876,6 @@
     if (document.hasFocus?.() && !keepsFocus(document.activeElement)) pe.focusReturn();
   };
   if (typeof document !== "undefined" && document.addEventListener) {
-    window.addEventListener("message", (event) => {
-      if (nativeSurface === "revit-pane") return;
-      if (event.origin !== location.origin || event.data?.kind !== FOCUS_RETURN) return;
-      if ([...document.querySelectorAll("iframe")].some((f) => f.contentWindow === event.source))
-        pe.focusReturn();
-    });
     document.addEventListener("click", (event) => {
       if (!event.isTrusted || keepsFocus(event.target)) return;
       // After the Page's own handlers: one that moved focus into a field keeps it there. Enter in a field
