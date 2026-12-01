@@ -303,6 +303,49 @@ for (const finishes of [true, false]) {
   );
 }
 
+effectTest("Resume reports an unavailable setup and leaves the held message queued", () =>
+  Effect.gen(function* () {
+    const { engine, dispatch, get, projection } = yield* engineFixture(undefined, original);
+    const queued = {
+      id: "held-queue-run",
+      ordinal: 1,
+      status: "queued" as const,
+      queueHeld: true,
+      userMessageId: "held-message",
+      startedAt: null,
+      completedAt: null,
+      providerThreadId: null,
+      activeAttemptId: null,
+      rootNodeId: null,
+    };
+    get.mockReturnValue(
+      Effect.succeed({
+        ...projection,
+        runs: [queued],
+        messages: [
+          {
+            id: queued.userMessageId,
+            runId: queued.id,
+            role: "user",
+            text: "Keep me queued",
+            attachments: [],
+          },
+        ],
+      }),
+    );
+    engine.replaceLanes([]);
+    expect(yield* engine.handle.organize({ session, act: { kind: "resumeQueue" } })).toMatchObject({
+      ok: false,
+      refusal: "refused",
+      detail: expect.stringContaining("setup is unavailable"),
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect((yield* engine.readSession(session)).queued).toMatchObject([
+      { run: { thread: session, turn: queued.id }, held: true, text: "Keep me queued" },
+    ]);
+  }),
+);
+
 const storeRows = (models: readonly string[]) =>
   Response.json({
     data: models.map((id) => ({

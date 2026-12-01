@@ -359,7 +359,7 @@ export function createComposer(deps: {
               const { model: _draftModel, ...continued } = latest;
               write(destinationKey, nextSlot, { ...nextSlot.draft, normal: continued });
               if (slot.draft.normal.revision === latest.revision)
-                write(key, slot, { normal: editor() });
+                write(key, slot, { version: 1, normal: editor() });
             }
             deps.onCreated(key, outcome.session);
           }
