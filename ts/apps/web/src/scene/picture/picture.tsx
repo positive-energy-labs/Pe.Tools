@@ -66,7 +66,6 @@ export type PictureContext = Extract<ContextRepresentation, "overview" | "meshes
 /** Zero-native-geometry overview is the default; detail is an explicit read (kaitpw, 2026-11-02). */
 export const CONTEXT_DEFAULT = "overview" satisfies PictureContext;
 
-type Move = { history: "push" | "replace" };
 /** The capture request a focus asks for; null when nothing is walked or near. */
 function captureRequest(
   focus: PictureContent["focus"],
@@ -165,7 +164,7 @@ export function Picture<L extends string, F extends string>({
     refreshing: boolean;
   };
   page: PicturePage<L, F>;
-  setPage: (next: Partial<PicturePage<L, F>>, move?: Move) => void;
+  setPage: (next: Partial<PicturePage<L, F>>) => void;
   renderPane: TeachingPaneRender;
   content: PictureContent<L, F>;
   /** Reports the committed renderer pose as derived facts; never writes Page. */
@@ -338,8 +337,7 @@ export function Picture<L extends string, F extends string>({
   const selectedStrand = strands.find((strand) => selectedKeys.has(strand.key))?.key ?? "";
   const picture = page.picture;
   const flat = content.flat;
-  const swap = () =>
-    setPage({ picture: picture === "model" && flat ? flat.key : "model" }, { history: "push" });
+  const swap = () => setPage({ picture: picture === "model" && flat ? flat.key : "model" });
 
   // The page's element pick; a claim or a row selects through `issue` and its members.
   const pickedElement = elements.idOf(page.selected);
@@ -388,19 +386,18 @@ export function Picture<L extends string, F extends string>({
     setAbsent(null);
     const key = id == null ? null : elements.keyOf(id);
     if (id == null || key) content.onPick?.(key);
-    setPage({ selected: key ?? "", issue: "" }, { history: "push" });
+    setPage({ selected: key ?? "", issue: "" });
   };
-  // Escape and a click on empty picture both clear; neither pushes history when nothing is picked.
+  // Escape and a click on empty picture both clear.
   const clearPick = () => {
     if (page.selected || page.issue) pick(null);
   };
   const pickIssue =
-    content.onIssuePick ??
-    ((target: IssueTarget) => setPage(markPick(target, elements), { history: "push" }));
+    content.onIssuePick ?? ((target: IssueTarget) => setPage(markPick(target, elements)));
   const pickMark = (target: IssueTarget) => {
     if (!target.subject) return pickIssue(target);
     content.onPick?.(target.key as SubjectKey);
-    setPage(markPick(target, elements), { history: "push" });
+    setPage(markPick(target, elements));
   };
   // A subject mark lights its own key; an issue mark lights `issue:<key>` (useIssueHover).
   const hoverMark = (target: IssueTarget | null) =>
@@ -443,12 +440,9 @@ export function Picture<L extends string, F extends string>({
         : null,
     );
     const view = picture === "model" && box ? stage.poseOf(box) : null;
-    if (!view)
-      return same ? undefined : setPage({ selected: next, issue: "" }, { history: "push" });
+    if (!view) return same ? undefined : setPage({ selected: next, issue: "" });
     landing.current = markLanding(ids, same ? "the previous view" : backWord());
-    setPage(same ? { viewport: view } : { selected: next, issue: "", viewport: view }, {
-      history: "push",
-    });
+    setPage(same ? { viewport: view } : { selected: next, issue: "", viewport: view });
   };
 
   const floaters = usePictureFloaters({
@@ -522,7 +516,7 @@ export function Picture<L extends string, F extends string>({
             paint={content.paint}
             // How context draws changes drawing only; detailed acquisition stays explicit.
             contextMode={page.context}
-            onContextMode={(context) => setPage({ context }, { history: "push" })}
+            onContextMode={(context) => setPage({ context })}
             kinds={content.kinds}
             colour={content.colour}
             contextRadiusFt={page.contextRadiusFt}
@@ -616,8 +610,7 @@ export function Picture<L extends string, F extends string>({
               ? {
                   label: "picture",
                   value: picture,
-                  onChange: (key) =>
-                    setPage({ picture: key as typeof picture }, { history: "push" }),
+                  onChange: (key) => setPage({ picture: key as typeof picture }),
                   // `S` sits on the other picture, so the one chord always swaps.
                   options: pictureModes(flat).map((option) => ({
                     ...option,
@@ -629,16 +622,13 @@ export function Picture<L extends string, F extends string>({
               value: visibleLayers,
               options: content.layerOptions,
               onToggle: (key) =>
-                setPage(
-                  {
-                    layers: toggleLayer(
-                      content.layerOptions.map((option) => option.key),
-                      visibleLayers,
-                      key as L,
-                    ),
-                  },
-                  { history: "push" },
-                ),
+                setPage({
+                  layers: toggleLayer(
+                    content.layerOptions.map((option) => option.key),
+                    visibleLayers,
+                    key as L,
+                  ),
+                }),
             },
             legend: content.furniture?.legend,
             floaters,

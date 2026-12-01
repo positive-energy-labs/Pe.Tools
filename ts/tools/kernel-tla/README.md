@@ -5,7 +5,7 @@ Run from `ts/` before implementing a slice with ordering or concurrency.
 ```sh
 pnpm tla
 pnpm tla check ShellReadings
-pnpm tla check TransitionAdmission --mutants
+pnpm tla check PlaceStore --mutants
 pnpm tla check KernelComposition --json
 ```
 
@@ -70,13 +70,16 @@ Set `PE_RUNTIME_TRACE` to `1` when launching the dev host to emit `pe-runtime-tr
 
 ## Imported checks
 
-- `TransitionAdmission` keeps the round-4 one-entry, epoch-3 liveness
-  scope. `TransitionMonitor` checks exactness at that scope. The optional
-  full two-entry config retains the wider scope that exceeded the round-4
-  budget. The traversal mutant uses two entries to reach Back and Forward.
+- `PlaceStore` is the one store of a Place: the host row holds its fields, the address only names
+  it (`?place=`), a link with fields opens or finds a Place, a move resets the old document's
+  fields, a patch made on one document is refused once the Place moved, and acts during a Save As
+  are held and then run. `PlaceStoreTwoWindows` checks two windows at a smaller scope.
+- `TransitionAdmission` and `TransitionMonitor` retired with per-history-entry field memory: a
+  field change is no history entry, and Back or Forward only changes which Place is shown.
 - `ShellReadings` builds on the F6 Neon model's cut and act checks, with ordered atomic deltas,
   gap recovery, and the cold review's convergence property. Its native send reads Inventory only and
-  checks the published and the live open fence; a pending Save As refuses acts and sends. `TraceShellReadings` replays
+  checks the published and the live open fence; a pending Save As refuses acts and sends. Place
+  acts and fields are `PlaceStore`'s. `TraceShellReadings` replays
   the capture that `PE_SHELL_TRACE=<file>` writes from `apps/host/tests/shell-state.test.ts`:
   `PE_TLA_LOG=<log> node tools/kernel-tla/models/TraceShellReadingsReplay.ts <file>`.
 - `WorkCommit` checks the two Work seams a host crash splits: one Save As record moves every

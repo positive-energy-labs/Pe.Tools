@@ -6,8 +6,6 @@ import {
   type ShellFrame,
 } from "@pe/agent-contracts";
 import { expect, test, vi } from "vite-plus/test";
-import { createAdmission } from "./admission";
-import { createAdmissionPlaceStore } from "./admission-store";
 import { createShellKernel } from "./kernel";
 
 const kernel = () =>
@@ -36,7 +34,7 @@ function cut(epoch: number, rev: number, failure?: string): ShellCut {
     Inventory: failure
       ? { domain: "Inventory", basis, vector, outcome: { kind: "failure", error: failure } }
       : frame("Inventory", { documents: [{ key: "project:file:c:/jobs/a.rvt" }] }),
-    Places: frame("Places", { places: [], fields: {} }),
+    Places: frame("Places", { places: [] }),
     Work: frame("Work", null),
     Runs: frame("Runs", null),
     Threads: frame("Threads", null),
@@ -137,116 +135,6 @@ test("Register and Machine publications preserve the admitted document fence", (
   expect(current()).toBe(false);
 });
 
-test("an inactive browser checkpoint resolves against the committed Save As cut", () => {
-  const { root } = kernel();
-  const from = documentKeySchema.parse("project:file:a");
-  const to = documentKeySchema.parse("project:file:b");
-  const fence = { incarnationId: "sdk", openId: "open", keyEpoch: 0 };
-  const next = { ...fence, keyEpoch: 1 };
-  let token = "a";
-  const route = root.attach("tool", { entry: () => token, current: () => true }, () => "place");
-  root.reach(token);
-  const start = route.arrive({
-    token,
-    position: 0,
-    address: { pin: from, fields: { plan: "plan" } },
-    target: { key: from, fence },
-    traversed: false,
-  });
-  if (start?.binding.phase !== "loading") throw Error("Expected roster claim");
-  const checkpoint = route.fit(start.binding.read, { plan: "plan" })?.entries[0];
-  if (!checkpoint) throw Error("Expected a history checkpoint");
-  root.reach((token = "b"));
-  route.arrive({
-    token,
-    position: 1,
-    address: { pin: from, fields: {} },
-    target: { key: from, fence },
-    traversed: false,
-  });
-  const host = cut(1, 1);
-  root.offer(
-    {
-      ...host,
-      Inventory: {
-        ...host.Inventory,
-        outcome: {
-          kind: "success",
-          value: {
-            documents: [{ key: to }],
-            saveAs: [
-              {
-                kind: "save-as",
-                seq: 1,
-                lineageId: "save",
-                incarnationId: "sdk",
-                fromKey: from,
-                toKey: to,
-                fromFence: fence,
-                toFence: next,
-              },
-            ],
-          },
-        },
-      },
-    },
-    true,
-  );
-  root.reach((token = "a"));
-  const reached = { token, position: 0, checkpoint };
-  expect(route.projectPin(reached, from)).toBe(to);
-  const back = route.arrive({
-    ...reached,
-    address: { pin: from, fields: { plan: "plan" } },
-    target: { key: to, fence: next },
-    traversed: true,
-  });
-  expect(back?.binding).toMatchObject({
-    phase: "loading",
-    read: { target: { key: to, fence: next } },
-  });
-  expect(back?.entries[back.cursor]?.fields).toEqual({ plan: "plan" });
-  root.retire(route);
-  expect(route.projectPin(reached, from)).toBeNull();
-});
-
-test("the host receives truncation parks in transition order across existing Place slots", async () => {
-  const a = documentKeySchema.parse("project:file:a");
-  const b = documentKeySchema.parse("project:file:b");
-  const slot = (value: string, order: number) => new Map([["plan", { value, order }]]);
-  const before = createAdmission(
-    {
-      documents: [],
-      saveAs: [],
-      parked: new Map([
-        [a, slot("old-a", 1)],
-        [b, slot("old-b", 2)],
-      ]),
-    },
-    { token: "active", address: { pin: null, fields: {} } },
-  );
-  let current = cut(1, 1);
-  const writes: string[] = [];
-  const store = createAdmissionPlaceStore(
-    () => current,
-    async ({ key }) => {
-      writes.push(key);
-      current = cut(1, current.Places.basis.rev + 1);
-      return { kind: "committed", bases: current.Places.vector };
-    },
-    () => [],
-  );
-  store.recordParks("tool", before, {
-    ...before,
-    order: 4,
-    places: new Map([
-      [a, slot("closest", 4)],
-      [b, slot("farthest", 3)],
-    ]),
-  });
-  await vi.waitFor(() => expect(writes).toEqual([b, a]));
-});
-
 test("contributions publish through their own route lease and withdraw on retirement", () => {
   const { root } = kernel();
   const port = { entry: () => "a", current: () => true };
@@ -262,7 +150,6 @@ test("contributions publish through their own route lease and withdraw on retire
     page: {},
     context: {},
     facts: {},
-    apply: () => ({ ok: false as const, refusal: { code: "not-ready" as const, message: "test" } }),
   };
   tool.publish({ ...view, route: foreign });
   expect(root.publications.read()).toHaveLength(0);
@@ -284,10 +171,6 @@ test("a hidden Place cannot publish a drawing and must publish again after revea
   let visible = true;
   root.reach("entry");
   const place = root.attach(route, { entry: () => "entry", current: () => visible }, () => "place");
-  const apply = vi.fn(() => ({
-    ok: false as const,
-    refusal: { code: "not-ready" as const, message: "probe" },
-  }));
   const draw = (label: string) =>
     place.publish({
       route,
@@ -296,7 +179,6 @@ test("a hidden Place cannot publish a drawing and must publish again after revea
       page: {},
       context: {},
       facts: { label },
-      apply,
     });
   draw("before");
   const before = root.publications.read()[0];
@@ -310,8 +192,6 @@ test("a hidden Place cannot publish a drawing and must publish again after revea
   root.reach("other");
   visible = true;
   root.reach("entry");
-  before.view.apply({});
-  expect(apply).not.toHaveBeenCalled();
   draw("after");
   expect(root.publications.read()[0]?.view.facts).toEqual({ label: "after" });
 });

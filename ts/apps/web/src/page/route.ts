@@ -11,7 +11,7 @@ import { draw } from "@pe/web-kernel/route/draw";
  * is the Place's `target`, as for every tool, so two Places of one Page can work on two documents.
  */
 export const fields = {
-  page: localField(subjectSchema(1), { kind: "ids", ids: [] }, "subject", "push"),
+  page: localField(subjectSchema(1), { kind: "ids", ids: [] }, "subject"),
 };
 /** The Page's own URL query and fragment, carried through to its frame. */
 export const query = {

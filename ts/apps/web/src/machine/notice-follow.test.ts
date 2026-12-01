@@ -36,7 +36,7 @@ test("two tray followers observe each id and revision once, including after reco
   shell = createShellState({
     incarnation: 1,
     initial: {
-      places: { places: [], fields: {} },
+      places: { places: [] },
       delivered: {},
       seen: {},
       selected: null,

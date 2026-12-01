@@ -98,8 +98,8 @@ test("Rooms: a direct Snowdon pin drops the foreign plan and room", async () => 
   });
   try {
     const live = await j.bound("snowdon", false);
-    expect(j.search().has("view")).toBe(false);
-    expect(j.search().has("room")).toBe(false);
+    expect(j.search().get("view")).toBe(JSON.stringify(FLOOR));
+    expect(j.search().has("room")).toBe(true);
     expect(live.page.read()).toMatchObject({ view: "", room: { kind: "ids", ids: [] } });
     expect(
       j.hosts.snowdon.nativeCalls.some(({ input }) => JSON.stringify(input).includes(FLOOR)),
@@ -146,7 +146,7 @@ test.each([
     machinePending: false,
   },
 ] as const)(
-  "$route: inventory alone rebinds an unpinned Place after close and open",
+  "$route: inventory keeps the old Place pinned until it is moved explicitly",
   async (entry) => {
     const { route, screenModule, from, to, field, machinePending } = entry;
     const view = models[from].view;
@@ -156,25 +156,21 @@ test.each([
       open: [from],
       machinePending,
       sentence: true,
-      search: new URLSearchParams({ [field]: JSON.stringify(selection) }),
+      search: new URLSearchParams({ target: pin(from), [field]: JSON.stringify(selection) }),
     });
     try {
       const first = await j.bound(from, false);
       expect(first.page.read()).toMatchObject({ [field]: selection });
-      expect(j.search().has("target")).toBe(false);
+      expect(j.search().get("target")).toBe(pin(from));
       await j.openInventory([]);
-      expect(
-        await screen.findByRole(
-          "button",
-          { name: "Document: No document open; choose this window's document" },
-          slow,
-        ),
-      ).toBeTruthy();
-      // The live inventory reports the replacement before the broader Machine census catches up.
+      await waitFor(() => expect(j.mount()?.target()).toBeNull(), slow);
       await j.openInventory([to]);
+      expect(j.search().get("target")).toBe(pin(from));
+      expect(j.mount()?.target()).toBeNull();
+      await j.retarget(to);
       const live = await j.bound(to, false);
       expect(live).not.toBe(first);
-      expect(j.search().has("target")).toBe(false);
+      expect(j.search().get("target")).toBe(pin(to));
       for (const [name, declaration] of Object.entries(screenModule.spec.fields)) {
         if (!("target" in declaration)) continue;
         expect(j.search().has(name)).toBe(false);
@@ -186,15 +182,16 @@ test.each([
   },
 );
 
-test("Rooms: an unpinned URL uses the reopened sole document instead of a remembered closed pin", async () => {
+test("Rooms: an existing Place keeps its plan when the same document reopens", async () => {
   const j = await targetJourney(module, rooms.reads, rooms.native, {
     open: ["again"],
-    search: new URLSearchParams({ view: JSON.stringify(FLOOR) }),
+    navigation: true,
+    search: new URLSearchParams({ place: "00000000-0000-4000-8000-000000000001" }),
     remembered: new URLSearchParams({ target: pin("chadds"), view: JSON.stringify(FLOOR) }),
   });
   try {
     const live = await j.bound("again", false);
-    expect(j.search().has("target")).toBe(false);
+    expect(j.search().get("target")).toBe(pin("chadds"));
     expect(live.page.read()).toMatchObject({ view: FLOOR });
   } finally {
     await j.close();
@@ -287,7 +284,7 @@ test.each([false, true])(
       plans.release();
       await j.bound("snowdon", false);
       expect(live.page.read().view).toBe(valid ? view : "");
-      expect(j.search().get("view")).toBe(valid ? JSON.stringify(view) : null);
+      expect(j.search().get("view")).toBe(JSON.stringify(view));
       if (valid) {
         plans.hold();
         j.hosts.snowdon.host.documentChanged();
@@ -306,7 +303,7 @@ test.each([false, true])(
   },
 );
 
-test("NoForeignPlan: a full browser load removes a foreign plan from the address", async () => {
+test("NoForeignPlan: a full browser load shows the Place without consuming its foreign plan", async () => {
   const plans = delayedSnowdonPlans();
   const j = await targetJourney(module, rooms.reads, plans.native, {
     open: ["chadds", "snowdon"],
@@ -330,16 +327,19 @@ test("NoForeignPlan: a full browser load removes a foreign plan from the address
       },
       { timeout: 10_000 },
     );
-    expect(new URLSearchParams(window.location.search).get("view")).toBe(JSON.stringify(FLOOR));
+    expect(j.routerSearch().has("view")).toBe(false);
+    expect(j.search().get("view")).toBe(JSON.stringify(FLOOR));
     expect(live.page.read().view).toBe("");
     expect.soft(settled(readMarks(LAYER)), "Rooms still needs its plans roster").toBe(false);
     plans.release();
     await waitFor(() => {
       expect(live.value(module.spec.reads!.plans).state).toBe("ready");
-      expect(new URLSearchParams(window.location.search).get("view")).toBeNull();
+      expect(j.search().get("view")).toBe(JSON.stringify(FLOOR));
       expect(document.querySelector(`${roomsRoot}[data-url-settled]`)).toBeTruthy();
     });
-    expect(new URLSearchParams(window.location.search).get("target")).toBe(pin("snowdon"));
+    expect(j.routerSearch().has("target")).toBe(false);
+    expect(j.routerSearch().get("place")).toMatch(/^[0-9a-f-]{36}$/);
+    expect(j.search().get("target")).toBe(pin("snowdon"));
     expect(live.page.read().view).toBe("");
     expect(settled(readMarks(LAYER))).toBe(true);
   } finally {
@@ -349,24 +349,29 @@ test("NoForeignPlan: a full browser load removes a foreign plan from the address
   }
 });
 
-test("an initial sole document can appear while Machine is pending", async () => {
+test("a sole document appearing while Machine is pending needs an explicit pick", async () => {
   const j = await targetJourney(module, rooms.reads, rooms.native, {
     open: [],
     machinePending: true,
+    navigation: true,
     search: new URLSearchParams(),
   });
   try {
+    await waitFor(() => expect(j.routerSearch().get("place")).toBeTruthy());
     await j.openInventory(["chadds"]);
+    expect(j.search().has("target")).toBe(false);
+    expect(j.mount()?.target() ?? null).toBeNull();
+    await j.retarget("chadds");
     const live = await j.bound("chadds", false);
     expect(live.page.read().view).toBe("");
-    expect(j.search().has("target")).toBe(false);
+    expect(j.search().get("target")).toBe(pin("chadds"));
   } finally {
     await j.close();
   }
 });
 
 test.each(["chadds", "snowdon"] as const)(
-  "tab memory on pin %s cannot supply a plan or a model focus",
+  "a pinned opener on %s does not inherit fields from the saved Place",
   async (doc) => {
     const remembered = roomsEntry("chadds", FLOOR);
     remembered.set("contextRadiusFt", "19");
@@ -374,6 +379,7 @@ test.each(["chadds", "snowdon"] as const)(
     const j = await targetJourney(module, rooms.reads, rooms.native, {
       open: ["chadds", "snowdon"],
       search: roomsEntry(doc),
+      navigation: true,
       remembered,
     });
     try {
@@ -381,7 +387,7 @@ test.each(["chadds", "snowdon"] as const)(
       expect(live.page.read()).toMatchObject({
         view: "",
         selected: [],
-        contextRadiusFt: doc === "chadds" ? 19 : 10,
+        contextRadiusFt: 10,
       });
       expect(j.search().has("view")).toBe(false);
       expect(j.search().has("selected")).toBe(false);
@@ -405,7 +411,7 @@ test("NoForeignFocus: only Snowdon's model focus reaches its Page", async () => 
     plans.release();
     await j.bound("snowdon", false);
     expect(live.page.read().selected).toEqual([selected[1]]);
-    expect(JSON.parse(j.search().get("selected")!)).toEqual([selected[1]]);
+    expect(JSON.parse(j.search().get("selected")!)).toEqual(selected);
   } finally {
     plans.release();
     await j.close();

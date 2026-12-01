@@ -1,5 +1,5 @@
 import { focusSelectionSchema, type Immutable } from "@pe/agent-contracts";
-import type { FieldHistory, FieldRole, TargetField, TargetFocus } from "@pe/agent-contracts/route";
+import type { FieldRole, TargetField, TargetFocus } from "@pe/agent-contracts/route";
 import type { z } from "zod";
 import { decodeField, type FieldCodec } from "./field-codec.ts";
 import type { RoleFields } from "./specification.ts";
@@ -7,7 +7,6 @@ import type { RoleFields } from "./specification.ts";
 type Field = {
   schema: z.ZodType;
   initial: unknown;
-  url: FieldHistory;
   share?: false;
   codec?: FieldCodec;
 } & (
@@ -31,10 +30,7 @@ export type AdmittedPage<F extends Fields = Fields> = Page<F> & {
 };
 export type DrawPage<F extends Fields> = {
   read(): Page<F>;
-  pose(
-    patch: Partial<Pick<FieldValues<F>, RoleFields<F, "pose" | "stage">>>,
-    intent?: "gesture" | "named",
-  ): unknown;
+  pose(patch: Partial<Pick<FieldValues<F>, RoleFields<F, "pose" | "stage">>>): unknown;
   query(patch: Partial<Pick<FieldValues<F>, RoleFields<F, "query">>>): unknown;
   select(value: Page<F>["selected"]): unknown;
 };

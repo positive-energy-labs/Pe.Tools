@@ -3,7 +3,7 @@ import { registerBuiltinContributions } from "../shell/builtin-contributions";
 registerBuiltinContributions();
 import { OpenControlsFactory } from "../machine/context";
 import { OpenControls } from "../machine/kernel";
-import { RestoreShellPage, ShellKernelRoot, ShellNavigation } from "../shell/kernel-root";
+import { ShellKernelRoot, ShellNavigation } from "../shell/kernel-root";
 import { useEffect, useState } from "react";
 import { WorkOwner } from "@pe/kit/lang/work";
 import { TeachPage, TeachReference, TeachTarget } from "@pe/kit/lang/use-teach";
@@ -169,7 +169,6 @@ function RootDocument({ children }: { children: React.ReactNode }) {
                   <SurfaceHostProvider>
                     <OpenControlsFactory value={OpenControls}>
                       <ShellKernelRoot>
-                        <RestoreShellPage />
                         <TooltipProvider>
                           <TeachTarget value={pathname}>
                             <TeachReference value={reference}>

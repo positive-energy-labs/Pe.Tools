@@ -3,7 +3,6 @@ import { GoalPane } from "#/route/slots/goal/pane.tsx";
 import { lazy } from "react";
 import { DrawingBoundary } from "@pe/web-kernel/route/draw";
 import type { Goal } from "@pe/agent-contracts/slots";
-import { refuse } from "#/route/refusal";
 import * as Atom from "effect/reactivity/Atom";
 import { AttentionScope } from "@pe/web-kernel/attention";
 import { elementIndex } from "@pe/web-kernel/element-index";
@@ -20,12 +19,7 @@ import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
 import { PopoverBoundary } from "@pe/kit/lang/popover";
 import { PreviewAction } from "@pe/kit/lang/write-action";
 import { KeyScopeHost, ScopeKeys, actionScopeKeys } from "@pe/kit/keys";
-import {
-  canonicalRouteInput,
-  documentActTargetSchema,
-  type DocumentKey,
-  type LayoutNode,
-} from "@pe/agent-contracts";
+import { documentActTargetSchema, type DocumentKey, type LayoutNode } from "@pe/agent-contracts";
 import { RouteVisibility } from "@pe/web-kernel/route/activity";
 import { SituationBand, TimelineButtons } from "#/shell/situation-band";
 import { CatalogWorkReviews } from "#/shell/catalog-work-reviews";
@@ -141,23 +135,6 @@ export function TypedChrome({
           work: mount.work()?.handle.key ?? null,
         },
         facts: {},
-        apply: (patch) => {
-          if (!mount.available())
-            return {
-              ok: false,
-              refusal: refuse("not-ready", "Reveal this Place before changing its Page"),
-            };
-          mount.move(patch as Record<string, unknown>, "push");
-          return {
-            ok: true,
-            moved: true,
-            receipt: {
-              current: () => visible,
-              rendered: (page) =>
-                canonicalRouteInput(page) === canonicalRouteInput(mount.page.read()),
-            },
-          };
-        },
       }}
     />
   );

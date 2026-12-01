@@ -6,7 +6,7 @@ import { RevitTarget } from "@pe/kit/lang/revit-target";
  * committed pose. The shared LiveOrbit owns motion from either canvas or globe until release.
  * Exception to publishing every visible change through Page: live camera subscribers update
  * directly. Per-move Page writes rerun route and domain work; the Chadds orbit probe measured 918 ms submission gaps that way. The final pose
- * reports as "gesture" (replace history); named moves push. No second persisted camera exists.
+ * is published to the Page.
  *
  * The canvas names the Revit element under the pointer in `data-revit-ids`, so the app-root
  * element menu answers right-click and BX here like on any row. Double-click is the caller's (frame).
@@ -65,7 +65,7 @@ export type Scene3DProps = {
   wheelHost?: HTMLElement | null;
   /** An axis drawn orthographically instead of the orbit; null or absent = the orbit. */
   plane?: { axis: PlaneAxis; viewport: PlaneViewport } | null;
-  onPlane?: (next: PlaneViewport, how: "gesture" | "move") => void;
+  onPlane?: (next: PlaneViewport) => void;
   /** 2D canvases each axis thumbnail is painted into (at that axis's fit). */
   thumbs?: Partial<Record<PlaneAxis, HTMLCanvasElement | null>>;
   selected?: ReadonlySet<string>;

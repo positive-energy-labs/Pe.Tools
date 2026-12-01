@@ -582,7 +582,7 @@ function Content({
       actions: (
         <EncodingPicker
           value={scale.encoding.key}
-          onPick={(key) => ctx.page.pose({ encoding: key }, "named")}
+          onPick={(key) => ctx.page.pose({ encoding: key })}
         />
       ),
       legend: (

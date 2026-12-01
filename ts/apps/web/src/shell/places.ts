@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { appRouteByKey, type ThreadTab } from "@pe/agent-contracts";
+import { appRouteByKey, placeSearch, type Place } from "@pe/agent-contracts";
 import { subjectState } from "@pe/web-kernel/shell/subject";
 import { publicRoutes } from "#/route/route-discovery";
 
@@ -14,10 +14,7 @@ export function stagesOf(route: string): readonly { id: string; word: string }[]
     .map((id) => ({ id, word: id.charAt(0).toUpperCase() + id.slice(1) }));
 }
 
-export function tabTitle(tab: Pick<ThreadTab, "route" | "link"> & Partial<ThreadTab>) {
-  const subject = subjectState(
-    tab.route,
-    Object.fromEntries(new URL(tab.link, "http://tab.invalid").searchParams),
-  ).label;
+export function tabTitle(tab: Pick<Place, "route" | "document" | "work" | "fields">) {
+  const subject = subjectState(tab.route, Object.fromEntries(placeSearch(tab))).label;
   return `${publicRoutes.declaration(tab.route)?.name ?? appRouteByKey(tab.route)?.title ?? tab.route}${typeof subject === "string" && subject ? ` · ${subject}` : ""}`;
 }

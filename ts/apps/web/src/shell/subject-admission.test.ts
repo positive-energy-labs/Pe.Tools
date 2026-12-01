@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createMemoryEntryHistory } from "#/shell/router-entry-history";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
-import { subjectRefCodeSchema } from "@pe/agent-contracts";
+import { openerOf, subjectRefCodeSchema } from "@pe/agent-contracts";
 import { test, expect, afterEach } from "vite-plus/test";
 import { waitFor } from "@testing-library/react";
 import { z } from "zod";
@@ -44,12 +44,10 @@ test("admitted Fans uses its actual picker labels and decoded subject; foreign a
   });
   expect(
     tabTitle({
-      id: "fans-place",
       route: "fans",
-      link: history.location.href,
-      at: "2026-11-05T00:00:00Z",
+      ...openerOf(new URLSearchParams(history.location.search)),
     }),
-  ).toBe(`Fans \u00b7 ${options[0]!.label}`);
+  ).toBe("Fans");
   const saved = subjectState("fans", search()).link!;
   expect(new URL(saved, "http://place.invalid").searchParams.get("fan")).toBe(
     history.location.search ? new URLSearchParams(history.location.search).get("fan") : null,

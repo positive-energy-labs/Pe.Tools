@@ -35,7 +35,6 @@ import type { usePlaneViewport } from "@pe/web-kernel/scene/use-plane-viewport";
 
 import { STAGE_ACTIONS } from "./stage-teaching";
 
-type HistoryMove = { history: "push" | "replace" };
 /** World bounds in client pixels, shared by placement, framing and landing marks. */
 export function projectBounds(
   bounds: Bounds,
@@ -60,13 +59,10 @@ export function projectBounds(
     Math.max(...ys) - Math.min(...ys),
   );
 }
-/** The only translation from a released camera move to address history. */
 export const stageViewport =
-  <V extends OrbitViewport | PlaneViewport>(
-    publish: (next: { viewport: V }, move: HistoryMove) => void,
-  ) =>
-  (viewport: V, how: "gesture" | "move") =>
-    publish({ viewport }, { history: how === "gesture" ? "replace" : "push" });
+  <V extends OrbitViewport | PlaneViewport>(publish: (next: { viewport: V }) => void) =>
+  (viewport: V) =>
+    publish({ viewport });
 
 type Common = {
   host: HTMLElement | null;

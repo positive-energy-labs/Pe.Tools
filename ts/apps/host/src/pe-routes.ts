@@ -15,8 +15,8 @@ import {
   documentKeySchema,
   bindWork,
   documentRows,
-  routeViewAckSchema,
   routeViewOpenSchema,
+  viewOpenFields,
   routeViewSetSchema,
   routeViewSchema,
   readingKey,
@@ -35,6 +35,8 @@ import {
   type TurnElementNamesRequest,
   type TurnElementNamesObservation,
   type Caller,
+  type ShellActRefusal,
+  type ShellActResult,
 } from "@pe/agent-contracts";
 
 import { httpRoutes as peRoutes } from "@pe/agent-contracts/pe-api";
@@ -199,6 +201,22 @@ const historicalPeRefusal = (
 };
 
 /** The route-document, Reading, capability and Families-view surface, host-owned. */
+/** A Place act's refusal, in words Pea and a person can act on. */
+function placeRefusal(result: ShellActResult) {
+  if (result.kind !== "refused") return { error: `unexpected ${result.kind}` };
+  const why: Partial<Record<ShellActRefusal["reason"], string>> = {
+    closed: "that document is not open",
+    missing: "that Place was closed",
+    moved: "that Place moved to another document before the change was saved",
+    "place-limit": "this machine keeps 12 Places; close one first",
+  };
+  return {
+    reason: result.reason,
+    error:
+      result.reason === "invalid-place-link" ? result.error : (why[result.reason] ?? result.reason),
+  };
+}
+
 export function createPeRoutes(options: PeRoutesOptions) {
   const shell = options.shell;
   if (!options.workspace && !options.store)
@@ -354,7 +372,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     }
     if (declared.id === "places.put") {
       if (!shell) return json({ error: "Shell state unavailable" }, 503);
-      return json(shell.act(peRoutes["places.put"].body.parse(await request.json())));
+      return json(await shell.answer(peRoutes["places.put"].body.parse(await request.json())));
     }
     if (declared.id === "homes.get") return json(homesStatus());
     if (declared.id === "homes.put") {
@@ -607,8 +625,33 @@ export function createPeRoutes(options: PeRoutesOptions) {
             { ok: false, error: "A Pea context may only open a tool for its own conversation" },
             403,
           );
-        const result = views.open(route, { ...parsed.data, thread });
-        return json(result, result.ok ? 200 : 400);
+        // The host opens the Place itself (open-place) and answers with it: no window is needed.
+        if (!shell) return json({ ok: false, error: "Shell state unavailable" }, 503);
+        const view = views.admission(route);
+        const fields = view && viewOpenFields(view, parsed.data.subject);
+        if (!fields?.ok)
+          return json(
+            { ok: false, error: fields?.error ?? `${route} is not a registered view` },
+            400,
+          );
+        const document = parsed.data.target
+          ? documentKeySchema.safeParse(parsed.data.target).data
+          : null;
+        if (document === undefined)
+          return json({ ok: false, error: `not a document key: ${parsed.data.target}` }, 400);
+        const result = await shell.answer({
+          kind: "open-place",
+          reads: {},
+          id: crypto.randomUUID(),
+          route,
+          document,
+          work: null,
+          ...(fields.fields ? { fields: fields.fields } : {}),
+          at: new Date().toISOString(),
+        });
+        if (result.kind !== "place-saved") return json({ ok: false, ...placeRefusal(result) }, 409);
+        views.opened(route, thread, result.place.id, parsed.data.facing);
+        return json({ ok: true, place: result.place });
       }
       if (declared.id === "view.mount") {
         const parsed = peRoutes["view.mount"].body.safeParse(await body());
@@ -658,14 +701,27 @@ export function createPeRoutes(options: PeRoutesOptions) {
             { ok: false, error: "A Pea context may only move a view for its own conversation" },
             403,
           );
-        const result = await views.set(route, { ...parsed.data, thread });
-        return json(result, result.ok ? 200 : 409);
-      }
-      if (declared.id === "view.ack") {
-        const parsed = routeViewAckSchema.safeParse(await body());
-        if (!parsed.success) return json({ ok: false, error: `invalid ${route} view ack` }, 400);
-        const result = views.ack(route, parsed.data);
-        return json(result, result.ok ? 200 : 409);
+        if (!shell) return json({ ok: false, error: "Shell state unavailable" }, 503);
+        const keys = views.settable(route) ?? [];
+        const named = Object.keys(parsed.data.patch);
+        if (!named.length || named.some((key) => !keys.includes(key)))
+          return json({ ok: false, error: `patch names keys Pea may not set on ${route}` }, 400);
+        const place = shell.place(parsed.data.place);
+        if (place?.route !== route)
+          return json({ ok: false, error: `no open ${route} Place ${parsed.data.place}` }, 409);
+        // Pea's patch is made now, on the document the Place is on (PlaceStore.tla, YouEdit).
+        const result = await shell.answer({
+          kind: "patch-place",
+          reads: {},
+          id: place.id,
+          on: place.document,
+          basis: shell.journal(),
+          patch: parsed.data.patch,
+          at: new Date().toISOString(),
+        });
+        return result.kind === "place-saved"
+          ? json({ ok: true, place: result.place })
+          : json({ ok: false, ...placeRefusal(result) }, 409);
       }
       if (declared.id === "view.remove" && instance) {
         const ok = views.remove(route, instance, url.searchParams.get("mountEpoch"));

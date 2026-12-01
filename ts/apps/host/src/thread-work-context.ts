@@ -5,8 +5,8 @@ import {
   type StateRoot,
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
-import { canonicalHostPlace, type AdmittedRoutes } from "./shell-place-intent.ts";
-import { routeAt } from "@pe/agent-contracts";
+import type { AdmittedRoutes } from "@pe/agent-contracts";
+import { canonicalPlace, openerOf, routeAt, type Place } from "@pe/agent-contracts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -15,7 +15,6 @@ import {
   documentKeySchema,
   routeAddress,
   routeOf,
-  placeCarry,
   type DocumentKey,
   workKey,
   workKeySchema,
@@ -69,29 +68,22 @@ function rememberDocument(
 export function rememberPlace(
   context: ThreadWorkContext,
   route: string,
-  link: string,
+  place: Pick<Place, "document" | "work" | "fields">,
   titleOf?: (key: DocumentKey) => string | undefined,
 ): ThreadWorkContext {
-  const carry = placeCarry(route, link);
   const builtin = routeOf(route);
-  const page = builtin
-    ? routeAddress(builtin).read(
-        Object.fromEntries(new URL(link, "http://place.invalid").searchParams),
-      ).page
-    : {};
+  const page = builtin ? routeAddress(builtin).read(place.fields).page : {};
   let document: ThreadWorkContext["documents"][number] | null = null;
-  const parsed = documentKeySchema.safeParse(carry.target);
-  if (parsed.success) {
+  if (place.document) {
     ({ context, document } = rememberDocument(context, {
-      key: parsed.data,
+      key: place.document,
       address: null,
-      name: titleOf?.(parsed.data),
+      name: titleOf?.(place.document),
     }));
   }
   const workspace =
-    carry.work ||
+    place.work ??
     ("workspaceId" in page && typeof page.workspaceId === "string" ? page.workspaceId : undefined);
-  if (carry.target && !document) return context;
   const key = bindWork(route, document?.key ?? null, workspace);
   const id = workKey(key);
   const documentId = document?.id ?? null;
@@ -132,8 +124,11 @@ export function openThreadWork(root: StateRoot | StateDirectory, admittedRoutes:
           routeAt(place.pathname) ??
           admittedRoutes().find(({ address }) => address === place.pathname)?.key;
         if (!route) continue;
-        const canonical = canonicalHostPlace(route, link, admittedRoutes);
-        if (canonical.ok) context = rememberPlace(context, route, canonical.link, titleOf);
+        const opener = openerOf(place.searchParams);
+        const registered = admittedRoutes().find(({ key }) => key === route)?.address;
+        const canonical = canonicalPlace(route, opener, registered);
+        if (canonical.ok)
+          context = rememberPlace(context, route, { ...opener, fields: canonical.fields }, titleOf);
       }
       if (JSON.stringify(prior) === JSON.stringify(context)) return;
       if (saved.kind === "kept")

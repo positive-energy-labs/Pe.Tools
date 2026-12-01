@@ -17,8 +17,8 @@ test("/settings declares no subject, a tiered sheet, and section and lane querie
   ).toBe(true);
   expect(spec.goal).toBeUndefined();
   expect(Object.keys(spec.query ?? {}).sort()).toEqual(["lane", "section"]);
-  expect(data.fields.section).toMatchObject({ role: "query", url: "push" });
-  expect(data.fields.lane).toMatchObject({ role: "query", url: "push" });
+  expect(data.fields.section).toMatchObject({ role: "query" });
+  expect(data.fields.lane).toMatchObject({ role: "query" });
   expect(
     Object.values(data.sheet!.bindings).every((binding) => binding.home.at === "setting"),
   ).toBe(true);

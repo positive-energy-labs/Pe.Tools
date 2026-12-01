@@ -30,7 +30,7 @@ export function useFace() {
   });
   return {
     face,
-    toggle: (to: RouteFacing) => nav?.write(faced(rawQuery(router), to), "push"),
+    toggle: (to: RouteFacing) => nav?.write(faced(rawQuery(router), to)),
   };
 }
 
@@ -72,6 +72,6 @@ export function useDeskAddress() {
     tool: !!nav?.route,
     down,
     /** Put down (true) or pick up (false); a named move in history. */
-    put: (next: boolean) => nav?.write(putDown(rawQuery(router), next), "push"),
+    put: (next: boolean) => nav?.write(putDown(rawQuery(router), next)),
   };
 }

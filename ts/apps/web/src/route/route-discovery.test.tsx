@@ -38,7 +38,7 @@ test("hosted typed address retains the call's exact Work, target and thread with
   });
   const notify = vi.fn();
   const stop = address.subscribe(notify);
-  address.write(new URLSearchParams({ focus: "cell", target: "replacement" }), "push");
+  address.patch({ focus: "cell", target: "replacement" });
   expect(Object.fromEntries(address.read())).toEqual({
     focus: "cell",
     thread: "caller",

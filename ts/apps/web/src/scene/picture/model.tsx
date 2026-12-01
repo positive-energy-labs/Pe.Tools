@@ -184,10 +184,7 @@ export function ModelPicture({
   onIssueHover: (target: IssueTarget | null) => void;
   onIssuePick: (target: IssueTarget) => void;
   issue: string;
-  setPage: (
-    next: Partial<Pick<PicturePage, "sceneView" | "contextRadiusFt" | "context">>,
-    move?: { history: "push" | "replace" },
-  ) => void;
+  setPage: (next: Partial<Pick<PicturePage, "sceneView" | "contextRadiusFt" | "context">>) => void;
   onPick: (id: number, at: { x: number; y: number }) => void;
   /** A click on empty picture: the page's selection goes, as Escape clears it. */
   onClear: () => void;
@@ -216,10 +213,7 @@ export function ModelPicture({
         () => ({ document: latest.current.documentKey, section: latest.current.sceneView.section }),
         () => latest.current.bounds?.scene ?? null,
         (section) =>
-          latest.current.setPage(
-            { sceneView: { ...latest.current.sceneView, section } },
-            { history: "push" },
-          ),
+          latest.current.setPage({ sceneView: { ...latest.current.sceneView, section } }),
       ),
   );
   const draft = useSyncExternalStore(editor.subscribe, editor.read);
@@ -284,7 +278,7 @@ export function ModelPicture({
   );
   const commitSection = (next: Section) => {
     setSectionDraft(undefined);
-    setPage({ sceneView: { ...sceneView, section: next } }, { history: "replace" });
+    setPage({ sceneView: { ...sceneView, section: next } });
   };
   const registry = useContext(RegistryContext);
   // Meshes move natively during a gesture; DOM annotations re-project only at release.
@@ -437,14 +431,13 @@ export function ModelPicture({
                   ? undefined
                   : {
                       radiusFt: contextRadiusFt,
-                      onChange: (radius) =>
-                        setPage({ contextRadiusFt: radius }, { history: "replace" }),
+                      onChange: (radius) => setPage({ contextRadiusFt: radius }),
                     }
               }
               onChange={(next) => {
                 editor.cancel();
                 setSectionDraft(undefined);
-                setPage({ sceneView: next }, { history: "push" });
+                setPage({ sceneView: next });
               }}
               onEdit={() => {
                 editor.cancel();

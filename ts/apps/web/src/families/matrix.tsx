@@ -100,7 +100,7 @@ export function FamiliesMatrix({ ctx }: { ctx: FamiliesDrawContext }) {
           label="Read families"
           onClick={() => {
             const readId = crypto.randomUUID();
-            ctx.page.pose({ readId }, "named");
+            ctx.page.pose({ readId });
             void run("read", { readId });
           }}
         >

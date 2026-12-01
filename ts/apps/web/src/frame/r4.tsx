@@ -99,22 +99,20 @@ export function R4Frame(props: FrameProps) {
 function Page(props: FrameProps) {
   const frame = useFrameSolve(SHEETS, "frame:r4");
   const parts = useDockParts(props);
-  const place = useShellNavigation()?.active?.id;
+  const navigation = useShellNavigation();
+  const place = navigation?.active?.id;
   const line = useShellLine();
-  // A Place put up, or Pea's explicit open of one, reveals a folded tools pane: the open asked
-  // for that tool. With no tool the pane is the whole desk, so nothing folds it back.
-  const opened = useRouterState({
-    select: (state) =>
-      (state.location.state as { __peViewOpenCommandId?: string }).__peViewOpenCommandId,
-  });
+  // A Place put up, or Pea's open of one, reveals a folded tools pane: the open asked for that
+  // tool. With no tool the pane is the whole desk, so nothing folds it back.
+  const opened = navigation?.peaOpens ?? 0;
   const { dispatch } = frame;
-  // Once per Place put up and once per open command: Back/Forward replaying a command, a cleared
-  // command, or StrictMode's second run never undoes the person's own fold.
-  const last = useRef<{ place?: string | null; commands: Set<string> }>({ commands: new Set() });
+  // Once per Place put up and once per Pea open: StrictMode's second run never undoes the
+  // person's own fold.
+  const last = useRef<{ place?: string | null; opened: number }>({ opened: 0 });
   useLayoutEffect(() => {
     const seen = last.current;
-    const fresh = !!opened && !seen.commands.has(opened);
-    if (opened) seen.commands.add(opened);
+    const fresh = opened !== seen.opened;
+    seen.opened = opened;
     const moved = place !== seen.place;
     seen.place = place;
     if (place && (moved || fresh)) dispatch({ kind: "expand", leaf: "end" });

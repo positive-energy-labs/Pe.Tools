@@ -41,7 +41,12 @@ test("Systems fixture Picture finishes loading its drawing", async () => {
     systems,
     {
       admission: testAdmission,
-      address: withTestHistory({ read: () => search, write() {}, subscribe: () => () => {} }),
+      address: withTestHistory({
+        read: () => search,
+        patch() {},
+        view() {},
+        subscribe: () => () => {},
+      }),
       fixture: "navigation",
       target: { kind: "host" },
       work: { address: null },

@@ -1,3 +1,5 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import { admittedRouterAddress, type FieldPatch } from "../shell/typed-address";
 import { testAdmission } from "../shell/route-address.test-support";
 import { valueOf } from "@pe/web-kernel/route/typed-route";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
@@ -32,30 +34,9 @@ async function journey() {
       },
     },
   );
-  let search = new URLSearchParams(),
-    cursor = 0,
-    generation = 0;
-  const addresses = [{ search, token: crypto.randomUUID() }];
-  const listeners = new Set<() => void>();
-  const address = {
-    read: () => new URLSearchParams(search),
-    historyEntry: () => ({ token: addresses[cursor]!.token, position: cursor }),
-    write(next: URLSearchParams, intent?: "push" | "replace") {
-      search = new URLSearchParams(next);
-      if (intent === "push") {
-        addresses.splice(cursor + 1);
-        addresses.push({ search, token: crypto.randomUUID() });
-        cursor++;
-      } else addresses[cursor]!.search = search;
-      listeners.forEach((notify) => notify());
-    },
-    subscribe(notify: () => void) {
-      listeners.add(notify);
-      return () => {
-        listeners.delete(notify);
-      };
-    },
-  };
+  let generation = 0;
+  const history = createMemoryHistory({ initialEntries: ["/", "/fans"] });
+  const address = admittedRouterAddress(history);
   let hold: ReturnType<typeof gate> | undefined;
   const pending = new Set<Promise<void>>();
   const source: UseSource = {
@@ -114,11 +95,7 @@ async function journey() {
     async settle() {
       await Promise.all([...pending]);
     },
-    visit(index: number) {
-      cursor = index;
-      search = addresses[index]!.search;
-      listeners.forEach((notify) => notify());
-    },
+    history,
     async close() {
       hold?.release.resolve();
       stop();
@@ -129,7 +106,7 @@ async function journey() {
   };
 }
 
-test("J1 open Fans, choose a subject, carry pose through Back/Forward and share the address", async () => {
+test("J1 open Fans, choose a subject, keep edits in one history entry and share the address", async () => {
   const j = await journey();
   try {
     await j.ready();
@@ -140,17 +117,18 @@ test("J1 open Fans, choose a subject, carry pose through Back/Forward and share 
       [...j.input.address.read().keys()].sort(),
       "B01: Work contents stay out of the link",
     ).toEqual(["contextRadiusFt", "fan", "selected"]);
-    const selectedPage = j.mount.page.read();
     j.mount.page.subject(j.fan("FC-23"));
     await j.ready();
-    j.visit(1);
-    expect(j.mount.page.read(), "B01: Back restores the subject and pose together").toEqual(
-      selectedPage,
+    // "ready" can still be the last publication: Back waits for the move to reach the address.
+    await vi.waitFor(() =>
+      expect(JSON.parse(j.input.address.read().get("fan") ?? "null")).toEqual(j.fan("FC-23")),
     );
-    j.visit(2);
-    expect(j.mount.page.read().fan, "B01: Forward restores the second subject").toEqual(
-      j.fan("FC-23"),
-    );
+    expect(j.mount.page.read().contextRadiusFt).toBe(23);
+    j.history.back();
+    expect(j.history.location.pathname).toBe("/");
+    j.history.forward();
+    expect(j.history.location.pathname).toBe("/fans");
+    expect(j.mount.page.read().fan).toEqual(j.fan("FC-23"));
     const shared = mountTypedRoute(fans, j.input, j.fingerprint, {
       work: j.work,
       sources: { "fans.calc": j.source },
@@ -176,15 +154,15 @@ test("J1 open Fans, choose a subject, carry pose through Back/Forward and share 
   }
 }, 60_000);
 
-test("JM B01 move a typed Page while URL custody waits for the router, then share and restore it", async () => {
+test("JM B01 publish the accepted field move before custody changes, then open it again", async () => {
   const j = await journey();
   try {
     await j.ready();
     let current = true;
     const address = {
       ...j.input.address,
-      write(next: URLSearchParams, intent?: "push" | "replace") {
-        j.input.address.write(next, intent);
+      patch(fields: FieldPatch) {
+        j.input.address.patch(fields);
         current = false;
       },
     };

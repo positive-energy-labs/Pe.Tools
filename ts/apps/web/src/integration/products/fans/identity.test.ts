@@ -93,7 +93,7 @@ test("P07/P12: two retained Places keep separate subject, selection, query and p
     "b",
   );
   a.page.select([{ kind: "focus", id: "7" }]);
-  a.page.pose({ contextRadiusFt: 15 }, "gesture");
+  a.page.pose({ contextRadiusFt: 15 });
   a.controls.query("inputSort", "name");
   await vi.waitFor(() =>
     expect(b.page.read()).toMatchObject({

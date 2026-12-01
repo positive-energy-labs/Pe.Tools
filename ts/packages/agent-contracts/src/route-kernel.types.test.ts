@@ -86,7 +86,6 @@ export function typeRefusals(
     schema: "text",
     codec: "text",
     initial: "",
-    url: false,
     share: false,
     agent: "read",
   };

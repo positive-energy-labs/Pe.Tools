@@ -37,7 +37,7 @@ The order is a suggestion; the implementor may change it and says why in its wav
 | V4 source words (finding 9; invariant 6) | No value on /fans or /duct-systems is drawn without a source word. | A test that walks the roster and the sheet cells and fails on an empty source. | `ts/products/fans/`, `ts/products/duct-systems/web/src/` |
 | V5 catalog tiers (finding 8; invariant 7) | The catalog reader takes the tiered home list as given, and the drop ladder has a tier rung for the catalog, apart from the parameter's rung. | A catalog served from the project home reports `project`, and one from the firm home reports `firm`. | `ts/products/ducts/host/src/` catalog reader, `ts/products/ducts/domain/src/calc/` |
 | V6 apply stays in its route (finding 11; invariant 8) | A fans apply stores its own roles only. The action journal's `retireDeclared` runs the executing command's declared retirement. | A staged /duct-systems verdict is still staged, and not in the store, after a /fans apply. | `ts/apps/host/src/action-journal.ts`, `ts/products/fans/host/src/`, `ts/products/ducts/host/src/`, `ts/products/ducts/domain/src/staged.ts` |
-| V7 honest view ack (field item 2; invariant 9) | The route resolves its subject against the live read before it acks. | `set-view` with a made-up fan id is refused and names the id (the field case: `UniqueId:f2f7a0d6-placeholder` answered `rendered`). | `ts/apps/web/src/route/view-bridge.ts`, `ts/packages/agent-contracts/src/route-kernel-codecs.ts` |
+| V7 honest view set (field item 2; invariant 9) | `set-view` is a host act (`patch-place`, ADR 0063; there is no browser ack any more). The subject is resolved against the live subject read before the host saves it. | `set-view` with a made-up fan id is refused and names the id (the field case: `UniqueId:f2f7a0d6-placeholder` answered `rendered`; since 2026-11-30 it would be saved unchecked). | `ts/apps/host/src/pe-routes.ts` (`view.set`), `ts/packages/mcps/src/pea/capability-tools.ts`, `ts/packages/agent-contracts/src/route-kernel-codecs.ts` |
 
 Journey rows, driven on a real Revit session on a copy of the Chadds clone, in the tail:
 
@@ -68,7 +68,7 @@ Not in this run:
 | Value resolution in the ducts domain and host (V1, V2, V5) | high | It decides numbers written into a project model. Non-author review, and a mutant run on the ladder. |
 | Fans apply (V6) | high | A write path across two routes. Non-author review. |
 | Sheet and roster drawing (V3, V4) | medium | Wrong label, right number. |
-| View ack (V7) | medium | A route-kernel seam every route shares. |
+| View set (V7) | medium | A route-kernel seam every route shares. |
 
 Amendments owed with the build, written by the implementor as a new ADR that supersedes: ADR 0030 rule 9, and the layer order in ADR 0026 (the model store leaves the value layers).
 

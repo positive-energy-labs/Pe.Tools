@@ -2,17 +2,15 @@ import { documentLineageEventSchema, placesFileSchema } from "@pe/agent-contract
 import { read, stateKind, writeState, type StateRoot } from "@pe/host-contracts/kinds";
 import { z } from "zod";
 import { createShellState } from "./shell-state.ts";
-import type { AdmittedRoutes } from "./shell-place-intent.ts";
+import type { AdmittedRoutes } from "@pe/agent-contracts";
 
 const storedSchema = placesFileSchema.extend({
-  fields: placesFileSchema.shape.fields.unwrap(),
   delivered: z.record(z.string(), z.int().nonnegative()),
   seen: z.record(z.string(), z.int().nonnegative()),
   selected: z.string().nullable(),
   lineage: z.record(z.string(), z.int().nonnegative()),
   lineageThrough: z.record(z.string(), z.int().nonnegative()),
   saveAs: z.array(documentLineageEventSchema),
-  fieldOrder: z.record(z.string(), z.record(z.string(), z.int().nonnegative())),
 });
 export const placesKind = stateKind({
   place: () => "Places",
@@ -34,24 +32,22 @@ export function openShellState(root: StateRoot, admittedRoutes?: AdmittedRoutes)
   // A stamp kept by the store uses the wall clock for this boot and skips the write.
   if (previous.kind !== "kept") writeState(stamp, JSON.stringify(incarnation));
   // Only the current Places format is accepted, with no migrations. An undecodable file starts with empty Places tabs and leaves Work untouched.
-  const { places, fields, ...state } =
+  const { places, ...state } =
     saved.kind === "ok"
       ? saved.value
       : {
           places: [],
-          fields: {},
           delivered: {},
           seen: {},
           selected: null,
           lineage: {},
           lineageThrough: {},
           saveAs: [],
-          fieldOrder: {},
         };
   return createShellState({
     incarnation,
     admittedRoutes,
-    initial: { ...state, places: { places, fields } },
+    initial: { ...state, places: { places } },
     persist: (state) =>
       writeState(
         file,
@@ -63,7 +59,6 @@ export function openShellState(root: StateRoot, admittedRoutes?: AdmittedRoutes)
           lineage: state.lineage,
           lineageThrough: state.lineageThrough,
           saveAs: state.saveAs,
-          fieldOrder: state.fieldOrder,
         }),
       ),
   });

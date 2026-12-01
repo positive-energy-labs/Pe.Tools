@@ -74,14 +74,13 @@ test("a subject move preserves the same Work but retires prior scope authority",
       {
         kind: "human",
         source: "subject",
-        history: "push",
       },
     ).kind,
   ).toBe("accepted");
   expect(owner.read()?.work).toBe(before);
   expect(owner.current(feed)).toBe(false);
   expect(owner.acceptWork(feed, snapshot(2)).kind).toBe("refused");
-  owner.movePage({ search: "other Work" }, { kind: "human", source: "subject", history: "push" });
+  owner.movePage({ search: "other Work" }, { kind: "human", source: "subject" });
   expect(owner.read()?.work).toBeNull();
   owner.close();
 });
@@ -154,10 +153,7 @@ test("current checks lease continuations and independently moved Page", () => {
   expect(f.owner.current(issued.value)).toBe(true);
   expect(f.owner.acceptPage(issued.value, { search: "lease move" }).kind).toBe("accepted");
   expect(f.owner.current(issued.value)).toBe(true);
-  f.owner.movePage(
-    { search: "human move" },
-    { kind: "human", source: "query", history: "replace" },
-  );
+  f.owner.movePage({ search: "human move" }, { kind: "human", source: "query" });
   expect(f.owner.current(issued.value)).toBe(false);
 });
 type Options = ScopeGateOptions<typeof builtinData, typeof schemas>;
@@ -358,7 +354,7 @@ test("invocation-local Page continuation checks Page, Work and readings", () => 
   f.owner.acceptWork(f.read, snapshot(4));
   expect(f.owner.acceptPage(c, { search: "stale" }).kind).toBe("refused");
   const d = f.invocation("d");
-  f.owner.movePage({ search: "human" }, { kind: "human", source: "query", history: "push" });
+  f.owner.movePage({ search: "human" }, { kind: "human", source: "query" });
   expect(f.owner.acceptPage(d, { search: "stale" }).kind).toBe("refused");
 });
 test("foreign, copied, proxied and wrong-Work tokens refuse", () => {

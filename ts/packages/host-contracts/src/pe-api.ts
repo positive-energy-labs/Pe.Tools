@@ -163,7 +163,6 @@ export type PeApiSchemas = Record<
   | "routeViewSchema"
   | "routeViewOpenSchema"
   | "routeViewSetSchema"
-  | "routeViewAckSchema"
   | "documentKeySchema"
   | "diagnosticBodySchema"
   | "actionAdmissionSchema"
@@ -189,7 +188,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
   const capabilityCatalogSchema = schemas.capabilityCatalogSchema as S["capabilityCatalogSchema"];
   const routeViewSchema = schemas.routeViewSchema as S["routeViewSchema"];
   const routeViewSetSchema = schemas.routeViewSetSchema as S["routeViewSetSchema"];
-  const routeViewAckSchema = schemas.routeViewAckSchema as S["routeViewAckSchema"];
   const documentKeySchema = schema("documentKeySchema");
   const feedbackSchema = z.strictObject({
     comment: z.string().trim().min(1).max(8000),
@@ -657,15 +655,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "POST",
       "/pe/route-view/:route/set",
       routeViewSetSchema,
-      object,
-      "caller",
-      "pe",
-      "caller",
-    ),
-    "view.ack": route(
-      "POST",
-      "/pe/route-view/:route/ack",
-      routeViewAckSchema,
       object,
       "caller",
       "pe",

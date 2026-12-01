@@ -603,7 +603,6 @@ it("admits ordered pose data while refusing bare arrays, list subjects and selec
         schema: "open",
         codec: "open",
         initial: { items: [] },
-        url: "replace",
         share: true,
         agent: "set",
       },

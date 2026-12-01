@@ -1,13 +1,10 @@
-import type { History } from "@pe/agent-contracts";
 import type { Refusal } from "../route/refusal";
 
 /**
- * How a page move lands in history: a named move (frame, preset, a Pea patch) pushes one entry; a
- * continuous gesture (wheel, drag, orbit, typing) replaces it. `guard` drops the move when one of
- * those fields changed since the action began (a bare array is the guard alone).
+ * A page move's guard: the move is dropped when one of those fields changed since the action
+ * began (a bare array is the guard alone). A move is never a history entry.
  */
 export interface PageMove<P> {
-  readonly history?: History;
   readonly guard?: readonly (keyof P)[];
 }
 

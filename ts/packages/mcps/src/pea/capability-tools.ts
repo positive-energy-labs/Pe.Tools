@@ -81,20 +81,20 @@ type Target = DocumentRequest | null;
 /** A request carries no evidence of which session answered. */
 const unresolvedTarget = (): ResolvedTarget => ({ session: null });
 
-/** Explicitly ask the browser showing this conversation to open a tool, then acquire that render. */
-async function openToolTab(
+/**
+ * Open a tool's Place for this conversation: the host runs `open-place` and answers with the
+ * Place (PlaceStore.tla). No window is needed; one showing this conversation draws it.
+ */
+async function openToolPlace(
   client: ReturnType<typeof createPeClient>,
   thread: string,
   route: string,
-  read: (instance: unknown) => Promise<Response>,
   target: Target,
   facing: RouteFacing | undefined,
   subject: Record<string, string> | undefined,
 ): Promise<
-  | { mounted: true; instance: string; mountEpoch: string; revision: number }
-  | { mounted: false; outcome: "unmounted"; applied: false; note: string }
+  { ok: true; place: { id: string } & Record<string, unknown> } | { ok: false; error: string }
 > {
-  // The host builds the link from the route's registered identity; this carries the target and subject.
   const opened = await client.response("view.open", {
     params: { route },
     body: {
@@ -104,39 +104,7 @@ async function openToolTab(
       ...(facing ? { facing } : {}),
     },
   });
-  if (!opened.ok) throw Error(`Could not open ${route}: ${await opened.text()}`);
-  const { commandId } = (await opened.json()) as { commandId: string };
-  // Bound the acquisition wait. A background/unrelated browser never counts as a rendered open.
-  for (let i = 0; i < 12; i++) {
-    const response = await read(undefined);
-    if (response.ok) {
-      const view = (await response.json()) as {
-        instance?: unknown;
-        mountEpoch?: unknown;
-        revision?: unknown;
-        openCommandId?: unknown;
-      };
-      if (
-        view.openCommandId === commandId &&
-        typeof view.instance === "string" &&
-        typeof view.mountEpoch === "string" &&
-        typeof view.revision === "number"
-      )
-        return {
-          mounted: true,
-          instance: view.instance,
-          mountEpoch: view.mountEpoch,
-          revision: view.revision,
-        };
-    }
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-  return {
-    mounted: false,
-    outcome: "unmounted",
-    applied: false,
-    note: `The browser showing this conversation did not render ${route}. Nothing was applied. Select this conversation in Pea and pass documentKey to open a document tool.`,
-  };
+  return (await opened.json()) as Awaited<ReturnType<typeof openToolPlace>>;
 }
 
 async function routeWorkScope(
@@ -747,68 +715,62 @@ async function dispatch(
         let response: Response;
         if (view[2] === "view") response = await read(payload.instance);
         else {
-          let { instance, mountEpoch, revision, facing: face, ...rest } = payload;
-          const supplied = [instance, mountEpoch, revision].filter((value) => value !== undefined);
-          if (supplied.length !== 0 && supplied.length !== 3)
-            throw Error(
-              "Pass instance, mountEpoch, and revision for a mounted view, or omit all three to open the tool.",
-            );
+          const { place: named, facing: face, ...rest } = payload;
           const facing = face === undefined ? undefined : routeFacingSchema.parse(face);
-          if (facing && instance !== undefined)
-            throw Error("facing opens the tool: omit instance, mountEpoch, and revision.");
+          if (facing && named !== undefined) throw Error("facing opens the tool: omit place.");
           const builtin = builtinViewRoute(route);
           const spec = builtin && routeAddress(builtin).agent;
-          // A subject already in lease form opens in the link (one step); a name the view's facts
-          // must resolve opens the tool, then sets.
+          // A subject already in lease form opens the Place on it (one step); a name the view's
+          // facts must resolve opens the Place, then sets.
           const subject =
-            instance === undefined &&
+            named === undefined &&
             spec &&
             !spec.resolve &&
             Object.keys(rest).length &&
             spec.patch.safeParse(rest).success
               ? (rest as Record<string, string>)
               : undefined;
-          if (instance === undefined) {
-            // An explicit open is delivered only to a browser showing this conversation.
-            // Acquisition names that command, so an older mounted document cannot satisfy it.
-            const opened = await openToolTab(
+          let place = typeof named === "string" ? named : undefined;
+          let opened: Record<string, unknown> | undefined;
+          if (place === undefined) {
+            const answer = await openToolPlace(
               client,
               viewThread,
               route,
-              read,
               documentTarget(input.target) ?? null,
               facing,
               subject,
             );
-            if (!opened.mounted) return { ok: true, target: { session: null }, result: opened };
-            ({ instance, mountEpoch, revision } = opened);
+            if (!answer.ok) return { ok: false, target: { session: null }, result: answer };
+            opened = answer;
+            place = answer.place.id;
           }
           let patch = rest as Record<string, string>;
           let refused: string | null = null;
-          // An open on a face alone, or on its subject, sets nothing: the opened view is the answer.
-          const openedOnly = (!!facing && !Object.keys(rest).length) || !!subject;
+          // An open on a face alone, or on its subject, sets nothing: the opened Place is the answer.
+          const openedOnly = !Object.keys(rest).length || !!subject;
           if (spec && spec.resolve && !openedOnly) {
-            // The view's own facts say which ids exist; a name resolves against them or not at all.
-            const lease = (await (await read(instance)).json()) as {
-              facts?: Record<string, unknown>;
-            };
-            const resolved = spec.resolve(rest, lease.facts ?? {});
+            // A name resolves against the ids a mounted view's facts hold, or not at all.
+            const mounted = await read(undefined);
+            const lease = mounted.ok
+              ? ((await mounted.json()) as { facts?: Record<string, unknown> })
+              : null;
+            const resolved = lease
+              ? spec.resolve(rest, lease.facts ?? {})
+              : {
+                  ok: false as const,
+                  error: `No window shows ${route} for this conversation, so a name cannot be resolved; pass the key's own value (route:${route}.view lists them when a window is open).`,
+                };
             if (resolved.ok) patch = resolved.patch;
             else refused = resolved.error;
           }
           response = refused
             ? Response.json({ ok: false, error: refused }, { status: 409 })
             : openedOnly
-              ? await read(instance)
+              ? Response.json(opened ?? { ok: true, place: { id: place } })
               : await client.response("view.set", {
                   params: { route },
-                  body: peRoutes["view.set"].body.parse({
-                    thread: viewThread,
-                    instance,
-                    mountEpoch,
-                    revision,
-                    patch,
-                  }),
+                  body: peRoutes["view.set"].body.parse({ thread: viewThread, place, patch }),
                 });
         }
         const result = (await response.json()) as Record<string, unknown>;

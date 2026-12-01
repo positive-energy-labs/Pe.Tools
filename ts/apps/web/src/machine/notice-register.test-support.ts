@@ -5,7 +5,7 @@ export function noticeRegister() {
   const shell = createShellState({
     incarnation: 1,
     initial: {
-      places: { places: [], fields: {} },
+      places: { places: [] },
       delivered: {},
       seen: {},
       selected: null,

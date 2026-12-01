@@ -102,8 +102,8 @@ export function mountViewport({
     const p = r.plane();
     if (p) {
       publishedPlane.current = p;
-      latest.current.onPlane?.(p, "gesture");
-    } else if (pose) orbit.move(pose, "gesture");
+      latest.current.onPlane?.(p);
+    } else if (pose) orbit.move(pose);
   };
   moves.addEventListener("bounds", boundsChanged);
   let token: OrbitGesture | null = null;
@@ -132,7 +132,7 @@ export function mountViewport({
       const want = latest.current.plane?.viewport;
       if (want && samePlane(p, want)) return;
       publishedPlane.current = p;
-      return latest.current.onPlane?.(p, "gesture");
+      return latest.current.onPlane?.(p);
     }
     orbit.end(token);
     token = null;

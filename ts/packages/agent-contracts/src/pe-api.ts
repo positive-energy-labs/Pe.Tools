@@ -454,7 +454,6 @@ function hostRouteAxes(
     "view.mount": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "view.publish": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "view.set": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
-    "view.ack": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "view.remove": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "share.set": axes("Session", "One", ["Metadata"], "SessionWrite", "Mutation", []),
     "device.list": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),

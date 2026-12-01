@@ -2,7 +2,7 @@ import { z } from "zod";
 import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
 import { registerRowSchema } from "./notice-feed.ts";
 import { navigationSnapshotSchema } from "./navigation.ts";
-import { threadTabSchema } from "./places.ts";
+import { placeSchema } from "./places.ts";
 
 export const shellDomains = ["Machine", "Inventory", "Places", "Threads", "Work", "Runs"] as const;
 export type ShellDomain = (typeof shellDomains)[number];
@@ -28,35 +28,70 @@ export type ShellRuns = z.infer<typeof shellRunsSchema>;
 export const shellWorkSchema = navigationSnapshotSchema.omit({ threads: true });
 
 const placeReads = z.strictObject({});
+const placeId = placeSchema.shape.id;
+const at = placeSchema.shape.at;
+/**
+ * Place acts carry no row: each is the person's (or Pea's), made when they made it, and the host
+ * applies it to the row as it stands (`PlaceStore.tla`). The row is the one store of a Place's
+ * fields; a window's address only names the Place.
+ */
 const placeActSchemas = [
+  /**
+   * An opener: a link with fields and no live Place (a paste, a bookmark, a Page's link, Pea's
+   * open). The host shows the newest Place with this binding (route, document, Work, and a Page's
+   * `page`), its fields replaced by `fields` when they are given, or enrolls one as `id`. The
+   * document must be one the roster holds.
+   */
   z.strictObject({
-    kind: z.literal("enroll-place"),
+    kind: z.literal("open-place"),
     reads: placeReads,
-    place: threadTabSchema,
-    mode: z.enum(["reuse", "duplicate"]),
+    id: placeId,
+    route: placeSchema.shape.route,
+    document: placeSchema.shape.document,
+    work: placeSchema.shape.work,
+    fields: placeSchema.shape.fields.optional(),
+    at,
   }),
+  /** A copy of Place `id`'s row as the host holds it, as a new Place `copy`. */
+  z.strictObject({
+    kind: z.literal("duplicate-place"),
+    reads: placeReads,
+    id: placeId,
+    copy: placeId,
+    at,
+  }),
+  /**
+   * Place `id` is now on `document`. The fields its old document owned reset to their defaults;
+   * nothing is remembered per document.
+   */
   z.strictObject({
     kind: z.literal("retarget-place"),
     reads: placeReads,
-    prior: threadTabSchema,
-    link: threadTabSchema.shape.link,
-    at: threadTabSchema.shape.at,
+    id: placeId,
+    document: documentKeySchema,
+    at,
   }),
-  z.strictObject({ kind: z.literal("close-place"), reads: placeReads, prior: threadTabSchema }),
+  /**
+   * A person's (or Pea's) field change on Place `id`: each named field set to its codec text, or
+   * reset. `on` is the document the person saw the Place on and `basis` the length of the Save As
+   * journal their window had seen: the host saves the patch while the row is on `on`, as the Save
+   * Ases after `basis` renamed it, and refuses it `moved` otherwise. A patch never moves a Place.
+   */
+  z.strictObject({
+    kind: z.literal("patch-place"),
+    reads: placeReads,
+    id: placeId,
+    on: documentKeySchema.nullable(),
+    basis: counter,
+    patch: z.record(z.string().min(1).max(128), z.string().nullable()),
+    at,
+  }),
+  z.strictObject({ kind: z.literal("close-place"), reads: placeReads, id: placeId }),
 ] as const;
 export type PlaceAct = z.infer<(typeof placeActSchemas)[number]>;
 
 export const shellActSchema = z.discriminatedUnion("kind", [
   ...placeActSchemas,
-  z.strictObject({
-    kind: z.literal("write-fields"),
-    reads,
-    key: documentKeySchema,
-    expected: counter,
-    fields: z.record(z.string(), z.json()),
-    wrote: z.array(z.string()).optional(),
-    park: z.literal(true).optional(),
-  }),
   z.strictObject({ kind: z.literal("select-thread"), reads, thread: z.string().min(1).nullable() }),
   z.strictObject({
     kind: z.literal("see"),
@@ -71,10 +106,11 @@ export const shellActSchema = z.discriminatedUnion("kind", [
 export type ShellAct = z.infer<typeof shellActSchema>;
 
 export const shellActReads = {
-  "enroll-place": [],
+  "open-place": [],
+  "duplicate-place": [],
   "retarget-place": [],
+  "patch-place": [],
   "close-place": [],
-  "write-fields": ["Inventory", "Places"],
   "select-thread": ["Threads"],
   see: ["Runs"],
   native: ["Inventory"],
@@ -84,12 +120,12 @@ const placeCommitSchemas = [
   z.strictObject({
     kind: z.literal("place-saved"),
     bases: shellVectorSchema,
-    place: threadTabSchema,
+    place: placeSchema,
   }),
   z.strictObject({
     kind: z.literal("place-closed"),
     bases: shellVectorSchema,
-    next: threadTabSchema.nullable(),
+    next: placeSchema.nullable(),
   }),
 ] as const;
 export type PlaceCommit = z.infer<(typeof placeCommitSchemas)[number]>;
@@ -109,6 +145,8 @@ export const shellActResultSchema = z.discriminatedUnion("kind", [
         "ambiguous",
         "missing",
         "place-limit",
+        /** A patch's Place moved to another document after the person made it. */
+        "moved",
       ]),
     }),
     z.strictObject({

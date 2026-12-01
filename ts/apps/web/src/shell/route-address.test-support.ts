@@ -1,37 +1,36 @@
 import type { AdmittedAddressPort, PlaceInput } from "./typed-address";
+import { patched, withView } from "./typed-address";
 import type { AdmissionPort } from "./admission-port";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 export function withTestHistory(
-  port: Omit<AdmittedAddressPort, "historyEntry"> = {
+  port: AdmittedAddressPort = {
     read: () => new URLSearchParams(),
-    write() {},
+    patch() {},
+    view() {},
     subscribe: () => () => {},
   },
 ): AdmittedAddressPort {
-  let token = crypto.randomUUID();
-  let position = 0;
-  return {
-    ...port,
-    historyEntry: () => ({ token, position }),
-    write(...args) {
-      if (args[1] === "push") {
-        token = crypto.randomUUID();
-        position++;
-      }
-      port.write(...args);
-    },
-  };
+  return port;
 }
 
-export function testAddress(initial: Record<string, string>): AdmittedAddressPort {
+export function testAddress(
+  initial: Record<string, string> | URLSearchParams,
+): AdmittedAddressPort {
   let search = new URLSearchParams(initial);
-  return withTestHistory({
+  const listeners = new Set<() => void>();
+  const update = (next: URLSearchParams) => {
+    search = next;
+    listeners.forEach((listener) => listener());
+  };
+  return {
     read: () => new URLSearchParams(search),
-    write(next) {
-      search = new URLSearchParams(next);
+    patch: (fields) => update(patched(search, fields)),
+    view: (view) => update(withView(search, view)),
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
     },
-    subscribe: () => () => {},
-  });
+  };
 }
 
 export function placeInput(
@@ -57,7 +56,4 @@ export const testAdmission: AdmissionPort = {
   capture: () => () => true,
   place: () => "test-place",
   work: (document) => ({ place: "test-place", document }),
-  projectPin: (_entry, raw) => raw,
-  arrive: () => undefined,
-  fit: () => undefined,
 };

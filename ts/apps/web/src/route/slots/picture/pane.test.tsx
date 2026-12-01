@@ -212,8 +212,8 @@ function mount(
       page: {
         ...draw.page,
         read: () => ({ ...draw.page.read(), viewport }),
-        pose: (next: { viewport?: PlaneViewport | null }, how: string) => {
-          draw.page.pose(next, how);
+        pose: (next: { viewport?: PlaneViewport | null }) => {
+          draw.page.pose(next);
           if (next.viewport !== undefined) setViewport(next.viewport);
         },
       },

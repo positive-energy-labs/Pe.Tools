@@ -31,13 +31,9 @@ export const plusTools = (
 export const needsDocument = (tool: Pick<Tool, "needs">) =>
   tool.needs === "document" || tool.needs === "project" || tool.needs === "family";
 const toolKey = (tool: Tool) => (tool.page ? `page:${tool.page}` : tool.route);
-/** The Page a Place shows, from its link's `page` subject. */
-const pageOfLink = (link: string) =>
-  nameOf(
-    routeAddress("page").read(
-      Object.fromEntries(new URL(link, "http://place.invalid").searchParams),
-    ).page.page,
-  );
+/** The Page a Place shows, from its `page` subject field. */
+const pageOf = (fields: Record<string, string>) =>
+  nameOf(routeAddress("page").read(fields).page.page);
 type Row = { kind: "tool"; tool: Tool } | { kind: "doc"; tool: Tool; doc: DeskDoc };
 
 /**
@@ -64,7 +60,7 @@ export function DeskPlus({ docs, onWhole }: { docs: readonly DeskDoc[]; onWhole?
     row.doc.places.find(
       (place) =>
         place.tab.route === row.tool.route &&
-        (!row.tool.page || pageOfLink(place.tab.link) === row.tool.page),
+        (!row.tool.page || pageOf(place.tab.fields) === row.tool.page),
     );
   return (
     <span ref={anchor} data-desk-plus="">

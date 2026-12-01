@@ -29,7 +29,7 @@ const fields = {
   fan: targetField(fanScopeSchema.nullable(), null, fanRoster, (roster) =>
     roster.rows.map(({ uniqueId, portIndex }) => ({ uniqueId, portIndex })),
   ),
-  system: targetSubject(system, "push"),
+  system: targetSubject(system),
   stage: stageField(["network"]),
   systemSearch: localField(listSearchSchema, { v: 1, keywords: "", pills: [] }, "query"),
   systemSort: localField(z.enum(["", "name", "loss"]), "", "query"),

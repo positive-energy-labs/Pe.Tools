@@ -79,7 +79,8 @@ function mountPods(fields: Record<string, never> = {}) {
           new URLSearchParams({
             member: JSON.stringify({ kind: "ids", ids: [podMemberCode(ref)] }),
           }),
-        write() {},
+        patch() {},
+        view() {},
         subscribe: () => () => {},
       }),
       fixture: null,

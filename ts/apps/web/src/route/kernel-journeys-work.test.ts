@@ -1095,7 +1095,8 @@ test("JZ released reads resume once after custody returns through an unchanged a
         custody: { current: () => current },
         address: withTestHistory({
           read: () => new URLSearchParams(),
-          write() {},
+          patch() {},
+          view() {},
           subscribe(notify) {
             listeners.add(notify);
             return () => {
@@ -1146,7 +1147,7 @@ test.each(["accepted", "refused"] as const)(
         name: "Member Work",
         focus: null,
         directory: fans.spec.directory,
-        fields: { member: localField(z.string(), "a", "query", "push") },
+        fields: { member: localField(z.string(), "a", "query") },
         edits: {
           ...fans.spec.edits!,
           owners: {},

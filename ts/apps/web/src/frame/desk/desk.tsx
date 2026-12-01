@@ -1,3 +1,4 @@
+import { TooltipHint } from "@pe/kit/lang/tooltip";
 import {
   createContext,
   useContext,
@@ -351,15 +352,16 @@ function DocWord({ id, title, turned = false }: { id: string; title: string; tur
     return () => watch?.disconnect();
   }, [title, turned]);
   return (
-    <span
-      ref={ref}
-      data-doc-word=""
-      data-turned={turned || undefined}
-      title={title}
-      {...piece(`doc:${id}`, { shape: turned ? "edge" : "head" })}
-    >
-      {middle(title, fit)}
-    </span>
+    <TooltipHint content={title}>
+      <span
+        ref={ref}
+        data-doc-word=""
+        data-turned={turned || undefined}
+        {...piece(`doc:${id}`, { shape: turned ? "edge" : "head" })}
+      >
+        {middle(title, fit)}
+      </span>
+    </TooltipHint>
   );
 }
 
