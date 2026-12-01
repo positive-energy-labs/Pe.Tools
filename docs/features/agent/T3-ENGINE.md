@@ -84,9 +84,11 @@ Outcome<A> = { ok: true; value: A } | { ok: false; refusal: "stale" | "missing" 
 
 ### Composer
 
-The host publishes delivery as `{ busy: false }` or `{ busy: true; run: RunRef }`. A busy composer offers Stop. The host refuses another send while a run or Stop is settling. Drafts stay editable, and a retry of an accepted submission returns its original receipt.
+The host publishes the observed active run and projects queued human messages from T3. The composer submits a required send, queue, or interrupt intent. Interrupt names the observed run, shares Stop's Pe write-authority closure, and dispatches one T3 restart command. Cancel a queued message by its own run reference. Drafts stay editable, and a retry of an accepted submission returns its original receipt.
 
-One headless controller in `ts/apps/web/src/workbench/composer-controller.ts` with a thin React binding (`use-composer.ts`). The UI sees only `view(key, alternate)` and `dispatch(intent)`. The controller owns per-session drafts with revisions in `sessionStorage`, compare-and-clear on the acknowledged revision, the primary action (Send or Stop). It reads `SessionView` and calls `AgentHandle`.
+One headless controller in `ts/apps/web/src/workbench/composer-controller.ts` with a thin React binding (`use-composer.ts`). The controller reads `SessionView` and calls `AgentHandle`. It owns per-session drafts with revisions in `sessionStorage`, compare-and-clear on the acknowledged revision, and the primary action.
+
+New chats request a T3-generated title and use the first 100 trimmed characters while it is pending or if generation fails. The pinned engine uses its project text-generation setup and fallback selection. The host records the engine's failure warning without copying provider output.
 
 The new-thread composer shows the project default from `agent-models`, saves picker changes through `setModel` and waits for acknowledgement. The first Send carries the displayed choice. When a saved model is unavailable, the composer asks for a choice. An existing thread's picker opens at Model and names the engine in its header. The picker footer opens Settings at Pea.
 

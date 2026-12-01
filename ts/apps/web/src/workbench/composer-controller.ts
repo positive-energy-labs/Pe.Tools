@@ -5,6 +5,7 @@ import {
   LaneChoice,
   SendInput,
   type RunRef,
+  type SendDelivery,
   type SessionRef,
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
@@ -36,7 +37,13 @@ type Intent =
    *  while a send of its own is in flight; this draft clears only once `to` is durably written. */
   | { kind: "carry"; to: DraftKey; revision: string; model?: LaneChoice }
   | { kind: "stage"; files: readonly File[] }
-  | { kind: "submit"; context?: MessageDraft["context"]; model?: LaneChoice }
+  | {
+      kind: "submit";
+      delivery: SendDelivery;
+      context?: MessageDraft["context"];
+      model?: LaneChoice;
+    }
+  | { kind: "cancelQueued"; run: RunRef }
   | { kind: "stop"; run: RunRef };
 
 const editor = (
@@ -115,25 +122,25 @@ export function createComposer(deps: {
     const slot = slotOf(key);
     const session = deps.readSession(key);
     const { normal } = slot.draft;
-    const busy = Boolean(session?.delivery.busy || slot.stopping);
-    const primary = busy ? "stop" : "send";
+    const activeRun = session?.delivery.busy ? session.delivery.run : undefined;
+    const content = hasContent(normal);
+    const primary = slot.stopping ? "stop" : activeRun ? (content ? "interrupt" : "stop") : "send";
     const refusal = slot.stopping
       ? "Waiting for Pea to stop"
-      : busy
-        ? undefined
-        : "session" in key && !session
-          ? "Waiting for the session reading"
-          : slot.pending
-            ? "Waiting for the host"
-            : slot.staging
-              ? "Staging attachments"
-              : !hasContent(normal)
-                ? "Enter a message or attach a file"
-                : undefined;
+      : "session" in key && !session
+        ? "Waiting for the session reading"
+        : slot.pending
+          ? "Waiting for the host"
+          : slot.staging
+            ? "Staging attachments"
+            : !content
+              ? "Enter a message or attach a file"
+              : undefined;
     return {
       editor: normal,
       primary,
-      stopRun: session?.delivery.busy && !slot.stopping ? session.delivery.run : undefined,
+      stopRun: !slot.stopping && !slot.pending ? activeRun : undefined,
+      queued: session?.queued ?? [],
       disabled: refusal !== undefined,
       refusal,
       error: slot.error,
@@ -249,14 +256,19 @@ export function createComposer(deps: {
           }
         });
       case "stop":
-        if ("session" in key && !slot.stopping)
+        if ("session" in key && !slot.stopping && !slot.pending)
           await run(slot, "stopping", async () => {
             requireAccepted(await deps.agent.cancel({ session: key.session, run: intent.run }));
           });
         return;
+      case "cancelQueued":
+        if ("session" in key && !slot.pending)
+          return run(slot, "pending", async () => {
+            requireAccepted(await deps.agent.cancel({ session: key.session, queued: intent.run }));
+          });
+        return;
       case "submit": {
-        const face = view(key);
-        if (face.primary !== "send" || face.disabled) return;
+        if (view(key).disabled) return;
         const { text, attachments, context, revision: draftRevision } = normal;
         const input = { text: text.trim(), attachments, context, draftRevision };
         return run(slot, "pending", async () => {
@@ -264,9 +276,9 @@ export function createComposer(deps: {
           const submission: typeof SendInput.Type | undefined =
             slot.draft.submission ??
             ("session" in key
-              ? { ...fields, session: key.session }
-              : intent.model
-                ? { ...fields, model: intent.model }
+              ? { ...fields, session: key.session, delivery: intent.delivery }
+              : intent.model && intent.delivery.kind === "send"
+                ? { ...fields, model: intent.model, delivery: intent.delivery }
                 : undefined);
           if (!submission) throw Error("Choose a model before starting a thread.");
           if (!slot.draft.submission) write(key, slot, { ...slot.draft, submission });

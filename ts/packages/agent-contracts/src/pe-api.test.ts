@@ -117,16 +117,28 @@ it("the server refuses invalid input before dispatch and invalid output before p
   expect(await output.json()).toMatchObject({ error: { code: "route.output" } });
 });
 
-it("the send door requires either a session or a model", async () => {
+it("the send door requires a delivery choice and a destination", async () => {
   const fields = { draftRevision: "draft", text: "hello", attachments: [], context: {} };
   const model = { lane: "codex-lane", model: "fixture" };
   const handle = async () => Response.json({ ok: true, value: { session: "thread" } });
   for (const [destination, status] of [
-    [{}, 400],
-    [{ session: "thread", model }, 400],
-    [{ model }, 200],
-    [{ model: { instanceId: "codex", model: "fixture" } }, 400],
-    [{ session: "thread" }, 200],
+    [{ delivery: { kind: "send" } }, 400],
+    [{ session: "thread", model, delivery: { kind: "send" } }, 400],
+    [{ model }, 400],
+    [{ model, delivery: { kind: "queue" } }, 400],
+    [{ model, delivery: { kind: "send" } }, 200],
+    [{ model: { instanceId: "codex", model: "fixture" }, delivery: { kind: "send" } }, 400],
+    [{ session: "thread" }, 400],
+    [{ session: "thread", delivery: { kind: "send" } }, 200],
+    [{ session: "thread", delivery: { kind: "queue" } }, 200],
+    [{ session: "thread", delivery: { kind: "interrupt" } }, 400],
+    [
+      {
+        session: "thread",
+        delivery: { kind: "interrupt", run: { thread: "thread", turn: "turn" } },
+      },
+      200,
+    ],
   ] as const) {
     const request = new Request("http://host/pe/agent-sessions/send", {
       method: "POST",
@@ -231,6 +243,7 @@ it("rejects the retired flat model catalog and rejects models on an unavailable 
     Schema.decodeUnknownSync(SendInput)({
       text: "Hello",
       draftRevision: "1",
+      delivery: { kind: "send" },
       context: {},
       attachments: [],
       model: { instanceId: "codex", model: "fixture" },

@@ -6,10 +6,15 @@
 import { useDeskDoor } from "#/shell/desk";
 import { useShellNavigation } from "#/shell/kernel-root";
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
-import { ArrowUp, Paperclip, Square } from "lucide-react";
+import { ArrowUp, ArrowUpFromLine, ListEnd, Paperclip, Square, X } from "lucide-react";
 import { documentKeySchema, type Machine } from "@pe/agent-contracts";
-import { type SessionRef, type SessionView } from "@pe/agent-contracts/pea-session";
+import {
+  type SendDelivery,
+  type SessionRef,
+  type SessionView,
+} from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
+import { chordLabel, invokeAction, type ActionDefinition } from "@pe/kit/keys";
 import { ShedWords } from "@pe/kit/lang/shed-words";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { FileChip, MentionChip } from "@pe/kit/lang/chip";
@@ -39,7 +44,9 @@ import { dropMention, withText } from "./use-mentions";
 const RUN = {
   send: { label: "Send", icon: ArrowUp },
   stop: { label: "Stop", icon: Square },
+  interrupt: { label: "Interrupt and send", icon: ArrowUpFromLine },
 } as const;
+const queueKey = "Mod+Enter";
 
 /** Which of the composer's controls is open: one at a time, each at its own mark. */
 type Opened =
@@ -134,7 +141,10 @@ export function ComposerDrawing({
     else patchDraft(withText(draft, ""), undefined);
   };
   const stop = () => {
-    if (view.stopRun) dispatch({ kind: "stop", run: view.stopRun });
+    if (view.stopRun) {
+      setSaid(undefined);
+      dispatch({ kind: "stop", run: view.stopRun });
+    }
   };
   const run = (name: ComposerCommand, query?: string) => {
     clearInput();
@@ -206,16 +216,17 @@ export function ComposerDrawing({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prompt]);
 
-  const submit = () => {
+  const submit = (delivery: SendDelivery) => {
     if (command !== undefined)
       return setSaid("A status word's command is never sent; Escape returns your draft");
-    if (!remote || view.primary !== "send" || view.disabled || laneRefusal) return;
+    if (!remote || view.disabled || laneRefusal) return;
     setSaid(undefined);
     const { pathname, search } = window.location;
     const documentKey = documentKeySchema.safeParse(new URLSearchParams(search).get("target")).data;
     const workLink = navigation?.workLink();
     dispatch({
       kind: "submit",
+      delivery,
       model: models.defaultModel,
       context: {
         viewer: {
@@ -226,6 +237,15 @@ export function ComposerDrawing({
         ...(workLink && { workLinks: [workLink] }),
       },
     });
+  };
+  const submitNow = () =>
+    submit(view.stopRun ? { kind: "interrupt", run: view.stopRun } : { kind: "send" });
+  const queue: ActionDefinition = {
+    id: "chat.queue-message",
+    label: "Queue message",
+    bindings: [queueKey],
+    refusal: view.refusal ?? laneRefusal,
+    invoke: () => submit({ kind: "queue" }),
   };
   const prefill = (name: ComposerCommand) => {
     const text = `/${name}`;
@@ -261,7 +281,8 @@ export function ComposerDrawing({
         ]
       : []),
   ];
-  const Run = RUN[view.primary];
+  const primary = command !== undefined && view.stopRun ? "stop" : view.primary;
+  const Run = RUN[primary];
   return (
     <ComposerFrame>
       {/* The top margin holds the context gauge's rule inside the composer's row. */}
@@ -288,6 +309,33 @@ export function ComposerDrawing({
           }
           work={
             <>
+              {view.queued.length > 0 ? (
+                <ul className="hairline-t max-h-32 overflow-y-auto" aria-label="Queued messages">
+                  {view.queued.map(({ run, text, attachments, context, held }) => {
+                    const label =
+                      text.trim() ||
+                      context.mentions?.map(({ title }) => title).join(", ") ||
+                      (attachments.length
+                        ? `${attachments.length} attachment${attachments.length === 1 ? "" : "s"}`
+                        : "Message");
+                    return (
+                      <li key={run.turn} className="flex min-h-(--item-h) items-center gap-2">
+                        <span className="shrink-0">{held ? "Paused" : "Queued"}</span>
+                        <span className="min-w-0 flex-1 truncate" title={label}>
+                          {label}
+                        </span>
+                        <Button
+                          kind="quiet"
+                          icon={X}
+                          label={`Cancel queued message: ${label.slice(0, 80)}`}
+                          refusal={view.pending ? "Waiting for the host" : undefined}
+                          onClick={() => dispatch({ kind: "cancelQueued", run })}
+                        />
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : null}
               <DocumentProposalHead
                 documentKey={viewerKey ?? null}
                 subject={viewerTitle ?? "document"}
@@ -354,6 +402,27 @@ export function ComposerDrawing({
               ) : null}
             </>
           }
+          actions={
+            remote && primary === "interrupt" ? (
+              <>
+                <Button
+                  kind="quiet"
+                  label="Stop"
+                  icon={Square}
+                  refusal={view.stopRun ? undefined : view.refusal}
+                  onClick={stop}
+                />
+                <Button
+                  kind="quiet"
+                  label={queue.label}
+                  icon={ListEnd}
+                  reason={`${queue.label} (${chordLabel(queueKey)})`}
+                  refusal={queue.refusal}
+                  onClick={() => invokeAction(queue)}
+                />
+              </>
+            ) : null
+          }
           send={
             <Button
               kind="commit"
@@ -361,21 +430,17 @@ export function ComposerDrawing({
               icon={Run.icon}
               refusal={
                 remote
-                  ? view.primary === "send" && laneRefusal
-                    ? laneRefusal
-                    : view.refusal
+                  ? primary === "stop"
+                    ? view.stopRun
+                      ? undefined
+                      : view.refusal
+                    : (laneRefusal ?? view.refusal)
                   : "Fixture: nothing here reaches a host"
               }
-              // Stop stops whatever the box holds, a status word's command included.
-              onClick={() => {
-                if (remote && view.primary === "stop") {
-                  setSaid(undefined);
-                  stop();
-                } else submit();
-              }}
+              onClick={primary === "stop" ? stop : submitNow}
             />
           }
-          onSend={submit}
+          onSend={submitNow}
           onKey={(event) => {
             if (command !== undefined && event.key === "Escape") {
               event.preventDefault();
@@ -388,7 +453,8 @@ export function ComposerDrawing({
             if (event.key !== "Enter" || event.shiftKey || !(event.metaKey || event.ctrlKey))
               return false;
             event.preventDefault();
-            submit();
+            if (remote && view.stopRun) invokeAction(queue);
+            else submitNow();
             return true;
           }}
           name="input"

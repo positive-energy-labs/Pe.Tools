@@ -306,6 +306,9 @@ export const SessionView = Schema.Struct({
     }),
   ),
   delivery: Delivery,
+  queued: Schema.Array(
+    Schema.Struct({ ...MessageDraft.fields, run: RunRef, held: Schema.Boolean }),
+  ),
   items: Schema.Array(Item),
   olderItems: optional(Schema.Int),
   children: Schema.Array(
@@ -339,11 +342,31 @@ const sendFields = {
   attachments: Schema.Array(AssetRef),
   context: PeContext,
 };
-export const SendInput = Schema.Union([
-  Schema.Struct({ ...sendFields, session: SessionRef, model: optional(Schema.Never) }),
-  Schema.Struct({ ...sendFields, session: optional(Schema.Never), model: LaneChoice }),
+const StartDelivery = Schema.Struct({ kind: Schema.Literal("send") });
+export const SendDelivery = Schema.Union([
+  StartDelivery,
+  Schema.Struct({ kind: Schema.Literal("queue") }),
+  Schema.Struct({ kind: Schema.Literal("interrupt"), run: RunRef }),
 ]);
-export const CancelInput = Schema.Struct({ session: SessionRef, run: optional(RunRef) });
+export type SendDelivery = typeof SendDelivery.Type;
+export const SendInput = Schema.Union([
+  Schema.Struct({
+    ...sendFields,
+    session: SessionRef,
+    model: optional(Schema.Never),
+    delivery: SendDelivery,
+  }),
+  Schema.Struct({
+    ...sendFields,
+    session: optional(Schema.Never),
+    model: LaneChoice,
+    delivery: StartDelivery,
+  }),
+]);
+export const CancelInput = Schema.Union([
+  Schema.Struct({ session: SessionRef, run: optional(RunRef), queued: optional(Schema.Never) }),
+  Schema.Struct({ session: SessionRef, run: optional(Schema.Never), queued: RunRef }),
+]);
 export const ForkInput = Schema.Struct({ session: SessionRef, at: optional(MessageRef) });
 export const SetModelInput = Schema.Union([
   Schema.Struct({

@@ -9,6 +9,7 @@ const key = { session: ref };
 const run = { thread: ref, turn: "running" };
 const attachment = AssetRef.make("attachment");
 const accepted = { ok: true, value: { session: ref } } as const;
+const submit = { kind: "submit", delivery: { kind: "send" } } as const;
 type Deps = Parameters<typeof createComposer>[0];
 
 function fixture(session: Partial<SessionView> = {}, overrides: Partial<Deps["agent"]> = {}) {
@@ -22,6 +23,7 @@ function fixture(session: Partial<SessionView> = {}, overrides: Partial<Deps["ag
     items: [],
     children: [],
     background: [],
+    queued: [],
     ...session,
   };
   const cells = new Map<string, string>();
@@ -107,7 +109,7 @@ describe("composer controller", () => {
         value: { text: "First" },
       },
     });
-    const sending = f.controller.dispatch({ key: fresh, intent: { kind: "submit", model: pick } });
+    const sending = f.controller.dispatch({ key: fresh, intent: { ...submit, model: pick } });
     expect(f.controller.view(fresh).pending).toBe(true);
     await f.patch("Second thought");
     expect(await carry(f)).toBe(false);
@@ -127,7 +129,7 @@ describe("composer controller", () => {
     await patch("Keep working");
     const viewer = { path: "/fans", documentKey: "model-a" } as const;
     await dispatch({
-      kind: "submit",
+      ...submit,
       context: { viewer, workLinks: ["/fans/?work=original"] },
     });
     expect(view().error).toBe("Reply lost");
@@ -139,7 +141,7 @@ describe("composer controller", () => {
     await remounted.dispatch({
       key,
       intent: {
-        kind: "submit",
+        ...submit,
         context: {
           viewer: { path: "/ops", documentKey: "model-b" },
           workLinks: ["/fans/?work=another"],
@@ -151,7 +153,7 @@ describe("composer controller", () => {
     expect(remounted.view(key).editor.text).toBe("");
   });
 
-  it("keeps text and attachments while busy and while Stop settles", async () => {
+  it("offers interrupt with a draft and keeps the draft while Stop settles", async () => {
     const stop = Promise.withResolvers<Awaited<ReturnType<Deps["agent"]["cancel"]>>>();
     const cancel = vi.fn(() => stop.promise);
     const { agent, dispatch, patch, read, view } = fixture(
@@ -160,8 +162,7 @@ describe("composer controller", () => {
     );
     await patch("next");
     await dispatch({ kind: "stage", files: [new File(["bytes"], "test.txt")] });
-    expect(view().primary).toBe("stop");
-    await dispatch({ kind: "submit" });
+    expect(view().primary).toBe("interrupt");
     expect(agent.send).not.toHaveBeenCalled();
     expect(cancel).not.toHaveBeenCalled();
 
@@ -169,14 +170,14 @@ describe("composer controller", () => {
     expect(cancel).toHaveBeenCalledWith({ session: ref, run });
     read({ delivery: { busy: false } });
     expect(view()).toMatchObject({ primary: "stop", disabled: true });
-    await dispatch({ kind: "submit" });
+    await dispatch(submit);
     expect(agent.send).not.toHaveBeenCalled();
     expect(view().editor).toMatchObject({ text: "next", attachments: [attachment] });
 
     stop.resolve({ ok: true, value: { stopped: [run] } });
     await stopping;
     expect(view().primary).toBe("send");
-    await dispatch({ kind: "submit" });
+    await dispatch(submit);
     expect(agent.send).toHaveBeenCalledWith(
       expect.objectContaining({ text: "next", attachments: [attachment] }),
     );
@@ -199,7 +200,7 @@ describe("composer controller", () => {
     const { dispatch, patch, view } = fixture({}, { send });
     await patch("keep this reply");
     await dispatch({ kind: "stage", files: [new File(["bytes"], "test.txt")] });
-    await dispatch({ kind: "submit" });
+    await dispatch(submit);
     expect(view()).toMatchObject({
       editor: { text: "keep this reply", attachments: [attachment] },
       error: "Pea is still running",
@@ -210,7 +211,7 @@ describe("composer controller", () => {
     const send = Promise.withResolvers<typeof accepted>();
     const { dispatch, patch, view, deps } = fixture({}, { send: () => send.promise });
     await patch("first");
-    const sending = dispatch({ kind: "submit" });
+    const sending = dispatch(submit);
     await patch("newer");
     send.resolve(accepted);
     await sending;
@@ -222,7 +223,7 @@ describe("composer controller", () => {
     const send = Promise.withResolvers<typeof accepted>();
     const { dispatch, patch, deps } = fixture({}, { send: () => send.promise });
     await patch("first");
-    const sending = dispatch({ kind: "submit" });
+    const sending = dispatch(submit);
     const remounted = createComposer(deps);
     const { revision } = remounted.view(key).editor;
     await remounted.dispatch({

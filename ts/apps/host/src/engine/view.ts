@@ -524,6 +524,18 @@ export class ThreadView {
         };
       }),
       delivery: this.delivery,
+      queued: runs
+        .filter(({ status }) => status === "queued")
+        .sort(
+          (left, right) =>
+            (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+        )
+        .flatMap((run) => {
+          const message = this.messages.get(run.userMessageId);
+          return message?.role === "user" && message.createdBy === "user"
+            ? [{ ...draftOf(message), run: runRef(ref, run.id), held: run.queueHeld === true }]
+            : [];
+        }),
       items,
       children: [...this.subagents.values()].flatMap((agent) =>
         agent.childThreadId

@@ -39,6 +39,7 @@ export async function fixtureProvider(root: string, binary = "fixture-codex") {
         'case " $* " in *" mcp list --json "*) echo "[]"; exit 0;; esac',
         'if [ "$1" = exec ]; then',
         "  cat >/dev/null",
+        '  if [ -f "$PE_TEST_CODEX_ROOT/title-fixture-failure" ]; then echo "Fixture could not generate a title." >&2; exit 1; fi',
         '  while [ "$#" -gt 1 ] && [ "$1" != --output-last-message ]; do shift; done',
         `  if [ "$1" = --output-last-message ]; then echo '{"title":"Duct sizing summary"}' > "$2"; fi`,
         "fi",

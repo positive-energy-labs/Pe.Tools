@@ -286,6 +286,7 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
         yield* engine.handle.send({
           session,
           draftRevision: `after-retirement-${instanceId}`,
+          delivery: { kind: "send" as const },
           text: "Continue here",
           attachments: [],
           context: {},
@@ -827,6 +828,7 @@ effectTest(
 
         const draft = (text: string) => ({
           draftRevision: crypto.randomUUID(),
+          delivery: { kind: "send" as const },
           text,
           attachments: [],
           context: {},
@@ -1115,6 +1117,7 @@ effectTest(
           });
           const sent = yield* act(engine, "agent-session.send", {
             draftRevision: "roster",
+            delivery: { kind: "send" as const },
             model: fixtureChoice,
             text: "Summarize the duct sizing work",
             context: {},
@@ -1225,6 +1228,7 @@ effectTest(
           Effect.gen(function* () {
             const message = {
               draftRevision: "no-model",
+              delivery: { kind: "send" as const },
               text: "Start a session",
               context: {},
               attachments: [],
@@ -1452,6 +1456,7 @@ effectTest(
             const first = yield* act(engine, "agent-session.send", {
               ...message,
               draftRevision: "another-draft",
+              delivery: { kind: "send" as const },
               model: fixtureChoice,
             });
             const next = Schema.decodeUnknownSync(SendOutcome)(first);
@@ -1699,6 +1704,7 @@ const sendFixture = Effect.fn("T3Engine.sendFixture")(function* (
   const sent = yield* engine.handle.send({
     ...(session ? { session } : { model: fixtureChoice }),
     draftRevision: text,
+    delivery: { kind: "send" as const },
     text,
     attachments: [],
     context: {},
@@ -1768,6 +1774,7 @@ effectTest(
               headers,
               body: JSON.stringify({
                 draftRevision: crypto.randomUUID(),
+                delivery: { kind: "send" as const },
                 text: `Keep running in ${key}`,
                 ...(session ? { session } : { model: fixtureChoice }),
                 attachments: [],
@@ -1797,6 +1804,7 @@ effectTest(
         yield* waitView(engine, session, (view) => !view.delivery.busy);
         const evidence = yield* engine.handle.send({
           draftRevision: "viewer-evidence",
+          delivery: { kind: "send" as const },
           session,
           text: "composer-evidence",
           attachments: [],
@@ -1990,6 +1998,7 @@ effectTest(
             const timelineDocument = documentKeySchema.parse("timeline-model");
             const draft = (text: string, session: SessionRef) => ({
               draftRevision: crypto.randomUUID(),
+              delivery: { kind: "send" as const },
               text,
               session,
               attachments: [],
@@ -2021,9 +2030,18 @@ effectTest(
               lane: laneRoute("codex", { gateway, credential: "gateway-key" }).lane.id,
               model: fixtureModel.model,
             };
+            yield* engine.settings.updateSettings({
+              patch: {
+                textGenerationModelSelection: {
+                  instanceId: gatewayChoice.lane,
+                  model: gatewayChoice.model,
+                },
+              },
+            });
             const firstDraft = {
               model: gatewayChoice,
               draftRevision: crypto.randomUUID(),
+              delivery: { kind: "send" as const },
               text: "Say PEA_FIXTURE",
               attachments: [staged.value],
               context,
@@ -2105,6 +2123,30 @@ effectTest(
             expect(afterRefusal.items).not.toContainEqual(
               expect.objectContaining({ text: "Do not start this while busy" }),
             );
+            const queuedDraft = {
+              ...draft("Hold this until the turn ends", session),
+              delivery: { kind: "queue" as const },
+            };
+            const queued = yield* engine.handle.send(queuedDraft);
+            if (!queued.ok || !queued.value.run) return yield* Effect.fail(queued);
+            const queuedRun = queued.value.run;
+            expect(yield* engine.handle.send(queuedDraft)).toEqual(queued);
+            expect((yield* engine.readSession(session)).queued).toMatchObject([
+              { run: queuedRun, text: queuedDraft.text, held: false },
+            ]);
+            expect(yield* engine.handle.cancel({ session, queued: queuedRun })).toEqual({
+              ok: true,
+              value: { stopped: [queuedRun] },
+            });
+            expect((yield* engine.readSession(session)).queued).toEqual([]);
+            expect(
+              yield* engine.handle.send({
+                ...draft("Only interrupt the observed turn", session),
+                delivery: { kind: "interrupt", run: settled.runs.at(-1)!.ref },
+              }),
+            ).toMatchObject({ ok: false, refusal: "stale" });
+            expect(closed).toEqual([]);
+            expect((yield* engine.readSession(session)).delivery).toEqual({ busy: true, run });
             const cancelled = yield* act(engine, "agent-session.cancel", { session, run }).pipe(
               Effect.flatMap(Schema.decodeUnknownEffect(CancelOutcome)),
             );
@@ -2198,6 +2240,7 @@ effectTest(
                 );
               const rootSend = yield* engine.handle.send({
                 draftRevision: "root",
+                delivery: { kind: "send" as const },
                 model: fixtureChoice,
                 text: "Keep running root",
                 attachments: [],
@@ -2253,6 +2296,7 @@ effectTest(
                 yield* engine.handle.send({
                   session: root.thread,
                   draftRevision: "while-stop-settles",
+                  delivery: { kind: "send" as const },
                   text: "Keep this draft",
                   attachments: [],
                   context: {},
@@ -2283,6 +2327,7 @@ effectTest(
               const human = yield* engine.handle.send({
                 session: root.thread,
                 draftRevision: "human-after-stop",
+                delivery: { kind: "send" as const },
                 text: humanText,
                 attachments: [],
                 context: {},
@@ -2346,6 +2391,7 @@ effectTest(
           yield* Effect.addFinalizer(() => Effect.sync(release));
           const first = yield* engine.handle.send({
             draftRevision: "credit-refusal",
+            delivery: { kind: "send" as const },
             text: "fixture-refuse-credit",
             model: fixtureChoice,
             context: {},
@@ -2369,6 +2415,7 @@ effectTest(
             yield* engine.handle.send({
               session: first.value.session,
               draftRevision: "blocked-credit",
+              delivery: { kind: "send" as const },
               text: "Try again",
               context: {},
               attachments: [],

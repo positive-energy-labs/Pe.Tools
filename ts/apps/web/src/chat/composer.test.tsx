@@ -113,6 +113,7 @@ function mount({
     items: [],
     children: [],
     background: [],
+    queued: [],
   };
   const agent = {
     send: vi.fn().mockResolvedValue({ ok: true, value: { session: ref } }),

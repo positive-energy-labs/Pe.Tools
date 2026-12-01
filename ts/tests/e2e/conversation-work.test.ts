@@ -53,7 +53,9 @@ test("chat delivery queues, cancels, interrupts and titles a new chat", async ()
   const p = await connect(Number(CDP_PORT), CDP_TARGET);
   const message = 'textarea[aria-label="Message"]';
   const transcript = () => p.textOf("[data-chat-transcript]");
-  const subject = () => p.textOf('[data-chat="surface"] [data-slot="pane-subject"]');
+  const header = '[data-pane-id="chat"] [data-slot="pane-actions"]';
+  const subject = () => p.textOf(`${header} [data-slot="pane-subject"]`);
+  const running = async () => (await p.textOf(`${header} [role="status"]`)) === "running";
   const queue = '[aria-label="Queued messages"]';
   const type = async (prompt: string) => {
     await p.clickAt(message);
@@ -122,8 +124,7 @@ test("chat delivery queues, cancels, interrupts and titles a new chat", async ()
     await type("Keep running until interrupted");
     await p.press("Enter");
     await p.until(
-      async () =>
-        (await transcript()).includes("Keep running until interrupted") && p.has(/^Stop$/),
+      async () => (await transcript()).includes("Keep running until interrupted") && running(),
       "another turn starts and stays active",
     );
     await type("Send this now instead");
@@ -137,6 +138,24 @@ test("chat delivery queues, cancels, interrupts and titles a new chat", async ()
     }, "Enter interrupts the long turn and its replacement answers");
     expect((await transcript()).match(/Send this now instead/g)).toHaveLength(1);
     await p.dump(dir, "chat-interrupt-and-send");
+
+    await writeFile(join(seed.productHome, "title-fixture-failure"), "");
+    await p.open(new URL(seed.workUrl, base).href);
+    await p.until(async () => (await p.count(message)) > 0, "another new composer opens");
+    const fallback = "Use my words as the title if generation fails";
+    await type(fallback);
+    await p.click(/^Send$/);
+    await p.until(
+      async () =>
+        (await readFile(join(dir, "host.log"), "utf8")).includes(
+          '"event":"title-generation-failed"',
+        ),
+      "the provider's failed title generation reaches the host log",
+      30_000,
+    );
+    expect(await subject()).toBe(fallback);
+    expect(await transcript()).toContain("PEA_FIXTURE");
+    await p.dump(dir, "chat-title-fallback");
   } catch (error) {
     await p.dump(dir, "chat-delivery-failure");
     throw error;

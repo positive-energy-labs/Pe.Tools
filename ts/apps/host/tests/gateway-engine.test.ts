@@ -246,6 +246,7 @@ effectTest("publishes and sends the first gateway model and refuses a stale stor
     ]);
     const draft = {
       draftRevision: "first",
+      delivery: { kind: "send" as const },
       text: "Hello",
       attachments: [],
       context: {},
@@ -285,6 +286,7 @@ effectTest("no applied gateway publishes the saved choice and launches the reque
       yield* engine.handle.send({
         text: "Hello",
         draftRevision: "direct",
+        delivery: { kind: "send" as const },
         model: choice(original, false),
         attachments: [],
         context: {},
@@ -399,6 +401,7 @@ effectTest(
           const outcome = yield* engine.handle.send({
             model: choice(original, false),
             draftRevision: revision,
+            delivery: { kind: "send" as const },
             text: revision,
             context: {},
             attachments: [],
@@ -496,6 +499,7 @@ effectTest("recovers an accepted first send after a lost reply and a failed gate
     const draft = {
       text: "First prompt",
       draftRevision: "retry",
+      delivery: { kind: "send" as const },
       model: choice(replacement),
       attachments: [],
       context: {},
@@ -567,6 +571,7 @@ effectTest(
         yield* engine.handle.send({
           text: "Hello",
           draftRevision: "saved",
+          delivery: { kind: "send" as const },
           model: choice(saved),
           attachments: [],
           context: {},
@@ -592,7 +597,13 @@ effectTest("a missing program blocks launch and unmanaged engines never offer mo
     expect(reading.lanes.map(({ engine }) => engine)).toEqual(["codex", "claude"]);
     const state = codex(reading).state;
     expect(state).toEqual({ is: "needs", why: "not-installed" });
-    const draft = { draftRevision: "missing", text: "Hello", attachments: [], context: {} };
+    const draft = {
+      delivery: { kind: "send" as const },
+      draftRevision: "missing",
+      text: "Hello",
+      attachments: [],
+      context: {},
+    };
     expect(yield* engine.handle.send({ ...draft, model: choice(original, false) })).toEqual({
       ok: false,
       refusal: "refused",
@@ -616,6 +627,7 @@ effectTest("an existing chat explains why it cannot send during the first check"
     const outcome = yield* engine.handle.send({
       session,
       draftRevision: "first-check",
+      delivery: { kind: "send" as const },
       text: "Hello",
       attachments: [],
       context: {},
@@ -768,6 +780,7 @@ effectTest("keyless Claude uses gateway model evidence ahead of its signed-out r
     });
     const result = yield* engine.handle.send({
       draftRevision: "claude-gateway",
+      delivery: { kind: "send" as const },
       text: "Hello",
       attachments: [],
       context: {},
@@ -930,6 +943,7 @@ effectTest("a send still creating its project is refused when its lane is disabl
       engine.handle.send({
         model: choice(original, false),
         draftRevision: "project",
+        delivery: { kind: "send" as const },
         text: "Hello",
         context: {},
         attachments: [],
@@ -1120,6 +1134,7 @@ effectTest("a saved model drops stale options and can send", () =>
       model: catalog.default,
       text: "fixture",
       draftRevision: "review2-stale-default",
+      delivery: { kind: "send" as const },
       attachments: [],
       context: {},
     });
@@ -1174,6 +1189,7 @@ effectTest("provider diagnostics cannot enter the reading, transcript or refusal
     const refused = yield* engine.handle.send({
       session,
       draftRevision: "blocked",
+      delivery: { kind: "send" as const },
       text: "Hello",
       attachments: [],
       context: {},
@@ -1231,6 +1247,7 @@ effectTest("a started chat drops options its model stopped offering before it se
     const sent = yield* engine.handle.send({
       session,
       draftRevision: "stale-option",
+      delivery: { kind: "send" as const },
       text: "fixture",
       attachments: [],
       context: {},

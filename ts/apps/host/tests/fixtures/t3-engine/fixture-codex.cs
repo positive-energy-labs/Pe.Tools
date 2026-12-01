@@ -11,6 +11,11 @@ class FixtureCodex {
         int output = Array.IndexOf(args, "--output-last-message");
         if (args.Length > 0 && args[0] == "exec" && output >= 0 && output + 1 < args.Length) {
             Console.In.ReadToEnd();
+            var root = Environment.GetEnvironmentVariable("PE_TEST_CODEX_ROOT");
+            if (root != null && System.IO.File.Exists(System.IO.Path.Combine(root, "title-fixture-failure"))) {
+                Console.Error.WriteLine("Fixture could not generate a title.");
+                return 1;
+            }
             System.IO.File.WriteAllText(args[output + 1], "{\"title\":\"Duct sizing summary\"}");
             return 0;
         }

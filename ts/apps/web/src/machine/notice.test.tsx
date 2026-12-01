@@ -29,6 +29,7 @@ vi.mock(import("#/workbench/session-reading"), async (original) => {
     items: [],
     children: [],
     background: [],
+    queued: [],
     delivery: { busy: false },
   };
   const reading = make<Reading<SessionView>>({ state: "ready", observation });
@@ -157,6 +158,7 @@ test("the card sends and stops a reply through its typed thread action", async (
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(send).toHaveBeenCalledExactlyOnceWith({
     session: "t1",
+    delivery: { kind: "send" },
     draftRevision: expect.any(String),
     text: "Please review the remaining pipe.",
     attachments: [],

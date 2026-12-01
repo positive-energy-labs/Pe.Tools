@@ -272,10 +272,12 @@ function Reply({
   const stopRun = observed?.delivery.busy ? observed.delivery.run : active ? run : undefined;
   const send = () => {
     if (fixture || stopRun || view.disabled || !text.trim()) return;
-    void controller.dispatch({ key, intent: { kind: "submit" } }).then(() => {
-      const detail = controller.view(key).error;
-      onError(detail ? { kind: "error", label: "Pea couldn’t send this reply.", detail } : null);
-    });
+    void controller
+      .dispatch({ key, intent: { kind: "submit", delivery: { kind: "send" } } })
+      .then(() => {
+        const detail = controller.view(key).error;
+        onError(detail ? { kind: "error", label: "Pea couldn’t send this reply.", detail } : null);
+      });
   };
   const stop = useAction(
     async () => {
