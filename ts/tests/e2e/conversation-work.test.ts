@@ -85,7 +85,9 @@ async function pickerJourney() {
         mobile: false,
         deviceScaleFactor: 1,
       });
-    const codexLane = /^Codex · Subscription, direct$/i;
+    // The picker is one list of models under a section title per engine and payer (verdict 3b).
+    const popupText = () => p.textOf("[data-list-popup]");
+    const shows = async (words: string) => (await popupText()).includes(words);
     await p.open(draftUrl);
     await reveal();
     expect(new URL(await p.url()).searchParams.has("thread")).toBe(false);
@@ -94,11 +96,18 @@ async function pickerJourney() {
     await p.dump(dir, "picker-sticky-tools");
     await p.press("Escape");
     if (shots) await resize(1366);
+    // Where new chats start, as a fresh draft opens on it; a pick in a draft must not move it.
+    const triggerLabel = () =>
+      p.read<string>(
+        `document.querySelector('button[aria-label^="Choose a model"]')?.getAttribute("aria-label") ?? ""`,
+      );
+    const startsOn = await triggerLabel();
+    expect(startsOn).not.toMatch(selected);
     await p.click(picker);
     if (shots) {
       await p.until(
-        () => p.has(/Codex · Your API key/, options),
-        "picker offers the key setup action",
+        () => shows("Codex · Your key"),
+        "picker shows the key section that cannot answer yet",
       );
       await p.dump(shots, "1-draft-picker-1366");
       await p.press("Escape");
@@ -107,7 +116,7 @@ async function pickerJourney() {
       await p.open(draftUrl);
       await reveal();
       await p.click(picker);
-      await p.until(() => p.has(codexLane, options), "the narrow picker shows engine choices");
+      await p.until(() => shows("Codex · Your subscription"), "the narrow picker shows sections");
       await p.dump(shots, "1-draft-picker-388");
       await p.press("Escape");
       await resize(1366);
@@ -116,8 +125,9 @@ async function pickerJourney() {
       await reveal();
       await p.click(picker);
     }
-    await p.click(codexLane, options);
-    await p.click(/^Fixture Alternate$/i, options);
+    // One press: the model under its section chooses engine, payer and model together.
+    await p.until(() => shows("Codex · Your subscription"), "the picker shows the Codex section");
+    await p.click(/^Fixture Alternate/i, options);
     await p.until(() => p.has(selected), "the draft shows its chosen model");
     if (await p.has("Open Pea settings")) await p.click(picker);
 
@@ -141,15 +151,10 @@ async function pickerJourney() {
     await p.open(draftUrl);
     await reveal();
     expect(new URL(await p.url()).searchParams.has("thread")).toBe(false);
-    await p.until(() => p.has(selected), "the next draft starts on the saved default");
+    // The pick stayed with its draft: the next draft starts where new chats start, unmoved.
     await p.until(
-      () =>
-        p.evaluate(() =>
-          Boolean(
-            document.querySelector('button[aria-label^="Choose a model"] [data-provider="codex"]'),
-          ),
-        ),
-      "the new draft shows the selected engine's mark",
+      async () => (await triggerLabel()) === startsOn,
+      "the next draft starts on the Settings default, not the last pick",
     );
     await p.dump(dir, "picker-sticky-new-thread");
 
@@ -166,7 +171,9 @@ async function pickerJourney() {
         ),
       "the first thread opens directly on its selected model",
     );
-    expect(await p.has(codexLane, options)).toBe(false);
+    // A started chat lists only its own section.
+    expect(await shows("Codex · Your subscription")).toBe(true);
+    expect(await shows("Codex · Your key")).toBe(false);
     await p.dump(dir, "picker-sticky-existing-thread");
     if (shots) await p.dump(shots, "2-started-chat-picker");
     await p.click("Open Pea settings");
@@ -186,7 +193,7 @@ async function pickerJourney() {
     expect(address.searchParams.get("section")).toBe(JSON.stringify("pea"));
     await p.dump(dir, "picker-sticky-settings");
     if (shots) {
-      await p.waitText("Codex · Subscription, direct · Fixture Alternate");
+      await p.waitText("Codex");
       await p.dump(shots, "3-settings-default");
       const oldChat = new URL(firstThread);
       oldChat.searchParams.set("thread", "cac00000-0000-4000-8000-000000000004");
