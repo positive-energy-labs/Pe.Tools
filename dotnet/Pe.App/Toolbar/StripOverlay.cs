@@ -16,7 +16,7 @@ internal sealed class StripOverlay : IDisposable {
     private const int MaxHeight = 320;
     private const int ChildClipped = 0x46000000; // WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN
     private const uint KeepPlacement = 0x0007, NoActivate = 0x0010, ShowWindow = 0x0040, HideWindow = 0x0080;
-    private const uint ObjectShow = 0x8002, ObjectHide = 0x8003, ObjectLocationChange = 0x800B;
+    private const uint ObjectShow = 0x8002, ObjectHide = 0x8003, ObjectStateChange = 0x800A, ObjectLocationChange = 0x800B;
     private readonly nint _frame;
     private readonly HwndSource _window;
     private readonly Border _root;
@@ -56,13 +56,16 @@ internal sealed class StripOverlay : IDisposable {
 
     internal nint Handle => this._window.Handle;
     internal Brush? Background { set => this._root.Background = value; }
-    internal bool IsShown => this._placed.HasValue && this.AnchorIsVisible();
+    internal bool IsShown => this._placed.HasValue && this.AnchorState().Visible;
+
+    internal bool CanInteract => this._placed.HasValue && this._root.IsEnabled && this.AnchorState().Enabled;
 
     internal void AnchorTo(HwndSource? slot, FrameworkElement? anchor) {
         if (this._anchor == anchor) return;
         if (this._anchor is { } previous) {
             previous.LayoutUpdated -= this.OnLayoutUpdated;
             previous.IsVisibleChanged -= this.OnVisibilityChanged;
+            previous.IsEnabledChanged -= this.OnVisibilityChanged;
             this._slot?.RemoveHook(this.OnSlotMessage);
         }
         this._slot = slot;
@@ -70,6 +73,7 @@ internal sealed class StripOverlay : IDisposable {
         if (anchor is not null) {
             anchor.LayoutUpdated += this.OnLayoutUpdated;
             anchor.IsVisibleChanged += this.OnVisibilityChanged;
+            anchor.IsEnabledChanged += this.OnVisibilityChanged;
             slot!.AddHook(this.OnSlotMessage);
             this.QueueFollow();
         } else {
@@ -86,13 +90,13 @@ internal sealed class StripOverlay : IDisposable {
     private void OnVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args) => this.QueueFollow();
 
     private void OnWindowEvent(nint hook, uint kind, nint hwnd, int objectId, int childId, uint thread, uint timestamp) {
-        if (kind is (ObjectShow or ObjectHide or ObjectLocationChange) && objectId == 0 && childId == 0 && hwnd != 0 &&
+        if (kind is (ObjectShow or ObjectHide or ObjectStateChange or ObjectLocationChange) && objectId == 0 && childId == 0 && hwnd != 0 &&
             this._slot is { Handle: not 0 } slot && (hwnd == slot.Handle || IsChild(hwnd, slot.Handle)))
             this.QueueFollow();
     }
 
     private nint OnSlotMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled) {
-        if (message is 0x0047 or 0x0018 or 0x02E3) // WM_WINDOWPOSCHANGED, WM_SHOWWINDOW, WM_DPICHANGED_AFTERPARENT
+        if (message is 0x0047 or 0x0018 or 0x000A or 0x02E3) // WM_WINDOWPOSCHANGED, WM_SHOWWINDOW, WM_ENABLE, WM_DPICHANGED_AFTERPARENT
             this.QueueFollow();
         return 0;
     }
@@ -107,16 +111,30 @@ internal sealed class StripOverlay : IDisposable {
         });
     }
 
-    private bool AnchorIsVisible() =>
-        this._anchor is { IsVisible: true, ActualWidth: > 0, ActualHeight: > 0 } &&
-        this._slot is { Handle: not 0 } slot &&
-        EffectiveVisibility(this._ribbonVisible(), IsWindowVisible(slot.Handle), GetAncestor(slot.Handle, 2) == this._frame,
-            IsIconic(this._frame));
+    private (bool Visible, bool Enabled) AnchorState() {
+        if (this._anchor is not { IsVisible: true, ActualWidth: > 0, ActualHeight: > 0 } anchor ||
+            this._slot is not { Handle: not 0 } slot) return default;
+        return EffectiveState(this._ribbonVisible(), IsWindowVisible(slot.Handle),
+            GetAncestor(slot.Handle, 2) == this._frame, IsIconic(this._frame), anchor.IsEnabled, AncestorsEnabled(slot.Handle));
+    }
+
+    private static bool AncestorsEnabled(nint window) {
+        for (; window != 0; window = GetAncestor(window, 1)) // GA_PARENT excludes owners.
+            if (!IsWindowEnabled(window)) return false;
+        return true;
+    }
+
+    private void SetEnabled(bool enabled) {
+        if (this._root.IsEnabled == enabled) return;
+        _ = EnableWindow(this.Handle, enabled);
+        this._root.IsEnabled = enabled; // WPF coerces the WebView's effective IsEnabled through its ancestor.
+    }
 
     private void Follow() {
         if (this._window.IsDisposed) return;
         try {
-            if (!this.AnchorIsVisible() || !GetWindowRect(this._slot!.Handle, out var rect)) {
+            var state = this.AnchorState();
+            if (!state.Visible || !GetWindowRect(this._slot!.Handle, out var rect)) {
                 this.Hide();
                 return;
             }
@@ -127,19 +145,23 @@ internal sealed class StripOverlay : IDisposable {
             }
             var anchor = this._anchor!;
             var inset = anchor.TranslatePoint(new Point(), (UIElement)this._slot.RootVisual).X;
-            if (this._extent > StripHeight && !this._canLift()) this._extent = 0;
+            if (!state.Enabled || this._extent > StripHeight && !this._canLift()) this._extent = 0;
             var bounds = FrameBounds(new(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top),
                 new(origin.X, origin.Y), inset, GetDpiForWindow(this._frame), this._extent);
             if (bounds.Width == 0 || rect.Bottom <= rect.Top) {
                 this.Hide();
                 return;
             }
-            if (this._placed == bounds) return;
+            if (this._placed == bounds) {
+                this.SetEnabled(state.Enabled);
+                return;
+            }
             this._placed = bounds;
             // Let WPF deliver the resize to a visible visual while the native window is still hidden.
             this._root.Visibility = Visibility.Visible;
             if (!SetWindowPos(this.Handle, 0, bounds.X, bounds.Y, bounds.Width, bounds.Height, NoActivate | ShowWindow))
                 throw new Win32Exception();
+            this.SetEnabled(state.Enabled);
         } catch (Exception error) {
             this.Hide();
             this._onPlacementError(error);
@@ -148,14 +170,18 @@ internal sealed class StripOverlay : IDisposable {
 
     private void Hide() {
         this._extent = 0;
+        this.SetEnabled(false);
         if (!this._placed.HasValue) return;
         this._placed = null;
         _ = SetWindowPos(this.Handle, 0, 0, 0, 0, 0, HideWindow | NoActivate | KeepPlacement);
         this._root.Visibility = Visibility.Hidden;
     }
 
-    internal static bool EffectiveVisibility(bool ribbonVisible, bool slotVisible, bool inFrame, bool frameMinimized) =>
-        ribbonVisible && slotVisible && inFrame && !frameMinimized;
+    internal static (bool Visible, bool Enabled) EffectiveState(bool ribbonVisible, bool slotVisible, bool inFrame,
+        bool frameMinimized, bool anchorEnabled, bool nativeEnabled) {
+        var visible = ribbonVisible && slotVisible && inFrame && !frameMinimized;
+        return (visible, visible && anchorEnabled && nativeEnabled);
+    }
 
     internal static double ClampExtent(double extent) =>
         double.IsFinite(extent) ? Math.Clamp(extent, StripHeight, MaxHeight) : StripHeight;
@@ -239,6 +265,14 @@ internal sealed class StripOverlay : IDisposable {
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsIconic(nint window);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowEnabled(nint window);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnableWindow(nint window, [MarshalAs(UnmanagedType.Bool)] bool enabled);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

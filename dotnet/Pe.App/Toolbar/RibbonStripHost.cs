@@ -117,7 +117,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
                 this._tab is not { IsActive: true } || !this._panel.IsVisible ||
                 !ToolbarPageNavigation.MatchesDestination(this._destination, destination) ||
                 this._page is not { IsVisible: true } page || !page.IsReadyFor(destination) ||
-                this._overlay is not { IsShown: true } overlay) return false;
+                this._overlay is not { CanInteract: true } overlay) return false;
             return await StripPageFocus.FocusPageAsync(page, overlay.Handle);
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             return false;
@@ -129,7 +129,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     private void ObserveFocusReadiness() {
         if (this._focus is not { } focus) return;
         focus.Observe(this._destination, this._panel.IsVisible,
-            this._overlay is { IsShown: true } && this._page is { IsVisible: true } page &&
+            this._overlay is { CanInteract: true } && this._page is { IsVisible: true } page &&
             page.IsReadyFor(focus.Destination));
     }
 
@@ -146,7 +146,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         this._overlay?.SetExtent(0);
     }
 
-    private void OnPageVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args) =>
+    private void OnPageAvailabilityChanged(object sender, DependencyPropertyChangedEventArgs args) =>
         this.ObserveFocusReadiness();
 
     protected override HandleRef BuildWindowCore(HandleRef parent) {
@@ -209,7 +209,8 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             page.WebMessageReceived += this.OnWebMessageReceived;
             page.NavigationSettled += this.OnNavigationSettled;
             page.NavigationAccepted += this.OnNavigationAccepted;
-            page.IsVisibleChanged += this.OnPageVisibilityChanged;
+            page.IsVisibleChanged += this.OnPageAvailabilityChanged;
+            page.IsEnabledChanged += this.OnPageAvailabilityChanged;
             page.LostFocus += this.OnPageLostFocus;
         }
         this._overlay.AnchorTo(slot, anchor);
@@ -229,7 +230,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
                 : 0);
             return;
         }
-        if (this._overlay is not { IsShown: true }) return;
+        if (this._overlay is not { CanInteract: true }) return;
         if (message["kind"] is JValue { Value: "pe.focus-return" }) {
             this._owner.Focus.OnWebMessageReceived(page, page.Handle, args);
             return;
@@ -242,7 +243,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         var version = page.NavigationVersion;
         try {
             await PaletteThreading.RunRevitAsync(() => {
-                if (this._page != page || page.NavigationVersion != version || !page.IsCurrentPage(core.Source))
+                if (this._overlay is not { CanInteract: true } || this._page != page || page.NavigationVersion != version || !page.IsCurrentPage(core.Source))
                     return false;
                 this._owner.Pane.Show(opening.App, destination);
                 return true;
@@ -276,7 +277,8 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         page.WebMessageReceived -= this.OnWebMessageReceived;
         page.NavigationSettled -= this.OnNavigationSettled;
         page.NavigationAccepted -= this.OnNavigationAccepted;
-        page.IsVisibleChanged -= this.OnPageVisibilityChanged;
+        page.IsVisibleChanged -= this.OnPageAvailabilityChanged;
+        page.IsEnabledChanged -= this.OnPageAvailabilityChanged;
         page.LostFocus -= this.OnPageLostFocus;
         try {
             page.Dispose();

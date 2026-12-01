@@ -24,8 +24,15 @@ public sealed class StripOverlayTests {
     [TestCase(true, true, true, true, false)]    // Minimized frame.
     public void The_surface_requires_a_visible_slot_in_the_frame(
         bool ribbonVisible, bool slotVisible, bool inFrame, bool minimized, bool visible) =>
-        Assert.That(StripOverlay.EffectiveVisibility(ribbonVisible, slotVisible, inFrame, minimized),
-            Is.EqualTo(visible));
+        Assert.That(StripOverlay.EffectiveState(ribbonVisible, slotVisible, inFrame, minimized, true, true),
+            Is.EqualTo((visible, visible)));
+
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    public void A_visible_slot_with_disabled_WPF_or_native_ancestors_disables_the_surface(
+        bool anchorEnabled, bool nativeEnabled) =>
+        Assert.That(StripOverlay.EffectiveState(true, true, true, false, anchorEnabled, nativeEnabled),
+            Is.EqualTo((true, false)));
 
     [TestCase(-10, 68)]
     [TestCase(0, 68)]
