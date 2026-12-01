@@ -10,6 +10,7 @@ import {
   parseContributionKey,
   pageSlugOf,
   pageOpenUrl,
+  pageFilePath,
   type Capability,
   type CapabilityIcon,
   pageNeedsSchema,
@@ -47,9 +48,7 @@ export type PageDescriptor = {
 /** Links that leave the RPC scope carry enough selection to read the same content homes. */
 export function scopedPageUrl(path: string, scope: HostSessionScope): string {
   if (!scope.documentKey) return path;
-  const url = new URL(path, "http://page.invalid");
-  url.searchParams.set("target", scope.documentKey);
-  return url.pathname + url.search + url.hash;
+  return pageFilePath(path, scope.documentKey);
 }
 
 const titleOf = (html: string, slug: string) =>

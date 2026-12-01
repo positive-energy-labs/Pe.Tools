@@ -5,7 +5,8 @@ import {
   routeAt,
   routeOf,
   routeViewOpenedSchema,
-  documentKeySchema,
+  pageFilePath,
+  pageFileTarget,
   pageOpenUrl,
   pageSlugOf,
   oneName,
@@ -584,11 +585,12 @@ function useNavigationInput() {
       let link = event.link;
       if (pageSlug !== null) {
         const sent = new URL(event.link, window.location.origin);
-        const target = sent.searchParams.get("target");
+        const target = pageFileTarget(sent.pathname);
         if (
-          sent.pathname !== pageOpenUrl(event.route) ||
+          target === undefined ||
+          sent.pathname !== pageFilePath(pageOpenUrl(event.route)!, target) ||
           sent.hash ||
-          (target !== null && !documentKeySchema.safeParse(target).success)
+          sent.search
         )
           return;
         link = routeAddress("page").link(

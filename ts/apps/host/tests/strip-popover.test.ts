@@ -7,7 +7,7 @@ import { pageLibrary } from "../src/pages-route.ts";
 test("a strip Page reports how far its open popovers reach, and closes them itself when it loses focus", () => {
   const { window } = new JSDOM(
     '<meta name="pe-native-view" content="admitted" data-surface="revit-strip"><div id="menu" popover></div>',
-    { url: "http://127.0.0.1:5180/pages/toolbar/?target=A&session=S1", runScripts: "outside-only" },
+    { url: "http://127.0.0.1:5180/pages/toolbar/@A/", runScripts: "outside-only" },
   );
   try {
     const native = Object.assign(new window.EventTarget(), { postMessage: vi.fn() });
@@ -85,7 +85,7 @@ test("blur closes a popover whose toggle has not arrived, and a toggle-open whil
       // review-popover-7 #1: a stray `popover` attribute on SVG (no hidePopover) must not stop the blur sweep.
       '<meta name="pe-native-view" content="admitted" data-surface="revit-strip"><svg popover="manual"></svg><div id="menu" popover="manual"></div>',
       {
-        url: "http://127.0.0.1:5180/pages/toolbar/?target=A&session=S1",
+        url: "http://127.0.0.1:5180/pages/toolbar/@A/",
         runScripts: "outside-only",
       },
     );

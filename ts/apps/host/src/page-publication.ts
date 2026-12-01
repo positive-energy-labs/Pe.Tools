@@ -13,7 +13,6 @@ import { PAGE_MEDIA, validatePageHtml } from "./page-artifacts.ts";
 import { scratchPageDirectory, scratchPageDescriptors, type PagesRoots } from "./page-libraries.ts";
 import { writeHome, homeKind } from "@pe/host-contracts/kinds";
 import { hostState } from "./host-ownership.ts";
-import { parse, type DefaultTreeAdapterMap } from "parse5";
 const pageIndexKind = homeKind({
   schema: z.string(),
   place: (_pages: string, slug: string) => `Page ${slug}`,
@@ -26,53 +25,8 @@ export const escapeHtml = (text: string) =>
     (value) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[value]!,
   );
 
-/** A project Page's resource attributes name their file scope; document links keep their address. */
-function scopeAssets(html: string, assetBase: string) {
-  const base = new URL(assetBase, "http://page.invalid");
-  const assetScope = /^.*?\/~assets\/[^/]+\//.exec(base.pathname)?.[0] ?? "";
-  if (!assetScope) return html;
-  const edits: { start: number; end: number; attribute: string }[] = [];
-  function visit(node: DefaultTreeAdapterMap["node"]) {
-    if ("tagName" in node) {
-      const name =
-        node.tagName === "link" &&
-        node.attrs.some(
-          ({ name, value }) =>
-            name === "rel" && /\b(?:stylesheet|icon|preload|modulepreload)\b/i.test(value),
-        )
-          ? "href"
-          : /^(?:script|img|source|audio|video|track)$/.test(node.tagName)
-            ? "src"
-            : undefined;
-      const value = node.attrs.find((attr) => attr.name === name)?.value.trim();
-      const location = name ? node.sourceCodeLocation?.attrs?.[name] : undefined;
-      if (name && value && location && !/^(?:[a-z][\w+.-]*:|[/\\#?])/i.test(value)) {
-        const asset = new URL(value, base);
-        if (asset.origin === base.origin && asset.pathname.startsWith(assetScope))
-          edits.push({
-            start: location.startOffset,
-            end: location.endOffset,
-            attribute: `${name}="${escapeHtml(asset.pathname + asset.search + asset.hash)}"`,
-          });
-      }
-    }
-    if ("childNodes" in node) node.childNodes.forEach(visit);
-  }
-  visit(parse(html, { sourceCodeLocationInfo: true }));
-  for (const { start, end, attribute } of edits.sort((a, b) => b.start - a.start))
-    html = html.slice(0, start) + attribute + html.slice(end);
-  return html;
-}
-
 /** Serving and preview use the same host-minted identity. */
-export function withPageKey(
-  html: string,
-  page: string,
-  load?: string,
-  assetBase?: string,
-  surface?: string,
-) {
-  if (assetBase) html = scopeAssets(html, assetBase);
+export function withPageKey(html: string, page: string, load?: string, surface?: string) {
   const icon = /<link\b[^>]*\brel=["'][^"']*\bicon\b/i.test(html)
     ? ""
     : '<link rel="icon" href="data:,">';

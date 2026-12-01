@@ -37,6 +37,7 @@ import {
   doCapabilityKindOf,
   locateInventoryDocument,
   pageKeyOf,
+  pageFileTarget,
   ROUTE_DIRECTORY,
   resolveCallTarget,
   type Caller,
@@ -63,9 +64,7 @@ import {
   mintPageDoor,
   mintPageLoad,
   OPAQUE_ORIGIN,
-  pageAssetDirectory,
   pageLoadOf,
-  pageRoot,
   pairedDevice,
   PAGE_LOAD_HEADER,
   PAGE_LOAD_QUERY,
@@ -75,12 +74,10 @@ import {
 import { Refused } from "@pe/host-internal/refused";
 import {
   listPackages,
-  podHome,
   productPodsRoots,
   type AdmittedPackage,
   type PodsRoots,
 } from "./packages.ts";
-import { pageAssetAddress } from "./page-identity.ts";
 import {
   PackageDiscoveryExceeded,
   packageDiscoveryTimeoutMs,
@@ -350,7 +347,9 @@ function resolvePageTarget(
  * The app's own origin framing the Page. Cookies ignore ports, so a page on another 127.0.0.1 port
  * sends the person's cookie too (review 3 finding 2); only the app's origin is the person's surface.
  */
-const fromAppOrigin = (request: Request) => request.headers.get("sec-fetch-site") === "same-origin";
+const fromAppOrigin = (request: Request) =>
+  request.headers.get("sec-fetch-site") === "same-origin" &&
+  request.headers.get("sec-fetch-dest") === "iframe";
 
 function fromRevitView(caller: Caller, request: Request, views: ReturnType<typeof nativeViews>) {
   if (
@@ -360,7 +359,7 @@ function fromRevitView(caller: Caller, request: Request, views: ReturnType<typeo
   )
     return null;
   const path = new URL(request.url).pathname;
-  if (!/^\/pages\/[^/]+\/(?:.*\.html)?$/i.test(path)) return null;
+  if (!/^\/pages\/[^/]+\/(?:@[^/]+\/)?(?:.*\.html)?$/i.test(path)) return null;
   const view = views.read(request);
   const destination = request.headers.get("sec-fetch-dest");
   return view && destination === (view.surface === "revit-strip" ? "document" : "iframe")
@@ -576,17 +575,6 @@ const pageFileBytes = (bytes: BodyInit, extension: string) =>
     },
   });
 
-async function serveLoadAsset(method: string, address: RegExpExecArray) {
-  if (method !== "GET") return problem(405, "A Page asset URL serves files only");
-  const [, root, key, path] = address;
-  const segments = path!.split("/");
-  const extension = extname(path!).toLowerCase();
-  if (extension === ".html" || !segments.every((segment) => SEGMENT.test(segment)))
-    return problem(404, "No such Page asset");
-  const directory = pageAssetDirectory(key!, root!);
-  const bytes = directory && (await readPageFile(directory, segments));
-  return bytes ? pageFileBytes(bytes, extension) : problem(404, "No such Page asset");
-}
 /** A door refusal, the shape `/actions` answers: 403, named, never dispatched. */
 const refused = (refusal: Refusal) =>
   Response.json(
@@ -690,7 +678,6 @@ export function createPagesHandler(
           pod: pod.id,
           key: row.key,
           state: join(stored.path, slug),
-          project: !!projectPointer && podHome(pod.directory, projectPointer)?.tier === "project",
         };
     }
     return null;
@@ -752,11 +739,10 @@ export function createPagesHandler(
     dir: string,
     page: string,
     segments: string[],
-    url: URL,
+    target: DocumentKey | null,
     caller: Caller,
     request: Request,
     view: PageLoad["view"],
-    project: boolean,
   ) {
     if (!segments.every((s) => SEGMENT.test(s)))
       return problem(400, "that is not a page file path");
@@ -774,22 +760,9 @@ export function createPagesHandler(
           door: `/pages/${slug}/`,
           reason: `A Page document is served into the person's app; open /page?page=${slug} there.`,
         });
-      const target = documentKeySchema.safeParse(url.searchParams.get("target"));
-      const load = mints
-        ? mintPageLoad(
-            page,
-            target.success ? target.data : null,
-            undefined,
-            project ? directory : undefined,
-            view,
-          )
-        : undefined;
-      const content = pageLoadOf(load)?.content;
-      const assetBase = content
-        ? `${pageRoot(page)}/~assets/${content.assetKey}/${[...segments.slice(0, -1), ""].join("/")}`
-        : undefined;
+      const load = mints ? mintPageLoad(page, target, undefined, view) : undefined;
       return pageFileBytes(
-        withPageKey(raw.toString("utf8"), page, load, assetBase, mints ? view?.surface : undefined),
+        withPageKey(raw.toString("utf8"), page, load, mints ? view?.surface : undefined),
         extension,
       );
     } catch (error) {
@@ -1221,9 +1194,9 @@ export function createPagesHandler(
    * A browser navigation opens a Page Place (ADR 0062). A registered Revit strip loads the Page
    * itself. The redirect carries the authored query and chooses a sole document only at open time.
    */
-  async function pagePlace(slug: string, dir: string, url: URL) {
+  async function pagePlace(slug: string, dir: string, url: URL, named: DocumentKey | null) {
     const query = Object.fromEntries(url.searchParams);
-    const { target: named, ...pageQuery } = query;
+    const { target: _target, ...pageQuery } = query;
     const open = (await live.sessions()).flatMap((session) =>
       (session.documents ?? []).flatMap((doc) =>
         doc.key ? [{ key: doc.key, family: doc.isFamilyDocument }] : [],
@@ -1282,7 +1255,10 @@ export function createPagesHandler(
       return wantsHtml
         ? listPage(await list(requestWait))
         : json({ root: [root].flat(), pages: await list(requestWait) });
-    const [, slug = "", ...rest] = parts;
+    const [, slug = "", ...tail] = parts;
+    const fileTarget = pageFileTarget(url.pathname);
+    if (fileTarget === undefined) return problem(400, "Invalid Page document address");
+    const rest = fileTarget === null ? tail : tail.slice(1);
     const library = request.method === "GET" ? pageLibrary(url.pathname) : null;
     if (library !== null)
       return new Response(library, {
@@ -1299,7 +1275,7 @@ export function createPagesHandler(
     const where = await dirOf(slug, requestWait);
     if (!where) return problem(404, `no page ${slug}: no admitted package contributes it`);
     if (rest.length === 0 && !url.pathname.endsWith("/"))
-      return Response.redirect(`${url.origin}/pages/${slug}/${url.search}`, 308); // relative links need the slash
+      return Response.redirect(`${url.origin}${url.pathname}/${url.search}`, 308); // relative links need the slash
     // A Page's load names one Page (ADR 0062 rule 7): it never reaches another Page's routes.
     if (caller.kind === "page" && caller.page !== where.key)
       return refused({
@@ -1308,7 +1284,7 @@ export function createPagesHandler(
         reason: `This request belongs to ${caller.page}, not ${where.key}.`,
       });
     const state = stateOf(where);
-    const verb = rest.length === 1 ? rest[0] : undefined;
+    const verb = fileTarget === null && rest.length === 1 ? rest[0] : undefined;
     if (verb === "export" && (request.method === "GET" || request.method === "POST")) {
       const sent: unknown =
         request.method === "POST"
@@ -1440,17 +1416,16 @@ export function createPagesHandler(
     // A browser visit lands on the Page's Place. Only a registered Revit strip loads it directly.
     const html = rest.length === 0 || extname(rest.at(-1) ?? "").toLowerCase() === ".html";
     if (html && !view && request.headers.get("sec-fetch-dest") === "document")
-      return pagePlace(slug, where.dir, url);
+      return pagePlace(slug, where.dir, url, fileTarget);
     return file(
       slug,
       where.dir,
       where.key,
       rest.length ? rest : ["index.html"],
-      url,
+      fileTarget,
       caller,
       request,
       view,
-      where.project === true,
     );
   }
 }
@@ -1555,8 +1530,6 @@ export const pagesRoute = (
           const href = page ? takePageOpen(ticket, page, target) : undefined;
           return href ? json({ href }) : problem(404, "This Page open has expired.");
         }
-        const asset = pageAssetAddress(new URL(request.url).pathname);
-        if (asset) return serveLoadAsset(request.method, asset);
         let podRoots = pods();
         let expired = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1580,14 +1553,18 @@ export const pagesRoute = (
           // else the address a Page document request opens.
           const caller = currentCaller();
           const view = fromRevitView(caller, request, views);
-          const named = documentKeySchema.safeParse(
+          const url = new URL(request.url);
+          const fileTarget = pageFileTarget(url.pathname);
+          if (fileTarget === undefined) return problem(400, "Invalid Page document address");
+          const named =
             caller.kind === "page"
               ? caller.load?.document
-              : new URL(request.url).searchParams.get("target"),
-          ).data;
+              : matchPeRoute(request.method, url.pathname)
+                ? documentKeySchema.safeParse(url.searchParams.get("target")).data
+                : undefined;
           const scope = {
             ...headerScope,
-            documentKey: headerScope.documentKey ?? named,
+            documentKey: fileTarget ?? headerScope.documentKey ?? named ?? undefined,
             bridgeSessionId:
               (caller.kind === "page" ? caller.load?.view?.session : view?.session) ??
               headerScope.bridgeSessionId,

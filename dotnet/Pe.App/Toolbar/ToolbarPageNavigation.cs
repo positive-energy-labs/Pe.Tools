@@ -9,12 +9,20 @@ namespace Pe.App.Toolbar;
 
 internal static class ToolbarPageNavigation {
     internal static Uri WithTarget(Uri address, string? key) {
-        // Keep the Page's own query bytes and fragment. A native Page open with no active document
-        // names an empty target explicitly so the generic Place redirect never chooses another document.
+        // An unscoped native pane opens the Place itself, bypassing the browser opener's sole-document choice.
+        if (PageSlug(address) is { } slug) {
+            if (key is not null)
+                return new UriBuilder(address) { Path = $"/pages/{slug}/@{Uri.EscapeDataString(key)}/" }.Uri;
+            var fields = ReadQuery(address) ?? throw new ArgumentException("Invalid Page query.", nameof(address));
+            var subject = Uri.EscapeDataString(PageSubject(slug));
+            var queryJson = Uri.EscapeDataString(JsonConvert.SerializeObject(fields));
+            return new UriBuilder(address) {
+                Path = PagePlace.Path, Query = $"{PagePlace.Keys.Page}={subject}&{PagePlace.Keys.Query}={queryJson}"
+            }.Uri;
+        }
         var query = address.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
             .Where(pair => WebUtility.UrlDecode(pair.Split('=', 2)[0]) != "target");
-        if (key is not null || IsCanonicalPage(address))
-            query = query.Append("target=" + Uri.EscapeDataString(key ?? ""));
+        if (key is not null) query = query.Append("target=" + Uri.EscapeDataString(key));
         return new UriBuilder(address) { Query = string.Join("&", query) }.Uri;
     }
 
@@ -30,8 +38,20 @@ internal static class ToolbarPageNavigation {
         "\\A" + JsonSpace + "\\{" + JsonSpace + "(?:" + JsonField + "(?:," + JsonSpace + JsonField + ")*)?\\}" + JsonSpace + "\\z",
         RegexOptions.NonBacktracking);
 
-    internal static bool IsCanonicalPage(Uri destination) =>
-        destination.AbsolutePath.Split('/') is ["", "pages", { Length: > 0 }, ""];
+    private static string? PageSlug(Uri address) =>
+        address.AbsolutePath.Split('/') switch {
+            ["", "pages", { Length: > 0 } slug, ""] => slug,
+            ["", "pages", { Length: > 0 } slug, ['@', _, ..], ""] => slug,
+            _ => null
+        };
+
+    internal static bool IsCanonicalPage(Uri destination) => PageSlug(destination) is not null;
+
+    internal static string? PageDocument(Uri address) =>
+        address.AbsolutePath.Split('/') is ["", "pages", _, ['@', _, ..] marker, ""]
+            ? Uri.UnescapeDataString(marker[1..]) : null;
+
+    private static string PageSubject(string slug) => $$"""{"kind":"ids","ids":["name:[\"{{slug}}\"]"]}""";
 
     internal static bool MatchesHostedPage(Uri? source, Uri? destination) =>
         source is not null && destination is not null && MatchesOrigin(source, destination) &&
@@ -63,16 +83,14 @@ internal static class ToolbarPageNavigation {
         MatchesOrigin(shell, frame) && MatchesPagePlace(shell, frame);
 
     private static bool MatchesPagePlace(Uri source, Uri destination) {
-        if (source.AbsolutePath != PagePlace.Path || !IsCanonicalPage(destination) ||
+        if (source.AbsolutePath != PagePlace.Path || PageSlug(destination) is not { } slug ||
             ReadQuery(source) is not { } shell || ReadQuery(destination) is not { } expected) return false;
-        var slug = destination.AbsolutePath["/pages/".Length..^1];
         // Hosted Page slugs are single portable segments. A Page's Place (ADR 0062) names one Page subject and the
         // document it opens on, never a session; the rest of the Page's query rides its frame query.
-        if (shell.GetValueOrDefault(PagePlace.Keys.Page) != $$"""{"kind":"ids","ids":["name:[\"{{slug}}\"]"]}""" ||
+        if (shell.GetValueOrDefault(PagePlace.Keys.Page) != PageSubject(slug) ||
             shell.GetValueOrDefault(PagePlace.Keys.Fragment) is not (null or "\"\"") ||
-            (shell.GetValueOrDefault("target") ?? "") != (expected.GetValueOrDefault("target") ?? "") ||
+            shell.GetValueOrDefault("target") != PageDocument(destination) ||
             shell.ContainsKey("session")) return false;
-        expected.Remove("target");
         // The web runtime adds its service identity to the frame URL, outside the Page's authored query.
         expected.Remove("peRuntimeService");
         try {

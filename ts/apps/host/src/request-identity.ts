@@ -43,7 +43,7 @@ import { Refused } from "@pe/host-internal/refused";
 import {
   loadOffItsPage,
   opaqueAdmitted,
-  pageAssetAddress,
+  scopedPageAsset,
   pageCors,
   pagePreflight,
 } from "./page-identity.ts";
@@ -124,13 +124,17 @@ export async function readRequestIdentity(
     headers = { ...headers, [HOST_RUNTIME_SERVICE_HEADER]: queryServices[0] };
   let pathname: string;
   try {
-    pathname =
-      new URL(
-        decodeURIComponent(new URL(path, "http://127.0.0.1").pathname)
-          .replaceAll("\\", "/")
-          .replace(/\/{2,}/g, "/"),
-        "http://127.0.0.1",
-      ).pathname.replace(/\/$/, "") || "/";
+    const raw = new URL(path, "http://127.0.0.1").pathname;
+    // The encoded document key is one address segment. Decoding it here would turn key bytes
+    // into route syntax before Page file admission and lookup see the actual address.
+    pathname = /^\/pages\/[^/]+\/@/.test(raw)
+      ? raw
+      : new URL(
+          decodeURIComponent(raw)
+            .replaceAll("\\", "/")
+            .replace(/\/{2,}/g, "/"),
+          "http://127.0.0.1",
+        ).pathname.replace(/\/$/, "") || "/";
   } catch {
     return { refusal: { code: "identity.path", detail: "Request path cannot be normalized." } };
   }
@@ -147,7 +151,7 @@ export async function readRequestIdentity(
     (headers["sec-fetch-mode"] === "navigate" ||
       ["document", "iframe"].includes(headers["sec-fetch-dest"] ?? ""));
   const staticResource =
-    (method === "GET" && pageAssetAddress(pathname) !== null) ||
+    (method === "GET" && scopedPageAsset(pathname)) ||
     ((method === "GET" || method === "HEAD") &&
       ((headers["sec-fetch-dest"] === "worker" &&
         headers["sec-fetch-site"] === "same-origin" &&
@@ -238,7 +242,7 @@ export async function readRequestIdentity(
       navigation &&
       (pathname === "/" ||
         /^\/(?:chat|settings|open|machine|design-system|captures)(?:\/|$)/.test(pathname) ||
-        /^\/pages\/[^/]+\/?$/.test(pathname));
+        /^\/pages\/[^/]+(?:\/@[^/]+)?\/?$/.test(pathname));
     const publicAsset =
       (staticResource && (pathname.startsWith("/assets/") || pathname.startsWith("/pages/"))) ||
       (method === "GET" && /^\/captures\/[0-9a-f]{64}\.png$/.test(pathname));

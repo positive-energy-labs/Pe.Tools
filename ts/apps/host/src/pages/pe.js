@@ -17,7 +17,7 @@
  *
  * `find`, `read` and `do` are the same words and keys as Pea's `pe_find`, `pe_read` and `pe_do`. The host knows which
  * page is calling from the page's own path (`pe.page` is the key it minted) and which document from the Page's
- * address: the `target` in its URL, the document the app's top bar shows for it (ADR 0062). `pe.doc` is that key, or
+ * address: the document segment in its URL, the document the app's top bar shows for it (ADR 0062). `pe.doc` is that key, or
  * null for a Page opened on no document; the host takes every door's document from this document's load. A Page acts as Pea does; the receipt names the
  * Page and the document. Anything the host refuses is thrown with the host's words: shown across the top of the page
  * when it stands alone, and posted to the app when it is framed there.
@@ -133,7 +133,8 @@
     lastRun: null,
   };
   /** The document key of this Page's address (the target in its URL), or null for a Page opened on no document; the host takes every door's document from this document's load, never from a request. */
-  const target = new URLSearchParams(location.search).get("target");
+  const documentSegment = /^\/pages\/[^/]+\/@([^/]+)\//.exec(location.pathname)?.[1];
+  const target = documentSegment ? decodeURIComponent(documentSegment) : null;
   Object.defineProperty(pe, "doc", { value: target, enumerable: true });
   const pageInput = (body) => ({
     params: { slug: pe.slug },

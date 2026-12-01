@@ -5,8 +5,8 @@ import { OPAQUE_ORIGIN, PAGE_LOAD_HEADER, pageLoadOf, pageRoot } from "./control
 const PAGE_ASSET =
   /^\/pages\/[^/]+\/(?:[^/]+\/)*[^/]+\.(?:m?js|css|json|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|otf|wasm|txt|csv)$/i;
 
-export const pageAssetAddress = (path: string) =>
-  /^(\/pages\/[^/]+)\/~assets\/([\w-]{32})\/(.+)$/.exec(path);
+export const scopedPageAsset = (path: string) =>
+  /^\/pages\/[^/]+\/@[^/]+\/.+/.test(path) && PAGE_ASSET.test(path);
 
 /**
  * An opaque origin this host admits (ADR 0062): a live Page load this host minted, or a plain read
@@ -21,7 +21,7 @@ export function opaqueAdmitted(
   if (headers.origin !== OPAQUE_ORIGIN) return false;
   if (pageLoadOf(headers[PAGE_LOAD_HEADER])) return true;
   const pathname = new URL(path, "http://127.0.0.1").pathname;
-  return method === "GET" && (pageAssetAddress(pathname) !== null || PAGE_ASSET.test(pathname));
+  return method === "GET" && PAGE_ASSET.test(pathname);
 }
 
 /**

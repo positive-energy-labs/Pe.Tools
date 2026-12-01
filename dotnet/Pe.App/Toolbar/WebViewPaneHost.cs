@@ -31,6 +31,7 @@ internal sealed class WebViewPaneHost(ToolbarWebViews owner) : IDockablePaneProv
         if (this._disposed || !DockablePane.PaneExists(PaneId)) return false;
         var target = owner.Opening?.Target;
         if (target is null) return false;
+        var isPage = ToolbarPageNavigation.IsCanonicalPage(destination);
         destination = ToolbarPageNavigation.WithTarget(destination, target.DocumentKey);
         using (var pane = application.GetDockablePane(PaneId))
             if (!pane.IsShown()) pane.Show();
@@ -39,7 +40,6 @@ internal sealed class WebViewPaneHost(ToolbarWebViews owner) : IDockablePaneProv
             this._root.Children.Add(this._page);
         }
         var page = this._page;
-        var isPage = ToolbarPageNavigation.IsCanonicalPage(destination);
         bool CurrentTarget() => owner.IsContentTarget(target);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var settled = new TaskCompletionSource<ulong?>(TaskCreationOptions.RunContinuationsAsynchronously);

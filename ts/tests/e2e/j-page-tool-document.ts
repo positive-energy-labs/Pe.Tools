@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BOUND, DOCUMENT_CHOOSER, WEB, journey } from "./cdp.ts";
+import { pageAddress, pageFileTarget } from "../../packages/agent-contracts/src/contribution.ts";
 
 // Supply the Page link and document B's title/key independently of the browser under test.
 // With E2E_PEA_URL, activate the matching rendered Pea link. Otherwise paste the raw Page URL.
 await journey("page-tool-document", async (page, step, dir) => {
   const link = new URL(process.env.E2E_PAGE_LINK ?? "/pages/chadds-duct-readiness/", WEB);
-  const slug = /^\/pages\/([a-z0-9-]+)\/$/.exec(link.pathname)?.[1];
-  const first = link.searchParams.get("target");
+  const slug = /^\/pages\/([a-z0-9-]+)\/@[^/]+\/$/.exec(link.pathname)?.[1];
+  const first = pageFileTarget(link.pathname);
   assert(slug && first, "PRECONDITION: E2E_PAGE_LINK must name a Page and document A");
   const second = process.env.E2E_TARGET_B;
   const title = process.env.E2E_DOC_B;
@@ -24,10 +25,12 @@ await journey("page-tool-document", async (page, step, dir) => {
       frame,
     );
   const expectFrame = async (target: string) => {
-    const expected = new URL(link);
-    expected.searchParams.delete("target");
-    expected.searchParams.set("target", target);
-    const expectedSrc = expected.pathname + expected.search + expected.hash;
+    const expectedSrc = pageAddress(
+      slug,
+      target,
+      Object.fromEntries(link.searchParams),
+      link.hash.slice(1),
+    );
     // The frame names the app's runtime owner, so the person's navigation mints its load (ADR 0062 rule 7).
     const owned = async () => {
       const actual = new URL((await src()) ?? "", "http://frame");

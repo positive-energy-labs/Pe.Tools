@@ -52,22 +52,28 @@ test.each([
     ]) {
       await mkdir(home!, { recursive: true });
     }
-    await mkdir(join(project, "Pages", "project-page"), { recursive: true });
-    await writeFile(
-      join(project, "Pages", "project-page", "index.html"),
-      "<title>Project page</title>",
-    );
     const pageDir = join(project, "Pods", "project-pod", "pages", "report");
     await mkdir(pageDir, { recursive: true });
     await writeFile(join(pageDir, "..", "..", "pod.json"), '{"id":"project-pod"}');
-    await writeFile(
-      join(pageDir, "index.html"),
-      '<title>Project report</title><link rel="icon" href="mark.svg"><link rel="stylesheet" href="./layout.css"><script type="module" src="./details.mjs"></script><a href="#details">Details</a><section id="details"><a href="./companion.html">Companion</a></section>',
-    );
-    await writeFile(join(pageDir, "mark.svg"), '<svg xmlns="http://www.w3.org/2000/svg"/>');
-    await writeFile(join(pageDir, "layout.css"), "body { color: red; }");
-    await writeFile(join(pageDir, "details.mjs"), "export const projectAsset = true;");
-    await writeFile(join(pageDir, "companion.html"), "<title>Companion</title>");
+    for (const [directory, title] of [
+      [join(project, "Pages", "project-page"), "Project page"],
+      [pageDir, "Project report"],
+    ] as const) {
+      await mkdir(directory, { recursive: true });
+      await writeFile(
+        join(directory, "index.html"),
+        `<title>${title}</title><link rel="icon" href="mark.svg"><link rel="stylesheet" href="./style.css"><script type="module" src="./app.mjs"></script><a href="#details">Details</a><section id="details"><a href="./companion.html">Companion</a></section>`,
+      );
+      await writeFile(join(directory, "style.css"), "body { color: red; }");
+      await writeFile(
+        join(directory, "app.mjs"),
+        "fetch('./data.json'); const img = new Image(); img.src = './chart.svg';",
+      );
+      await writeFile(join(directory, "data.json"), '{"loaded":true}');
+      await writeFile(join(directory, "chart.svg"), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+      await writeFile(join(directory, "mark.svg"), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+      await writeFile(join(directory, "companion.html"), "<title>Companion</title>");
+    }
     vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
     const key = fixtureDocumentKey("fixture/project");
     const sessions = [
@@ -107,7 +113,7 @@ test.each([
         { headers },
       );
       // A Page's address names its document, never a session (ADR 0062).
-      const query = new URLSearchParams({ target: key });
+      const scope = `@${encodeURIComponent(key)}/`;
       expect(scoped.status, await scoped.clone().text()).toBe(200);
       const value = await scoped.json();
       expect(value.capabilities, JSON.stringify(value)).toContainEqual(
@@ -116,14 +122,12 @@ test.each([
       expect(value.capabilities).toContainEqual(
         expect.objectContaining({
           key: "page:@project-pod/pages/report",
-          icon: { image: `/pages/project-pod--report/mark.svg?${query}` },
+          icon: { image: `/pages/project-pod--report/${scope}mark.svg` },
         }),
       );
-      const favicon = await fetch(`${host.base}/pages/project-pod--report/mark.svg?${query}`);
+      const favicon = await fetch(`${host.base}/pages/project-pod--report/${scope}mark.svg`);
       expect(favicon.status, await favicon.clone().text()).toBe(200);
       expect(favicon.headers.get("content-type")).toContain("image/svg+xml");
-      // A host document header can resolve a content home even when the Page address has no act target.
-      const href = `${host.base}/pages/project-pod--report/${unscopedFirst ? "" : `?${query}`}`;
       let navigationHeaders: Record<string, string>;
       if (surface) {
         const registration = await fetch(`${host.base}/pe/native-view`, {
@@ -142,77 +146,62 @@ test.each([
           ...serviceHeaders(),
           cookie: mintBrowserContext({ kind: "local" }).split(";")[0]!,
           "sec-fetch-site": "same-origin",
+          "sec-fetch-dest": "iframe",
           referer: `${host.base}/page`,
         };
       }
-      const page = await fetch(href, {
-        headers: {
-          ...navigationHeaders,
-          ...(unscopedFirst ? { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(key) } : {}),
-        },
-      });
-      expect(page.status, await page.clone().text()).toBe(200);
-      const html = await page.text();
-      expect(html).toContain("<title>Project report</title>");
-      const load = /<meta name="pe-page-load" content="([^"]+)">/.exec(html)?.[1];
-      expect(pageLoadOf(load)?.target).toBe(unscopedFirst ? null : key);
-      if (surface) expect(pageLoadOf(load)?.view).toMatchObject({ surface, session: "fixture" });
-      expect(html).not.toContain("<base");
-      const fragment = /<a href="([^"]+)">Details/.exec(html)?.[1];
-      expect(new URL(fragment!, href).href).toBe(`${href}#details`);
-      const companion = /<a href="([^"]+)">Companion/.exec(html)?.[1];
-      expect(new URL(companion!, href).pathname).toBe("/pages/project-pod--report/companion.html");
-      const script = new URL(/type="module" src="([^"]+)"/.exec(html)![1]!, href);
-      const base = new URL("./", script);
-      expect(base.href).not.toContain(load!);
-      const attachment = sessions.pop()!;
-      try {
-        for (const [element, destination, content] of [
-          [/rel="stylesheet" href="([^"]+)"/, "style", "body { color: red; }"],
-          [/type="module" src="([^"]+)"/, "script", "export const projectAsset = true;"],
+      for (const [slug, title] of [
+        ["project-page", "Project page"],
+        ["project-pod--report", "Project report"],
+      ]) {
+        const href = `${host.base}/pages/${slug}/${scope}`;
+        const page = await fetch(href, { headers: navigationHeaders });
+        expect(page.status, await page.clone().text()).toBe(200);
+        const html = await page.text();
+        const load = /<meta name="pe-page-load" content="([^"]+)">/.exec(html)?.[1];
+        expect(html).toContain(`<title>${title}</title>`);
+        expect(html).toContain('rel="stylesheet" href="./style.css"');
+        expect(pageLoadOf(load)?.target).toBe(key);
+        if (surface) expect(pageLoadOf(load)?.view).toMatchObject({ surface, session: "fixture" });
+        expect(new URL("#details", href).href).toBe(`${href}#details`);
+        for (const [relative, content] of [
+          ["./style.css", "body { color: red; }"],
+          ["./app.mjs", "fetch('./data.json'); const img = new Image(); img.src = './chart.svg';"],
+          ["./data.json", '{"loaded":true}'],
+          ["./chart.svg", '<svg xmlns="http://www.w3.org/2000/svg"/>'],
         ] as const) {
-          const url = new URL(element.exec(html)![1]!, href);
-          expect(url.pathname.startsWith(base.pathname)).toBe(true);
-          expect(url.search).toBe("");
-          const asset = await fetch(url, {
-            headers: { origin: "null", "sec-fetch-dest": destination },
-          });
+          const asset = await fetch(new URL(relative, href), { headers: { origin: "null" } });
           expect(asset.status, await asset.clone().text()).toBe(200);
           expect(await asset.text()).toBe(content);
         }
-        const wrongPage = script.href.replace("/project-pod--report/", "/carriage/");
-        expect((await fetch(wrongPage)).status).toBe(404);
-        expect(
-          (
-            await fetch(script, {
-              method: "POST",
-              headers: { "x-pe-context": host.terminal },
-            })
-          ).status,
-        ).toBe(405);
-        expect((await fetch(new URL("index.html", base))).status).toBe(404);
-      } finally {
-        sessions.push(attachment);
+        const companion = new URL("./companion.html", href);
+        const linked = await fetch(companion, {
+          headers: {
+            ...serviceHeaders(),
+            cookie: mintBrowserContext({ kind: "local" }).split(";")[0]!,
+            "sec-fetch-site": "same-origin",
+            "sec-fetch-dest": "empty",
+            referer: `${host.base}/page`,
+          },
+        });
+        expect(linked.status, await linked.clone().text()).toBe(200);
+        const companionHtml = await linked.text();
+        expect(companionHtml).toContain("<title>Companion</title>");
+        expect(companionHtml).not.toContain('name="pe-page-load"');
+        const opaqueCompanion = await fetch(companion, {
+          headers: { origin: "null", "sec-fetch-dest": "iframe", accept: "text/html" },
+        });
+        expect(opaqueCompanion.status).toBe(403);
+        const act = await fetch(new URL("act", href), {
+          method: "POST",
+          headers: { "x-pe-context": host.terminal },
+          body: "{}",
+        });
+        expect(act.status).toBe(405);
       }
-      const assetKey = base.pathname.split("/").at(-2)!;
-      const act = await fetch(new URL("act", href), {
-        method: "POST",
-        headers: {
-          ...serviceHeaders(),
-          origin: "null",
-          [PAGE_LOAD_HEADER]: assetKey,
-          [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(key),
-        },
-        body: "{}",
-      });
-      expect(act.status).toBe(403);
-      expect(act.headers.get("x-pe-refusal")).toBe("identity.origin");
-      const elsewhere = new URLSearchParams({ target: fixtureDocumentKey("foreign/doc") });
-      const foreign = `${host.base}/pages/project-pod--report/?${elsewhere}`;
+      const foreign = `${host.base}/pages/project-pod--report/@${encodeURIComponent(fixtureDocumentKey("foreign/doc"))}/`;
       expect((await fetch(foreign)).status).toBe(404);
-      expect(
-        (await fetch(`${host.base}/pages/project-pod--report/details.mjs?${elsewhere}`)).status,
-      ).toBe(404);
+      expect((await fetch(new URL("app.mjs", foreign))).status).toBe(404);
       const free = await (
         await fetch(`${host.base}/pe/capabilities`, { headers: { "x-pe-context": host.terminal } })
       ).json();
@@ -435,7 +424,7 @@ test("native Page catalogs contain only their Revit session with or without a ta
     expect(registration.status).toBe(200);
     const { credential } = await registration.json();
     for (const target of [null, own]) {
-      const query = target ? `?${new URLSearchParams({ target })}` : "";
+      const query = target ? `@${encodeURIComponent(target)}/` : "";
       const frame = await fetch(`${host.base}/pages/carriage/${query}`, {
         headers: { [nativeViewHeader]: credential, "sec-fetch-dest": "document" },
       });
@@ -589,8 +578,8 @@ test("a Page catalog with no document does no native work and a scoped read read
     const base = host.base + "/pages/carriage/";
     const openPage = async (document: typeof key) => {
       const html = await (
-        await fetch(base + "?" + new URLSearchParams({ target: document }), {
-          headers,
+        await fetch(`${base}@${encodeURIComponent(document)}/`, {
+          headers: { ...headers, "sec-fetch-dest": "iframe" },
         })
       ).text();
       const load = /<meta name="pe-page-load" content="([^"]+)">/.exec(html)?.[1];

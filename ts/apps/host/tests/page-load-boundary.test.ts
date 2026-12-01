@@ -35,7 +35,7 @@ const loadOf = (html: string) => /<meta name="pe-page-load" content="([^"]+)">/.
 test("a Page load is minted for the person's app frame and for no one else", async () => {
   const host = await bootHost();
   try {
-    const page = `${host.base}/pages/carriage/?target=doc-b`;
+    const page = `${host.base}/pages/carriage/@doc-b/`;
     // A loopback process with no credential: no load, and nothing it can append as the Page.
     const anonymous = await fetch(page);
     const anonymousHtml = await anonymous.text();
@@ -43,7 +43,7 @@ test("a Page load is minted for the person's app frame and for no one else", asy
     expect(loadOf(anonymousHtml)).toBeUndefined();
     // The same request from another site's frame: Chromium sends no SameSite=Strict cookie.
     const crossSite = await fetch(
-      `${page}&${HOST_RUNTIME_SERVICE_QUERY}=${hostOwnership.serviceName}`,
+      `${page}?${HOST_RUNTIME_SERVICE_QUERY}=${hostOwnership.serviceName}`,
       {
         headers: {
           "sec-fetch-site": "cross-site",
@@ -56,7 +56,7 @@ test("a Page load is minted for the person's app frame and for no one else", asy
     expect(loadOf(await crossSite.text())).toBeUndefined();
     // The app's own frame navigation: the person's cookie, a Referer and the runtime owner.
     const framed = await fetch(
-      `${page}&${HOST_RUNTIME_SERVICE_QUERY}=${hostOwnership.serviceName}`,
+      `${page}?${HOST_RUNTIME_SERVICE_QUERY}=${hostOwnership.serviceName}`,
       {
         headers: {
           cookie: mintBrowserContext({ kind: "local" }).split(";")[0]!,
@@ -117,11 +117,11 @@ test("a page on another local port mints no load and cannot run a Page file outs
       referer: "http://127.0.0.1:1/",
     };
     const runtime = `${HOST_RUNTIME_SERVICE_QUERY}=${hostOwnership.serviceName}`;
-    const framed = await fetch(`${host.base}/pages/twofile/?target=doc-x&${runtime}`, {
+    const framed = await fetch(`${host.base}/pages/twofile/@doc-x/?${runtime}`, {
       headers: { ...person, "sec-fetch-dest": "iframe" },
     });
     expect(loadOf(await framed.text())).toBeUndefined();
-    const top = await fetch(`${host.base}/pages/twofile/second.html?target=doc-x&${runtime}`, {
+    const top = await fetch(`${host.base}/pages/twofile/@doc-x/second.html?${runtime}`, {
       headers: { ...person, "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" },
       redirect: "manual",
     });

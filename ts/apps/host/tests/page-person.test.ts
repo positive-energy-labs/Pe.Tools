@@ -141,7 +141,7 @@ test("a stamped Revit iframe mints a view-bound load and its opaque acts need on
     views,
   );
   const target = fixtureDocumentKey("a");
-  const url = `${base}/pages/probe/?target=${encodeURIComponent(target)}`;
+  const url = `${base}/pages/probe/@${encodeURIComponent(target)}/`;
   const frame = { "sec-fetch-dest": "iframe" };
   const loadOf = (html: string) => /<meta name="pe-page-load" content="([^"]+)">/.exec(html)?.[1];
   const bare = await asCaller(human, handle)(new Request(url, { headers: frame }));
@@ -212,7 +212,7 @@ test("every Page document is served sandboxed, so the browser gives it an opaque
         await asCaller(human, handle)(new Request(`http://host${path}`, { headers: appFrame }))
       ).text(),
     )?.[1];
-  const [one, two] = [await loadOf("/pages/probe/?target=a"), await loadOf("/pages/probe/")];
+  const [one, two] = [await loadOf("/pages/probe/@a/"), await loadOf("/pages/probe/")];
   expect(one).toBeTruthy();
   expect(one).not.toBe(two);
   // A load names one Page: another Page's routes refuse it.

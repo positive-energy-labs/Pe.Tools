@@ -125,7 +125,7 @@ describe("pages", () => {
 
   it("a plain navigation opens a Page Place carrying the Page's query and the target it names", async () => {
     const { fetch } = await pagesRoot();
-    const response = await fetch("/pages/todo/?walk=1&x=2&target=chadds-key", {
+    const response = await fetch("/pages/todo/@chadds-key/?walk=1&x=2", {
       headers: { "sec-fetch-dest": "document" },
     });
     expect(response.status).toBe(302);
@@ -876,7 +876,7 @@ describe("pages", () => {
         });
       const location = new URL("http://127.0.0.1:5180/pages/todo/");
       location.search = embedding?.search ?? "";
-      if (documentKey !== null) location.searchParams.set("target", documentKey);
+      if (documentKey !== null) location.pathname += `@${encodeURIComponent(documentKey)}/`;
       const window: Record<string, unknown> = { addEventListener: () => {} };
       if (embedding) {
         window.chrome = { webview: {} };

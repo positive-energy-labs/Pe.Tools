@@ -1,4 +1,4 @@
-import { pageKeyOf, routeAddress } from "@pe/agent-contracts";
+import { pageFileTarget, pageKeyOf, routeAddress } from "@pe/agent-contracts";
 import { oneName } from "@pe/web-kernel/route/typed-route";
 
 /** A Page on this runtime opens as a Page Place (ADR 0062), on the document its link names.
@@ -15,11 +15,13 @@ export function pageLink(href: string, frontend: string) {
       (url.origin !== own && (!host || url.origin !== new URL(host).origin))
     )
       return null;
-    const match = /^\/pages\/([^/]+)(?:\/(?:index\.html)?)?$/.exec(url.pathname);
+    const match = /^\/pages\/([^/]+)(?:\/(?:@[^/]+\/)?(?:index\.html)?)?$/.exec(url.pathname);
     if (!match) return null;
     const slug = decodeURIComponent(match[1]!);
     if (!pageKeyOf(slug)) return null;
-    const { target, ...query } = Object.fromEntries(url.searchParams);
+    const target = pageFileTarget(url.pathname);
+    if (target === undefined) return null;
+    const { target: _target, ...query } = Object.fromEntries(url.searchParams);
     const page = { page: oneName(slug), query, fragment: url.hash.slice(1) };
     const carry = target ? { target } : {};
     return { slug, page, carry, href: routeAddress("page").link(page, carry) };

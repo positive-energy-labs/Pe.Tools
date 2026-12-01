@@ -44,6 +44,7 @@ export function PageFrame({
   fragment: string;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const generation = useRef(0);
   const [refusal, setRefusal] = useState<PageFrameMessage | null>(null);
   const { surface } = useSurfaceHost();
   const src = runtimeFrameUrl(pageAddress(slug, target, query, fragment));
@@ -59,16 +60,18 @@ export function PageFrame({
       const { data } = event;
       if (data?.pe === "page" && data.kind === "open" && typeof data.ticket === "string") {
         const ticket = data.ticket;
+        const openedFrom = generation.current;
+        const sameDocument = () => current() && generation.current === openedFrom;
         const reply = (opened: boolean) =>
           source.postMessage({ pe: "page", kind: "opened", ticket, opened }, "*");
         void pageOpenHref(slug, target, ticket).then(
           (href) => {
-            if (!current()) return;
+            if (!sameDocument()) return;
             reply(true);
             navigatePage(href);
           },
           () => {
-            if (current()) reply(false);
+            if (sameDocument()) reply(false);
           },
         );
       }
@@ -108,6 +111,7 @@ export function PageFrame({
       <iframe
         key={src}
         ref={frame}
+        onLoad={() => generation.current++}
         className="size-full flex-1 border-0"
         title={`Page ${slug}`}
         // The host serves the Page sandboxed; the frame keeps it so across the Page's own

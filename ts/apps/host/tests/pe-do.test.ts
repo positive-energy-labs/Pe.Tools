@@ -51,7 +51,7 @@ function page(
     setup = (_window: Window) => {},
   }: { framed?: boolean; html?: string; document?: string; setup?: (window: Window) => void } = {},
 ) {
-  const address = `http://127.0.0.1:5180/pages/todo/${document ? `?${new URLSearchParams({ target: document })}` : ""}`;
+  const address = `http://127.0.0.1:5180/pages/todo/${document ? `@${encodeURIComponent(document)}/` : ""}`;
   const dom = new JSDOM(`<!doctype html><body>${html}</body>`, {
     url: address,
     runScripts: "outside-only",

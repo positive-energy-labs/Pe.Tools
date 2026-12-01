@@ -471,7 +471,7 @@ test("Pea sends the same five keys and its opens settle only on the matching con
     }
     expect(opened).toEqual([
       "/pages/todo/",
-      `/pages/project-pod--report/?${new URLSearchParams({ target: key })}`,
+      `/pages/project-pod--report/@${encodeURIComponent(key)}/`,
       "/settings",
     ]);
   } finally {
@@ -557,7 +557,7 @@ test("the Page door forwards all five keys with its minted identity and its load
       await (await pagePost("/pages/todo/act", "POST", { key: actKey }, loaded(null))).json(),
     ).toMatchObject({ kind: "opened" });
   for (const [actKey, href] of [
-    [keys.projectPage, `/pages/project-pod--report/?${new URLSearchParams({ target: key })}`],
+    [keys.projectPage, `/pages/project-pod--report/@${encodeURIComponent(key)}/`],
     [keys.tool, `/settings?target=${encodeURIComponent(key)}`],
   ]) {
     expect(

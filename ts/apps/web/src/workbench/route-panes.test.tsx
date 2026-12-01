@@ -701,8 +701,7 @@ test("route-view-open of a Page key lands on its Place on the named document", a
   const router = await mount("/pea?thread=T", false, false, true);
   await settle();
   const route = "page:@project-pod/pages/report";
-  const link =
-    "/pages/project-pod--report/?" + new URLSearchParams({ target: fixtureDocumentKey(DOC_A) });
+  const link = `/pages/project-pod--report/@${encodeURIComponent(fixtureDocumentKey(DOC_A))}/`;
   const commandId = "11111111-1111-4111-8111-111111111111";
   const event = { type: "route-view-open", route, link, commandId, acknowledge: true };
   const opened = () => call.mock.calls.filter(([door]) => door === "capabilities.opened");

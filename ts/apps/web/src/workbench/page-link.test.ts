@@ -22,7 +22,7 @@ test("Page links use the existing viewer only for this frontend or its exact run
       fragment: "airflow",
     });
     // A Pea link names the Page's document: the Place opens on it, as any tool's target.
-    const onChadds = pageLink("/pages/report/?target=chadds-key&scope=all", front)!;
+    const onChadds = pageLink("/pages/report/@chadds-key/?scope=all", front)!;
     expect(onChadds.carry).toEqual({ target: "chadds-key" });
     expect(onChadds.page.query).toEqual({ scope: "all" });
     expect(

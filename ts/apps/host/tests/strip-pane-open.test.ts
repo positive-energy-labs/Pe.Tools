@@ -3,12 +3,12 @@ import { expect, test, vi } from "vite-plus/test";
 import { pageLibrary } from "../src/pages-route.ts";
 
 test.each([
-  ["page:@project/pages/report", "page", "/pages/project--report/?target=A&session=S1", true],
+  ["page:@project/pages/report", "page", "/pages/project--report/@A/", true],
   ["route:settings.open", "tool", "/settings?target=A", true],
   ["route:settings.open", "tool", "/settings?target=A", false],
   ["route:settings.open", "tool", "/settings?target=A", "stale"],
 ] as const)("strip Do sends %s to the pane (%s, %s, %s)", async (key, kind, href, opened) => {
-  const stripUrl = "http://127.0.0.1:5180/pages/toolbar/?target=A&session=S1";
+  const stripUrl = "http://127.0.0.1:5180/pages/toolbar/@A/";
   const { window } = new JSDOM(
     '<meta name="pe-native-view" content="admitted" data-surface="revit-strip">',
     { url: stripUrl, runScripts: "outside-only" },

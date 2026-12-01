@@ -241,7 +241,9 @@ internal sealed class RibbonStripHost : RibbonHwnd {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 // Re-admit only reads that resolve Page/tool destinations. The renderer cannot supply a route or target
                 // outside that exact host answer. An unscoped answer is re-admitted without a document.
-                var target = destination.Query.Length == 0 ? new CapabilityTarget(opening.Target.Session, null, null) : opening.Target;
+                var scoped = ToolbarPageNavigation.IsCanonicalPage(destination)
+                    ? ToolbarPageNavigation.PageDocument(destination) is not null : destination.Query.Length != 0;
+                var target = scoped ? opening.Target : new CapabilityTarget(opening.Target.Session, null, null);
                 var outcome = await CapabilityCatalogClient.ActAsync(key, target, timeout.Token, surface: "revit-strip");
                 if (outcome is { Kind: "opened", Destination.Href: var admitted } &&
                     admitted == href && CapabilityCatalogClient.SameOrigin(outcome.Host, href) == destination) {
