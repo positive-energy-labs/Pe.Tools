@@ -119,3 +119,55 @@ test("a cold project catalog withholds global Pages until the exact project admi
   expect((await search()).capabilities.some(({ key }) => key === global.key)).toBe(false);
   expect(pages).toHaveBeenCalledTimes(1);
 });
+
+test("held polls publish only when Page or ribbon answers change", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("fetch", async () => Response.json({ operations: [], result: { recents: [] } }));
+  const scope = { bridgeSessionId: "session", documentKey: fixtureDocumentKey("project") };
+  let pageReason: string | undefined;
+  let ribbonReason: string | undefined;
+  const pages = vi.fn(async () => ({
+    rows: [],
+    status: pageReason
+      ? { state: "unknown" as const, reason: pageReason }
+      : { state: "ready" as const },
+  }));
+  const revitCommands = vi.fn(async () => ({
+    rows: [],
+    status: ribbonReason
+      ? { state: "unknown" as const, reason: ribbonReason }
+      : { state: "ready" as const },
+  }));
+  const catalog = createCapabilityCatalogSource({
+    hostBaseUrl: "http://fixture",
+    registrations: [],
+    machine: async () => machineFixture(),
+    pageScope: async () => ({ ...scope, pointer: "project" }),
+    pages,
+    revitCommands,
+  });
+  await catalog.read(scope);
+  const notify = vi.fn();
+  const stop = catalog.observe(notify, scope);
+  try {
+    const poll = () => vi.advanceTimersByTimeAsync(5_000);
+    await poll();
+    expect(pages).toHaveBeenCalledTimes(2);
+    expect(revitCommands).toHaveBeenCalledTimes(2);
+    expect(notify).not.toHaveBeenCalled();
+
+    pageReason = "Project home unavailable";
+    ribbonReason = "Ribbon unavailable";
+    await poll();
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect((await catalog.read(scope)).sources).toMatchObject({
+      pages: { state: "unknown", reason: pageReason },
+      "Revit commands": { state: "unknown", reason: ribbonReason },
+    });
+    await poll();
+    expect(notify).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});

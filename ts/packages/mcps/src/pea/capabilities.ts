@@ -1,4 +1,5 @@
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { isDeepStrictEqual } from "node:util";
 import { linkedCatalog } from "./product-catalog.generated.ts";
 import {
   discoveryMachine,
@@ -331,9 +332,12 @@ export function createCapabilityCatalogSource(options: {
         const revision = part.wanted;
         const value = await read(entry.scope);
         if (revision !== part.wanted) continue;
-        part.sample = { value, at: Date.now() };
+        const previous = part.sample;
+        const unchanged = previous && isDeepStrictEqual(previous.value, value);
+        const before = !unchanged || pending(part) ? observedRows(entry) : undefined;
+        part.sample = { value: unchanged ? previous.value : value, at: Date.now() };
         part.settled = revision;
-        notify(entry);
+        publish(entry, before);
         // Retire in the same continuation as the last revision check. A synchronous
         // observer can invalidate here. A later observer must see an empty flight.
         if (part.settled !== part.wanted) continue;
@@ -392,14 +396,18 @@ export function createCapabilityCatalogSource(options: {
     return Promise.all(cold);
   }
 
-  function scopedRows(entry: Entry, pointer: string | null | undefined, revit?: ListedRows) {
+  function scopedRows(
+    entry: Entry,
+    pointer: string | null | undefined,
+    revit?: ListedRows,
+    podRows: readonly Capability[] = [],
+  ) {
     const { scope } = entry;
     const native = entry.parts.native.sample?.value;
     const content = entry.parts.content.sample?.value ?? emptyContent;
     const contentStatus = entry.parts.content.sample ? ready : unknown("Reading contributions.");
     const previousPages = entry.parts.pages.sample?.value;
     const pages = pointer && previousPages?.pointer === pointer ? previousPages : undefined;
-    if (pointer && !pages && options.pages) void refresh(entry, entry.parts.pages, reads.pages);
     const pageRows = pointer === null ? content.pages : pages?.rows;
     const pageSource =
       pointer === null ? entry.parts.content : pages ? entry.parts.pages : undefined;
@@ -409,7 +417,6 @@ export function createCapabilityCatalogSource(options: {
       native !== undefined && !native.bridgeCatalogError && !pending(entry.parts.native);
     const admitted = options.admittedRoutes?.() ?? [];
     const routeKey = routeRevision(admitted);
-    entry.routeRevision = routeKey;
     const previous = entry.projection;
     if (
       !previous ||
@@ -462,33 +469,53 @@ export function createCapabilityCatalogSource(options: {
         ...(revit ? { "Revit commands": revit.status } : {}),
       },
       diagnostics: content.diagnostics,
-      capabilities: [
-        ...entry.projection!.rows,
-        ...podCapabilities(),
-        ...(revit?.rows ?? []),
-      ].filter(
+      capabilities: [...entry.projection!.rows, ...podRows, ...(revit?.rows ?? [])].filter(
         (row) => hasCatalogTarget(scope) || row.needs === "nothing" || row.needs === "session",
       ),
     };
   }
 
+  function observedRows(entry: Entry) {
+    if (!entry.readers.size) return;
+    const pointer =
+      hasCatalogTarget(entry.scope) && options.pageScope
+        ? entry.parts.pages.sample?.value?.pointer
+        : null;
+    return scopedRows(entry, pointer, ribbonRows(entry));
+  }
+
+  function publish(entry: Entry, before: ReturnType<typeof observedRows>) {
+    if (before && !isDeepStrictEqual(before, observedRows(entry))) notify(entry);
+  }
+
+  function currentRows(entry: Entry, pointer: string | null | undefined) {
+    if (pointer && entry.parts.pages.sample?.value?.pointer !== pointer && options.pages)
+      void refresh(entry, entry.parts.pages, reads.pages);
+    const view = scopedRows(entry, pointer, ribbonRows(entry), podCapabilities());
+    entry.routeRevision = entry.projection?.routes;
+    return view;
+  }
+
   async function changed(event: CatalogChange) {
     const tasks: Promise<void>[] = [];
-    const affected: Entry[] = [];
+    const affected: { entry: Entry; before: ReturnType<typeof observedRows> }[] = [];
     for (const entry of entries.values()) {
-      const before = tasks.length;
+      if (
+        event.kind !== "content" &&
+        (!hasCatalogTarget(entry.scope) ||
+          !inSession(entry, event.sessionId) ||
+          (event.kind === "documents" &&
+            event.documentKeys &&
+            !event.documentKeys.some((key) => key === entry.scope.documentKey)))
+      )
+        continue;
+      const count = tasks.length;
+      const before = observedRows(entry);
       const { native, content, pages, revit } = entry.parts;
       if (event.kind === "content") {
         if (seen(content)) tasks.push(invalidateSource(entry, content, reads.content));
         if (seen(pages)) tasks.push(invalidateSource(entry, pages, reads.pages));
       } else {
-        if (!hasCatalogTarget(entry.scope) || !inSession(entry, event.sessionId)) continue;
-        if (
-          event.kind === "documents" &&
-          event.documentKeys &&
-          !event.documentKeys.some((key) => key === entry.scope.documentKey)
-        )
-          continue;
         const nativeSample = native.sample?.value;
         const ribbonSample = revit.sample?.value;
         if (event.kind === "connected") {
@@ -500,13 +527,13 @@ export function createCapabilityCatalogSource(options: {
           )
             tasks.push(invalidateSource(entry, revit, reads.revit));
 
-          if (tasks.length !== before) affected.push(entry);
           const pageSample = pages.sample?.value;
           if (
             options.pageScope &&
             (!pageSample?.bridgeSessionId || pageSample.status.state === "unknown")
           )
             tasks.push(refresh(entry, pages, reads.pages));
+          if (tasks.length !== count) affected.push({ entry, before });
           continue;
         }
         if (event.kind === "disconnected") {
@@ -530,15 +557,19 @@ export function createCapabilityCatalogSource(options: {
                 ribbonSample?.bridgeSessionId === event.sessionId ? noRibbon(reason) : undefined,
               ),
             );
+          if (seen(pages)) {
+            pages.sample = undefined;
+            tasks.push(invalidateSource(entry, pages, reads.pages));
+          }
         } else {
           tasks.push(invalidateSource(entry, native, reads.native));
           if (options.revitCommands) tasks.push(invalidateSource(entry, revit, reads.revit));
           if (options.pageScope) tasks.push(invalidateSource(entry, pages, reads.pages));
         }
       }
-      if (tasks.length !== before) affected.push(entry);
+      if (tasks.length !== count) affected.push({ entry, before });
     }
-    for (const entry of affected) notify(entry);
+    for (const { entry, before } of affected) publish(entry, before);
     await Promise.all(tasks);
   }
 
@@ -591,7 +622,7 @@ export function createCapabilityCatalogSource(options: {
         }
         void readParts(entry);
         const [pointer] = await Promise.all([pagePointer(scope), commands(entry, false, false)]);
-        return scopedRows(entry, pointer, ribbonRows(entry));
+        return currentRows(entry, pointer);
       }),
     revitCommandIcon: (hash) => {
       for (const { parts } of entries.values()) {
@@ -608,7 +639,7 @@ export function createCapabilityCatalogSource(options: {
           commands(entry, revalidateRevit),
           readParts(entry),
         ]);
-        const scoped = scopedRows(entry, await pagePointer(scope), ribbonRows(entry));
+        const scoped = currentRows(entry, await pagePointer(scope));
         return {
           ...scoped,
           at: new Date().toISOString(),
