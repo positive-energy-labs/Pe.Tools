@@ -18,7 +18,6 @@ import {
   routeOf,
   windowKeys,
 } from "./route-address.ts";
-import { oneName } from "./subject-ref.ts";
 
 const fieldsOf = (link: string) => openerOf(new URL(link, "http://x.invalid").searchParams);
 

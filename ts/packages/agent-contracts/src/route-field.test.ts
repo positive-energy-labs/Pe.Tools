@@ -34,7 +34,7 @@ const typeProof = () => {
   forwardScalar(wrappedArray);
   const union = z.union([z.array(z.string()), z.literal("all")]);
   // @ts-expect-error an array-bearing union is a collection, not a scalar
-  field(union, { url: "replace", agent: "set" }, jsonCodec(union));
+  field(union, { agent: "set" }, jsonCodec(union));
   const wrappedUnion = union.nullable().optional().readonly().default("all");
   // @ts-expect-error wrappers preserve the union's top-level collection alternative
   field(wrappedUnion, {}, jsonCodec(wrappedUnion));
@@ -55,7 +55,7 @@ const typeProof = () => {
   // @ts-expect-error accepting a generic enum must not widen away its literal keys
   const outsideMode: z.output<typeof mode.schema> = "outside";
   void [literal, outsideMode];
-  field(z.string().default(""), { url: "replace" });
+  field(z.string().default(""), {});
   field(z.union([z.string(), z.number()]), {}, { encode: String, decode: String });
   manyField("name", { initial: "all" });
   // @ts-expect-error callers cannot replace the many schema
@@ -107,7 +107,7 @@ test("formerly narrowed routes preserve all through URL and Pea", () => {
 });
 
 test("sort and keyed set constructors own lossless codecs and reject malformed values", () => {
-  const sort = sortField({ url: "replace" });
+  const sort = sortField({});
   const hidden = keyedSetField({ agent: "set" });
   for (const [f, value] of [
     [
@@ -137,7 +137,7 @@ test("sort and keyed set constructors own lossless codecs and reject malformed v
 });
 
 test("open-picture ordered lists preserve order, repeats and explicit empty through URLs", () => {
-  const list = orderedListField(z.string().min(1), { cap: 3, url: "replace", agent: "set" });
+  const list = orderedListField(z.string().min(1), { cap: 3, agent: "set" });
   for (const items of [[], ["second,picture", "first%picture", "second,picture"]]) {
     const value = { items };
     const url = new URL("/captures", "http://test.invalid");
@@ -163,7 +163,7 @@ test("open-picture ordered lists preserve order, repeats and explicit empty thro
 
 test("structured scalar fields may contain arrays without acquiring collection cardinality", () => {
   const schema = z.object({ columns: z.array(z.string()) }).default({ columns: [] });
-  const scalar = field(schema, { url: "replace" }, jsonCodec(schema));
+  const scalar = field(schema, {}, jsonCodec(schema));
   expect(
     decodePageField(scalar, { scalar: '{"columns":["name","flow"]}' }, "scalar").decoded,
   ).toMatchObject({
