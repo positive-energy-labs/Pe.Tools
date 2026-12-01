@@ -4,7 +4,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { LaneNeed, laneNeedAct, type Lane } from "@pe/agent-contracts/pea-session";
-import { laneNeed, laneTitle } from "#/host/agent-lanes";
+import { engineName, laneNeed, laneTitle } from "#/host/agent-lanes";
 import { ProviderSettings, actWords } from "./provider-settings";
 import {
   SAMPLE_MACHINES,
@@ -90,7 +90,7 @@ test("every cause shows its act's button, or only its sentence when the firm mus
       const need = laneNeed(lane)!;
       expect(screen.getByText(need.detail)).toBeTruthy();
       const act = laneNeedAct(why, pays);
-      const name = `${actWords[act]}: ${laneTitle(lane)}`;
+      const name = `${actWords[act]}: ${act === "install" ? engineName(lane) : laneTitle(lane)}`;
       if (need.firm) expect(screen.queryByRole("button", { name })).toBeNull();
       else expect(screen.getByRole("button", { name }).textContent).toBe(actWords[act]);
       cleanup();
