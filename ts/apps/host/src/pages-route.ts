@@ -1107,6 +1107,7 @@ export function createPagesHandler(
       const sessions = await sessionsFor(caller);
       const exact = resolvePageTarget(key, sessions, expected);
       const resolution = exact.kind === "resolved" ? exact : resolvePageTarget(key, sessions);
+      if (resolution.kind !== "resolved") return unresolved(at, resolution);
       // Opening a tool or a Page names where it opens, not an opening it writes: no fence to hold.
       const opens = kind === "tool" || kind === "page";
       if (opens && !expected)
@@ -1120,10 +1121,9 @@ export function createPagesHandler(
             input,
             surface,
             id,
-            target: resolution.kind === "resolved" ? resolution.target : undefined,
+            target: resolution.target,
           },
         );
-      if (resolution.kind !== "resolved") return unresolved(at, resolution);
       // A document act names the exact opening it read first (pe.documentAct), so a reopen between
       // the read and the act is refused rather than written.
       if (

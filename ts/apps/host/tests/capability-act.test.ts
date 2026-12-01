@@ -615,3 +615,48 @@ test("strip-pane-open commits the Page on the strip's document and returns its p
   expect(result.place.document).toBe(key);
   expect(result.href).toBe(`/page?place=${result.place.id}`);
 });
+
+test.each(["named target", "Page load"])(
+  "Page Open refuses a closed document from its %s without saving a Place",
+  async (source) => {
+    const { post, ready, shell } = host();
+    await ready;
+    const root = await mkdtemp(join(tmpdir(), "page-open-closed-"));
+    await mkdir(join(root, "todo"));
+    await writeFile(join(root, "todo", "index.html"), "<title>Todo</title>");
+    const closed = fixtureDocumentKey("closed-opening");
+    const pages = createPagesHandler(
+      root,
+      undefined,
+      {
+        sessions: async () => [],
+        forward: async (path, headers, body) => {
+          const minted = callerOf({ kind: "local" }, headers);
+          if (!("caller" in minted)) throw Error("The Page door did not mint a caller.");
+          return post(body, minted.caller, path);
+        },
+      },
+      undefined,
+      stateFixture(join(root, "state")),
+    );
+    const named = source === "named target";
+    const caller = named
+      ? human
+      : { ...page, load: { document: closed, expiresAt: Date.now() + 60_000 } };
+    const response = await actAs(caller, () =>
+      pages(
+        new Request(`http://127.0.0.1:9/pages/todo/act${named ? `?target=${closed}` : ""}`, {
+          method: "POST",
+          body: JSON.stringify({ key: keys.tool }),
+        }),
+      ),
+    );
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      notDispatched: true,
+      resolution: { kind: "choose" },
+      message: expect.stringContaining("the Page's document is not one open document"),
+    });
+    expect(shell.read().Places.outcome).toMatchObject({ kind: "success", value: { places: [] } });
+  },
+);
