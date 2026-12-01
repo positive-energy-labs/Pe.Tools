@@ -181,7 +181,11 @@ export function createPageAdmission<P extends Page>(
   function move(patch: Page) {
     address.patch(
       Object.fromEntries(
-        Object.entries(patch).map(([name, value]) => [name, encodeField(spec.fields[name], value)]),
+        Object.entries(patch).map(([name, value]) => {
+          const field = name === "selected" ? focusField : spec.fields[name];
+          if (!field) throw Error(`${spec.key} declares no field ${name}`);
+          return [name, encodeField(field, value)];
+        }),
       ),
     );
   }

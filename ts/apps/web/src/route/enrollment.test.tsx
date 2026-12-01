@@ -77,8 +77,7 @@ test("a stable scope accepts fields when it gains custody and replaces the addre
   expect(probe.history.location.href).toBe("/space?mode=top");
   act(() => probe.address().view(new URLSearchParams("at=point&mode=north")));
   expect(probe.history.location.href).toBe("/space?mode=top&at=point");
-  act(() => probe.history.back());
-  expect(probe.history.location.href).toBe("/space?mode=top");
+  // A window-key move replaces the entry, as a field move does: Back leaves the page.
   act(() => probe.history.back());
   expect(probe.history.location.pathname).toBe("/");
 });

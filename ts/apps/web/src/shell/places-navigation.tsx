@@ -1,5 +1,6 @@
 import {
   documentKeySchema,
+  linkDocument,
   openerOf,
   placeBinding,
   placeLink,
@@ -700,24 +701,22 @@ function useNavigationInput() {
           const saved = stream().rows.findLast((row) =>
             resumed ? holdsWork(row, workRoute, resumed) : !remote && row.route === workRoute,
           );
-          const opener = openerAt(
-            workRoute,
-            new URL(resumed?.url ?? "/", "http://tab.invalid").searchParams,
-          );
+          const search = new URL(resumed?.url ?? "/", "http://tab.invalid").searchParams;
+          // A matched Place takes only the Work's document; its fields are its own.
+          const document = linkDocument(search);
           if (saved) {
-            if (!opener.document || opener.document === saved.document)
-              return { row: saved, places: undefined };
+            if (!document || document === saved.document) return { row: saved, places: undefined };
             const result = await commit({
               kind: "retarget-place",
               reads: {},
               id: saved.id,
-              document: opener.document,
+              document,
               at: now(),
             });
             await streamReaches(result.bases.Places);
             return { row: rowOf(saved.id), places: result.bases.Places };
           }
-          return await opened(workRoute, opener);
+          return await opened(workRoute, openerAt(workRoute, search));
         });
         if (!row) throw new Refused(CLOSED);
         setClosedWork(

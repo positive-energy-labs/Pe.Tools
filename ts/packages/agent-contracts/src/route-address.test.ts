@@ -13,6 +13,7 @@ import {
   documentFields,
   openerOf,
   placeField,
+  placeFieldsOf,
   placeLink,
   routeAddress,
   routeAt,
@@ -82,6 +83,13 @@ describe("a Place holds values; a link spells each by its type", () => {
       false,
     );
   });
+});
+
+test("a patch's null resets a field: no builtin field holds null as anything but its default", () => {
+  for (const route of routeKeys)
+    for (const [name, field] of Object.entries(placeFieldsOf(route)!))
+      if (field.schema.safeParse(null).success)
+        expect(field.initial, `${route}.${name}`).toBeNull();
 });
 
 describe("an opener keeps window keys and shell keys out of a Place", () => {
