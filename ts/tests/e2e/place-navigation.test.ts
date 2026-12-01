@@ -120,9 +120,15 @@ test("saved tabs with a withdrawn route or field are dropped", async () => {
     expect(await p.count(`${chooser} [data-key="${unknownField}"]`)).toBe(0);
     expect(await p.count(`${chooser} [data-key="${withdrawn}"]`)).toBe(0);
     await p.press("Escape");
-    const id = await address(p, "/settings");
+    if (await p.has(/^Narrow the desk to its rail$/))
+      await p.click(/^Narrow the desk to its rail$/);
+    const id = await address(p, "/settings?section=none");
     await p.click(/^Pea providers/i, `[data-route-tab="${id}"]`);
     await at(p, id);
+    await p.until(
+      async () => (await savedRows()).find((row) => row.id === id)?.fields.section === "pea",
+      "Settings still saves its declared field",
+    );
     await p.dump(evidence, "saved-tabs");
     await writeFile(
       join(evidence, "journey-result.json"),
