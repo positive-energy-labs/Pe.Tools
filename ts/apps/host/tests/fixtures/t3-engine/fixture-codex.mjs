@@ -413,6 +413,7 @@ for await (const line of createInterface({ input: process.stdin })) {
               notify(threadId, "item/started", {
                 turnId: turn.id,
                 item: { ...call, status: "inProgress" },
+                startedAtMs: Date.now(),
               });
               notify(threadId, "item/completed", {
                 turnId: turn.id,
@@ -421,6 +422,7 @@ for await (const line of createInterface({ input: process.stdin })) {
                   status: "completed",
                   result: { content: [{ type: "text", text: "ok" }] },
                 },
+                completedAtMs: Date.now(),
               });
             }
           const itemId = randomUUID();
