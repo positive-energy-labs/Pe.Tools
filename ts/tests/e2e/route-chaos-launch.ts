@@ -284,7 +284,7 @@ try {
       throw new Error(`Source document readiness failed: HTTP ${document.status}`);
     browser = await openBrowser({
       mode: scenario.headless && !values["app-window"] ? "headless" : "visible",
-      ...(values["app-window"] && { app: web }),
+      ...(values["app-window"] && { app: web, viewport: { width: 1280, height: 800 } }),
       home: env.PE_BROWSER_HOME,
       args: [
         "--disable-background-timer-throttling",
