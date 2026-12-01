@@ -24,6 +24,7 @@ internal sealed class ToolbarWebViews : IDisposable {
     private readonly Dictionary<HomeTier, RibbonStripHost> _strips;
     private readonly ToolbarContent _content;
     private UIApplication? _app;
+    private RibbonControl? _ribbon;
     private CancellationTokenSource? _focus;
     private int _bridgeGeneration;
     private bool _disposed;
@@ -102,6 +103,8 @@ internal sealed class ToolbarWebViews : IDisposable {
             Log.Error("Could not attach toolbar panels to Revit ribbon tab {Tab}", this._tabName);
             return;
         }
+        ribbon.Resources.Add(new DataTemplateKey(typeof(RibbonStripHost)), RibbonStripPresenter.CreateTemplate(typeof(RibbonStripHost)));
+        this._ribbon = ribbon;
         foreach (var strip in this._strips.Values) strip.Attach(tab);
     }
 
@@ -127,6 +130,8 @@ internal sealed class ToolbarWebViews : IDisposable {
         this.CancelFocus();
         this._content.Dispose();
         foreach (var strip in this._strips.Values) strip.Remove();
+        this._ribbon?.Resources.Remove(new DataTemplateKey(typeof(RibbonStripHost)));
+        this._ribbon = null;
         this.Pane.Dispose();
     }
 }

@@ -10,12 +10,11 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Threading;
-using Visibility = System.Windows.Visibility;
 using UIApplication = Autodesk.Revit.UI.UIApplication;
 
 namespace Pe.App.Toolbar;
 
-internal sealed class RibbonStripHost : RibbonHwnd {
+internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
     private const int StripHeight = StripOverlay.StripHeight;
     private const int StripWidth = 340;
 
@@ -27,9 +26,11 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     private RibbonStripSlots.Slot? _slot;
     private bool _slotInPopup;
     private FrameworkElement? _leadingControl;
+    private Action<Button>? _openSettings;
     private Uri? _destination;
     private ToolbarPageView? _page;
     private ToolbarFocusRequest? _focus;
+    private int _flyoutPresentations;
     private StripOverlay? _overlay;
     private readonly StripOverlay.LatestExtent _extent;
     private bool _removed;
@@ -47,6 +48,9 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     }
 
     internal ToolbarPageView? Page => this._page;
+    bool IRibbonStripPresentation.HasPanePage => this._destination is not null;
+    nint IRibbonStripPresentation.FrameHandle => this._owner.MainWindowHandle;
+
 
     internal void Attach(RibbonTab tab) {
         tab.Panels.Add(this._panel);
@@ -55,7 +59,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
 
     // Without a Page, the panel fits the native gear or Project folder chooser.
     // The control occupies a native column independent of the web content.
-    internal void SetContent(Uri? destination, FrameworkElement? leadingControl) {
+    internal void SetContent(Uri? destination, FrameworkElement? leadingControl, Action<Button>? openSettings = null) {
         this._owner.Dispatcher.VerifyAccess();
         ObjectDisposedException.ThrowIf(this._removed, this);
         if (this._slot?.Layout is { } layout && this._leadingControl != leadingControl) {
@@ -63,9 +67,12 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             AddLeadingControl(layout, leadingControl);
         }
         this._leadingControl = leadingControl;
+        this._openSettings = openSettings;
         if (!ToolbarPageNavigation.MatchesDestination(destination, this._destination))
             this._focus?.Cancel();
+        var hasPanePageChanged = (this._destination is null) != (destination is null);
         this._destination = destination;
+        if (hasPanePageChanged) this.NotifyPropertyChanged(nameof(IRibbonStripPresentation.HasPanePage));
         this.FitWidth();
         this._panel.IsVisible = destination is not null || leadingControl is not null;
         this.UpdatePage();
@@ -90,7 +97,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     internal Task<bool> FocusPageAsync(UIApplication app, CapabilityTarget target, nint revitWindow) {
         this._owner.Dispatcher.VerifyAccess();
         var ct = this._owner.BeginFocus();
-        if (this._destination is not { } destination || !StripPageFocus.IsForeground(revitWindow))
+        if (this._flyoutPresentations != 0 || this._destination is not { } destination || !StripPageFocus.IsForeground(revitWindow))
             return Task.FromResult(false);
         var origin = StripPageFocus.CaptureOrigin();
         return this._owner.Dispatcher.InvokeAsync<Task<bool>>(
@@ -99,7 +106,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
 
     private async Task<bool> FocusWhenReadyAsync(UIApplication app, CapabilityTarget target, Uri destination,
         nint revitWindow, nint origin, CancellationToken ct) {
-        if (!this._owner.IsContentTarget(target) || this._tab is not { } tab ||
+        if (this._flyoutPresentations != 0 || !this._owner.IsContentTarget(target) || this._tab is not { } tab ||
             !ToolbarPageNavigation.MatchesDestination(this._destination, destination) || !this._panel.IsVisible ||
             ct.IsCancellationRequested || !StripPageFocus.IsForeground(revitWindow) ||
             origin != StripPageFocus.CaptureOrigin()) return false;
@@ -111,7 +118,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             this.ObserveFocusReadiness();
             if (!await focus.Ready.WaitAsync(ct)) return false;
             var current = await PaletteThreading.RunRevitAsync(() => CapabilityTarget.Capture(app), ct);
-            if (ct.IsCancellationRequested || current != target || !this._owner.IsContentTarget(target) ||
+            if (focus.IsCancelled || ct.IsCancellationRequested || current != target || !this._owner.IsContentTarget(target) ||
                 !StripPageFocus.IsForeground(revitWindow) || origin != StripPageFocus.CaptureOrigin() ||
                 this._tab is not { IsActive: true } || !this._panel.IsVisible ||
                 !ToolbarPageNavigation.MatchesDestination(this._destination, destination) ||
@@ -129,7 +136,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         if (this._focus is not { } focus) return;
         focus.Observe(this._destination, this._panel.IsVisible,
             this._overlay is { CanInteract: true } && this._page is { IsVisible: true } page &&
-            page.IsReadyFor(focus.Destination));
+            page.IsReadyFor(focus.Destination), this._flyoutPresentations != 0);
     }
 
     private void OnNavigationSettled(bool ready) {
@@ -150,10 +157,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
 
     protected override HandleRef BuildWindowCore(HandleRef parent) {
         ObjectDisposedException.ThrowIf(this._removed, this);
-        var slot = this._slots.Build(parent.Handle, this.Id, (int)this.Width, this.OnPopupOpen);
-        slot.Button.IsVisibleChanged += (_, args) =>
-            Log.Information("Toolbar pane button for {Tier} slot {Slot}: visible={Visible}; popup={Popup}",
-                this._tier, slot.Handle, args.NewValue, slot.InPopup(this._owner.MainWindowHandle));
+        var slot = this._slots.Build(parent.Handle, this.Id, (int)this.Width);
         // AdWindows associates its HwndHost with the handle after BuildWindowCore returns.
         this._owner.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => {
             if (!this._slots.All.Contains(slot)) return;
@@ -177,7 +181,6 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             var previous = this._slot;
             if (this._leadingControl is { } leading) previous?.Layout.Children.Remove(leading);
             if (slot is not null) AddLeadingControl(slot.Layout, this._leadingControl);
-            if (previous is not null) previous.Button.Visibility = Visibility.Hidden;
             this._slot = slot;
             this._slotInPopup = popup;
             Log.Information("Toolbar anchor {Binding} for {Tier}: {PreviousSlot} -> {Slot}; popup={Popup}",
@@ -202,7 +205,6 @@ internal sealed class RibbonStripHost : RibbonHwnd {
 
     private void UpdatePage() {
         if (this._destination is not { } destination) {
-            this.ShowPopupButton(false);
             this.ReleasePage();
             return;
         }
@@ -210,7 +212,6 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             this._overlay?.AnchorTo(null, null);
             return;
         }
-        this.ShowPopupButton(this._slotInPopup);
         if (this._slotInPopup) {
             this._overlay?.AnchorTo(null, null);
             return;
@@ -224,7 +225,6 @@ internal sealed class RibbonStripHost : RibbonHwnd {
                 };
             } catch (Exception error) {
                 page.Dispose();
-                this.ShowPopupButton(true);
                 Log.Warning(error, "Could not create the toolbar Page's frame child");
                 return;
             }
@@ -267,17 +267,17 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             this._page == page && page.NavigationVersion == version && page.IsCurrentPage(core.Source));
     }
 
-    private void ShowPopupButton(bool show) {
-        if (this._slot?.Button is { } button)
-            button.Visibility = show && this._destination is not null ? Visibility.Visible : Visibility.Hidden;
-        if (show) this._focus?.Cancel();
+    async void IRibbonStripPresentation.OpenInPane(Func<bool> canInvoke) {
+        if (this._removed || this._destination is not { } destination) return;
+        await this.OpenPaneAsync(destination,
+            () => !this._removed && canInvoke() && ToolbarPageNavigation.MatchesDestination(this._destination, destination));
     }
 
-    private async void OnPopupOpen(object sender, RoutedEventArgs args) {
-        if (this._slot?.Button is not { IsVisible: true, IsEnabled: true } button || !ReferenceEquals(button, sender) ||
-            this._destination is not { } destination) return;
-        await this.OpenPaneAsync(destination,
-            () => ToolbarPageNavigation.MatchesDestination(this._destination, destination));
+    void IRibbonStripPresentation.OpenSettings(Button gear) => this._openSettings?.Invoke(gear);
+
+    void IRibbonStripPresentation.FlyoutPresentationChanged(bool shown) {
+        this._flyoutPresentations += shown ? 1 : -1;
+        if (shown) this.ObserveFocusReadiness();
     }
 
     private async Task OpenPaneAsync(Uri destination, Func<bool> isCurrent) {
@@ -349,6 +349,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         // Revit may defer DestroyWindowCore until the tab's visual unloads.
         foreach (var window in this._slots.All.Select(slot => slot.Handle).ToArray()) this._slots.Destroy(window);
         this._leadingControl = null;
+        this._openSettings = null;
         this._destination = null;
     }
 }

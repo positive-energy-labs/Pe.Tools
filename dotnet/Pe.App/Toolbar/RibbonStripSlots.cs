@@ -3,7 +3,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Threading;
-using Visibility = System.Windows.Visibility;
 
 namespace Pe.App.Toolbar;
 
@@ -12,11 +11,11 @@ internal sealed class RibbonStripSlots(Dispatcher dispatcher, Action changed) {
     private readonly List<Slot> _slots = [];
     private bool _queued;
 
-    internal Slot Build(nint parent, string id, int width, RoutedEventHandler open) {
+    internal Slot Build(nint parent, string id, int width) {
         var window = new HwndSource(new HwndSourceParameters(id) {
             ParentWindow = parent, WindowStyle = 0x50000000, Width = width, Height = StripOverlay.StripHeight
         });
-        var slot = new Slot(window, open);
+        var slot = new Slot(window);
         this._slots.Add(slot);
         window.AddHook(this.OnWindowMessage);
         window.Disposed += this.OnWindowDisposed;
@@ -77,14 +76,9 @@ internal sealed class RibbonStripSlots(Dispatcher dispatcher, Action changed) {
     }
 
     internal sealed class Slot : IDisposable {
-        private readonly RoutedEventHandler _open;
-
-        internal Slot(HwndSource window, RoutedEventHandler open) {
+        internal Slot(HwndSource window) {
             this.Window = window;
             this.Handle = window.Handle;
-            this._open = open;
-            this.Button.Click += open;
-            this.Anchor.Child = this.Button;
             this.Layout.Children.Add(this.Anchor);
         }
 
@@ -92,18 +86,12 @@ internal sealed class RibbonStripSlots(Dispatcher dispatcher, Action changed) {
         internal nint Handle { get; }
         internal DockPanel Layout { get; } = new() { Height = StripOverlay.StripHeight, Background = SystemColors.ControlBrush };
         internal Border Anchor { get; } = new();
-        internal Button Button { get; } = new() {
-            Content = "Open in pane", Height = 24, Padding = new Thickness(8, 0, 8, 0),
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
-            Visibility = Visibility.Hidden
-        };
         internal RibbonHwndVisibility? VisibilityFix { get; set; }
         internal bool Visible => !this.Window.IsDisposed && IsWindowVisible(this.Handle);
         internal bool InPopup(nint frame) => frame != 0 && GetAncestor(this.Handle, 2) != frame; // GA_ROOT
 
         public void Dispose() {
             this.VisibilityFix?.Dispose();
-            this.Button.Click -= this._open;
             this.Layout.Children.Clear();
             if (!this.Window.IsDisposed) this.Window.Dispose();
         }

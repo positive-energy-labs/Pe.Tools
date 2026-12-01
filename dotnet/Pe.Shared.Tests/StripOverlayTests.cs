@@ -5,6 +5,30 @@ using System.Windows;
 namespace Pe.Shared.Tests;
 
 public sealed class StripOverlayTests {
+    [Test]
+    public async Task A_pending_focus_request_cannot_complete_after_the_flyout_closes() {
+        var page = new Uri("http://localhost/pages/example/");
+        var focus = new ToolbarFocusRequest(page);
+        focus.Observe(page, available: true, ready: false);
+        Assert.That(focus.Ready.IsCompleted, Is.False);
+        focus.Observe(page, available: true, ready: false, inFlyout: true);
+        focus.Observe(page, available: true, ready: true);
+        Assert.That(await focus.Ready, Is.False);
+
+        var ready = new ToolbarFocusRequest(page);
+        ready.Observe(page, available: true, ready: true);
+        ready.Observe(page, available: true, ready: false, inFlyout: true);
+        Assert.That(ready.IsCancelled, Is.True);
+    }
+
+    [TestCase(true, true, true, true)]
+    [TestCase(false, true, true, false)]
+    [TestCase(true, false, true, false)]
+    [TestCase(true, true, false, false)]
+    public void Input_requires_the_item_WPF_ancestors_and_native_windows_to_be_enabled(
+        bool item, bool ancestors, bool native, bool enabled) =>
+        Assert.That(StripOverlay.EffectiveInputEnabled(item, ancestors, native), Is.EqualTo(enabled));
+
     [TestCase(96u, 1)]
     [TestCase(192u, 2)]
     public void The_slot_maps_to_frame_client_pixels_at_the_current_dpi(uint dpi, int scale) {

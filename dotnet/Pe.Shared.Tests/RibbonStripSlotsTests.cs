@@ -12,8 +12,8 @@ public sealed class RibbonStripSlotsTests {
         using var frame = OffscreenWindow("Frame");
         using var flyout = OffscreenWindow("Flyout");
         var table = new RibbonStripSlots(Dispatcher.CurrentDispatcher, () => { });
-        var expanded = table.Build(frame.Handle, "Expanded", 340, (_, _) => { });
-        var popup = table.Build(flyout.Handle, "Popup", 340, (_, _) => { });
+        var expanded = table.Build(frame.Handle, "Expanded", 340);
+        var popup = table.Build(flyout.Handle, "Popup", 340);
         try {
             Assert.That(table.Current(frame.Handle), Is.SameAs(popup));
 
@@ -22,7 +22,7 @@ public sealed class RibbonStripSlotsTests {
             Assert.That(table.All, Is.EqualTo(new[] { popup }));
             Assert.That(table.Current(frame.Handle), Is.SameAs(popup));
 
-            var replacement = table.Build(frame.Handle, "Replacement", 340, (_, _) => { });
+            var replacement = table.Build(frame.Handle, "Replacement", 340);
             Assert.That(table.Current(frame.Handle), Is.SameAs(popup));
             table.Destroy(popup.Handle);
             table.Destroy(popup.Handle); // A late host notification has no slot left to retire.
