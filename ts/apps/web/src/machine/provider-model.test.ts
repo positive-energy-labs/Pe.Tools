@@ -163,7 +163,6 @@ test("the Settings badge and summary render the lane statement", () => {
     engine: "codex",
     pays: "subscription",
     via: { kind: "direct" },
-    label: "Codex",
     state: { is: "needs", why: "not-installed" },
   };
   expect(laneBadge(lane)).toEqual({ text: "not installed", tone: "caution" });

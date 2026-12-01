@@ -70,6 +70,33 @@ export function ConversationBody({
     </div>
   );
 }
+/**
+ * Pea speaking for the app, not for a model: one or two sentences and the presses that act on
+ * them. A route derives it from its readings and draws it where Pea's answer would have been; it
+ * is never stored as a message and never sent to a model.
+ */
+export function PeaSays({
+  children,
+  acts,
+  label = "Pea says",
+}: {
+  children: ReactNode;
+  /** The fix: each press does it, or lands where it is done. */
+  acts?: ReactNode;
+  label?: string;
+}) {
+  return (
+    <section aria-label={label} role="status">
+      <ConversationBody role="assistant">
+        <MessageHead role="assistant" harness="pea" />
+        <div className="flex min-w-0 flex-col gap-1.5">
+          {children}
+          {acts ? <div className="flex min-w-0 flex-wrap items-start gap-1">{acts}</div> : null}
+        </div>
+      </ConversationBody>
+    </section>
+  );
+}
 export function ToolStatus({ state }: { state: "working" | "failed" | "done" | "cancelled" }) {
   return (
     <span

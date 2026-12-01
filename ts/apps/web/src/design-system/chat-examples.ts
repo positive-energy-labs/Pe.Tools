@@ -68,7 +68,6 @@ const view = (items: Item[], running = false): SessionView => ({
       engine: "claude",
       pays: "subscription",
       via: { kind: "direct" },
-      label: "Claude · Subscription, direct",
     },
     model: "claude-sonnet",
   },

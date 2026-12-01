@@ -268,7 +268,7 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
       const refusal = {
         ok: false,
         refusal: "refused",
-        detail: `This chat used an earlier ${instanceId === "codex" ? "Codex" : "Claude"} setup. Start a new chat to continue.`,
+        detail: "This chat's setup is no longer available. Start a new chat to continue.",
       };
       expect(
         yield* engine.handle.send({
@@ -919,7 +919,7 @@ effectTest(
           .toEqual({
             ok: false,
             refusal: "refused",
-            detail: `This chat started on ${routed.label}, which is no longer set up. Start a new chat to continue.`,
+            detail: "This chat's setup is no longer available. Start a new chat to continue.",
           });
         const retired = yield* engine.readSession(gatewayAnswer.session);
         expect(retired.items.length).toBeGreaterThan(0);

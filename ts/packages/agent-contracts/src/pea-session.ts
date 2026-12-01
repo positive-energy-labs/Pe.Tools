@@ -199,7 +199,6 @@ export const LaneIdentity = Schema.Struct({
     Schema.Struct({ kind: Schema.Literal("direct") }),
     Schema.Struct({ kind: Schema.Literal("gateway"), name: Schema.NonEmptyString }),
   ]),
-  label: Schema.String,
 });
 export type LaneIdentity = typeof LaneIdentity.Type;
 export const Lane = Schema.Struct({
@@ -276,14 +275,6 @@ export type SessionLane = typeof SessionLane.Type;
 
 export const sessionLaneEngine = (lane: SessionLane) =>
   lane.kind === "unknown" ? undefined : lane.engine;
-
-export function retiredChatSentence(lane: SessionLane) {
-  if (lane.kind === "live" || lane.kind === "retired")
-    return `This chat started on ${lane.label}, which is no longer set up. Start a new chat to continue.`;
-  if (lane.kind === "legacy")
-    return `This chat used an earlier ${lane.engine === "codex" ? "Codex" : "Claude"} setup. Start a new chat to continue.`;
-  return "This chat can no longer continue. Start a new chat.";
-}
 
 export const ComposerCommands = Schema.Array(
   Schema.Struct({

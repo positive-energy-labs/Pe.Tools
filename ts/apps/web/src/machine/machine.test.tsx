@@ -293,7 +293,6 @@ test("the folded Pea providers header surfaces the host's current lane state", a
       engine: "codex",
       pays: "subscription",
       via: { kind: "direct" },
-      label: "Codex",
       state: { is: "needs", why: "not-installed" },
     },
   ]);

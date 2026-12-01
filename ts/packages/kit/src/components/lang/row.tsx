@@ -95,6 +95,9 @@ export type RowProps = RowState & {
         actions?: ReactNode;
         /** Keep urgent row verbs and their labels in the trailing slot at rest. */
         persistentActions?: boolean;
+        /** The row reads, it is not a choice (a sentence beside its fix, a field): its words wrap
+         *  rather than cut, and what it holds takes the row's width. */
+        note?: boolean;
         /** A measure below the row, inside its measured virtual extent. */
         band?: ReactNode;
         /** Semantic depth from zero; CSS caps the visual indent. */
@@ -230,6 +233,7 @@ function ListRow({
         className={slots.base()}
         data-meta-fill={props.metaFill ? "" : undefined}
         data-lines={props.lines !== 1 ? props.lines : undefined}
+        data-note={props.note ? "" : undefined}
         data-depth={tree ? props.depth : undefined}
         aria-level={tree ? props.depth! + 1 : undefined}
         aria-expanded={tree ? props.expanded : undefined}

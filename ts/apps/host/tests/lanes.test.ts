@@ -57,6 +57,18 @@ test("payer, route and key revision determine the provider instance", () => {
   ];
   expect(new Set(variants.map(({ instanceId }) => instanceId)).size).toBe(variants.length);
   expect(variants.every(({ lane, instanceId }) => lane.id === instanceId)).toBe(true);
+  // Two gateways on one host read apart by their paths; a bare host keeps its plain name.
+  const via = (gateway: string) =>
+    laneRoute("codex", { gateway, credential: "gateway-key" }).lane.via;
+  expect([
+    via("https://gateway.example/team-a/"),
+    via("https://gateway.example/team-b"),
+    via(gateway),
+  ]).toEqual([
+    { kind: "gateway", name: "gateway.example/team-a" },
+    { kind: "gateway", name: "gateway.example/team-b" },
+    { kind: "gateway", name: "gateway.test" },
+  ]);
 });
 
 test.each([
