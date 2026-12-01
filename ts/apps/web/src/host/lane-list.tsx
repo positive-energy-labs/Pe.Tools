@@ -18,7 +18,7 @@ import { List } from "@pe/kit/lang/list-popup";
 import { laneNeed, laneRefusal, laneTitle } from "./agent-lanes";
 import { previousOf } from "./resource-state";
 
-export type ReadyLane = Lane & { state: Extract<Lane["state"], { is: "ready" }> };
+type ReadyLane = Lane & { state: Extract<Lane["state"], { is: "ready" }> };
 export type LaneHit =
   | { kind: "model"; key: string; label: string; lane: ReadyLane; model: Model }
   /** The one row of a section that cannot answer: its sentence, and its fix beside it. */
@@ -28,10 +28,10 @@ export type LaneHit =
 
 /** The fix drawn beside a section that cannot answer, by the act its cause derives
  *  (`laneNeedAct`); `undefined` while Pea checks or when the section is switched off. */
-export type LaneAction = (lane: Lane, act: LaneAct | undefined) => ReactNode;
+type LaneAction = (lane: Lane, act: LaneAct | undefined) => ReactNode;
 
 /** Sections that cannot answer shown under the ready ones; the rest are counted, not drawn. */
-export const UNREADY_SHOWN = 3;
+const UNREADY_SHOWN = 3;
 
 /** The model's name with the engine's own word dropped, since the section says the engine:
  *  "Claude Sonnet 5.5" under Claude reads "Sonnet 5.5". A label that is only that word stays. */
