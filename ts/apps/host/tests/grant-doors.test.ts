@@ -82,7 +82,6 @@ test("RHVAC launch requires journaled action admission for authenticated callers
     contextHeaders(),
     pea(),
     contextHeaders({ kind: "external-mcp", label: "unpaired" }),
-    page,
   ]) {
     const response = await post(
       "/call",
@@ -95,6 +94,14 @@ test("RHVAC launch requires journaled action admission for authenticated callers
       notDispatched: true,
     });
   }
+  // A Page's load names it only under its own Page's paths (ADR 0062 rule 3); raw /call refuses it.
+  const fromPage = await post(
+    "/call",
+    { key: "rhvac.launch", request: { path: "test.r10" } },
+    page,
+  );
+  expect(fromPage.status).toBe(403);
+  expect(await fromPage.text()).toContain('"page.use-page-door"');
   const anonymous = await post("/call", { key: "rhvac.launch", request: { path: "test.r10" } });
   expect(anonymous.status).toBe(403);
 });

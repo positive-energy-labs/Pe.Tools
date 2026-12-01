@@ -1,3 +1,4 @@
+import { asCaller, human } from "./callers.ts";
 import { memoryLanding } from "@pe/runtime";
 import { settle } from "./effect-test.ts";
 import * as fs from "node:fs/promises";
@@ -73,12 +74,9 @@ async function fixture() {
     await fs.utimes(join(pods, id, "pod.json"), old, old);
     await fs.utimes(page(id), old, old);
   }
-  const handler = createPagesHandler(
-    [],
-    pods,
-    undefined,
-    undefined,
-    stateFixture(join(root, "state")),
+  const handler = asCaller(
+    human,
+    createPagesHandler([], pods, undefined, undefined, stateFixture(join(root, "state"))),
   );
   const request = (id = "requested") => handler(new Request(`http://host/pages/${id}--hello/`));
   expect((await request()).status).toBe(200);
@@ -191,12 +189,9 @@ test("an existing Page never becomes not-found during its lifecycle reinstall", 
     reinstall.hold = { entered: () => entered.resolve(), wait: gate.promise };
     const refreshing = lifecycle.refresh();
     await entered.promise;
-    const handler = createPagesHandler(
-      [],
-      [pods],
-      undefined,
-      undefined,
-      stateFixture(join(root, "state")),
+    const handler = asCaller(
+      human,
+      createPagesHandler([], [pods], undefined, undefined, stateFixture(join(root, "state"))),
     );
     const response = handler(new Request("http://host/pages/requested--hello/state"));
     await new Promise((ok) => setTimeout(ok, 100));
@@ -230,12 +225,9 @@ test("a new Pod requested before the inventory cadence is discovered immediately
       ).toString(),
     ).toBe("Result(1);");
     const stats = vi.spyOn(fs, "lstat");
-    const handler = createPagesHandler(
-      [],
-      [pods],
-      undefined,
-      undefined,
-      stateFixture(join(root, "state")),
+    const handler = asCaller(
+      human,
+      createPagesHandler([], [pods], undefined, undefined, stateFixture(join(root, "state"))),
     );
     expect(await (await handler(new Request("http://host/pages/new--hello/"))).text()).toContain(
       "dropped on drive",
@@ -287,12 +279,9 @@ test("whole inventory reads use the cadence and explicit refresh sees a newly dr
         ).toString(),
       )
       .toContain("timer refresh");
-    const handler = createPagesHandler(
-      [],
-      [pods],
-      undefined,
-      undefined,
-      stateTree(root).directory("page-state"),
+    const handler = asCaller(
+      human,
+      createPagesHandler([], [pods], undefined, undefined, stateTree(root).directory("page-state")),
     );
     expect((await handler(new Request("http://host/pages"))).status).toBe(200);
   } finally {

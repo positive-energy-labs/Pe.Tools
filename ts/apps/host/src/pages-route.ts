@@ -208,7 +208,8 @@ type LiveDocument = {
   isFamilyDocument: boolean;
   isActive: boolean;
 };
-type PageForward = "/call" | "/actions" | `/pe/capabilities?${string}` | `/actions?${string}`;
+const CATALOGUE = peRoutes["capabilities.find"].path;
+type PageForward = "/call" | "/actions" | `${typeof CATALOGUE}?${string}` | `/actions?${string}`;
 /** A connected Revit; `documents` is null while its state has not arrived. */
 export type LiveSession = { session: string; documents: readonly LiveDocument[] | null };
 /** What the page doors need from the running host; tests hand in their own. */
@@ -217,7 +218,7 @@ export type PageLive = {
   subscribeInventory?(notify: () => void): () => void;
   /**
    * One request into this host's own front door, carrying the minted page-door context: a POST to
-   * `/call` or `/actions`, or (no body) a GET read of `/pe/capabilities` or `/actions` with its query.
+   * `/call` or `/actions`, or (no body) a GET read of the capability catalogue or `/actions` with its query.
    */
   forward(path: PageForward, headers: Record<string, string>, body?: unknown): Promise<Response>;
 };
@@ -761,7 +762,7 @@ export function createPagesHandler(
     caller: Caller,
   ) {
     const at = `/pages/${slug}/${verb}`;
-    const host = verb === "find" ? "/pe/capabilities" : "/actions";
+    const host = verb === "find" ? CATALOGUE : "/actions";
     if (caller.kind !== "page" || !caller.load)
       return refused({
         code: caller.kind === "anonymous" ? "context.missing" : "grant.context-cannot-hold",

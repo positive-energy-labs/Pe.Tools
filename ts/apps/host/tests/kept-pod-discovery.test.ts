@@ -1,3 +1,4 @@
+import { asCaller, human } from "./callers.ts";
 import { afterEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import * as filesystem from "node:fs/promises";
@@ -298,12 +299,9 @@ test("three quick Page requests reuse one completed census until its disk signat
     return actual(...args);
   });
   vi.useFakeTimers({ toFake: ["Date"] });
-  const handler = createPagesHandler(
-    [],
-    pods,
-    undefined,
-    undefined,
-    stateFixture(join(root, "page-state")),
+  const handler = asCaller(
+    human,
+    createPagesHandler([], pods, undefined, undefined, stateFixture(join(root, "page-state"))),
   );
   for (const path of ["/pages", "/pages/review--tour/", "/pages"]) {
     expect((await handler(new Request(`http://host${path}`))).status).toBe(200);
@@ -718,12 +716,9 @@ test("a discovery-like message without the typed error is not an expiry refusal"
   const error = Error("Pod discovery exceeded an unrelated failure");
   vi.spyOn(packages, "listPackages").mockRejectedValueOnce(error);
   const root = await mkdtemp(join(tmpdir(), "pe-scan-tag-"));
-  const handler = createPagesHandler(
-    [],
-    root,
-    undefined,
-    undefined,
-    stateFixture(join(root, "state")),
+  const handler = asCaller(
+    human,
+    createPagesHandler([], root, undefined, undefined, stateFixture(join(root, "state"))),
   );
   await expect(handler(new Request("http://host/pages"))).rejects.toBe(error);
 });
@@ -758,12 +753,9 @@ test("a slow startup scan publishes activation so the next Page request succeeds
   bindPackageLifecycle(lifecycle);
   await entered.promise;
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const handler = createPagesHandler(
-    [],
-    [pods],
-    undefined,
-    undefined,
-    stateFixture(join(root, "page-state")),
+  const handler = asCaller(
+    human,
+    createPagesHandler([], [pods], undefined, undefined, stateFixture(join(root, "page-state"))),
   );
   const validated = Promise.withResolvers<void>();
   const signature = diskSignature.podsDiskSignature;
@@ -863,12 +855,9 @@ test.each(["/pages/late--tour/", "/pages"])(
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     const started = Date.now();
     let answered = false;
-    const handler = createPagesHandler(
-      [],
-      pods,
-      undefined,
-      undefined,
-      stateFixture(join(root, "page-state")),
+    const handler = asCaller(
+      human,
+      createPagesHandler([], pods, undefined, undefined, stateFixture(join(root, "page-state"))),
     );
     const opening = handler(new Request(`http://host${path}`)).finally(() => {
       answered = true;
