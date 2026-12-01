@@ -38,15 +38,20 @@ export const resolveCodexBinary = Effect.fn("CodexSetup.resolveBinary")(function
     if (yield* fs.exists(path)) return { source: "t3", path } satisfies CodexBinary;
   }
   if (process.platform === "win32") {
-    // Search for the native executable only, matching the old explicit .exe lookup.
-    for (const entry of (searchPath ?? "").split(delimiter)) {
-      const directory = entry.trim().replace(/^"(.*)"$/, "$1");
-      if (!directory) continue;
-      const path = resolve(directory, "codex.exe");
-      const stat = yield* fs.stat(path).pipe(Effect.option);
-      if (Option.isSome(stat) && stat.value.type === "File")
-        return { source: "path", path } satisfies CodexBinary;
-    }
+    // Search for the native executable only, matching the old explicit .exe lookup. One deadline
+    // bounds the scan so a stalled network share on PATH cannot hold engine startup; past it,
+    // the Pe-managed release below is used instead.
+    const onPath = yield* Effect.gen(function* () {
+      for (const entry of (searchPath ?? "").split(delimiter)) {
+        const directory = entry.trim().replace(/^"(.*)"$/, "$1");
+        if (!directory) continue;
+        const path = resolve(directory, "codex.exe");
+        const stat = yield* fs.stat(path).pipe(Effect.option);
+        if (Option.isSome(stat) && stat.value.type === "File")
+          return { source: "path", path } satisfies CodexBinary;
+      }
+    }).pipe(Effect.timeoutOption("2 seconds"));
+    if (Option.isSome(onPath) && onPath.value) return onPath.value;
   }
   if (!(yield* fs.exists(peReleases))) return;
   const releases = (yield* fs.readDirectory(peReleases))

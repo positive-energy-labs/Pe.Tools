@@ -230,6 +230,15 @@ export function ProviderControl({
         ]
       : [];
   const words = selected ? [wordOf(selected), reasoning].filter(Boolean).join(" ") : undefined;
+  // The closed control says why there is no model before it asks for one.
+  const unchosen =
+    status === "failed"
+      ? failure
+      : refusal
+        ? refusal
+        : hits.some((hit) => hit.kind === "model")
+          ? "Choose a model"
+          : "No models offered";
   return (
     <ListPopup<Hit>
       key={`${rung ?? 0}:${query ?? ""}`}
@@ -259,7 +268,7 @@ export function ProviderControl({
               {reasoning ? <span className="text-ink-2">{reasoning}</span> : null}
             </ShedWords>
           ) : (
-            "Choose a model"
+            unchosen
           )}
         </>
       }

@@ -1,6 +1,7 @@
 import { delimiter, join } from "node:path";
 import { NodeServices } from "@effect/platform-node";
-import { Effect, FileSystem } from "effect";
+import { Effect, Fiber, FileSystem } from "effect";
+import { TestClock } from "effect/testing";
 import { expect } from "vite-plus/test";
 import { resolveCodexBinary } from "../src/engine/codex-setup.ts";
 import { effectTest } from "./effect-test.ts";
@@ -41,6 +42,29 @@ effectTest("prefers T3 Codex, then PATH, then the newest complete Pe release", (
       source: "pe",
       path: join(newer, "codex.exe"),
       version: "1.10.0",
+    });
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+effectTest("a stalled PATH entry falls through to the Pe release instead of holding startup", () =>
+  Effect.gen(function* () {
+    if (process.platform !== "win32") return;
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const pe = join(root, "pe");
+    const bin = join(pe, "1.0.0", "bin");
+    yield* fs.makeDirectory(bin, { recursive: true });
+    yield* fs.writeFileString(join(bin, "codex.exe"), "");
+    const stalled = { ...fs, stat: () => Effect.never };
+    const fiber = yield* resolveCodexBinary(join(root, "t3"), pe, join(root, "share")).pipe(
+      Effect.provideService(FileSystem.FileSystem, stalled),
+      Effect.forkChild,
+    );
+    yield* TestClock.adjust("2 seconds");
+    expect(yield* Fiber.join(fiber)).toEqual({
+      source: "pe",
+      path: join(bin, "codex.exe"),
+      version: "1.0.0",
     });
   }).pipe(Effect.provide(NodeServices.layer)),
 );
