@@ -24,6 +24,7 @@ import {
   type GatewayReading,
 } from "./gateway-models.ts";
 import { withNativeCodexAuth } from "./provider-wire.ts";
+import { gatewayReference } from "./diagnostic.ts";
 
 const providerSettings = Schema.Struct({
   providerInstances: Schema.Record(Schema.String, Schema.JsonObject),
@@ -294,6 +295,18 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
             ]
           : (saved.environment ?? []),
     });
+    if (!saved)
+      yield* (
+        engine.providers.diagnostics?.event("setup-lifecycle", {
+          act: "created",
+          setupId: instanceId,
+          engine: lane.engine,
+          payer: lane.pays,
+          route: lane.via.kind,
+          gatewayRef: route.gateway ? gatewayReference(route.gateway) : undefined,
+          outcome: "applied",
+        }) ?? Effect.void
+      );
     return true;
   });
 
@@ -340,6 +353,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   });
 
   const lastCatalog = new Map<string, GatewayReading>();
+  const pendingRetirements = new Set<string>();
   const reconcileLanes = Effect.fn("InferencePolicy.reconcile")(function* (refreshNew?: LaneId) {
     const { providerInstances, projectSettingsOverrides } = yield* readSettings();
     const { override, firm } = yield* policy.gateway();
@@ -419,6 +433,18 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     const active = retiring.length ? yield* engine.activeInstances() : undefined;
     // An instance carrying admitted work belongs to the wanted set until that work drains.
     const draining = retiring.filter((id) => !active || active.has(id));
+    for (const id of draining) {
+      if (pendingRetirements.has(id)) continue;
+      pendingRetirements.add(id);
+      yield* (
+        engine.providers.diagnostics?.event("setup-lifecycle", {
+          act: "draining",
+          setupId: id,
+          cause: active ? "active-work" : "activity-unknown",
+        }) ?? Effect.void
+      );
+    }
+    for (const id of pendingRetirements) if (accepted.has(id)) pendingRetirements.delete(id);
     yield* disableUnmanaged(
       providerInstances,
       projectSettingsOverrides,
@@ -430,6 +456,14 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       const privateHome = resolve(sqliteRoot, id);
       if (dirname(privateHome) === sqliteRoot)
         yield* fs.remove(privateHome, { recursive: true, force: true });
+      pendingRetirements.delete(id);
+      yield* (
+        engine.providers.diagnostics?.event("setup-lifecycle", {
+          act: "drained",
+          setupId: id,
+          outcome: "removed",
+        }) ?? Effect.void
+      );
     }
     const added: LaneRoute[] = [];
     for (const entry of wanted) {

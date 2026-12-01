@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
 import { Effect } from "effect";
 
@@ -9,6 +10,18 @@ const credentials = [
   /\b(?:[\w-]*(?:key|token|secret|password)|credential)\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/gi,
   /\b(?:credential|api[ -]?key|access token)\s+[\w.+/=-]{8,}/gi,
 ];
+const urlDetails = /\bhttps?:\/\/[^\s"'<>]+/gi;
+const hideUrlDetails = (url: string) =>
+  url.replace(/^(https?:\/\/)[^/]*@/i, "$1[redacted]@").replace(/[?#].*$/, "?[redacted]");
+const quotedCredentials =
+  /("[\w-]*(?:key|token|secret|password|credential)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi;
+type LogValue = string | number | boolean | null | undefined;
+
+export const gatewayReference = (gateway: string) =>
+  createHash("sha256").update(gateway).digest("hex").slice(0, 16);
+
+export const versionEvidence = (version: string | null | undefined) =>
+  version?.match(/^(?:[\w-]+ )?(\d+\.\d+\.\d+)\b/)?.[1];
 
 export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => []) {
   const redact = (text: string) => {
@@ -25,6 +38,20 @@ export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => []
   return {
     redact,
     log: (text: string) => Effect.logDebug("Engine diagnostic", redact(text).slice(0, 300)),
+    event: (event: string, fields: Record<string, LogValue>) => {
+      const safe = Object.fromEntries(
+        Object.entries(fields).map(([key, value]) => [
+          key,
+          typeof value === "string"
+            ? redact(value)
+                .replace(quotedCredentials, '$1"[redacted]"')
+                .replace(urlDetails, hideUrlDetails)
+                .slice(0, 300)
+            : value,
+        ]),
+      );
+      return Effect.logInfo(`Pea ${JSON.stringify({ event, ...safe })}`);
+    },
   };
 }
 

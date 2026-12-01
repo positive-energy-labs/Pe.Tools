@@ -1,5 +1,5 @@
 import type { LaneId } from "@pe/agent-contracts/pea-session";
-import type { engineDiagnostics } from "./diagnostic.ts";
+import { engineDiagnostics } from "./diagnostic.ts";
 import type { AppliedLanes, LaneRoute } from "./lanes.ts";
 import { randomUUID } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
@@ -10,7 +10,7 @@ import {
   type ProviderInstallation,
   type ProviderSignIn,
 } from "@pe/agent-contracts/agent-settings";
-import { Effect, Fiber, Schema, Stream, type Semaphore } from "effect";
+import { Cause, Effect, Fiber, Schema, Stream, type Semaphore } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { Rpc } from "effect/rpc";
 import type { connectT3 } from "./rpc.ts";
@@ -155,6 +155,7 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const scope = yield* Effect.scope;
+  const diagnostics = runtime.diagnostics ?? engineDiagnostics;
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
       ([key]) => !/^(OPENAI_|CODEX_|ANTHROPIC_|CLAUDE_)/i.test(key),
@@ -176,6 +177,7 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
         const flowId = randomUUID();
         state = { phase: "starting", flowId, message: "Starting ChatGPT sign-in." };
         let tail = "";
+        let exitCode: number | undefined;
         login = yield* Effect.gen(function* () {
           const child = yield* spawner.spawn(command(["login", "--device-auth"]));
           yield* Effect.all(
@@ -198,7 +200,10 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
                 ),
               ),
               child.exitCode.pipe(
-                Effect.flatMap((code) => (code === 0 ? Effect.void : new NativeCodexAuthFailed())),
+                Effect.flatMap((code) => {
+                  exitCode = code;
+                  return code === 0 ? Effect.void : new NativeCodexAuthFailed();
+                }),
               ),
             ],
             { concurrency: 2 },
@@ -218,6 +223,20 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
                       message:
                         "ChatGPT sign-in did not finish. Enable device code authorization in your ChatGPT security settings and try again.",
                     };
+            }),
+          ),
+          Effect.onExit((exit) =>
+            diagnostics.event("setup-operation", {
+              act: "sign-in",
+              setupId: instanceId,
+              operationId: flowId,
+              outcome:
+                exit._tag === "Success"
+                  ? "succeeded"
+                  : Cause.hasInterruptsOnly(exit.cause)
+                    ? "cancelled"
+                    : "failed",
+              exitCode,
             }),
           ),
           Effect.ignore,

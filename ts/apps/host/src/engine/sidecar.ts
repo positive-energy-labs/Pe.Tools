@@ -8,6 +8,7 @@ import { PE_AGENT_SHELL_VARIABLE } from "@pe/runtime/context";
 import { Effect, Schema } from "effect";
 import { t3Payload } from "@pe/host-contracts/product-paths";
 import { hostOwnership } from "../host-ownership.ts";
+import { engineDiagnostics } from "./diagnostic.ts";
 
 const t3Version = basename(t3Payload.source!);
 const loopback = "127.0.0.1";
@@ -162,68 +163,104 @@ async function ready(origin: string, process: SidecarProcess, signal: AbortSigna
   }
 }
 
-export const startSidecar = Effect.fn("T3Sidecar.start")(function* (
-  baseDir: string,
-  extraEnv: NodeJS.ProcessEnv = {},
-) {
-  const port = yield* Effect.tryPromise({
-    try: freePort,
-    catch: (cause) => new SidecarFailure({ operation: "launch", cause }),
-  }).pipe(Effect.timeout("2 seconds"));
-  const process = yield* Effect.acquireRelease(
-    Effect.try({
-      try: () => launch(baseDir, port, extraEnv),
+export const startSidecar = Effect.fn("T3Sidecar.start")(
+  function* (baseDir: string, extraEnv: NodeJS.ProcessEnv = {}) {
+    const port = yield* Effect.tryPromise({
+      try: freePort,
       catch: (cause) => new SidecarFailure({ operation: "launch", cause }),
-    }),
-    (process) =>
-      Effect.tryPromise({
-        try: () => stop(process),
-        catch: (cause) => new SidecarFailure({ operation: "stop", cause }),
-      }).pipe(Effect.orDie),
-  );
-  const origin = `http://${loopback}:${port}`;
-  yield* Effect.tryPromise({
-    try: (signal) => ready(origin, process, signal),
-    catch: (cause) => new SidecarFailure({ operation: "ready", cause }),
-  }).pipe(Effect.timeout("120 seconds"));
-  const bearer = yield* Effect.tryPromise({
-    try: async (signal) => {
-      const { stdout } = await exec(
-        process.child.spawnfile,
-        [
-          "auth",
-          "session",
-          "issue",
-          "--base-dir",
-          baseDir,
-          "--token-only",
-          // T3 update RPCs require environment:maintain. Pe never issues that scope.
-          "--scope",
-          "orchestration:read",
-          "--scope",
-          "orchestration:operate",
-          "--scope",
-          "settings:write",
-          "--scope",
-          "providers:manage",
-        ],
-        {
-          env: { ...process.env, OPENAI_API_KEY: undefined, ANTHROPIC_API_KEY: undefined },
-          signal,
-          timeout: 12_000,
-          windowsHide: true,
-        },
-      );
-      return stdout.trim();
-    },
-    catch: () =>
-      new SidecarFailure({ operation: "authenticate", cause: "T3 session issue failed" }),
-  }).pipe(
-    Effect.flatMap(decodeBearer),
-    Effect.mapError(
-      () =>
-        new SidecarFailure({ operation: "authenticate", cause: "No T3 session bearer was issued" }),
+    }).pipe(Effect.timeout("2 seconds"));
+    let exitLogged = false;
+    const reportExit = (child: ChildProcess) =>
+      Effect.suspend(() => {
+        if (exitLogged) return Effect.void;
+        exitLogged = true;
+        return engineDiagnostics.event("sidecar", {
+          act: "exit",
+          version: t3Version,
+          pid: child.pid,
+          outcome: child.pid === undefined ? "spawn-failed" : exited(child) ? "exited" : "unknown",
+          exitCode: child.exitCode,
+          signal: child.signalCode,
+        });
+      });
+    const process = yield* Effect.acquireRelease(
+      Effect.try({
+        try: () => launch(baseDir, port, extraEnv),
+        catch: (cause) => new SidecarFailure({ operation: "launch", cause }),
+      }),
+      (process) =>
+        Effect.tryPromise({
+          try: () => stop(process),
+          catch: (cause) => new SidecarFailure({ operation: "stop", cause }),
+        }).pipe(Effect.ensuring(reportExit(process.child)), Effect.orDie),
+    );
+    yield* Effect.forkScoped(
+      Effect.promise(() => process.finished).pipe(Effect.andThen(reportExit(process.child))),
+    );
+    const origin = `http://${loopback}:${port}`;
+    yield* Effect.tryPromise({
+      try: (signal) => ready(origin, process, signal),
+      catch: (cause) => new SidecarFailure({ operation: "ready", cause }),
+    }).pipe(Effect.timeout("120 seconds"));
+    const bearer = yield* Effect.tryPromise({
+      try: async (signal) => {
+        const { stdout } = await exec(
+          process.child.spawnfile,
+          [
+            "auth",
+            "session",
+            "issue",
+            "--base-dir",
+            baseDir,
+            "--token-only",
+            // T3 update RPCs require environment:maintain. Pe never issues that scope.
+            "--scope",
+            "orchestration:read",
+            "--scope",
+            "orchestration:operate",
+            "--scope",
+            "settings:write",
+            "--scope",
+            "providers:manage",
+          ],
+          {
+            env: { ...process.env, OPENAI_API_KEY: undefined, ANTHROPIC_API_KEY: undefined },
+            signal,
+            timeout: 12_000,
+            windowsHide: true,
+          },
+        );
+        return stdout.trim();
+      },
+      catch: () =>
+        new SidecarFailure({ operation: "authenticate", cause: "T3 session issue failed" }),
+    }).pipe(
+      Effect.flatMap(decodeBearer),
+      Effect.mapError(
+        () =>
+          new SidecarFailure({
+            operation: "authenticate",
+            cause: "No T3 session bearer was issued",
+          }),
+      ),
+    );
+    yield* engineDiagnostics.event("sidecar", {
+      act: "start",
+      version: t3Version,
+      pid: process.child.pid,
+      outcome: "ready",
+    });
+    return { origin, bearer, pid: process.child.pid };
+  },
+  (effect) =>
+    effect.pipe(
+      Effect.tapError((error) =>
+        engineDiagnostics.event("sidecar", {
+          act: "start",
+          version: t3Version,
+          outcome: "failed",
+          cause: error instanceof SidecarFailure ? error.operation : "timeout",
+        }),
+      ),
     ),
-  );
-  return { origin, bearer, pid: process.child.pid };
-});
+);

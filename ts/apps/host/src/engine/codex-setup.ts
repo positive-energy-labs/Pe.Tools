@@ -4,6 +4,7 @@ import type { ProviderInstallation } from "@pe/agent-contracts/agent-settings";
 import { Cause, Effect, Fiber, FileSystem, Option, Schema, Stream, type Semaphore } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { ProviderRuntime } from "./provider-wire.ts";
+import { engineDiagnostics } from "./diagnostic.ts";
 
 const version = /^\d+\.\d+\.\d+$/;
 const activeVersion = Schema.fromJsonString(
@@ -107,6 +108,7 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
   const scope = yield* Effect.scope;
   const fs = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const diagnostics = runtime.diagnostics ?? engineDiagnostics;
   let binary = initial;
   let installation: ProviderInstallation | undefined;
   let installFiber: Fiber.Fiber<void> | undefined;
@@ -228,6 +230,23 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
                     ? "The Codex download failed checksum verification."
                     : `${installation?.message ?? "Installing Codex."} Installation did not finish.`,
               };
+            }),
+          ),
+          Effect.onExit((exit) =>
+            diagnostics.event("setup-operation", {
+              act: act.kind,
+              setupId: instanceId,
+              operationId: state.operationId,
+              outcome: installation?.phase,
+              version: installation?.installedVersion,
+              cause:
+                exit._tag === "Failure" && !Cause.hasInterruptsOnly(exit.cause)
+                  ? Option.match(Cause.findErrorOption(exit.cause), {
+                      onNone: () => "unexpected",
+                      onSome: (error) =>
+                        error instanceof CodexSetupFailed ? error.problem : "unavailable",
+                    })
+                  : undefined,
             }),
           ),
           Effect.ignore,
