@@ -80,6 +80,16 @@ test("a Page load is minted for the person's app frame and for no one else", asy
       body: JSON.stringify({ type: "carriage", n: 1 }),
     });
     expect(appended.status).toBe(201);
+    // Its lookups cross from its own paths: the catalogue (on its load's document) and act outcomes.
+    const opaque = { origin: OPAQUE_ORIGIN, ...serviceHeaders() };
+    for (const path of ["find?query=duct", "actions?id=none"]) {
+      const loaded = await fetch(`${host.base}/pages/carriage/${path}`, {
+        headers: { ...opaque, [PAGE_LOAD_HEADER]: load! },
+      });
+      expect([path, loaded.status, typeof (await loaded.json())]).toEqual([path, 200, "object"]);
+      const bare = await fetch(`${host.base}/pages/carriage/${path}`, { headers: opaque });
+      expect([path, bare.status]).toEqual([path, 403]);
+    }
   } finally {
     await host.close();
   }
