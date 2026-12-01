@@ -1615,3 +1615,195 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
 });
 
 test("picker keeps the saved default and locks the started chat's lane", pickerJourney);
+
+/**
+ * Every link in a Pea message resolves before it draws (field 0.7.36): a delegated child opens
+ * through the chat navigator, a Page as a Page Place, an external site away from the app, and a
+ * scratch file or malformed target stays copyable text that cannot take the window anywhere.
+ */
+async function linkJourney() {
+  const {
+    CONVERSATION_WORK_ARTIFACT_DIR: dir,
+    WEB_BASE_URL: base,
+    CDP_PORT,
+    CDP_TARGET,
+  } = process.env;
+  if (!dir || !base || !CDP_PORT || !CDP_TARGET)
+    throw Error("PRECONDITION: use the owned conversation-work launcher");
+  const seed = JSON.parse(await readFile(join(dir, "seed.json"), "utf8"));
+  const p = await connect(Number(CDP_PORT), CDP_TARGET);
+  const transcript = "[data-chat-transcript]";
+  const message = 'textarea[aria-label="Message"],input[aria-label="Message"]';
+  const composerVisible = () =>
+    p.read<boolean>(`[...document.querySelectorAll(${JSON.stringify(message)})].some(${visible})`);
+  const reveal = async () => {
+    await p.until(
+      async () =>
+        (await composerVisible()) ||
+        (await p.has(/^Expand chat$/i)) ||
+        (await p.has(/^Expand pea$/i)),
+      "the browser finishes loading the Pea controls",
+      60_000,
+    );
+    if (!(await composerVisible()) && (await p.has(/^Expand pea$/i)))
+      await p.click(/^Expand pea$/i);
+    if (!(await composerVisible()) && (await p.has(/^Expand chat$/i)))
+      await p.click(/^Expand chat$/i, undefined, composerVisible);
+  };
+  const thread = async () => new URL(await p.url()).searchParams.get("thread");
+  const back = async () => {
+    const history = await p.send("Page.getNavigationHistory");
+    await p.send("Page.navigateToHistoryEntry", {
+      entryId: history.entries[history.currentIndex - 1].id,
+    });
+  };
+  const documents: string[] = [];
+  const unsubscribe = p.onEvent((event) => {
+    if (event.method === "Network.requestWillBeSent" && event.params?.type === "Document")
+      documents.push(event.params.request.url);
+  });
+  // The anchors and copyable texts the parent's message drew, as the eye and a click see them.
+  const drawn = () =>
+    p.evaluate((root) => {
+      const box = document.querySelector(root);
+      return {
+        anchors: [...(box?.querySelectorAll("a") ?? [])].map((a) => ({
+          text: a.textContent?.trim(),
+          href: a.getAttribute("href"),
+          target: a.getAttribute("target"),
+        })),
+        copyable: [...(box?.querySelectorAll('code[role="button"]') ?? [])].map((c) =>
+          c.textContent?.trim(),
+        ),
+      };
+    }, transcript);
+  const clickCopyable = async (text: string) => {
+    await p.evaluate(
+      ([root, want]) => {
+        for (const e of document.querySelectorAll("[data-e2e-copy]"))
+          e.removeAttribute("data-e2e-copy");
+        [...document.querySelectorAll(`${root} code[role="button"]`)]
+          .find((c) => c.textContent?.trim() === want)
+          ?.setAttribute("data-e2e-copy", "");
+      },
+      [transcript, text] as const,
+    );
+    await p.clickAt("[data-e2e-copy]");
+  };
+  const file =
+    "C:/Users/fixture/AppData/Local/Positive Energy/Pe.Tools/scratch/tool-output/pe_read-fixture.json";
+  try {
+    await p.open(new URL(seed.workUrl, base).href);
+    await reveal();
+    await p.clickAt(message);
+    await p.type("link-kinds");
+    await p.click(/^send$/i);
+    await p.until(
+      async () => (await p.textOf(transcript)).includes("Child audit"),
+      "the parent's message draws its links",
+      60_000,
+    );
+    const parent = await thread();
+    expect(parent).toBeTruthy();
+    const origin = await p.evaluate(() => performance.timeOrigin);
+    const links = await drawn();
+    await writeFile(join(dir, "links-drawn.json"), JSON.stringify(links, null, 2));
+    await p.dump(dir, "links-parent-wide");
+    // The field fault, kept as evidence if it returns: a file path drawn as a link is followed.
+    if (links.anchors.some((a) => a.text === "pe_read-fixture.json")) {
+      await p.click(/^pe_read-fixture\.json$/, transcript);
+      await wait(2_000);
+      await p.dump(dir, "links-file-anchor-followed");
+      throw Error(`A file path drew as a link; following it went to ${await p.url()}`);
+    }
+    const child = links.anchors.find((a) => a.text === "Child audit");
+    expect(child?.href).toMatch(/^\/pea\?thread=/);
+    const childRef = new URL(child!.href!, base).searchParams.get("thread")!;
+    expect(links.anchors).toContainEqual({
+      text: "External reference",
+      href: "https://example.invalid/reference",
+      target: "_blank",
+    });
+    expect(links.anchors.map((a) => a.text)).not.toContain("pe_read-fixture.json");
+    expect(links.anchors.map((a) => a.text)).not.toContain("Malformed thread");
+    expect(links.copyable).toEqual([file, "t3-thread://v2/env-only"]);
+
+    for (const width of [1366, 388]) {
+      if (width !== 1366) {
+        await p.send("Emulation.setDeviceMetricsOverride", {
+          width,
+          height: 900,
+          mobile: false,
+          deviceScaleFactor: 1,
+        });
+        await p.until(() => p.read<boolean>(`innerWidth === ${width}`), `${width}px viewport`);
+        await reveal();
+      }
+      // A file path and a malformed target are text: clicking them copies, the window stays.
+      const before = await p.url();
+      for (const text of [file, "t3-thread://v2/env-only"]) {
+        await clickCopyable(text);
+        await wait(500);
+        expect(await p.url()).toBe(before);
+      }
+      // The child opens through the chat navigator, in this window, and Back returns to the parent.
+      await p.click(/^Child audit$/, transcript);
+      await p.until(async () => (await thread()) === childRef, "the child chat is selected");
+      await p.until(
+        async () => (await p.textOf(transcript)).includes("Say PEA_FIXTURE"),
+        "the child's transcript draws",
+        30_000,
+      );
+      await p.dump(dir, `links-child-${width}`);
+      await back();
+      await p.until(async () => (await thread()) === parent, "Back returns to the parent");
+      await p.until(
+        async () => (await p.textOf(transcript)).includes("Child audit"),
+        "the parent's transcript draws again",
+      );
+      // A Page link opens its Page Place; Back returns to the parent chat on its route.
+      await p.click(/^Readiness Page$/, transcript);
+      await p.until(
+        () =>
+          p.evaluate(() =>
+            Boolean(
+              document.querySelector('iframe[title="Page chadds-duct-readiness"]')?.getClientRects()
+                .length,
+            ),
+          ),
+        "the Page frame is visible",
+        30_000,
+      );
+      expect(new URL(await p.url()).pathname).toBe("/page");
+      expect(await thread()).toBe(parent);
+      await p.dump(dir, `links-page-${width}`);
+      await back();
+      await p.until(async () => (await p.url()) === before, "Back returns from the Page");
+      await reveal();
+      // An external site opens in its own tab; this window keeps the app.
+      const targets = async () =>
+        ((await p.send("Target.getTargets")).targetInfos as { targetId: string; url: string }[])
+          .filter((t) => t.url.startsWith("https://example.invalid/"))
+          .map((t) => t.targetId);
+      await p.click(/^External reference$/, transcript);
+      const opened = await p.until(
+        async () => (await targets()).at(0),
+        "the external link opens a tab of its own",
+      );
+      await p.send("Target.closeTarget", { targetId: opened });
+      expect(await p.url()).toBe(before);
+    }
+    expect(await p.evaluate(() => performance.timeOrigin)).toBe(origin);
+    expect(documents.filter((url) => new URL(url).pathname.startsWith("/C:"))).toEqual([]);
+    await p.send("Emulation.clearDeviceMetricsOverride");
+  } catch (error) {
+    await p.dump(dir, "links-failure").catch(() => {});
+    await writeFile(join(dir, "links-documents.json"), JSON.stringify(documents, null, 2));
+    throw error;
+  } finally {
+    unsubscribe();
+    await p.close();
+  }
+}
+
+test("every link in a Pea message resolves before it draws", linkJourney);
