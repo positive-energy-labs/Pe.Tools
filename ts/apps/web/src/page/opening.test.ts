@@ -25,3 +25,16 @@ test.each([
 ] as const)("a Page %s with %i open opens on %s", (slug, count, expected) => {
   expect(pageOpening(slug, catalog, open.slice(0, count))).toBe(expected);
 });
+
+// Review 2, unconfirmed 3: until the catalogue arrives a Page's need is unknown, and unknown must
+// not read as "none". A workbench link or Pea's open that lands first still records the sole document.
+test.each([
+  [0, undefined],
+  [1, "a"],
+  [2, undefined],
+] as const)(
+  "a Page opened before the catalogue arrives, with %i open, opens on %s",
+  (count, expected) => {
+    expect(pageOpening("report", undefined, open.slice(0, count))).toBe(expected);
+  },
+);

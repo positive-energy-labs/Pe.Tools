@@ -24,7 +24,11 @@ test("a Page frames its address sandboxed and reloads on a new target", () => {
   const props = { slug: "report", query: { scope: "all" }, fragment: "airflow" };
   const { rerender } = render(<PageFrame {...props} target="chadds" />);
   const first = screen.getByTitle("Page report") as HTMLIFrameElement;
-  expect(first.getAttribute("src")).toBe("/pages/report/?scope=all&target=chadds#airflow");
+  // The frame names this tab's runtime owner, so the person's navigation mints the Page's load
+  // (ADR 0062 rule 7): a navigation sends no header.
+  expect(first.getAttribute("src")).toBe(
+    `/pages/report/?scope=all&target=chadds&peRuntimeService=${import.meta.env.PE_RUNTIME_SERVICE}#airflow`,
+  );
   expect(first.getAttribute("sandbox")).not.toContain("allow-same-origin");
   rerender(<PageFrame {...props} target="snowdon" />);
   const second = screen.getByTitle("Page report") as HTMLIFrameElement;
