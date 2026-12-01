@@ -62,15 +62,6 @@ export function workHint(work: ThreadWork, title: string): string {
   ].join(" · ");
 }
 
-/** The sidebar's one quiet line when discovery was partial; null when it was whole. */
-export const partialWork = (snapshot: ThreadWorkSnapshot | null) =>
-  snapshot && (snapshot.truncated || snapshot.observations.length)
-    ? {
-        line: snapshot.truncated ? "Work list cut short" : "Some work is unavailable",
-        hint: snapshot.observations.join(" · ") || "The list reached its display limit.",
-      }
-    : null;
-
 /** A Work on a closed document resumes its retained or reconnect state, never the live session:
  *  Address Work answers its durable `url` even closed; unknown or unreadable Work answers `url:
  *  null` and a truthful `reason`. A refusal (404 for an unknown id) is that reason too, so the

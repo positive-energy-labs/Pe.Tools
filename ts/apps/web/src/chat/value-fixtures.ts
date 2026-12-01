@@ -5,7 +5,7 @@ export const contextFixtures = Object.fromEntries(
   Object.entries(CHAT_SEEDS).map(([name, seed]) => [
     name,
     () => ({
-      data: { machine: seed.readings.machine, capabilities: seed.readings.capabilities },
+      data: { capabilities: seed.readings.capabilities },
       coverage: { requested: [], covered: [], refused: [], unknown: [] },
     }),
   ]),

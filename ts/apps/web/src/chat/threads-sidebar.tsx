@@ -15,13 +15,13 @@ import { useShellNavigation } from "#/shell/kernel-root";
 import {
   documentsLabel,
   leadWork,
-  partialWork,
   resumeWork,
   useThreadWorks,
   workHint,
 } from "#/workbench/thread-work";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
-import { Ellipsis } from "lucide-react";
+import { StepMark } from "@pe/kit/lang/outcome";
+import { ProviderMark } from "#/components/lang/provider-mark";
+import { Ellipsis, Hand } from "lucide-react";
 import { SessionActions, type SessionActionTarget } from "./session-actions";
 
 const rosterKey = (row: SessionRow) => row.ref;
@@ -36,6 +36,45 @@ const working = (phase: SessionRow["phase"]) =>
 const needsAttention = (row: SessionRow) =>
   working(row.phase) || row.phase === "waiting" || row.phase === "failed";
 
+/** A row's state as one mark in the lead, the app rail's lamp vocabulary: working spins, waiting
+ *  asks, failed warns, an unseen finish is a receipt. A seen, idle chat is calm and draws nothing.
+ *  The words are for assistive tech and the hover; the row never prints a status word. */
+function rowState(row: SessionRow) {
+  if (working(row.phase)) return { says: "Working", mark: <StepMark state="busy" /> };
+  if (row.phase === "waiting")
+    return {
+      says: "Waiting for you",
+      mark: <Hand aria-hidden data-tone="caution" className="size-[11px]" />,
+    };
+  if (row.phase === "failed")
+    return { says: "Stopped with a problem", mark: <StepMark state="error" /> };
+  if (row.unread) return { says: "Finished, not yet opened", mark: <StepMark state="receipt" /> };
+  return null;
+}
+
+const STAMP = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+/** Compact age for the row's trail: now, 5m, 3h, 2d. The hover carries the exact stamp. */
+function age(at: SessionRow["updatedAt"], now: number) {
+  const minutes = Math.max(0, Math.floor((now - DateTime.toEpochMillis(at)) / 60_000));
+  return minutes < 1
+    ? "now"
+    : minutes < 60
+      ? `${minutes}m`
+      : minutes < 1440
+        ? `${Math.floor(minutes / 60)}h`
+        : `${Math.floor(minutes / 1440)}d`;
+}
+
+/** Re-render once a minute so ages stay true between roster changes. */
+function useMinute() {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
 type ThreadPage = Pick<ChatHandle["page"], "query"> & {
   read(): Pick<ReturnType<ChatHandle["page"]["read"]>, "threadSearch" | "threadSort">;
 };
@@ -43,7 +82,6 @@ type ThreadPage = Pick<ChatHandle["page"], "query"> & {
 export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
   const { rows, reading, remote } = useSessionRoster();
   const works = useThreadWorks();
-  const partial = partialWork(works.snapshot);
   const navigation = useShellNavigation();
   const [refusals, setRefusals] = useState(new Map<SessionRef, string>());
   const rowWork = (row: SessionRow): Partial<ListRowParts> => {
@@ -125,11 +163,6 @@ export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
           onChange: (threadSearch, threadSort) => ctx.page.query({ threadSearch, threadSort }),
         }}
       />
-      {partial ? (
-        <TooltipHint content={partial.hint}>
-          <span role="status">{partial.line}</span>
-        </TooltipHint>
-      ) : null}
     </>
   );
 }
@@ -150,6 +183,7 @@ export function SessionList({
   persist?: Parameters<typeof useList<SessionRow, "recent" | "title">>[0]["persist"];
 }) {
   const [target, setTarget] = useState<SessionActionTarget>();
+  const now = useMinute();
   const listed = useMemo(
     () =>
       rows.filter(({ parent, kind }) => !parent || (kind !== "delegated" && kind !== "subagent")),
@@ -213,32 +247,51 @@ export function SessionList({
         list={list}
         aria-label="Threads"
         search="always"
-        row={(row) => ({
-          label: row.title,
-          aside: row.archived
-            ? "archived"
-            : row.kind === "thread"
-              ? row.phase
-              : `${row.kind} · ${row.phase}`,
-          ...rowWork?.(row),
-          ...(canOrganize
-            ? {
-                onContextMenu: (event) => {
-                  event.preventDefault();
-                  setTarget({ session: row.ref, anchor: event.currentTarget });
-                },
-                actions: (
-                  <Button
-                    label={`Actions for ${row.title}`}
-                    icon={Ellipsis}
-                    onClick={(event) => {
-                      setTarget({ session: row.ref, anchor: event.currentTarget });
-                    }}
-                  />
-                ),
-              }
-            : {}),
-        })}
+        row={(row) => {
+          const state = rowState(row);
+          return {
+            label: row.title,
+            // The kind is identity, not state; archived rows sit in their own group.
+            ...(row.kind === "thread" ? {} : { aside: row.kind }),
+            title: [row.title, state?.says, STAMP.format(DateTime.toDate(row.updatedAt))]
+              .filter(Boolean)
+              .join(" · "),
+            failed: row.phase === "failed",
+            // The lead always holds its place, so a row that settles moves nothing beside it.
+            lead: (
+              <span
+                className="inline-flex size-[1.2em] items-center justify-center"
+                {...(state ? { role: "img", "aria-label": state.says } : {})}
+              >
+                {state?.mark}
+              </span>
+            ),
+            meta: (
+              <span className="inline-flex items-center gap-1.5">
+                <time dateTime={DateTime.formatIso(row.updatedAt)}>{age(row.updatedAt, now)}</time>
+                {row.engine ? <ProviderMark harness={row.engine} aria-hidden /> : null}
+              </span>
+            ),
+            ...rowWork?.(row),
+            ...(canOrganize
+              ? {
+                  onContextMenu: (event) => {
+                    event.preventDefault();
+                    setTarget({ session: row.ref, anchor: event.currentTarget });
+                  },
+                  actions: (
+                    <Button
+                      label={`Actions for ${row.title}`}
+                      icon={Ellipsis}
+                      onClick={(event) => {
+                        setTarget({ session: row.ref, anchor: event.currentTarget });
+                      }}
+                    />
+                  ),
+                }
+              : {}),
+          };
+        }}
         empty={{ message: "No sessions here", exit: "Clear your search or start a new thread" }}
       />
       <SessionActions

@@ -53,6 +53,7 @@ export const PeContext = Schema.Struct({
 export type PeContext = typeof PeContext.Type;
 
 const SessionKind = Schema.Literals(["thread", "fork", "delegated", "subagent"]);
+export const LaneEngine = Schema.Literals(["codex", "claude"]);
 
 export const SessionRow = Schema.Struct({
   ref: SessionRef,
@@ -62,6 +63,10 @@ export const SessionRow = Schema.Struct({
   kind: SessionKind,
   phase: Phase,
   updatedAt: DateTime,
+  /** The engine that runs the chat; absent when its setup is unknown to this host. */
+  engine: optional(LaneEngine),
+  /** Its latest run finished after the person last opened it (the engine's own rule). */
+  unread: Schema.Boolean,
   archived: Schema.Boolean,
   pinned: Schema.Boolean,
   shelf: Schema.Literals(["active", "snoozed", "settled"]),
@@ -90,7 +95,10 @@ export const Item = Schema.Union([
     kind: Schema.Literal("tool"),
     ...itemBase,
     call: CallRef,
+    /** The tool's own name, without the engine's server prefix: what code compares. */
     name: Schema.String,
+    /** What a person reads for the call. The host's tool projection is its one source. */
+    label: Schema.String,
     title: Schema.String,
     phase: Schema.Literals(["running", "done", "failed"]),
     input: optional(Schema.Unknown),
@@ -166,7 +174,6 @@ export const LaneAct = Schema.Literals([
   "check-again",
 ]);
 export type LaneAct = typeof LaneAct.Type;
-export const LaneEngine = Schema.Literals(["codex", "claude"]);
 export const LaneNeed = Schema.Literals([
   "not-installed",
   "not-signed-in",
@@ -373,6 +380,8 @@ export const RosterAct = Schema.Union([
     title: Schema.Trimmed.check(Schema.isMinLength(1)),
   }),
   Schema.Struct({ kind: Schema.Literal("regenerateTitle") }),
+  /** The person is looking at it now: its finished work is read. */
+  Schema.Struct({ kind: Schema.Literal("visit") }),
   Schema.Struct({ kind: Schema.Literal("autoSettle"), enabled: Schema.Boolean }),
   Schema.Struct({ kind: Schema.Literal("archive") }),
   Schema.Struct({ kind: Schema.Literal("restore") }),

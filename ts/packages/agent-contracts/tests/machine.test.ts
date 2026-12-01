@@ -106,10 +106,9 @@ test("Chat validates Machine evidence inside its capability catalog through the 
     diagnostics: [],
     capabilities: [],
   };
-  expect(chatValue.safeParse({ machine: value, capabilities }).success).toBe(true);
+  expect(chatValue.safeParse({ capabilities }).success).toBe(true);
   expect(
     chatValue.safeParse({
-      machine: value,
       capabilities: {
         ...capabilities,
         machine: { ...value, update: { ...value.update, automatic: "yes" } },

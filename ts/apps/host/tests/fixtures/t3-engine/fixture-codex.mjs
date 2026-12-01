@@ -401,6 +401,28 @@ for await (const line of createInterface({ input: process.stdin })) {
                             ? "[See the readiness breakdown](/pages/chadds-duct-readiness/)\n\n[See the detail](/pages/chadds-duct-detail/?scope=all#airflow)\n\n[External reference](https://example.invalid/reference)"
                             : "PEA_FIXTURE";
           if (activeTurns.get(threadId)?.id !== turn.id) return;
+          // Tool rows as the engine names them (`server.tool`): Pea's own, the engine's, a stranger's.
+          if (hasCommand("fixture-tool-rows"))
+            for (const [server, tool] of [
+              ["pea", "pe_find"],
+              ["t3-code", "t3_thread_read"],
+              ["t3-code", "html_render"],
+              ["acme-tools", "sync_sheet_index"],
+            ]) {
+              const call = { id: randomUUID(), type: "mcpToolCall", server, tool, arguments: {} };
+              notify(threadId, "item/started", {
+                turnId: turn.id,
+                item: { ...call, status: "inProgress" },
+              });
+              notify(threadId, "item/completed", {
+                turnId: turn.id,
+                item: {
+                  ...call,
+                  status: "completed",
+                  result: { content: [{ type: "text", text: "ok" }] },
+                },
+              });
+            }
           const itemId = randomUUID();
           const item = { id: itemId, type: "agentMessage", text: "", phase: null };
           notify(threadId, "item/started", { turnId: turn.id, item });

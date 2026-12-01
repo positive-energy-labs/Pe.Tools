@@ -15,7 +15,8 @@ const doc = {
 const skill = { ...doc, key: "skill:x", kind: "skill", title: "x" } as unknown as Mention;
 const call = (images: string[], target?: string): ToolCall => ({
   id: "c",
-  title: "capture_view",
+  name: "capture_view",
+  label: "Capture a view",
   args: {},
   images,
   target,

@@ -7,7 +7,7 @@ import { useDeskDoor } from "#/shell/desk";
 import { useShellNavigation } from "#/shell/kernel-root";
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { ArrowUp, Paperclip, Square } from "lucide-react";
-import { documentKeySchema, type Machine } from "@pe/agent-contracts";
+import { documentKeySchema } from "@pe/agent-contracts";
 import { type SessionRef, type SessionView } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
 import { ShedWords } from "@pe/kit/lang/shed-words";
@@ -31,7 +31,8 @@ import {
 import { laneTitle } from "#/host/agent-lanes";
 import { DocumentProposalHead } from "./proposal-head";
 import { useComposerMentions } from "./composer-mentions";
-import { chatReading, type ChatReadingHandle } from "./owner-ports";
+import { type ChatReadingHandle } from "./owner-ports";
+import { useMachine } from "#/machine/use-machine";
 import { previousOf } from "#/host/resource-state";
 import { useFileIntake } from "./use-attachments";
 import { dropMention, withText } from "./use-mentions";
@@ -77,7 +78,7 @@ export function ComposerDrawing({
   const viewerKey = documentKeySchema.safeParse(
     new URLSearchParams(window.location.search).get("target"),
   ).data;
-  const machine = previousOf(chatReading<Machine>(handle, "machine"));
+  const machine = previousOf(useMachine().reading);
   const viewerTitles = new Set(
     viewerKey
       ? machine?.revit.sessions

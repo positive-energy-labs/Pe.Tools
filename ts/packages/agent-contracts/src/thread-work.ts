@@ -25,12 +25,10 @@ export const threadWorkSchema = z.strictObject({
 });
 export type ThreadWork = z.infer<typeof threadWorkSchema>;
 
-/** One batch serves the sidebar; unavailable or bounded discovery stays explicit. */
+/** One batch serves the sidebar's Work lines. */
 export const threadWorkSnapshotSchema = z.strictObject({
   observedAt: z.iso.datetime(),
   threads: z.array(threadWorkSchema),
-  observations: z.array(z.string()),
-  truncated: z.boolean(),
 });
 export type ThreadWorkSnapshot = z.infer<typeof threadWorkSnapshotSchema>;
 

@@ -30,7 +30,6 @@ export async function readThreadWork(
   workspace: RouteWorkspace,
   sources?: NavigationSources,
 ): Promise<ThreadWorkSnapshot> {
-  const observations: string[] = [];
   const [workResult, contextResult, documentResult] = await Promise.allSettled([
     workspace.instances(),
     Promise.resolve().then(() => sources?.contexts?.() ?? null),
@@ -39,29 +38,8 @@ export async function readThreadWork(
   const census = workResult.status === "fulfilled" ? workResult.value : null;
   const contexts = contextResult.status === "fulfilled" ? contextResult.value : null;
   const documents = documentResult.status === "fulfilled" ? documentResult.value : null;
-  if (!contexts) observations.push("Remembered thread connections are unavailable.");
-  if (!census?.available) observations.push("Persisted Work discovery is unavailable.");
-  if (census?.unindexed)
-    observations.push(`${census.unindexed} stored Work files have no discoverable identity.`);
-  const unreadable =
-    (census?.unreadable ?? 0) + (census?.works.filter((w) => w.state !== "ready").length ?? 0);
-  if (unreadable)
-    observations.push(
-      `${unreadable} saved Work records could not be inspected; they were left unchanged.`,
-    );
-  if (!documents) observations.push("Current document availability is unknown.");
-  if (contexts?.some(({ context }) => context?.documents.some((doc) => doc.name === null)))
-    observations.push(
-      "Some older document connections have no remembered name; their conversation titles are retained.",
-    );
-  if (contexts?.some(({ context }) => context === null))
-    observations.push(
-      "Some remembered thread connections could not be read; they were left unchanged.",
-    );
   const snapshot: ThreadWorkSnapshot = {
     observedAt: new Date().toISOString(),
-    observations,
-    truncated: Boolean(census?.truncated || (contexts?.length ?? 0) > 200),
     threads: (contexts ?? []).slice(0, 200).map(({ threadId, context }) => ({
       threadId,
       ...(context?.works.at(-1) ? { place: context.works.at(-1)!.key.route } : {}),
@@ -102,17 +80,10 @@ export async function readThreadWork(
   let remaining = READING_MAX_FRAME_BYTES - 8192;
   snapshot.threads = snapshot.threads.filter((thread) => {
     const bytes = Buffer.byteLength(JSON.stringify(thread));
-    if (bytes > remaining) {
-      snapshot.truncated = true;
-      return false;
-    }
+    if (bytes > remaining) return false;
     remaining -= bytes;
     return true;
   });
-  if (snapshot.truncated)
-    observations.push(
-      "This is a bounded Work snapshot; additional stored items were not included.",
-    );
   return snapshot;
 }
 

@@ -19,6 +19,7 @@ import {
   SessionRef,
   resolveLaneChoice,
   laneNeedAct,
+  sessionLaneEngine,
   type AgentHandle,
   type LaneId,
   type LaneIdentity,
@@ -240,7 +241,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   let archiveSequence = -1;
   let rosterReady = false;
   let cancelWake: (() => void) | undefined;
-  const roster = () => sessionRows(threads, clock.currentTimeMillisUnsafe());
+  // Rows are read only once the handle is built, after `sessionLane` below is defined.
+  const roster = () =>
+    sessionRows(threads, clock.currentTimeMillisUnsafe(), (id) =>
+      sessionLaneEngine(sessionLane(id)),
+    );
   const broadcast = () => {
     for (const update of parentTitleObservers) update();
     cancelWake?.();
@@ -348,6 +353,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           return { type: "thread.metadata.update", title: act.title };
         case "regenerateTitle":
           return { type: "thread.metadata.update", regenerateTitle: true };
+        case "visit":
+          return {
+            type: "thread.visit",
+            visitedAt: DateTime.formatIso(DateTime.makeUnsafe(clock.currentTimeMillisUnsafe())),
+          };
         case "autoSettle":
           return { type: "thread.auto-settle.set", enabled: act.enabled };
         case "archive":

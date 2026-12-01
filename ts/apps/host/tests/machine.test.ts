@@ -4,7 +4,12 @@ import {
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { testJournal } from "./effect-test.ts";
 import { expect, test, vi } from "vite-plus/test";
-import { chatValue, discoveryMachine, type ActionReceipt, type Machine } from "@pe/agent-contracts";
+import {
+  discoveryMachine,
+  discoveryMachineSchema,
+  type ActionReceipt,
+  type Machine,
+} from "@pe/agent-contracts";
 import type {
   ControlledPending,
   DocListResult,
@@ -478,7 +483,7 @@ test("a keyed SDK census survives the chat machine decoder", async () => {
   const sources = machineSources(testJournal(), undefined, fixture().sources.update);
   try {
     const [row] = await settle(sources.sessions());
-    const decoded = chatValue.shape.machine.parse(
+    const decoded = discoveryMachineSchema.parse(
       discoveryMachine({
         ...seed,
         revit: { ...seed.revit, sessions: [{ ...session, row: row! }] },

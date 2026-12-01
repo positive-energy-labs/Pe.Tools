@@ -122,7 +122,11 @@ effectTest("a snoozed shelf wakes on new requests, child approvals and fresh fai
       pendingRuntimeRequest: { id: "approval", kind: "approval", createdAt: fresh },
     };
     const project = (thread: typeof base, related: readonly (typeof base)[] = []) =>
-      sessionRows(new Map([thread, ...related].map((row) => [row.id, row])), 12_000)[0]?.shelf;
+      sessionRows(
+        new Map([thread, ...related].map((row) => [row.id, row])),
+        12_000,
+        () => undefined,
+      )[0]?.shelf;
     expect(project({ ...waiting, pendingRuntimeRequest: oldQuestion })).toBe("snoozed");
     expect(
       project({ ...waiting, pendingRuntimeRequest: { ...oldQuestion, createdAt: fresh } }),

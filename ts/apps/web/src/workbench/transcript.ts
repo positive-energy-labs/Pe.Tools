@@ -12,7 +12,10 @@ type ToolOutcome = { result?: unknown } & (
 
 export type ToolCall = {
   id: string;
-  title: string;
+  /** The tool's own name: what code compares (`pe_do`, `diagram`). */
+  name: string;
+  /** What a person reads, from the host's one tool mapping. */
+  label: string;
   args: unknown;
   target?: string;
   /** Display caption from the session item. */
@@ -75,14 +78,15 @@ function itemParts(item: Item): ChatPart[] {
       const result = toolValue(item.output);
       const outcome: ToolOutcome =
         item.phase === "failed"
-          ? { status: "failed", error: typeof result === "string" ? result : item.title, result }
+          ? { status: "failed", error: typeof result === "string" ? result : item.label, result }
           : { status: item.phase === "done" ? "completed" : "in_progress", result };
       return [
         {
           type: "tool-call",
           call: {
             id: item.call,
-            title: item.name,
+            name: item.name,
+            label: item.label,
             caption: item.title,
             args: item.input,
             target: toolTarget(item.input),

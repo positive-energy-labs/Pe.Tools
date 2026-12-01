@@ -66,7 +66,11 @@ const effectiveSnooze = (thread: ShellThread, now: number) => {
 };
 
 // T3's sidebar also wakes a parent when a local side chat or subagent needs the person.
-export function sessionRows(threads: ReadonlyMap<SessionRef, ShellThread>, now: number) {
+export function sessionRows(
+  threads: ReadonlyMap<SessionRef, ShellThread>,
+  now: number,
+  engineOf: (instanceId: string) => SessionRow["engine"],
+) {
   const parentsWithRequests = new Set<SessionRef>();
   for (const child of threads.values()) {
     const request = child.pendingRuntimeRequest;
@@ -102,6 +106,7 @@ export function sessionRows(threads: ReadonlyMap<SessionRef, ShellThread>, now: 
     sessionRow(
       thread,
       parentsWithRequests.has(thread.id) ? undefined : effectiveSnooze(thread, now),
+      engineOf(thread.modelSelection.instanceId),
     ),
   );
 }
@@ -109,7 +114,19 @@ export function sessionRows(threads: ReadonlyMap<SessionRef, ShellThread>, now: 
 const sessionKind = (thread: Thread): SessionRow["kind"] =>
   thread.delegatedFrom ? "delegated" : (thread.lineage.relationshipToParent ?? "thread");
 
-const sessionRow = (thread: ShellThread, snoozedUntil: DateTime.Utc | undefined): SessionRow => {
+// T3 v0.1.13's sidebar rule: a finished run is unread once it lands after the person's last
+// visit; a chat never visited is not unread, and a stop the person asked for is not news.
+const unread = ({ status, latestRunCompletedAt: done, lastVisitedAt: seen }: ShellThread) =>
+  (status === "completed" || status === "failed") &&
+  !!done &&
+  !!seen &&
+  DateTime.isGreaterThan(done, seen);
+
+const sessionRow = (
+  thread: ShellThread,
+  snoozedUntil: DateTime.Utc | undefined,
+  engine: SessionRow["engine"],
+): SessionRow => {
   const runtime = thread.activityRunStatus ?? thread.status;
   const archiveBlocked =
     runtime === "preparing" ||
@@ -124,6 +141,8 @@ const sessionRow = (thread: ShellThread, snoozedUntil: DateTime.Utc | undefined)
     kind: sessionKind(thread),
     phase: thread.status === "idle" ? "idle" : phase(thread.status),
     updatedAt: thread.updatedAt,
+    ...(engine ? { engine } : {}),
+    unread: unread(thread),
     archived: thread.archivedAt !== null,
     pinned: thread.pinnedAt != null,
     shelf: snoozedUntil ? "snoozed" : thread.settledOverride === "settled" ? "settled" : "active",
@@ -178,6 +197,52 @@ const tools = new Set([
   "subagent",
 ]);
 
+/** The tool's own name. Codex reports `server.tool`; Claude reports `mcp__server__tool`. */
+const bareTool = (wire: string) => wire.split("__").at(-1)!.split(".").at(-1)!;
+
+/**
+ * What a person reads for a tool call: the one mapping from the engine's names to plain words.
+ * Add a row to rename a tool on every surface. An unlisted tool reads as its own words, without
+ * the server that offered it (no engine or server name reaches a coworker).
+ */
+const TOOL_LABELS: Record<string, string> = {
+  pe_find: "Find a capability",
+  pe_read: "Read",
+  pe_do: "Do",
+  pe_feedback: "Report a tooling defect",
+  read_image: "Look at an image",
+  read_document: "Read a document",
+  capture_view: "Capture a view",
+  diagram: "Draw a diagram",
+  revit_docs_search: "Search the Revit docs",
+  revit_docs_fetch: "Read the Revit docs",
+  command_execution: "Run a command",
+  file_change: "Change files",
+  web_search: "Search the web",
+  file_search: "Search files",
+  subagent: "Hand off to a helper",
+  // The engine's own tools Pea was seen calling (0.7.36 field export).
+  delegate_task: "Hand off a task",
+  orchestrator_capabilities: "Check available helpers",
+  t3_thread_read: "Read a chat",
+  html_preview: "Preview a page",
+  html_render: "Show a page",
+  t3_preview_list: "List browser tabs",
+  preview_open: "Open a browser tab",
+  preview_status: "Check the browser",
+  preview_snapshot: "Look at the browser",
+  preview_act: "Use the browser",
+};
+export function toolLabel(name: string) {
+  const words = name
+    .split(/[_\s-]+/)
+    .filter(Boolean)
+    .filter((word, index) => index > 0 || !/^(t3|mcp)$/i.test(word))
+    .join(" ")
+    .toLowerCase();
+  return TOOL_LABELS[name] ?? (words ? words[0]!.toUpperCase() + words.slice(1) : "Tool");
+}
+
 const providerDiagnostic = (text: string) =>
   /^API Error:/i.test(text.trimStart()) || creditRefusal.test(text.trimStart());
 
@@ -230,13 +295,16 @@ function transcriptItem(item: TurnItem, diagnostics: typeof engineDiagnostics): 
   if (!tools.has(item.type)) return;
   const input = item.input ?? item.fileName;
   const output = item.output ?? item.diffStr ?? item.result;
+  const name = bareTool(item.toolName ?? item.type);
   return {
     kind: "tool",
     ref,
     run,
     call: CallRef.make(item.id),
-    name: item.toolName ?? item.type,
-    title: item.title ?? item.toolName ?? item.type,
+    name,
+    label: toolLabel(name),
+    // The engine's caption, unless it only restates the tool's name ("pe find").
+    title: item.title?.trim().replaceAll(" ", "_") === name ? "" : (item.title ?? ""),
     phase: inProgress(item.status) ? "running" : item.status === "completed" ? "done" : "failed",
     ...(input !== undefined ? { input } : {}),
     ...(output !== undefined ? { output } : {}),

@@ -14,7 +14,6 @@ import {
   DIAGRAM_TOOL_ID,
   diagramSpecSchema,
   toMermaid,
-  toolTitle,
   type DiagramSpec,
 } from "@pe/agent-contracts";
 import {
@@ -72,11 +71,11 @@ type RegisterMoment = (id: string, el: HTMLElement | null) => void;
  *  record. Folding hides machinery, never these. */
 function callRecords(call: ToolCall) {
   const result = call.status === "failed" ? (call.result ?? call.error) : call.result;
-  const proposed = proposedRecord(call.title, call.args, result);
+  const proposed = proposedRecord(call.name, call.args, result);
   return {
     result,
     proposed,
-    action: proposed ? null : actionCall(call.title, call.args, result),
+    action: proposed ? null : actionCall(call.name, call.args, result),
     diagram: succeededDiagram(call),
   };
 }
@@ -381,7 +380,7 @@ function RecordsStack({ parts }: { parts: CallPart[] }) {
       src,
       name: call.target
         ? (call.target.split(/[\\/]/).at(-1) ?? call.target)
-        : `${toolTitle(call.title)} image ${index + 1}`,
+        : `${call.label} image ${index + 1}`,
     })),
   );
   if (shown.length === 0 && images.length === 0) return null;
@@ -465,7 +464,7 @@ function ToolRunFold({
   // names the first failed call once the run settles (the latest while it works).
   const Glyph = working ? LoaderCircle : failed ? CircleAlert : Wrench;
   const named = (!working && failures[0]) || latest;
-  const summary = toolDetail(named)?.text ?? toolTitle(named.title);
+  const summary = toolDetail(named)?.text ?? named.label;
   return (
     <details
       {...annotation("tool-run")}
@@ -577,7 +576,7 @@ function ReasoningPart({ text }: { text: string }) {
 
 /** The spec a succeeded `diagram` call drew, or undefined for any other call. */
 function succeededDiagram(call: ToolCall): DiagramSpec | undefined {
-  if (call.title !== DIAGRAM_TOOL_ID || call.status !== "completed") return undefined;
+  if (call.name !== DIAGRAM_TOOL_ID || call.status !== "completed") return undefined;
   if (readRecord(call.result)?.ok !== true) return undefined;
   const spec = diagramSpecSchema.safeParse(call.args);
   return spec.success ? spec.data : undefined;
@@ -600,7 +599,7 @@ const ToolCallPart = memo(
     const cancelled = call.status === "cancelled";
     const record = cancelled ? " — cancelled" : null;
     // TODO: Manual D drive-7 verdict E (S9): "The Pea transcript shows its tool rows' paths" to raw-id tool-result files. Present inspectable names here.
-    const title = toolTitle(call.title);
+    const title = call.label;
     const detail = toolDetail(call);
     const tone = failed ? "failed" : running ? "active" : "";
     const { result, proposed, action, diagram } = callRecords(call);
@@ -616,7 +615,7 @@ const ToolCallPart = memo(
         data-surface={!recordsOnly && open ? "artifact" : undefined}
       >
         {!recordsOnly ? (
-          <TooltipHint content={`${call.title} · ${open ? CLOSE_TIP : OPEN_TIP}`}>
+          <TooltipHint content={open ? CLOSE_TIP : OPEN_TIP}>
             <div
               {...annotation("tool-marker")}
               data-kind="tool"

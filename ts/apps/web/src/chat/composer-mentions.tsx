@@ -2,7 +2,6 @@ import {
   capabilityCatalogSchema,
   type Capability,
   type CapabilityCatalog,
-  type Machine,
 } from "@pe/agent-contracts";
 import { listOf } from "@pe/kit/lang/collection";
 import { ListPopup } from "@pe/kit/lang/list-popup";
@@ -11,6 +10,7 @@ import { previousOf } from "#/host/resource-state";
 import { MENTION_KINDS } from "#/workbench/mention-kind";
 import type { ChatDraft } from "#/workbench/prompt";
 import { chatReading, type ChatReadingHandle } from "./owner-ports";
+import { useMachine } from "#/machine/use-machine";
 import { liveCatalog, MENTION_GROUP_CAP, mentionFace, useMentions } from "./use-mentions";
 
 // N6: every visited thread mounts a composer and the machine Reading moves often; the catalog is
@@ -30,7 +30,7 @@ export function useComposerMentions(
   area: HTMLTextAreaElement | null,
   blocked: boolean,
 ) {
-  const machine = previousOf(chatReading<Machine>(handle, "machine"));
+  const machine = previousOf(useMachine().reading);
   const read = parseCatalog(previousOf(chatReading(handle, "capabilities")));
   const catalog = useMemo(() => read && machine && liveCatalog(read, machine), [read, machine]);
   const mentions = useMentions(draft, setDraft, catalog, area, blocked);

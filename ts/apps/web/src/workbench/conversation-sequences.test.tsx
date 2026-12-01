@@ -74,7 +74,7 @@ const call = (
   status: "completed" | "in_progress" = "completed",
 ): CallPart => ({
   type: "tool-call",
-  call: { id, title, status, args: {}, images: [], caption: `Latest ${id}` },
+  call: { id, name: title, label: title, status, args: {}, images: [], caption: `Latest ${id}` },
 });
 const message = (
   id: string,
