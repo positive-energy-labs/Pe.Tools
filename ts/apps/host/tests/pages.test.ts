@@ -163,7 +163,7 @@ describe("pages", () => {
       ["todo", "page:@pages/todo", "A todo page", null],
     ];
     expect(await listed()).toEqual(expected);
-    expect(await (await fetch("/pages/ductkit--tour/")).text()).toContain(
+    expect(await (await asCaller(human, fetch)("/pages/ductkit--tour/")).text()).toContain(
       '<meta name="pe-page" content="page:@ductkit/pages/tour">',
     );
     expect(await (await fetch("/pages/ductkit--tour/census.csx")).text()).toBe("Result(1);");
@@ -654,7 +654,8 @@ describe("pages", () => {
     }
     it("mints the D12 page key into index.html and stamps it, never a header", async () => {
       const { fetch, page, forwarded } = await host([session("S1")]);
-      const html = await (await fetch("/pages/todo/")).text();
+      // The person's app frame is served the Page; no one else is (ADR 0062 rule 7).
+      const html = await (await asCaller(human, fetch)("/pages/todo/")).text();
       expect(html).toContain('<meta name="pe-page" content="page:@pages/todo">');
       expect(html).toContain('<link rel="icon" href="data:,">');
       expect(html.indexOf("pe-page")).toBeLessThan(html.indexOf("<p>hi</p>"));
@@ -912,7 +913,8 @@ describe("pages", () => {
               ok: true,
               document: { title: "Project A MEP", isFamilyDocument: false },
             });
-          if (url.pathname === "/pe/capabilities")
+          // pe.find asks through its own door; the host crosses to /pe/capabilities as the Page.
+          if (url.pathname === "/pages/todo/find")
             return Response.json({
               capabilities: [
                 {
@@ -1376,7 +1378,7 @@ describe("pages", () => {
       const paths = sent.map((r) => r.url);
       expect(paths).toEqual(
         expect.arrayContaining([
-          "/pe/capabilities?query=x",
+          "/pages/todo/find?query=x",
           "/pages/todo/call",
           "/pages/todo/state?after=0",
         ]),

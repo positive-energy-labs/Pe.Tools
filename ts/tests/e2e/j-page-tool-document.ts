@@ -28,8 +28,15 @@ await journey("page-tool-document", async (page, step, dir) => {
     expected.searchParams.delete("target");
     expected.searchParams.set("target", target);
     const expectedSrc = expected.pathname + expected.search + expected.hash;
+    // The frame names the app's runtime owner, so the person's navigation mints its load (ADR 0062 rule 7).
+    const owned = async () => {
+      const actual = new URL((await src()) ?? "", "http://frame");
+      const owner = actual.searchParams.get("peRuntimeService");
+      actual.searchParams.delete("peRuntimeService");
+      return owner ? actual.pathname + actual.search + actual.hash : null;
+    };
     await page.until(
-      async () => (await page.count(frame)) === 1 && (await src()) === expectedSrc,
+      async () => (await page.count(frame)) === 1 && (await owned()) === expectedSrc,
       `one visible Page iframe for ${target}`,
       20_000,
     );

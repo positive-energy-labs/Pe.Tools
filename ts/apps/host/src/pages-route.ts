@@ -208,18 +208,18 @@ type LiveDocument = {
   isFamilyDocument: boolean;
   isActive: boolean;
 };
+type PageForward = "/call" | "/actions" | `/pe/capabilities?${string}` | `/actions?${string}`;
 /** A connected Revit; `documents` is null while its state has not arrived. */
 export type LiveSession = { session: string; documents: readonly LiveDocument[] | null };
 /** What the page doors need from the running host; tests hand in their own. */
 export type PageLive = {
   sessions(): Promise<readonly LiveSession[]>;
   subscribeInventory?(notify: () => void): () => void;
-  /** One POST into this host's own `/call` or `/actions`, carrying the minted page-door context. */
-  forward(
-    path: "/call" | "/actions",
-    headers: Record<string, string>,
-    body: unknown,
-  ): Promise<Response>;
+  /**
+   * One request into this host's own front door, carrying the minted page-door context: a POST to
+   * `/call` or `/actions`, or (no body) a GET read of `/pe/capabilities` or `/actions` with its query.
+   */
+  forward(path: PageForward, headers: Record<string, string>, body?: unknown): Promise<Response>;
 };
 const noLive: PageLive = {
   sessions: async () => [],
@@ -603,7 +603,14 @@ export function createPagesHandler(
     );
   }
 
-  async function file(slug: string, dir: string, page: string, segments: string[], url: URL) {
+  async function file(
+    slug: string,
+    dir: string,
+    page: string,
+    segments: string[],
+    url: URL,
+    caller: Caller,
+  ) {
     if (!segments.every((s) => SEGMENT.test(s)))
       return problem(400, "that is not a page file path");
     const path = join(dir, ...segments);
@@ -615,16 +622,28 @@ export function createPagesHandler(
       if (within.startsWith("..") || isAbsolute(within))
         return problem(404, `no ${segments.join("/")} in page ${slug}`);
       const raw = await readFile(actual);
-      // Each served document of the Page gets its own load (ADR 0062 rule 7); a plain file gets none.
+      const html = extname(path).toLowerCase() === ".html";
+      // ADR 0062 rule 3, ADR 0017 D2 (anonymous loopback is read-only): only a request the person's
+      // own browser credential authenticates mints a load, and a load is enough to act as the Page.
+      // That is the app frame's navigation: the person's SameSite=Strict cookie, so another site's
+      // frame or link mints none. The Page itself may read its own document as data, unloaded.
+      // A Revit-hosted view will mint here through its own native credential (the toolbar run).
+      if (html && caller.kind !== "human" && caller.kind !== "page")
+        return refused({
+          code: "context.missing",
+          door: `/pages/${slug}/`,
+          reason: `A Page document is served into the person's app; open /page?page=${slug} there.`,
+        });
       const target = documentKeySchema.safeParse(url.searchParams.get("target"));
-      const bytes =
-        extname(path).toLowerCase() === ".html"
-          ? withPageKey(
-              raw.toString("utf8"),
-              page,
-              mintPageLoad(page, target.success ? target.data : null),
-            )
-          : raw;
+      const bytes = html
+        ? withPageKey(
+            raw.toString("utf8"),
+            page,
+            caller.kind === "human"
+              ? mintPageLoad(page, target.success ? target.data : null)
+              : undefined,
+          )
+        : raw;
       return new Response(bytes, {
         headers: {
           "content-type": PAGE_MEDIA[extname(path).toLowerCase()] ?? "application/octet-stream",
@@ -713,9 +732,9 @@ export function createPagesHandler(
   async function cross(
     page: string,
     door: string,
-    path: "/call" | "/actions",
+    path: PageForward,
     headers: Record<string, string>,
-    body: unknown,
+    body?: unknown,
   ) {
     const minted = mintPageDoor(page, door);
     try {
@@ -727,6 +746,36 @@ export function createPagesHandler(
     } finally {
       minted.retire();
     }
+  }
+
+  /**
+   * A Page's catalogue search and its own acts' outcomes, on its own paths: its load works nowhere
+   * else (ADR 0062 rule 3). Each crosses as the Page, so `/actions` answers only this Page's acts.
+   */
+  async function lookup(
+    verb: "find" | "actions",
+    slug: string,
+    page: string,
+    url: URL,
+    caller: Caller,
+  ) {
+    const at = `/pages/${slug}/${verb}`;
+    const host = verb === "find" ? "/pe/capabilities" : "/actions";
+    if (caller.kind !== "page" || !caller.load)
+      return refused({
+        code: caller.kind === "anonymous" ? "context.missing" : "grant.context-cannot-hold",
+        door: at,
+        reason: `Refused at ${at}: only this Page reads through it; anyone else reads ${host}.`,
+      });
+    const query = new URLSearchParams(url.searchParams);
+    query.delete(PAGE_LOAD_QUERY);
+    query.delete(HOST_RUNTIME_SERVICE_QUERY);
+    // The catalogue answers for the load's document, as every other door of the Page does.
+    if (verb === "find") {
+      query.delete("target");
+      if (caller.load.document) query.set("target", caller.load.document);
+    }
+    return cross(page, at, `${host}?${query}`, {});
   }
 
   const stalePageAct = (door: string) =>
@@ -1152,6 +1201,8 @@ export function createPagesHandler(
     }
     if ((verb === "call" || verb === "act") && request.method === "POST")
       return door(verb, slug, where.key, request, caller);
+    if ((verb === "find" || verb === "actions") && request.method === "GET")
+      return lookup(verb, slug, where.key, url, caller);
     if (verb === "events" && request.method === "GET") {
       const after = Number(
         url.searchParams.get("after") ?? request.headers.get("last-event-id") ?? 0,
@@ -1171,7 +1222,7 @@ export function createPagesHandler(
       (rest.length === 0 || (rest.length === 1 && rest[0] === "index.html"))
     )
       return pagePlace(slug, where.dir, url);
-    return file(slug, where.dir, where.key, rest.length ? rest : ["index.html"], url);
+    return file(slug, where.dir, where.key, rest.length ? rest : ["index.html"], url, caller);
   }
 }
 
@@ -1207,11 +1258,16 @@ export const pagesRoute = (
             : [],
         // Back through this host's own front door, so `/call` and `/actions` decide as for anyone.
         forward: (path, headers, body) =>
-          fetch(`${base}${path}`, {
-            method: "POST",
-            headers: { "content-type": "application/json", ...headers },
-            body: JSON.stringify(body),
-          }),
+          fetch(
+            `${base}${path}`,
+            body === undefined
+              ? { headers }
+              : {
+                  method: "POST",
+                  headers: { "content-type": "application/json", ...headers },
+                  body: JSON.stringify(body),
+                },
+          ),
       };
       const journal = yield* ActionJournalService;
       // Page requests wait for content roots without holding up host startup.

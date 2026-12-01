@@ -37,6 +37,7 @@ import {
   PAGE_LOAD_HEADER,
   PAGE_LOAD_QUERY,
   pageLoadOf,
+  pageRoot,
   REFUSAL_HEADER,
   type RoutePermission,
 } from "./control.ts";
@@ -313,6 +314,16 @@ export async function readRequestIdentity(
       serviceAuthorized && result.principal.kind === "local"
         ? { caller: { kind: "service", service: hostOwnership.serviceName } as Caller }
         : callerOf(result.principal, headers);
+    // ADR 0062 rule 3: a load names its Page only on that Page's own paths. Anywhere else (`/call`,
+    // `/pe/resources`, another Page) the request is refused, never read as that Page or as no one.
+    if ("caller" in minted && minted.caller.kind === "page" && minted.caller.load) {
+      const root = pageRoot(minted.caller.page);
+      if (pathname !== root && !pathname.startsWith(`${root}/`))
+        return refuse(
+          "page.use-page-door",
+          `This request carries the load of ${minted.caller.page}, which works only under ${root}/.`,
+        );
+    }
     if (
       device?.audience === "browser" &&
       headers.origin !== OPAQUE_ORIGIN &&

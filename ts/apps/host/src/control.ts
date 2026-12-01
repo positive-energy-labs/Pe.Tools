@@ -209,14 +209,15 @@ export function pageLoadOf(token: string | undefined, now = Date.now()): PageLoa
   return load && now - load.issuedAt <= load.lifetimeMs ? load : null;
 }
 
-/** The write door of a page key (`page:@pages/<slug>` or `page:@<pod>/pages/<page>`). */
-const pageActDoor = (page: string) => {
+/** The path a page key owns (`page:@pages/<slug>` or `page:@<pod>/pages/<page>`): its doors live under it. */
+export const pageRoot = (page: string) => {
   const ref = parseContributionKey(page);
   if (ref?.kind !== "page") throw Error(`'${page}' is not a Page key`);
   return ref.packageId === "pages"
-    ? `/pages/${ref.path}/act`
-    : `/pages/${ref.packageId}--${ref.path.slice("pages/".length)}/act`;
+    ? `/pages/${ref.path}`
+    : `/pages/${ref.packageId}--${ref.path.slice("pages/".length)}`;
 };
+const pageActDoor = (page: string) => `${pageRoot(page)}/act`;
 
 /**
  * Mint the caller from the transport. A token wins and must be one this host minted; a browser
@@ -284,7 +285,7 @@ export function browserContextHeaders(
   const selected: Record<string, string> = {};
   for (const key of ["origin", "referer", "sec-fetch-site"])
     if (headers[key] !== undefined) selected[key] = headers[key];
-  // A Page keeps its Referer identity, never the human's browser credential.
+  // A Page carries no browser credential; its identity is its load, on its own Page's paths only.
   const cookie = admitted.caller.kind === "human" ? browserCookiePair(headers) : undefined;
   if (cookie) selected.cookie = cookie;
   return selected;

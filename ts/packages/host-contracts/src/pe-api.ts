@@ -783,6 +783,31 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "operation",
     ),
     "page.state": route("GET", "/pages/:slug/state", none, object, "read", "pages", "read"),
+    // A Page's load works only on its own paths (ADR 0062 rule 3): its catalogue search and its own
+    // acts' outcomes are these two doors, which cross to `capabilities.find` and `actions.read` as it.
+    "page.find": route(
+      "GET",
+      "/pages/:slug/find",
+      none,
+      capabilityCatalogSchema,
+      "read",
+      "pages",
+      "read",
+    ),
+    "page.actions": route(
+      "GET",
+      "/pages/:slug/actions",
+      none,
+      z.array(
+        z.union([
+          schemas.actionReceiptSchema as S["actionReceiptSchema"],
+          schemas.actionStatusSchema as S["actionStatusSchema"],
+        ]),
+      ),
+      "read",
+      "pages",
+      "read",
+    ),
     "page.append": route(
       "POST",
       "/pages/:slug/events",

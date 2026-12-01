@@ -99,6 +99,19 @@ export async function hostFetch(url: string, init?: RequestInit): Promise<Respon
   return again;
 }
 
+/**
+ * A framed Page's address: its navigation sends no header, so the URL names this tab's runtime
+ * owner. With the person's cookie that is what lets the host mint the Page's load (ADR 0062 rule 7).
+ * With no owner (an example, a test) the address stays bare; the host then mints no load, and the
+ * Page draws but its doors refuse.
+ */
+export function runtimeFrameUrl(address: string): string {
+  if (currentFixture() !== null || !serviceName) return address;
+  const bound = new URL(address, window.location.href);
+  bound.searchParams.set(HOST_RUNTIME_SERVICE_QUERY, serviceName);
+  return `${bound.pathname}${bound.search}${bound.hash}`;
+}
+
 export function runtimeStreamUrl(url: string): string {
   if (currentFixture() !== null) throw Error("Updates are unavailable in this example.");
   if (!serviceName) throw new Error("This page has no runtime owner.");

@@ -1,0 +1,157 @@
+import { expect, test, vi } from "vite-plus/test";
+import { HOST_RUNTIME_SERVICE_QUERY } from "@pe/host-contracts/contracts";
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  mintBrowserContext,
+  mintPageLoad,
+  OPAQUE_ORIGIN,
+  PAGE_LOAD_HEADER,
+  PAGE_LOAD_QUERY,
+} from "../src/control.ts";
+import { hostOwnership } from "../src/host-ownership.ts";
+import { readRequestIdentity } from "../src/request-identity.ts";
+import { serviceHeaders } from "./callers.ts";
+import { bootHost } from "./real-server.ts";
+
+vi.mock("../src/pe-revit-launch.ts", async (original) => ({
+  ...(await original<typeof import("../src/pe-revit-launch.ts")>()),
+  peRevitLauncher: () => ({ cmd: process.execPath, args: [] }),
+}));
+vi.mock("../src/engine/production.ts", async () => {
+  const { Effect } = await import("effect");
+  return { openHostEngine: () => Effect.never };
+});
+
+const loadOf = (html: string) => /<meta name="pe-page-load" content="([^"]+)">/.exec(html)?.[1];
+
+/**
+ * ADR 0062 rule 7 and ADR 0017 D2 ("anonymous loopback is read-only"): only a request the person's
+ * browser credential authenticates mints a Page load, and a load is enough to act as the Page.
+ * Review 2 finding 1: any loopback process got a load from a plain GET and wrote as the Page.
+ * Mutant, run red once (2026-11-30): serving any caller a load fails it (200, not 403).
+ */
+test("a Page load is minted for the person's app frame and for no one else", async () => {
+  const host = await bootHost();
+  try {
+    const page = `${host.base}/pages/carriage/?target=doc-b`;
+    // A loopback process with no credential: no load, and nothing it can append as the Page.
+    const anonymous = await fetch(page);
+    const anonymousHtml = await anonymous.text();
+    expect(anonymous.status).toBe(403);
+    expect(loadOf(anonymousHtml)).toBeUndefined();
+    // The same request from another site's frame: Chromium sends no SameSite=Strict cookie.
+    const crossSite = await fetch(
+      `${page}&${HOST_RUNTIME_SERVICE_QUERY}=${hostOwnership.serviceName}`,
+      {
+        headers: {
+          "sec-fetch-site": "cross-site",
+          "sec-fetch-dest": "iframe",
+          accept: "text/html",
+          referer: "https://elsewhere.example/",
+        },
+      },
+    );
+    expect(loadOf(await crossSite.text())).toBeUndefined();
+    // The app's own frame navigation: the person's cookie, a Referer and the runtime owner.
+    const framed = await fetch(
+      `${page}&${HOST_RUNTIME_SERVICE_QUERY}=${hostOwnership.serviceName}`,
+      {
+        headers: {
+          cookie: mintBrowserContext({ kind: "local" }).split(";")[0]!,
+          "sec-fetch-site": "same-origin",
+          "sec-fetch-dest": "iframe",
+          accept: "text/html",
+          referer: `${host.base}/page`,
+        },
+      },
+    );
+    expect(framed.status).toBe(200);
+    const load = loadOf(await framed.text());
+    expect(load).toBeDefined();
+    // That load is the Page at its own door.
+    const appended = await fetch(`${host.base}/pages/carriage/events`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: OPAQUE_ORIGIN,
+        ...serviceHeaders(),
+        [PAGE_LOAD_HEADER]: load!,
+      },
+      body: JSON.stringify({ type: "carriage", n: 1 }),
+    });
+    expect(appended.status).toBe(201);
+  } finally {
+    await host.close();
+  }
+}, 60_000);
+
+const identityOptions = {
+  port: () => 5181,
+  frontendOrigin: undefined,
+  share: {
+    read: async () => {
+      throw Error("no share in this test");
+    },
+    observe: () => {},
+  },
+};
+const fromPage = (page: string, extra: Record<string, string> = {}) => ({
+  host: "127.0.0.1:5181",
+  origin: OPAQUE_ORIGIN,
+  "sec-fetch-site": "cross-site",
+  ...serviceHeaders(),
+  [PAGE_LOAD_HEADER]: mintPageLoad(page, fixtureDocumentKey("doc-a")),
+  ...extra,
+});
+
+/**
+ * ADR 0062 rule 3: a load names its Page only on that Page's own paths. Review 2 findings 2 and 3:
+ * a Page's load read document B through `/call` and kept `/pe/resources` open past its expiry.
+ * Both close here, at the identity layer, before any route. Mutant, run red once (2026-11-30):
+ * honouring a load on any path admits each path below as the Page.
+ */
+test.each([
+  ["POST", "/call"],
+  ["GET", "/pe/resources?connection=page"],
+  ["GET", "/actions?id=x"],
+  ["GET", "/pe/capabilities?query=x"],
+  ["GET", "/pages/other/state"],
+  ["GET", "/pages/probe-not/state"],
+])("a Page's load is refused at %s %s", async (method, path) => {
+  const identity = await readRequestIdentity(
+    fromPage("page:@pages/probe", {
+      "x-pe-document-key": encodeURIComponent(fixtureDocumentKey("doc-b")),
+    }),
+    path,
+    identityOptions,
+    method,
+  );
+  expect(identity).toMatchObject({ refusal: { code: "page.use-page-door" } });
+});
+
+test("a Page's load rides its query on its own stream and is refused on another", async () => {
+  const load = mintPageLoad("page:@pages/probe", null);
+  const opaque = {
+    host: "127.0.0.1:5181",
+    origin: OPAQUE_ORIGIN,
+    "sec-fetch-site": "cross-site",
+    accept: "text/event-stream",
+  };
+  const query = `${PAGE_LOAD_QUERY}=${load}&${HOST_RUNTIME_SERVICE_QUERY}=${hostOwnership.serviceName}`;
+  expect(
+    await readRequestIdentity(opaque, `/pages/probe/events?${query}`, identityOptions),
+  ).toMatchObject({ caller: { kind: "page", page: "page:@pages/probe" } });
+  expect(
+    await readRequestIdentity(opaque, `/pe/resources?connection=page&${query}`, identityOptions),
+  ).toMatchObject({ refusal: { code: "page.use-page-door" } });
+});
+
+test.each([
+  ["page:@pages/probe", "/pages/probe/call"],
+  ["page:@pages/probe", "/pages/probe/find"],
+  ["page:@pages/probe", "/pages/probe/actions"],
+  ["page:@kit/pages/tour", "/pages/kit--tour/act"],
+])("the load of %s is the Page at its own door %s", async (page, path) => {
+  const identity = await readRequestIdentity(fromPage(page), path, identityOptions, "POST");
+  expect(identity).toMatchObject({ caller: { kind: "page", page } });
+});

@@ -1,4 +1,5 @@
 import { pageAddress } from "@pe/agent-contracts";
+import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
 import { useEffect, useRef, useState } from "react";
 import { nameOf } from "@pe/web-kernel/route/typed-route";
 import type { PageContext } from "./route";
@@ -39,7 +40,7 @@ export function PageFrame({
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [refusal, setRefusal] = useState<PageFrameMessage | null>(null);
-  const src = pageAddress(slug, target, query, fragment);
+  const src = runtimeFrameUrl(pageAddress(slug, target, query, fragment));
   useEffect(() => {
     setRefusal(null);
     // Only this frame's own window speaks for this Page; the sandboxed Page has an opaque origin.

@@ -158,11 +158,13 @@ test("administration doors refuse every principal except a human", async () => {
       for (const headers of [
         token(mintContext({ kind: "pea", thread: "t-admin" })),
         token(mintContext({ kind: "external-mcp", label: "ext" })),
-        fromPage("page:@pages/carriage"),
       ]) {
         const refused = await at(headers);
         expect([refused.status, refused.code], door).toEqual([403, "human.only"]);
       }
+      // A Page's load works only on its own paths (ADR 0062 rule 3): refused before any door.
+      const page = await at(fromPage("page:@pages/carriage"));
+      expect([page.status, page.code], door).toEqual([403, "page.use-page-door"]);
       for (const headers of [token(host.terminal), browser(host.base, "/settings")]) {
         const reached = await at(headers);
         expect(reached.status, `${door}: ${reached.text}`).not.toBe(403);
@@ -227,7 +229,7 @@ test("the scope, Page and route-state doors carry their caller through the real 
     const write = "/pe/route-state/families/apply";
     const patch = { patches: [], expectedRevision: 0, press: crypto.randomUUID() };
     expect((await at("POST", write, {}, patch)).code).toBe("context.missing");
-    expect((await at("POST", write, page, patch)).code).toBe("human.only");
+    expect((await at("POST", write, page, patch)).code).toBe("page.use-page-door");
     humanReached(await at("POST", write, human, patch));
   } finally {
     await host.close();

@@ -13,7 +13,7 @@ import {
 } from "../src/control.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
 import { readRequestIdentity, type IdentityOptions } from "../src/request-identity.ts";
-import { asCaller, serviceHeaders } from "./callers.ts";
+import { asCaller, human, serviceHeaders } from "./callers.ts";
 
 /*
  * ADR 0062 security rule: a Page request can never be the person. Pages shared the app's origin, so
@@ -122,9 +122,11 @@ test("every Page document is served sandboxed, so the browser gives it an opaque
     stateFixture(join(root, "state")),
   );
   for (const path of ["/pages/probe/", "/pages/probe/other.html"]) {
-    const response = await handle(
-      new Request(`http://host${path}`, { headers: { "sec-fetch-dest": "iframe" } }),
-    );
+    // The person's app frame: only it is served a Page document (ADR 0062 rule 7).
+    const response = await asCaller(
+      human,
+      handle,
+    )(new Request(`http://host${path}`, { headers: { "sec-fetch-dest": "iframe" } }));
     expect(response.status, path).toBe(200);
     const policy = response.headers.get("content-security-policy") ?? "";
     expect(policy, path).toMatch(/(^|;)\s*sandbox\b/);
@@ -132,11 +134,14 @@ test("every Page document is served sandboxed, so the browser gives it an opaque
     expect(policy, path).not.toContain("allow-top-navigation");
     expect(policy, path).not.toContain("allow-popups-to-escape-sandbox");
   }
-  // Each served document holds its own load, minted for its address's target.
+  // Each document served to the person's frame holds its own load, minted for its address's target.
   const loadOf = async (path: string) =>
     /<meta name="pe-page-load" content="([^"]+)">/.exec(
       await (
-        await handle(new Request(`http://host${path}`, { headers: { "sec-fetch-dest": "iframe" } }))
+        await asCaller(
+          human,
+          handle,
+        )(new Request(`http://host${path}`, { headers: { "sec-fetch-dest": "iframe" } }))
       ).text(),
     )?.[1];
   const [one, two] = [await loadOf("/pages/probe/?target=a"), await loadOf("/pages/probe/")];

@@ -149,7 +149,10 @@
     (typeof document !== "undefined" &&
       document.querySelector?.('meta[name="pe-page-load"]')?.getAttribute("content")) ||
     null;
-  /** `fetch` that names this page's runtime and load on same-origin requests; the host refuses a browser request without them. */
+  /**
+   * `fetch` for this page's own paths (`/pages/<slug>/...`), naming its runtime and load; the host refuses a
+   * browser request without them, and refuses this page's load on any other path (ADR 0062 rule 3).
+   */
   pe.fetch = (input, init = {}) => {
     const url = new URL(
       typeof input === "string" || input instanceof URL ? input : input.url,
@@ -344,16 +347,15 @@
 
   /**
    * Find catalog rows by words, exactly as `pe_find` and the `@` menu do: the host's one catalog and ranker answer,
-   * in its order (`/pe/capabilities`). `kind` narrows (`op`, `script`, `page`, `skill`, `member`, ...). Rows are
+   * in its order (`/pe/capabilities`, through this page's own `find` door). `kind` narrows (`op`, `script`, `page`, `skill`, `member`, ...). Rows are
    * `{ key, kind, title, description }`; `pe.do(row.key)` runs an `op:` or `script:` row.
    */
   pe.find = async (words = "", { kind } = {}) => {
     const q = new URLSearchParams({ query: words });
     if (kind) q.set("kind", kind);
-    if (target !== null) q.set("target", target);
     const { capabilities } = await json(
       await whenDiscovered(() =>
-        client.response("capabilities.find", { query: Object.fromEntries(q) }),
+        client.response("page.find", { ...pageInput(), query: Object.fromEntries(q) }),
       ),
     );
     return capabilities.map(({ key, kind, title, description }) => ({
@@ -382,7 +384,9 @@
       await new Promise((ok) => setTimeout(ok, 250));
       // Polling a sent act's receipt is a read: a lost connection here is retried, never the act itself.
       [row = row] = await json(
-        await whenDiscovered(() => client.response("actions.read", { query: { id } })),
+        await whenDiscovered(() =>
+          client.response("page.actions", { ...pageInput(), query: { id } }),
+        ),
       );
     }
     return row;
@@ -528,7 +532,10 @@
     );
     if (!image.imageUrl) throw new Error(`view-image of ${lens.viewName} was not kept by the host`);
     // An <img> or SVG <image> sends no header, so the URL itself names this page's runtime owner (D47).
-    const url = streamUrl(image.imageUrl);
+    // It never carries the load: a capture is not this page's path, and an image URL travels.
+    const bound = new URL(image.imageUrl, location.href);
+    bound.searchParams.set(RUNTIME.query, RUNTIME.service);
+    const url = bound.href;
     return {
       url,
       sha: (url.match(/([a-f0-9]{64})/i) || [])[1] || null,
