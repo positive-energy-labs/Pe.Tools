@@ -20,7 +20,7 @@ vi.mock(import("#/workbench/session-reading"), async (original) => {
     ref,
     title: "Fixture session",
     lineage: { root: ref },
-    model: { provider: "fixture", model: "fixture" },
+    model: { provider: "codex", model: "fixture" },
     runs: [],
     items: [],
     children: [],

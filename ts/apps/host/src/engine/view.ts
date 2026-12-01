@@ -341,7 +341,7 @@ export class ThreadView {
     // Claude's terminal result may lose the credit error that its assistant frame already carried.
     const credit = this.providerCreditErrors.get(run);
     return failure?.message === "Claude gave up after repeated API errors." && credit
-      ? { ...failure, message: credit }
+      ? { ...failure, code: null, message: credit }
       : failure;
   }
 
@@ -484,7 +484,7 @@ export class ThreadView {
       },
       model: {
         ...(lane ? { lane: lane.id } : {}),
-        provider: lane?.engine ?? this.provider?.driver ?? "Unavailable",
+        ...(lane ? { provider: lane.engine } : {}),
         model: modelSelection.model,
         ...(modelSelection.options ? { options: modelSelection.options } : {}),
       },

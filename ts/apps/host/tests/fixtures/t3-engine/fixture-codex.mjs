@@ -275,13 +275,17 @@ for await (const line of createInterface({ input: process.stdin })) {
       activeTurns.set(threadId, turn);
       reply({ turn });
       notify(threadId, "turn/started", { turn });
-      const write = params.input?.find(({ text }) =>
-        /^fixture-(native-)?write /.test(text ?? ""),
-      )?.text;
+      const write = params.input
+        ?.flatMap(({ text }) => text?.split(/\r?\n/) ?? [])
+        .find((line) => /^fixture-(native-)?write /.test(line));
       if (!params.input?.some(({ text }) => text?.includes("Keep running")))
         setTimeout(async () => {
           if (activeTurns.get(threadId)?.id !== turn.id) return;
-          if (params.input?.some(({ text }) => text === "fixture-refuse-credit")) {
+          if (
+            params.input?.some(({ text }) =>
+              text?.split(/\r?\n/).some((line) => line.trim() === "fixture-refuse-credit"),
+            )
+          ) {
             activeTurns.delete(threadId);
             notify(threadId, "turn/completed", {
               turn: {

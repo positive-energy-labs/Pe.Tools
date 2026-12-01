@@ -1,6 +1,5 @@
-import type { Lane } from "@pe/agent-contracts/pea-session";
+import type { Lane, LaneId } from "@pe/agent-contracts/pea-session";
 import {
-  engineSettingsId,
   type AgentSettingsAct,
   type AgentSettingsSnapshot,
   type ProviderReading,
@@ -28,7 +27,7 @@ export type SetupStepStatus = {
 
 export type SetupRunConfig = {
   readonly path: SetupPath;
-  readonly instanceId: string;
+  readonly engine: Lane["engine"];
   readonly gatewayUrl: string;
   readonly apiKey: string;
   readonly allowReplaceKey?: boolean;
@@ -41,7 +40,7 @@ export type SetupRunOutcome =
 
 export type AdmittedHostWork = {
   readonly kind: "install" | "sign-in";
-  readonly instanceId: string;
+  readonly instanceId: LaneId;
   readonly engineName: string;
   readonly operationId?: string;
   readonly startedByThisRun?: boolean;
@@ -74,25 +73,19 @@ export const STEP_RETRY_SHORT: Record<SetupStepId, string> = {
 
 export function findProvider(
   snapshot: AgentSettingsSnapshot | null | undefined,
-  instanceId: string,
+  engine: Lane["engine"],
 ): ProviderReading | undefined {
-  return snapshot?.providers?.find((provider) => provider.id === instanceId);
+  return snapshot?.providers?.find((provider) => provider.mark === engine);
 }
 
-export function defaultSetupEngineId(snapshot: AgentSettingsSnapshot): string {
-  const providers = snapshot.providers ?? [];
-  const codex = providers.find((p) => p.id === engineSettingsId.codex);
-  const claude = providers.find((p) => p.id === engineSettingsId.claude);
-  if (codex?.installed) return codex.id;
-  if (claude?.installed) return claude.id;
-  return codex?.id ?? claude?.id ?? providers[0]?.id ?? engineSettingsId.codex;
+export function defaultSetupEngine(snapshot: AgentSettingsSnapshot): Lane["engine"] {
+  if (findProvider(snapshot, "codex")?.installed) return "codex";
+  if (findProvider(snapshot, "claude")?.installed) return "claude";
+  return snapshot.providers?.[0]?.mark ?? "codex";
 }
 
-export function engineDisplayName(snapshot: AgentSettingsSnapshot, instanceId: string): string {
-  return (
-    findProvider(snapshot, instanceId)?.displayName ??
-    (instanceId === engineSettingsId.claude ? "Claude" : "Codex")
-  );
+export function engineDisplayName(snapshot: AgentSettingsSnapshot, engine: Lane["engine"]): string {
+  return findProvider(snapshot, engine)?.displayName ?? (engine === "claude" ? "Claude" : "Codex");
 }
 
 function canonicalOverride(raw: string): string {
@@ -109,10 +102,10 @@ function hasGatewayModelsFor(snapshot: AgentSettingsSnapshot, canonicalTarget: s
 
 function isRouteVerified(
   snapshot: AgentSettingsSnapshot,
-  instanceId: string,
+  engine: Lane["engine"],
   canonicalTarget: string,
 ): boolean {
-  const provider = findProvider(snapshot, instanceId);
+  const provider = findProvider(snapshot, engine);
   if (!provider?.inference?.gateway || provider.inference.pending) return false;
   if (canonicalGatewayUrl(provider.inference.gateway) !== canonicalTarget) return false;
   return hasGatewayModelsFor(snapshot, canonicalTarget);
@@ -186,8 +179,8 @@ export function buildInitialSteps(
   config: SetupRunConfig,
   models?: readonly Lane[],
 ): SetupStepStatus[] {
-  const provider = findProvider(snapshot, config.instanceId);
-  const name = engineDisplayName(snapshot, config.instanceId);
+  const provider = findProvider(snapshot, config.engine);
+  const name = engineDisplayName(snapshot, config.engine);
   const gateway = readGatewayState(snapshot);
   const rawGateway = config.gatewayUrl || gateway.configured;
   const targetGateway = parseSetupGatewayUrl(rawGateway);
@@ -196,7 +189,7 @@ export function buildInitialSteps(
 
   if (config.path === "gateway") {
     const appliedMatch = Boolean(
-      targetGateway && isRouteVerified(snapshot, config.instanceId, targetGateway),
+      targetGateway && isRouteVerified(snapshot, config.engine, targetGateway),
     );
     const hasTools = Boolean(
       targetGateway &&
@@ -437,7 +430,7 @@ export async function runSetupSteps(
       if (!targetGateway) {
         return fail("route", "Enter a full https:// gateway address.");
       }
-      if (isRouteVerified(snapshot, config.instanceId, targetGateway)) {
+      if (isRouteVerified(snapshot, config.engine, targetGateway)) {
         updateStep("route", "receipt", gatewayHost(targetGateway));
         continue;
       }
@@ -470,7 +463,7 @@ export async function runSetupSteps(
         );
       }
 
-      if (isRouteVerified(snapshot, config.instanceId, targetGateway)) {
+      if (isRouteVerified(snapshot, config.engine, targetGateway)) {
         updateStep("route", "receipt", gatewayHost(targetGateway));
         continue;
       }
@@ -539,9 +532,9 @@ export async function runSetupSteps(
       const waited = await pollUntil(
         Math.max(0, routeDeadline - Date.now()),
         (snap) => {
-          const current = findProvider(snap, config.instanceId);
+          const current = findProvider(snap, config.engine);
           if (!current) return { wait: "restarting engine…" };
-          if (isRouteVerified(snap, config.instanceId, targetGateway)) return "done";
+          if (isRouteVerified(snap, config.engine, targetGateway)) return "done";
           if (
             current.inference?.gateway &&
             canonicalGatewayUrl(current.inference.gateway) === targetGateway &&
@@ -558,7 +551,7 @@ export async function runSetupSteps(
         return { ok: false, cancelled: true };
       }
       if (!waited.ok) {
-        const current = findProvider(snapshot, config.instanceId);
+        const current = findProvider(snapshot, config.engine);
         const reading = snapshot.gatewayProbe;
         const routeFailedReason =
           current?.inference?.gateway &&
@@ -578,7 +571,7 @@ export async function runSetupSteps(
     }
 
     if (step.id === "install") {
-      let provider = findProvider(snapshot, config.instanceId);
+      let provider = findProvider(snapshot, config.engine);
       if (!provider) {
         return fail("install", "Engine is not available on this host.");
       }
@@ -595,12 +588,12 @@ export async function runSetupSteps(
           snapshot = await boundedAct(
             {
               kind: "enable-provider",
-              instanceId: config.instanceId,
+              instanceId: provider.id,
               enabled: true,
             },
             Math.min(actTimeoutMs, installRemaining()),
           );
-          provider = findProvider(snapshot, config.instanceId);
+          provider = findProvider(snapshot, config.engine);
         } catch (caught) {
           if (caught instanceof RunCancelledError || deps.signal.aborted) {
             return { ok: false, cancelled: true };
@@ -620,10 +613,10 @@ export async function runSetupSteps(
           }
           try {
             snapshot = await boundedAct(
-              { kind: "install", instanceId: config.instanceId },
+              { kind: "install", instanceId: provider.id },
               Math.min(actTimeoutMs, installRemaining()),
             );
-            provider = findProvider(snapshot, config.instanceId);
+            provider = findProvider(snapshot, config.engine);
             startedByThisRun = true;
           } catch (caught) {
             if (caught instanceof RunCancelledError || deps.signal.aborted) {
@@ -645,7 +638,7 @@ export async function runSetupSteps(
         const waited = await pollUntil(
           Math.max(0, installDeadline - Date.now()),
           (snap) => {
-            const current = findProvider(snap, config.instanceId);
+            const current = findProvider(snap, config.engine);
             if (!current) return { wait: "waiting for host…" };
             if (current.installed === true) return "done";
             const phase = current.installation?.phase;
@@ -674,17 +667,17 @@ export async function runSetupSteps(
         if (!waited.ok) return fail("install", waited.reason);
 
         // Ensure provider status reflects the newly installed binary.
-        provider = findProvider(snapshot, config.instanceId);
+        provider = findProvider(snapshot, config.engine);
         if (provider && provider.installed !== true) {
           try {
             snapshot = await boundedAct(
               {
                 kind: "refresh-provider",
-                instanceId: config.instanceId,
+                instanceId: provider.id,
               },
               Math.min(actTimeoutMs, installRemaining()),
             );
-            provider = findProvider(snapshot, config.instanceId);
+            provider = findProvider(snapshot, config.engine);
           } catch (caught) {
             if (caught instanceof RunCancelledError || deps.signal.aborted) {
               return { ok: false, cancelled: true };
@@ -701,7 +694,7 @@ export async function runSetupSteps(
     }
 
     if (step.id === "tools") {
-      const provider = findProvider(snapshot, config.instanceId);
+      const provider = findProvider(snapshot, config.engine);
       if (!provider?.inference?.gateway) {
         return fail("tools", "No gateway route applied.");
       }
@@ -710,7 +703,7 @@ export async function runSetupSteps(
     }
 
     if (step.id === "credential") {
-      let provider = findProvider(snapshot, config.instanceId);
+      let provider = findProvider(snapshot, config.engine);
       if (!provider) return fail("credential", "Engine is not available on this host.");
 
       if (config.path === "personal-key") {
@@ -736,7 +729,7 @@ export async function runSetupSteps(
           snapshot = await boundedAct(
             {
               kind: "set-environment",
-              instanceId: config.instanceId,
+              instanceId: provider.id,
               name: keyName,
               value: trimmed,
               secret: true,
@@ -754,7 +747,7 @@ export async function runSetupSteps(
         const waited = await pollUntil(
           Math.max(0, keyDeadline - Date.now()),
           (snap) => {
-            const current = findProvider(snap, config.instanceId);
+            const current = findProvider(snap, config.engine);
             if (!current) return { wait: "applying key…" };
             if (hasSavedApiKey(current) && !current.inference?.pending) {
               return "done";
@@ -765,7 +758,7 @@ export async function runSetupSteps(
         );
         if ("cancelled" in waited) return { ok: false, cancelled: true };
         if (!waited.ok) return fail("credential", waited.reason);
-        provider = findProvider(snapshot, config.instanceId);
+        provider = findProvider(snapshot, config.engine);
         updateStep("credential", "receipt", savedKeyFact(provider));
         continue;
       }
@@ -783,10 +776,10 @@ export async function runSetupSteps(
         }
         try {
           snapshot = await boundedAct(
-            { kind: "sign-in", instanceId: config.instanceId },
+            { kind: "sign-in", instanceId: provider.id },
             Math.min(actTimeoutMs, Math.max(1, signInDeadline - Date.now())),
           );
-          provider = findProvider(snapshot, config.instanceId);
+          provider = findProvider(snapshot, config.engine);
         } catch (caught) {
           if (caught instanceof RunCancelledError || deps.signal.aborted) {
             return { ok: false, cancelled: true };
@@ -804,7 +797,7 @@ export async function runSetupSteps(
       const waited = await pollUntil(
         Math.max(0, signInDeadline - Date.now()),
         (snap) => {
-          const current = findProvider(snap, config.instanceId);
+          const current = findProvider(snap, config.engine);
           if (!current) return { wait: "waiting for sign-in…" };
           if (current.signedIn || current.inference?.credential === "subscription") return "done";
           const phase = current.signIn?.phase;
@@ -829,17 +822,19 @@ export async function runSetupSteps(
       if ("cancelled" in waited) return { ok: false, cancelled: true };
       deps.onHostWork?.(null);
       if (!waited.ok) return fail("credential", waited.reason);
-      provider = findProvider(snapshot, config.instanceId);
+      provider = findProvider(snapshot, config.engine);
       updateStep("credential", "receipt", provider?.account ?? "signed in");
       continue;
     }
 
     if (step.id === "check") {
+      const provider = findProvider(snapshot, config.engine);
+      if (!provider) return fail("check", "Engine is not available on this host.");
       updateStep("check", "busy", "checking models…");
       const checkDeadline = Date.now() + checkTimeoutMs;
       try {
         snapshot = await boundedAct(
-          { kind: "refresh-provider", instanceId: config.instanceId },
+          { kind: "refresh-provider", instanceId: provider.id },
           checkTimeoutMs > 0
             ? Math.min(actTimeoutMs, Math.max(1, checkDeadline - Date.now()))
             : actTimeoutMs,
@@ -854,12 +849,12 @@ export async function runSetupSteps(
       const waited = await pollUntil(
         Math.max(0, checkDeadline - Date.now()),
         (snap, models) => {
-          const current = findProvider(snap, config.instanceId);
+          const current = findProvider(snap, config.engine);
           if (!current) return { wait: "waiting for engine…" };
           const state = laneForProvider(current, models)?.state;
           if (state?.is === "ready") return "done";
           if (state?.is === "needs")
-            return state.act === "retry-gateway"
+            return state.act === "check-again" && current.inference?.gateway
               ? { wait: "retrying model list…" }
               : { fail: state.what };
           if (state?.is === "off") return { fail: "The engine is disabled." };
@@ -869,7 +864,7 @@ export async function runSetupSteps(
       );
       if ("cancelled" in waited) return { ok: false, cancelled: true };
       if (!waited.ok) {
-        const provider = findProvider(snapshot, config.instanceId);
+        const provider = findProvider(snapshot, config.engine);
         const reason =
           waited.reason === "Timed out waiting for host."
             ? readinessFailureReason(provider, deps.readLanes())

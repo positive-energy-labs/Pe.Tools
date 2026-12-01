@@ -19,10 +19,17 @@ import type { Effect } from "effect";
 export type LaneRoutes = Record<Lane["engine"], InferenceRoute>;
 type Needs = Extract<Lane["state"], { is: "needs" }>;
 export type LaneResult = { model: Model } | Needs;
-export type LaneRoute = { instanceId: string; lane: Omit<Lane, "state">; route: InferenceRoute };
+type ManagedInstance = "codex" | typeof managedClaude;
+export type LaneRoute<Instance extends ManagedInstance = ManagedInstance> = {
+  instanceId: Instance;
+  lane: Omit<Lane, "state">;
+  route: InferenceRoute;
+};
+export type AppliedLanes = { readonly [Instance in ManagedInstance]: LaneRoute<Instance> };
 
-export function laneRoutes(routes: LaneRoutes): readonly LaneRoute[] {
-  return (["codex", "claude"] as const).map((engine) => {
+export function laneRoutes(routes: LaneRoutes): AppliedLanes {
+  const entry = <Instance extends ManagedInstance>(instanceId: Instance): LaneRoute<Instance> => {
+    const engine = instanceId === "codex" ? "codex" : "claude";
     const route = routes[engine];
     const { gateway, credential } = route;
     const pays = credential === "none" ? "subscription" : credential;
@@ -42,7 +49,7 @@ export function laneRoutes(routes: LaneRoutes): readonly LaneRoute[] {
         .digest("hex"),
     );
     return {
-      instanceId: engine === "codex" ? "codex" : managedClaude,
+      instanceId,
       route,
       lane: {
         id,
@@ -52,7 +59,12 @@ export function laneRoutes(routes: LaneRoutes): readonly LaneRoute[] {
         label: `${name} · ${payer}, ${via.kind === "gateway" ? `via ${via.name}` : "direct"}`,
       },
     };
-  });
+  };
+  return { codex: entry("codex"), [managedClaude]: entry(managedClaude) };
+}
+
+export function laneForInstance(lanes: AppliedLanes, id: string) {
+  return id === "codex" || id === managedClaude ? lanes[id] : undefined;
 }
 
 function modelTrait(
@@ -112,7 +124,9 @@ export function laneState(
     return {
       is: "needs",
       act: "install",
-      what: provider.message || `${lane.engine === "codex" ? "Codex" : "Claude"} is not installed.`,
+      what:
+        provider.message?.trim() ||
+        `${lane.engine === "codex" ? "Codex" : "Claude"} is not installed.`,
     };
   if (gatewayRoute) {
     const match = gatewayModelMatch(
@@ -121,7 +135,7 @@ export function laneState(
       new Set(models.map(({ model }) => model)),
     );
     if (typeof match === "string")
-      return { is: "needs", act: reading ? "fix-gateway" : "retry-gateway", what: match };
+      return { is: "needs", act: reading ? "fix-gateway" : "check-again", what: match };
     return ready(models.filter(({ model }) => match.has(model))) ?? { is: "checking" };
   }
   if (route.credential === "none" || provider.auth?.status === "unauthenticated")
@@ -132,8 +146,8 @@ export function laneState(
           ? "sign-in"
           : lane.pays === "personal-key"
             ? "add-key"
-            : "none",
-      what: provider.message || "Sign in or add an API key to use this engine.",
+            : "check-again",
+      what: provider.message?.trim() || "Sign in or add an API key to use this engine.",
     };
   if (
     provider.availability === "unavailable" ||
@@ -149,30 +163,67 @@ export function refusedLane(
 ): Needs | undefined {
   const what = detail.message.trim();
   if (!what) return;
-  if (
-    /credit balance|insufficient[_ ](?:quota|credits?|funds)|out of credits|payment required/i.test(
-      what,
-    ) ||
-    detail.code === "api_error_402"
-  )
-    return { is: "needs", what, act: "none" };
-  if (/\bENOENT\b|executable.*not found|not installed/i.test(what))
+  if (detail.retryable || detail.class === "usage_limit" || detail.class === "validation_error")
+    return;
+  const code = detail.code?.toLowerCase();
+  const generic =
+    !code ||
+    code === "other" ||
+    code === "api_error" ||
+    code === "repeated_api_errors" ||
+    code === "error_during_execution";
+  const program = lane.lane.engine;
+  const missing = new RegExp(
+    String.raw`^(?:Error: )?spawn (?:.*[/\\])?${program}(?:\.exe)? ENOENT\b`,
+    "i",
+  );
+  if ((generic || code === "queued_start_failed" || code === "enoent") && missing.test(what))
     return { is: "needs", what, act: "install" };
-  if (
-    detail.code === "api_error_401" ||
-    detail.code === "api_error_403" ||
-    /not logged in|signed out|sign[ -]in required|authentication failed|(?:invalid|incorrect) (?:api[ -]?)?key|invalid bearer|unauthorized/i.test(
-      what,
-    )
-  ) {
-    const act = (
-      {
-        subscription: "sign-in",
-        "personal-key": "add-key",
-        "firm-key": "none",
-        "gateway-key": "fix-gateway",
-      } satisfies Record<Lane["pays"], LaneAct>
-    )[lane.lane.pays];
-    return { is: "needs", what, act };
-  }
+
+  // T3 exposes Claude's HTTP status as a code. Codex can expose the service code or
+  // wrap the status in a generic connection error and keep the details in its message.
+  const wrappedHttp = code === "httpconnectionfailed" || code === "responsetoomanyfailedattempts";
+  const status =
+    /^api_error_(\d{3})$/.exec(code ?? "")?.[1] ??
+    (generic || wrappedHttp
+      ? /^(?:unexpected status|API Error:)\s*(\d{3})\b/i.exec(what)?.[1]
+      : undefined);
+  const credit =
+    status === "402" ||
+    code === "insufficient_quota" ||
+    (generic &&
+      !status &&
+      /^(?:API Error:\s*)?(?:Credit balance is too low|Insufficient (?:credits?|funds)|Out of credits)\b/i.test(
+        what,
+      ));
+  const auth =
+    status === "401" ||
+    code === "authentication_error" ||
+    code === "invalid_api_key" ||
+    code === "unauthorized" ||
+    (generic &&
+      !status &&
+      /^(?:API Error:\s*)?(?:Not logged in|Signed out|Sign[ -]in required|Authentication failed|(?:Invalid|Incorrect) (?:API[ -]?)?key|Invalid bearer)\b/i.test(
+        what,
+      ));
+  if (credit)
+    return {
+      is: "needs",
+      what: lane.lane.pays === "firm-key" ? `${what} Your firm must top up its key.` : what,
+      act: "check-again",
+    };
+  if (!auth) return;
+  const act = (
+    {
+      subscription: "sign-in",
+      "personal-key": "add-key",
+      "firm-key": "check-again",
+      "gateway-key": "fix-gateway",
+    } satisfies Record<Lane["pays"], LaneAct>
+  )[lane.lane.pays];
+  return {
+    is: "needs",
+    what: lane.lane.pays === "firm-key" ? `${what} Your firm must check its key.` : what,
+    act,
+  };
 }

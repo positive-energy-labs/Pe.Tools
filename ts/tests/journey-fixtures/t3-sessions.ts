@@ -4,6 +4,7 @@ import { Effect, Schedule } from "effect";
 import { stateRoot, stateTree } from "../../packages/host-contracts/src/service-identity.ts";
 import { connectT3 } from "../../apps/host/src/engine/rpc.ts";
 import { startSidecar } from "../../apps/host/src/engine/sidecar.ts";
+import { managedClaude } from "../../apps/host/src/engine/provider-ids.ts";
 import { defaultLaneKind } from "../../apps/host/src/engine/production.ts";
 import { writeState } from "../../packages/host-contracts/src/kinds.ts";
 import { ThreadView } from "../../apps/host/src/engine/view.ts";
@@ -38,6 +39,18 @@ export async function seedT3Sessions(
               displayName: "Pea journey fixture",
               config: { binaryPath: provider.binaryPath, setupMode: "existing" },
               environment: [{ name: "OPENAI_API_KEY", value: "fixture-only", sensitive: true }],
+            },
+          },
+        });
+        yield* rpc.settings.updateSettings({
+          patch: {},
+          providerInstanceMutation: {
+            operation: "upsert",
+            instanceId: managedClaude,
+            instance: {
+              driver: "claudeAgent",
+              enabled: true,
+              config: { binaryPath: join(home, "uninstalled", "claude") },
             },
           },
         });

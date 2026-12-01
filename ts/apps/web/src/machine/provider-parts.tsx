@@ -197,7 +197,7 @@ export function ProviderSignInFlow({
   save,
   locked,
 }: {
-  instanceId: string;
+  instanceId: ProviderReading["id"];
   state: ProviderSignIn;
   save: ApplyProvider;
   locked: boolean;
@@ -460,6 +460,7 @@ export function ProviderDetailView({
   provider,
   fields,
   lane,
+  startKeyEntry,
   save,
   locked,
   onBack,
@@ -468,6 +469,7 @@ export function ProviderDetailView({
   provider: ProviderReading;
   fields: readonly AgentSettingsField[];
   lane?: Lane;
+  startKeyEntry?: boolean;
   save: ApplySetting;
   locked: boolean;
   onBack?: () => void;
@@ -476,7 +478,7 @@ export function ProviderDetailView({
   const badge = provider.inference ? laneBadge(lane) : { text: "Outside Pea" };
   const need = lane?.state.is === "needs" ? lane.state : undefined;
   const keyName = lane?.engine === "codex" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
-  const [keyEntry, setKeyEntry] = useState(false);
+  const [keyEntry, setKeyEntry] = useState(startKeyEntry ?? false);
   return (
     <div key={provider.id} className="flex min-w-0 flex-col gap-3">
       <div className="hairline-b flex min-w-0 flex-wrap items-center justify-between gap-2 pb-1.5">
@@ -533,7 +535,7 @@ export function ProviderDetailView({
         <div className="flex min-w-0 flex-col gap-1 pt-1">
           {lane ? <p className="m-0 t-small text-ink-2">{lane.label}</p> : null}
           {need ? <p className="m-0 t-small">{need.what}</p> : null}
-          {need && need.act !== "none" ? (
+          {need ? (
             <Button
               label={laneActLabel[need.act]}
               refusal={lockRefusal(locked)}
@@ -546,8 +548,8 @@ export function ProviderDetailView({
                   case "fix-gateway":
                     onFixGateway();
                     break;
-                  case "retry-gateway":
-                    void save({ kind: "refresh-provider", instanceId: provider.id });
+                  case "check-again":
+                    void save({ kind: "check-again", instanceId: provider.id });
                     break;
                   case "add-key":
                     setKeyEntry(true);

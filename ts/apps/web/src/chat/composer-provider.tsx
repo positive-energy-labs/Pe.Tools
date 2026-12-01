@@ -13,10 +13,57 @@ import { ShedWords } from "@pe/kit/lang/shed-words";
 import { Button } from "@pe/kit/lang/button";
 import { ProviderMark } from "#/components/lang/provider-mark";
 import { previousOf } from "#/host/resource-state";
-import { settingsDestination } from "#/machine/model";
+import { providerSettingsDestination, settingsDestination } from "#/machine/model";
 import { useDestination } from "#/navigation/state";
 
+import { applyAgentSettingsAct } from "#/machine/agent-settings";
+import { laneActLabel } from "#/machine/provider-model";
 import { useLaneReading } from "#/host/agent-lanes";
+
+export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () => void }) {
+  const go = useDestination();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  if (lane.state.is !== "needs") return null;
+  const { act } = lane.state;
+  const repair = async () => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      if (act === "check-again" || act === "install" || act === "sign-in")
+        await applyAgentSettingsAct({ kind: act, instanceId: lane.id });
+      if (act !== "check-again") {
+        onNavigate?.();
+        go(providerSettingsDestination(lane.id));
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not complete the engine action.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span
+      className="flex flex-col items-start"
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <Button
+        kind="quiet"
+        label={laneActLabel[act]}
+        refusal={busy ? "Working" : undefined}
+        onClick={() => void repair()}
+      >
+        {laneActLabel[act]}
+      </Button>
+      {error ? (
+        <span role="alert" className="t-small">
+          {error}
+        </span>
+      ) : null}
+    </span>
+  );
+}
 
 type ReadyLane = Lane & { state: Extract<Lane["state"], { is: "ready" }> };
 
@@ -108,7 +155,7 @@ export function modelWord(label: string, engine: string, mark?: string) {
 }
 
 type Hit =
-  | { rung: "engine"; key: string; label: string; lane: ReadyLane }
+  | { rung: "engine"; key: string; label: string; lane: Lane }
   | { rung: "model"; key: string; label: string; model: Model; lane: LaneId }
   | { rung: "trait"; key: string; label: string; trait: ModelTrait; value: string | boolean };
 
@@ -163,14 +210,14 @@ export function ProviderControl({
       crumb: shownLane?.label ?? "Engine",
       independent: true,
       items: () =>
-        engines.map((entry) => ({
+        lanes.map((entry) => ({
           rung: "engine",
           key: `engine:${entry.id}`,
           label: entry.label,
           lane: entry,
         })),
       onPick: (hit) => {
-        if (hit.rung === "engine") setBrowsing(hit.lane.id);
+        if (hit.rung === "engine" && hit.lane.state.is === "ready") setBrowsing(hit.lane.id);
       },
     },
     {
@@ -287,7 +334,27 @@ export function ProviderControl({
             <ProviderMark harness={hit.lane.engine} aria-hidden />
           ) : undefined,
         label: hit.label,
-        refusal: hit.rung === "model" ? refusal : hit.rung === "trait" ? traitRefusal : undefined,
+        ...(hit.rung === "engine"
+          ? hit.lane.state.is === "ready"
+            ? {}
+            : {
+                refusal:
+                  hit.lane.state.is === "needs"
+                    ? hit.lane.state.what
+                    : hit.lane.state.is === "checking"
+                      ? "Checking engine status."
+                      : "Engine is disabled.",
+                lines: 2,
+                sub:
+                  hit.lane.state.is === "needs"
+                    ? hit.lane.state.what
+                    : hit.lane.state.is === "checking"
+                      ? "Checking engine status."
+                      : "Engine is disabled.",
+                persistentActions: true,
+                actions: <LaneRepair lane={hit.lane} onNavigate={() => onOpenChange(false)} />,
+              }
+          : { refusal: hit.rung === "model" ? refusal : traitRefusal }),
       })}
       footer={(level) => (
         <div className="flex justify-between gap-1">

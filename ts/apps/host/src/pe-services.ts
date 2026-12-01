@@ -549,7 +549,7 @@ function* hostPeRoutes(
     telemetry,
     reportContext: (thread) => {
       const view = sessionViews.get(decodeSession(thread));
-      return view
+      return view?.model.provider
         ? {
             turnId:
               view.runs.findLast(({ phase }) => ["starting", "running", "waiting"].includes(phase))

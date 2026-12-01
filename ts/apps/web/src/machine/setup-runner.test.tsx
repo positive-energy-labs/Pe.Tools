@@ -25,17 +25,14 @@ const readyLane: Lane = {
   via: { kind: "gateway", name: "gateway.test" },
   state: { is: "ready", models: [{ model: "gpt-5.4", label: "GPT-5.4" }] },
 };
-const needsGateway = (
-  what: string,
-  act: "fix-gateway" | "retry-gateway" = "fix-gateway",
-): Lane => ({
+const needsGateway = (what: string, act: "fix-gateway" | "check-again" = "fix-gateway"): Lane => ({
   ...readyLane,
   state: { is: "needs", what, act },
 });
 
 function makeProvider(overrides: Partial<ProviderReading> = {}): ProviderReading {
   return {
-    id: "codex",
+    id: readyLane.id,
     driver: "codex",
     label: "Codex",
     displayName: "Codex",
@@ -171,7 +168,7 @@ describe("runSetupSteps", () => {
       state,
       {
         path: "gateway",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "https://aperture.firm.ts.net",
         apiKey: "",
       },
@@ -222,7 +219,7 @@ describe("runSetupSteps", () => {
     let latestSteps: readonly SetupStepStatus[] = [];
     const outcome = await runSetupSteps(
       initial,
-      { path: "gateway", instanceId: "codex", gatewayUrl: gateway, apiKey: "" },
+      { path: "gateway", engine: "codex", gatewayUrl: gateway, apiKey: "" },
       {
         act: async (action) => {
           calls.push(action);
@@ -313,7 +310,7 @@ describe("runSetupSteps", () => {
 
     const first = await runSetupSteps(
       state,
-      { path: "gateway", instanceId: "codex", gatewayUrl: gateway, apiKey: "" },
+      { path: "gateway", engine: "codex", gatewayUrl: gateway, apiKey: "" },
       {
         act,
         read: async () => state,
@@ -334,7 +331,7 @@ describe("runSetupSteps", () => {
     calls.length = 0;
     const second = await runSetupSteps(
       state,
-      { path: "gateway", instanceId: "codex", gatewayUrl: gateway, apiKey: "" },
+      { path: "gateway", engine: "codex", gatewayUrl: gateway, apiKey: "" },
       {
         act,
         read: async () => state,
@@ -376,7 +373,7 @@ describe("runSetupSteps", () => {
 
     const outcome = await runSetupSteps(
       state,
-      { path: "personal-key", instanceId: "codex", gatewayUrl: "", apiKey: "sk-test-value" },
+      { path: "personal-key", engine: "codex", gatewayUrl: "", apiKey: "sk-test-value" },
       {
         act,
         read: async () => state,
@@ -403,9 +400,9 @@ describe("runSetupSteps", () => {
 describe("PeaSetupFrame", () => {
   test("defaults to subscription path when no gateway is set and lets user enter a gateway URL", async () => {
     const snapshot = makeSnapshot([
-      makeProvider({ id: "codex", displayName: "Codex" }),
+      makeProvider({ id: readyLane.id, displayName: "Codex" }),
       makeProvider({
-        id: "pea-claude",
+        id: LaneId.make("pea-claude"),
         driver: "claudeAgent",
         displayName: "Claude",
         mark: "claude",
@@ -437,7 +434,7 @@ describe("PeaSetupFrame", () => {
   });
 
   test("refuses direct, non-https, and half-typed gateway addresses in the frame", async () => {
-    const snapshot = makeSnapshot([makeProvider({ id: "codex", displayName: "Codex" })]);
+    const snapshot = makeSnapshot([makeProvider({ id: readyLane.id, displayName: "Codex" })]);
     const view = render(
       <PeaSetupFrame
         snapshot={snapshot}
@@ -488,7 +485,7 @@ describe("gateway route safety (Item 1)", () => {
       state,
       {
         path: "gateway",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "https://APERTURE.FIRM.TS.NET:443/",
         apiKey: "",
       },
@@ -541,7 +538,7 @@ describe("gateway route safety (Item 1)", () => {
       state,
       {
         path: "gateway",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "https://unreachable.invalid",
         apiKey: "",
       },
@@ -598,7 +595,7 @@ describe("gateway route safety (Item 1)", () => {
       raced,
       {
         path: "gateway",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "https://unreachable.invalid",
         apiKey: "",
       },
@@ -653,7 +650,7 @@ describe("gateway route safety (Item 1)", () => {
       state,
       {
         path: "gateway",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "https://slow.invalid",
         apiKey: "",
       },
@@ -712,7 +709,7 @@ describe("gateway route safety (Item 1)", () => {
       drawn,
       {
         path: "gateway",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "https://stale.firm.ts.net",
         apiKey: "",
       },
@@ -747,13 +744,13 @@ describe("typed API key safety (Item 2)", () => {
     const synthetic = "synthetic-test-secret-001";
     const snapshot = makeSnapshot([
       makeProvider({
-        id: "codex",
+        id: readyLane.id,
         displayName: "Codex",
         installed: true,
         status: "Sign-in required",
       }),
       makeProvider({
-        id: "pea-claude",
+        id: LaneId.make("pea-claude"),
         driver: "claudeAgent",
         displayName: "Claude",
         mark: "claude",
@@ -839,7 +836,7 @@ describe("typed API key safety (Item 2)", () => {
       snapshot,
       {
         path: "personal-key",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "",
         apiKey: "synthetic-test-secret-002",
       },
@@ -898,7 +895,7 @@ describe("typed API key safety (Item 2)", () => {
       state,
       {
         path: "personal-key",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "",
         apiKey: "synthetic-test-secret-003",
       },
@@ -935,7 +932,7 @@ describe("typed API key safety (Item 2)", () => {
       state,
       {
         path: "personal-key",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "",
         apiKey: "",
       },
@@ -971,7 +968,7 @@ describe("bounded waits and host-work notices (Item 4)", () => {
       state,
       {
         path: "gateway",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "https://aperture.firm.ts.net",
         apiKey: "",
       },
@@ -1012,7 +1009,7 @@ describe("bounded waits and host-work notices (Item 4)", () => {
       state,
       {
         path: "subscription",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "",
         apiKey: "",
       },
@@ -1149,7 +1146,7 @@ describe("final check transient vs settled modelUnavailableReason (Item 7)", () 
     const gatewayProbe = { gateway, hasModels: true };
     let poll = 0;
     let models: Lane[] = [
-      needsGateway("The gateway did not answer the model-list request.", "retry-gateway"),
+      needsGateway("The gateway did not answer the model-list request.", "check-again"),
     ];
     const transient = makeSnapshot(
       [
@@ -1178,7 +1175,7 @@ describe("final check transient vs settled modelUnavailableReason (Item 7)", () 
 
     const outcome = await runSetupSteps(
       transient,
-      { path: "gateway", instanceId: "codex", gatewayUrl: gateway, apiKey: "" },
+      { path: "gateway", engine: "codex", gatewayUrl: gateway, apiKey: "" },
       {
         act: async () => transient,
         read: async () => {
@@ -1222,7 +1219,7 @@ describe("final check transient vs settled modelUnavailableReason (Item 7)", () 
 
     const outcome = await runSetupSteps(
       locked,
-      { path: "gateway", instanceId: "codex", gatewayUrl: gateway, apiKey: "" },
+      { path: "gateway", engine: "codex", gatewayUrl: gateway, apiKey: "" },
       {
         act: async () => locked,
         read: async () => {

@@ -1,15 +1,9 @@
 ﻿import { Schema } from "effect";
+import { LaneId } from "./pea-session.ts";
 
 const path = Schema.NonEmptyArray(Schema.NonEmptyString);
 const scalar = Schema.Union([Schema.String, Schema.Number, Schema.Boolean]);
-export const agentSettingsInstanceId = Schema.String.check(
-  Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/),
-);
-export const engineSettingsId = { codex: "engine:codex", claude: "engine:claude" } as const;
-const instanceId = Schema.Union([
-  Schema.Literals([engineSettingsId.codex, engineSettingsId.claude]),
-  agentSettingsInstanceId,
-]);
+const instanceId = LaneId;
 const field = Schema.Struct({
   path,
   type: Schema.Literals(["string", "number", "boolean", "choice", "json"]),
@@ -172,7 +166,6 @@ export const agentSettingsSnapshotSchema = Schema.Struct({
     }),
   ),
   providers: optional(Schema.Array(providerReading)),
-  creatableDrivers: optional(Schema.Array(Schema.String)),
   gatewayProbe: optional(
     Schema.Struct({
       gateway: Schema.String,
@@ -259,12 +252,7 @@ export const agentSettingsActSchema = Schema.Union([
     value: Schema.Json,
     instanceId: Schema.optionalKey(instanceId),
   }),
-  Schema.Struct({
-    kind: Schema.Literal("create-instance"),
-    instanceId: agentSettingsInstanceId,
-    driver: Schema.String,
-  }),
-  Schema.Struct({ kind: Schema.Literal("remove-instance"), instanceId }),
+  Schema.Struct({ kind: Schema.Literal("check-again"), instanceId }),
   providerActSchema,
 ]);
 export type AgentSettingsAct = typeof agentSettingsActSchema.Type;

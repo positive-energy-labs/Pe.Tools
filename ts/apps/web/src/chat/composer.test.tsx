@@ -107,7 +107,7 @@ function mount({
     ref,
     title: "Thread",
     lineage: { root: ref },
-    model: { provider: "fixture", ...model },
+    model: { provider: "codex", ...model },
     runs: busy ? [{ ref: run, phase: "running", startedAt: DateTime.makeUnsafe(0) }] : [],
     delivery: busy ? { busy: true, run } : { busy: false },
     items: [],
@@ -233,14 +233,19 @@ test("picker offers models only from the ready lane", async () => {
     pays: "firm-key",
     via: { kind: "direct" },
     label: "Claude · Firm key",
-    state: { is: "needs", what: "Credit balance is too low", act: "none" },
+    state: { is: "needs", what: "Credit balance is too low", act: "check-again" },
   };
   const { agent } = mount({
     isNew: true,
     catalog: { lanes: [blocked, firstLane([firstModel])] },
   });
   fireEvent.click(await screen.findByRole("button", { name: /^Choose a model/ }));
-  expect(screen.queryByRole("option", { name: blocked.label })).toBeNull();
+  const unavailable = screen.getByRole("option", { name: new RegExp(blocked.label) });
+  expect(unavailable.getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByText("Credit balance is too low")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+  fireEvent.click(unavailable);
+  expect(agent.setModel).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole("option", { name: "Codex, direct" }));
   fireEvent.click(await screen.findByRole("option", { name: "First model" }));
   await waitFor(() => expect(agent.setModel).toHaveBeenCalledWith(instance));

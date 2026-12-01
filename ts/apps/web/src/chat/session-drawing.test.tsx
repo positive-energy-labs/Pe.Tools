@@ -114,7 +114,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
     ref,
     title: "Project conversation",
     lineage: { root: parent },
-    model: { provider: "fixture", ...original },
+    model: { provider: "codex", ...original },
     runs: [],
     items: [],
     children: [],
@@ -234,7 +234,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
       if (session) {
         expect(session).toBe(parent);
         expect(selection).not.toHaveProperty("instanceId");
-        publish({ model: { provider: "fixture", ...choice } });
+        publish({ model: { provider: "codex", ...choice } });
       } else {
         defaultModel = choice;
         const catalogKey = readingKey({ kind: "agent-lanes" });
@@ -454,7 +454,7 @@ test("running thread and pending/failed first send keep composer and Stop when n
       state: {
         is: "needs",
         what: "The gateway did not answer the model-list request.",
-        act: "retry-gateway",
+        act: "check-again",
       },
     },
   ];
@@ -593,7 +593,7 @@ test("running thread and pending/failed first send keep composer and Stop when n
       expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
       expect(screen.getByText(/gateway did not answer/i)).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Open setup" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
     });
 
     // Now switch to a fresh draft while a working engine exists, start a first send whose reply fails,

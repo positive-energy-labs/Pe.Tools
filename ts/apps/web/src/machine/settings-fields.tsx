@@ -58,7 +58,7 @@ export function SettingsFields({
   fields: readonly AgentSettingsField[];
   values: AgentSettingsSnapshot["values"];
   disabled: boolean;
-  instanceId?: string;
+  instanceId?: NonNullable<Extract<AgentSettingsAct, { kind: "field" }>["instanceId"]>;
   save: ApplySetting;
 }) {
   return fields.map((field) => {

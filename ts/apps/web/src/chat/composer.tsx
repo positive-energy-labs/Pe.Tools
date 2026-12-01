@@ -22,6 +22,7 @@ import { assetCount, CaptureStrip, referModel, threadAssets } from "./capture-st
 import { useComposerCommands, type ComposerCommand } from "./composer-commands";
 import { ContextGauge, contextReading, SubagentGauge, subagentWord } from "./composer-gauges";
 import {
+  LaneRepair,
   PICKER_RUNG,
   ProviderControl,
   traitRungs,
@@ -249,7 +250,7 @@ export function ComposerDrawing({
           {
             name: "engine" as const,
             word: lane.label,
-            what: "Inference lane",
+            what: "Lane for your next message",
           },
         ]
       : []),
@@ -297,7 +298,9 @@ export function ComposerDrawing({
               {remote && laneRefusal && !isNew ? (
                 <div className="flex items-center justify-between gap-2" role="status">
                   <span className="t-small text-ink-2">{laneRefusal}</span>
-                  {onOpenSetup ? (
+                  {lane?.state.is === "needs" ? (
+                    <LaneRepair lane={lane} />
+                  ) : onOpenSetup ? (
                     <Button kind="quiet" label="Open setup" onClick={onOpenSetup}>
                       Open setup
                     </Button>

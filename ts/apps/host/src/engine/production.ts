@@ -31,6 +31,7 @@ import { withNativeCodexAuth, type RuntimeProvider } from "./provider-wire.ts";
 
 const providerSettings = Schema.Struct({
   providerInstances: Schema.Record(Schema.String, Schema.JsonObject),
+  projectSettingsOverrides: Schema.optionalKey(Schema.Record(Schema.String, Schema.JsonObject)),
 });
 
 function normalizeGateway(value: string) {
@@ -344,7 +345,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const instanceConfig = Schema.decodeUnknownOption(Schema.JsonObject);
   const configOf = (instance: Schema.JsonObject | undefined) =>
     Option.getOrUndefined(instanceConfig(instance?.config)) ?? {};
-  const { providerInstances } = yield* readSettings();
+  const { providerInstances, projectSettingsOverrides } = yield* readSettings();
   const readAppliedModels = gatewayCatalog?.read ?? Effect.succeed(undefined);
   // T3 chooses enabled instances for native delegation independently of Pea's lane reading.
   for (const [id, instance] of Object.entries<Schema.JsonObject>({
@@ -355,7 +356,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       id === "codex" ||
       id === managedClaude ||
       instance.enabled === false ||
-      (instance.driver !== "codex" && instance.driver !== builtInClaude)
+      typeof instance.driver !== "string"
     )
       continue;
     yield* engine.settings.updateSettings({
@@ -367,6 +368,29 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       },
     });
   }
+  // A project override wins over the global switch in T3's delegation target check.
+  const disabledOverrides = Object.fromEntries(
+    Object.entries(projectSettingsOverrides ?? {}).flatMap(([projectId, project]) => {
+      const overrides = configOf({ config: project.providerInstances });
+      const disabled = Object.entries(overrides).flatMap(([id, value]) => {
+        if (id === "codex" || id === managedClaude) return [];
+        const override = configOf({ config: value });
+        return override.enabled === true ? [[id, { ...override, enabled: false }]] : [];
+      });
+      return disabled.length
+        ? [
+            [
+              projectId,
+              { ...project, providerInstances: { ...overrides, ...Object.fromEntries(disabled) } },
+            ],
+          ]
+        : [];
+    }),
+  );
+  if (Object.keys(disabledOverrides).length)
+    yield* engine.settings.updateSettings({
+      patch: { projectSettingsOverrides: disabledOverrides },
+    });
   const configureCodex = Effect.fn("InferencePolicy.configureCodex")(function* (
     codex: Schema.JsonObject | undefined,
     binaryPath: string | undefined,
@@ -378,6 +402,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       yield* readAppliedModels,
     );
     if (
+      codex?.driver === "codex" &&
       existingConfig.setupMode === applied.codexMode &&
       existingConfig.homePath === codexHome &&
       configured === existingConfig &&
@@ -416,6 +441,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   // The native MCP configuration and posture are Pe-owned. Keep them on a dedicated instance and
   // rewrite its launch args when a newer host changes them; other fields stay the person's.
   if (
+    claude?.driver !== builtInClaude ||
     claude?.displayName !== "Claude" ||
     existingClaude.homePath !== claudeHome ||
     configuredClaude !== existingClaude ||
@@ -501,13 +527,14 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     reconcile,
     providers: {
       ...providers,
+      lanes: engine.providers.lanes,
+      forgetSend: engine.providers.forgetSend,
       providerWrites,
       inference: {
         ...policy,
         applied: (id: string) =>
           id === "codex" ? applied.codex : id === managedClaude ? applied.claude : undefined,
         pending: () => next !== undefined,
-        retry: engine.retryLane,
       },
     },
   };

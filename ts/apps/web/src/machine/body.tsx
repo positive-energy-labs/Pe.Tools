@@ -57,6 +57,7 @@ export function SettingsBody({
   shell,
   group,
   session,
+  providerLane,
   onGroup,
   appearance = true,
 }: {
@@ -66,6 +67,7 @@ export function SettingsBody({
   /** The addressed group; `null` is every group folded, absent is no address (the tray). */
   group?: GroupKey | null;
   session?: string;
+  providerLane?: string;
   appearance?: boolean;
   onGroup?: (group: GroupKey | null) => void;
 }) {
@@ -128,7 +130,15 @@ export function SettingsBody({
           label: "Pea providers",
           state: peaHeader.text,
           tone: peaHeader.tone,
-          body: <MachineAgentSettings remote={remote} stale={gap} lanes={lanes} />,
+          body: (
+            <MachineAgentSettings
+              key={providerLane}
+              remote={remote}
+              stale={gap}
+              lanes={lanes}
+              initialProviderId={providerLane}
+            />
+          ),
         },
         {
           key: "host",

@@ -18,7 +18,7 @@ const baseSpec = Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated);
 
 function makeProvider(overrides: Partial<ProviderReading> = {}): ProviderReading {
   return {
-    id: "codex",
+    id: LaneId.make("codex"),
     driver: "codex",
     label: "Codex",
     displayName: "Codex",

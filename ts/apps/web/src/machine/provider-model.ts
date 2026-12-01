@@ -107,9 +107,7 @@ export function isProviderUpdating(provider: ProviderReading): boolean {
 }
 
 export function laneForProvider(provider: ProviderReading | undefined, lanes?: readonly Lane[]) {
-  return (
-    (provider?.inference && lanes?.find(({ engine }) => engine === provider.mark)) || undefined
-  );
+  return lanes?.find(({ id }) => id === provider?.id);
 }
 
 export function laneBadge(lane: Lane | undefined): ProviderStateBadge {
@@ -130,16 +128,15 @@ const needsBadge: Record<LaneAct, string> = {
   "sign-in": "sign-in needed",
   "add-key": "key needed",
   "fix-gateway": "check gateway",
-  "retry-gateway": "check gateway",
-  none: "unavailable",
+  "check-again": "check needed",
 };
 
-export const laneActLabel: Record<Exclude<LaneAct, "none">, string> = {
+export const laneActLabel: Record<LaneAct, string> = {
   install: "Install engine",
   "sign-in": "Sign in",
   "add-key": "Add API key",
   "fix-gateway": "Fix gateway",
-  "retry-gateway": "Retry gateway",
+  "check-again": "Check again",
 };
 
 /** True while an async host operation is in flight and Settings/Setup needs live progress reads. */

@@ -4,7 +4,7 @@ import { useSurfaceHost } from "#/navigation/surface-host";
 import type { SettingsContext } from "./route.ts";
 
 export function SettingsDrawing({ ctx }: { ctx: SettingsContext }) {
-  const { section, session } = ctx.page.read();
+  const { section, session, lane } = ctx.page.read();
   const host = useSurfaceHost();
   // Machine drawings predate Value's deep readonly projection; they only inspect this value.
   const machine = ctx.value.value.machine as Machine | undefined;
@@ -27,6 +27,7 @@ export function SettingsDrawing({ ctx }: { ctx: SettingsContext }) {
           shell={host.surface}
           group={section === "none" ? null : section}
           session={session || undefined}
+          providerLane={lane}
           onGroup={(next) => ctx.page.query({ section: next ?? "none" })}
         />
       </div>

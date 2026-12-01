@@ -65,81 +65,44 @@ test("renders the checked-in settings projection and submits a checkbox edit fro
   );
 });
 
-test("compact picker hides raw driver fields at first glance and opens engine detail in place", async () => {
-  const spec = Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated);
-  const apply = vi.fn(async () => {});
+test("Settings offers managed engines without an Add instance control", () => {
   const view = render(
     <ProviderSettings
       snapshot={{
-        spec,
+        spec: Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated),
         values: {},
         instances: [],
         providers: [
           {
-            id: "office",
-            driver: "antigravity",
-            label: "Antigravity",
-            displayName: "Office",
-            status: "Sign-in required",
+            id: LaneId.make("codex"),
+            mark: "codex",
+            driver: "codex",
+            label: "Codex",
+            displayName: "Codex",
             enabled: true,
-            installed: true,
-            canInstall: true,
-            canUpdate: false,
+            values: {},
+            environment: [],
+            canInstall: false,
             canSignIn: true,
             canSignOut: false,
-            environment: [{ name: "API_TOKEN", secret: true }],
-            values: {
-              authMethod: "gemini-api-key",
-              apiKey: true,
-            },
+            canUpdate: false,
           },
         ],
       }}
-      apply={apply}
       disabled={false}
+      apply={async () => {}}
     />,
   );
-  // First glance shows compact picker row, never raw driver fields.
-  expect(view.getByText("Office")).toBeTruthy();
-  expect(view.getByText("Outside Pea")).toBeTruthy();
-  expect(view.queryByLabelText("API key")).toBeNull();
-  expect(view.queryByText("Binary path")).toBeNull();
-
-  // Toggling the row switch calls enable-provider without opening detail.
-  fireEvent.click(view.getByRole("switch", { name: "Enable Office" }));
-  await waitFor(() =>
-    expect(apply).toHaveBeenCalledWith({
-      kind: "enable-provider",
-      instanceId: "office",
-      enabled: false,
-    }),
-  );
-  expect(view.queryByLabelText("API key")).toBeNull();
-
-  // Clicking the row opens engine detail in place with all driver fields and environment controls.
-  fireEvent.click(view.getByText("Office"));
-  expect(view.getByRole("button", { name: "Sign-in method" }).textContent).toContain(
-    "Gemini API key",
-  );
-  const secret = view.getByLabelText("API key");
-  if (!(secret instanceof HTMLInputElement)) throw new Error("Expected a password input");
-  expect(secret.type).toBe("password");
-  expect(secret.value).toBe("");
-  expect(secret.placeholder).toBe("Configured");
-  expect(view.getByLabelText("Value for API_TOKEN")).toHaveProperty("value", "");
-  expect(view.queryByText("GCP project")).toBeNull();
-  expect(view.queryByText("Custom Models")).toBeNull();
-
-  // Back returns to the compact picker.
-  fireEvent.click(view.getByRole("button", { name: "All providers" }));
-  expect(view.queryByLabelText("API key")).toBeNull();
-  expect(view.getByText("Outside Pea")).toBeTruthy();
+  expect(view.getByRole("switch", { name: "Enable Codex" })).toBeTruthy();
+  expect(view.queryByRole("button", { name: /add.*instance/i })).toBeNull();
+  fireEvent.click(view.getByText("Codex"));
+  expect(view.getByRole("button", { name: "All providers" })).toBeTruthy();
 });
 
 test("reusable setup, account, and environment parts work standalone for another surface", async () => {
   const save = vi.fn(async () => true);
   const provider = {
-    id: "codex",
+    id: LaneId.make("codex"),
     driver: "codex",
     label: "Codex",
     displayName: "Codex",
@@ -321,7 +284,7 @@ test("Settings renders the lane refusal and its fixing action", async () => {
     label: "Claude · Gateway key",
     pays: "gateway-key",
     via: { kind: "gateway", name: "gateway.test" },
-    state: { is: "needs", what: "The gateway did not answer.", act: "retry-gateway" },
+    state: { is: "needs", what: "The gateway did not answer.", act: "check-again" },
   };
   const apply = vi.fn(async () => {});
   const view = render(
@@ -332,7 +295,7 @@ test("Settings renders the lane refusal and its fixing action", async () => {
         instances: [],
         providers: [
           {
-            id: "pea-claude",
+            id: lane.id,
             label: "Claude",
             displayName: "Claude",
             driver: "claudeAgent",
@@ -353,19 +316,19 @@ test("Settings renders the lane refusal and its fixing action", async () => {
           },
         ],
       }}
-      initialProviderId="pea-claude"
+      initialProviderId={lane.id}
       disabled={false}
       lanes={[lane]}
       apply={apply}
     />,
   );
   expect(view.getByText("The gateway did not answer.")).toBeTruthy();
-  expect(view.getByText("check gateway")).toBeTruthy();
-  fireEvent.click(view.getByRole("button", { name: "Retry gateway" }));
+  expect(view.getByText("check needed")).toBeTruthy();
+  fireEvent.click(view.getByRole("button", { name: "Check again" }));
   await waitFor(() =>
     expect(apply).toHaveBeenCalledExactlyOnceWith({
-      kind: "refresh-provider",
-      instanceId: "pea-claude",
+      kind: "check-again",
+      instanceId: lane.id,
     }),
   );
 });

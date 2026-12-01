@@ -194,6 +194,16 @@ it("rejects the retired flat model catalog and rejects models on an unavailable 
   ).toThrow();
   expect(() => decode({ lanes: [], models: [] })).toThrow();
   expect(() =>
+    decode({
+      lanes: [{ ...metadata, state: { is: "needs", what: "", act: "check-again" } }],
+    }),
+  ).toThrow();
+  expect(() =>
+    decode({
+      lanes: [{ ...metadata, state: { is: "needs", what: "Credit ran out.", act: "none" } }],
+    }),
+  ).toThrow();
+  expect(() =>
     Schema.decodeUnknownSync(
       Lane,
       strict,

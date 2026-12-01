@@ -172,13 +172,13 @@ export const LaneAct = Schema.Literals([
   "sign-in",
   "add-key",
   "fix-gateway",
-  "retry-gateway",
-  "none",
+  "check-again",
 ]);
 export type LaneAct = typeof LaneAct.Type;
+export const LaneEngine = Schema.Literals(["codex", "claude"]);
 export const Lane = Schema.Struct({
   id: LaneId,
-  engine: Schema.Literals(["codex", "claude"]),
+  engine: LaneEngine,
   pays: Schema.Literals(["subscription", "personal-key", "gateway-key", "firm-key"]),
   via: Schema.Union([
     Schema.Struct({ kind: Schema.Literal("direct") }),
@@ -187,7 +187,7 @@ export const Lane = Schema.Struct({
   label: Schema.String,
   state: Schema.Union([
     Schema.Struct({ is: Schema.Literal("ready"), models: Schema.NonEmptyArray(Model) }),
-    Schema.Struct({ is: Schema.Literal("needs"), what: Schema.String, act: LaneAct }),
+    Schema.Struct({ is: Schema.Literal("needs"), what: Schema.NonEmptyString, act: LaneAct }),
     Schema.Struct({ is: Schema.Literal("checking") }),
     Schema.Struct({ is: Schema.Literal("off") }),
   ]),
@@ -224,7 +224,7 @@ export const SessionView = Schema.Struct({
     forkedFrom: optional(Schema.Struct({ session: SessionRef, message: MessageRef })),
   }),
   model: Schema.Struct({
-    provider: Schema.String,
+    provider: optional(LaneEngine),
     model: Schema.String,
     lane: optional(LaneId),
     options: LaneChoice.fields.options,

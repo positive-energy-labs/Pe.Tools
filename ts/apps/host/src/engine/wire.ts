@@ -91,7 +91,13 @@ export const Providers = Schema.Array(
     availability: optional(Schema.Literals(["available", "unavailable"])),
     installed: optional(Schema.Boolean),
     message: optional(Schema.String),
-    auth: optional(Schema.Struct({ status: Schema.String })),
+    auth: optional(
+      Schema.Struct({
+        status: Schema.String,
+        type: optional(Schema.String),
+        label: optional(Schema.String),
+      }),
+    ),
     models: Schema.Array(ProviderModel),
   }),
 );
@@ -254,6 +260,8 @@ export const TurnItem = Schema.Struct({
     Schema.Struct({
       message: Schema.String,
       code: optional(Schema.NullOr(Schema.String)),
+      class: optional(Schema.String),
+      retryable: optional(Schema.NullOr(Schema.Boolean)),
     }),
   ),
 });

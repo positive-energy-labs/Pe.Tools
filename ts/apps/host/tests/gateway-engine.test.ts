@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { NodeServices } from "@effect/platform-node";
-import { DateTime, Deferred, Effect, Schema, Stream } from "effect";
+import { DateTime, Deferred, Effect, Queue, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { expect, vi } from "vite-plus/test";
 import { SessionRef, type Lane, type Lanes } from "@pe/agent-contracts/pea-session";
@@ -13,7 +13,7 @@ import {
 import { makeGatewayModelReader, type GatewayModelRoute } from "../src/engine/gateway-models.ts";
 import * as Rpc from "../src/engine/rpc.ts";
 import { laneRoutes, type LaneRoutes } from "../src/engine/lanes.ts";
-import type { ModelSelection, Projection } from "../src/engine/wire.ts";
+import type { ModelSelection, Projection, Providers } from "../src/engine/wire.ts";
 import * as Engine from "../src/engine/engine.ts";
 import * as GatewayModels from "../src/engine/gateway-models.ts";
 import * as Production from "../src/engine/production.ts";
@@ -33,7 +33,7 @@ const fixtureRoutes = (throughGateway: boolean): LaneRoutes => ({
 const choice = (
   { instanceId: _id, ...selection }: typeof ModelSelection.Type,
   throughGateway = true,
-) => ({ ...selection, lane: laneRoutes(fixtureRoutes(throughGateway))[0]!.lane.id });
+) => ({ ...selection, lane: laneRoutes(fixtureRoutes(throughGateway)).codex.lane.id });
 const codex = (value: Lanes) => value.lanes.find(({ engine }) => engine === "codex")!;
 const modelsOf = ({ state }: Lane) => (state.is === "ready" ? state.models : []);
 
@@ -51,6 +51,8 @@ const engineFixture = (
   saved: typeof ModelSelection.Type | null = original,
   fixtureProviders?: readonly (typeof import("../src/engine/wire.ts").Providers.Type)[number][],
   selectedRoutes?: LaneRoutes,
+  defaultChoice?: EngineOptions["defaultChoice"],
+  readReports?: Stream.Stream<typeof Providers.Type>,
 ) =>
   Effect.gen(function* () {
     const project = {
@@ -121,13 +123,18 @@ const engineFixture = (
         },
       ],
     };
+    const thread = vi.fn(
+      (): ReturnType<
+        Effect.Success<ReturnType<typeof Rpc.connectT3>>["orchestration.subscribeThread"]
+      > => Stream.never,
+    );
     const fake: Effect.Success<ReturnType<typeof Rpc.connectT3>> = {
       "orchestration.subscribeShell": () =>
         Stream.make({
           kind: "snapshot" as const,
           snapshot: { snapshotSequence: 1, threads: [], archivedThreads: [], projects: [project] },
         }).pipe(Stream.concat(Stream.never)),
-      "orchestration.subscribeThread": () => Stream.never,
+      "orchestration.subscribeThread": thread,
       "orchestration.getArchivedShellSnapshot": () =>
         Effect.succeed({ snapshotSequence: 1, threads: [] }),
       "orchestration.getThreadProjection": get,
@@ -139,7 +146,18 @@ const engineFixture = (
       "server.getSettings": unused,
       "server.refreshProviders": unused,
       subscribeServerConfig: () =>
-        Stream.make({ type: "snapshot" as const, config }).pipe(Stream.concat(Stream.never)),
+        Stream.make({ type: "snapshot" as const, config }).pipe(
+          Stream.concat(
+            readReports
+              ? readReports.pipe(
+                  Stream.map((providers) => ({
+                    type: "providerStatuses" as const,
+                    payload: { providers },
+                  })),
+                )
+              : Stream.never,
+          ),
+        ),
       "server.updateSettings": unused,
       "server.getConfig": unused,
       "server.updateProvider": unused,
@@ -162,12 +180,16 @@ const engineFixture = (
         baseDir: "",
         workspaceRoot,
         routes: selectedRoutes ?? fixtureRoutes(Boolean(gatewayCatalog)),
-        ...(saved ? { defaultChoice: choice(saved, Boolean(gatewayCatalog)) } : {}),
+        ...(defaultChoice
+          ? { defaultChoice }
+          : saved
+            ? { defaultChoice: choice(saved, Boolean(gatewayCatalog)) }
+            : {}),
         ...(gatewayCatalog ? { gatewayCatalog } : {}),
       },
       { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined },
     );
-    return { engine, dispatch, get, launch, projection };
+    return { engine, dispatch, get, launch, projection, thread };
   });
 
 const routes = new Map<string, GatewayModelRoute>([
@@ -208,6 +230,14 @@ effectTest("publishes and sends the first gateway model and refuses a stale stor
     const { engine, dispatch, launch } = yield* engineFixture(applied, null);
     const first = yield* firstCatalog(engine);
     expect(first.default).toEqual(choice(replacement));
+    const retiredDefault = yield* engineFixture(
+      applied,
+      null,
+      undefined,
+      undefined,
+      choice(original, false),
+    );
+    expect((yield* firstCatalog(retiredDefault.engine)).default).toEqual(choice(replacement));
     expect(modelsOf(codex(first))).toEqual([
       { model: replacement.model, label: replacement.model },
     ]);
@@ -260,6 +290,108 @@ effectTest("no applied gateway publishes the saved choice and launches the reque
     );
     expect(fetch).not.toHaveBeenCalled();
   }),
+);
+
+effectTest(
+  "a changed install or sign-in report clears a refusal and supersedes a successful send",
+  () =>
+    Effect.gen(function* () {
+      const provider = {
+        instanceId: "codex",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [{ slug: original.model, name: "Fixture" }],
+      };
+      const updates = yield* Queue.unbounded<typeof Providers.Type>();
+      const { engine, launch, projection, thread } = yield* engineFixture(
+        undefined,
+        original,
+        [provider],
+        undefined,
+        undefined,
+        Stream.fromQueue(updates),
+      );
+      const waitState = (check: (state: Lane["state"]) => boolean) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const done = yield* Deferred.make<void>();
+            const stop = engine.observeLanes((reading) => {
+              if (!("error" in reading) && check(codex(reading).state))
+                Deferred.doneUnsafe(done, Effect.void);
+            });
+            yield* Effect.addFinalizer(() => Effect.sync(stop));
+            yield* Deferred.await(done);
+          }),
+        );
+
+      const send = (revision: string, failed: boolean) =>
+        Effect.gen(function* () {
+          thread.mockImplementation(() => {
+            const [{ initialMessage }] = launch.mock.lastCall as [
+              { initialMessage: { messageId: string } },
+            ];
+            return Stream.make({
+              kind: "snapshot",
+              snapshotSequence: 2,
+              projection: {
+                ...projection,
+                runs: [
+                  {
+                    id: revision,
+                    ordinal: 1,
+                    userMessageId: initialMessage.messageId,
+                    status: failed ? "failed" : "completed",
+                    startedAt: updatedAt,
+                    completedAt: updatedAt,
+                    providerThreadId: null,
+                    activeAttemptId: null,
+                    rootNodeId: null,
+                  },
+                ],
+                turnItems: failed
+                  ? [
+                      {
+                        id: "fail",
+                        ordinal: 1,
+                        threadId: session,
+                        runId: revision,
+                        type: "error",
+                        status: "failed",
+                        title: null,
+                        nativeItemRef: null,
+                        failure: { code: "api_error_402", message: "Credit balance is too low" },
+                      },
+                    ]
+                  : [],
+              },
+            }).pipe(Stream.concat(Stream.never));
+          });
+          const outcome = yield* engine.handle.send({
+            model: choice(original, false),
+            draftRevision: revision,
+            text: revision,
+            context: {},
+            attachments: [],
+          });
+          expect(outcome.ok).toBe(true);
+        });
+
+      yield* send("refused", true);
+      yield* waitState((state) => state.is === "needs" && state.act === "check-again");
+      yield* Queue.offer(updates, [{ ...provider, auth: { status: "unauthenticated" } }]);
+      yield* waitState((state) => state.is === "needs" && state.act === "sign-in");
+      yield* Queue.offer(updates, [provider]);
+      yield* waitState((state) => state.is === "ready");
+
+      yield* send("succeeded", false);
+      yield* Queue.offer(updates, [{ ...provider, models: [] }]);
+      yield* waitState((state) => state.is === "ready");
+      yield* Queue.offer(updates, [{ ...provider, models: [], installed: false }]);
+      yield* waitState((state) => state.is === "needs" && state.act === "install");
+      yield* Queue.offer(updates, [provider]);
+      yield* waitState((state) => state.is === "ready");
+    }),
 );
 
 effectTest("an active model observer sees gateway changes without a T3 catalog frame", () =>
@@ -432,7 +564,7 @@ effectTest("keyless Claude uses gateway model evidence ahead of its signed-out r
       claude: { gateway, credential: "gateway-key" },
     } as const;
     const model = "claude-fixture";
-    const lane = laneRoutes(selectedRoutes).find(({ lane }) => lane.engine === "claude")!.lane.id;
+    const lane = laneRoutes(selectedRoutes)["pea-claude"].lane.id;
     const { engine, get, launch, projection } = yield* engineFixture(
       {
         routes: new Map([["pea-claude", { endpoint: "/v1/messages", credential: "gateway-key" }]]),
@@ -530,8 +662,20 @@ effectTest("direct startup creates no gateway cache and writes only to remove ma
       customModels: ["personal-model"],
     };
     let config: Record<string, Schema.Json> = codexConfig;
+    let unmanaged = false;
     const settings = () => ({
+      ...(unmanaged
+        ? {
+            projectSettingsOverrides: {
+              project: {
+                defaultAutoPull: true,
+                providerInstances: { office: { enabled: true }, codex: { enabled: true } },
+              },
+            },
+          }
+        : {}),
       providerInstances: {
+        ...(unmanaged ? { office: { driver: "cursor", enabled: true } } : {}),
         codex: { driver: "codex", config },
         claudeAgent: { driver: "claudeAgent", enabled: false },
         "pea-claude": {
@@ -598,6 +742,31 @@ effectTest("direct startup creates no gateway cache and writes only to remove ma
       }),
     );
     expect(reader).not.toHaveBeenCalled();
+
+    writes.mockClear();
+    config = codexConfig;
+    unmanaged = true;
+    yield* production("http://127.0.0.1", running.gatewayModels, applied);
+    expect(writes.mock.calls.map(([request]) => request)).toEqual([
+      {
+        patch: {},
+        providerInstanceMutation: {
+          operation: "upsert",
+          instanceId: "office",
+          instance: { driver: "cursor", enabled: false },
+        },
+      },
+      {
+        patch: {
+          projectSettingsOverrides: {
+            project: {
+              defaultAutoPull: true,
+              providerInstances: { office: { enabled: false }, codex: { enabled: true } },
+            },
+          },
+        },
+      },
+    ]);
 
     yield* running.gatewayModels(gateway);
     yield* running.gatewayModels("https://other-gateway.test");

@@ -13,7 +13,7 @@ export const fixtureRoutes: LaneRoutes = {
   claude: { gateway: "", credential: "subscription" },
 };
 export const fixtureChoice = {
-  lane: laneRoutes(fixtureRoutes)[0]!.lane.id,
+  lane: laneRoutes(fixtureRoutes).codex.lane.id,
   model: fixtureModel.model,
 };
 

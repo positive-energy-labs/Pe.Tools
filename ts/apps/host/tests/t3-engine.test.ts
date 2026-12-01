@@ -296,11 +296,13 @@ effectTest("the host refuses a pending question once with zero or two transcript
     type T3 = Effect.Success<ReturnType<typeof connectT3>>;
     const rpc: Pick<
       T3,
+      | "subscribeServerConfig"
       | "orchestration.subscribeShell"
       | "orchestration.getArchivedShellSnapshot"
       | "orchestration.subscribeThread"
       | "orchestration.dispatchCommand"
     > = {
+      subscribeServerConfig: () => Stream.never,
       "orchestration.subscribeShell": ({ afterSequence }: { afterSequence?: number }) =>
         afterSequence === undefined
           ? Stream.make({
@@ -519,7 +521,7 @@ effectTest(
         });
         const door = yield* makeAgentSettingsDoor(engine.settings, () => engine.providers);
         const codex = yield* door.read().pipe(
-          Effect.map((snapshot) => snapshot.providers?.find(({ id }) => id === "codex")),
+          Effect.map((snapshot) => snapshot.providers?.find(({ id }) => id === fixtureChoice.lane)),
           Effect.repeat({
             until: (row) => row?.home === root,
             schedule: Schedule.spaced("250 millis"),
@@ -532,28 +534,24 @@ effectTest(
         const token = "isolated-fixture-secret-value";
         const write = yield* door.act({
           kind: "set-environment",
-          instanceId: "codex",
+          instanceId: fixtureChoice.lane,
           name: "PE_TEST_TOKEN",
           value: token,
           secret: true,
         });
         expect(JSON.stringify(write)).not.toContain(token);
-        yield* door.act({ kind: "name-provider", instanceId: "codex", name: "Isolated Codex" });
+        yield* door.act({
+          kind: "name-provider",
+          instanceId: fixtureChoice.lane,
+          name: "Isolated Codex",
+        });
         const after = yield* door.read();
-        expect(after.providers?.find(({ id }) => id === "codex")).toMatchObject({
+        expect(after.providers?.find(({ id }) => id === fixtureChoice.lane)).toMatchObject({
           displayName: "Isolated Codex",
           environment: [{ name: "PE_TEST_TOKEN", secret: true }],
         });
         expect(JSON.stringify(after)).not.toContain(token);
-        expect(after.providers?.map(({ driver }) => driver)).toEqual(
-          expect.arrayContaining(after.spec.drivers.map(({ driver }) => driver)),
-        );
-        const registry = (yield* door.act({
-          kind: "name-provider",
-          instanceId: "acpRegistry",
-          name: "Test registry",
-        })).providers?.find(({ id }) => id === "acpRegistry");
-        expect(registry).toMatchObject({ enabled: false, displayName: "Test registry" });
+        expect(after.providers?.map(({ driver }) => driver)).toEqual(["codex", "claudeAgent"]);
       }),
     ),
   120_000,
@@ -962,6 +960,7 @@ const activateFixture = Effect.fn("T3Engine.activateFixture")(function* (
         driver: "codex",
         displayName: "Pea test provider",
         config: { binaryPath, setupMode: "existing" },
+        environment: [{ name: "OPENAI_API_KEY", value: "fixture-only", sensitive: true }],
       },
     },
   });
@@ -1005,15 +1004,41 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
         sidecar,
         secret: options.env?.[T3_CONTEXT_SECRET_VARIABLE]!,
       });
+      const fixtureEngine = {
+        ...engine,
+        settings: {
+          ...engine.settings,
+          updateSettings: (input: Parameters<typeof engine.settings.updateSettings>[0]) => {
+            const mutation = input.providerInstanceMutation;
+            if (mutation?.instanceId !== "codex" || !("instance" in mutation))
+              return engine.settings.updateSettings(input);
+            const instance = mutation.instance;
+            return engine.settings.updateSettings({
+              ...input,
+              providerInstanceMutation: {
+                ...mutation,
+                instance: {
+                  ...instance,
+                  config: {
+                    ...(instance.config as Record<string, never>),
+                    binaryPath: provider.binaryPath,
+                    setupMode: "existing",
+                  },
+                },
+              },
+            });
+          },
+        },
+      };
       return omitDelegatedRows
         ? {
-            ...engine,
+            ...fixtureEngine,
             observeRoster: (emit: Parameters<SessionEngine["observeRoster"]>[0]) =>
               engine.observeRoster((rows) =>
                 emit("error" in rows ? rows : rows.filter((row) => row.kind !== "delegated")),
               ),
           }
-        : engine;
+        : fixtureEngine;
     }),
   );
   yield* Effect.addFinalizer(() => Effect.sync(() => restore.mockRestore()));
@@ -1401,7 +1426,7 @@ effectTest(
               lane: laneRoutes({
                 ...fixtureRoutes,
                 codex: { gateway, credential: "gateway-key" },
-              })[0]!.lane.id,
+              }).codex.lane.id,
               model: fixtureModel.model,
             };
             const firstDraft = {
@@ -1723,7 +1748,7 @@ effectTest(
           const release = engine.observeLanes((reading) => {
             if ("error" in reading) return;
             const state = reading.lanes.find(({ id }) => id === fixtureChoice.lane)?.state;
-            if (state?.is === "needs" && state.act === "none")
+            if (state?.is === "needs" && state.act === "check-again")
               Deferred.doneUnsafe(blocked, Effect.succeed(state));
           });
           yield* Effect.addFinalizer(() => Effect.sync(release));
@@ -1758,6 +1783,12 @@ effectTest(
             }),
           ).toEqual({ ok: false, refusal: "refused", detail: state.what });
           expect((yield* engine.readSession(first.value.session)).runs).toHaveLength(1);
+          const settings = yield* makeAgentSettingsDoor(engine.settings, () => engine.providers);
+          yield* settings.act({ kind: "check-again", instanceId: fixtureChoice.lane });
+          const next = yield* sendFixture(engine, "After check again", first.value.session);
+          const recovered = yield* settledFixture(engine, next);
+          expect(recovered.runs.at(-1)?.phase).toBe("completed");
+          expect(toolReply(recovered, next)).toBeTruthy();
         }),
       ),
     ),

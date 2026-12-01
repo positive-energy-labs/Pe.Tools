@@ -1,3 +1,5 @@
+import type { LaneId } from "@pe/agent-contracts/pea-session";
+import type { AppliedLanes } from "./lanes.ts";
 import { randomUUID } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
 import {
@@ -109,11 +111,18 @@ export const providerRpcs = [
 ] as const;
 
 export type RuntimeProvider = typeof provider.Type;
-type SetupAct = Exclude<
+type PublicSetupAct = Exclude<
   ProviderAct,
   { kind: "enable-provider" | "name-provider" | "set-environment" | "remove-environment" }
 >;
+type SetupAct = PublicSetupAct extends infer Act
+  ? Act extends PublicSetupAct
+    ? Omit<Act, "instanceId"> & { instanceId: string }
+    : never
+  : never;
 export interface ProviderRuntime {
+  readonly lanes?: AppliedLanes;
+  readonly forgetSend?: (lane: LaneId) => void;
   readonly providerWrites?: Semaphore.Semaphore;
   readonly nativeClaude?: string;
   readonly nativeCodex?: string;
@@ -126,7 +135,6 @@ export interface ProviderRuntime {
     readonly setGateway: (value: string) => Effect.Effect<void, unknown>;
     readonly applied: (id: string) => InferenceRoute | undefined;
     readonly pending: () => boolean;
-    readonly retry?: (id: string) => void;
   };
   list(): Effect.Effect<readonly RuntimeProvider[], unknown>;
   installation(id: string): Effect.Effect<ProviderInstallation | undefined, unknown>;

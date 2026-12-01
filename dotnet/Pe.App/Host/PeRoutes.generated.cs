@@ -205,6 +205,7 @@ internal static class PeRoutes {
         internal static class Keys {
             public const string ThreadSearch = "threadSearch";
             public const string ThreadSort = "threadSort";
+            public const string Lane = "lane";
             public const string Section = "section";
             public const string Session = "session";
             public const string Selected = "selected";
