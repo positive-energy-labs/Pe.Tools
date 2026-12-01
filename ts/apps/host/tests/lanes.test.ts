@@ -80,9 +80,7 @@ test.each([
 // One request's 400 says nothing about the next request. The thread view supplies the
 // credit reason when the Claude program stated one before T3's generic terminal error.
 test("a Claude 400 without a stated reason leaves the lane available", () => {
-  const lane = laneRoutes({ ...fixtureRoutes, claude: { credential: "firm-key", gateway: "" } })[
-    "pea-claude"
-  ];
+  const lane = laneRoute("claude", { credential: "firm-key", gateway: "" }, "firm-key");
   expect(
     refusedLane(lane, {
       class: "provider_error",
