@@ -133,11 +133,42 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
       }),
     ),
   );
-  const workUrl = `/fans?target=${encodeURIComponent(fixtureDocumentKey(OFFICE_ADDRESS))}`;
   const retainedPage = "15";
-  const placeId = "cac00000-0000-4000-8000-000000000011";
-  const placeUrl = `${workUrl}&contextRadiusFt=${encodeURIComponent(retainedPage)}`;
-  const unsavedUrl = `/fans?target=${encodeURIComponent(UNSAVED_REF)}`;
+  const at = new Date().toISOString();
+  const officePlace = {
+    id: "cac00000-0000-4000-8000-000000000011",
+    route: "fans",
+    document: fixtureDocumentKey(OFFICE_ADDRESS),
+    work: null,
+    fields: { contextRadiusFt: retainedPage },
+    at,
+  };
+  const takeoffsPlace = {
+    ...officePlace,
+    id: "cac00000-0000-4000-8000-000000000012",
+    route: "takeoffs",
+    fields: {},
+  };
+  const unsavedPlace = {
+    ...officePlace,
+    id: "cac00000-0000-4000-8000-000000000013",
+    document: UNSAVED_REF,
+    fields: {},
+  };
+  const { placesKind } = await import("../../apps/host/src/places.ts");
+  // Model the records left after the documents closed. An opener cannot target a closed document.
+  await writeFile(
+    placesKind.in(machine).path,
+    JSON.stringify({
+      places: [officePlace, takeoffsPlace, unsavedPlace],
+      delivered: {},
+      seen: {},
+      selected: null,
+      lineage: {},
+      lineageThrough: {},
+      saveAs: [],
+    }),
+  );
   const { seedT3Sessions, retiredFixtureThread } = await import("./t3-sessions.ts");
   const { views, providerEnv } = await seedT3Sessions(home, [
     {
@@ -169,10 +200,10 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
         works: [],
       },
       "fans",
-      placeUrl,
+      officePlace,
     ),
     "takeoffs",
-    `/takeoffs?target=${encodeURIComponent(fixtureDocumentKey(OFFICE_ADDRESS))}`,
+    takeoffsPlace,
   );
   const unsaved = rememberPlace(
     {
@@ -187,7 +218,7 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
       works: [],
     },
     "fans",
-    unsavedUrl,
+    unsavedPlace,
   );
   await writeFile(
     join(machine.state, "thread-work.json"),
@@ -202,12 +233,10 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
     threads: CONVERSATION_THREADS,
     namesTurn: run.ref.turn,
     workId: workKey(scope),
-    workUrl,
-    placeUrl,
-    placeId,
+    workUrl: `/fans?place=${officePlace.id}`,
+    takeoffsUrl: `/takeoffs?place=${takeoffsPlace.id}`,
     retainedPage,
     unsavedWorkId: workKey(unsavedScope),
-    unsavedUrl,
     address: OFFICE_ADDRESS,
     unfinished: 3,
     evidence: await workEvidence(home),
