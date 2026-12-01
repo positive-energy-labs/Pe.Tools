@@ -474,7 +474,7 @@ test("the strip's list filters by kind, and a model mention's source turn is its
 
 test.each([
   ["checking", "Pea is still checking Codex. Try again in a moment."],
-  ["off", "Codex is switched off. Turn it on in Settings."],
+  ["off", "Switched off in Settings."],
 ] as const)("a started chat shows the %s status and keeps its text", async (is, messageText) => {
   const { message, agent } = mount({
     draft: { text: "Keep this text", attachments: [], context: {} },

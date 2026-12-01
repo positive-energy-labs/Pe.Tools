@@ -66,7 +66,7 @@ export function laneRefusal(lane: Lane) {
     case "checking":
       return `Pea is still checking ${engine}. Try again in a moment.`;
     case "off":
-      return `${engine} is switched off. Turn it on in Settings.`;
+      return "Switched off in Settings.";
     case "needs":
       return needCopy[lane.state.why](lane);
     case "ready":

@@ -291,7 +291,7 @@ async function pickerJourney() {
         const toggle = /^Enable Pea journey fixture$/;
         await settings.click(toggle);
         await p.send("Page.bringToFront");
-        await p.waitText("Codex is switched off. Turn it on in Settings.");
+        await p.waitText("Switched off in Settings.");
         await p.dump(shots, "6-refusal-off");
         await p.open(draftUrl);
         await p.until(async () => {
