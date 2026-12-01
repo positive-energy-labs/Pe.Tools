@@ -361,11 +361,16 @@ export class ThreadView {
 
   failureOf(run: string) {
     const failure = this.failures.get(run);
+    if (!failure) return;
     // Claude's terminal result may lose the credit error that its assistant frame already carried.
     const credit = this.providerCreditErrors.get(run);
-    return failure?.message === "Claude gave up after repeated API errors." && credit
-      ? { ...failure, code: null, message: credit }
-      : failure;
+    return {
+      raw: failure,
+      interpreted:
+        failure.message === "Claude gave up after repeated API errors." && credit
+          ? { ...failure, code: null, message: credit }
+          : failure,
+    };
   }
 
   private putItem(item: TurnItem, order: number): ViewChange {

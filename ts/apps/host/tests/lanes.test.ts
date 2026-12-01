@@ -3,6 +3,8 @@ import { expect, test } from "vite-plus/test";
 import { creditRefusal, laneRoute, laneState, refusedLane } from "../src/engine/lanes.ts";
 import { makeEngineDiagnostics } from "../src/engine/diagnostic.ts";
 import { fixtureLanes } from "./fixtures/t3-engine/provider.ts";
+import { Effect, Logger } from "effect";
+import { effectTest } from "./effect-test.ts";
 
 const [codex, claude] = fixtureLanes;
 const personal = laneRoute("codex", { gateway: "", credential: "personal-key" }, "key-one");
@@ -13,6 +15,23 @@ test("diagnostic logs redact a known credential in plain, JSON and URL form", ()
   const diagnostics = makeEngineDiagnostics(() => [marker]);
   expect(fields.some((form) => diagnostics.redact(fields.join("\n")).includes(form))).toBe(false);
 });
+
+effectTest("structured engine diagnostics redact credentials and URL query values", () =>
+  Effect.gen(function* () {
+    const output: unknown[] = [];
+    const diagnostics = makeEngineDiagnostics(() => ["sk-FAKE-observability-0000"]);
+    yield* diagnostics
+      .event("turn-failed", {
+        setupId: codex.instanceId,
+        diagnostic:
+          'unexpected 401 sk-FAKE-observability-0000 {"gatewayToken":"opaque-canary"} https://example.test/v1?session=query-canary',
+      })
+      .pipe(Effect.provide(Logger.layer([Logger.make(({ message }) => output.push(message))])));
+    expect(JSON.stringify(output)).toContain("unexpected 401");
+    expect(JSON.stringify(output)).toContain(codex.instanceId);
+    expect(JSON.stringify(output)).not.toMatch(/FAKE|opaque-canary|query-canary/);
+  }),
+);
 
 test("a completed Codex probe on a direct key does not need a signed-in account", () => {
   const lane = laneRoute("codex", { gateway: "", credential: "firm-key" }, "firm-key");
