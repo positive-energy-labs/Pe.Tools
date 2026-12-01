@@ -189,7 +189,13 @@ test.each(LaneNeed.literals)(
       session: chatOn({ kind: "live", ...identity(broke) }),
     })!;
     const router = withRouter(
-      <PeaGuidance guidance={guidance} started="fixture" onNewChat={vi.fn()} onUse={vi.fn()} />,
+      <PeaGuidance
+        guidance={guidance}
+        started="fixture"
+        onNewChat={vi.fn()}
+        onUse={vi.fn()}
+        onChooseModel={vi.fn()}
+      />,
     );
     expect(await screen.findByText(`I can't answer through ${laneTitle(broke)}.`)).toBeTruthy();
     expect(screen.getByText(laneRefusal(broke)!)).toBeTruthy();
@@ -218,6 +224,7 @@ test("a switched-off engine's message lands on its place in Settings", async () 
       started="fixture"
       onNewChat={vi.fn()}
       onUse={vi.fn()}
+      onChooseModel={vi.fn()}
     />,
   );
   expect(await screen.findByText("Switched off in Settings.")).toBeTruthy();
@@ -234,6 +241,7 @@ test("a chat from before lanes says so and offers New chat", async () => {
       started="fixture"
       onNewChat={onNewChat}
       onUse={vi.fn()}
+      onChooseModel={vi.fn()}
     />,
   );
   expect(await screen.findByText(endedChatSentence(started))).toBeTruthy();
@@ -250,6 +258,7 @@ test("a draft on a way that cannot answer can point at one that can", async () =
       guidance={guidanceOf({ lanes: [broke, works], choice: { lane: broke.id, model: "x" } })!}
       onNewChat={vi.fn()}
       onUse={onUse}
+      onChooseModel={vi.fn()}
     />,
   );
   fireEvent.click(await screen.findByRole("button", { name: `Use ${laneTitle(works)}` }));
@@ -357,6 +366,37 @@ test("a coworker's chat names the firm, continues in a new chat on a way that wo
     // stays the reading's default, which only Settings moves.
     await waitFor(() => expect(screen.queryByText(/I can't answer/)).toBeNull());
     expect(door).not.toHaveBeenCalledWith("agent-session.set-model", expect.anything());
+  } finally {
+    act(cleanup);
+    registry.dispose();
+  }
+});
+
+test("a chat whose model is withdrawn while its setup works says so and opens its own picker", async () => {
+  const works = lane("codex-sub", "codex", "subscription", {
+    is: "ready",
+    models: [{ model: "newer", label: "Newer model" }],
+  });
+  const { box, registry } = mountChat({
+    lanes: { lanes: [works] },
+    session: chatOn({ kind: "live", ...identity(works) }),
+  });
+  try {
+    const message = await box();
+    fireEvent.change(message, { target: { value: "Keep going" } });
+    expect(
+      await screen.findByText(`${model.model} is no longer offered by ${laneTitle(works)}.`),
+    ).toBeTruthy();
+    fireEvent.keyDown(message, { key: "Enter", ctrlKey: true });
+    expect(door).not.toHaveBeenCalledWith("agent-session.send", expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: "Choose another model" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Newer model" }));
+    await waitFor(() =>
+      expect(door).toHaveBeenCalledWith(
+        "agent-session.set-model",
+        expect.objectContaining({ body: expect.objectContaining({ model: "newer" }) }),
+      ),
+    );
   } finally {
     act(cleanup);
     registry.dispose();

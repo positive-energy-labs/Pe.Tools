@@ -97,6 +97,10 @@ const aperture = way(
 const firm = way("claude-firm", "claude", "firm-key", works);
 const signedOut = way("codex-sub", "codex", "subscription", { is: "needs", why: "not-signed-in" });
 const broke = way("claude-firm", "claude", "firm-key", { is: "needs", why: "out-of-credit" });
+const signedIn = way("codex-sub", "codex", "subscription", {
+  is: "ready",
+  models: [{ model: "gpt-5.5", label: "GPT-5.5" }],
+});
 const retired = way("codex-aperture", "codex", "gateway-key", works, "aperture");
 
 /** One sample per case the owner named; `draft` cases have no chat yet. */
@@ -142,6 +146,11 @@ export const GUIDANCE_CASES = {
       ],
     }),
   },
+  withdrawn: {
+    title: "A chat whose model the setup no longer offers",
+    lanes: { lanes: [signedIn] },
+    session: chat(live(signedIn), { model: { model: "gpt-5.2", lane: live(signedIn) } }),
+  },
   retired: {
     title: "A chat whose way is no longer set up",
     lanes: { lanes: [way("codex-sub", "codex", "subscription", works)] },
@@ -180,6 +189,7 @@ export function GuidanceSpecimen({ name }: { name: GuidanceCase }) {
     session,
     choice: composer.view.editor.model,
   });
+  const [pickerAsked, askPicker] = useState(0);
   const failed = explainedTurn(guidance);
   const messages = useMemo(
     () => withoutExplained(sessionMessages(session), failed),
@@ -200,6 +210,7 @@ export function GuidanceSpecimen({ name }: { name: GuidanceCase }) {
                     started={session?.model.model}
                     onNewChat={() => {}}
                     onUse={() => {}}
+                    onChooseModel={() => askPicker((asked) => asked + 1)}
                   />
                 ) : undefined
               }
@@ -215,6 +226,7 @@ export function GuidanceSpecimen({ name }: { name: GuidanceCase }) {
             remote
             draft={!session}
             held={heldSend(guidance)}
+            pickerAsked={pickerAsked}
             openSession={() => {}}
           />
         </div>

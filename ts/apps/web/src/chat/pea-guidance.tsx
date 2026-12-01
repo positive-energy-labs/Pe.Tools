@@ -24,6 +24,8 @@ export type Guidance =
   | { kind: "checking"; lane?: Lane }
   /** The chat's (or the draft's) lane cannot answer; `failed` is the refused turn it explains. */
   | { kind: "blocked"; lane: Lane; failed?: RunRef; alt?: Ready }
+  /** The chat's setup still answers, but no longer offers the chat's model. */
+  | { kind: "withdrawn"; lane: Ready; model: string }
   /** The chat's lane is gone for good: only a new chat continues. */
   | { kind: "ended"; lane: SessionLane }
   /** Nothing can answer on this computer: every way, the most likely first step first. */
@@ -62,7 +64,10 @@ export function guidanceOf({
     const started = session.model.lane;
     const lane = started.kind === "live" ? lanes.find(({ id }) => id === started.id) : undefined;
     if (!lane) return { kind: "ended", lane: started };
-    if (lane.state.is === "ready") return undefined;
+    if (isReady(lane))
+      return lane.state.models.some(({ model }) => model === session.model.model)
+        ? undefined
+        : { kind: "withdrawn", lane, model: session.model.model };
     if (lane.state.is === "checking") return { kind: "checking", lane };
     const last = session.runs.at(-1);
     const failed = lane.state.is === "needs" && last?.phase === "failed" ? last.ref : undefined;
@@ -108,6 +113,7 @@ export function PeaGuidance({
   started,
   onNewChat,
   onUse,
+  onChooseModel,
   newChatHeld,
 }: {
   guidance: Guidance;
@@ -117,6 +123,8 @@ export function PeaGuidance({
   onNewChat: (choice?: LaneChoice) => void;
   /** Point this draft at another way. */
   onUse: (choice: LaneChoice) => void;
+  /** Open this chat's own model picker. */
+  onChooseModel: () => void;
   /** Why a new chat cannot take the draft yet: the last one is still being sent. */
   newChatHeld?: string;
 }) {
@@ -131,6 +139,20 @@ export function PeaGuidance({
               guidance.lane ? laneRefusal(guidance.lane)! : "Checking which engines can answer."
             }
           />
+        </PeaSays>
+      );
+    case "withdrawn":
+      return (
+        <PeaSays
+          acts={
+            <Button label="Choose another model" onClick={onChooseModel}>
+              Choose another model
+            </Button>
+          }
+        >
+          <p className="m-0">
+            {guidance.model} is no longer offered by {laneTitle(guidance.lane)}.
+          </p>
         </PeaSays>
       );
     case "ended":

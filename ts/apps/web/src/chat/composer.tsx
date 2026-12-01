@@ -54,6 +54,7 @@ export function ComposerDrawing({
   remote,
   draft: isNew,
   held,
+  pickerAsked,
   prompt,
   openSession,
 }: {
@@ -65,6 +66,8 @@ export function ComposerDrawing({
   draft: boolean;
   /** Why a send is held while Pea's message above says what to do (`heldSend`). */
   held?: string;
+  /** Each new value opens the model picker: Pea's message asked for it. */
+  pickerAsked?: number;
   prompt?: string;
   openSession: (ref: SessionRef) => void;
 }) {
@@ -88,6 +91,9 @@ export function ComposerDrawing({
   const [area, setArea] = useState<HTMLTextAreaElement | null>(null);
   const [opened, setOpened] = useState<Opened>();
   const openOf = (kind: Opened["kind"]) => opened?.kind === kind;
+  useEffect(() => {
+    if (pickerAsked) setOpened({ kind: "picker" });
+  }, [pickerAsked]);
   const toggle = (kind: Opened["kind"]) => (next: boolean) =>
     setOpened(next ? { kind } : opened?.kind === kind ? undefined : opened);
   // A status word prefills its command over the draft, so the draft is never lost to it.
@@ -113,15 +119,9 @@ export function ComposerDrawing({
     });
   };
   const models = useComposerModels(session, isNew, editor.model);
+  // A started chat's held send (its model withdrawn, its setup broken) is Pea's to explain above.
   const laneRefusal =
-    held ??
-    (isNew
-      ? models.defaultModel
-        ? undefined
-        : "Choose a model before starting a chat."
-      : models.status === "ready" && !models.selected
-        ? "This model is no longer offered."
-        : undefined);
+    held ?? (isNew && !models.defaultModel ? "Choose a model before starting a chat." : undefined);
   const children = session?.children ?? [];
   const attachRefusal = !remote
     ? "Fixture: nothing here reaches a host"

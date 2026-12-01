@@ -108,6 +108,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
     });
     if (carried) open();
   };
+  const [pickerAsked, askPicker] = useState(0);
   const [forkError, setForkError] = useState<{ ref: SessionRef; message: string }>();
   const fork = async () => {
     if (!ref || !remote) return;
@@ -210,6 +211,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
                         guidance={guidance}
                         started={session?.model.model}
                         onNewChat={(choice) => void newChat(choice)}
+                        onChooseModel={() => askPicker((asked) => asked + 1)}
                         {...(newChatHeld ? { newChatHeld } : {})}
                         onUse={(model) =>
                           composer.dispatch({
@@ -236,6 +238,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
             remote={remote}
             draft={!ref}
             held={heldSend(guidance)}
+            pickerAsked={pickerAsked}
             openSession={open}
             prompt={typeof prompt === "string" ? prompt : undefined}
           />
