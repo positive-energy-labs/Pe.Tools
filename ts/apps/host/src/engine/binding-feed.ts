@@ -121,6 +121,7 @@ export class BindingProjection {
       kind: "run",
       ref: { thread: this.session, turn: run.id },
       phase: phase(run.status),
+      userMessageId: run.userMessageId,
       ...(codexThread && codexTurn && turn
         ? { codex: { thread: codexThread, turn: codexTurn }, providerTurnId: turn.id }
         : {}),

@@ -2,6 +2,9 @@ import { z } from "zod";
 
 export const browserAgentPath = "/pe/browser/agent";
 export const browserHandoffPath = "/pe/browser/handoff";
+export const browserHandbackPath = "/pe/browser/handback";
+export const browserSignOutPath = "/pe/browser/sign-out";
+export const browserSignOutResult = z.object({ ok: z.boolean(), text: z.string() });
 
 const url = z
   .url({ protocol: /^https?$/ })
@@ -24,7 +27,7 @@ export const browserInputs = {
     z.strictObject({ action: z.literal("type"), target, text: z.string().max(4000) }),
   ]),
   takeover: z.strictObject({ reason: z.enum(["sign-in", "manual step"]) }),
-  resume: z.strictObject({ handoff: z.uuid() }),
+  resume: z.strictObject({}),
   close: z.strictObject({}),
 };
 export const browserCommand = z.discriminatedUnion("kind", [
@@ -53,7 +56,7 @@ export const browserHandoffLookup = z.strictObject({
 });
 export const browserHandoffRequest = browserHandoff.pick({ handoff: true, thread: true });
 export const browserHandoffAction = browserHandoffRequest.extend({
-  action: z.enum(["handback", "focus", "stop"]),
+  action: z.enum(["focus", "stop"]),
 });
 export const browserHandoffState = z.object({
   state: z.enum([personHasControl, handedBack, agentHasControl, "closed"]),

@@ -48,11 +48,17 @@ import { providerRuntime } from "./provider-wire.ts";
 import { BindingProjection, makeBindingFeed } from "./binding-feed.ts";
 import type { RunBindingFeed } from "./run-binding.ts";
 import { startSidecar } from "./sidecar.ts";
+import { LocalBrowserSend, type RunRegistry } from "../run-registry.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import { historicalLane, sessionRows, ThreadView, type ViewChange } from "./view.ts";
 import * as Wire from "./wire.ts";
 
 export interface EngineOptions {
+  readonly browserPolicy?: "disable-browser";
+  readonly browserSend?: Pick<
+    RunRegistry["Service"],
+    "allowBrowserMessage" | "revokeBrowserMessage"
+  >;
   readonly baseDir: string;
   readonly workspaceRoot: string;
   readonly env?: NodeJS.ProcessEnv;
@@ -134,7 +140,7 @@ const commandFailure = (error: unknown) => {
 };
 
 export const openEngine = Effect.fn("T3Engine.open")(function* (options: EngineOptions) {
-  const sidecar = yield* startSidecar(options.baseDir, options.env);
+  const sidecar = yield* startSidecar(options.baseDir, options.env, options.browserPolicy);
   return yield* openEngineOnSidecar(options, sidecar);
 });
 
@@ -1272,24 +1278,37 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             },
       ),
     );
+    const localBrowser = yield* LocalBrowserSend;
+    const browserSend = options.browserSend;
+    const sendWithBrowserAuthority = <A, E>(send: Effect.Effect<A, E>) =>
+      localBrowser && browserSend
+        ? Effect.sync(() => browserSend.allowBrowserMessage(session, messageId, localBrowser)).pipe(
+            Effect.andThen(send),
+            Effect.onError(() =>
+              Effect.sync(() => browserSend.revokeBrowserMessage(session, messageId)),
+            ),
+          )
+        : send;
     if (input.session === undefined) {
       const selection = modelSelection(entry, choice);
       const project = yield* ensureProject();
       const initialMessage = yield* wireJson(message);
       const final = yield* stillReady;
       if (final.problem) return decline("refused", final.problem, final.cause);
-      const launched = yield* rpc["orchestration.launchThread"]({
-        commandId,
-        threadId: session,
-        creationSource: "web",
-        projectId: project.id,
-        title: input.text.trim().slice(0, 100) || "Pea",
-        modelSelection: selection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        workspaceStrategy: { type: "root" },
-        initialMessage,
-      }).pipe(Effect.timeout("20 seconds"));
+      const launched = yield* sendWithBrowserAuthority(
+        rpc["orchestration.launchThread"]({
+          commandId,
+          threadId: session,
+          creationSource: "web",
+          projectId: project.id,
+          title: input.text.trim().slice(0, 100) || "Pea",
+          modelSelection: selection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          workspaceStrategy: { type: "root" },
+          initialMessage,
+        }).pipe(Effect.timeout("20 seconds")),
+      );
       watchBinding(launched.threadId, true);
       yield* watchSend(session, messageId, entry, life, model, order);
       return sent(session, messageId, new ThreadView(launched.projection, diagnostics));
@@ -1312,7 +1331,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         threadId: session,
         modelSelection: modelSelection(entry, choice),
       });
-    yield* dispatch(command);
+    yield* sendWithBrowserAuthority(dispatch(command));
     yield* watchSend(session, messageId, entry, life, model, order);
     return sent(session, messageId, yield* view(session));
   });

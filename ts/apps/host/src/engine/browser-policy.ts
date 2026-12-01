@@ -1,4 +1,7 @@
 import { Effect, Schema } from "effect";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 import type { SessionEngine } from "./engine.ts";
 
 const policySettings = Schema.Struct({
@@ -16,24 +19,51 @@ class EngineBrowserPolicyRefused extends Schema.TaggedError<EngineBrowserPolicyR
   {},
 ) {}
 
-/** Pe owns this isolated engine's effective browser policy, including saved project overrides. */
-export const disableEngineBrowser = Effect.fn("T3Engine.disableBrowser")(function* (
+const savedSettings = Schema.StructWithRest(
+  Schema.Struct({
+    projectSettingsOverrides: Schema.optionalKey(Schema.Record(Schema.String, Schema.JsonObject)),
+  }),
+  [Schema.JsonObject],
+);
+
+/** The pinned engine resolves an explicit --base-dir to userdata/settings.json before recovery. */
+export async function stageDisabledEngineBrowser(baseDir: string) {
+  const directory = join(baseDir, "userdata");
+  const path = join(directory, "settings.json");
+  const previous = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return "{}";
+    throw error;
+  });
+  const settings = Schema.decodeUnknownSync(savedSettings)(JSON.parse(previous));
+  const overrides = Object.entries(settings.projectSettingsOverrides ?? {}).filter(
+    ([, row]) => row.enableAgentBrowserAccess === true,
+  );
+  if (settings.enableAgentBrowserAccess === false && !overrides.length) return;
+  const next = {
+    ...settings,
+    enableAgentBrowserAccess: false,
+    ...(overrides.length && {
+      projectSettingsOverrides: {
+        ...settings.projectSettingsOverrides,
+        ...Object.fromEntries(
+          overrides.map(([id, row]) => [id, { ...row, enableAgentBrowserAccess: false }]),
+        ),
+      },
+    }),
+  };
+  await mkdir(directory, { recursive: true });
+  const temporary = join(directory, `settings.${randomUUID()}.tmp`);
+  try {
+    await writeFile(temporary, JSON.stringify(next, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+export const assertEngineBrowserDisabled = Effect.fn("T3Engine.assertBrowserDisabled")(function* (
   settings: SessionEngine["settings"],
 ) {
-  const previous = yield* settings.getSettings();
-  const current = yield* decode(previous);
-  const overrides = enabledOverrides(current);
-  if (!current.enableAgentBrowserAccess && !overrides.length) return;
-  yield* settings.updateSettings({
-    patch: {
-      enableAgentBrowserAccess: false,
-      ...(overrides.length && {
-        projectSettingsOverrides: Object.fromEntries(
-          overrides.map(([id, project]) => [id, { ...project, enableAgentBrowserAccess: false }]),
-        ),
-      }),
-    },
-  });
   const observed = yield* settings.getSettings();
   const applied = yield* decode(observed);
   if (applied.enableAgentBrowserAccess || enabledOverrides(applied).length)

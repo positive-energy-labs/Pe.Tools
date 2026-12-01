@@ -22,7 +22,7 @@ description: Open, read or act on a website in Pea's visible browser, and hand c
 
 1. Call browser_open with the website URL, then browser_snapshot. Use browser_act to navigate, click a control by accessible name or CSS selector, or type ordinary text. Read the page again after a change.
 2. For sign-in, private values, or another step only the person can finish, call browser_takeover. Tell the person to finish in the browser window and press Hand back to Pea in chat, then end your turn. Keep passwords and verification codes out of chat and tool inputs.
-3. On the next turn after handback, call browser_resume with the handoff ID. Read the same tab with browser_snapshot and verify the result before continuing.
+3. When the person hands back the browser from chat, call browser_resume. Check its current address and read the tab with browser_snapshot before continuing.
 4. Call browser_close when you finish with the tab.
 `,
   },

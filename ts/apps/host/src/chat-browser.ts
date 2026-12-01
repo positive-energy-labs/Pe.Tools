@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { lstat, mkdir, open, realpath, rm } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { Context, Effect, Layer } from "effect";
-import { gestures, openBrowser, type BrowserPage, type BrowserSession } from "@pe/browser";
+import { gestures, type openBrowser, type BrowserPage, type BrowserSession } from "@pe/browser";
 import {
   agentHasControl,
   handedBack,
@@ -8,13 +10,13 @@ import {
   type BrowserCommand,
   type BrowserHandoff,
   type browserHandoffAction,
+  type browserHandoffRequest,
 } from "@pe/agent-contracts/browser";
 import type { Origin } from "@pe/agent-contracts";
-import type { z } from "zod";
+import { z } from "zod";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 import { RunRegistry } from "./run-registry.ts";
 
-const handoffLifetimeMs = 15 * 60_000;
 const closed = { state: "closed" } as const;
 const refuse = (text: string, state?: string) => ({ isError: true, text, state });
 const sameRun = (a: Origin, b: Origin) =>
@@ -28,8 +30,8 @@ const publicUrl = (raw: string) => {
 
 type Control =
   | { state: typeof agentHasControl; page: BrowserPage }
-  | { state: typeof personHasControl; request: BrowserHandoff; timer: NodeJS.Timeout }
-  | { state: typeof handedBack; request: BrowserHandoff; timer: NodeJS.Timeout };
+  | { state: typeof personHasControl; request: BrowserHandoff }
+  | { state: typeof handedBack; request: BrowserHandoff };
 type Window = {
   origin: Origin;
   thread: string;
@@ -38,17 +40,23 @@ type Window = {
   targetId?: string;
   busy: boolean;
   closing?: Promise<void>;
+  handbackPending?: Promise<void>;
 };
 
-function makeChatBrowser(runs: RunRegistry["Service"], home: string, profile: string) {
+function makeChatBrowser(
+  runs: RunRegistry["Service"],
+  home: string,
+  profile: string,
+  openWindow?: typeof openBrowser,
+) {
   // The retained browser profile belongs to the local Windows coworker. Chromium leases its
   // profile exclusively, so a second chat receives a busy result until the first window closes.
   let window: Window | undefined;
   let ended = false;
+  let signingOut = false;
 
   function close(owned: Window) {
     if (owned.closing) return owned.closing;
-    if (owned.control && "timer" in owned.control) clearTimeout(owned.control.timer);
     owned.closing = owned.browser
       .then(
         (browser) => browser.close(),
@@ -81,6 +89,39 @@ function makeChatBrowser(runs: RunRegistry["Service"], home: string, profile: st
   });
 
   return {
+    async signOut() {
+      if (window || signingOut)
+        return { ok: false, text: "Close Pea’s browser before signing out." };
+      signingOut = true;
+      try {
+        const current = await lstat(profile).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return undefined;
+          throw error;
+        });
+        if (current) {
+          const resolved = await realpath(profile);
+          if (!current.isDirectory() || resolved !== resolve(profile))
+            return { ok: false, text: "Pea’s browser profile is outside its expected folder." };
+          const lockPath = profile + ".pe-browser.lock";
+          const lock = await open(lockPath, "wx", 0o600).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "EEXIST") return undefined;
+            throw error;
+          });
+          if (!lock) return { ok: false, text: "Close Pea’s browser before signing out." };
+          try {
+            await rm(resolved, { recursive: true });
+          } finally {
+            await lock.close();
+            await rm(lockPath);
+          }
+        }
+        return { ok: true, text: "Pea’s browser is signed out of all sites." };
+      } catch {
+        return { ok: false, text: "Pea couldn’t remove its browser profile. Try again." };
+      } finally {
+        signingOut = false;
+      }
+    },
     async closeThread(thread: string) {
       if (window?.thread !== thread) return false;
       await close(window);
@@ -91,15 +132,19 @@ function makeChatBrowser(runs: RunRegistry["Service"], home: string, profile: st
       unsubscribe();
       if (window) await close(window);
     },
-    handoffStatus({ thread, turn }: { thread: string; turn: string }) {
-      const control = window?.control;
-      return !window?.closing &&
-        window?.thread === thread &&
-        window.origin.run?.turn === turn &&
-        control &&
-        "request" in control
-        ? { state: control.state, request: control.request }
-        : closed;
+    async handoffStatus({ thread, turn }: { thread: string; turn: string }) {
+      const owned = window;
+      if (owned?.thread !== thread || owned.origin.run?.turn !== turn || owned.closing)
+        return closed;
+      const control = owned.control;
+      if (!control || !("request" in control)) return closed;
+      if (!(await tabStillOpen(owned))) {
+        retire(owned);
+        return closed;
+      }
+      return owned.closing || control !== owned.control
+        ? closed
+        : { state: control.state, request: control.request };
     },
     async human({ thread, handoff, action }: z.infer<typeof browserHandoffAction>) {
       const owned = window;
@@ -118,10 +163,6 @@ function makeChatBrowser(runs: RunRegistry["Service"], home: string, profile: st
         return closed;
       }
       if (owned.busy) return { state: held.state };
-      if (action === "handback") {
-        owned.control = { ...held, state: handedBack };
-        return { state: handedBack };
-      }
       if (held.state === personHasControl) {
         owned.busy = true;
         try {
@@ -137,26 +178,57 @@ function makeChatBrowser(runs: RunRegistry["Service"], home: string, profile: st
       }
       return { state: held.state };
     },
+    prepareHandback({ thread, handoff }: z.infer<typeof browserHandoffRequest>) {
+      const owned = window;
+      const held = owned?.control;
+      if (
+        owned?.thread !== thread ||
+        owned.closing ||
+        held?.state !== personHasControl ||
+        held.request.handoff !== handoff ||
+        owned.busy ||
+        owned.handbackPending
+      )
+        return undefined;
+      const { promise, resolve } = Promise.withResolvers<void>();
+      owned.handbackPending = promise;
+      return (sent: boolean) => {
+        if (owned.handbackPending !== promise) return closed;
+        owned.handbackPending = undefined;
+        const current = !owned.closing && owned.control === held;
+        if (current && sent) owned.control = { ...held, state: handedBack };
+        resolve();
+        return current ? { state: sent ? handedBack : personHasControl } : closed;
+      };
+    },
     async agent(origin: Origin, command: BrowserCommand) {
-      if (ended || !origin.run || origin.caller.kind !== "pea" || !runs.isOpen(origin))
-        return refuse("Pea's browser requires a running turn on this computer.");
+      const grant = runs.browserGrant(origin);
+      if (ended || !origin.run || origin.caller.kind !== "pea" || !grant)
+        return refuse("Pea’s browser requires a turn sent by the person at this computer.");
       const thread = origin.run.thread;
       let owned = window;
       if (command.kind === "open" && !owned) {
+        if (!openWindow)
+          return refuse("Pea’s browser is unavailable until its network access can be restricted.");
+        if (signingOut) return refuse("Pea is signing out of its browser. Try again shortly.");
         owned = {
           origin,
           thread,
           busy: true,
-          browser: openBrowser({
+          browser: openWindow({
             mode: "visible",
             lifetime: "caller",
             home,
             profile,
+            privateControl: true,
           }),
         };
         window = owned;
         try {
           const browser = await owned.browser;
+          const downloadPath = join(dirname(profile), "pea-downloads");
+          await mkdir(downloadPath, { recursive: true });
+          await browser.sendRaw("Browser.setDownloadBehavior", { behavior: "allow", downloadPath });
           const blank = (await browser.targets()).find(
             ({ type, url }) => type === "page" && url === "about:blank",
           );
@@ -178,7 +250,15 @@ function makeChatBrowser(runs: RunRegistry["Service"], home: string, profile: st
       }
       if (!owned) return command.kind === "close" ? closed : refuse("Open Pea's browser first.");
       if (owned.thread !== thread) return refuse("Pea's browser is in use by another chat.");
+      if (
+        command.kind === "resume" &&
+        grant.handoff &&
+        owned.control?.state === personHasControl &&
+        owned.control.request.handoff === grant.handoff
+      )
+        await owned.handbackPending;
       if (owned.closing) return closed;
+      if (!runs.isOpen(origin)) return refuse("This turn has ended.");
       const control = owned.control;
       if (!control || owned.busy) return refuse("The browser is finishing another action.");
       if (control.state === personHasControl)
@@ -189,18 +269,20 @@ function makeChatBrowser(runs: RunRegistry["Service"], home: string, profile: st
       if (control.state === handedBack) {
         if (
           command.kind !== "resume" ||
-          command.input.handoff !== control.request.handoff ||
+          grant.handoff !== control.request.handoff ||
           sameRun(owned.origin, origin)
         )
-          return refuse("Use browser_resume with the handoff ID in the next turn.", control.state);
+          return refuse("Resume the browser from the turn started by the handback.", control.state);
         owned.busy = true;
         try {
-          const page = await (await owned.browser).page({ targetId: owned.targetId });
+          const browser = await owned.browser;
+          const tab = (await browser.targets()).find(({ id }) => id === owned.targetId);
+          if (!tab) throw Error("The original tab was closed.");
+          const page = await browser.page({ targetId: tab.id });
           if (owned.closing) return closed;
-          clearTimeout(control.timer);
           owned.origin = origin;
           owned.control = { state: agentHasControl, page };
-          return { state: handedBack, targetId: page.targetId };
+          return { state: agentHasControl, targetId: page.targetId, url: publicUrl(tab.url) };
         } catch {
           await close(owned);
           return refuse("The original tab is gone. Open the website again to continue.");
@@ -237,9 +319,14 @@ function makeChatBrowser(runs: RunRegistry["Service"], home: string, profile: st
               thread,
               reason: command.input.reason,
             };
-            const timer = setTimeout(() => retire(owned), handoffLifetimeMs).unref();
-            owned.control = { state: personHasControl, request, timer };
-            return request;
+            owned.control = { state: personHasControl, request };
+            const watch = async () => {
+              if (owned.closing || !owned.control || !("request" in owned.control)) return;
+              if (await tabStillOpen(owned)) setTimeout(watch, 1000).unref();
+              else retire(owned);
+            };
+            void watch();
+            return { state: request.state, reason: request.reason };
           }
         }
       } catch {
@@ -250,6 +337,15 @@ function makeChatBrowser(runs: RunRegistry["Service"], home: string, profile: st
       }
     },
   };
+}
+
+async function tabStillOpen(owned: Window) {
+  return owned.browser
+    .then((browser) => browser.targets())
+    .then(
+      (targets) => targets.some(({ id }) => id === owned.targetId),
+      () => false,
+    );
 }
 
 async function navigate(page: BrowserPage, url: string) {
@@ -275,15 +371,43 @@ async function act(page: BrowserPage, input: Extract<BrowserCommand, { kind: "ac
 }
 
 async function snapshot(page: BrowserPage) {
-  const { nodes } = await page.send("Accessibility.getFullAXTree");
-  return {
-    url: publicUrl(await page.evaluate(() => location.href)),
-    nodes: nodes
-      .filter((node) => !node.ignored && typeof node.name?.value === "string")
-      .filter((node) => node.name!.value.trim())
-      .slice(0, 200)
-      .map((node) => ({ role: node.role?.value, name: node.name!.value.slice(0, 240) })),
-  };
+  const { frameTree } = await page.send("Page.getFrameTree");
+  const { executionContextId } = await page.send("Page.createIsolatedWorld", {
+    frameId: frameTree.frame.id,
+    worldName: "Pea tab snapshot",
+  });
+  const report = await page.send("Runtime.evaluate", {
+    contextId: executionContextId,
+    expression: `(${boundedVisibleText.toString()})()`,
+    timeout: 500,
+    returnByValue: true,
+  });
+  const nodes = z.array(z.object({ role: z.string().max(32), name: z.string().max(240) })).max(200);
+  return { url: publicUrl(frameTree.frame.url), nodes: nodes.parse(report.result.value) };
+}
+
+function boundedVisibleText() {
+  if (!document.body) return [];
+  const roles: Record<string, string> = { A: "link", BUTTON: "button", LABEL: "label" };
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ALL);
+  const nodes: { role: string; name: string }[] = [];
+  for (let scanned = 0; scanned < 1000 && nodes.length < 200; scanned++) {
+    const node = walker.nextNode();
+    if (!node) break;
+    if (!(node instanceof Text)) continue;
+    const parent = node.parentElement;
+    const name = node.substringData(0, 240).trim();
+    if (!parent || !name || parent.closest("script, style, template, [aria-hidden=true]")) continue;
+    if (!parent.getClientRects().length || getComputedStyle(parent).visibility !== "visible")
+      continue;
+    const semantic = parent.closest("[role],a,button,label,h1,h2,h3,h4,h5,h6") ?? parent;
+    const role =
+      semantic.getAttribute("role")?.slice(0, 32) ??
+      roles[semantic.tagName] ??
+      (/^H[1-6]$/.test(semantic.tagName) ? "heading" : "text");
+    nodes.push({ role, name });
+  }
+  return nodes;
 }
 
 export class ChatBrowser extends Context.Service<ChatBrowser, ReturnType<typeof makeChatBrowser>>()(
@@ -299,6 +423,7 @@ export class ChatBrowser extends Context.Service<ChatBrowser, ReturnType<typeof 
             runs,
             hostOwnership.rootPath,
             hostState().directory("browser", "pea-profile").path,
+            // Enable launch only once the browser has enforced network and identity isolation.
           ),
         ),
         (browser) =>

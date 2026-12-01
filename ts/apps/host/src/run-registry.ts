@@ -21,7 +21,18 @@ class RunRefused extends Schema.TaggedError<RunRefused>()("RunRefused", {
 const refused = (code: RunRefused["code"], message: string) =>
   new RunRefused({ code, message: `${code}: ${message}` });
 
-type Run = { ref: RunRef; root: RunRef; ancestors: readonly RunRef[]; state: RegisteredRun };
+type BrowserGrant = { readonly handoff?: string };
+export const LocalBrowserSend = Context.Reference<BrowserGrant | undefined>("pe/LocalBrowserSend", {
+  defaultValue: () => undefined,
+});
+
+type Run = {
+  ref: RunRef;
+  root: RunRef;
+  ancestors: readonly RunRef[];
+  state: RegisteredRun;
+  browser?: BrowserGrant;
+};
 type CloseReason = "completed" | "failed" | "stopped" | "restart";
 
 const key = (run: RunRef) => JSON.stringify([run.thread, run.turn]);
@@ -33,6 +44,7 @@ const makeRunRegistry = Effect.gen(function* () {
   const nowIso = () => DateTime.formatIso(DateTime.makeUnsafe(clock.currentTimeMillisUnsafe()));
   const runs = new Map<string, Run>();
   const stopped = new Set<string>();
+  const localMessages = new Map<string, BrowserGrant>();
   const listeners = new Set<() => void>();
 
   /** Synchronous state needs no Effect runner; subscribers use the owning scope's logger. */
@@ -78,9 +90,21 @@ const makeRunRegistry = Effect.gen(function* () {
       );
   };
 
-  const register = (ref: RunRef, ancestors: readonly RunRef[] = []) => {
+  const register = (ref: RunRef, ancestors: readonly RunRef[] = [], messageId?: string) => {
     if (runs.has(key(ref)) || isStopped(ref, ancestors)) return false;
-    runs.set(key(ref), { ref, root: ancestors.at(-1) ?? ref, ancestors, state: { state: "open" } });
+    let browser: BrowserGrant | undefined;
+    if (!ancestors.length && messageId) {
+      const message = key({ thread: ref.thread, turn: messageId });
+      browser = localMessages.get(message);
+      localMessages.delete(message);
+    }
+    runs.set(key(ref), {
+      ref,
+      root: ancestors.at(-1) ?? ref,
+      ancestors,
+      state: { state: "open" },
+      browser,
+    });
     notify();
     return true;
   };
@@ -104,6 +128,17 @@ const makeRunRegistry = Effect.gen(function* () {
       return () => void listeners.delete(listener);
     },
     register,
+    allowBrowserMessage: (thread: string, messageId: string, grant: BrowserGrant) => {
+      localMessages.set(key({ thread, turn: messageId }), grant);
+      const oldest = localMessages.keys().next();
+      if (localMessages.size > 2048 && !oldest.done) localMessages.delete(oldest.value);
+    },
+    revokeBrowserMessage: (thread: string, messageId: string) =>
+      localMessages.delete(key({ thread, turn: messageId })),
+    browserGrant: (origin: Origin) =>
+      origin.run && origin.root && isOpen(origin)
+        ? ownRun(origin.run, origin.root)?.browser
+        : undefined,
     isStopped,
     isOpen,
     assertOpen,

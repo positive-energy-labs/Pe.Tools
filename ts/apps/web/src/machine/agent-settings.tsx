@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { browserSignOutPath, browserSignOutResult } from "@pe/agent-contracts/browser";
 import type { AgentSettingsAct, AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
 import { Schema } from "effect";
 import { SetModelOutcome, type Lane, type LaneChoice } from "@pe/agent-contracts/pea-session";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { Button } from "@pe/kit/lang/button";
+import { hostFetch } from "@pe/web-kernel/host/runtime";
 import { decodeLaneReading, LANES_REQUEST, useLaneReading } from "#/host/agent-lanes";
 import { peClient } from "#/host/pe-client";
 import { previousOf } from "#/host/resource-state";
@@ -282,17 +285,45 @@ export function MachineAgentSettings({
     );
   }
   return (
-    <ProviderSettings
-      snapshot={snapshot}
-      disabled={stale || error || streamStale}
-      staleError={error || streamStale ? "Waiting for current provider status" : undefined}
-      lanes={lanes}
-      defaultChoice={defaultChoice}
-      initialProviderId={initialProviderId}
-      choose={setNewChatModel}
-      apply={async (act) => {
-        await apply(act);
-      }}
-    />
+    <>
+      <ProviderSettings
+        snapshot={snapshot}
+        disabled={stale || error || streamStale}
+        staleError={error || streamStale ? "Waiting for current provider status" : undefined}
+        lanes={lanes}
+        defaultChoice={defaultChoice}
+        initialProviderId={initialProviderId}
+        choose={setNewChatModel}
+        apply={async (act) => {
+          await apply(act);
+        }}
+      />
+      <BrowserSignOut />
+    </>
+  );
+}
+
+function BrowserSignOut() {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string }>();
+  const signOut = async () => {
+    setBusy(true);
+    setResult(undefined);
+    try {
+      const response = await hostFetch(browserSignOutPath, { method: "POST" });
+      setResult(browserSignOutResult.parse(await response.json()));
+    } catch {
+      setResult({ ok: false, text: "Pea couldn’t sign out of its browser. Try again." });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col items-start gap-2" aria-label="Pea browser">
+      <Button label="Sign Pea out of all sites" onPress={signOut} busy={busy}>
+        Sign Pea out of all sites
+      </Button>
+      {result ? <OutcomeLine kind={result.ok ? "receipt" : "refused"} label={result.text} /> : null}
+    </div>
   );
 }

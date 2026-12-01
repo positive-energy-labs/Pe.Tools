@@ -11,7 +11,7 @@ const descriptions = {
   takeover:
     "Give the person control of the visible browser. Tell them to finish there and press Hand back to Pea in chat. End this turn.",
   resume:
-    "After the person presses Hand back to Pea and the next turn starts, reclaim the same browser tab using the handoff ID.",
+    "After the person hands back the browser from chat, reclaim the same tab and read its current address.",
   close: "Close the browser window owned by this turn and keep its sign-in profile.",
 } satisfies Record<keyof typeof browserInputs, string>;
 

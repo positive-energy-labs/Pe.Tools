@@ -11,7 +11,7 @@ import { T3_CONTEXT_SECRET_VARIABLE } from "@pe/runtime/context";
 import { hostOwnership, hostState } from "../host-ownership.ts";
 import { RunRegistry } from "../run-registry.ts";
 import { ChatBrowser } from "../chat-browser.ts";
-import { disableEngineBrowser } from "./browser-policy.ts";
+import { assertEngineBrowserDisabled } from "./browser-policy.ts";
 import { codexLaneArgs, laneKeyName, registerT3ProviderHomes } from "../t3-provider-homes.ts";
 import { openEngine } from "./engine.ts";
 import { laneRoute, type LaneRoute } from "./lanes.ts";
@@ -184,6 +184,8 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     });
   let personal = savedPersonal.kind === "ok" ? savedPersonal.value : {};
   const engine = yield* openEngine({
+    browserPolicy: "disable-browser",
+    browserSend: runs,
     baseDir,
     lanes: [],
     retiredLanes: descriptions,
@@ -219,9 +221,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         })),
       ),
   });
-  // The pin binds browser access when a native provider session starts. Set it before any
-  // Pea provider is admitted; reapplying it to a running provider cannot revoke that session.
-  yield* disableEngineBrowser(engine.settings);
+  yield* assertEngineBrowserDisabled(engine.settings);
   const readSettings = () =>
     engine.settings
       .getSettings()

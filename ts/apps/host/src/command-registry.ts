@@ -2,7 +2,12 @@ import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src
 import { BRIDGE_PATH, hostProcessIdentity } from "@pe/host-contracts/contracts";
 import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/mcps/product-catalog";
 import type { HostRouteModule } from "@pe/agent-contracts";
-import { browserAgentPath, browserHandoffPath } from "@pe/agent-contracts/browser";
+import {
+  browserAgentPath,
+  browserHandbackPath,
+  browserHandoffPath,
+  browserSignOutPath,
+} from "@pe/agent-contracts/browser";
 import { usesOf } from "@pe/agent-contracts/handle";
 import { bodyOf } from "@pe/host-internal/reads/evaluator";
 import { hostOffer } from "./host-ownership.ts";
@@ -139,6 +144,8 @@ function localMounts() {
     { method: "POST", path: browserAgentPath, kind: "Command" },
     { method: "GET", path: browserHandoffPath, kind: "Reading" },
     { method: "POST", path: browserHandoffPath, kind: "Act" },
+    { method: "POST", path: browserHandbackPath, kind: "Act" },
+    { method: "POST", path: browserSignOutPath, kind: "Act" },
     { method: "*", path: "/demo/instances/*", kind: "Act" },
   ] as const;
 }

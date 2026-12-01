@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  browserHandbackPath,
   browserHandoffPath,
   browserHandoffReading,
   browserHandoffState,
@@ -10,7 +11,6 @@ import {
 import type { RunRef } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
 import { hostFetch } from "@pe/web-kernel/host/runtime";
-import { sessionPorts } from "./session-ports";
 import type { ToolCall } from "./transcript";
 
 export function browserHandoffOf(call: ToolCall) {
@@ -30,7 +30,6 @@ export function BrowserHandoffControl({ run }: { run: RunRef }) {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const revision = useRef(0);
-  const [sent, setSent] = useState(false);
   useEffect(() => {
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -68,24 +67,21 @@ export function BrowserHandoffControl({ run }: { run: RunRef }) {
     setBusy(true);
     setError(undefined);
     try {
-      const response = await hostFetch(browserHandoffPath, {
+      const handback = action === "handback";
+      const response = await hostFetch(handback ? browserHandbackPath : browserHandoffPath, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ thread, handoff, action }),
+        body: JSON.stringify({ thread, handoff, ...(!handback && { action }) }),
       });
-      if (!response.ok) throw Error("Could not complete the browser action. Try again.");
-      const result = browserHandoffState.parse(await response.json());
+      const payload = await response.json();
+      if (!response.ok)
+        throw Error(
+          typeof payload?.text === "string"
+            ? payload.text
+            : "Could not complete the browser action. Try again.",
+        );
+      const result = browserHandoffState.parse(payload);
       setState(result.state);
-      if (action !== "handback" || result.state !== handedBack) return;
-      const resumed = await sessionPorts.agent.send({
-        session: thread,
-        draftRevision: handoff,
-        text: `I handed the browser back to you. Call browser_resume with handoff ${handoff} and continue.`,
-        attachments: [],
-        context: {},
-      });
-      if (!resumed.ok) throw Error(resumed.detail);
-      setSent(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not complete the browser handoff.");
     } finally {
@@ -99,28 +95,22 @@ export function BrowserHandoffControl({ run }: { run: RunRef }) {
       <span role="status">
         {state === personHasControl
           ? request?.reason === "sign-in"
-            ? "Sign in in the browser window, then hand it back to Pea."
+            ? "Sign in in the browser window, then hand it back to Pea. Pea stays signed in for later chats until you clear its browser in Settings."
             : "Finish in the browser window, then hand it back to Pea."
-          : state === handedBack || sent
+          : state === handedBack
             ? "Browser handed back to Pea."
             : state === "closed"
-              ? "Browser handoff closed."
+              ? "Pea’s browser window has closed."
               : "Checking browser handoff…"}
       </span>
       {error ? <span data-tone="caution">{error}</span> : null}
-      {state === personHasControl || (state === handedBack && !sent) ? (
+      {state === personHasControl ? (
         <div className="flex flex-wrap gap-1">
-          {state === personHasControl ? (
-            <Button label="Show browser" busy={busy} onPress={() => act("focus")}>
-              Show browser
-            </Button>
-          ) : null}
-          <Button
-            label={state === handedBack ? "Continue in Pea" : "Hand back to Pea"}
-            busy={busy}
-            onPress={() => act("handback")}
-          >
-            {state === handedBack ? "Continue in Pea" : "Hand back to Pea"}
+          <Button label="Show browser" busy={busy} onPress={() => act("focus")}>
+            Show browser
+          </Button>
+          <Button label="Hand back to Pea" busy={busy} onPress={() => act("handback")}>
+            Hand back to Pea
           </Button>
           <Button label="Stop browser" busy={busy} onPress={() => act("stop")}>
             Stop browser

@@ -14,6 +14,7 @@ import {
   type MachineShareAdapter,
 } from "./machine.ts";
 import { bindControl } from "./control.ts";
+import { addBrowserHandback } from "./chat-browser-route.ts";
 import { RunRegistry } from "./run-registry.ts";
 import { httpProblems } from "./http-problems.ts";
 import {
@@ -540,25 +541,21 @@ export const peRoutesLayer = (
         plugins: plugins.fetch,
       };
       if (!inputs || inputs.lane.kind === "live") yield* addCapabilityIconRoutes(router, routes);
-      yield* addPeHttpRoutes(
-        router,
-        handlers,
-        inputs,
-        routes.agentSettings,
-        engine && {
-          ...engine,
-          handle: {
-            ...engine.handle,
-            send: (input) =>
-              update.automaticPending()
-                ? Effect.succeed({
-                    ok: false,
-                    refusal: "unavailable",
-                    detail: "An automatic update is starting",
-                  } as const)
-                : send(engine, input),
-          },
+      const readyEngine = engine && {
+        ...engine,
+        handle: {
+          ...engine.handle,
+          send: (input: Parameters<typeof engine.handle.send>[0]) =>
+            update.automaticPending()
+              ? Effect.succeed({
+                  ok: false,
+                  refusal: "unavailable",
+                  detail: "An automatic update is starting",
+                } as const)
+              : send(engine, input),
         },
-      );
+      };
+      yield* addBrowserHandback(router, readyEngine?.handle.send);
+      yield* addPeHttpRoutes(router, handlers, inputs, routes.agentSettings, readyEngine);
     }),
   ).pipe(Layer.provide(httpProblems));

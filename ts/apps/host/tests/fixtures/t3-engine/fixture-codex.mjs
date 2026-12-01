@@ -128,54 +128,14 @@ async function connectPea() {
   return client;
 }
 
-async function browserFixture(threadId, turn, mode, argument) {
+async function browserFixture(threadId, turn, url) {
   const client = await (peaClient ??= connectPea());
-  const { tools } = await client.listTools();
-  const browser = tools.filter(({ name }) => name.startsWith("browser_")).map(({ name }) => name);
-  const step = async (tool, args = {}) => {
-    const item = {
-      id: randomUUID(),
-      type: "mcpToolCall",
-      server: "pea",
-      tool,
-      status: "inProgress",
-      arguments: args,
-    };
-    notify(threadId, "item/started", { turnId: turn.id, item, startedAtMs: Date.now() });
-    const result = await client.callTool({
-      name: tool,
-      arguments: args,
-      _meta: { "x-codex-turn-metadata": { thread_id: threadId, turn_id: turn.id } },
-    });
-    notify(threadId, "item/completed", {
-      turnId: turn.id,
-      completedAtMs: Date.now(),
-      item: { ...item, status: result.isError ? "failed" : "completed", result },
-    });
-    const text = result.content.find(({ type }) => type === "text")?.text;
-    if (result.isError) return { refused: true, text };
-    return JSON.parse(text);
-  };
-  if (mode === "resume") {
-    const resumed = await step("browser_resume", { handoff: argument });
-    const snapshot = await step("browser_snapshot");
-    await step("browser_close");
-    return JSON.stringify({ resumed, snapshot });
-  }
-  const opened = await step("browser_open", { url: argument });
-  let snapshot = await step("browser_snapshot");
-  for (let n = 0; n < 10 && !snapshot.nodes?.length; n++) {
-    await wait(100);
-    snapshot = await step("browser_snapshot");
-  }
-  const protectedField =
-    mode === "handoff"
-      ? await step("browser_act", { action: "type", target: "#code", text: "fixture-invalid" })
-      : undefined;
-  if (mode === "reopen") return JSON.stringify({ opened, snapshot });
-  const takeover = await step("browser_takeover", { reason: "sign-in" });
-  const refused = await step("browser_act", { action: "navigate", url: argument });
-  return JSON.stringify({ browser, opened, snapshot, protectedField, takeover, refused });
+  const result = await client.callTool({
+    name: "browser_open",
+    arguments: { url },
+    _meta: { "x-codex-turn-metadata": { thread_id: threadId, turn_id: turn.id } },
+  });
+  return result.content.find(({ type }) => type === "text")?.text;
 }
 
 // One Pea tool call through the real Pea MCP stdio, as the live run (no window needed).
@@ -443,26 +403,15 @@ for await (const line of createInterface({ input: process.stdin })) {
           const browserPrompt = params.input?.find(({ text }) =>
             text?.startsWith("fixture-browser "),
           );
-          const browserHandback = params.input
-            ?.map(({ text }) =>
-              /^I handed the browser back to you\. Call browser_resume with handoff ([a-f0-9-]+)/.exec(
-                text,
-              ),
-            )
-            .find(Boolean);
           const hasCommand = (command) =>
             params.input?.some(({ text }) => text?.split("\n\nViewer at Send (", 1)[0] === command);
           let browserResult;
-          if (browserPrompt || browserHandback) {
-            const [, mode, argument] = browserPrompt?.text.split(/\s+/) ?? [
-              "fixture-browser",
-              "resume",
-              browserHandback[1],
-            ];
-            browserResult = await browserFixture(threadId, turn, mode, argument).catch(
-              (error) => `Browser fixture failed: ${error.message}`,
-            );
-          }
+          if (browserPrompt)
+            browserResult = await browserFixture(
+              threadId,
+              turn,
+              browserPrompt.text.split(" ")[1],
+            ).catch((error) => `Browser fixture failed: ${error.message}`);
           if (params.input?.some(({ text }) => text?.startsWith("browser-policy-evidence")))
             browserResult = await browserPolicyFixture(threadId).catch(
               (error) => `Browser policy fixture failed: ${error.message}`,
@@ -524,8 +473,7 @@ for await (const line of createInterface({ input: process.stdin })) {
             turnId: turn.id,
             item: { ...item, text },
           });
-          if (!browserPrompt?.text.startsWith("fixture-browser stop "))
-            finish(threadId, turn.id, "completed");
+          finish(threadId, turn.id, "completed");
         }, 2_000);
       break;
     }

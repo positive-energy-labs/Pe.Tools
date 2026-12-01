@@ -6,9 +6,9 @@ import { stateRoot, stateTree } from "@pe/host-contracts/service-identity";
 import * as Ownership from "../src/host-ownership.ts";
 import * as CodexSetup from "../src/engine/codex-setup.ts";
 import { openHostEngine } from "../src/engine/production.ts";
-import { disableEngineBrowser } from "../src/engine/browser-policy.ts";
+import { assertEngineBrowserDisabled } from "../src/engine/browser-policy.ts";
 import { execFile } from "node:child_process";
-import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -32,7 +32,7 @@ import { expect, vi } from "vite-plus/test";
 import { z } from "zod";
 import { bindWork, documentKeySchema, readingKey, threadExportSchema } from "@pe/agent-contracts";
 import { RevitBridge } from "@pe/host-internal/bridge";
-import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
+import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { T3_CONTEXT_SECRET_VARIABLE } from "@pe/runtime/context";
 import {
   fixtureChoice,
@@ -63,7 +63,7 @@ import {
 import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
 import { ReadOwner } from "../src/builtin-inputs.ts";
 import { makeCallRoute } from "../src/call-route.ts";
-import { callerOf, exchangeT3Context } from "../src/control.ts";
+import { callerOf, exchangeT3Context, mintBrowserContext } from "../src/control.ts";
 import { attachRunBinding, type RunBindingEvent } from "../src/engine/run-binding.ts";
 import { RunRegistry } from "../src/run-registry.ts";
 import {
@@ -566,6 +566,7 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
     sidecar: Effect.Success<ReturnType<typeof startSidecar>>,
   ) => Effect.Effect<void, unknown, import("effect/Scope").Scope>,
   options?: Partial<EngineOptions>,
+  initialSettings?: object,
 ) {
   const root = yield* Effect.tryPromise(() => mkdtemp(join(tmpdir(), "pe-t3-engine-")));
   const { binaryPath, ...provider } = yield* Effect.tryPromise(() => fixtureProvider(root));
@@ -580,7 +581,18 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
         lanes: fixtureLanes,
         ...options,
       };
-      const sidecar = yield* startSidecar(engineOptions.baseDir, engineOptions.env);
+      if (initialSettings) {
+        const userdata = join(engineOptions.baseDir, "userdata");
+        yield* Effect.tryPromise(async () => {
+          await mkdir(userdata, { recursive: true });
+          await writeFile(join(userdata, "settings.json"), JSON.stringify(initialSettings));
+        });
+      }
+      const sidecar = yield* startSidecar(
+        engineOptions.baseDir,
+        engineOptions.env,
+        engineOptions.browserPolicy,
+      );
       const engine = yield* openEngineOnSidecar(engineOptions, sidecar);
       expect(engine.pid).toBeTypeOf("number");
       origin = engine.origin;
@@ -718,7 +730,11 @@ effectTest(
         let sidecar: Effect.Success<ReturnType<typeof startSidecar>> | undefined;
         const open = vi.spyOn(Engine, "openEngine").mockImplementation((options) =>
           Effect.gen(function* () {
-            const started = yield* startSidecar(options.baseDir, { ...options.env, ...env });
+            const started = yield* startSidecar(
+              options.baseDir,
+              { ...options.env, ...env },
+              options.browserPolicy,
+            );
             sidecar = started;
             const rpc = yield* connectT3(started);
             yield* rpc.settings
@@ -1612,7 +1628,11 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
           PE_TEST_CODEX_PRODUCT_HOME: productHome,
         },
       };
-      const sidecar = yield* startSidecar(configured.baseDir, configured.env);
+      const sidecar = yield* startSidecar(
+        configured.baseDir,
+        configured.env,
+        configured.browserPolicy,
+      );
       const engine = yield* openEngineOnSidecar(configured, sidecar);
       yield* Deferred.succeed(ready, {
         engine,
@@ -1721,55 +1741,144 @@ const toolReply = (view: SessionView, run: RunRef) => {
 };
 
 effectTest(
-  "the pinned engine refuses exact browser calls on fresh and resumed Pea turns",
+  "local browser authority is tied to the sender and Settings clears an idle profile",
   () =>
     TestClock.withLive(
-      isolatedEngine((engine, binaryPath, sidecar) =>
+      Effect.scoped(
         Effect.gen(function* () {
-          yield* activateFixture(engine, binaryPath);
-          const rpc = yield* connectT3(sidecar);
-          const first = yield* sendFixture(engine, "browser-policy-evidence enabled");
-          const baseline = toolReply(yield* settledFixture(engine, first), first);
-          expect(JSON.parse(baseline!).results).toContainEqual(
-            expect.objectContaining({ name: "t3_preview_list", refused: false }),
-          );
-          const shell = yield* rpc["orchestration.subscribeShell"]({}).pipe(Stream.runHead);
-          if (shell._tag !== "Some" || shell.value.kind !== "snapshot")
-            throw Error("Fixture project was not reported");
-          const project = shell.value.snapshot.projects[0]?.id;
-          if (!project) throw Error("Fixture project was not found");
-          yield* engine.settings.updateSettings({
-            patch: {
-              enableAgentBrowserAccess: true,
-              projectSettingsOverrides: { [project]: { enableAgentBrowserAccess: true } },
-            },
-          });
-          yield* disableEngineBrowser(engine.settings);
-          const fresh = yield* sendFixture(engine, "browser-policy-evidence fresh");
-          const freshView = yield* settledFixture(engine, fresh);
-          const warm = yield* sendFixture(engine, "browser-policy-evidence resumed", fresh.thread);
-          const warmView = yield* settledFixture(engine, warm);
-          for (const [run, view] of [
-            [fresh, freshView],
-            [warm, warmView],
-          ] as const) {
-            const reply = toolReply(view, run);
-            const evidence = JSON.parse(reply!);
-            expect(evidence.results).toMatchObject([
-              { name: "preview_open", refused: true },
-              { name: "t3_preview_list", refused: true },
-            ]);
-            expect(JSON.stringify(evidence.results[0].content)).toContain(
-              "browser preview tools are off",
+          const { engine, host } = yield* hostFixture();
+          const request = (path: string, body?: object, cookie?: string) =>
+            Effect.tryPromise(() =>
+              fetch(host.base + path, {
+                method: body ? "POST" : "GET",
+                headers: body
+                  ? {
+                      "content-type": "application/json",
+                      "sec-fetch-site": "same-origin",
+                      referer: host.base + "/",
+                      origin: host.base,
+                      [HOST_RUNTIME_SERVICE_HEADER]: Ownership.hostOwnership.serviceName,
+                      ...(cookie && { cookie }),
+                    }
+                  : { accept: "text/html", "sec-fetch-mode": "navigate", "sec-fetch-site": "none" },
+                body: body ? JSON.stringify(body) : undefined,
+                signal: AbortSignal.timeout(15_000),
+              }),
             );
-            expect(JSON.stringify(evidence.results[1].content)).toContain(
-              "PreviewAutomationUnavailableError",
+          const parse = (response: Response) => Effect.tryPromise(() => response.json());
+          const local = mintBrowserContext({ kind: "local" }).split(";", 1)[0];
+          const pairing = yield* request("/pe/share/pair", { audience: "browser" }, local);
+          expect(pairing.status).toBe(200);
+          const { code } = yield* parse(pairing);
+          const claimed = yield* request("/pe/pair", { code, label: "Paired fixture" });
+          expect(claimed.status).toBe(200);
+          const paired = claimed.headers.get("set-cookie")?.split(";", 1)[0];
+          expect(paired).toBeTruthy();
+          const text = "fixture-browser http://127.0.0.1:9/";
+          for (const [source, cookie, result] of [
+            ["local", local, "until its network access can be restricted"],
+            ["paired", paired, "requires a turn sent by the person at this computer"],
+          ]) {
+            const response = yield* request(
+              "/pe/agent-sessions/send",
+              {
+                model: fixtureChoice,
+                draftRevision: `browser-${source}`,
+                text,
+                attachments: [],
+                context: {},
+              },
+              cookie,
             );
+            expect(response.status).toBe(200);
+            const sent = Schema.decodeUnknownSync(SendOutcome)(yield* parse(response));
+            if (!sent.ok) throw Error(sent.detail);
+            const view = yield* waitView(engine, sent.value.session, (view) =>
+              view.items.some((item) => item.kind === "assistant" && item.text.includes(result!)),
+            );
+            expect(
+              view.items.some((item) => item.kind === "assistant" && item.text.includes(result!)),
+            ).toBe(true);
           }
+          const profile = Ownership.hostState().directory("browser", "pea-profile").path;
+          const fixture = join(profile, "fixture-profile");
+          yield* Effect.tryPromise(async () => {
+            await mkdir(profile, { recursive: true });
+            await writeFile(fixture, "fixture data");
+            await writeFile(profile + ".pe-browser.lock", "fixture lease", { flag: "wx" });
+          });
+          const signOut = (cookie?: string) => request("/pe/browser/sign-out", {}, cookie);
+          expect((yield* signOut(paired)).status).toBe(403);
+          expect(yield* parse(yield* signOut(local))).toMatchObject({
+            ok: false,
+            text: expect.stringContaining("Close"),
+          });
+          yield* Effect.tryPromise(() => access(fixture));
+          yield* Effect.tryPromise(() => rm(profile + ".pe-browser.lock"));
+          expect(yield* parse(yield* signOut(local))).toMatchObject({ ok: true });
+          const removal = yield* Effect.result(Effect.tryPromise(() => access(profile)));
+          expect(removal._tag).toBe("Failure");
         }),
       ),
     ),
-  150_000,
+  120_000,
+);
+
+effectTest(
+  "the pinned engine reads Pea browser policy at startup and refuses exact browser calls",
+  () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        yield* isolatedEngine((engine, binaryPath) =>
+          Effect.gen(function* () {
+            yield* activateFixture(engine, binaryPath);
+            const first = yield* sendFixture(engine, "browser-policy-evidence enabled");
+            const baseline = toolReply(yield* settledFixture(engine, first), first);
+            expect(JSON.parse(baseline!).results).toContainEqual(
+              expect.objectContaining({ name: "t3_preview_list", refused: false }),
+            );
+          }),
+        );
+        yield* isolatedEngine(
+          (engine, binaryPath) =>
+            Effect.gen(function* () {
+              yield* assertEngineBrowserDisabled(engine.settings);
+              yield* activateFixture(engine, binaryPath);
+              const fresh = yield* sendFixture(engine, "browser-policy-evidence fresh");
+              const freshView = yield* settledFixture(engine, fresh);
+              const warm = yield* sendFixture(
+                engine,
+                "browser-policy-evidence resumed",
+                fresh.thread,
+              );
+              const warmView = yield* settledFixture(engine, warm);
+              for (const [run, view] of [
+                [fresh, freshView],
+                [warm, warmView],
+              ] as const) {
+                const reply = toolReply(view, run);
+                const evidence = JSON.parse(reply!);
+                expect(evidence.results).toMatchObject([
+                  { name: "preview_open", refused: true },
+                  { name: "t3_preview_list", refused: true },
+                ]);
+                expect(JSON.stringify(evidence.results[0].content)).toContain(
+                  "browser preview tools are off",
+                );
+                expect(JSON.stringify(evidence.results[1].content)).toContain(
+                  "PreviewAutomationUnavailableError",
+                );
+              }
+            }),
+          { browserPolicy: "disable-browser" },
+          {
+            enableAgentBrowserAccess: true,
+            projectSettingsOverrides: { fixture: { enableAgentBrowserAccess: true } },
+          },
+        );
+      }),
+    ),
+  180_000,
 );
 
 const workReceipt = (run: RunRef, root = run) =>
