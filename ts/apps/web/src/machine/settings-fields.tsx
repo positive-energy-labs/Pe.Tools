@@ -48,7 +48,7 @@ export function AgentSettingsForm({
   );
 }
 
-export function SettingsFields({
+function SettingsFields({
   fields,
   values,
   disabled,

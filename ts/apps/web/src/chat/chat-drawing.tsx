@@ -1,7 +1,11 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { RegistryContext } from "@effect/atom-react";
 import { useRouter } from "@tanstack/react-router";
-import { type SessionRef, type SessionView } from "@pe/agent-contracts/pea-session";
+import {
+  type LaneChoice,
+  type SessionRef,
+  type SessionView,
+} from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
 import { Work } from "@pe/kit/lang/work";
 import { PaneActions } from "#/shell/contributions";
@@ -21,7 +25,8 @@ import { useEnvironmentAccess } from "#/host/environment-state";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { RegisterTray } from "#/frame/register-rows";
 import { useThreadPresence } from "#/machine/os-notices";
-import { PeaComposerSlot } from "#/machine/pea-setup";
+import { useLaneReading } from "#/host/agent-lanes";
+import { explainedTurn, guidanceOf, heldSend, PeaGuidance, withoutExplained } from "./pea-guidance";
 import "#/workbench/lens.css";
 import "./chat-shell.css";
 
@@ -70,7 +75,40 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
   const shown = useRef<SessionView | undefined>(undefined);
   if (session || !ref || reading.state === "failed") shown.current = session;
   const switching = Boolean(ref && reading.state === "loading" && shown.current);
-  const messages = useMemo(() => sessionMessages(shown.current), [shown.current]);
+  const lanes = useLaneReading(remote);
+  const catalog = lanes.state === "ready" ? lanes.observation : undefined;
+  // A thread whose reading has not arrived is no draft: Pea says nothing about it yet.
+  const guidance =
+    remote && (!ref || session)
+      ? guidanceOf({
+          lanes: catalog?.lanes,
+          session: ref ? session : undefined,
+          choice: composer.view.editor.model ?? catalog?.default,
+        })
+      : undefined;
+  const failed = explainedTurn(guidance);
+  const messages = useMemo(
+    () => withoutExplained(sessionMessages(shown.current), failed),
+    [shown.current, failed],
+  );
+  // A new chat takes the unsent draft with it, so nothing typed is left behind. A way Pea offers
+  // is that draft's own pick: where new chats start is set only in Settings.
+  const newChatHeld = controller.view(newDraft).pending
+    ? "Waiting for the new chat to start"
+    : undefined;
+  const newChat = async (choice?: LaneChoice) => {
+    const carried = await controller.dispatch({
+      key,
+      intent: {
+        kind: "carry",
+        to: newDraft,
+        revision: composer.view.editor.revision,
+        ...(choice && { model: choice }),
+      },
+    });
+    if (carried) open();
+  };
+  const [pickerAsked, askPicker] = useState(0);
   const [forkError, setForkError] = useState<{ ref: SessionRef; message: string }>();
   const fork = async () => {
     if (!ref || !remote) return;
@@ -167,38 +205,43 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
                   key={shown.current?.ref ?? "new"}
                   session={shown.current}
                   messages={messages}
+                  said={
+                    guidance && !switching ? (
+                      <PeaGuidance
+                        guidance={guidance}
+                        started={session?.model.model}
+                        onNewChat={(choice) => void newChat(choice)}
+                        onChooseModel={() => askPicker((asked) => asked + 1)}
+                        {...(newChatHeld ? { newChatHeld } : {})}
+                        onUse={(model) =>
+                          composer.dispatch({
+                            kind: "patch",
+                            revision: composer.view.editor.revision,
+                            value: { model },
+                          })
+                        }
+                      />
+                    ) : undefined
+                  }
                 />
               </CurrentThreadViewOwner>
             </div>
           ) : null}
         </div>
         <div data-chat-composer="">
-          <PeaComposerSlot
+          <ComposerDrawing
+            key={ref ? `session:${ref}` : "local:new"}
+            composer={composer}
+            handle={ctx}
+            session={session}
+            messages={switching ? undefined : messages}
             remote={remote}
-            allowSetup={
-              !ref &&
-              !session &&
-              !shown.current &&
-              !composer.view.pending &&
-              !composer.view.staging &&
-              !composer.view.error
-            }
-          >
-            {() => (
-              <ComposerDrawing
-                key={ref ? `session:${ref}` : "local:new"}
-                composer={composer}
-                handle={ctx}
-                session={session}
-                messages={switching ? undefined : messages}
-                remote={remote}
-                draft={!ref}
-                onNewChat={() => open()}
-                openSession={open}
-                prompt={typeof prompt === "string" ? prompt : undefined}
-              />
-            )}
-          </PeaComposerSlot>
+            draft={!ref}
+            held={heldSend(guidance)}
+            pickerAsked={pickerAsked}
+            openSession={open}
+            prompt={typeof prompt === "string" ? prompt : undefined}
+          />
         </div>
       </div>
     </div>

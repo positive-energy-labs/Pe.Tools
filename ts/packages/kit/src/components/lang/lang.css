@@ -497,6 +497,15 @@ tr.dl-row[data-active] {
 .dl-row[data-lines="3"] {
   min-height: calc(var(--item-h) * 3);
 }
+/* A note row reads, it is not a choice: a sentence beside its fix wraps rather than losing its
+   end to an ellipsis, and a field it holds takes the row's width. */
+.dl-row[data-note] {
+  padding-block: 2px;
+}
+.dl-row[data-note] :is(.dl-row-title, .dl-row-label) {
+  white-space: normal;
+  overflow: visible;
+}
 .dl-row-eyebrow {
   display: flex;
   justify-content: space-between;

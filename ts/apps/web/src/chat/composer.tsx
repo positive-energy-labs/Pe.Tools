@@ -8,11 +8,7 @@ import { useShellNavigation } from "#/shell/kernel-root";
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { ArrowUp, Paperclip, Square } from "lucide-react";
 import { documentKeySchema, type Machine } from "@pe/agent-contracts";
-import {
-  retiredChatSentence,
-  type SessionRef,
-  type SessionView,
-} from "@pe/agent-contracts/pea-session";
+import { type SessionRef, type SessionView } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
 import { ShedWords } from "@pe/kit/lang/shed-words";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
@@ -32,8 +28,7 @@ import {
   traitWord,
   useComposerModels,
 } from "./composer-provider";
-import { LaneRepair } from "#/machine/provider-repair";
-import { laneRefusal as engineRefusal } from "#/host/agent-lanes";
+import { laneTitle } from "#/host/agent-lanes";
 import { DocumentProposalHead } from "./proposal-head";
 import { useComposerMentions } from "./composer-mentions";
 import { chatReading, type ChatReadingHandle } from "./owner-ports";
@@ -58,7 +53,8 @@ export function ComposerDrawing({
   messages,
   remote,
   draft: isNew,
-  onNewChat,
+  held,
+  pickerAsked,
   prompt,
   openSession,
 }: {
@@ -68,7 +64,10 @@ export function ComposerDrawing({
   messages?: ChatMessage[];
   remote: boolean;
   draft: boolean;
-  onNewChat?: () => void;
+  /** Why a send is held while Pea's message above says what to do (`heldSend`). */
+  held?: string;
+  /** Each new value opens the model picker: Pea's message asked for it. */
+  pickerAsked?: number;
   prompt?: string;
   openSession: (ref: SessionRef) => void;
 }) {
@@ -92,6 +91,9 @@ export function ComposerDrawing({
   const [area, setArea] = useState<HTMLTextAreaElement | null>(null);
   const [opened, setOpened] = useState<Opened>();
   const openOf = (kind: Opened["kind"]) => opened?.kind === kind;
+  useEffect(() => {
+    if (pickerAsked) setOpened({ kind: "picker" });
+  }, [pickerAsked]);
   const toggle = (kind: Opened["kind"]) => (next: boolean) =>
     setOpened(next ? { kind } : opened?.kind === kind ? undefined : opened);
   // A status word prefills its command over the draft, so the draft is never lost to it.
@@ -117,21 +119,9 @@ export function ComposerDrawing({
     });
   };
   const models = useComposerModels(session, isNew, editor.model);
-  const retired =
-    !isNew &&
-    session &&
-    (session.model.lane.kind !== "live" || (models.status === "ready" && !models.lane));
+  // A started chat's held send (its model withdrawn, its setup broken) is Pea's to explain above.
   const laneRefusal =
-    (models.lane && engineRefusal(models.lane)) ??
-    (retired
-      ? retiredChatSentence(session.model.lane)
-      : isNew
-        ? models.defaultModel
-          ? undefined
-          : "Choose a model before starting a chat."
-        : models.status === "ready" && !models.selected
-          ? "This model is no longer offered."
-          : undefined);
+    held ?? (isNew && !models.defaultModel ? "Choose a model before starting a chat." : undefined);
   const children = session?.children ?? [];
   const attachRefusal = !remote
     ? "Fixture: nothing here reaches a host"
@@ -256,7 +246,7 @@ export function ComposerDrawing({
       ? [
           {
             name: "engine" as const,
-            word: lane.label,
+            word: laneTitle(lane),
             what: "Engine for your next message",
           },
         ]
@@ -302,20 +292,6 @@ export function ComposerDrawing({
                 documentKey={viewerKey ?? null}
                 subject={viewerTitle ?? "document"}
               />
-              {remote && laneRefusal && !isNew ? (
-                <div className="flex items-center justify-between gap-2" role="status">
-                  <span className="t-small text-ink-2">{laneRefusal}</span>
-                  {lane ? (
-                    <LaneRepair lane={lane} />
-                  ) : retired && onNewChat ? (
-                    <span className="shrink-0">
-                      <Button kind="quiet" label="New chat" onClick={onNewChat}>
-                        New chat
-                      </Button>
-                    </span>
-                  ) : null}
-                </div>
-              ) : null}
               {/* Mentions and staged files stay with this draft. */}
               {draft.mentions.length || editor.attachments.length ? (
                 <div className="flex min-w-0 flex-wrap items-end gap-1.5">
@@ -385,8 +361,9 @@ export function ComposerDrawing({
               icon={Run.icon}
               refusal={
                 remote
-                  ? (view.refusal ??
-                    (view.primary === "send" && laneRefusal ? laneRefusal : undefined))
+                  ? view.primary === "send" && laneRefusal
+                    ? laneRefusal
+                    : view.refusal
                   : "Fixture: nothing here reaches a host"
               }
               // Stop stops whatever the box holds, a status word's command included.

@@ -143,6 +143,24 @@ export function LangListSpecimens() {
           <SegmentInput />
           <List {...common} aria-label="inline list" filter="substring" />
           <List
+            aria-label="a note row: a sentence with its fix"
+            empty="No engines"
+            items={["Cooling", "Heating", "Fan coils need a sign-in."]}
+            keyOf={(item) => item}
+            labelOf={(item) => item}
+            groupOf={() => "Note rows read, they are not choices"}
+            row={(item) =>
+              item.endsWith(".")
+                ? {
+                    label: <span className="text-ink-2">{item}</span>,
+                    note: true,
+                    persistentActions: true,
+                    actions: <Button label="Sign in">Sign in</Button>,
+                  }
+                : { label: item }
+            }
+          />
+          <List
             {...common}
             aria-label="retained pending rows"
             status="pending"

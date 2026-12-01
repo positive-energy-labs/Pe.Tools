@@ -47,12 +47,10 @@ afterEach(() => {
 const readyLane = (
   choice: LaneChoice,
   engine: Lane["engine"],
-  label: string,
   models: readonly [Model, ...Model[]],
 ): Lane => ({
   id: choice.lane,
   engine,
-  label,
   pays: "subscription",
   via: { kind: "direct" },
   state: { is: "ready", models },
@@ -102,9 +100,7 @@ test.each(["saved address", "saved Settings address", "held action link"])(
           kind: "snapshot",
           value: {
             default: choice,
-            lanes: [
-              readyLane(choice, "codex", "Codex", [{ model: choice.model, label: "Fixture" }]),
-            ],
+            lanes: [readyLane(choice, "codex", [{ model: choice.model, label: "Fixture" }])],
           },
         });
       return () => {};
@@ -222,11 +218,11 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
     },
   ];
   const lanes = [
-    readyLane(original, "codex", "First instance", [models[0], models[1]]),
-    readyLane(alternate, "claude", "Other instance", [models[2]]),
+    readyLane(original, "codex", [models[0], models[1]]),
+    readyLane(alternate, "claude", [models[2]]),
   ];
   const { state: _status, ...identity } = lanes[0]!;
-  let defaultModel = original;
+  const defaultModel = original;
   const children = [
     { ref: child, title: "Duct study", phase: "running", kind: "subagent" },
     { ref: SessionRef.make("sizing"), title: "Sizing", phase: "completed", kind: "delegated" },
@@ -351,17 +347,10 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
       };
     if (id === "agent-session.set-model") {
       const { session, ...selection } = body;
-      const choice = session ? { lane: original.lane, ...selection } : selection;
-      if (session) {
-        expect(session).toBe(parent);
-        expect(selection).not.toHaveProperty("instanceId");
-        publish({ model: { ...choice, lane: { kind: "live", ...identity } } });
-      } else {
-        defaultModel = choice;
-        const catalogKey = readingKey({ kind: "agent-lanes" });
-        for (const accept of subscribers.get(catalogKey) ?? [])
-          accept({ key: catalogKey, kind: "snapshot", value: { default: defaultModel, lanes } });
-      }
+      expect(session).toBe(parent);
+      expect(selection).not.toHaveProperty("instanceId");
+      const choice = { lane: original.lane, ...selection };
+      publish({ model: { ...choice, lane: { kind: "live", ...identity } } });
       return { ok: true, value: choice };
     }
     if (id === "agent-session.send") {
@@ -451,7 +440,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
     // An existing thread opens directly on its own models.
     fireEvent.click(picker());
     expect(await screen.findByRole("option", { name: "First model", selected: true })).toBeTruthy();
-    expect(screen.getAllByText("First instance")[0]).toBeTruthy();
+    expect(screen.getAllByText("Codex · Your subscription")[0]).toBeTruthy();
     expect(screen.queryByRole("option", { name: /Other|Unavailable/ })).toBeNull();
     fireEvent.click(screen.getByRole("option", { name: "Same engine model" }));
     expect(door).toHaveBeenCalledWith("agent-session.set-model", {
@@ -507,9 +496,8 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
     ).toBe(true);
     await act(() => router.navigate({ to: "/", search: { thread: undefined } }));
     await waitFor(() => expect(picker().textContent).toContain("First model"));
-    // One walk down the ladder: engine, model, reasoning, fast.
+    // One walk down the ladder: the model (its engine and payer with it), reasoning, fast.
     fireEvent.click(picker());
-    fireEvent.click(await screen.findByRole("option", { name: "Other instance" }));
     fireEvent.click(await screen.findByRole("option", { name: /Other model/ }));
     await waitFor(() => expect(picker().textContent).toContain("Other model"));
     expect(await screen.findByRole("option", { name: "Low", selected: true })).toBeTruthy();
@@ -542,9 +530,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
       "agent-session.set-model",
       "agent-session.send",
       "agent-session.cancel",
-      "agent-session.set-model",
-      "agent-session.set-model",
-      "agent-session.set-model",
+      // A draft's picks stay with the draft: none reaches the host.
       "agent-session.send",
     ]);
   } finally {
@@ -567,7 +553,7 @@ test("running thread and pending/failed first send keep composer and Stop when n
   const run = { thread: runningThread, turn: "active-run" };
   const initialModel = { lane: LaneId.make("codex"), model: "gpt-5.4" };
   const offered = [
-    readyLane(initialModel, "codex", "Codex", [{ model: initialModel.model, label: "GPT-5.4" }]),
+    readyLane(initialModel, "codex", [{ model: initialModel.model, label: "GPT-5.4" }]),
   ];
   const blocked: Lane[] = [
     {

@@ -17,7 +17,6 @@ import {
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import {
   SessionRef,
-  retiredChatSentence,
   resolveLaneChoice,
   laneNeedAct,
   type AgentHandle,
@@ -660,8 +659,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   };
   const snapshotOf = (view: ThreadView, title?: string) =>
     view.snapshot(title, sessionLane(view.modelSelection.instanceId));
-  const retiredDetail = (view: ThreadView) =>
-    retiredChatSentence(sessionLane(view.modelSelection.instanceId));
+  // A refusal's words, never a lane's: the web names the chat's setup from its own table.
+  const RETIRED = "This chat's setup is no longer available. Start a new chat to continue.";
   const byLane = (id: LaneId | undefined) => routes.find(({ lane }) => lane.id === id);
   function byInstance(id: string) {
     return routes.find(({ instanceId }) => instanceId === id);
@@ -978,7 +977,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       const thread = yield* view(session);
       if (thread.archived) return refuse("closed", "The session is archived");
       const entry = byInstance(thread.modelSelection.instanceId);
-      if (!entry) return refuse("refused", retiredDetail(thread));
+      if (!entry) return refuse("refused", RETIRED);
       choice = {
         lane: entry.lane.id,
         model: input.model,
@@ -1134,10 +1133,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       : byLane(input.model?.lane);
     const life = entry && memberships.get(entry.instanceId);
     if (!entry || !life)
-      return refuse(
-        "refused",
-        current ? retiredDetail(current) : "This engine choice is no longer available.",
-      );
+      return refuse("refused", current ? RETIRED : "This engine choice is no longer available.");
     sendingOn.set(session, entry.instanceId);
     const stored = current
       ? {
@@ -1163,7 +1159,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         memberships.get(entry.instanceId) === life
           ? checkModel(lanes, choice).problem
           : current
-            ? retiredDetail(current)
+            ? RETIRED
             : "This engine choice is no longer available.",
       ),
     );
@@ -1274,8 +1270,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     input: Parameters<AgentHandle["fork"]>[0],
   ) {
     const state = yield* view(input.session);
-    if (!byInstance(state.modelSelection.instanceId))
-      return refuse("refused", retiredDetail(state));
+    if (!byInstance(state.modelSelection.instanceId)) return refuse("refused", RETIRED);
     const messageId = input.at ? (state.itemMessages.get(input.at) ?? input.at) : undefined;
     const runId = messageId ? state.messages.get(messageId)?.runId : undefined;
     if (input.at && !runId) return refuse("missing", "The message has no fork point");

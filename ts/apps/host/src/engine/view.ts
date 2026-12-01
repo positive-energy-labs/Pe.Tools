@@ -207,15 +207,15 @@ function transcriptItem(item: TurnItem, diagnostics: typeof engineDiagnostics): 
           : "The engine reported a status change.",
     };
   if (!run) return;
+  // A provider's refusal is the engine reporting, not Pea speaking: it is the turn's notice.
+  if (item.type === "assistant_message" && providerDiagnostic(item.text ?? ""))
+    return { kind: "notice", ref, run, text: "The engine reported a problem." };
   if (item.type === "assistant_message" || item.type === "reasoning")
     return {
       kind: item.type === "reasoning" ? "reasoning" : "assistant",
       ref,
       run,
-      text:
-        item.type === "assistant_message" && providerDiagnostic(item.text ?? "")
-          ? "The engine reported a problem."
-          : diagnostics.redact(item.text ?? ""),
+      text: diagnostics.redact(item.text ?? ""),
       streaming: item.streaming ?? inProgress(item.status),
     };
   if (item.type === "proposed_plan" || item.type === "todo_list")

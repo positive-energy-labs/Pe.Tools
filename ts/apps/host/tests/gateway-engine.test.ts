@@ -1170,7 +1170,7 @@ effectTest("provider diagnostics cannot enter the reading, transcript or refusal
     const reading = yield* firstCatalog(engine);
     expect(codex(reading).state).toEqual({ is: "needs", why: "unavailable" });
     const chat = yield* engine.readSession(session);
-    expect(chat.items.map(({ kind }) => kind)).toEqual(["assistant", "notice"]);
+    expect(chat.items.map(({ kind }) => kind)).toEqual(["notice", "notice"]);
     const refused = yield* engine.handle.send({
       session,
       draftRevision: "blocked",

@@ -29,3 +29,45 @@ test("a picker offers search after seven entries and caps its whole popup", asyn
   await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
   expect(screen.getByRole("option", { name: "Smoke" })).toBeTruthy();
 });
+
+test("a note row reads beside its button: never an option, never refused, never picked", () => {
+  const picked: string[] = [];
+  let pressed = 0;
+  render(
+    <ListPopup
+      anchor="trigger"
+      trigger="Choose"
+      open
+      aria-label="Engines"
+      items={["Sonnet", "Sign in to use your subscription."]}
+      keyOf={(item) => item}
+      labelOf={(item) => item}
+      row={(item) =>
+        item.endsWith(".")
+          ? {
+              label: item,
+              note: true,
+              persistentActions: true,
+              actions: (
+                <button type="button" onClick={() => (pressed += 1)}>
+                  Sign in
+                </button>
+              ),
+            }
+          : { label: item }
+      }
+      onPick={(item) => picked.push(item)}
+      empty="None"
+    />,
+  );
+  expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(["Sonnet"]);
+  const note = screen
+    .getByText("Sign in to use your subscription.")
+    .closest<HTMLElement>(".dl-row")!;
+  expect(note.getAttribute("aria-disabled")).toBeNull();
+  expect(note.closest("[aria-disabled=true]")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  fireEvent.click(note);
+  expect(pressed).toBe(1);
+  expect(picked).toEqual([]);
+});

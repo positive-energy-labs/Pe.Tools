@@ -1,27 +1,47 @@
-import { laneNeed } from "#/host/agent-lanes";
-import type { Lane, LaneChoice } from "@pe/agent-contracts/pea-session";
-import { useState } from "react";
-import type {
-  AgentSettingsAct,
-  AgentSettingsSnapshot,
-  ProviderReading,
-} from "@pe/agent-contracts/agent-settings";
+/**
+ * Settings → Pea: the picker's list laid open on the page (owner, 2026-11-30: "agreed great. do
+ * it!"). A section per engine and payer, its models under it; pressing a model sets where new
+ * chats start, and this is the only place that sets it. Settings adds what only it has, in each
+ * section's slot: the key field, Sign out, Switch off, and a sign-in or install in flight.
+ */
+import { engineName, laneNeed, laneTitle } from "#/host/agent-lanes";
+import { LaneList } from "#/host/lane-list";
+import type { Lane, LaneAct, LaneChoice } from "@pe/agent-contracts/pea-session";
+import { useState, type ReactNode } from "react";
+import type { AgentSettingsAct, AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
 import { Accordion, type AccordionGroup } from "@pe/kit/lang/accordion";
-import { FactChip } from "@pe/kit/lang/chip";
+import { Button } from "@pe/kit/lang/button";
+import { Input } from "@pe/kit/lang/input";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { Row } from "@pe/kit/lang/row";
-import { Section } from "@pe/kit/lang/section";
-import { Switch } from "@pe/kit/lang/switch";
-import { ProviderMark } from "#/components/lang/provider-mark";
+import { Provenance } from "@pe/kit/lang/section";
 import { AgentSettingsForm, type ApplySetting } from "./settings-fields";
-import { ProviderDetailView } from "./provider-parts";
-import { laneForProvider, laneBadge, readGatewayState } from "./provider-model";
+import { ProviderSignInFlow } from "./provider-parts";
+import {
+  isProviderInstalling,
+  isProviderSigningIn,
+  isProviderUpdating,
+  readGatewayState,
+} from "./provider-model";
+
+const keyName = { claude: "ANTHROPIC_API_KEY", codex: "OPENAI_API_KEY" } as const;
+/** The act's words, as the picker and the chat say them. */
+export const actWords: Record<LaneAct, string> = {
+  install: "Install",
+  "sign-in": "Sign in",
+  "add-key": "Add key",
+  "fix-gateway": "Fix gateway",
+  "check-again": "Check again",
+};
+/** Settings folds a section after this many rows into "N more". */
+const FOLD = 4;
+const gatewaySetBy = { override: "set here", firm: "set by your firm", direct: "", none: "" };
 
 export function ProviderSettings({
   snapshot,
   disabled,
   staleError,
   apply,
+  choose,
   lanes,
   initialProviderId,
   defaultChoice,
@@ -30,30 +50,30 @@ export function ProviderSettings({
   disabled: boolean;
   staleError?: string;
   apply: (act: AgentSettingsAct) => Promise<void>;
+  /** Saves where new chats start. */
+  choose: (choice: LaneChoice) => Promise<void>;
   lanes?: readonly Lane[];
-  /** Open a single engine's detail directly instead of the compact picker. */
+  /** A lane another surface sent the person to fix: its key field or the gateway opens. */
   initialProviderId?: string;
   defaultChoice?: LaneChoice;
 }) {
-  const initialLane = lanes?.find(({ id }) => id === initialProviderId);
-  const fixGateway = laneNeed(initialLane)?.act === "fix-gateway";
-  const [selected, setSelected] = useState<ProviderReading["id"] | undefined>(() =>
-    fixGateway ? undefined : snapshot.providers?.find(({ id }) => id === initialProviderId)?.id,
-  );
+  const initialAct = laneNeed(lanes?.find(({ id }) => id === initialProviderId))?.act;
+  const [keying, setKeying] = useState(initialAct === "add-key" ? initialProviderId : undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [openExtra, setOpenExtra] = useState<string | null>(fixGateway ? "defaults" : null);
-
-  const rows = snapshot.providers ?? [];
-  const provider = selected ? rows.find(({ id }) => id === selected) : undefined;
+  const [openExtra, setOpenExtra] = useState<string | null>(
+    initialAct === "fix-gateway" ? "defaults" : null,
+  );
+  const providers = snapshot.providers ?? [];
   const locked = busy || disabled;
+  const wait = locked ? "Wait for the current change to finish." : undefined;
 
-  const save: ApplySetting = async (act) => {
+  const run = async (work: () => Promise<void>) => {
     if (locked) return false;
     setBusy(true);
     setError(undefined);
     try {
-      await apply(act);
+      await work();
       return true;
     } catch (caught) {
       setError(
@@ -64,72 +84,160 @@ export function ProviderSettings({
       setBusy(false);
     }
   };
+  const save: ApplySetting = (act) => run(() => apply(act));
 
-  const fields =
-    snapshot.spec.drivers
-      .find(({ driver }) => driver === provider?.driver)
-      ?.fields.filter(({ path }) => !provider?.lockedFields?.includes(path[0])) ?? [];
+  const button = (words: string, label: string, onPress: () => unknown, busy = false) => (
+    <Button label={label} refusal={wait} busy={busy} onClick={() => void onPress()}>
+      {words}
+    </Button>
+  );
 
-  const gateway = readGatewayState(snapshot);
-  const enabledCount = lanes?.filter(({ state }) => state.is !== "off").length ?? 0;
-  const readyCount = lanes?.filter(({ state }) => state.is === "ready").length ?? 0;
-  const activeGateway = gateway.configured || gateway.applied;
-
-  const renderEngineRow = (row: ProviderReading) => {
-    const lane = laneForProvider(row, lanes);
-    const badge = laneBadge(lane);
-    const need = laneNeed(lane);
-    const facts = [row.version, row.enabled && row.account ? row.account : null].filter(Boolean);
-    const openDetail = () => {
-      setSelected(row.id);
-      setError(undefined);
-    };
-    return (
-      <div key={row.id}>
-        <Row
-          lines={2}
-          role="button"
-          tabIndex={0}
-          lead={row.mark ? <ProviderMark harness={row.mark} aria-hidden /> : undefined}
-          label={row.displayName}
-          aside={facts.length ? facts.join(" · ") : undefined}
-          meta={<span data-tone={badge.tone}>{badge.text}</span>}
-          sub={
-            <span className="flex min-w-0 items-center justify-between gap-2">
-              <span className="min-w-0 truncate text-ink-2">{need?.detail ?? lane?.label}</span>
-              <span
-                className="shrink-0"
-                onClick={(event) => event.stopPropagation()}
-                onKeyDown={(event) => event.stopPropagation()}
-              >
-                <Switch
-                  size="sm"
-                  aria-label={`Enable ${row.displayName}`}
-                  checked={row.enabled}
-                  disabled={locked || need?.act === "add-key"}
-                  onCheckedChange={(checked) =>
-                    void save({
-                      kind: "enable-provider",
-                      instanceId: row.id,
-                      enabled: checked,
-                    })
-                  }
-                />
-              </span>
-            </span>
-          }
-          onClick={openDetail}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              openDetail();
-            }
-          }}
-        />
-      </div>
+  const action = (lane: Lane, act: LaneAct | undefined) => {
+    if (lane.state.is === "off")
+      return button("Switch on", `Switch on: ${laneTitle(lane)}`, () =>
+        save({ kind: "enable-provider", instanceId: lane.id, enabled: true }),
+      );
+    // A cause only the firm can clear says so in its sentence and offers no button.
+    if (!act || laneNeed(lane)?.firm) return null;
+    // Installing serves every payer of the engine, so its press names the engine alone.
+    const name = act === "install" ? engineName(lane) : laneTitle(lane);
+    const installing = providers.find(
+      (row) => row.mark === lane.engine && isProviderInstalling(row),
     );
+    const operationId = installing?.installation?.operationId;
+    if (act === "install" && installing)
+      return (
+        <span className="flex flex-wrap gap-1">
+          {button(actWords.install, `${actWords.install}: ${name}`, () => {}, true)}
+          {operationId
+            ? button("Cancel installation", `Cancel installation: ${name}`, () =>
+                save({ kind: "cancel-install", instanceId: installing.id, operationId }),
+              )
+            : null}
+        </span>
+      );
+    return button(actWords[act], `${actWords[act]}: ${name}`, () => {
+      switch (act) {
+        case "install":
+        case "sign-in":
+        case "check-again":
+          return save({ kind: act, instanceId: lane.id });
+        case "add-key":
+          return setKeying(lane.id);
+        case "fix-gateway":
+          return setOpenExtra("defaults");
+      }
+    });
   };
 
+  // A sign-in in flight shows once, in the first section of its flow; updating serves every payer
+  // of the engine, so Update shows once, in its first section that can. Decided up front, never
+  // by what an earlier call drew: a list may draw a section's row more than once.
+  const providerOf = (lane: Lane) => providers.find(({ id }) => id === lane.id);
+  const firstWith = (lane: Lane, same: (other: Lane) => boolean) =>
+    (lanes ?? []).find(same)?.id === lane.id;
+  const below = (lane: Lane): ReactNode => {
+    const provider = providerOf(lane);
+    const title = laneTitle(lane);
+    const flowId = provider && isProviderSigningIn(provider) ? provider.signIn!.flowId : undefined;
+    const flow =
+      flowId &&
+      firstWith(lane, (other) => {
+        const row = providerOf(other);
+        return !!row && isProviderSigningIn(row) && row.signIn!.flowId === flowId;
+      })
+        ? provider!.signIn!
+        : undefined;
+    const update =
+      provider?.canUpdate &&
+      firstWith(lane, (other) => other.engine === lane.engine && !!providerOf(other)?.canUpdate);
+    const key = lane.pays === "personal-key";
+    const hasKey = key && laneNeed(lane)?.why !== "key-missing";
+    const controls = [
+      hasKey && keying !== lane.id
+        ? button("Replace key", `Replace key: ${title}`, () => setKeying(lane.id))
+        : null,
+      hasKey
+        ? button("Remove key", `Remove key: ${title}`, () =>
+            save({ kind: "remove-environment", instanceId: lane.id, name: keyName[lane.engine] }),
+          )
+        : null,
+      lane.pays === "subscription" && provider?.canSignOut
+        ? button("Sign out", `Sign out: ${title}`, () =>
+            save({ kind: "sign-out", instanceId: lane.id }),
+          )
+        : null,
+      update
+        ? button(
+            "Update",
+            `Update ${engineName(lane)}`,
+            () => save({ kind: "update-runtime", instanceId: lane.id }),
+            isProviderUpdating(provider),
+          )
+        : null,
+      lane.state.is === "ready"
+        ? button("Switch off", `Switch off: ${title}`, () =>
+            save({ kind: "enable-provider", instanceId: lane.id, enabled: false }),
+          )
+        : null,
+    ].filter(Boolean);
+    const parts = [
+      controls.length ? (
+        <span key="controls" className="flex flex-wrap gap-1">
+          {controls}
+        </span>
+      ) : null,
+      keying === lane.id ? (
+        <form
+          key="key"
+          className="flex w-full min-w-0 gap-1"
+          autoComplete="off"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            const value = String(new FormData(event.currentTarget).get("key") ?? "");
+            const saved = await save({
+              kind: "set-environment",
+              instanceId: lane.id,
+              name: keyName[lane.engine],
+              value,
+              secret: true,
+            });
+            if (saved) setKeying(undefined);
+          }}
+        >
+          <span className="min-w-0 flex-1">
+            <Input
+              name="key"
+              type="password"
+              aria-label={`API key for ${title}`}
+              autoComplete="off"
+              required
+              disabled={locked}
+            />
+          </span>
+          <Button label={`Save key: ${title}`} type="submit" refusal={wait}>
+            Save
+          </Button>
+          <Button label="Cancel" onClick={() => setKeying(undefined)}>
+            Cancel
+          </Button>
+        </form>
+      ) : null,
+      flow ? (
+        <ProviderSignInFlow
+          key="sign-in"
+          instanceId={lane.id}
+          state={flow}
+          save={save}
+          locked={locked}
+        />
+      ) : null,
+    ].filter(Boolean);
+    return parts.length ? <span className="flex min-w-0 flex-col gap-1">{parts}</span> : null;
+  };
+
+  const gateway = readGatewayState(snapshot);
+  const activeGateway = gateway.configured || gateway.applied;
   const extraGroups: AccordionGroup[] = [
     {
       key: "defaults",
@@ -158,55 +266,38 @@ export function ProviderSettings({
       : undefined;
 
   return (
-    <section aria-label="Providers" className="flex min-w-0 flex-col gap-2">
+    <section aria-label="Providers" className="flex min-w-0 flex-col gap-3">
+      {/* The list marks the model too; this line says it without scrolling to its section. */}
       <OutcomeLine
         kind="advisory"
         label="New chats start with"
         says={
           defaultModel && defaultLane
-            ? `${defaultLane.label} · ${defaultModel.label}`
-            : "Choose an engine and model when you start a chat."
+            ? `${laneTitle(defaultLane)} · ${defaultModel.label}`
+            : "Pick a model below."
         }
       />
-      {provider ? (
+      {lanes ? (
         <>
-          <ProviderDetailView
-            provider={provider}
-            fields={fields}
-            lane={laneForProvider(provider, lanes)}
-            startKeyEntry={
-              provider.id === initialProviderId && laneNeed(initialLane)?.act === "add-key"
-            }
-            save={save}
-            locked={locked}
-            onFixGateway={() => {
-              setSelected(undefined);
-              setOpenExtra("defaults");
+          <LaneList
+            aria-label="Where new chats start"
+            reading={{
+              state: "ready",
+              observation: { lanes, ...(defaultChoice ? { default: defaultChoice } : {}) },
             }}
-            onBack={() => {
-              setSelected(undefined);
-              setError(undefined);
-            }}
+            onChoose={(choice) => void run(() => choose(choice))}
+            {...(defaultChoice ? { startsHere: defaultChoice } : {})}
+            action={action}
+            below={below}
+            fold={FOLD}
+            unready={lanes.length}
+            off
           />
-        </>
-      ) : (
-        <>
-          <Section
-            label="Engines"
-            aside={
-              <FactChip
-                title="Engines that can answer now"
-                tone={readyCount > 0 ? "done" : "caution"}
-              >
-                {enabledCount > 0 ? `${readyCount}/${enabledCount} ready` : "0 ready"}
-              </FactChip>
-            }
-          >
-            <div className="hairline-rows" role="group" aria-label="Engines">
-              {rows.map(renderEngineRow)}
-            </div>
-          </Section>
-
+          <Provenance>
+            {gateway.configured
+              ? `Gateway ${gateway.configured} · ${gatewaySetBy[gateway.source]}`
+              : "No gateway: engines answer directly."}
+          </Provenance>
           <Accordion
             label="More provider settings"
             open={openExtra}
@@ -214,6 +305,8 @@ export function ProviderSettings({
             groups={extraGroups}
           />
         </>
+      ) : (
+        <OutcomeLine kind="busy" label="Pea is checking the engines" />
       )}
 
       {/* Reserved single-line slot so errors never shift rows when a control is pressed. */}

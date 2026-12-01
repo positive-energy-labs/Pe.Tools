@@ -15,7 +15,6 @@ export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () =
     return (
       <span className="shrink-0">
         <Button
-          kind="quiet"
           label="Open Settings"
           onClick={() => {
             onNavigate?.();
@@ -27,7 +26,8 @@ export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () =
       </span>
     );
   const need = laneNeed(lane);
-  if (!need) return null;
+  // A cause only the firm can clear says so in its sentence and offers no button.
+  if (!need || need.firm) return null;
   const { act } = need;
   const repair = async () => {
     setBusy(true);
@@ -52,7 +52,6 @@ export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () =
       onKeyDown={(event) => event.stopPropagation()}
     >
       <Button
-        kind="quiet"
         label={laneActLabel[act]}
         refusal={busy ? "Working" : undefined}
         onClick={() => void repair()}

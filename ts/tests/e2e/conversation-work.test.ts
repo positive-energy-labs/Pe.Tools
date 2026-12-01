@@ -85,7 +85,84 @@ async function pickerJourney() {
         mobile: false,
         deviceScaleFactor: 1,
       });
-    const codexLane = /^Codex · Subscription, direct$/i;
+    // The picker is one list of models under a section title per engine and payer (verdict 3b).
+    const popupText = () => p.textOf("[data-list-popup]");
+    const shows = async (words: string) => (await popupText()).includes(words);
+    // The picker's design-system specimen on its sample machines, for review screenshots only.
+    const specimen = process.env.PE_PICKER_SPECIMEN_SHOTS;
+    if (specimen) {
+      // The shell keeps its Desk in front of a design page below 400 px, so the narrow composer
+      // is a 388 px column in the wide window; the real narrow composer is PE_LANES_REVIEW_SHOTS.
+      await resize(1366);
+      for (const width of [388, 1366])
+        for (const machine of ["coworker", "owner", "nothing", "credit", "crowded"])
+          for (const chat of ["new", "started"]) {
+            await p.open(
+              new URL(
+                `/design-system/lanes-picker?machine=${machine}&chat=${chat}&width=${width}`,
+                base,
+              ).href,
+            );
+            await p
+              .until(
+                async () => (await p.count(options)) > 0,
+                `the ${machine} picker opens`,
+                30_000,
+              )
+              .finally(() => p.dump(specimen, `picker-${machine}-${chat}-${width}`));
+          }
+      await p.send("Emulation.clearDeviceMetricsOverride");
+    }
+    // Settings → Pea's specimen on its sample machines, for review screenshots only: a 388 px
+    // column (the Settings pane) and the pane a 1366 px window gives it (w=0 fills the pane).
+    const settingsShots = process.env.PE_SETTINGS_SHOTS;
+    if (settingsShots) {
+      await resize(1366);
+      for (const width of [388, 0])
+        for (const machine of ["coworker", "owner", "nothing", "failure"]) {
+          await p.open(
+            new URL(`/design-system/lanes-settings?machine=${machine}&w=${width}`, base).href,
+          );
+          await p
+            .until(
+              async () => (await p.count(`#lanes-settings-${machine} [role="listbox"]`)) > 0,
+              `the ${machine} Settings specimen draws its list`,
+              30_000,
+            )
+            .finally(() => p.dump(settingsShots, `settings-${machine}-${width || 1366}`));
+        }
+      await p.send("Emulation.clearDeviceMetricsOverride");
+    }
+    // A section that cannot answer is a sentence with a real button beside it, in the picker and
+    // in Settings alike. The gesture refuses a disabled control, so this falsifies the fix sitting
+    // inside an aria-disabled row (2026-11-30, "buttons should b proper buttons").
+    await p.open(draftUrl);
+    await reveal();
+    await p.click(picker);
+    await p.until(() => shows("Codex · Your key"), "the picker shows the key section");
+    await p.click(/^Add API key$/, "[data-list-popup]");
+    const keyField = 'input[aria-label="API key for Codex · Your key"]';
+    await p.until(
+      async () => (await p.count(keyField)) > 0,
+      "the picker's fix opens Settings on the key field",
+    );
+    if (settingsShots) {
+      await resize(1366);
+      await p.dump(settingsShots, "settings-fixture-app-1366");
+      await resize(388);
+      await p.until(() => p.read<boolean>("innerWidth === 388"), "388px viewport");
+      await p.dump(settingsShots, "settings-fixture-app-388");
+      await p.send("Emulation.clearDeviceMetricsOverride");
+    }
+    await p.click(/^Cancel$/, '[aria-label="Providers"]');
+    await p
+      .until(async () => (await p.count(keyField)) === 0, "Cancel closes the key field")
+      .catch(async (error) => {
+        await p.dump(dir, "settings-key-field-after-cancel");
+        throw error;
+      });
+    await p.click(/^Add key: Codex · Your key$/);
+    await p.until(async () => (await p.count(keyField)) > 0, "Settings' own fix opens it again");
     await p.open(draftUrl);
     await reveal();
     expect(new URL(await p.url()).searchParams.has("thread")).toBe(false);
@@ -94,11 +171,18 @@ async function pickerJourney() {
     await p.dump(dir, "picker-sticky-tools");
     await p.press("Escape");
     if (shots) await resize(1366);
+    // Where new chats start, as a fresh draft opens on it; a pick in a draft must not move it.
+    const triggerLabel = () =>
+      p.read<string>(
+        `document.querySelector('button[aria-label^="Choose a model"]')?.getAttribute("aria-label") ?? ""`,
+      );
+    const startsOn = await triggerLabel();
+    expect(startsOn).not.toMatch(selected);
     await p.click(picker);
     if (shots) {
       await p.until(
-        () => p.has(/Codex · Your API key/, options),
-        "picker offers the key setup action",
+        () => shows("Codex · Your key"),
+        "picker shows the key section that cannot answer yet",
       );
       await p.dump(shots, "1-draft-picker-1366");
       await p.press("Escape");
@@ -107,7 +191,7 @@ async function pickerJourney() {
       await p.open(draftUrl);
       await reveal();
       await p.click(picker);
-      await p.until(() => p.has(codexLane, options), "the narrow picker shows engine choices");
+      await p.until(() => shows("Codex · Your subscription"), "the narrow picker shows sections");
       await p.dump(shots, "1-draft-picker-388");
       await p.press("Escape");
       await resize(1366);
@@ -116,8 +200,9 @@ async function pickerJourney() {
       await reveal();
       await p.click(picker);
     }
-    await p.click(codexLane, options);
-    await p.click(/^Fixture Alternate$/i, options);
+    // One press: the model under its section chooses engine, payer and model together.
+    await p.until(() => shows("Codex · Your subscription"), "the picker shows the Codex section");
+    await p.click(/^Fixture Alternate/i, options);
     await p.until(() => p.has(selected), "the draft shows its chosen model");
     if (await p.has("Open Pea settings")) await p.click(picker);
 
@@ -141,15 +226,10 @@ async function pickerJourney() {
     await p.open(draftUrl);
     await reveal();
     expect(new URL(await p.url()).searchParams.has("thread")).toBe(false);
-    await p.until(() => p.has(selected), "the next draft starts on the saved default");
+    // The pick stayed with its draft: the next draft starts where new chats start, unmoved.
     await p.until(
-      () =>
-        p.evaluate(() =>
-          Boolean(
-            document.querySelector('button[aria-label^="Choose a model"] [data-provider="codex"]'),
-          ),
-        ),
-      "the new draft shows the selected engine's mark",
+      async () => (await triggerLabel()) === startsOn,
+      "the next draft starts on the Settings default, not the last pick",
     );
     await p.dump(dir, "picker-sticky-new-thread");
 
@@ -166,7 +246,9 @@ async function pickerJourney() {
         ),
       "the first thread opens directly on its selected model",
     );
-    expect(await p.has(codexLane, options)).toBe(false);
+    // A started chat lists only its own section.
+    expect(await shows("Codex · Your subscription")).toBe(true);
+    expect(await shows("Codex · Your key")).toBe(false);
     await p.dump(dir, "picker-sticky-existing-thread");
     if (shots) await p.dump(shots, "2-started-chat-picker");
     await p.click("Open Pea settings");
@@ -186,7 +268,7 @@ async function pickerJourney() {
     expect(address.searchParams.get("section")).toBe(JSON.stringify("pea"));
     await p.dump(dir, "picker-sticky-settings");
     if (shots) {
-      await p.waitText("Codex · Subscription, direct · Fixture Alternate");
+      await p.waitText("Codex");
       await p.dump(shots, "3-settings-default");
       const oldChat = new URL(firstThread);
       oldChat.searchParams.set("thread", "cac00000-0000-4000-8000-000000000004");
@@ -209,7 +291,7 @@ async function pickerJourney() {
         const toggle = /^Enable Pea journey fixture$/;
         await settings.click(toggle);
         await p.send("Page.bringToFront");
-        await p.waitText("Codex is switched off. Turn it on in Settings.");
+        await p.waitText("Switched off in Settings.");
         await p.dump(shots, "6-refusal-off");
         await p.open(draftUrl);
         await p.until(async () => {
