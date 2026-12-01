@@ -16,7 +16,12 @@ import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { Provenance } from "@pe/kit/lang/section";
 import { AgentSettingsForm, type ApplySetting } from "./settings-fields";
 import { ProviderSignInFlow } from "./provider-parts";
-import { isProviderInstalling, isProviderSigningIn, readGatewayState } from "./provider-model";
+import {
+  isProviderInstalling,
+  isProviderSigningIn,
+  isProviderUpdating,
+  readGatewayState,
+} from "./provider-model";
 
 const keyName = { claude: "ANTHROPIC_API_KEY", codex: "OPENAI_API_KEY" } as const;
 /** The act's words, as the picker and the chat say them. */
@@ -96,29 +101,38 @@ export function ProviderSettings({
     if (!act || laneNeed(lane)?.firm) return null;
     // Installing serves every payer of the engine, so its press names the engine alone.
     const name = act === "install" ? engineName(lane) : laneTitle(lane);
-    const installing = providers.some(
+    const installing = providers.find(
       (row) => row.mark === lane.engine && isProviderInstalling(row),
     );
-    return button(
-      actWords[act],
-      `${actWords[act]}: ${name}`,
-      () => {
-        switch (act) {
-          case "install":
-          case "sign-in":
-          case "check-again":
-            return save({ kind: act, instanceId: lane.id });
-          case "add-key":
-            return setKeying(lane.id);
-          case "fix-gateway":
-            return setOpenExtra("defaults");
-        }
-      },
-      act === "install" && installing,
-    );
+    const operationId = installing?.installation?.operationId;
+    if (act === "install" && installing)
+      return (
+        <span className="flex flex-wrap gap-1">
+          {button(actWords.install, `${actWords.install}: ${name}`, () => {}, true)}
+          {operationId
+            ? button("Cancel installation", `Cancel installation: ${name}`, () =>
+                save({ kind: "cancel-install", instanceId: installing.id, operationId }),
+              )
+            : null}
+        </span>
+      );
+    return button(actWords[act], `${actWords[act]}: ${name}`, () => {
+      switch (act) {
+        case "install":
+        case "sign-in":
+        case "check-again":
+          return save({ kind: act, instanceId: lane.id });
+        case "add-key":
+          return setKeying(lane.id);
+        case "fix-gateway":
+          return setOpenExtra("defaults");
+      }
+    });
   };
 
   const signInShown = new Set<string>();
+  // Updating serves every payer of the engine: offered once, in its first section that can.
+  const updateShown = new Set<string>();
   const below = (lane: Lane): ReactNode => {
     const provider = providers.find(({ id }) => id === lane.id);
     const title = laneTitle(lane);
@@ -141,6 +155,15 @@ export function ProviderSettings({
         ? button("Sign out", `Sign out: ${title}`, () =>
             save({ kind: "sign-out", instanceId: lane.id }),
           )
+        : null,
+      provider?.canUpdate && !updateShown.has(lane.engine)
+        ? (updateShown.add(lane.engine),
+          button(
+            "Update",
+            `Update ${engineName(lane)}`,
+            () => save({ kind: "update-runtime", instanceId: lane.id }),
+            isProviderUpdating(provider),
+          ))
         : null,
       lane.state.is === "ready"
         ? button("Switch off", `Switch off: ${title}`, () =>

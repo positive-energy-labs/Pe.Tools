@@ -61,7 +61,7 @@ export function isProviderSigningIn(provider: ProviderReading): boolean {
   );
 }
 
-function isProviderUpdating(provider: ProviderReading): boolean {
+export function isProviderUpdating(provider: ProviderReading): boolean {
   return provider.updateStatus === "queued" || provider.updateStatus === "running";
 }
 

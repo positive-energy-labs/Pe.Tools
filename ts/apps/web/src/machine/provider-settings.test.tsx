@@ -199,6 +199,47 @@ test("Fix gateway opens the gateway address and Save sends it", async () => {
   );
 });
 
+test("an install in progress offers Cancel; an installed engine offers Update once", async () => {
+  const lanes = [
+    sampleLane("codex", "sub", needs("not-installed")),
+    sampleLane("claude", "sub", ready),
+    sampleLane("claude", "key", ready),
+  ];
+  const snapshot = sampleSnapshot(lanes);
+  const providers = snapshot.providers!.map((row) =>
+    row.mark === "codex"
+      ? {
+          ...row,
+          installation: {
+            phase: "downloading" as const,
+            operationId: "op-1",
+            downloadedBytes: 10,
+            totalBytes: 100,
+            version: null,
+            installedVersion: null,
+            canRemove: false,
+            message: "Downloading Codex.",
+          },
+        }
+      : { ...row, canUpdate: true },
+  );
+  const { apply } = show(lanes, { snapshot: { ...snapshot, providers } });
+  expect(screen.getByRole("button", { name: "Install: Codex…" })).toBeTruthy();
+  press("Cancel installation: Codex");
+  await waitFor(() =>
+    expect(apply).toHaveBeenLastCalledWith({
+      kind: "cancel-install",
+      instanceId: "codex-sub",
+      operationId: "op-1",
+    }),
+  );
+  expect(screen.getAllByRole("button", { name: "Update Claude" })).toHaveLength(1);
+  press("Update Claude");
+  await waitFor(() =>
+    expect(apply).toHaveBeenLastCalledWith({ kind: "update-runtime", instanceId: "claude-sub" }),
+  );
+});
+
 test("the foot names the gateway and who set it", () => {
   const lanes = [sampleLane("claude", "gw-sub", ready)];
   show(lanes, {

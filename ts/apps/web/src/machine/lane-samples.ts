@@ -112,6 +112,38 @@ const machine = (
 });
 const notInstalled = needs("not-installed");
 
+/** Codex installing (Settings offers Cancel); Claude installed with an update waiting. */
+function installing(): SampleMachine {
+  const sample = machine(
+    "Installing",
+    "Codex is downloading; Claude works and has an update.",
+    [
+      sampleLane("codex", "sub", notInstalled),
+      sampleLane("codex", "key", notInstalled),
+      sampleLane("claude", "sub", ready),
+    ],
+    { lane: LaneId.make("claude-sub"), model: "claude-sonnet-5-5" },
+  );
+  const providers = sample.snapshot.providers!.map((row) =>
+    row.mark === "codex"
+      ? {
+          ...row,
+          installation: {
+            phase: "downloading" as const,
+            operationId: "sample-install",
+            downloadedBytes: 42_000_000,
+            totalBytes: 96_000_000,
+            version: "0.130.0",
+            installedVersion: null,
+            canRemove: false,
+            message: "Downloading Codex.",
+          },
+        }
+      : { ...row, canUpdate: true },
+  );
+  return { ...sample, snapshot: { ...sample.snapshot, providers } };
+}
+
 export const SAMPLE_MACHINES = {
   coworker: machine(
     "Coworker",
@@ -159,5 +191,6 @@ export const SAMPLE_MACHINES = {
     ],
     { lane: LaneId.make("claude-sub"), model: "claude-opus-5-5" },
   ),
+  installing: installing(),
 } satisfies Record<string, SampleMachine>;
 export type SampleMachineId = keyof typeof SAMPLE_MACHINES;
