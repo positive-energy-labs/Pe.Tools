@@ -54,7 +54,6 @@ test("P3-C corner drag commits at release, lost capture and Escape cancel withou
   expect(f.commit).not.toHaveBeenCalled();
   f.pointer(f.svg, "pointerup", 30, 90);
   expect(f.commit).toHaveBeenCalledTimes(1);
-  expect(f.commit.mock.calls[0]![1]).toBe("named");
   f.commit.mockClear();
   f.pointer(node, "pointerdown");
   f.pointer(f.svg, "pointermove", 30, 90);
@@ -77,7 +76,7 @@ test("New leaves an empty picture alone and clears the last cut", () => {
 
   const drawn = fixture();
   fireEvent.click(drawn.view.getByRole("button", { name: "Draw a new cut" }));
-  expect(drawn.commit.mock.calls).toEqual([[null, "named"]]);
+  expect(drawn.commit.mock.calls).toEqual([[null]]);
 });
 test("P3-C Pea replacement between contact and release cannot be overwritten", () => {
   const f = fixture();

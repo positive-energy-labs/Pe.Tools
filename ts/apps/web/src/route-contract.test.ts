@@ -80,32 +80,23 @@ test("field roles supply defaults and every explicit policy wins, including fals
     "transient",
   ];
   expect(roles.map((role) => graphFieldPolicy({ role }))).toEqual([
-    { url: "push", share: true, agent: "set" },
-    { url: "push", share: true, agent: "set" },
-    { url: "replace", share: true, agent: "set" },
-    { url: "replace", share: true, agent: "set" },
-    { url: "replace", share: true, agent: "set" },
-    { url: "replace", share: false, agent: "set" },
-    { url: false, share: false, agent: "read" },
-    { url: false, share: false, agent: false },
+    { share: true, agent: "set" },
+    { share: true, agent: "set" },
+    { share: true, agent: "set" },
+    { share: true, agent: "set" },
+    { share: true, agent: "set" },
+    { share: false, agent: "set" },
+    { share: false, agent: "read" },
+    { share: false, agent: false },
   ]);
-  expect(graphFieldPolicy({ role: "subject", url: false, share: false, agent: false })).toEqual({
-    url: false,
+  expect(graphFieldPolicy({ role: "subject", share: false, agent: false })).toEqual({
     share: false,
     agent: false,
   });
-  expect(graphFieldPolicy({ role: "device", url: "push", share: true, agent: "set" })).toEqual({
-    url: "push",
+  expect(graphFieldPolicy({ role: "device", share: true, agent: "set" })).toEqual({
     share: true,
     agent: "set",
   });
-  // Existing explicit push selection policy remains legal despite the replace default.
-  expect(
-    projectRouteGraph({
-      ...ductLoss,
-      fields: { ...ductLoss.fields, face: { ...fields.face, role: "selection" } },
-    }).fields.face?.url,
-  ).toBe("push");
 });
 
 test("singleton catalogue keys cannot become an undeclared subject picker", () => {

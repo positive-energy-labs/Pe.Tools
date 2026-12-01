@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { Activity } from "react";
+import { Activity, useMemo, useSyncExternalStore } from "react";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "vite-plus/test";
 import {
@@ -9,56 +9,47 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { routeAddress } from "@pe/agent-contracts";
-import { RouteActivity, type RouteActivityScope } from "@pe/web-kernel/route/activity";
-import { routeFile } from "./address-page";
-import { createRouteOwner, makeAtomRegistry, useOwned } from "#/shell/owner";
-import { routeUrlPage, useUrlPage } from "./url";
-import { createViewOwner } from "./view-owner";
+import { RouteVisibility } from "@pe/web-kernel/route/activity";
+import { AdmissionScope } from "#/shell/admission-port";
+import { testAdmission } from "#/shell/route-address.test-support";
+import { useRouteAddress } from "#/shell/kernel-root";
+import { admittedRouterAddress, type AdmittedAddressPort } from "#/shell/typed-address";
 
 afterEach(cleanup);
 
 async function mount(current = false) {
-  const registry = makeAtomRegistry();
-  const base = createRouteOwner("space", registry);
-  const owner = createViewOwner(base, routeAddress("space").schema, {}, { address: "space" });
-  const scope: RouteActivityScope = {
-    pathname: "/space",
-    search: {},
-    current: () => current,
-    retain: () => {},
-    retire: () => {},
-  };
+  const history = createMemoryHistory({ initialEntries: ["/", "/space"] });
+  const source = admittedRouterAddress(history);
+  const admission = { ...testAdmission, current: () => current };
+  let address: AdmittedAddressPort;
   function Probe() {
-    const snapshot = useOwned(registry, owner.state);
-    useUrlPage(routeUrlPage("space"), owner);
-    return <output aria-label="mode">{snapshot?.page.mode ?? "unenrolled"}</output>;
+    address = useRouteAddress("space", source).address;
+    const read = useMemo(() => () => address.read().get("mode") ?? "3d", []);
+    const mode = useSyncExternalStore(address.subscribe, read);
+    return <output aria-label="mode">{mode}</output>;
   }
   const root = createRootRoute();
-  const space = createRoute({
-    getParentRoute: () => root,
-    path: "/space",
-    ...routeFile("space"),
-    component: Probe,
-  });
-  const history = createMemoryHistory({ initialEntries: ["/space"] });
-  const router = createRouter({ routeTree: root.addChildren([space]), history });
+  const routeTree = root.addChildren([
+    createRoute({ getParentRoute: () => root, path: "/", component: Probe }),
+    createRoute({ getParentRoute: () => root, path: "/space", component: Probe }),
+  ]);
+  const router = createRouter({ routeTree, history });
   await router.load();
   const tree = (hidden = false) => (
-    <RouteActivity.Provider value={scope}>
-      <Activity mode={hidden ? "hidden" : "visible"}>
-        <RouterProvider router={router} />
-      </Activity>
-    </RouteActivity.Provider>
+    <AdmissionScope value={admission}>
+      <RouteVisibility value={!hidden}>
+        <Activity mode={hidden ? "hidden" : "visible"}>
+          <RouterProvider router={router} />
+        </Activity>
+      </RouteVisibility>
+    </AdmissionScope>
   );
   const view = render(tree());
   return {
-    owner,
+    address: () => address,
     history,
-    view,
     mode: () => view.getByLabelText("mode").textContent,
-    place: () => routeAddress("space").read(router.state.location.search).page,
-    enroll: () => {
+    admit: () => {
       current = true;
     },
     loseCustody: () => {
@@ -72,86 +63,43 @@ async function mount(current = false) {
       current = true;
       view.rerender(tree());
     },
-    dispose: () => {
-      view.unmount();
-      owner.dispose();
-      base.dispose();
-      registry.dispose();
-    },
   };
 }
 
-test("a stable scope starts publishing owner changes after delayed enrollment", async () => {
+test("a stable scope accepts fields when it gains custody and replaces the address", async () => {
   const probe = await mount();
-  try {
-    // Unenrolled, it still reads one real snapshot (never a null Page), then freezes until enrolled.
-    expect(probe.mode()).toBe("3d");
-    act(() => probe.owner.setPage({ mode: "north" }));
-    expect(probe.mode()).toBe("3d");
-    probe.enroll();
-    act(() => probe.owner.setPage({ mode: "top" }));
-    await waitFor(() => expect(probe.mode()).toBe("top"));
-  } finally {
-    probe.dispose();
-  }
+  expect(probe.mode()).toBe("3d");
+  act(() => probe.address().patch({ mode: "north" }));
+  expect(probe.mode()).toBe("3d");
+  probe.admit();
+  act(() => probe.address().patch({ mode: "top" }));
+  await waitFor(() => expect(probe.mode()).toBe("top"));
+  expect(probe.history.location.href).toBe("/space?mode=top");
+  act(() => probe.address().view(new URLSearchParams("at=point&mode=north")));
+  expect(probe.history.location.href).toBe("/space?mode=top&at=point");
+  act(() => probe.history.back());
+  expect(probe.history.location.href).toBe("/space?mode=top");
+  act(() => probe.history.back());
+  expect(probe.history.location.pathname).toBe("/");
 });
 
-test("a stable scope starts projecting Page changes to the URL after delayed enrollment", async () => {
-  const probe = await mount();
-  try {
-    probe.enroll();
-    act(() =>
-      probe.owner.setPage({
-        scene: "720b116fa3b846c8d8555b36ed4f33d2e6756c935d5772f124ab4f3ebe7ff67e",
-      }),
-    );
-    await waitFor(() =>
-      expect(probe.place().scene).toBe(
-        "720b116fa3b846c8d8555b36ed4f33d2e6756c935d5772f124ab4f3ebe7ff67e",
-      ),
-    );
-    act(() => probe.owner.setPage({ mode: "top" }));
-    await waitFor(() => expect(probe.place().mode).toBe("top"));
-  } finally {
-    probe.dispose();
-  }
-});
-
-test("hidden owners cannot write the URL and reactivation admits new moves", async () => {
+test("hidden owners cannot write the address and reactivation admits new moves", async () => {
   const probe = await mount(true);
-  try {
-    await act(async () => probe.hide());
-    const before = probe.history.location.href;
-    await act(async () =>
-      probe.owner.setPage({
-        mode: "top",
-        scene: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      }),
-    );
-    expect(probe.history.location.href).toBe(before);
-    await act(async () => probe.show());
-    act(() => probe.owner.setPage({ mode: "north" }));
-    await waitFor(() => expect(probe.place().mode).toBe("north"));
-    expect(probe.mode()).toBe("north");
-  } finally {
-    probe.dispose();
-  }
+  await act(async () => probe.hide());
+  act(() => probe.address().patch({ mode: "top" }));
+  expect(probe.history.location.href).toBe("/space");
+  await act(async () => probe.show());
+  act(() => probe.address().patch({ mode: "north" }));
+  await waitFor(() => expect(probe.mode()).toBe("north"));
 });
 
-test("callbacks lose external custody immediately even before Activity disconnects effects", async () => {
+test("callbacks lose external custody immediately before Activity disconnects effects", async () => {
   const probe = await mount(true);
-  try {
-    expect(probe.mode()).toBe("3d");
-    probe.loseCustody();
-    const before = probe.history.location.href;
-    await act(async () => probe.owner.setPage({ mode: "top" }));
-    expect(probe.history.location.href).toBe(before);
-    expect(probe.mode()).toBe("3d");
-    probe.enroll();
-    act(() => probe.owner.setPage({ mode: "north" }));
-    await waitFor(() => expect(probe.mode()).toBe("north"));
-    await waitFor(() => expect(probe.place().mode).toBe("north"));
-  } finally {
-    probe.dispose();
-  }
+  probe.loseCustody();
+  act(() => probe.address().patch({ mode: "top" }));
+  expect(probe.history.location.href).toBe("/space");
+  expect(probe.mode()).toBe("3d");
+  probe.admit();
+  act(() => probe.address().patch({ mode: "north" }));
+  await waitFor(() => expect(probe.mode()).toBe("north"));
 });

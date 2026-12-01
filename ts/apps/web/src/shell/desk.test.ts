@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { canonicalPlace, routeAddress } from "@pe/agent-contracts";
+import { canonicalPlace, openerOf } from "@pe/agent-contracts";
 import { faced, faceOf, isDown, putDown, reachOf } from "./desk";
 
 const at = (query: string) => new URLSearchParams(query);
@@ -23,9 +23,8 @@ test("pressing a face shows it, pressing the shown face returns to the tool, and
 });
 
 test("a face never reaches a stored Place", () => {
-  const fans = routeAddress("fans");
-  const checked = canonicalPlace("fans", `${fans.path}?facing=tutorial`, fans.path);
-  expect(checked.ok && new URL(checked.link, "http://x").searchParams.has("facing")).toBe(false);
+  const checked = canonicalPlace("fans", openerOf(at("facing=tutorial")));
+  expect(checked.ok && Object.hasOwn(checked.fields, "facing")).toBe(false);
 });
 
 test("putting the tool down is one window key, and picking it up removes only that key", () => {
@@ -35,9 +34,8 @@ test("putting the tool down is one window key, and picking it up removes only th
   expect(String(down)).toBe("stage=inputs&facing=tutorial&desk=whole");
   expect(String(putDown(down, false))).toBe("stage=inputs&facing=tutorial");
   expect(isDown(at("desk=rail"))).toBe(false);
-  const fans = routeAddress("fans");
-  const checked = canonicalPlace("fans", `${fans.path}?${down}`, fans.path);
-  expect(checked.ok && new URL(checked.link, "http://x").searchParams.has("desk")).toBe(false);
+  const checked = canonicalPlace("fans", openerOf(down));
+  expect(checked.ok && Object.hasOwn(checked.fields, "desk")).toBe(false);
 });
 
 test("no tool, or the tool put down, is the whole desk; otherwise the sidebar fold decides", () => {

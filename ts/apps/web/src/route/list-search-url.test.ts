@@ -1,26 +1,30 @@
 import { expect, test } from "vite-plus/test";
 import { emptyListSearch, pickListPill, routeAddress } from "@pe/agent-contracts";
-import { parseSearchWith, stringifySearchWith } from "@tanstack/react-router";
-import { routeUrlPage } from "./url";
+import { createMemoryHistory } from "@tanstack/react-router";
+import { addressHref } from "./address-transport";
 
-test("typed and already encoded list searches cross the router once and restore identically", () => {
+test("typed and already encoded list searches cross the address once and decode identically", () => {
   const search = pickListPill(
     { ...emptyListSearch(), keywords: 'air: "RV-28" & supply' },
     "airType",
     "SupplyAir",
   );
   const contract = routeAddress("duct-systems");
-  const url = routeUrlPage("duct-systems");
-  const middleware = url.middlewares[0]!;
+  const history = createMemoryHistory();
   for (const value of [search, contract.write({ systemSearch: search }).systemSearch]) {
-    const encoded = middleware({ search: { systemSearch: value }, next: (value) => value });
-    const query = stringifySearchWith(JSON.stringify)(encoded);
-    expect(new URLSearchParams(query).get("systemSearch")).toBe(JSON.stringify(search));
-    expect(url.read(parseSearchWith(JSON.parse)(query)).systemSearch).toEqual(search);
+    const link =
+      typeof value === "string"
+        ? `/duct-systems?${new URLSearchParams({ systemSearch: value })}`
+        : contract.link({ systemSearch: value });
+    const query = new URL(link, "http://test.invalid").searchParams;
+    history.push(addressHref("/duct-systems", query));
+    const entry = new URLSearchParams(history.location.search);
+    expect(entry.get("systemSearch")).toBe(JSON.stringify(search));
+    expect(contract.read(Object.fromEntries(entry)).page.systemSearch).toEqual(search);
   }
-  const cleared = middleware({
-    search: { systemSearch: emptyListSearch() },
-    next: (value) => value,
-  });
-  expect(cleared).not.toHaveProperty("systemSearch");
+  const cleared = new URL(
+    contract.link({ systemSearch: emptyListSearch() }),
+    "http://test.invalid",
+  );
+  expect(cleared.searchParams.has("systemSearch")).toBe(false);
 });

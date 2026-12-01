@@ -1,3 +1,4 @@
+import { patched, withView } from "#/shell/typed-address";
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import {
   fixtureDocumentKey,
@@ -666,7 +667,12 @@ test("JZ DuctLoss numeric drafts refuse negatives without changing the URL and r
       admission: testAdmission,
       address: withTestHistory({
         read: () => new URLSearchParams(search),
-        write: (next) => {
+        patch: (fields) => {
+          const next = patched(new URLSearchParams(search), fields);
+          search = new URLSearchParams(next);
+        },
+        view: (view) => {
+          const next = withView(new URLSearchParams(search), view);
           search = new URLSearchParams(next);
         },
         subscribe: () => () => {},
@@ -1003,7 +1009,7 @@ test("JM H17 browse an optional host route without a pin, then refuse malformed 
   });
   render(<RouterProvider router={router} />);
   await screen.findByText("Host browsing");
-  await act(async () => address.write(new URLSearchParams({ target: "not JSON" }), "replace"));
+  await act(async () => address.patch({ target: "not JSON" }));
   await waitFor(() =>
     expect(
       screen.queryByText("Host browsing"),
@@ -1754,7 +1760,12 @@ async function pendingFamiliesChoice() {
       admission: testAdmission,
       address: withTestHistory({
         read: () => new URLSearchParams(search),
-        write: (next) => {
+        patch: (fields) => {
+          const next = patched(new URLSearchParams(search), fields);
+          search = new URLSearchParams(next);
+        },
+        view: (view) => {
+          const next = withView(new URLSearchParams(search), view);
           search = new URLSearchParams(next);
         },
         subscribe: () => () => {},
@@ -1904,7 +1915,9 @@ test("JZ E8-12 close a Place clears a capacity refusal and permits another Place
     Array.from({ length: 12 }, (_, i) => ({
       id: `aaaaaaaa-0000-4000-8000-${String(i).padStart(12, "0")}`,
       route: "families",
-      link: "/families",
+      document: null,
+      work: null,
+      fields: {},
       at: new Date().toISOString(),
     })),
   );
@@ -1980,55 +1993,6 @@ test("JZ E8-12 close a Place clears a capacity refusal and permits another Place
     sessionStorage.clear();
     vi.unstubAllGlobals();
   }
-});
-
-test("a changed Place refuses a close until the user acts on the new row", async () => {
-  const { hostList } = await import("#/shell/kernel-places.test-support");
-  const { ShellNavigation, useShellNavigation } = await import("../shell/kernel-root");
-  const host = hostList();
-  const tab = {
-    id: crypto.randomUUID(),
-    route: "families",
-    link: "/families",
-    at: new Date().toISOString(),
-  };
-  host.seed([tab]);
-  let race = true;
-  const sendPlace: typeof host.sendPlace = async (act) => {
-    if (race) {
-      race = false;
-      host.seed([{ ...tab, at: "2026-11-25T14:20:00Z" }]);
-    }
-    return host.sendPlace(act);
-  };
-  function Controls() {
-    const nav = useShellNavigation()!;
-    return (
-      <>
-        <button onClick={() => void nav.close(nav.tabs[0]!)}>Close Place</button>
-        {nav.failure && <p role="alert">{nav.failure}</p>}
-      </>
-    );
-  }
-  const root = createRootRoute({
-    component: () => (
-      <KernelRoot readings={host.readings} sendPlace={sendPlace}>
-        <ShellNavigation>
-          <Controls />
-        </ShellNavigation>
-      </KernelRoot>
-    ),
-  });
-  const router = createRouter({ routeTree: root, history: createMemoryEntryHistory() });
-  render(<RouterProvider router={router} />);
-  const close = await screen.findByRole("button", { name: "Close Place" });
-  fireEvent.click(close);
-  expect((await screen.findByRole("alert")).textContent).toBe(
-    "Places update refused (stale-basis).",
-  );
-  fireEvent.click(close);
-  await waitFor(() => expect(host.read()).toEqual([]));
-  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("JZ E8-03 a typed Fans refused Plan explains the atomic Apply hold at the action area", async () => {
@@ -2272,7 +2236,7 @@ test("JZ audit named subject choices preserve all none add and toggle without ra
   const unknown = stableFanKey({ uniqueId: "unknown-roster-audit", portIndex: 0 });
   let seq = 0,
     search = new URLSearchParams({ fan: JSON.stringify({ kind: "ids", ids: [unknown] }) });
-  const moves: ("push" | "replace")[] = [];
+  const patches = vi.fn();
   const source: UseSource = {
     kind: "use",
     open(ctx, deliver) {
@@ -2299,9 +2263,12 @@ test("JZ audit named subject choices preserve all none add and toggle without ra
       custody: { current: () => true },
       address: withTestHistory({
         read: () => new URLSearchParams(search),
-        write(next, history) {
-          search = next;
-          moves.push(history);
+        patch(fields) {
+          search = patched(search, fields);
+          patches(fields);
+        },
+        view(next) {
+          search = withView(search, next);
         },
         subscribe: () => () => {},
       }),
@@ -2320,24 +2287,25 @@ test("JZ audit named subject choices preserve all none add and toggle without ra
     await Promise.allSettled([...tasks]);
     view = render(<RouterProvider router={router} />);
     await screen.findByRole("button", { name: "Choose fan" });
-    await waitFor(() => expect(search.has("fan")).toBe(false));
-    expect(moves).toEqual(["replace"]);
+    expect(search.get("fan")).toBe(JSON.stringify({ kind: "ids", ids: [unknown] }));
+    expect(patches).not.toHaveBeenCalled();
+    expect(mount.urlCurrent()).toBe(true);
     expect(document.body.textContent).not.toContain(unknown);
     expect(screen.queryByText(/outside the current roster/)).toBeNull();
     const options = module.spec.subject!.options(valueOf(mount.value(roster)));
     expect(options).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "No fan" }));
     expect(mount.page.read().fan).toEqual({ kind: "ids", ids: [] });
-    expect(moves).toHaveLength(2);
+    expect(patches).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "All fan" }));
     expect(mount.page.read().fan).toEqual({ kind: "all" });
-    expect(moves).toHaveLength(3);
+    expect(patches).toHaveBeenCalledTimes(2);
     const door = typedSubjectDoor(mount)!;
     act(() => door.add([options[0]!.id]));
     expect(mount.page.read().fan).toEqual({ kind: "all" });
-    expect(moves).toHaveLength(3);
+    expect(patches).toHaveBeenCalledTimes(2);
     act(() => door.clear());
-    expect(moves).toHaveLength(4);
+    expect(patches).toHaveBeenCalledTimes(3);
     act(() => door.add([options[0]!.id]));
     act(() => door.add([options[0]!.id, options[1]!.id]));
     expect(mount.page.read().fan).toEqual({ kind: "ids", ids: [options[0]!.id, options[1]!.id] });
@@ -2457,14 +2425,14 @@ test("JZ audit optional document pins retain exact source authority and retire r
   const pin = (openId: string) => new URLSearchParams({ target: fixtureDocumentKey(openId) });
   try {
     await screen.findByText("Host browsing");
-    await act(async () => address.write(pin("project-one"), "replace"));
+    await act(async () => address.patch(Object.fromEntries(pin("project-one"))));
     await screen.findByText("Pinned project-one");
     const first = created.at(-1)!;
     expect(first.target()).toMatchObject({
       kind: "document",
       key: fixtureDocumentKey("project-one"),
     });
-    await act(async () => address.write(pin("family-one"), "replace"));
+    await act(async () => address.patch(Object.fromEntries(pin("family-one"))));
     await screen.findByText("Pinned family-one");
     expect(first.available(), "Old exact source custody is retired").toBe(false);
     expect(first.target()).toMatchObject({
@@ -2472,14 +2440,14 @@ test("JZ audit optional document pins retain exact source authority and retire r
       key: fixtureDocumentKey("project-one"),
     });
     for (const params of [pin("closed"), new URLSearchParams({ target: "{invalid" })]) {
-      await act(async () => address.write(params, "replace"));
+      await act(async () => address.patch(Object.fromEntries(params)));
       expect(
         screen.queryByText("Host browsing"),
         "An invalid pin never becomes host authority",
       ).toBeNull();
       expect(screen.queryByText("Pinned family-one")).toBeNull();
     }
-    await act(async () => address.write(new URLSearchParams(), "replace"));
+    await act(async () => address.patch({ target: null }));
     await screen.findByText("Host browsing");
   } finally {
     view.unmount();

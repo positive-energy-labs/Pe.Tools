@@ -19,19 +19,22 @@ import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
 import type { RouteFingerprint } from "@pe/agent-contracts";
 import { TypedShell } from "../shell/typed-shell";
 // @vitest-environment jsdom
-import { StrictMode, useState } from "react";
+import { StrictMode, useState, useContext } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import type { BridgeSessionsListData } from "@pe/host-contracts/operation-types";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import {
-  createRootRoute,
-  createRoute,
-  createRouter,
-  RouterProvider,
-  useRouterState,
-} from "@tanstack/react-router";
-import { address, routeAddress, type ThreadTab, type WorkKey } from "@pe/agent-contracts";
+  address,
+  routeAddress,
+  type Place,
+  type DocumentKey,
+  openerOf,
+  placeSearch,
+  placeLink,
+  type WorkKey,
+} from "@pe/agent-contracts";
 import { RegistryContext } from "@effect/atom-react";
 import { appAtomRegistry, routeSearch } from "#/shell/owner";
 import { R4Frame } from "#/frame/r4";
@@ -40,39 +43,42 @@ import { registerBuiltinContributions } from "../shell/builtin-contributions";
 // The dock leases its chat route through the contribution registry, as in __root.
 registerBuiltinContributions();
 import { RouteVisibility, useRouteCurrent } from "@pe/web-kernel/route/activity";
-import { admittedRouterAddress } from "#/shell/typed-address";
+import { AdmissionScope } from "#/shell/admission-port";
+import { patched } from "#/shell/typed-address";
 import { searchCodec } from "#/route/address-transport";
 import { SHOWN, urlSettled } from "#/test-journey";
 import {
   ShellKernelRoot,
   ShellNavigation,
-  RestoreShellPage,
+  useRouteAddress,
   useShellNavigation,
 } from "#/shell/kernel-root";
 
-const ducts: ThreadTab = {
+const ductFields = (page: Parameters<ReturnType<typeof routeAddress<"duct-systems">>["link"]>[0]) =>
+  openerOf(new URL(routeAddress("duct-systems").link(page), "http://place.invalid").searchParams)
+    .fields;
+
+const ducts: Place = {
   id: "aaaaaaaa-0000-4000-8000-000000000001",
   route: "duct-systems",
-  link: routeAddress("duct-systems").link({ system: { kind: "ids", ids: [systemCode("S1")] } }),
+  document: null,
+  work: null,
+  fields: ductFields({ system: { kind: "ids", ids: [systemCode("S1")] } }),
   at: "2026-10-24T00:00:00.000Z",
 };
 // Three Places on the one tool, each on its own document and its own non-default Page.
 const DOC_A = address("C:/Jobs/Level A.rvt"),
   DOC_B = address("C:/Jobs/Level B.rvt");
-const place = (id: string, system: string, selected: string, target: string): ThreadTab => ({
+const place = (id: string, system: string, selected: string, document: DocumentKey): Place => ({
+  ...ducts,
   id,
-  route: "duct-systems",
-  link: routeAddress("duct-systems").link(
-    {
-      system: { kind: "ids", ids: [systemCode(system)] },
-      selected: [{ kind: "focus", id: selected }],
-    } as never,
-    {
-      target,
-    },
-  ),
-  at: "2026-10-24T00:00:00.000Z",
+  document,
+  fields: ductFields({
+    system: { kind: "ids", ids: [systemCode(system)] },
+    selected: [{ kind: "focus", id: selected }],
+  }),
 });
+const linkOf = (row: Place) => placeLink("/" + row.route, row);
 const tabA = place("aaaaaaaa-0000-4000-8000-00000000000a", "SA", "101", fixtureDocumentKey(DOC_A));
 const tabB = place("aaaaaaaa-0000-4000-8000-00000000000b", "SB", "202", fixtureDocumentKey(DOC_B));
 const tabOpen = place(
@@ -82,7 +88,7 @@ const tabOpen = place(
   fixtureDocumentKey("s1/o1"),
 );
 const seeded = [ducts, tabA, tabB, tabOpen];
-const places = () => host.read() as ThreadTab[];
+const places = () => host.read();
 const hostEvents = vi.hoisted(() => {
   const listeners = new Set<(event: unknown) => void>();
   return { listeners, emit: (event: unknown) => [...listeners].forEach((each) => each(event)) };
@@ -168,9 +174,10 @@ let bodyCurrent: (() => boolean) | null = null;
 function DuctsProbe() {
   useState(() => ++mounts);
   bodyCurrent = useRouteCurrent();
-  const system = useRouterState({
-    select: (state) => routeAddress("duct-systems").read(state.location.search).page.system,
-  });
+  const nav = useShellNavigation()!;
+  const port = useRouteAddress("duct-systems", nav.address(useContext(AdmissionScope)!.place()!));
+  const system = routeAddress("duct-systems").read(Object.fromEntries(port.address.read())).page
+    .system;
   return (
     <output data-ducts-probe="">
       {system.kind === "all" ? "all" : (namesOf(system) as string[]).join(" + ")}
@@ -181,6 +188,18 @@ function DuctsProbe() {
 beforeEach(async () => {
   mounts = 0;
   inventory.sessions = [];
+  host.seedDocuments(
+    [
+      DOC_A,
+      DOC_B,
+      "C:/Jobs/Level C.rvt",
+      "s1/o1",
+      "same/same",
+      "Level One",
+      "Level Two",
+      "project:file:c:/models/office.rvt",
+    ].map(fixtureDocumentKey),
+  );
   call.mockReset();
   call.mockImplementation(async (door) =>
     door === "view.mount" || door === "view.publish" ? viewReceipt : {},
@@ -217,7 +236,7 @@ function shellCommands() {
   if (!commands) throw Error("Shell navigation has not mounted");
   return commands;
 }
-async function mount(entry = "/pea?thread=T", strict = false, restore = false, validate = false) {
+async function mount(entry = "/pea?thread=T", strict = false, validate = false) {
   if (entry.startsWith("/fans")) {
     const { admit } =
       await import("../../../../tests/journey-fixtures/fans-witness.test-support.ts");
@@ -228,7 +247,6 @@ async function mount(entry = "/pea?thread=T", strict = false, restore = false, v
     ...(validate ? { validateSearch: routeSearch } : {}),
     component: () => (
       <ShellKernelRoot {...shellTestPorts}>
-        {restore && <RestoreShellPage />}
         <ShellNavigation>
           <CommandsProbe />
           <OpenOwnerContext value={inertOpenOwner}>
@@ -247,7 +265,7 @@ async function mount(entry = "/pea?thread=T", strict = false, restore = false, v
   const router = createRouter({
     routeTree: root.addChildren(routes),
     history: createMemoryEntryHistory({ initialEntries: [entry] }),
-    ...(validate ? searchCodec : {}),
+    ...searchCodec,
   });
   await router.load();
   const tree = (
@@ -257,6 +275,7 @@ async function mount(entry = "/pea?thread=T", strict = false, restore = false, v
   );
   render(strict ? <StrictMode>{tree}</StrictMode> : tree);
   await waitFor(() => expect(document.querySelector('[data-pane-id="end"]')).toBeTruthy());
+  if (!entry.startsWith("/pea")) await waitFor(() => expect(search(router).place).toBeTruthy());
   return router;
 }
 function openPlaces() {
@@ -301,7 +320,7 @@ test("the sentence opens the document list, walks to the tool and back, and reta
       openDocuments: entries,
     },
   ];
-  const router = await mount("/duct-systems", false, false, true);
+  const router = await mount("/duct-systems", false, true);
   const person = userEvent.setup();
   const documentDoor = screen.getByRole("button", { name: "Choose a document" });
   expect(documentDoor.closest("[data-sentence]")).not.toBeNull();
@@ -312,7 +331,7 @@ test("the sentence opens the document list, walks to the tool and back, and reta
   expect(screen.getByRole("listbox", { name: "Places and tools" })).toBeTruthy();
   await person.tab({ shift: true });
   await person.click(within(documents()).getByRole("option", { name: /^Level Two/ }));
-  await waitFor(() => expect(search(router).target).toBe(entries[1]?.key));
+  await waitFor(() => expect(shown(router).target).toBe(entries[1]?.key));
   expect(screen.queryByRole("listbox", { name: /Open documents/ })).toBeNull();
 });
 
@@ -333,10 +352,7 @@ test("a Place pick puts the tool up off the whole desk; a Work press restores it
   await seedPlaces([
     {
       ...ducts,
-      link: routeAddress("duct-systems").link(
-        { system: { kind: "ids", ids: [systemCode("S1")] } },
-        { work: "w1" },
-      ),
+      work: "w1",
     },
   ]);
   const router = await mount();
@@ -367,19 +383,20 @@ test("a Place pick puts the tool up off the whole desk; a Work press restores it
 
 // Host-shaped `work.resume` answers: the browser matches its own Places by the Work key.
 const resume = (key: WorkKey, url = "/duct-systems") => ({ key, url, reason: null });
-const shown = (router: Awaited<ReturnType<typeof mount>>) => ({
-  path: router.state.location.pathname,
-  system: (() => {
-    const subject = routeAddress("duct-systems").read(router.state.location.search).page.system;
-    return subject.kind === "all" ? "all" : (namesOf(subject) as string[]).join(" + ");
-  })(),
-  selected: routeAddress("duct-systems")
-    .read(router.state.location.search)
-    .page.selected.map((item) => item.id)
-    .join(","),
-  target: (router.state.location.search as { target?: string }).target,
-  tab: (router.state.location.state as { __peRouteTab?: { id: string } }).__peRouteTab?.id ?? null,
-});
+const shown = (router: Awaited<ReturnType<typeof mount>>) => {
+  const tab = search(router).place ?? null;
+  const row = shellCommands().tabs.find(({ id }) => id === tab);
+  const page = routeAddress("duct-systems").read(
+    Object.fromEntries(row ? placeSearch(row) : []),
+  ).page;
+  return {
+    path: router.state.location.pathname,
+    system: page.system.kind === "all" ? "all" : (namesOf(page.system) as string[]).join(" + "),
+    selected: page.selected.map((item) => item.id).join(","),
+    target: row?.document ?? undefined,
+    tab,
+  };
+};
 const press = (resumed: ReturnType<typeof resume>) =>
   act(() => shellCommands().work("T", "duct-systems", resumed));
 
@@ -424,7 +441,10 @@ test("no Work-key match opens a new Place; Places are never guessed by route", a
   await press(
     resume(
       key,
-      routeAddress("duct-systems").link({ system: { kind: "ids", ids: [systemCode("SC")] } }),
+      routeAddress("duct-systems").link(
+        { system: { kind: "ids", ids: [systemCode("SC")] } },
+        { target: key.target },
+      ),
     ),
   );
   await waitFor(() => expect(shown(router)).toMatchObject({ path: "/duct-systems", system: "SC" }));
@@ -442,16 +462,18 @@ test("an actual admitted standalone Fans Place enrolls without a chat or native 
   await seedPlaces([]);
   // JSON string codec text (plain, empty, numeric-looking) survives the history tag's state write.
   const strings = {
-    stage: JSON.stringify("calc"),
-    context: JSON.stringify("glass"),
-    inputSort: JSON.stringify(""),
+    inputSort: JSON.stringify("name"),
     calcPath: JSON.stringify("8081605"),
   };
   const router = await mount(
     `/fans?fixture=layout&contextRadiusFt=15&${new URLSearchParams(strings)}`,
     true,
   );
-  const body = document.querySelector<HTMLElement>("[data-route-tab]")!;
+  const body = await waitFor(() => {
+    const element = document.querySelector<HTMLElement>("[data-route-tab]");
+    expect(element).toBeTruthy();
+    return element!;
+  });
   await waitFor(() => expect(shown(router).tab).not.toBeNull());
   expect(document.querySelector("[data-route-tab]")).toBe(body);
   expect(body.dataset.routeTab).toBe(shown(router).tab);
@@ -459,57 +481,28 @@ test("an actual admitted standalone Fans Place enrolls without a chat or native 
   expect(search(router).thread).toBeUndefined();
   expect(call).not.toHaveBeenCalled();
   expect(places()).toEqual([expect.objectContaining({ route: "fans" })]);
-  expect(places()[0]!.link).toContain("fixture=layout");
-  // New enrollment must preserve the actual admitted object codec, never the old comma list.
-  await waitFor(() =>
-    expect(
-      JSON.parse(new URL(places()[0]!.link, "http://place.invalid").searchParams.get("fan")!),
-    ).toEqual({ kind: "ids", ids: [] }),
-  );
-  const kept = (href: string) =>
-    Object.fromEntries(
-      Object.keys(strings).map((key) => [
-        key,
-        new URL(href, "http://place.invalid").searchParams.get(key),
-      ]),
-    );
-  expect((router.history.location.state as { __peRouteTab?: unknown }).__peRouteTab).toBeTruthy();
-  expect(kept(router.history.location.href)).toEqual(strings);
-  expect(kept(places()[0]!.link)).toEqual(strings);
+  expect(search(router)).toMatchObject({ fixture: "layout", place: places()[0]!.id });
+  expect(places()[0]!.fields).toMatchObject(strings);
   expect(hostEvents.listeners.size).toBe(0);
   const placeId = places()[0]!.id;
   await act(() => router.navigate({ to: "/pea", search: { thread: "T" } } as never));
   expect(deskReach()).toBe("whole");
   pressPlace("Fans");
   await waitFor(() => expect(router.state.location.pathname).toBe("/fans"));
-  expect(router.state.location.search).toMatchObject({ thread: "T", contextRadiusFt: 15 });
-  expect(
-    new URL(router.history.location.href, "http://place.invalid").searchParams.get(
-      "contextRadiusFt",
-    ),
-  ).toBe("15");
-  expect(shown(router).tab).toBe(placeId);
-  expect(kept(router.history.location.href)).toEqual(strings);
+  expect(search(router)).toMatchObject({ thread: "T", place: placeId });
+  expect(places()[0]!.fields).toMatchObject({ ...strings, contextRadiusFt: "15" });
 });
 
 test("a bare entry after this window enrolled a Place is restored from it, never retargets it", async () => {
   await seedPlaces([]);
-  const router = await mount("/fans?fixture=layout&contextRadiusFt=15", false, true);
+  const router = await mount("/fans?fixture=layout&contextRadiusFt=15");
   await waitFor(() => expect(shown(router).tab).not.toBeNull());
   const [enrolled] = places();
-  const radius = (link: string) =>
-    new URL(link, "http://place.invalid").searchParams.get("contextRadiusFt");
-  expect(radius(enrolled!.link)).toBe("15");
-  // A new, untagged entry on the same path, as a link or a typed address reaches it.
+  expect(enrolled!.fields.contextRadiusFt).toBe("15");
   await act(() => router.history.push("/fans?fixture=layout"));
-  await settle();
   await waitFor(() => expect(shown(router).tab).toBe(enrolled!.id));
-  expect(places().map(({ id, link }) => [id, radius(link)])).toEqual([[enrolled!.id, "15"]]);
-  expect(
-    new URL(router.history.location.href, "http://place.invalid").searchParams.get(
-      "contextRadiusFt",
-    ),
-  ).toBe("15");
+  expect(places()).toEqual([enrolled]);
+  expect(search(router)).toEqual({ fixture: "layout", place: enrolled!.id });
 });
 
 test("an admitted Place keeps its codec bytes through open, switch, bare URL restore, Back and reload", async () => {
@@ -525,7 +518,6 @@ test("an admitted Place keeps its codec bytes through open, switch, bare URL res
   });
   const rosterSearch = JSON.stringify({ keywords: "100%25 off", pills: [], v: 1 });
   const page = {
-    fixture: "layout",
     fan,
     rosterSearch,
     contextRadiusFt: "15",
@@ -534,37 +526,30 @@ test("an admitted Place keeps its codec bytes through open, switch, bare URL res
     inputSort: JSON.stringify(""),
     calcPath: JSON.stringify("8081605"),
   };
-  const link = `/fans?${new URLSearchParams(page)}`;
-  const fans: ThreadTab = {
+  const fans: Place = {
     id: "aaaaaaaa-0000-4000-8000-0000000000f0",
     route: "fans",
-    link,
+    document: null,
+    work: null,
+    fields: page,
     at: ducts.at,
   };
   await seedPlaces([ducts, fans]);
-  // Raw `key=value` pairs, never decoded: byte equality, order-free, the shell's own keys aside.
-  const pairs = (query: string) =>
-    query
-      .replace(/^\?/, "")
-      .split("&")
-      .filter((pair) => pair && !/^(thread|shell)=/.test(pair))
-      .sort();
-  let router = await mount("/fans?fixture=layout", false, true);
+  let router = await mount("/fans?fixture=layout");
   const held = async () => {
-    await waitFor(() => expect(router.state.location.pathname).toBe("/fans"));
-    await settle();
-    const raw = new URL(router.history.location.href, "http://place.invalid").searchParams;
-    expect(Object.fromEntries(Object.keys(page).map((key) => [key, raw.get(key)]))).toEqual(page);
-    expect(pairs(router.history.location.search)).toEqual(
-      pairs(new URL(link, "http://p.invalid").search),
-    );
-    expect(places().find((tab) => tab.route === "fans")!.link).toBe(link);
+    await waitFor(() => expect(shown(router).tab).toBe(fans.id));
+    expect(
+      Object.keys(search(router)).filter((key) => key !== "fixture" && key !== "thread"),
+    ).toEqual(["place"]);
+    expect(Object.fromEntries(shellCommands().address(fans.id).read())).toMatchObject(page);
+    expect(places().find((tab) => tab.id === fans.id)).toEqual(fans);
     expect(document.body.textContent).not.toMatch(/malformed/i);
   };
-  // A bare URL with no history tag restores the Place from memory; its history tag keeps the bytes.
   await held();
   // Reusing the existing Place (the app's tool entry) keeps its bytes; no legacy re-canonicalization.
-  await act(() => router.navigate({ to: "/pea", search: { thread: "T" } } as never));
+  await act(() =>
+    router.navigate({ to: "/pea", search: { thread: "T", fixture: "layout" } } as never),
+  );
   await act(() => shellCommands().open("fans"));
   await held();
   // Tab switch away and back, then Back and Forward through history.
@@ -579,12 +564,12 @@ test("an admitted Place keeps its codec bytes through open, switch, bare URL res
   // Reload: a fresh router mounts on the same address and must not canonicalize its bytes.
   const href = router.history.location.href;
   cleanup();
-  router = await mount(href, false, true);
+  router = await mount(href);
   await held();
 });
 
 test("(b)(c) switching conversation lands on /pea on the whole desk, opens no tool, and leaves Places and their ?target unchanged", async () => {
-  const router = await mount("/duct-systems?thread=T&target=C%3A%2FModels%2FOffice.rvt");
+  const router = await mount(`/duct-systems?thread=T&place=${tabA.id}`);
   await settle();
   const before = places();
   await act(() => router.navigate({ to: "/pea", search: { thread: "U" } } as never));
@@ -599,7 +584,7 @@ test("(d) first Send preserves the current Place and its Work link", async () =>
   sessionStorage.clear();
   vi.stubGlobal("localStorage", window.localStorage);
   await seedPlaces([]);
-  const router = await mount("/duct-systems?target=C%3A%2FModels%2FOffice.rvt");
+  const router = await mount("/duct-systems");
   await settle();
   const mounted = mounts;
   const placeId = shown(router).tab;
@@ -608,7 +593,7 @@ test("(d) first Send preserves the current Place and its Work link", async () =>
     await act(() => openSession(SessionRef.make("NEW"), true));
     await settle();
     expect(router.state.location.pathname).toBe("/duct-systems");
-    expect(search(router)).toMatchObject({ thread: "NEW", target: "C:/Models/Office.rvt" });
+    expect(search(router)).toMatchObject({ thread: "NEW", place: placeId });
     expect(mounts).toBe(mounted);
     expect(shown(router).tab).toBe(placeId);
     expect(shellCommands().workLink()).toContain("/duct-systems");
@@ -635,88 +620,44 @@ test("(e) a Work press from another thread's row keeps the selected ?thread", as
 });
 
 test("a pasted URL for Work B activates B and never overwrites Work A's Place", async () => {
-  const router = await mount(tabB.link);
+  const router = await mount(linkOf(tabB));
   await settle();
   expect(shown(router).tab).toBe("aaaaaaaa-0000-4000-8000-00000000000b");
   expect(places().find((tab) => tab.id === "aaaaaaaa-0000-4000-8000-00000000000a")).toEqual(tabA);
 });
 
-test("route-view-open: same binding keeps the Page and tags the command; another thread is ignored", async () => {
-  const router = await mount("/pea?thread=T");
-  await settle();
-  const commandId = "11111111-1111-4111-8111-111111111111";
-  const base = routeAddress("duct-systems").link(undefined, {
-    target: routeAddress("duct-systems").read(
-      Object.fromEntries(new URL(tabA.link, "http://x").searchParams),
-    ).carry.target,
-  });
-  act(() =>
-    hostEvents.emit({
-      type: "route-view-open",
-      route: "duct-systems",
-      thread: "U",
-      link: base,
-      commandId,
-    }),
-  );
-  await settle();
-  expect(router.state.location.pathname).toBe("/pea");
-  act(() =>
-    hostEvents.emit({
-      type: "route-view-open",
-      route: "duct-systems",
-      thread: "T",
-      link: base,
-      commandId,
-    }),
-  );
+test("a live Place id wins over opener fields on the same entry", async () => {
+  const opener = linkOf(tabB);
+  const router = await mount(`${opener}&place=${tabA.id}`);
   await waitFor(() =>
-    expect(shown(router)).toMatchObject({
-      tab: "aaaaaaaa-0000-4000-8000-00000000000a",
-      system: "SA",
-      selected: "101",
-    }),
+    expect(shown(router)).toMatchObject({ tab: tabA.id, system: "SA", selected: "101" }),
   );
-  expect(
-    (router.state.location.state as { __peViewOpenCommandId?: string }).__peViewOpenCommandId,
-  ).toBe(commandId);
-  // An ordinary human move clears it.
-  pressPlaceId(tabB.id);
-  await waitFor(() => expect(shown(router).tab).toBe("aaaaaaaa-0000-4000-8000-00000000000b"));
-  expect(
-    (router.state.location.state as { __peViewOpenCommandId?: string }).__peViewOpenCommandId,
-  ).toBeUndefined();
+  expect(places()).toEqual(seeded);
 });
 
-test("route-view-open: an explicit subject updates the saved Place on the same document", async () => {
+const peaOpen = (row: Place, thread = "T", facing?: "tutorial") =>
+  hostEvents.emit({ type: "route-view-open", route: row.route, thread, place: row.id, facing });
+
+test("route-view-open selects the host Place only for the displayed conversation", async () => {
   const router = await mount("/pea?thread=T");
   await settle();
-  const commandId = "11111111-1111-4111-8111-111111111111";
-  const link = routeAddress("duct-systems").link(
-    { system: { kind: "ids", ids: [systemCode("SB")] } },
-    { target: fixtureDocumentKey(DOC_A) },
-  );
-  act(() =>
-    hostEvents.emit({
-      type: "route-view-open",
-      route: "duct-systems",
-      thread: "T",
-      link,
-      subject: true,
-      commandId,
-    }),
-  );
+  act(() => peaOpen(tabA, "U"));
+  await settle();
+  expect(router.state.location.pathname).toBe("/pea");
+  act(() => peaOpen(tabA));
   await waitFor(() =>
-    expect(
-      (router.state.location.state as { __peViewOpenCommandId?: string }).__peViewOpenCommandId,
-    ).toBe(commandId),
+    expect(shown(router)).toMatchObject({ tab: tabA.id, system: "SA", selected: "101" }),
   );
-  // Mutant, run red once (2026-11-30): kept SA
-  expect(shown(router)).toMatchObject({ tab: tabA.id, system: "SB" });
-  const saved = places().find((tab) => tab.id === tabA.id)!;
-  expect(Object.fromEntries(new URL(saved.link, "http://x").searchParams)).toEqual(
-    Object.fromEntries(new URL(link, "http://x").searchParams),
-  );
+  expect(places()).toEqual(seeded);
+});
+
+test("route-view-open shows the explicit subject already saved by the host", async () => {
+  const router = await mount("/pea?thread=T");
+  const fields = ductFields({ system: { kind: "ids", ids: [systemCode("SB")] } });
+  await act(() => host.seed(seeded.map((row) => (row.id === tabA.id ? { ...row, fields } : row))));
+  act(() => peaOpen(tabA));
+  await waitFor(() => expect(shown(router)).toMatchObject({ tab: tabA.id, system: "SB" }));
+  expect(places().find(({ id }) => id === tabA.id)?.fields).toEqual(fields);
 });
 
 test("route-view-open on a face unfolds the tools, shows the Tutorial in front, and the Place's link keeps no face", async () => {
@@ -724,39 +665,13 @@ test("route-view-open on a face unfolds the tools, shows the Tutorial in front, 
   await settle();
   fireEvent.click(screen.getByRole("button", { name: "Fold tools" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Expand tools" })).toBeTruthy());
-  const base = routeAddress("duct-systems").link(undefined, {
-    target: routeAddress("duct-systems").read(
-      Object.fromEntries(new URL(tabA.link, "http://x").searchParams),
-    ).carry.target,
-  });
-  act(() =>
-    hostEvents.emit({
-      type: "route-view-open",
-      route: "duct-systems",
-      thread: "T",
-      link: base,
-      commandId: "22222222-2222-4222-8222-222222222222",
-      facing: "tutorial",
-    }),
-  );
+  act(() => peaOpen(tabA, "T", "tutorial"));
   await waitFor(() => expect(shown(router).tab).toBe("aaaaaaaa-0000-4000-8000-00000000000a"));
   expect(new URLSearchParams(router.state.location.searchStr).get("facing")).toBe("tutorial");
   await waitFor(() => expect(screen.queryByRole("button", { name: "Expand tools" })).toBeNull());
   expect(screen.getByRole("button", { name: /^Back to .*\(Alt\+\/\)$/ })).toBeTruthy();
-  expect(places().some((tab) => new URL(tab.link, "http://x").searchParams.has("facing"))).toBe(
-    false,
-  );
-  // A second open of the same Place, then the person folds the tools: Back replays the first
-  // command, which never undoes that fold.
-  act(() =>
-    hostEvents.emit({
-      type: "route-view-open",
-      route: "duct-systems",
-      thread: "T",
-      link: base,
-      commandId: "33333333-3333-4333-8333-333333333333",
-    }),
-  );
+  expect(places().some(({ fields }) => Object.hasOwn(fields, "facing"))).toBe(false);
+  act(() => peaOpen(tabA));
   await waitFor(() =>
     expect(new URLSearchParams(router.state.location.searchStr).get("facing")).toBeNull(),
   );
@@ -771,18 +686,11 @@ test("route-view-open on a face unfolds the tools, shows the Tutorial in front, 
 
 test("route-view-open with a new binding opens a default Page and borrows no visible target", async () => {
   await seedPlaces([tabA]);
-  const router = await mount(`${tabA.link}&thread=T`);
-  await settle();
-  act(() =>
-    hostEvents.emit({
-      type: "route-view-open",
-      route: "duct-systems",
-      thread: "T",
-      link: "/duct-systems",
-      commandId: "22222222-2222-4222-8222-222222222222",
-    }),
-  );
-  await waitFor(() => expect(router.state.location.pathname).toBe("/duct-systems"));
+  const router = await mount(`/duct-systems?place=${tabA.id}&thread=T`);
+  const opened = { ...ducts, fields: {} };
+  await act(() => host.seed([tabA, opened]));
+  act(() => peaOpen(opened));
+  await waitFor(() => expect(shown(router).tab).toBe(opened.id));
   expect(search(router).target).toBeUndefined();
   expect(search(router).system).toBeUndefined();
   expect(shown(router).tab).not.toBe(tabA.id);
@@ -805,35 +713,6 @@ test("the closed-Work band follows the Place a press opened, with no chat select
   expect(document.querySelector("[data-closed-work]")).toBeNull();
 });
 
-test("an explicit open's command id clears when the thread association changes", async () => {
-  await seedPlaces([]);
-  const router = await mount("/pea?thread=T");
-  await settle();
-  const commandId = "33333333-3333-4333-8333-333333333333";
-  act(() =>
-    hostEvents.emit({
-      type: "route-view-open",
-      route: "duct-systems",
-      thread: "T",
-      link: "/duct-systems",
-      commandId,
-    }),
-  );
-  const command = () =>
-    (router.state.location.state as { __peViewOpenCommandId?: string }).__peViewOpenCommandId;
-  await waitFor(() => expect(command()).toBe(commandId));
-  await act(() =>
-    router.navigate({
-      to: "/duct-systems",
-      search: { ...search(router), thread: "U" },
-      state: router.state.location.state,
-      replace: true,
-    } as never),
-  );
-  await waitFor(() => expect(command()).toBeUndefined());
-  expect(router.state.location.pathname).toBe("/duct-systems");
-});
-
 test("a saved DocumentKey Place keeps its id under StrictMode, /pea and a cross-row Work press", async () => {
   sessionStorage.clear();
   vi.stubGlobal("localStorage", window.localStorage);
@@ -847,7 +726,7 @@ test("a saved DocumentKey Place keeps its id under StrictMode, /pea and a cross-
     },
   );
   // New enrollment is exercised above through actual Fans admission. This tests saved-Place rebinding.
-  await seedPlaces([{ ...ducts, link }]);
+  await seedPlaces([{ ...ducts, ...openerOf(new URL(link, "http://x").searchParams) }]);
   const router = await mount(link, true);
   await waitFor(() => expect(shown(router).tab).not.toBeNull());
   await settle();
@@ -878,7 +757,7 @@ test("a saved DocumentKey Place keeps its id under StrictMode, /pea and a cross-
 });
 
 test("after a cross-row Work press the retained body is current again under the {id, route} tag", async () => {
-  const router = await mount(tabB.link);
+  const router = await mount(linkOf(tabB));
   await waitFor(() => expect(shown(router).tab).toBe(tabB.id));
   await act(() => router.navigate({ to: "/pea", search: { thread: "U" } } as never));
   await settle();
@@ -894,69 +773,47 @@ test("after a cross-row Work press the retained body is current again under the 
   expect(bodyCurrent!()).toBe(true);
 });
 
-test("a Pea open of a new tool keeps its first lease instance, and a set against it is acknowledged", async () => {
-  let finishPublish: ((value: typeof viewReceipt) => void) | undefined;
-  call.mockImplementation(async (door) => {
-    if (door === "view.mount" && !finishPublish)
-      return await new Promise<typeof viewReceipt>((resolve) => {
-        finishPublish = resolve;
-      });
-    return door === "view.mount" || door === "view.publish" ? viewReceipt : {};
-  });
+test("a Pea open keeps its first lease when a host field patch redraws the Place", async () => {
   const router = await mount("/pea?thread=T", true);
-  await settle();
-  act(() =>
-    hostEvents.emit({
-      type: "route-view-open",
-      route: "families",
-      thread: "T",
-      link: "/families",
-      commandId: "44444444-4444-4444-8444-444444444444",
-    }),
-  );
-  await waitFor(() => expect(router.state.location.pathname).toBe("/families"));
+  const row = { ...ducts, id: crypto.randomUUID(), route: "families", fields: {} };
+  await act(() => host.seed([...seeded, row]));
+  act(() => peaOpen(row));
+  await waitFor(() => expect(shown(router).tab).toBe(row.id));
   await waitFor(() => expect(hostCalls("view.mount").length).toBeGreaterThan(0));
-  await settle();
-  const leases = () =>
-    new Set(
-      [...hostCalls("view.mount"), ...hostCalls("view.publish")].map(
-        ([, input]) => (input as { body: { instance: string } }).body.instance,
-      ),
-    );
-  const [instance] = [...leases()];
-  act(() =>
-    hostEvents.emit({
-      type: "route-view-intent",
-      route: "families",
-      thread: "T",
-      instance,
-      mountEpoch: viewReceipt.mountEpoch,
-      commandId: "55555555-5555-4555-8555-555555555555",
-      revision: 1,
-      patch: {
-        focus: routeAddress("families").agent.write({ focus: 'name:["Family","Type"]#field:Name' })
-          .focus!,
-      },
-    }),
+  const before = router.history.location.href;
+  const index = router.history.location.state.__TSR_index;
+  const focus = 'name:["Family","Type"]#field:Name';
+  await act(async () => {
+    const receipt = await host.sendPlace({
+      kind: "patch-place",
+      reads: {},
+      id: row.id,
+      on: null,
+      basis: 0,
+      at: row.at,
+      patch: routeAddress("families").agent.write({ focus }),
+    });
+    expect(receipt.kind).toBe("place-saved");
+  });
+  await waitFor(() =>
+    expect(document.querySelector("[data-families-probe]")?.textContent).toBe(focus),
   );
-  expect(hostCalls("view.ack")).toEqual([]);
-  await act(async () => finishPublish!(viewReceipt));
-  await waitFor(() => expect(hostCalls("view.ack").length).toBe(1));
-  await settle();
-  expect((hostCalls("view.ack")[0]![1] as { body: unknown }).body).not.toHaveProperty("refusal");
+  expect(router.history.location.href).toBe(before);
+  expect(router.history.location.state.__TSR_index).toBe(index);
   expect(hostCalls("view.remove")).toEqual([]);
-  expect(leases()).toEqual(new Set([instance]));
-  expect(places().some((tab) => tab.route === "families")).toBe(true);
-  expect(document.querySelector("[data-families-probe]")?.textContent).toBe(
-    'name:["Family","Type"]#field:Name',
+  const leases = new Set(
+    hostCalls("view.mount").map(
+      ([, input]) => (input as { body: { instance: string } }).body.instance,
+    ),
   );
+  expect(leases.size).toBe(1);
 });
 
 test("after first-Send promotion and a chat pick, a Pea open keeps one lease and one Place", async () => {
   sessionStorage.clear();
   vi.stubGlobal("localStorage", window.localStorage);
   await seedPlaces([]);
-  const router = await mount("/duct-systems?target=C%3A%2FModels%2FOffice.rvt");
+  const router = await mount("/duct-systems");
   await settle();
   act(() => host.seedThreads(["T", "U", "NEW"]));
   try {
@@ -964,15 +821,9 @@ test("after first-Send promotion and a chat pick, a Pea open keeps one lease and
     await settle();
     await act(() => router.navigate({ to: "/pea", search: { thread: "NEW" } } as never));
     await settle();
-    act(() =>
-      hostEvents.emit({
-        type: "route-view-open",
-        route: "families",
-        thread: "NEW",
-        link: "/families",
-        commandId: "66666666-6666-4666-8666-666666666666",
-      }),
-    );
+    const row = { ...ducts, id: crypto.randomUUID(), route: "families", fields: {} };
+    await act(() => host.seed([...places(), row]));
+    act(() => peaOpen(row, "NEW"));
     await waitFor(() => expect(router.state.location.pathname).toBe("/families"));
     await waitFor(() => expect(hostCalls("view.mount").length).toBeGreaterThan(0));
     await settle();
@@ -987,7 +838,12 @@ test("after first-Send promotion and a chat pick, a Pea open keeps one lease and
 });
 
 test("a route picture link leaves the conversation pane open", async () => {
-  await mount("/duct-systems?system=S1&picture=model");
+  await mount(
+    routeAddress("duct-systems").link(
+      { system: { kind: "ids", ids: [systemCode("S1")] }, picture: "model" },
+      { target: tabA.document! },
+    ),
+  );
   await waitFor(() => expect(tools().closest(".hidden")).toBeNull());
   expect(screen.queryByRole("button", { name: "Expand tools" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Expand pea" })).toBeNull();
@@ -1047,25 +903,12 @@ test("N-03 typed Fans retains a newly explicit pin when its resolved target is u
   await waitFor(() => expect(places().some((tab) => tab.route === "fans")).toBe(true));
   const pin = fixtureDocumentKey("same/same");
   await act(async () => {
-    const port = admittedRouterAddress(router.history),
-      query = port.read();
-    query.set("target", pin);
-    port.write(query, "push");
+    const href = `/fans?fixture=layout&target=${encodeURIComponent(pin)}`;
+    router.history.push(href);
   });
-  await settle();
-  expect(
-    new URL(
-      places().find((tab) => tab.route === "fans")!.link,
-      "http://place.invalid",
-    ).searchParams.get("target"),
-  ).toBe(pin);
-  await act(() => router.navigate({ to: "/$route", params: { route: "pea" } }));
-  expect(deskReach()).toBe("whole");
-  pressPlace("Fans");
-  await waitFor(() => expect(router.state.location.pathname).toBe("/fans"));
-  expect(
-    new URL(router.history.location.href, "http://place.invalid").searchParams.get("target"),
-  ).toBe(pin);
+  await waitFor(() => expect(shown(router).target).toBe(pin));
+  expect(search(router).target).toBeUndefined();
+  expect(shellCommands().address(shown(router).tab!).read().get("target")).toBe(pin);
 });
 
 test("6.1 a reopened Place keeps an exact ?target, and its URL mark witnesses it", async () => {
@@ -1074,12 +917,7 @@ test("6.1 a reopened Place keeps an exact ?target, and its URL mark witnesses it
   await seedPlaces([]);
   const pin = fixtureDocumentKey("s1/o1");
   // The app root's search reader and the app router's codec (router.tsx).
-  const router = await mount(
-    `/fans?fixture=layout&target=${encodeURIComponent(pin)}`,
-    false,
-    false,
-    true,
-  );
+  const router = await mount(`/fans?fixture=layout&target=${encodeURIComponent(pin)}`, false, true);
   await waitFor(() => expect(places().filter((tab) => tab.route === "fans")).toHaveLength(1));
   openPlaces();
   fireEvent.click(await screen.findByRole("button", { name: "Open another Place on this route" }));
@@ -1088,10 +926,9 @@ test("6.1 a reopened Place keeps an exact ?target, and its URL mark witnesses it
   fireEvent.click(screen.getAllByRole("button", { name: /^Close Fans/ })[0]!);
   await waitFor(() => expect(places().filter((tab) => tab.route === "fans")).toHaveLength(1));
   await urlSettled();
-  expect(new URLSearchParams(router.history.location.search).get("target")).toBe(pin);
-  expect(
-    places().map((tab) => new URL(tab.link, "http://tab.invalid").searchParams.get("target")),
-  ).toEqual([pin]);
+  expect(search(router)).toMatchObject({ place: places()[0]!.id });
+  expect(search(router).target).toBeUndefined();
+  expect(places().map((tab) => tab.document)).toEqual([pin]);
 });
 
 test("6.1 the URL mark appears only after the Place's URL write", async () => {
@@ -1103,9 +940,10 @@ test("6.1 the URL mark appears only after the Place's URL write", async () => {
   const listeners = new Set<() => void>();
   const port = withTestHistory({
     read: () => new URLSearchParams(search),
-    write: (next: URLSearchParams) => {
-      held = new URLSearchParams(next);
+    patch: (fields) => {
+      held = patched(search, fields);
     },
+    view() {},
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => void listeners.delete(listener);
