@@ -174,7 +174,7 @@ effectTest(
 );
 
 effectTest(
-  "projects only agent settings and round-trips a field update",
+  "saving a general Settings field drops remembered sends for every lane",
   Effect.fnUntraced(function* () {
     let settings = {
       responseStreamingMode: "paragraph",
@@ -190,7 +190,8 @@ effectTest(
         }),
       ),
     } satisfies T3SettingsClient;
-    const door = yield* makeAgentSettingsDoor(client);
+    const forgetSend = vi.fn<(lane: typeof codexLane) => void>();
+    const door = yield* makeAgentSettingsDoor(client, () => ({ ...baseRuntime, forgetSend }));
 
     expect((yield* door.read()).values).toEqual({ responseStreamingMode: "paragraph" });
     const changed = yield* door.act({
@@ -209,6 +210,7 @@ effectTest(
       yield* Effect.flip(door.act({ kind: "field", path: ["defaultTheme"], value: "other" })),
     ).toMatchObject({ _tag: "AgentSettingsRefusal", problem: "invalid-field" });
     expect(client.updateSettings).toHaveBeenCalledTimes(1);
+    expect(forgetSend.mock.calls).toEqual([[codexLane], [claudeLane]]);
   }),
 );
 
@@ -248,7 +250,7 @@ effectTest(
       value: "https://machine.test",
     });
     expect(changed.values.inferenceGateway).toBe("https://machine.test");
-    expect(forgetSend).not.toHaveBeenCalled();
+    expect(forgetSend.mock.calls).toEqual([[codexLane], [claudeLane]]);
     forgetSend.mockClear();
     expect(changed.providers?.find(({ id }) => id === codexLane)?.inference).toEqual({
       credential: "subscription",

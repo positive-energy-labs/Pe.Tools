@@ -735,15 +735,13 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       Effect.tap(({ providers }) =>
         Effect.sync(() => {
           const entry = byInstance(instanceId);
+          if (entry) invalidate(entry.lane.id);
           const row = providers.find((provider) => provider.instanceId === instanceId);
+          // The stream owns provider membership. A late refresh can only update an existing row.
           if (!entry || !row) return;
-          invalidate(entry.lane.id);
-          evidence = [
-            ...(evidence ?? []).filter((provider) => provider.instanceId !== instanceId),
-            row,
-          ];
-          laneReadFailed = false;
-          Deferred.doneUnsafe(firstEvidence, Effect.void);
+          evidence = evidence?.map((provider) =>
+            provider.instanceId === instanceId ? row : provider,
+          );
         }),
       ),
       Effect.ensuring(
@@ -1056,10 +1054,14 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const { model } = checked;
     const order = ++sendOrder;
     const message = { messageId, ...(yield* prepareMessage(input, messageId, current)) };
+    // Preparation awaits. The lane is read again as the last step before the engine call.
+    const stillReady = readLanes().pipe(Effect.map((lanes) => checkModel(lanes, choice).problem));
     if (input.session === undefined) {
       const selection = modelSelection(entry, choice);
       const project = yield* ensureProject();
       const initialMessage = yield* wireJson(message);
+      const problem = yield* stillReady;
+      if (problem) return refuse("refused", problem);
       const launched = yield* rpc["orchestration.launchThread"]({
         commandId,
         threadId: session,
@@ -1085,6 +1087,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       dispatchMode: { type: "start_immediately" },
     });
     if (stops.has(session)) return refuse("refused", "Pea is still stopping. Wait before sending.");
+    const problem = yield* stillReady;
+    if (problem) return refuse("refused", problem);
     yield* dispatch(command);
     watchSend(session, messageId, entry, model, order);
     return sent(session, messageId, yield* view(session));

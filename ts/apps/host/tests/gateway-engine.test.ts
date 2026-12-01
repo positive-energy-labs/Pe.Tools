@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { DateTime, Deferred, Effect, Fiber, Queue, Schema, Stream } from "effect";
-import { expect, vi } from "vite-plus/test";
+import { expect, vi, type Mock } from "vite-plus/test";
 import { SessionRef, type Lane, type Lanes } from "@pe/agent-contracts/pea-session";
 import { openEngineOnSidecar, type SessionEngine } from "../src/engine/engine.ts";
 import { makeGatewayModelReader, type GatewayReading } from "../src/engine/gateway-models.ts";
@@ -44,6 +44,7 @@ const engineFixture = (
       >[0],
     ): Effect.Effect<{ providers: typeof Providers.Type }>;
   },
+  createProject?: Mock,
 ) =>
   Effect.gen(function* () {
     const reading = gatewayCatalog ? yield* gatewayCatalog.read : undefined;
@@ -130,7 +131,12 @@ const engineFixture = (
       "orchestration.subscribeShell": () =>
         Stream.make({
           kind: "snapshot" as const,
-          snapshot: { snapshotSequence: 1, threads: [], archivedThreads: [], projects: [project] },
+          snapshot: {
+            snapshotSequence: 1,
+            threads: [],
+            archivedThreads: [],
+            projects: createProject ? [] : [project],
+          },
         }).pipe(Stream.concat(Stream.never)),
       "orchestration.subscribeThread": thread,
       "orchestration.getArchivedShellSnapshot": () =>
@@ -138,7 +144,7 @@ const engineFixture = (
       "orchestration.getThreadProjection": get,
       "orchestration.dispatchCommand": dispatch,
       "orchestration.launchThread": launch,
-      "projects.mutate": unused,
+      "projects.mutate": createProject ?? unused,
       "attachments.createUploadUrl": unused,
       "attachments.delete": unused,
       "server.getSettings": unused,
@@ -760,5 +766,109 @@ effectTest("keyless Claude uses gateway model evidence ahead of its signed-out r
     expect(launch).toHaveBeenCalledWith(
       expect.objectContaining({ modelSelection: { instanceId: lane, model } }),
     );
+  }),
+);
+
+effectTest("a late refresh reply cannot bring back a provider the engine removed", () =>
+  Effect.gen(function* () {
+    const installed = {
+      instanceId: directCodex.instanceId,
+      enabled: true,
+      installed: true,
+      models: [{ slug: original.model, name: "Codex" }],
+    };
+    const started = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    const observed = yield* Queue.unbounded<Lane["state"]>();
+    const reports = yield* Queue.unbounded<typeof Providers.Type>();
+    const { engine } = yield* engineFixture(
+      undefined,
+      original,
+      [installed],
+      undefined,
+      undefined,
+      Stream.fromQueue(reports),
+      () =>
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(finish)),
+          Effect.as({ providers: [installed] }),
+        ),
+    );
+    yield* firstCatalog(engine);
+    const stop = engine.observeLanes((reading) => {
+      if (!("error" in reading)) Queue.offerUnsafe(observed, codex(reading).state);
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(stop));
+    yield* Queue.take(observed);
+    const refresh = yield* Effect.forkScoped(
+      engine.providers.act(
+        { kind: "refresh-provider", instanceId: directCodex.instanceId },
+        "codex",
+      ),
+    );
+    yield* Deferred.await(started);
+    expect((yield* Queue.take(observed)).is).toBe("checking");
+    yield* Queue.offer(reports, []);
+    expect((yield* Queue.take(observed)).is).toBe("checking");
+    yield* Deferred.succeed(finish, undefined);
+    yield* Fiber.join(refresh);
+    expect((yield* Queue.take(observed)).is).not.toBe("ready");
+  }),
+);
+
+effectTest("a send still creating its project is refused when its lane is disabled meanwhile", () =>
+  Effect.gen(function* () {
+    const report = {
+      instanceId: directCodex.instanceId,
+      enabled: true,
+      installed: true,
+      models: [{ slug: original.model, name: "Fixture" }],
+    };
+    const reports = yield* Queue.unbounded<typeof Providers.Type>();
+    const off = yield* Deferred.make<void>();
+    const creating = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    const createProject = vi.fn().mockImplementation(() =>
+      Deferred.succeed(creating, undefined).pipe(
+        Effect.andThen(Deferred.await(finish)),
+        Effect.as({
+          id: "fixture-project",
+          workspaceRoot,
+          updatedAt,
+          defaultModelSelection: original,
+        }),
+      ),
+    );
+    const { engine, launch } = yield* engineFixture(
+      undefined,
+      original,
+      [report],
+      undefined,
+      undefined,
+      Stream.fromQueue(reports),
+      undefined,
+      createProject,
+    );
+    yield* firstCatalog(engine);
+    const stop = engine.observeLanes((reading) => {
+      if (!("error" in reading) && codex(reading).state.is === "off")
+        Deferred.doneUnsafe(off, Effect.void);
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(stop));
+    const pending = yield* Effect.forkScoped(
+      engine.handle.send({
+        model: choice(original, false),
+        draftRevision: "project",
+        text: "Hello",
+        context: {},
+        attachments: [],
+      }),
+    );
+    yield* Deferred.await(creating);
+    yield* Queue.offer(reports, [{ ...report, enabled: false }]);
+    yield* Deferred.await(off);
+    yield* Deferred.succeed(finish, undefined);
+    expect(yield* Fiber.join(pending)).toMatchObject({ ok: false, detail: "Codex is disabled." });
+    expect(launch).not.toHaveBeenCalled();
   }),
 );
