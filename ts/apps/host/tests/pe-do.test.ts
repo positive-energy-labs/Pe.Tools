@@ -288,7 +288,11 @@ describe("<pe-do>", () => {
     expect(native).toEqual([{ kind: "pe.focus-return" }]);
   });
   // review-catalog-integ-5 #1: the HTMLElement getter throws on SVG; a non-HTML element is never editable.
-  it("an SVG marked contenteditable does not stop the keyboard returning after a run", async () => {
+  // review-catalog-integ-6 #1: and a non-editable match does not decide; a keep-focus ancestor still keeps focus.
+  it.each([
+    ["on its own returns the keyboard", "", [{ kind: "pe.focus-return" }]],
+    ["inside a keep-focus region keeps it", "data-pe-keep-focus", []],
+  ])("an SVG marked contenteditable %s after a run", async (_name, region, expected) => {
     const key = "script:@witness/src/Witness.cs";
     const { window, document, native } = page(
       async (url) => {
@@ -317,7 +321,7 @@ describe("<pe-do>", () => {
       },
     );
     targetStream(window);
-    document.body.innerHTML = `<pe-do key="${key}"></pe-do><svg tabindex="0" contenteditable="false"></svg>`;
+    document.body.innerHTML = `<pe-do key="${key}"></pe-do><div ${region}><svg tabindex="0" contenteditable="false"></svg></div>`;
     const element = document.querySelector<
       HTMLElement & { press(): { settled: Promise<unknown> } }
     >("pe-do")!;
@@ -328,7 +332,7 @@ describe("<pe-do>", () => {
     const run = element.press();
     (svg as unknown as HTMLElement).focus();
     await expect(run.settled).resolves.toMatchObject({ key, state: "succeeded" });
-    expect(native).toEqual([{ kind: "pe.focus-return" }]);
+    expect(native).toEqual(expected);
   });
   it("shows the host's refusal and an unknown key in words, without a second send", async () => {
     const { document, sent } = page((url) => {

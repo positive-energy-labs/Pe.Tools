@@ -871,11 +871,12 @@
     if (is("input")) return TYPED.test(el.type);
     // The getter, not `el.isContentEditable`: on a form a field named isContentEditable would answer.
     if (!is("[contenteditable]")) return true;
+    let on = false;
     try {
-      return !!editable(el);
-    } catch {
-      return false; // not an HTML element (SVG): never editable
-    }
+      on = !!editable(el);
+    } catch {} // not an HTML element (SVG): the attribute means nothing
+    // A non-editable match does not decide: an ancestor may still keep focus ([data-pe-keep-focus], an editor).
+    return on || keepsFocus(el.parentElement);
   };
   /** Hand the keyboard back to the host's drawing window, when one is listening. */
   pe.focusReturn = () => {
