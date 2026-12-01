@@ -439,7 +439,10 @@ effectTest("v0.1.13 shell, thread and turn frames decode and reduce to Pe sessio
 
 const exec = promisify(execFile);
 async function processTree(root: number) {
-  let pairs: { pid: number; parent: number }[];
+  // FOOTGUN: Windows reuses process ids, and ParentProcessId keeps naming a parent that exited.
+  // A child counts only when it was born no earlier than its parent, or a long-running stranger
+  // whose dead parent's id was reused is read as part of this tree.
+  let pairs: { pid: number; parent: number; born: number }[];
   if (process.platform === "win32") {
     const { stdout } = await exec(
       "powershell.exe",
@@ -447,7 +450,7 @@ async function processTree(root: number) {
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId | ConvertTo-Json -Compress",
+        "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,@{n='Born';e={$_.CreationDate.ToFileTimeUtc()}} | ConvertTo-Json -Compress",
       ],
       { timeout: 8_000, windowsHide: true },
     );
@@ -456,10 +459,15 @@ async function processTree(root: number) {
         Schema.Struct({
           ProcessId: Schema.Number,
           ParentProcessId: Schema.Number,
+          Born: Schema.NullOr(Schema.Number),
         }),
       ),
     )(JSON.parse(stdout));
-    pairs = rows.map((row) => ({ pid: row.ProcessId, parent: row.ParentProcessId }));
+    pairs = rows.map((row) => ({
+      pid: row.ProcessId,
+      parent: row.ParentProcessId,
+      born: row.Born ?? 0,
+    }));
   } else {
     const { stdout } = await exec("ps", ["-A", "-o", "pid=,ppid="], { timeout: 8_000 });
     pairs = stdout
@@ -467,11 +475,14 @@ async function processTree(root: number) {
       .split("\n")
       .map((line) => {
         const [pid, parent] = line.trim().split(/\s+/).map(Number);
-        return { pid: pid!, parent: parent! };
+        return { pid: pid!, parent: parent!, born: 0 };
       });
   }
   const pids = new Set([root]);
-  for (const pid of pids) for (const pair of pairs) if (pair.parent === pid) pids.add(pair.pid);
+  const born = new Map(pairs.map((pair) => [pair.pid, pair.born]));
+  for (const pid of pids)
+    for (const pair of pairs)
+      if (pair.parent === pid && pair.born >= (born.get(pid) ?? 0)) pids.add(pair.pid);
   return [...pids];
 }
 
