@@ -151,7 +151,14 @@ test.each([false, true])(
         const script = new URL("details.mjs", base);
         const wrongPage = script.href.replace("/project-pod--report/", "/carriage/");
         expect((await fetch(wrongPage)).status).toBe(404);
-        expect((await fetch(script, { method: "POST" })).status).toBe(405);
+        expect(
+          (
+            await fetch(script, {
+              method: "POST",
+              headers: { "x-pe-context": host.terminal },
+            })
+          ).status,
+        ).toBe(405);
         expect((await fetch(new URL("index.html", base))).status).toBe(404);
       } finally {
         sessions.push(attachment);
