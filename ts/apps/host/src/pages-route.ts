@@ -623,11 +623,12 @@ export function createPagesHandler(
         return problem(404, `no ${segments.join("/")} in page ${slug}`);
       const raw = await readFile(actual);
       const html = extname(path).toLowerCase() === ".html";
-      // ADR 0062 rule 3, ADR 0017 D2 (anonymous loopback is read-only): only a request the person's
-      // own browser credential authenticates mints a load, and a load is enough to act as the Page.
-      // That is the app frame's navigation: the person's SameSite=Strict cookie, so another site's
-      // frame or link mints none. The Page itself may read its own document as data, unloaded.
-      // A Revit-hosted view will mint here through its own native credential (the toolbar run).
+      // ADR 0062 rule 3, ADR 0017 D2 (anonymous loopback is read-only): only the person mints a
+      // load, and a load is enough to act as the Page. "Is this the person" has one answer, the
+      // caller `callerOf` (control.ts) resolved for this request; nothing here reads a credential.
+      // Today that is the app frame's navigation (SameSite=Strict cookie, so another site's frame
+      // or link mints none). A Revit-hosted view becomes the person in `callerOf`, not here (the
+      // toolbar run). The Page itself may read its own document as data, unloaded.
       if (html && caller.kind !== "human" && caller.kind !== "page")
         return refused({
           code: "context.missing",
