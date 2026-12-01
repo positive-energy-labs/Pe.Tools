@@ -108,6 +108,7 @@ export function PeaGuidance({
   started,
   onNewChat,
   onUse,
+  newChatHeld,
 }: {
   guidance: Guidance;
   /** The chat's model, carried to a new chat when the way there offers it. */
@@ -116,6 +117,8 @@ export function PeaGuidance({
   onNewChat: (choice?: LaneChoice) => void;
   /** Point this draft at another way. */
   onUse: (choice: LaneChoice) => void;
+  /** Why a new chat cannot take the draft yet: the last one is still being sent. */
+  newChatHeld?: string;
 }) {
   const go = useDestination();
   switch (guidance.kind) {
@@ -134,7 +137,7 @@ export function PeaGuidance({
       return (
         <PeaSays
           acts={
-            <Button label="New chat" onClick={() => onNewChat()}>
+            <Button label="New chat" refusal={newChatHeld} onClick={() => onNewChat()}>
               New chat
             </Button>
           }
@@ -159,6 +162,7 @@ export function PeaGuidance({
               <Button
                 key="alt"
                 label={move}
+                refusal={started ? newChatHeld : undefined}
                 onClick={() => (started ? onNewChat(choiceOn(alt, started)) : onUse(choiceOn(alt)))}
               >
                 {move}

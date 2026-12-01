@@ -32,6 +32,9 @@ type Intent =
   /** `model` here is this draft's own pick; it never moves where new chats start. */
   | { kind: "patch"; value: Partial<Omit<Editor, "revision">>; revision: string }
   | { kind: "chooseModel"; choice: LaneChoice }
+  /** Move this draft into `to` (a new chat), with `model` as that draft's own pick. `to` refuses
+   *  while a send of its own is in flight; this draft clears only once `to` is durably written. */
+  | { kind: "carry"; to: DraftKey; revision: string; model?: LaneChoice }
   | { kind: "stage"; files: readonly File[] }
   | { kind: "submit"; context?: MessageDraft["context"]; model?: LaneChoice }
   | { kind: "stop"; run: RunRef };
@@ -91,18 +94,22 @@ export function createComposer(deps: {
     slots.set(id, next);
     return next;
   };
+  /** False when the draft lives only in memory: storage refused it. */
   const write = (key: DraftKey, slot: Slot, draft: Draft) => {
     if (draft.submission && draft.submission.draftRevision !== draft.normal.revision) {
       const { submission: _previous, ...edited } = draft;
       draft = edited;
     }
     slot.draft = draft;
+    let saved = true;
     try {
       deps.storage?.setItem(keyOf(key), JSON.stringify(draft));
     } catch {
       slot.error = "Draft storage is unavailable";
+      saved = false;
     }
     notify();
+    return saved;
   };
   const view = (key: DraftKey) => {
     const slot = slotOf(key);
@@ -189,6 +196,41 @@ export function createComposer(deps: {
       case "patch":
         if (normal.revision === intent.revision) patch(key, slot, intent.value);
         return;
+      case "carry": {
+        const target = slotOf(intent.to);
+        if (target.pending || normal.revision !== intent.revision) return false;
+        const into = target.draft;
+        const carried = keyOf(key) !== keyOf(intent.to) && hasContent(normal);
+        const saved = write(intent.to, target, {
+          ...into,
+          normal: editor({
+            ...into.normal,
+            ...(intent.model && { model: intent.model }),
+            ...(carried && {
+              text: [into.normal.text, normal.text].filter((text) => text.trim()).join("\n\n"),
+              attachments: [...into.normal.attachments, ...normal.attachments],
+              context: {
+                ...into.normal.context,
+                ...normal.context,
+                mentions: [
+                  ...(into.normal.context.mentions ?? []),
+                  ...(normal.context.mentions ?? []),
+                ],
+              },
+            }),
+          }),
+        });
+        if (!saved) {
+          // Nothing moves unless it is kept: the draft stays here, the new chat as it was.
+          target.draft = into;
+          target.error = undefined;
+          slot.error = "Draft storage is unavailable, so the draft stayed here";
+          notify();
+          return false;
+        }
+        if (carried) patch(key, slot, { text: "", attachments: [], context: {} });
+        return true;
+      }
       case "stage":
         if (slot.staging || intent.files.length === 0) return;
         // Reserve a revision before staging so an in-flight send cannot clear this editor.

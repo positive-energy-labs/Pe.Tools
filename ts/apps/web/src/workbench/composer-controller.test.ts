@@ -68,6 +68,56 @@ function fixture(session: Partial<SessionView> = {}, overrides: Partial<Deps["ag
 }
 
 describe("composer controller", () => {
+  const fresh = { local: "new" };
+  const pick = { lane: LaneId.make("codex-sub"), model: "gpt" };
+  const carry = (f: ReturnType<typeof fixture>) =>
+    f.dispatch({ kind: "carry", to: fresh, revision: f.view().editor.revision, model: pick });
+
+  it("a new chat takes the draft only once it is kept; refused storage leaves it here", async () => {
+    const f = fixture();
+    await f.patch("Only copy");
+    const setItem = f.deps.storage!.setItem;
+    f.deps.storage!.setItem = (id, value) => {
+      if (id.endsWith(":local:new")) throw new Error("quota");
+      setItem(id, value);
+    };
+    expect(await carry(f)).toBe(false);
+    expect(f.view().editor.text).toBe("Only copy");
+    expect(f.controller.view(fresh).editor).toMatchObject({ text: "" });
+    expect(f.controller.view(fresh).editor.model).toBeUndefined();
+    expect(f.view().error).toMatch(/stayed here/);
+
+    f.deps.storage!.setItem = setItem;
+    expect(await carry(f)).toBe(true);
+    expect(f.view().editor.text).toBe("");
+    expect(f.controller.view(fresh).editor).toMatchObject({ text: "Only copy", model: pick });
+  });
+
+  it("a new chat refuses the draft while its own send is still in flight", async () => {
+    let answer!: (outcome: typeof accepted) => void;
+    const f = fixture(
+      {},
+      { send: vi.fn<Deps["agent"]["send"]>(() => new Promise((done) => (answer = done))) },
+    );
+    await f.controller.dispatch({
+      key: fresh,
+      intent: {
+        kind: "patch",
+        revision: f.controller.view(fresh).editor.revision,
+        value: { text: "First" },
+      },
+    });
+    const sending = f.controller.dispatch({ key: fresh, intent: { kind: "submit", model: pick } });
+    expect(f.controller.view(fresh).pending).toBe(true);
+    await f.patch("Second thought");
+    expect(await carry(f)).toBe(false);
+    expect(f.view().editor.text).toBe("Second thought");
+    answer(accepted);
+    await sending;
+    expect(f.controller.view(fresh).pending).toBe(false);
+    expect(await carry(f)).toBe(true);
+  });
+
   it("retries a lost send reply with the exact original payload and revision", async () => {
     const send = vi
       .fn<Deps["agent"]["send"]>()

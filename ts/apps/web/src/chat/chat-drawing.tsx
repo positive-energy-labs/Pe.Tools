@@ -93,38 +93,20 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
   );
   // A new chat takes the unsent draft with it, so nothing typed is left behind. A way Pea offers
   // is that draft's own pick: where new chats start is set only in Settings.
-  const newChat = (choice?: LaneChoice) => {
-    const from = composer.view.editor;
-    const carried =
-      ref && (from.text.trim() || from.attachments.length || from.context.mentions?.length);
-    const to = controller.view(newDraft).editor;
-    if (carried || choice)
-      void controller.dispatch({
-        key: newDraft,
-        intent: {
-          kind: "patch",
-          revision: to.revision,
-          value: {
-            ...(choice && { model: choice }),
-            ...(carried && {
-              text: [to.text, from.text].filter((text) => text.trim()).join("\n\n"),
-              attachments: [...to.attachments, ...from.attachments],
-              context: {
-                ...to.context,
-                ...from.context,
-                mentions: [...(to.context.mentions ?? []), ...(from.context.mentions ?? [])],
-              },
-            }),
-          },
-        },
-      });
-    if (carried)
-      composer.dispatch({
-        kind: "patch",
-        revision: from.revision,
-        value: { text: "", attachments: [], context: {} },
-      });
-    open();
+  const newChatHeld = controller.view(newDraft).pending
+    ? "Waiting for the new chat to start"
+    : undefined;
+  const newChat = async (choice?: LaneChoice) => {
+    const carried = await controller.dispatch({
+      key,
+      intent: {
+        kind: "carry",
+        to: newDraft,
+        revision: composer.view.editor.revision,
+        ...(choice && { model: choice }),
+      },
+    });
+    if (carried) open();
   };
   const [forkError, setForkError] = useState<{ ref: SessionRef; message: string }>();
   const fork = async () => {
@@ -227,7 +209,8 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
                       <PeaGuidance
                         guidance={guidance}
                         started={session?.model.model}
-                        onNewChat={newChat}
+                        onNewChat={(choice) => void newChat(choice)}
+                        {...(newChatHeld ? { newChatHeld } : {})}
                         onUse={(model) =>
                           composer.dispatch({
                             kind: "patch",
