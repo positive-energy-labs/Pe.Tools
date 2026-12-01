@@ -41,8 +41,8 @@ const settle = () => new Promise((ok) => setTimeout(ok, 30));
 
 /**
  * The exact Page and pe.js in JSDOM. `gate(query)` holds that search's answer, `only(query, ...ids)` narrows it,
- * `holdActs()` holds act replies until released, `sources` is each answer's source status, and `catalogChanged()`
- * pushes a capability change on the catalog stream.
+ * `holdActs()` holds act replies until released, `sources` is each answer's source status, `catalogChanged()`
+ * pushes a capability change on the catalog stream, and `switchTo(openId)` binds the Page to another opening.
  */
 function quickCommand() {
   const rows = [row("ID_WALL", "Wall"), row("ID_WINDOW", "Window")];
@@ -63,6 +63,13 @@ function quickCommand() {
     });
   const streams: { url: string; onmessage?: (event: { data: string }) => void; closed: boolean }[] =
     [];
+  let bound = target;
+  const binding = () =>
+    JSON.stringify({
+      kind: "snapshot",
+      value: { resolution: { kind: "resolved", target: bound } },
+    });
+  const live = () => streams.filter((stream) => !stream.closed);
   const dom = new JSDOM(source.slice(0, source.lastIndexOf("<script>")), {
     url: "http://127.0.0.1:5180/pages/starter/",
     runScripts: "outside-only",
@@ -72,7 +79,7 @@ function quickCommand() {
   window.fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = new URL(String(input), window.location.href);
     if (url.pathname.endsWith("/target"))
-      return Response.json({ resolution: { kind: "resolved", target } });
+      return Response.json({ resolution: { kind: "resolved", target: bound } });
     if (url.pathname === "/pe/capabilities") {
       // Every lookup asks for all actions, with their sources' status.
       expect(url.searchParams.get("actions")).toBe("true");
@@ -143,13 +150,18 @@ function quickCommand() {
     sources,
     // The Page's own capability stream (opened once the page-target stream names the opening) reports a change.
     catalogChanged() {
-      const frame = (data: unknown) => JSON.stringify({ kind: "snapshot", value: data });
-      const live = () => streams.filter((stream) => !stream.closed);
-      const pageTarget = live().find((stream) => stream.url.includes("page-target"));
-      pageTarget?.onmessage?.({ data: frame({ resolution: { kind: "resolved", target } }) });
+      live()
+        .find((stream) => stream.url.includes("page-target"))
+        ?.onmessage?.({ data: binding() });
       const capabilities = live().find((stream) => stream.url.includes("capabilities"));
       expect(capabilities).toBeDefined();
-      capabilities!.onmessage?.({ data: frame({}) });
+      capabilities!.onmessage?.({ data: JSON.stringify({ kind: "snapshot", value: {} }) });
+    },
+    switchTo(openId: string) {
+      bound = { ...target, fence: { ...target.fence, openId } };
+      live()
+        .find((stream) => stream.url.includes("page-target"))!
+        .onmessage?.({ data: binding() });
     },
     gate(query: string) {
       const held = Promise.withResolvers<void>();
@@ -593,5 +605,79 @@ it("catalog: a row whose availability is unknown is not chosen first and does no
   page.key("Enter");
   await settle();
   expect(page.acts).toHaveLength(0);
+  page.window.close();
+});
+
+// review-catalog-integ-1 #1: a query is its words and the document opening. Another opening is a new query, which
+// drops a held Enter as a keystroke does: the Enter never runs against an opening it was not pressed for.
+it("catalog: an Enter held for one opening does not run after the Page is bound to another", async () => {
+  const page = quickCommand();
+  page.input.focus();
+  page.type("wa");
+  await until(() => page.options().length === 2);
+  const held = page.gate("wal");
+  page.type("wal");
+  page.key("Enter");
+  page.switchTo("second");
+  held.resolve();
+  await settle();
+  expect(page.acts).toHaveLength(0);
+  await until(() => page.list.getAttribute("aria-busy") === null);
+  // A fresh Enter on the new opening's answer runs there.
+  page.key("Enter");
+  await until(() => page.acts.length === 1);
+  expect(
+    (page.acts[0] as unknown as { expectedDocument: { fence: { openId: string } } })
+      .expectedDocument.fence.openId,
+  ).toBe("second");
+  page.window.close();
+});
+
+// review-catalog-integ-1 #2: a catalog refresh is a new answer to the same query, so a success still closes the list
+// and hands the keyboard back however many refreshes arrived while it ran.
+it("catalog: a success after a same-words refresh still clears the line, closes the list and returns focus", async () => {
+  const page = quickCommand();
+  page.input.focus();
+  page.type("wa");
+  await until(() => page.options().filter((el) => el.dataset.state === "ready").length === 2);
+  const act = page.holdActs();
+  page.key("Enter");
+  await until(() => page.acts.length === 1);
+  const asked = page.searches.length;
+  page.catalogChanged();
+  page.catalogChanged();
+  await until(() => page.searches.length === asked + 2);
+  await until(() => page.list.getAttribute("aria-busy") === null);
+  act.resolve();
+  await until(() => page.input.value === "");
+  expect([page.open(), page.focusReturns()]).toEqual([false, 1]);
+  page.window.close();
+});
+
+// review-catalog-integ-1 #3: a found row stands in for a read only for the answer that produced it. A capability
+// change drops it: the control is not pressed on the old row, reads its own afresh, and a remount reads again.
+it("catalog: a <pe-do> handed a found row reads afresh after a capability change and never presses the old row", async () => {
+  const page = quickCommand();
+  const { window, document } = page;
+  const { pe } = window as unknown as {
+    pe: { find(words: string, options: { actions: boolean }): Promise<{ capabilities: Row[] }> };
+  };
+  const { capabilities } = await pe.find("wall", { actions: true });
+  const el = document.createElement("pe-do") as HTMLElement & { row: unknown; press(): boolean };
+  el.setAttribute("key", "revit:ID_WALL");
+  el.row = capabilities.find((r) => r.key === "revit:ID_WALL");
+  document.body.append(el);
+  await until(() => el.dataset.state === "ready");
+  expect(page.lookups()).toBe(0);
+  page.rows[0].availability = { state: "unknown", reason: "Still checking" };
+  page.catalogChanged();
+  expect(el.press()).toBe(false); // the found row belongs to the answer before the change
+  await until(() => el.dataset.state === "refused");
+  expect(page.lookups()).toBe(1);
+  el.remove();
+  document.body.append(el);
+  await until(() => page.lookups() === 2);
+  await settle();
+  expect([el.dataset.state, el.press(), page.acts.length]).toEqual(["refused", false, 0]);
   page.window.close();
 });

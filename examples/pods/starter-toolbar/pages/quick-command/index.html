@@ -41,46 +41,48 @@
 
   /*
    * One state, changed only by on(event):
-   *   query: the newest words asked (an id)       answer: { query, rows, sources, note }, the newest answer received
-   *   highlight: a command key                    held: the query an Enter waits for (0 = none)
-   * Enter runs the highlighted match of the current words' answer. While that answer is pending, Enter is held and
-   * runs when it arrives, unless blur, Escape, IME composition or another keystroke comes first. An answer for older
-   * words changes nothing. The list closes when the box loses focus, so a list that is off screen has no keyboard to choose from it.
-   * A catalog change asks again for the same words while the box has the keyboard; a held Enter waits for that answer.
-   * Each run is its <pe-do>'s own; the page records only the words a press was admitted at, and a success clears
-   * the line only if the words are still those.
+   *   query: the current words in the current document opening (an id)   asked: the newest search (an id)
+   *   answer: { asked, rows, sources, note }, the newest answer received   highlight: a command key
+   *   held: the query an Enter waits for (0 = none)
+   * Enter runs the highlighted match of the newest search's answer. While that answer is pending, Enter is held and
+   * runs when it arrives, unless blur, Escape, IME composition, another keystroke or another opening comes first: each
+   * is a new query. An answer to an older search changes nothing. The list closes when the box loses focus, so a list
+   * that is off screen has no keyboard to choose from it. A catalog change searches again for the same query while
+   * the box has the keyboard: a new answer, not a new query, so a held Enter waits for it.
+   * Each run is its <pe-do>'s own; the page records only the query a press was admitted at, and a success clears
+   * the line only if the query is still that one.
    */
-  let state = { query: 0, words: "", answer: { query: 0, rows: [], sources: {}, note: "" }, highlight: null, held: 0 };
+  let state = {
+    query: 0, words: "", asked: 0, answer: { asked: 0, rows: [], sources: {}, note: "" }, highlight: null, held: 0,
+  };
   const admitted = new Map(); // command key → the query its press was admitted at
   // The row's current availability (design rule 5): "unknown" is not available either.
   const available = (row) => !!row && (!row.availability || row.availability.state === "available");
-  const answered = (s) => s.answer.query === s.query;
+  const answered = (s) => s.answer.asked === s.asked;
   const cleared = (s, words = s.words) => {
-    const query = s.query + 1;
-    return { query, words, answer: { query, rows: [], sources: {}, note: "" }, highlight: null, held: 0 };
+    const asked = s.asked + 1;
+    return { query: s.query + 1, words, asked, answer: { asked, rows: [], sources: {}, note: "" }, highlight: null, held: 0 };
   };
+  const search = (s) => [s, [{ search: s.asked, words: s.words }]];
+  // A new query: other words, or the same words in another opening. The catalog ignores one-letter words.
   const ask = (s, words) =>
-    // The catalog ignores one-letter words.
-    words.length < 2
-      ? [cleared(s, words), []]
-      : [{ ...s, query: s.query + 1, words, held: 0 }, [{ search: s.query + 1, words }]];
+    words.length < 2 ? [cleared(s, words), []] : search({ ...s, query: s.query + 1, words, asked: s.asked + 1, held: 0 });
   const reduce = (s, e) => {
     switch (e.type) {
       case "input":
       case "focus": // coming back asks again, even with older matches on screen
         return ask(s, e.words);
-      case "refresh": {
-        if (s.words.length < 2) return [s, []];
-        const query = s.query + 1;
-        return [{ ...s, query, held: s.held === s.query ? query : 0 }, [{ search: query, words: s.words }]];
-      }
+      case "opening": // another document opening: the same words are a new query there
+        return e.focused ? ask(s, s.words) : [{ ...s, query: s.query + 1, held: 0 }, []];
+      case "refresh": // the catalog changed: a new answer to the same query, which a held Enter waits for
+        return s.words.length < 2 ? [s, []] : search({ ...s, asked: s.asked + 1 });
       case "answer": {
-        if (e.query !== s.query) return [s, []];
+        if (e.asked !== s.asked) return [s, []];
         const kept = e.rows.some((row) => row.key === s.highlight);
         const highlight = kept ? s.highlight : (e.rows.find(available)?.key ?? null);
-        const answer = { query: e.query, rows: e.rows, sources: e.sources, note: e.note };
+        const answer = { asked: e.asked, rows: e.rows, sources: e.sources, note: e.note };
         const next = { ...s, answer, highlight, held: 0 };
-        return s.held === e.query && highlight ? [next, [{ press: highlight }]] : [next, []];
+        return s.held === s.query && highlight ? [next, [{ press: highlight }]] : [next, []];
       }
       case "key": // any other keystroke, which keeps its own action (a caret move, a composing IME)
         return s.held ? [{ ...s, held: 0 }, []] : [s, []];
@@ -161,10 +163,10 @@
     if (fx.search)
       pe.find(fx.words, { actions: true }).then(
         ({ capabilities, sources = {} }) => on({
-          type: "answer", query: fx.search, rows: capabilities.slice(0, 8), sources,
+          type: "answer", asked: fx.search, rows: capabilities.slice(0, 8), sources,
           note: capabilities.length ? "" : `No command matches “${fx.words}”`,
         }),
-        (error) => on({ type: "answer", query: fx.search, rows: [], sources: {}, note: error.message }),
+        (error) => on({ type: "answer", asked: fx.search, rows: [], sources: {}, note: error.message }),
       );
     if (fx.press && option(fx.press)?.press()) admitted.set(fx.press, state.query);
     if (fx.clear) input.value = "";
@@ -181,9 +183,11 @@
   input.addEventListener("input", () => on({ type: "input", words: input.value.trim() }));
   input.addEventListener("focus", () => on({ type: "focus", words: input.value.trim() }));
   input.addEventListener("blur", () => on({ type: "blur" }));
-  // Only a box with the keyboard asks again: a background refresh must not reopen a blurred Page's list.
-  const unfollow = pe.followCatalog(() => {
-    if (document.activeElement === input && document.hasFocus()) on({ type: "refresh" });
+  // Only a box with the keyboard searches again: a background refresh must not reopen a blurred Page's list.
+  const unfollow = pe.followCatalog(({ opening }) => {
+    const focused = document.activeElement === input && document.hasFocus();
+    if (opening) on({ type: "opening", focused });
+    else if (focused) on({ type: "refresh" });
   });
   window.addEventListener("pagehide", unfollow, { once: true });
   input.addEventListener("keydown", (event) => {

@@ -353,8 +353,11 @@
   let catalogStream;
   let capabilityStream;
   let capabilityScope;
-  const catalogChanged = () => {
-    for (const change of catalogListeners) change();
+  // Each change starts a new catalog answer: rows read before it no longer stand in for a read (see `answeredFor`).
+  // `opening` says the bound document opening itself changed, not only what its catalog answers.
+  const catalogChanged = (opening) => {
+    answeredFor = new WeakMap();
+    for (const change of catalogListeners) change({ opening });
   };
   const currentCatalogTarget = () => {
     if (catalogReading !== undefined) return Promise.resolve(targetOf(catalogReading));
@@ -391,7 +394,7 @@
     stream.onmessage = ({ data }) => {
       if (capabilityStream !== stream) return;
       const frame = JSON.parse(data);
-      if (frame.kind === "snapshot" || frame.kind === "failure") catalogChanged();
+      if (frame.kind === "snapshot" || frame.kind === "failure") catalogChanged(false);
     };
   };
   pe.followCatalog = (listener) => {
@@ -415,8 +418,9 @@
         const reading = frame.value ?? null;
         watchCapabilities(targetOf(reading));
         if (JSON.stringify(catalogReading) === JSON.stringify(reading)) return;
+        const opening = pressKey("", targetOf(catalogReading)) !== pressKey("", targetOf(reading));
         catalogReading = reading;
-        catalogChanged();
+        catalogChanged(opening);
       };
     }
     return () => {
@@ -430,10 +434,12 @@
       catalogReading = undefined;
     };
   };
-  // The target each catalog answer was read for, by row object. A `<pe-do>` handed a `pe.find` row (its `row`
-  // property) checks its row still answers the current opening. Weak: an answer nobody holds is not kept.
-  const answeredFor = new WeakMap();
+  // The target each catalog answer was read for, by row object, since the last catalog change. A `<pe-do>` handed a
+  // `pe.find` row (its `row` property) checks its row still answers the current opening; a row read before the last
+  // change is in no map and is neither shown in place of a read nor pressed. Weak: an answer nobody holds is not kept.
+  let answeredFor = new WeakMap();
   const readCatalog = async (query, target) => {
+    const answers = answeredFor; // a change while this read is out leaves its rows in the replaced map
     const answer = await json(
       await whenDiscovered(() =>
         client.response("capabilities.find", {
@@ -445,7 +451,7 @@
         }),
       ),
     );
-    for (const row of answer.capabilities) answeredFor.set(row, target);
+    for (const row of answer.capabilities) answers.set(row, target);
     return answer;
   };
 
@@ -1039,7 +1045,8 @@
           void this.resolve();
         }
         /** A row from a `pe.find` answer: shown at once and in place, with no read of its own, while it answers the
-         * current opening. The page hands in each newer answer; a button removed and mounted again reads afresh. */
+         * current opening and no catalog change came after it. The page hands in each newer answer; after a change the
+         * element reads its own row. */
         set row(row) {
           if (row === this.#seed) return;
           this.#seed = row;
@@ -1180,7 +1187,13 @@
         press() {
           if (!this.isConnected || !this.#row) return false;
           const opening = this.#row;
-          if (this.#blocked(opening) || pendingPresses.has(opening.id)) return false;
+          // Only a row from the catalog's current answer: one read before the last change waits for its re-read.
+          if (
+            this.#blocked(opening) ||
+            !answeredFor.has(opening.row) ||
+            pendingPresses.has(opening.id)
+          )
+            return false;
           pendingPresses.set(opening.id, opening);
           this.#receipt = null;
           notifyPress(opening.id);
