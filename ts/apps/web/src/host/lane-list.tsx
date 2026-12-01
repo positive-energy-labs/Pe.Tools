@@ -15,14 +15,15 @@ import type {
 } from "@pe/agent-contracts/pea-session";
 import { listOf } from "@pe/kit/lang/collection";
 import { List } from "@pe/kit/lang/list-popup";
-import { laneNeed, laneRefusal, laneTitle } from "./agent-lanes";
+import { engineName, laneNeed, laneRefusal, laneTitle } from "./agent-lanes";
 import { previousOf } from "./resource-state";
 
 type ReadyLane = Lane & { state: Extract<Lane["state"], { is: "ready" }> };
 export type LaneHit =
   | { kind: "model"; key: string; label: string; lane: ReadyLane; model: Model }
-  /** The one row of a section that cannot answer: its sentence, and its fix beside it. */
-  | { kind: "lane"; key: string; label: string; lane: Lane }
+  /** The one row of a section that cannot answer: its sentence, and its fix beside it. `engine`
+   *  marks the one row that stands for every payer of an engine that is not installed. */
+  | { kind: "lane"; key: string; label: string; lane: Lane; engine?: true }
   /** The caller's own content under a section's title (a key field, Sign out). */
   | { kind: "below"; key: string; label: string; lane: Lane; content: ReactNode };
 
@@ -45,21 +46,40 @@ const modelKey = (lane: LaneId, model: string) => `model:${lane}:${model}`;
 export const choiceKey = (choice: LaneChoice) => modelKey(choice.lane, choice.model);
 
 /** The rows in order: ready sections first, then up to `unready` that cannot answer (all of them
- *  when none is ready). A section switched off in Settings is left out, except in a started chat,
- *  whose one section is drawn whatever its state. `below` adds the caller's row under a title. */
+ *  when none is ready). An engine that is not installed is one section, named by the engine, with
+ *  one fix: installing it serves every payer. A section switched off in Settings is left out
+ *  unless `off` (Settings, where it switches back on), except in a started chat, whose one section
+ *  is drawn whatever its state. `below` adds the caller's row under a title. */
 export function laneHits(
   lanes: readonly Lane[],
   {
     started = false,
+    off = false,
     unready = UNREADY_SHOWN,
     below,
-  }: { started?: boolean; unready?: number; below?: (lane: Lane) => ReactNode } = {},
+  }: {
+    started?: boolean;
+    off?: boolean;
+    unready?: number;
+    below?: (lane: Lane) => ReactNode;
+  } = {},
 ): { hits: LaneHit[]; hidden: number } {
   const ready = lanes.flatMap((lane) =>
     lane.state.is === "ready" ? [{ ...lane, state: lane.state }] : [],
   );
+  const missing = new Set(
+    lanes.filter((lane) => laneNeed(lane)?.why === "not-installed").map(({ engine }) => engine),
+  );
   const waiting = lanes.filter(
-    ({ state }) => state.is !== "ready" && (started || state.is !== "off"),
+    (lane) =>
+      lane.state.is !== "ready" &&
+      (started || off || lane.state.is !== "off") &&
+      // One row for a missing engine: its first not-installed lane stands for the rest.
+      (!missing.has(lane.engine) ||
+        lane ===
+          lanes.find(
+            (row) => row.engine === lane.engine && laneNeed(row)?.why === "not-installed",
+          )),
   );
   const kept = ready.length && !started ? waiting.slice(0, unready) : waiting;
   const extra = (lane: Lane): LaneHit[] => {
@@ -80,13 +100,40 @@ export function laneHits(
           model,
         })),
       ]),
-      ...kept.flatMap((lane) => [
-        { kind: "lane" as const, key: `lane:${lane.id}`, label: laneRefusal(lane) ?? "", lane },
-        ...extra(lane),
-      ]),
+      ...kept.flatMap((lane): LaneHit[] =>
+        missing.has(lane.engine)
+          ? [
+              {
+                kind: "lane",
+                key: `engine:${lane.engine}`,
+                label: laneRefusal(lane) ?? "",
+                lane,
+                engine: true,
+              },
+            ]
+          : [
+              { kind: "lane", key: `lane:${lane.id}`, label: laneRefusal(lane) ?? "", lane },
+              ...extra(lane),
+            ],
+      ),
     ],
     hidden: waiting.length - kept.length,
   };
+}
+
+/** The fold that keeps the new-chats model in view: a section folds after `fold` rows, or after
+ *  that model's row when it sits lower. The marker is never inside "N more". */
+export function laneFold(
+  hits: readonly LaneHit[],
+  fold: number | undefined,
+  startsHere: LaneChoice | undefined,
+) {
+  if (fold === undefined || !startsHere) return fold;
+  const marked = choiceKey(startsHere);
+  const at = hits
+    .filter(({ lane }) => lane.id === startsHere.lane)
+    .findIndex(({ key }) => key === marked);
+  return Math.max(fold, at + 1);
 }
 
 /** The list's own parts, for a kit `List` or `ListPopup`: sections, search over model and section
@@ -103,7 +150,8 @@ export function laneListParts({
 }) {
   const marked = startsHere && choiceKey(startsHere);
   return {
-    groupOf: (hit: LaneHit) => laneTitle(hit.lane),
+    groupOf: (hit: LaneHit) =>
+      hit.kind === "lane" && hit.engine ? engineName(hit.lane) : laneTitle(hit.lane),
     detailOf: (hit: LaneHit) => laneTitle(hit.lane),
     groupCounts: false as const,
     ...(fold === undefined ? {} : { groupCap: fold }),
@@ -116,11 +164,13 @@ export function laneListParts({
             label: hit.label,
             ...(hit.key === marked ? { meta: "new chats", title: "New chats start here" } : {}),
           }
-        : hit.kind === "below"
-          ? { label: hit.content }
+        : // A section's sentence and the caller's own row are notes, not choices: a refused row
+          // is aria-disabled, which would disable the fix and the controls inside it too.
+          hit.kind === "below"
+          ? { label: hit.content, note: true }
           : {
-              label: hit.label,
-              refusal: hit.label,
+              label: <span className="text-ink-2">{hit.label}</span>,
+              note: true,
               persistentActions: true,
               actions: action?.(hit.lane, laneNeed(hit.lane)?.act),
             },
@@ -141,6 +191,7 @@ export function LaneList({
   below,
   fold,
   unready,
+  off,
   "aria-label": label,
 }: {
   reading: Reading<Lanes | undefined>;
@@ -151,6 +202,8 @@ export function LaneList({
   below?: (lane: Lane) => ReactNode;
   fold?: number;
   unready?: number;
+  /** Draw switched-off sections too (Settings, where the caller's action switches them on). */
+  off?: boolean;
   "aria-label": string;
 }) {
   const { items: lanes, status } = listOf(
@@ -159,12 +212,16 @@ export function LaneList({
       : reading,
     (value) => value?.lanes ?? [],
   );
-  const { hits } = laneHits(lanes, { ...(unready === undefined ? {} : { unready }), below });
+  const { hits } = laneHits(lanes, {
+    ...(unready === undefined ? {} : { unready }),
+    ...(off ? { off } : {}),
+    below,
+  });
   return (
     <List<LaneHit>
       aria-label={label}
       items={hits}
-      {...laneListParts({ startsHere, action, fold })}
+      {...laneListParts({ startsHere, action, fold: laneFold(hits, fold, startsHere) })}
       status={status}
       failure={FAILURE}
       select="single"

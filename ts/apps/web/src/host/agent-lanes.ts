@@ -5,7 +5,8 @@ import { mapReading } from "./resource-state";
 
 export const LANES_REQUEST = { kind: "agent-lanes" } as const;
 const decode = Schema.decodeUnknownOption(Lanes, { onExcessProperty: "error" });
-const engineName = (lane: Lane) => (lane.engine === "codex" ? "Codex" : "Claude");
+export const engineName = (lane: Pick<Lane, "engine">) =>
+  lane.engine === "codex" ? "Codex" : "Claude";
 const gatewayName = (lane: Lane) => (lane.via.kind === "gateway" ? lane.via.name : "The gateway");
 const payerWords = {
   subscription: "Your subscription",
@@ -35,7 +36,7 @@ const needCopy = {
   "quota-exhausted": () => "Quota exceeded. Check your plan and billing details.",
   "gateway-unreachable": (lane) => `${gatewayName(lane)} did not answer.`,
   "gateway-no-model": (lane) => `${gatewayName(lane)} offers no usable model.`,
-  "did-not-start": (lane) => `${lane.label} did not start.`,
+  "did-not-start": (lane) => `${laneTitle(lane)} did not start.`,
   unavailable: (lane) => `${engineName(lane)} is unavailable.`,
 } satisfies Record<LaneNeed, (lane: Lane) => string>;
 

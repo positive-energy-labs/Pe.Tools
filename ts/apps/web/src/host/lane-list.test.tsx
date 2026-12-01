@@ -4,7 +4,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { LaneId, type Lane, type Lanes } from "@pe/agent-contracts/pea-session";
-import { LaneList } from "./lane-list";
+import { LaneList, laneFold, laneHits, laneListParts } from "./lane-list";
 
 afterEach(cleanup);
 
@@ -64,4 +64,68 @@ test("an inline list: sections, marker, the caller's rows, a fix by its act, and
   fireEvent.click(screen.getByText(/3 more/));
   fireEvent.click(screen.getByRole("option", { name: /^Mythos/ }));
   expect(onChoose).toHaveBeenCalledWith({ lane: firm.id, model: "mythos" });
+});
+
+const sentence = (id: string, engine: Lane["engine"], state: Lane["state"]): Lane => ({
+  id: LaneId.make(id),
+  engine,
+  pays: "subscription",
+  via: { kind: "direct" },
+  label: "x",
+  state,
+});
+
+test("a fix beside a sentence is a real button: its row is not a refused choice", () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+  const press = vi.fn();
+  render(
+    <LaneList
+      aria-label="Models"
+      reading={{ state: "ready", observation: { lanes: [codex, firm] } }}
+      onChoose={() => {}}
+      action={(_lane, act) => <button onClick={press}>{`Fix ${act}`}</button>}
+    />,
+  );
+  const row = screen.getByText("Sign in to use your subscription.").closest(".dl-row")!;
+  expect(row.getAttribute("role")).toBeNull();
+  expect(row.getAttribute("aria-disabled")).toBeNull();
+  expect(row.closest("[aria-disabled=true]")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Fix sign-in" }));
+  expect(press).toHaveBeenCalledOnce();
+});
+
+test("an engine that is not installed is one section with one fix, whatever its payers", () => {
+  const lanes = [
+    sentence("codex-sub", "codex", { is: "needs", why: "not-installed" }),
+    {
+      ...sentence("codex-key", "codex", { is: "needs", why: "key-missing" }),
+      pays: "personal-key" as const,
+    },
+    sentence("codex-gw", "codex", { is: "checking" }),
+  ];
+  const { hits } = laneHits(lanes);
+  expect(hits.map(({ key }) => key)).toEqual(["engine:codex"]);
+  expect(laneListParts({}).groupOf(hits[0]!)).toBe("Codex");
+});
+
+test("switched-off sections are drawn only when the caller asks (Settings)", () => {
+  const lanes = [firm, sentence("codex-sub", "codex", { is: "off" })];
+  expect(laneHits(lanes).hits.some(({ key }) => key === "lane:codex-sub")).toBe(false);
+  expect(laneHits(lanes, { off: true }).hits.some(({ key }) => key === "lane:codex-sub")).toBe(
+    true,
+  );
+});
+
+test("the fold never hides the model carrying the new-chats marker", () => {
+  const { hits } = laneHits([firm]);
+  expect(laneFold(hits, 2, { lane: firm.id, model: "muse" })).toBe(6);
+  expect(laneFold(hits, 2, { lane: firm.id, model: "opus" })).toBe(2);
+  expect(laneFold(hits, 2, undefined)).toBe(2);
 });

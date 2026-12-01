@@ -279,10 +279,14 @@ test("picker offers models only from the ready lane; the other is a section that
     catalog: { lanes: [blocked, firstLane([firstModel])] },
   });
   fireEvent.click(await screen.findByRole("button", { name: /^Choose a model/ }));
-  const unavailable = screen.getByRole("option", { name: /Your firm must top up its API key\./ });
-  expect(unavailable.getAttribute("aria-disabled")).toBe("true");
+  const unavailable = screen
+    .getByText("Your firm must top up its API key.")
+    .closest<HTMLElement>(".dl-row")!;
+  expect(unavailable.getAttribute("role")).toBeNull();
+  expect(unavailable.getAttribute("aria-disabled")).toBeNull();
   expect(screen.getByText("Claude · Firm key")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+  // Only the firm can top up its key: the sentence says so and there is no button.
+  expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
   fireEvent.click(unavailable);
   expect(agent.setModel).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole("option", { name: "First model" }));

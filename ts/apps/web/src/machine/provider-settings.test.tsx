@@ -66,10 +66,11 @@ test("sections are the payers present, ready first; a missing engine is one Inst
     "Claude · Your key",
     "Claude · Your subscription through aperture.firm.example",
     "Claude · Gateway key through aperture.firm.example",
+    "Codex",
   ]);
   expect(screen.getByText("Codex is not installed.")).toBeTruthy();
   expect(screen.getAllByRole("button", { name: /^Install/ })).toHaveLength(1);
-  press("Install Codex");
+  press("Install: Codex");
   await waitFor(() =>
     expect(apply).toHaveBeenCalledExactlyOnceWith({ kind: "install", instanceId: "codex-sub" }),
   );
@@ -96,11 +97,11 @@ test("every cause shows its act's button, or only its sentence when the firm mus
     }
 });
 
-test("checking reads as itself; off leaves the list and switches back on below it", async () => {
+test("checking reads as itself; an off section stays in the list and switches back on", async () => {
   const lanes = [sampleLane("claude", "sub", checking), sampleLane("codex", "key", off)];
   const { apply } = show(lanes);
   expect(screen.getByText("Pea is still checking Claude. Try again in a moment.")).toBeTruthy();
-  expect(heads()).toEqual(["Claude · Your subscription"]);
+  expect(heads()).toEqual(["Claude · Your subscription", "Codex · Your key"]);
   press("Switch on: Codex · Your key");
   await waitFor(() =>
     expect(apply).toHaveBeenCalledWith({

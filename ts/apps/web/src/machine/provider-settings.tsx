@@ -4,7 +4,7 @@
  * chats start, and this is the only place that sets it. Settings adds what only it has, in each
  * section's slot: the key field, Sign out, Switch off, and a sign-in or install in flight.
  */
-import { laneNeed, laneTitle } from "#/host/agent-lanes";
+import { engineName, laneNeed, laneTitle } from "#/host/agent-lanes";
 import { LaneList } from "#/host/lane-list";
 import type { Lane, LaneAct, LaneChoice } from "@pe/agent-contracts/pea-session";
 import { useState, type ReactNode } from "react";
@@ -13,14 +13,12 @@ import { Accordion, type AccordionGroup } from "@pe/kit/lang/accordion";
 import { Button } from "@pe/kit/lang/button";
 import { Input } from "@pe/kit/lang/input";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { Row } from "@pe/kit/lang/row";
-import { Provenance, Section } from "@pe/kit/lang/section";
+import { Provenance } from "@pe/kit/lang/section";
 import { AgentSettingsForm, type ApplySetting } from "./settings-fields";
 import { ProviderSignInFlow } from "./provider-parts";
 import { isProviderInstalling, isProviderSigningIn, readGatewayState } from "./provider-model";
 
 const keyName = { claude: "ANTHROPIC_API_KEY", codex: "OPENAI_API_KEY" } as const;
-const engineName = { claude: "Claude", codex: "Codex" } as const;
 /** The act's words, as the picker and the chat say them. */
 export const actWords: Record<LaneAct, string> = {
   install: "Install",
@@ -83,40 +81,41 @@ export function ProviderSettings({
   };
   const save: ApplySetting = (act) => run(() => apply(act));
 
-  // One install serves every payer of an engine: it is one line with one button, not a section each.
-  const missing = (["claude", "codex"] as const).flatMap((engine) => {
-    const lane = lanes?.find(
-      (row) => row.engine === engine && laneNeed(row)?.why === "not-installed",
-    );
-    return lane ? [lane] : [];
-  });
-  const listed =
-    lanes?.filter((lane) => !missing.some(({ engine }) => engine === lane.engine)) ?? [];
-  // The list leaves switched-off sections out; Settings is where they switch back on.
-  const off = listed.filter(({ state }) => state.is === "off");
-
-  const button = (words: string, label: string, onPress: () => unknown) => (
-    <Button label={label} refusal={wait} onClick={() => void onPress()}>
+  const button = (words: string, label: string, onPress: () => unknown, busy = false) => (
+    <Button label={label} refusal={wait} busy={busy} onClick={() => void onPress()}>
       {words}
     </Button>
   );
 
   const action = (lane: Lane, act: LaneAct | undefined) => {
-    const need = laneNeed(lane);
+    if (lane.state.is === "off")
+      return button("Switch on", `Switch on: ${laneTitle(lane)}`, () =>
+        save({ kind: "enable-provider", instanceId: lane.id, enabled: true }),
+      );
     // A cause only the firm can clear says so in its sentence and offers no button.
-    if (!act || need?.firm) return null;
-    return button(actWords[act], `${actWords[act]}: ${laneTitle(lane)}`, () => {
-      switch (act) {
-        case "install":
-        case "sign-in":
-        case "check-again":
-          return save({ kind: act, instanceId: lane.id });
-        case "add-key":
-          return setKeying(lane.id);
-        case "fix-gateway":
-          return setOpenExtra("defaults");
-      }
-    });
+    if (!act || laneNeed(lane)?.firm) return null;
+    // Installing serves every payer of the engine, so its press names the engine alone.
+    const name = act === "install" ? engineName(lane) : laneTitle(lane);
+    const installing = providers.some(
+      (row) => row.mark === lane.engine && isProviderInstalling(row),
+    );
+    return button(
+      actWords[act],
+      `${actWords[act]}: ${name}`,
+      () => {
+        switch (act) {
+          case "install":
+          case "sign-in":
+          case "check-again":
+            return save({ kind: act, instanceId: lane.id });
+          case "add-key":
+            return setKeying(lane.id);
+          case "fix-gateway":
+            return setOpenExtra("defaults");
+        }
+      },
+      act === "install" && installing,
+    );
   };
 
   const signInShown = new Set<string>();
@@ -231,18 +230,9 @@ export function ProviderSettings({
       ? defaultLane.state.models.find(({ model }) => model === defaultChoice?.model)
       : undefined;
 
-  // The model new chats start on never folds into "N more". A ready section's first row is its
-  // controls (Switch off), so the default's row is its index plus two.
-  const fold = Math.max(
-    FOLD,
-    (defaultLane?.state.is === "ready"
-      ? defaultLane.state.models.findIndex(({ model }) => model === defaultChoice?.model)
-      : -1) + 2,
-  );
-
   return (
     <section aria-label="Providers" className="flex min-w-0 flex-col gap-3">
-      {/* Kept beside the list's marker: a folded section can hold the model new chats start on. */}
+      {/* The list marks the model too; this line says it without scrolling to its section. */}
       <OutcomeLine
         kind="advisory"
         label="New chats start with"
@@ -254,56 +244,20 @@ export function ProviderSettings({
       />
       {lanes ? (
         <>
-          {missing.map((lane) => {
-            const installing = providers.some(
-              (row) => row.mark === lane.engine && isProviderInstalling(row),
-            );
-            return installing ? (
-              <OutcomeLine
-                key={lane.engine}
-                kind="busy"
-                label={`Installing ${engineName[lane.engine]}`}
-              />
-            ) : (
-              <Row
-                key={lane.engine}
-                label={laneNeed(lane)!.detail}
-                persistentActions
-                actions={button(
-                  `Install ${engineName[lane.engine]}`,
-                  `Install ${engineName[lane.engine]}`,
-                  () => save({ kind: "install", instanceId: lane.id }),
-                )}
-              />
-            );
-          })}
           <LaneList
             aria-label="Where new chats start"
             reading={{
               state: "ready",
-              observation: { lanes: listed, ...(defaultChoice ? { default: defaultChoice } : {}) },
+              observation: { lanes, ...(defaultChoice ? { default: defaultChoice } : {}) },
             }}
             onChoose={(choice) => void run(() => choose(choice))}
             {...(defaultChoice ? { startsHere: defaultChoice } : {})}
             action={action}
             below={below}
-            fold={fold}
-            unready={listed.length}
+            fold={FOLD}
+            unready={lanes.length}
+            off
           />
-          {off.length ? (
-            <Section label="Switched off">
-              {off.map((lane) => (
-                <Row
-                  key={lane.id}
-                  label={laneTitle(lane)}
-                  persistentActions
-                  actions={button("Switch on", `Switch on: ${laneTitle(lane)}`, () =>
-                    save({ kind: "enable-provider", instanceId: lane.id, enabled: true }),
-                  )}
-                />
-              ))}
-            </Section>
-          ) : null}
           <Provenance>
             {gateway.configured
               ? `Gateway ${gateway.configured} · ${gatewaySetBy[gateway.source]}`

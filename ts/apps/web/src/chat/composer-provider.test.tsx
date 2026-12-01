@@ -47,7 +47,7 @@ function open(lanes: Lanes, { chat, draft }: { chat?: LaneChoice; draft?: LaneCh
     [...document.querySelectorAll(".dl-row-head")].map((head) => head.textContent?.trim());
   const options = () =>
     within(list)
-      .getAllByRole("option")
+      .queryAllByRole("option")
       .map((row) => row.textContent);
   return { onPick, heads, options };
 }
@@ -87,12 +87,16 @@ test("a started chat lists only its own section's models, with no new-chat marke
   expect(options()).toEqual(["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"]);
 });
 
-test("a section that cannot answer says why with its fix, and cannot be chosen", () => {
+test("a section the firm must fix says why, offers no button, and cannot be chosen", () => {
   const { heads, onPick } = open(credit.lanes);
   expect(heads()).toEqual(["Codex · Your subscription", "Claude · Firm key"]);
-  const row = screen.getByRole("option", { name: /Your firm must top up its API key\./ });
-  expect(row.getAttribute("aria-disabled")).toBe("true");
-  expect(within(row).getByRole("button", { name: "Check again" })).toBeTruthy();
+  const row = screen
+    .getByText("Your firm must top up its API key.")
+    .closest<HTMLElement>(".dl-row")!;
+  // A sentence with its fix, not a refused choice: a refused row would disable the fix inside it.
+  expect(row.getAttribute("role")).toBeNull();
+  expect(row.getAttribute("aria-disabled")).toBeNull();
+  expect(within(row).queryByRole("button")).toBeNull();
   fireEvent.click(row);
   expect(onPick).not.toHaveBeenCalled();
 });
@@ -100,7 +104,9 @@ test("a section that cannot answer says why with its fix, and cannot be chosen",
 test("a started chat whose section cannot answer shows only that section and its fix", () => {
   const { heads, options } = open(credit.lanes, { chat: credit.chat });
   expect(heads()).toEqual(["Claude · Firm key"]);
-  expect(options()).toEqual([expect.stringContaining("Your firm must top up its API key.")]);
+  // The sentence is a note beside the section's title, not a model to choose.
+  expect(options()).toEqual([]);
+  expect(screen.getByText("Your firm must top up its API key.")).toBeTruthy();
 });
 
 test("a crowded machine shows three that cannot answer after the ready one and counts the rest", () => {
@@ -110,8 +116,13 @@ test("a crowded machine shows three that cannot answer after the ready one and c
   // Ten set up: one ready, eight that need something, one switched off and left out.
   expect(laneHits(crowded.lanes.lanes).hidden).toBe(5);
   expect(screen.getByText("5 more not ready")).toBeTruthy();
-  // With nothing ready, every section that cannot answer is the list.
-  expect(laneHits(nothing.lanes.lanes).hits).toHaveLength(4);
+  // With nothing ready, every section that cannot answer is the list; Codex, not installed, is
+  // one section for both its payers.
+  expect(laneHits(nothing.lanes.lanes).hits.map(({ key }) => key)).toEqual([
+    "lane:claude-sub",
+    "engine:codex",
+    "lane:claude-firm",
+  ]);
 });
 
 test("search finds models by their name and by their section's name", () => {
