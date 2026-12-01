@@ -1,6 +1,7 @@
 import {
   documentKeySchema,
   documentFields,
+  placeFieldsOf,
   linkDocument,
   openerOf,
   placeBinding,
@@ -698,10 +699,13 @@ function useNavigationInput() {
         visit.attempted = false;
         return;
       }
-      const owned = documentFields(row.route, registeredPlace(row.route));
-      const fields = Object.fromEntries(
-        Object.entries(row.fields).filter(([name]) => !owned.includes(name)),
-      );
+      // A Pod whose field table has not arrived yet owns every field here: none rides along.
+      const registered = registeredPlace(row.route);
+      const known = placeFieldsOf(row.route, registered) !== null;
+      const owned = documentFields(row.route, registered);
+      const fields = known
+        ? Object.fromEntries(Object.entries(row.fields).filter(([name]) => !owned.includes(name)))
+        : {};
       return opened(row.route, { document: paneDocument, fields, work: null });
     })
       .then(async (next) => {

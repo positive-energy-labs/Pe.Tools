@@ -383,6 +383,8 @@ export class RouteWorkspace {
       receipt.deactivate();
       return { ready: prior.ready, close() {} };
     }
+    // Built before anything registers: a table that cannot build leaves no half-admitted route.
+    const place = placeTable(route.data.fields, bindings.schemas);
     prior?.close();
     const spec: RouteStateSpec<z.ZodType> =
       "workState" in bindings && bindings.workState
@@ -415,7 +417,7 @@ export class RouteWorkspace {
       workRoute: work.route,
       readings: route.data.readings,
       fields: route.data.fields,
-      place: placeTable(route.data.fields, bindings.schemas),
+      place,
       sheet: route.data.sheet,
       title: route.data.name,
       address: route.data.address,
