@@ -119,6 +119,10 @@ test("J1 open Fans, choose a subject, keep edits in one history entry and share 
     ).toEqual(["contextRadiusFt", "fan", "selected"]);
     j.mount.page.subject(j.fan("FC-23"));
     await j.ready();
+    // "ready" can still be the last publication: Back waits for the move to reach the address.
+    await vi.waitFor(() =>
+      expect(JSON.parse(j.input.address.read().get("fan") ?? "null")).toEqual(j.fan("FC-23")),
+    );
     expect(j.mount.page.read().contextRadiusFt).toBe(23);
     j.history.back();
     expect(j.history.location.pathname).toBe("/");

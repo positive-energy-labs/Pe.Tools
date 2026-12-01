@@ -22,7 +22,8 @@ const fence = (key: string) => ({ incarnationId: "revit", openId: key, keyEpoch:
 const P = "94605661-b0f5-4b6c-9169-ade6c9a4e928";
 const Q = "0b6e7a40-9f0e-4b55-8b1f-1f0b8a3f5e11";
 const at = "2026-11-30T12:00:00.000Z";
-const system = (id: string) => JSON.stringify({ kind: "ids", ids: [`system-name:${id}`] });
+// Space: `hidden` belongs to the document, `mode` to the window's Place.
+const system = (id: string) => id;
 
 function host() {
   let persisted = 0;
@@ -57,7 +58,7 @@ const rows = (shell: ShellState) => {
   return placesFileSchema.parse(frame.outcome.kind === "success" && frame.outcome.value).places;
 };
 const open = (shell: ShellState, fields?: Record<string, string>, id = P, document = A) =>
-  act(shell, { kind: "open-place", id, route: "duct-systems", document, work: null, fields, at });
+  act(shell, { kind: "open-place", id, route: "space", document, work: null, fields, at });
 const patch = (
   shell: ShellState,
   on: DocumentKey | null,
@@ -68,26 +69,26 @@ const patch = (
 test("an opener stores fields by name, never a link, and finds its Place again", async () => {
   const { shell } = host();
   await shell.ingest(roster([A, B]));
-  expect(open(shell, { system: system("S1") })).toMatchObject({ kind: "place-saved" });
+  expect(open(shell, { hidden: system("S1") })).toMatchObject({ kind: "place-saved" });
   expect(rows(shell)).toEqual([
     {
       id: P,
-      route: "duct-systems",
+      route: "space",
       document: A,
       work: null,
-      fields: { system: system("S1") },
+      fields: { hidden: system("S1") },
       at,
     },
   ]);
   // A bare opener on the same binding, or one naming fields that Place holds, shows that Place.
   expect(open(shell, undefined, Q)).toMatchObject({ place: { id: P } });
-  expect(open(shell, { system: system("S1") }, Q)).toMatchObject({ place: { id: P } });
+  expect(open(shell, { hidden: system("S1") }, Q)).toMatchObject({ place: { id: P } });
   // One naming other values seeds a new Place and never changes the one that stands.
   const R = "33333333-3333-4333-8333-333333333333";
-  expect(open(shell, { system: system("S2") }, R)).toMatchObject({ place: { id: R } });
+  expect(open(shell, { hidden: system("S2") }, R)).toMatchObject({ place: { id: R } });
   expect(rows(shell).map(({ id, fields }) => [id, fields])).toEqual([
-    [P, { system: system("S1") }],
-    [R, { system: system("S2") }],
+    [P, { hidden: system("S1") }],
+    [R, { hidden: system("S2") }],
   ]);
   // Another document is another binding: another Place.
   expect(open(shell, undefined, Q, B)).toMatchObject({ place: { id: Q, document: B } });
@@ -113,28 +114,28 @@ test("a Place on no document keeps its fields until a move gives it one", async 
   act(shell, {
     kind: "open-place",
     id: P,
-    route: "duct-systems",
+    route: "space",
     document: null,
     work: null,
-    fields: { system: system("S1"), contextRadiusFt: "15" },
+    fields: { hidden: system("S1"), mode: "top" },
     at,
   });
-  expect(rows(shell)[0]!.fields).toEqual({ system: system("S1"), contextRadiusFt: "15" });
-  expect(patch(shell, null, 0, { system: system("S2") })).toMatchObject({ kind: "place-saved" });
+  expect(rows(shell)[0]!.fields).toEqual({ hidden: system("S1"), mode: "top" });
+  expect(patch(shell, null, 0, { hidden: system("S2") })).toMatchObject({ kind: "place-saved" });
   // The move onto A resets what a document owns.
   act(shell, { kind: "retarget-place", id: P, document: A, at });
-  expect(rows(shell)[0]).toMatchObject({ document: A, fields: { contextRadiusFt: "15" } });
+  expect(rows(shell)[0]).toMatchObject({ document: A, fields: { mode: "top" } });
 });
 
 test("a patch changes only the named fields, on the document the person saw", async () => {
   const { shell } = host();
   await shell.ingest(roster([A, B]));
-  open(shell, { system: system("S1"), contextRadiusFt: "15" });
-  expect(patch(shell, A, 0, { contextRadiusFt: "40" })).toMatchObject({ kind: "place-saved" });
-  expect(rows(shell)[0]!.fields).toEqual({ system: system("S1"), contextRadiusFt: "40" });
+  open(shell, { hidden: system("S1"), mode: "top" });
+  expect(patch(shell, A, 0, { mode: "north" })).toMatchObject({ kind: "place-saved" });
+  expect(rows(shell)[0]!.fields).toEqual({ hidden: system("S1"), mode: "north" });
   // A field at its default is absent; null resets it.
-  expect(patch(shell, A, 0, { contextRadiusFt: null })).toMatchObject({ kind: "place-saved" });
-  expect(rows(shell)[0]!.fields).toEqual({ system: system("S1") });
+  expect(patch(shell, A, 0, { mode: null })).toMatchObject({ kind: "place-saved" });
+  expect(rows(shell)[0]!.fields).toEqual({ hidden: system("S1") });
   // A window key is never a field.
   expect(patch(shell, A, 0, { facing: "settings" })).toMatchObject({
     reason: "invalid-place-link",
@@ -144,11 +145,11 @@ test("a patch changes only the named fields, on the document the person saw", as
 test("cold read BlindPatch: a patch made on A is refused once the Place moved to B", async () => {
   const { shell } = host();
   await shell.ingest(roster([A, B]));
-  open(shell, { system: system("S-A") });
+  open(shell, { hidden: system("S-A") });
   expect(act(shell, { kind: "retarget-place", id: P, document: B, at })).toMatchObject({
     kind: "place-saved",
   });
-  expect(patch(shell, A, 0, { system: system("S-A2") })).toEqual({
+  expect(patch(shell, A, 0, { hidden: system("S-A2") })).toEqual({
     kind: "refused",
     reason: "moved",
   });
@@ -158,12 +159,12 @@ test("cold read BlindPatch: a patch made on A is refused once the Place moved to
 test("ruling 5: a move resets the old document's fields and keeps the window's", async () => {
   const { shell } = host();
   await shell.ingest(roster([A, B]));
-  open(shell, { system: system("S-A"), contextRadiusFt: "15", selected: "[]" });
+  open(shell, { hidden: system("S-A"), mode: "top" });
   act(shell, { kind: "retarget-place", id: P, document: B, at });
-  expect(rows(shell)[0]).toMatchObject({ document: B, fields: { contextRadiusFt: "15" } });
+  expect(rows(shell)[0]).toMatchObject({ document: B, fields: { mode: "top" } });
   // Back on A, nothing was remembered.
   act(shell, { kind: "retarget-place", id: P, document: A, at });
-  expect(rows(shell)[0]).toMatchObject({ document: A, fields: { contextRadiusFt: "15" } });
+  expect(rows(shell)[0]).toMatchObject({ document: A, fields: { mode: "top" } });
   expect(act(shell, { kind: "retarget-place", id: P, document: A2, at })).toEqual({
     kind: "refused",
     reason: "closed",
@@ -173,7 +174,7 @@ test("ruling 5: a move resets the old document's fields and keeps the window's",
 test("review 3 finding 10: Duplicate copies the row as the host holds it", async () => {
   const { shell } = host();
   await shell.ingest(roster([A, B]));
-  open(shell, { system: system("S1") });
+  open(shell, { hidden: system("S1") });
   act(shell, { kind: "retarget-place", id: P, document: B, at });
   expect(act(shell, { kind: "duplicate-place", id: P, copy: Q, at })).toMatchObject({
     place: { id: Q, document: B },
@@ -185,7 +186,7 @@ test("a patch on a closed Place is refused, where the person sees it (review 5 f
   await shell.ingest(roster([A]));
   open(shell);
   expect(act(shell, { kind: "close-place", id: P })).toMatchObject({ kind: "place-closed" });
-  expect(patch(shell, A, 0, { contextRadiusFt: "40" })).toEqual({
+  expect(patch(shell, A, 0, { mode: "north" })).toEqual({
     kind: "refused",
     reason: "missing",
   });
@@ -195,11 +196,11 @@ describe("Save As", () => {
   test("renames one column, and a patch made before it follows the rename", async () => {
     const { shell } = host();
     await shell.ingest(roster([A, B]));
-    open(shell, { system: system("S1") });
+    open(shell, { hidden: system("S1") });
     await shell.ingest(roster([A2, B], [saveAs(1, A, A2)]), async (_moves, install) => install());
-    expect(rows(shell)[0]).toMatchObject({ document: A2, fields: { system: system("S1") } });
+    expect(rows(shell)[0]).toMatchObject({ document: A2, fields: { hidden: system("S1") } });
     // Made on A before the window saw the Save As (basis 0): saved on A2.
-    expect(patch(shell, A, 0, { contextRadiusFt: "40" })).toMatchObject({ kind: "place-saved" });
+    expect(patch(shell, A, 0, { mode: "north" })).toMatchObject({ kind: "place-saved" });
   });
 
   test("review 5 finding 2: an edit on a reopened source path is not taken for a move", async () => {
@@ -207,16 +208,16 @@ describe("Save As", () => {
     await shell.ingest(roster([A, B]));
     await shell.ingest(roster([A2, B], [saveAs(1, A, A2)]), async (_moves, install) => install());
     await shell.ingest(roster([A, A2, B], [saveAs(1, A, A2)]));
-    open(shell, { system: system("S1") });
+    open(shell, { hidden: system("S1") });
     // The window had seen the one Save As (basis 1): A is A.
-    expect(patch(shell, A, 1, { system: system("S9") })).toMatchObject({ kind: "place-saved" });
-    expect(rows(shell)[0]).toMatchObject({ document: A, fields: { system: system("S9") } });
+    expect(patch(shell, A, 1, { hidden: system("S9") })).toMatchObject({ kind: "place-saved" });
+    expect(rows(shell)[0]).toMatchObject({ document: A, fields: { hidden: system("S9") } });
   });
 
   test("review 4 finding 2: an act made during a Save As is held and then run", async () => {
     const { shell } = host();
     await shell.ingest(roster([A, B]));
-    open(shell, { system: system("S1") });
+    open(shell, { hidden: system("S1") });
     let finish!: () => void;
     const moving = shell.ingest(
       roster([A2, B], [saveAs(1, A, A2)]),
@@ -228,7 +229,7 @@ describe("Save As", () => {
           };
         }),
     );
-    expect(patch(shell, A, 0, { contextRadiusFt: "40" })).toEqual({ kind: "held" });
+    expect(patch(shell, A, 0, { mode: "north" })).toEqual({ kind: "held" });
     const answered = shell.answer(
       shellActSchema.parse({
         kind: "patch-place",
@@ -236,14 +237,14 @@ describe("Save As", () => {
         id: P,
         on: A,
         basis: 0,
-        patch: { contextRadiusFt: "40" },
+        patch: { mode: "north" },
         at,
       }),
     );
     finish();
     await moving;
     expect(await answered).toMatchObject({ kind: "place-saved", place: { document: A2 } });
-    expect(rows(shell)[0]!.fields).toEqual({ system: system("S1"), contextRadiusFt: "40" });
+    expect(rows(shell)[0]!.fields).toEqual({ hidden: system("S1"), mode: "north" });
   });
 });
 

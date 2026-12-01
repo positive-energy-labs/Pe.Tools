@@ -55,7 +55,7 @@ const roster = (key = fromKey, events = [] as (typeof lineage)[]) => ({
 const native = (shell: ShellState) => ({ Inventory: shell.read().Inventory.basis });
 const tab = {
   id: "94605661-b0f5-4b6c-9169-ade6c9a4e928",
-  route: "duct-systems",
+  route: "space",
   document: null,
   work: null,
   fields: {},
@@ -69,7 +69,7 @@ const patch = (on: DocumentKey | null, value: string) => ({
   id: tab.id,
   on,
   basis: 0,
-  patch: { contextRadiusFt: value },
+  patch: { mode: value },
   at: tab.at,
 });
 const places = (shell: ShellState) => {
@@ -108,7 +108,7 @@ test("Save As publishes the destination and fields in one commit, once", async (
     await shell.ingest({ ...roster(), sessions: { sessions: [{ openDocuments: [] }] } });
     shell.subscribe((frame) => frames.push(frame));
     expect(native(shell).Inventory).not.toEqual(queued.Inventory);
-    const original = { ...tab, document: fromKey, fields: { contextRadiusFt: "15" } };
+    const original = { ...tab, document: fromKey, fields: { mode: "top" } };
     expect(open(shell, original)).toMatchObject({ kind: "place-saved", place: original });
     const pre = native(shell);
     expect(
@@ -126,8 +126,8 @@ test("Save As publishes the destination and fields in one commit, once", async (
     expect(frames).toHaveLength(before);
     let answered: ReturnType<ShellState["answer"]> | undefined;
     await shell.ingest(roster(toKey, [lineage]), (_moves, finish) => {
-      expect(shell.act(patch(fromKey, "40"))).toEqual({ kind: "held" });
-      answered = shell.answer(patch(fromKey, "40"));
+      expect(shell.act(patch(fromKey, "north"))).toEqual({ kind: "held" });
+      answered = shell.answer(patch(fromKey, "north"));
       expect(
         shell.dispatch({ target: { key: fromKey, fence: fromFence }, reads: native(shell) }, () => {
           dispatched = true;
@@ -148,7 +148,7 @@ test("Save As publishes the destination and fields in one commit, once", async (
       ),
     ).toEqual({ kind: "refused", reason: "stale-basis" });
     expect(dispatched).toBe(false);
-    const edited = { ...original, document: toKey, fields: { contextRadiusFt: "40" } };
+    const edited = { ...original, document: toKey, fields: { mode: "north" } };
     expect(await answered).toMatchObject({ kind: "place-saved", place: edited });
     expect(frames).toHaveLength(before + 2);
     await shell.ingest(roster(toKey, [lineage]), () => {
@@ -229,7 +229,7 @@ test("Save As persists its chain and the Place document across host restarts", a
     });
     const past = openShellState(root);
     await past.ingest(roster());
-    const original = { ...tab, document: fromKey, fields: { contextRadiusFt: "15" } };
+    const original = { ...tab, document: fromKey, fields: { mode: "top" } };
     expect(open(past, original).kind).toBe("place-saved");
 
     const shell = openShellState(root);
@@ -276,7 +276,7 @@ test("a patch made before either Save As hop follows the document without undoin
     fromFence: toFence,
     toFence: finalFence,
   });
-  const original = { ...tab, document: fromKey, fields: { contextRadiusFt: "15" } };
+  const original = { ...tab, document: fromKey, fields: { mode: "top" } };
   const frames: ShellTransfer[] = [];
   shell.subscribe((frame) => frames.push(frame));
   await shell.ingest(roster());
@@ -284,13 +284,13 @@ test("a patch made before either Save As hop follows the document without undoin
   const start = frames.length;
 
   await shell.ingest(roster(toKey, [lineage]), (_, finish) => finish());
-  expect(shell.act(patch(fromKey, "40")).kind).toBe("place-saved");
+  expect(shell.act(patch(fromKey, "north")).kind).toBe("place-saved");
 
   await shell.ingest(
     { ...roster(), documents: [{ key: finalKey, fence: finalFence }], lineage: [lineage, second] },
     (_, finish) => finish(),
   );
-  expect(shell.act(patch(fromKey, "50")).kind).toBe("place-saved");
+  expect(shell.act(patch(fromKey, "east")).kind).toBe("place-saved");
   const published = frames
     .slice(start)
     .flatMap(({ frames }) =>
@@ -302,9 +302,9 @@ test("a patch made before either Save As hop follows the document without undoin
     );
   expect(published).toEqual([
     { ...original, document: toKey },
-    { ...original, document: toKey, fields: { contextRadiusFt: "40" } },
-    { ...original, document: finalKey, fields: { contextRadiusFt: "40" } },
-    { ...original, document: finalKey, fields: { contextRadiusFt: "50" } },
+    { ...original, document: toKey, fields: { mode: "north" } },
+    { ...original, document: finalKey, fields: { mode: "north" } },
+    { ...original, document: finalKey, fields: { mode: "east" } },
   ]);
 
   await shell.ingest({
@@ -577,7 +577,7 @@ test("the HTTP Place door validates fields before persisting opens and patches",
   await shell.ingest(roster());
   const before = shell.read().Places.basis;
 
-  const original = { ...tab, document: fromKey, fields: { contextRadiusFt: "15" } };
+  const original = { ...tab, document: fromKey, fields: { mode: "top" } };
   const open = { kind: "open-place", reads: {}, ...original };
   const invalid = await put({ ...open, fields: { facing: "settings" } });
   expect(invalid.status).toBe(200);
@@ -591,10 +591,10 @@ test("the HTTP Place door validates fields before persisting opens and patches",
   expect(places(shell).places).toEqual([original]);
   expect(await (await put(open)).json()).toMatchObject({ kind: "place-saved", place: original });
 
-  const refused = await put({ ...patch(fromKey, "40"), patch: { thread: "elsewhere" } });
+  const refused = await put({ ...patch(fromKey, "north"), patch: { thread: "elsewhere" } });
   expect(await refused.json()).toMatchObject({ kind: "refused", reason: "invalid-place-link" });
   expect(places(shell).places).toEqual([original]);
-  const updated = await put(patch(fromKey, "40"));
+  const updated = await put(patch(fromKey, "north"));
   expect(await updated.json()).toMatchObject({ kind: "place-saved" });
-  expect(places(shell).places).toEqual([{ ...original, fields: { contextRadiusFt: "40" } }]);
+  expect(places(shell).places).toEqual([{ ...original, fields: { mode: "north" } }]);
 });

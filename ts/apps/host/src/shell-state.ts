@@ -327,7 +327,7 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
           return {
             kind: "refused",
             reason: "invalid-place-link",
-            error: stored.error.issues[0]!.message,
+            error: stored.error.message,
           };
         const places = stored.data;
         return { ...receipt, bases: commit({ Places: ok(places) }, { ...shared, places }) };

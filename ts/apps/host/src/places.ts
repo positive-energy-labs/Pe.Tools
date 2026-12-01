@@ -31,7 +31,7 @@ export function openShellState(root: StateRoot, admittedRoutes?: AdmittedRoutes)
   const incarnation = Math.max(Date.now(), previous.kind === "ok" ? previous.value + 1 : 1);
   // A stamp kept by the store uses the wall clock for this boot and skips the write.
   if (previous.kind !== "kept") writeState(stamp, JSON.stringify(incarnation));
-  // Only the current Places format is accepted, with no migrations (no-legacy ruling). An undecodable file starts with empty Places tabs and leaves Work untouched.
+  // Only the current Places format is accepted, with no migrations. An undecodable file starts with empty Places tabs and leaves Work untouched.
   const { places, ...state } =
     saved.kind === "ok"
       ? saved.value

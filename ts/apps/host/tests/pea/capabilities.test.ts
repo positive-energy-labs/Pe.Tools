@@ -1462,7 +1462,7 @@ test("an admitted route's view rows project keys from its agent policy, never th
   expect(view.description).toContain("its keys (fan, viewport; settable: fan)");
   const set = rows.find((row) => row.key === "route:fans.set-view")!;
   expect(set.input).toMatchObject({
-    anyOf: [{ properties: { fan: { type: "string", description: "Encoded page field" } } }, {}],
+    properties: { fan: { type: "string", description: "Encoded page field" } },
   });
   expect(JSON.stringify(set.input)).not.toContain('"viewport"');
   // A legacy route keeps its own lease projection.

@@ -12,7 +12,6 @@ import {
   windowKeys,
   nameOf,
   type Carry,
-  type DocumentKey,
   type LinkPage,
   type Place,
   type PlaceAct,
@@ -321,7 +320,8 @@ function useNavigationInput() {
   /** The href the router draws for history text `raw`, normalized as history normalizes a write. */
   const drawnHref = (raw: string) => {
     const { pathname, search, hash } = new URL(raw, window.location.href);
-    return router.parseLocation({ href: raw, pathname, search, hash, state: {} } as never).href;
+    return router.parseLocation({ ...router.history.location, href: raw, pathname, search, hash })
+      .href;
   };
   /** The address Place `row` shows at: `?place=` and the window keys, thread and fixture of `keep`. */
   const addressOf = (row: Place, keep: URLSearchParams) => {
@@ -457,7 +457,7 @@ function useNavigationInput() {
     if (facing) keep.set("facing", facing);
     const { pathname, query } = row
       ? addressOf(row, keep)
-      : { pathname: routeAddress("chat").path as string, query: keep };
+      : { pathname: String(routeAddress("chat").path), query: keep };
     const href = drawnHref(addressHref(pathname, query));
     let rendered: Promise<unknown> = Promise.resolve();
     const landing = land({ href, tab: row?.id ?? null, places }, () => {
@@ -563,8 +563,8 @@ function useNavigationInput() {
   const carry: Carry = shownRow
     ? { target: shownRow.document ?? undefined, work: shownRow.work ?? undefined }
     : {
-        target: location.search.target as string | undefined,
-        work: location.search.work as string | undefined,
+        target: typeof location.search.target === "string" ? location.search.target : undefined,
+        work: typeof location.search.work === "string" ? location.search.work : undefined,
       };
 
   const open = async <R extends RouteKey>(
@@ -780,7 +780,7 @@ function useNavigationInput() {
             kind: "retarget-place",
             reads: {},
             id,
-            document: document as DocumentKey,
+            document,
             at: now(),
           });
           // Drawn once the stream covers the move; a Place closed meanwhile moved nowhere.

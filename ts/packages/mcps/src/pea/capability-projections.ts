@@ -162,7 +162,7 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
       key: `route:${route}.set-view`,
       kind: "route-command",
       title: `Set ${title} visible view`,
-      description: `${policy} Opens or changes this tool's Place on a document in Pe itself; no browser window is needed, and a window showing this conversation draws the result. Omit place to open the tool (on documentKey's document; the newest Place there, else a new one) and set the keys you pass on it; pass place (from an earlier answer) to change that Place. With facing (tutorial or settings) a window shows the tool's Tutorial or its settings in front of it; facing alone sets nothing. Pass a nonempty subset of ${sets.join(", ")}${words ? ` or ${Object.keys(words.shape).join(", ")}` : ""}. The answer is Pe's saved Place, or why it was refused.`,
+      description: `${policy} Opens or changes this tool's Place on a document in Pe itself; no browser window is needed, and a window showing this conversation draws the result. Omit place to open the tool on documentKey's document with the keys you pass: the newest Place there already holding them, else a new one seeded with them (a Place someone else is using is never changed this way). Pass place (from an earlier answer) to change that Place. With facing (tutorial or settings) a window shows the tool's Tutorial or its settings in front of it; facing alone sets nothing. Pass a nonempty subset of ${sets.join(", ")}${words ? ` or ${Object.keys(words.shape).join(", ")}` : ""}. The answer is Pe's saved Place, or why it was refused.`,
       finds: [lower, "filter", "visible", "page", ...finds],
       needs: "nothing",
       effect: "command",
