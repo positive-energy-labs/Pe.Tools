@@ -23,6 +23,7 @@ import {
   readingKey,
   recentRows,
   contributionKey,
+  routeOf,
   isCanonicalSlug,
   parseContributionKey,
   packageProjectionSchema,
@@ -288,7 +289,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     options.navigationLog?.(
       {
         source,
-        destination: route,
+        destination: routeOf(route),
         history: "none",
         place: result.kind === "place-saved" ? result.place.id : null,
         refusal: result.kind === "refused" ? result.reason : null,

@@ -266,11 +266,33 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
     return committedBases;
   }
 
+  const opened = new Map<
+    string,
+    {
+      request: Extract<ShellAct, { kind: "open-place" }>;
+      result: ShellActResult;
+    }
+  >();
   function act(request: ShellAct) {
+    if (request.kind === "open-place") {
+      if (request.incarnation !== undefined && request.incarnation !== incarnation)
+        return refuse("open-expired");
+      const previous = opened.get(request.id);
+      if (previous)
+        return isDeepStrictEqual(previous.request, request)
+          ? previous.result
+          : refuse("stale-basis");
+    }
     const before = bases;
     const result = apply(request);
-    if (result.kind !== "held")
+    if (result.kind !== "held") {
+      if (request.kind === "open-place")
+        opened.set(request.id, {
+          request: immutable(structuredClone(request)),
+          result: immutable(result),
+        });
       emitRuntimeTrace(trace, () => ({ kind: "shell-act", act: request, before, result }));
+    }
     return result;
   }
   function check(kind: keyof typeof shellActReads, reads: Partial<ShellVector>) {

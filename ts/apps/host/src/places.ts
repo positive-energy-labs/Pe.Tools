@@ -2,6 +2,8 @@ import {
   documentLineageEventSchema,
   matchesPlaceDeclaration,
   placesFileSchema,
+  placePolicy,
+  routeOf,
 } from "@pe/agent-contracts";
 import { read, stateKind, writeState, type StateRoot } from "@pe/host-contracts/kinds";
 import { z } from "zod";
@@ -31,7 +33,11 @@ const incarnationKind = stateKind({
   segments: () => ["shell-incarnation.json"],
 });
 
-export function openShellState(root: StateRoot, admittedRoutes?: AdmittedRoutes) {
+export function openShellState(
+  root: StateRoot,
+  admittedRoutes?: AdmittedRoutes,
+  complete = admittedRoutes === undefined,
+) {
   const file = placesKind.in(root);
   const saved = read(file);
   const stamp = incarnationKind.in(root);
@@ -57,12 +63,17 @@ export function openShellState(root: StateRoot, admittedRoutes?: AdmittedRoutes)
         saveAs: [],
       };
   const declarations = admittedRoutes?.() ?? [];
-  const current = places.filter((place) =>
-    matchesPlaceDeclaration(
-      place,
-      declarations.find(({ key }) => key === place.route),
-    ),
-  );
+  const current = places.filter((place, index) => {
+    const declaration = declarations.find(({ key }) => key === place.route);
+    if (!routeOf(place.route) && !declaration) return !complete;
+    if (!matchesPlaceDeclaration(place, declaration)) return false;
+    return (
+      placePolicy(place.route) !== "singleton" ||
+      !places
+        .slice(index + 1)
+        .some((later) => later.route === place.route && matchesPlaceDeclaration(later, declaration))
+    );
+  });
   const persist = (
     state: Parameters<NonNullable<Parameters<typeof createShellState>[0]["persist"]>>[0],
   ) =>
@@ -79,7 +90,17 @@ export function openShellState(root: StateRoot, admittedRoutes?: AdmittedRoutes)
         saveAs: state.saveAs,
       }),
     );
-  if (current.length !== places.length) persist({ ...state, places: { places: current } });
+  if (current.length !== places.length) {
+    try {
+      persist({ ...state, places: { places: current } });
+    } catch (error) {
+      // Startup uses the filtered rows. Ordinary acts still need a successful, atomic save.
+      console.warn(
+        "Could not clean up saved Places",
+        error instanceof Error ? error.name : "write failed",
+      );
+    }
+  }
   return createShellState({
     incarnation,
     admittedRoutes,

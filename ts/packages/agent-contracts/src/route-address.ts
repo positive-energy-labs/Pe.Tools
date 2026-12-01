@@ -156,7 +156,7 @@ export interface RouteAddress<R extends RouteKey> {
    * dropped. A key that is not a URL key is a type error, and a thrown one for an untyped caller;
    * nothing is read from the current location, so no draft or window key leaks.
    */
-  link(page?: LinkPage<R> | LinkedPage<R>, carry?: Carry): string;
+  link(page?: LinkPage<R> | LinkedPage<R>, carry?: Carry, options?: { explicit?: boolean }): string;
   /**
    * The one transition rule, the same for a person and for Pea: `patch` (the keys the mover named)
    * over `current`. A named key that breaks the route's `conflict` rule is refused; a key it did
@@ -272,7 +272,7 @@ function build(route: RouteKey) {
     return { page, carry, problems };
   };
 
-  const link = (page: Page = {}, carry: Carry = {}) => {
+  const link = (page: Page = {}, carry: Carry = {}, { explicit = false } = {}) => {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(page)) {
       const field = fields[key];
@@ -284,7 +284,8 @@ function build(route: RouteKey) {
       }
       if (!field) throw Error(`${route} links carry no '${key}'`);
       if (field.share === false) continue;
-      const written = writeField(field, value);
+      const written =
+        explicit && value !== undefined ? field.codec.encode(value) : writeField(field, value);
       if (written !== undefined) params.set(key, written);
     }
     for (const key of carryKeys) if (carry[key]) params.set(key, carry[key]);
@@ -562,13 +563,28 @@ export function canonicalPlace(
   return { ok: true, fields: checked.data };
 }
 
-/** Which Places an opener finds: the same route, document and Work, and a Page Place's Page. */
-export function placeBinding(route: string, place: PlaceShape): string {
+export function placePolicy(route: string) {
+  const key = routeOf(route);
+  const declaration = key ? routeAddresses[key] : undefined;
+  return declaration && "placePolicy" in declaration ? declaration.placePolicy : undefined;
+}
+
+/** Which Places an opener finds, as declared by the route. */
+export function placeBinding(
+  route: string,
+  place: PlaceShape,
+  registered?: RegisteredPlace,
+): string {
+  const policy = placePolicy(route);
+  if (policy === "singleton") return route;
+  const subject = policy?.subject;
   return JSON.stringify([
     route,
     place.document,
     place.work,
-    route === "page" ? (place.fields.page ?? null) : null,
+    subject
+      ? (place.fields[subject] ?? placeFieldsOf(route, registered)?.[subject]?.initial ?? null)
+      : null,
   ]);
 }
 

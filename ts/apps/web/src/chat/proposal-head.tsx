@@ -315,7 +315,7 @@ export function DocumentProposalHead({
   const navigation = useShellNavigation();
   const works = useHeadWorks(documentKey, subject, {
     // A review lands on the open tab and retains the person's chosen system.
-    open: (place) => void navigation?.open(place.route, place.page, place.carry, true),
+    open: (place) => void navigation?.open(place.route, place.page, place.carry),
   });
   return <ProposalHead asks={[]} works={works} />;
 }

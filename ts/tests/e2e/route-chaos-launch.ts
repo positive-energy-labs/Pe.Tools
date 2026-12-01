@@ -23,6 +23,7 @@ const { values } = parseArgs({
     seed: { type: "string", default: "20261023" },
     test: { type: "string" },
     "startup-timeout": { type: "string", default: "90000" },
+    "app-window": { type: "boolean" },
     require: { type: "string", default: "refresh,reconnect,worker" },
     revit: { type: "boolean" },
   },
@@ -280,7 +281,8 @@ try {
     )
       throw new Error(`Source document readiness failed: HTTP ${document.status}`);
     browser = await openBrowser({
-      mode: scenario.headless ? "headless" : "visible",
+      mode: scenario.headless && !values["app-window"] ? "headless" : "visible",
+      ...(values["app-window"] && { app: web }),
       home: env.PE_BROWSER_HOME,
       args: [
         "--disable-background-timer-throttling",

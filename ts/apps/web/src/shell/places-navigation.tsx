@@ -4,11 +4,10 @@ import {
   placeFieldsOf,
   linkDocument,
   openerOf,
-  matchingPlace,
+  placePolicy,
   placeLink,
   placeSearch,
   placeValues,
-  samePlaceValue,
   routeAddress,
   routeAt,
   routeOf,
@@ -27,6 +26,7 @@ import {
 } from "@pe/agent-contracts";
 import { compareBasis, type Basis } from "@pe/runtime/basis";
 import { peErrorSchema } from "@pe/host-contracts/pe-api";
+import { navigationReceiptSchema } from "@pe/agent-contracts";
 import {
   createContext,
   useCallback,
@@ -60,7 +60,7 @@ import { useKernel, useKernelRouteTarget } from "./kernel-scope";
 import { appAtomRegistry } from "./owner";
 import { withView, type AdmittedAddressPort, type FieldPatch } from "./typed-address";
 import { registeredPlace } from "./places";
-import { backFromClosedPlace, watchPlaceHistory } from "./router-entry-history";
+import { backFromClosedPlace, recoverClosedEntry, watchPlaceHistory } from "./router-entry-history";
 
 const threadIds = z.object({ directory: z.array(z.object({ id: z.string() })) });
 /** The host's Save As journal: a patch names how many of its entries the window had seen. */
@@ -112,9 +112,11 @@ const PLACE_LIMIT = `This machine keeps ${THREAD_TABS_MAX} Places; close one fir
 const CLOSED = "This Place was closed.";
 const TIMED_OUT = "The app took too long to load your tabs.";
 type OpenReceipt = { id: string; revision: Basis };
+type OpenAct = Extract<PlaceAct, { kind: "open-place" }>;
+type OpenRetry = OpenReceipt | OpenAct;
 
 class PlaceTimeout extends Error {
-  constructor(readonly receipt?: OpenReceipt) {
+  constructor(readonly retry?: OpenRetry) {
     super(TIMED_OUT);
   }
 }
@@ -269,7 +271,16 @@ function useNavigationInput() {
     place: string | null,
     refusal: string | null = null,
   ) => {
-    if (remote) reportNavigation({ source, destination, history, place, refusal });
+    if (remote)
+      reportNavigation({
+        source,
+        destination: destination ? routeOf(destination) : null,
+        history,
+        place,
+        refusal:
+          navigationReceiptSchema.shape.refusal.safeParse(refusal).data ??
+          (refusal ? "failed" : null),
+      });
   };
   const traversal = useRef<{ entry: string; action: "back" | "forward" } | null>(null);
   const closingVisit = useRef(false);
@@ -325,9 +336,9 @@ function useNavigationInput() {
   const floor = useRef<Basis | null>(null);
   /** One act in flight, each built at its turn from the stream once it covers the last commit. */
   const queue = useRef<Promise<unknown>>(Promise.resolve());
-  const serial = <T,>(turn: () => Promise<T>): Promise<T> => {
+  const serial = <T,>(turn: () => Promise<T>, retry = false): Promise<T> => {
     const next = queue.current.then(async () => {
-      if (floor.current) await streamReaches(floor.current);
+      if (!retry && floor.current) await streamReaches(floor.current);
       return turn();
     });
     queue.current = next.catch(() => undefined);
@@ -349,7 +360,10 @@ function useNavigationInput() {
   /** Send `act`. The host holds it through a Save As; a commit raises the floor to its bases. */
   const commit = async (act: PlaceAct) => {
     const signal = AbortSignal.timeout(READING_DEADLINE_MS);
-    const result = await beforeDeadline(root.actPlace(act, signal), signal);
+    const result = await beforeDeadline(
+      root.actPlace(act, act.kind === "open-place" ? undefined : signal),
+      signal,
+    );
     if (result.kind === "refused")
       throw new Refused(
         result.reason === "invalid-place-link"
@@ -382,19 +396,26 @@ function useNavigationInput() {
   const opened = async (
     route: string,
     opener: Opener,
+    beside = false,
+    retry?: OpenRetry,
   ): Promise<{ row: Place | null; places: Basis }> => {
+    if (retry && "revision" in retry) return readOpened(retry);
     const { document, work, fields } = opening(route, opener);
-    // An opener with fields finds the Place holding exactly them, or seeds one; with none, any
-    // Place on its binding (PlaceStore.tla, HostApplies).
-    const result = await commit({
+    const act: OpenAct = retry ?? {
       kind: "open-place",
       reads: {},
       id: crypto.randomUUID(),
       route,
       document,
       work,
+      ...(beside && { beside }),
+      incarnation: stream().basis?.incarnation,
       ...(Object.keys(fields).length ? { fields } : {}),
       at: now(),
+    };
+    const result = await commit(act).catch((error: unknown) => {
+      if (error instanceof Refused) throw error;
+      throw new PlaceTimeout(act);
     });
     if (result.kind !== "place-saved") throw Error("The host did not return an opened Place.");
     return readOpened({ id: result.place.id, revision: result.bases.Places });
@@ -432,7 +453,7 @@ function useNavigationInput() {
    * An entry (a load, a reload, Back or Forward, a paste, a link): a live `?place=` is shown as
    * its row stands; otherwise the address's fields open a Place and the entry becomes its `?place=`.
    */
-  const enter = (at: typeof location, committed?: OpenReceipt) => {
+  const enter = (at: typeof location, retry?: OpenRetry) => {
     const key = keyOf(at);
     const firstEntry = entered.current === null;
     entered.current = key;
@@ -484,24 +505,21 @@ function useNavigationInput() {
     if (id) {
       show({ kind: "none" });
       receipt(source, route, direction ?? "replace", null, "missing");
-      return void navigate(null, { replace: true });
+      if (!recoverClosedEntry(router.history)) return void navigate(null, { replace: true });
+      return;
     }
     if (!route) {
       if (direction) receipt(source, routeAt(at.pathname), direction, null);
       return show({ kind: "none" });
     }
     show({ kind: "opening" });
-    void (
-      committed
-        ? readOpened(committed).then(({ row }) => row)
-        : serial(async () => {
-            const opener = openerAt(
-              route,
-              new URLSearchParams([...query].filter(([name]) => !kept.has(name))),
-            );
-            return (await opened(route, opener)).row;
-          })
-    )
+    void serial(async () => {
+      const opener = openerAt(
+        route,
+        new URLSearchParams([...query].filter(([name]) => !kept.has(name))),
+      );
+      return (await opened(route, opener, false, retry)).row;
+    }, !!retry)
       .then((row) => {
         if (entered.current !== key || keyOf(router.state.location) !== key) return;
         if (!row) throw new Refused(CLOSED);
@@ -520,7 +538,7 @@ function useNavigationInput() {
         show({ kind: "none" });
         receipt(source, route, "none", null, refusalOf(error));
         fail(error, key, () => {
-          enter(at, error instanceof PlaceTimeout ? error.receipt : undefined);
+          enter(at, error instanceof PlaceTimeout ? error.retry : undefined);
         });
       });
   };
@@ -801,9 +819,9 @@ function useNavigationInput() {
     targetRoute: R,
     page?: LinkPage<R>,
     explicit?: Pick<Carry, "target" | "work">,
-    keep = false,
+    beside = false,
     source: Source = "typed",
-    committed?: OpenReceipt,
+    retry?: OpenRetry,
   ): Promise<Landing> => {
     if (targetRoute === "chat") {
       const message = `This route has no saved Place contract: ${targetRoute}`;
@@ -812,57 +830,25 @@ function useNavigationInput() {
     }
     try {
       const at = routeAddress(targetRoute);
-      if (committed) {
-        const { row, places } = await readOpened(committed);
-        if (!row) throw new Refused(CLOSED);
-        return await navigate(row, { places, source }).landing;
-      }
       const { landing } = await serial(async () => {
         // A Page never borrows this window's document: it opens on the one its link names, else on
         // its opening (ADR 0062 rules 1 and 5).
         const binding =
           explicit ?? (targetRoute === "page" ? {} : { target: carry.target, work: carry.work });
-        const opener = opening(
+        const opener = openerAt(
           targetRoute,
-          openerAt(targetRoute, new URL(at.link(page, binding), "http://tab.invalid").searchParams),
+          new URL(at.link(page, binding, { explicit: true }), "http://tab.invalid").searchParams,
         );
-        // A proposal explicitly edits a view. Ordinary openers go to the host.
-        const existing = keep
-          ? matchingPlace(stream().rows, targetRoute, {
-              ...opener,
-              fields:
-                targetRoute === "page" && opener.fields.page ? { page: opener.fields.page } : {},
-            })
-          : undefined;
-        if (existing) {
-          const differs = Object.fromEntries(
-            Object.entries(opener.fields).filter(
-              ([name, value]) => !samePlaceValue(existing.fields[name], value),
-            ),
-          );
-          if (!Object.keys(differs).length)
-            return { landing: navigate(existing, { source }).landing };
-          const result = await commit({
-            kind: "patch-place",
-            reads: {},
-            id: existing.id,
-            on: existing.document,
-            basis: journal(),
-            patch: differs,
-            at: now(),
-          });
-          return { landing: navigate(existing, { places: result.bases.Places, source }).landing };
-        }
-        const { row, places } = await opened(targetRoute, opener);
+        const { row, places } = await opened(targetRoute, opener, beside, retry);
         if (!row) throw new Refused(CLOSED);
         return { landing: navigate(row, { places, source }).landing };
-      });
+      }, !!retry);
       return await landing;
     } catch (error) {
       receipt(source, targetRoute, "none", null, refusalOf(error));
       if (error instanceof PlaceTimeout) {
         fail(error, entryKey, () => {
-          void open(targetRoute, page, explicit, keep, source, error.receipt);
+          void open(targetRoute, page, explicit, beside, source, error.retry);
         });
         return { kind: "stayed", reason: "failed", message: error.message };
       }
@@ -1045,6 +1031,7 @@ function useNavigationInput() {
     route,
     tabs,
     active: shownRow ? { id: shownRow.id } : null,
+    canDuplicate: !!shownRow && placePolicy(shownRow.route) !== "singleton",
     /** A Place route with no Place to draw yet: an opener the host has not answered. */
     opening: route !== null && view.kind === "opening" && !problem,
     ready,

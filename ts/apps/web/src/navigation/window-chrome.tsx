@@ -85,6 +85,10 @@ export function WindowHistory() {
   const canGoBack = useCanGoBack();
   const index = useRouterState({ select: (state) => state.location.state.__TSR_index });
   const [furthest, setFurthest] = useState(index);
+  const canGoForward =
+    typeof window !== "undefined" && window.navigation
+      ? window.navigation.canGoForward
+      : index < furthest;
   useEffect(
     () =>
       router.history.subscribe(({ action, location }) => {
@@ -112,7 +116,7 @@ export function WindowHistory() {
         label="Forward"
         icon={ArrowRight}
         refusal={
-          (host.native ? host.nativeHistory?.canGoForward : index < furthest)
+          (host.native ? host.nativeHistory?.canGoForward : canGoForward)
             ? undefined
             : "No forward entry has been observed in this window"
         }

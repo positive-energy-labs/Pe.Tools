@@ -25,7 +25,7 @@ type PlaceHistory = {
 
 const placeHistories = new WeakMap<
   RouterHistory,
-  { places?: PlaceHistory; backFromClosed(): boolean }
+  { places?: PlaceHistory; backFromClosed(): boolean; recoverClosedEntry(): boolean }
 >();
 
 export function watchPlaceHistory(history: RouterHistory, places: PlaceHistory) {
@@ -39,6 +39,8 @@ export function watchPlaceHistory(history: RouterHistory, places: PlaceHistory) 
 
 export const backFromClosedPlace = (history: RouterHistory) =>
   placeHistories.get(history)?.backFromClosed() ?? false;
+export const recoverClosedEntry = (history: RouterHistory) =>
+  placeHistories.get(history)?.recoverClosedEntry() ?? false;
 
 const placeIn = (url: URL) => url.searchParams.get("place");
 
@@ -114,9 +116,7 @@ export function createRouterEntryHistory(
     return new Map(
       navigation
         .entries()
-        .flatMap((entry) =>
-          entry.url && entry.sameDocument ? [[here + entry.index - browserIndex, entry.url]] : [],
-        ),
+        .flatMap((entry) => (entry.url ? [[here + entry.index - browserIndex, entry.url]] : [])),
     );
   };
   const available = (href: string) => {
@@ -172,14 +172,22 @@ export function createRouterEntryHistory(
     remember(push);
     emit(push ? "PUSH" : "REPLACE");
   };
+  const step = (direction: number, skip: boolean) => {
+    const known = entries(index());
+    if (!win.navigation) return move(direction, skip);
+    const destination = nextLive(index() + direction, direction, known);
+    if (destination !== undefined) move(destination - index(), skip);
+    // Navigation API entries stop at the origin boundary. The browser can still leave it.
+    else if (!known.has(index() + direction)) move(direction, skip);
+  };
   const history = createHistory({
     getLocation: () => current,
     getLength: () => native.length,
     pushState: (href, state) => write(href, state, true),
     replaceState: (href, state) => write(href, state, false),
     go: (delta) => move(delta, false, true),
-    back: (skip) => move(-1, skip),
-    forward: (skip) => move(1, skip),
+    back: (skip) => step(-1, skip),
+    forward: (skip) => step(1, skip),
     createHref: (href) => href,
     notifyOnIndexChange: false,
     getBlockers: () => blockers,
@@ -200,6 +208,24 @@ export function createRouterEntryHistory(
       const previous = nextLive(index() - 1, -1, entries(index()), thread);
       if (previous === undefined) return false;
       move(previous - index(), true, false, thread);
+      return true;
+    },
+    recoverClosedEntry(): boolean {
+      const navigation = win.navigation;
+      const activation = navigation?.activation;
+      const from = navigation?.entries().find(({ key }) => key === activation?.from?.key);
+      const here = nativeIndex();
+      if (activation?.navigationType !== "traverse" || !from || here === undefined)
+        return owner.backFromClosed();
+      const direction = Math.sign(here - from.index);
+      if (!direction) return false;
+      const known = entries(index());
+      const origin = index() + from.index - here;
+      const target =
+        nextLive(index() + direction, direction, known) ??
+        (from.url && available(from.url) ? origin : undefined);
+      if (target === undefined) return false;
+      move(target - index(), true);
       return true;
     },
   };

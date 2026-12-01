@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  rmSync,
+  existsSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
@@ -150,6 +158,44 @@ test("unreadable Places and incarnation files do not prevent startup", () => {
   const shell = openShellState(root);
   expect(shell.read().Places.outcome).toMatchObject({ value: { places: [] } });
   expect(shell.read().Places.basis.incarnation).toBeGreaterThan(0);
+});
+
+test("a cleanup that cannot rewrite the Places file still starts with the valid rows", () => {
+  const root = machine();
+  const file = placesKind.in(root);
+  mkdirSync(root.state);
+  const bytes = JSON.stringify({
+    ...current,
+    places: [
+      ...places,
+      { ...places[0], id: "00000000-0000-4000-8000-000000000002", route: "withdrawn" },
+    ],
+  });
+  writeFileSync(file.path, bytes);
+  chmodSync(file.path, 0o444);
+  try {
+    expect(openShellState(root).read().Places.outcome).toMatchObject({ value: { places } });
+    if (process.platform === "win32") expect(readFileSync(file.path, "utf8")).toBe(bytes);
+  } finally {
+    chmodSync(file.path, 0o644);
+  }
+});
+
+test("an incomplete registry preserves a Place until its route registers", () => {
+  const root = machine();
+  const file = placesKind.in(root);
+  const later = { ...places[0], route: "late-tool" };
+  mkdirSync(root.state);
+  writeFileSync(file.path, JSON.stringify({ ...current, places: [later] }));
+  let ready = false;
+  const shell = openShellState(root, () =>
+    ready ? [{ key: later.route, address: "/late-tool", place: {} }] : [],
+  );
+  ready = true;
+  expect(shell.read().Places.outcome).toMatchObject({ value: { places: [later] } });
+  expect(
+    shell.act({ ...open, route: later.route, id: "00000000-0000-4000-8000-000000000002" }),
+  ).toMatchObject({ kind: "place-saved", place: later });
 });
 
 test("malformed incarnation JSON is replaced with the new incarnation", () => {

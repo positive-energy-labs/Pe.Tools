@@ -143,7 +143,7 @@ export function ToolSlot({ slot }: { slot: Slot }) {
           ) : undefined,
       })}
       footer={
-        line.active ? (
+        line.canDuplicate ? (
           <Button
             kind="quiet"
             label="Open another Place on this route"

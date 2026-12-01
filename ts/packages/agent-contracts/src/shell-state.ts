@@ -38,14 +38,16 @@ const at = placeSchema.shape.at;
 const placeActSchemas = [
   /**
    * An opener: a link with fields and no live Place (a paste, a bookmark, a Page's link, Pea's
-   * open). The host shows the newest Place with this binding (route, document, Work, and a Page's
-   * `page`) that already holds each named field, or enrolls one as `id`. The
-   * document must be one the roster holds.
+   * open). The route's Place policy determines the binding and whether copies are allowed.
+   * The host updates named fields on the newest Place in that binding or enrolls one as `id`.
+   * The same id replays its receipt within the host incarnation. A named document must be open.
    */
   z.strictObject({
     kind: z.literal("open-place"),
     reads: placeReads,
     id: placeId,
+    beside: z.boolean().optional(),
+    incarnation: counter.optional(),
     route: placeSchema.shape.route,
     document: placeSchema.shape.document,
     work: placeSchema.shape.work,
@@ -125,10 +127,23 @@ const placeCommitSchemas = [
   z.strictObject({
     kind: z.literal("place-closed"),
     bases: shellVectorSchema,
-    next: placeSchema.nullable(),
   }),
 ] as const;
 export type PlaceCommit = z.infer<(typeof placeCommitSchemas)[number]>;
+
+export const shellRefusalCodes = [
+  "read-set",
+  "stale-basis",
+  "stale-revision",
+  "stale-fence",
+  "closed",
+  "ambiguous",
+  "missing",
+  "place-limit",
+  "singleton",
+  "open-expired",
+  "moved",
+] as const;
 
 export const shellActResultSchema = z.discriminatedUnion("kind", [
   ...placeCommitSchemas,
@@ -136,18 +151,7 @@ export const shellActResultSchema = z.discriminatedUnion("kind", [
   z.discriminatedUnion("reason", [
     z.strictObject({
       kind: z.literal("refused"),
-      reason: z.enum([
-        "read-set",
-        "stale-basis",
-        "stale-revision",
-        "stale-fence",
-        "closed",
-        "ambiguous",
-        "missing",
-        "place-limit",
-        /** A patch's Place moved to another document after the person made it. */
-        "moved",
-      ]),
+      reason: z.enum(shellRefusalCodes),
     }),
     z.strictObject({
       kind: z.literal("refused"),

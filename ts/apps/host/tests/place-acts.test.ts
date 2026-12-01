@@ -92,16 +92,60 @@ test("an opener stores fields by name, never a link, and finds its Place again",
   ]);
   // A bare opener on the same binding, or one naming fields that Place holds, shows that Place.
   expect(open(shell, undefined, Q)).toMatchObject({ place: { id: P } });
-  expect(open(shell, { hidden: system("S1") }, Q)).toMatchObject({ place: { id: P } });
-  // One naming other values seeds a new Place and never changes the one that stands.
   const R = "33333333-3333-4333-8333-333333333333";
-  expect(open(shell, { hidden: system("S2") }, R)).toMatchObject({ place: { id: R } });
+  expect(open(shell, { hidden: system("S2") }, R)).toMatchObject({ place: { id: P } });
   expect(rows(shell).map(({ id, fields }) => [id, fields])).toEqual([
-    [P, { hidden: system("S1") }],
-    [R, { hidden: system("S2") }],
+    [P, { hidden: system("S2") }],
   ]);
-  // Another document is another binding: another Place.
-  expect(open(shell, undefined, Q, B)).toMatchObject({ place: { id: Q, document: B } });
+  const beside = "44444444-4444-4444-8444-444444444444";
+  expect(
+    act(shell, {
+      kind: "open-place",
+      id: beside,
+      route: "space",
+      document: A,
+      work: null,
+      beside: true,
+      at,
+    }),
+  ).toMatchObject({ place: { id: beside } });
+  expect(open(shell, undefined, "55555555-5555-4555-8555-555555555555", B)).toMatchObject({
+    place: { document: B },
+  });
+});
+
+test("an explicit default retargets the newest Place and a lost receipt cannot open it again", () => {
+  const { shell } = host();
+  const opener = {
+    kind: "open-place",
+    route: "duct-loss",
+    document: null,
+    work: null,
+    at,
+  } as const;
+  expect(act(shell, { ...opener, id: P, fields: { shape: "rect" } })).toMatchObject({
+    place: { fields: { shape: "rect" } },
+  });
+  const round = { ...opener, id: Q, fields: { shape: "round" } };
+  const saved = act(shell, round);
+  expect(saved).toMatchObject({ place: { id: P, fields: {} } });
+  act(shell, { kind: "close-place", id: P });
+  expect(act(shell, round)).toEqual(saved);
+  expect(rows(shell)).toEqual([]);
+});
+
+test("Settings retargets one Place and refuses explicit copies", () => {
+  const { shell } = host();
+  const opener = { kind: "open-place", route: "settings", document: null, work: null, at } as const;
+  act(shell, { ...opener, id: P, fields: { section: "pea" } });
+  expect(act(shell, { ...opener, id: Q, fields: { section: "update" } })).toMatchObject({
+    place: { id: P, fields: { section: "update" } },
+  });
+  expect(act(shell, { kind: "duplicate-place", id: P, copy: Q, at })).toEqual({
+    kind: "refused",
+    reason: "singleton",
+  });
+  expect(rows(shell)).toHaveLength(1);
 });
 
 test("review 5 finding 3: an opener names only a document the roster holds", async () => {

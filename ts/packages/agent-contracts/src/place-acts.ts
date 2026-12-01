@@ -5,6 +5,7 @@ import {
   canonicalPlace,
   documentFields,
   placeBinding,
+  placePolicy,
   type RegisteredPlace,
 } from "./route-address.ts";
 import type { PlaceAct, PlaceCommit, ShellActRefusal } from "./shell-state.ts";
@@ -32,23 +33,6 @@ export const samePlaceValue = (a: JsonValue | undefined, b: JsonValue | undefine
 const sameFields = (a: PlaceFields, b: PlaceFields) =>
   Object.keys(a).length === Object.keys(b).length &&
   Object.entries(a).every(([name, value]) => samePlaceValue(value, b[name]));
-
-/** Newest-created Place on the binding holding every field named by an opener. */
-export function matchingPlace(
-  places: readonly Place[],
-  route: string,
-  opener: Pick<Place, "document" | "work" | "fields">,
-) {
-  const binding = placeBinding(route, opener);
-  return places.findLast(
-    (row) =>
-      row.route === route &&
-      placeBinding(route, row) === binding &&
-      Object.entries(opener.fields).every(([name, value]) =>
-        samePlaceValue(row.fields[name], value),
-      ),
-  );
-}
 
 /** A saved row must already be canonical under the current declaration. */
 export function matchesPlaceDeclaration(place: Place, registered?: RegisteredPlace) {
@@ -103,30 +87,51 @@ export function applyPlaceIntent(
     // An opener names only a document the roster holds: no other key is ever stored.
     const closed = act.document ? admit(roster, act.document) : undefined;
     if (closed) return closed;
-    // The newest Place on this binding that holds every field the opener names, or a new one
-    // seeded with them: an opener never changes a Place that stands (PlaceStore.tla, HostApplies,
-    // whose one abstract value stands for the fields a link names).
-    const checked = canonical(act.route, { ...act, fields: act.fields ?? {} });
+    const { id, route, document, work, at } = act;
+    if (act.beside && placePolicy(route) === "singleton") return refuse("singleton");
+    const declaration = registered(route);
+    const opener = { document, work, fields: act.fields ?? {} };
+    const binding = placeBinding(route, opener, declaration);
+    const found = act.beside
+      ? undefined
+      : places.findLast(
+          (row) => row.route === route && placeBinding(route, row, declaration) === binding,
+        );
+    const retained =
+      found?.document === document
+        ? found.fields
+        : Object.fromEntries(
+            Object.entries(found?.fields ?? {}).filter(
+              ([field]) => !documentFields(route, declaration).includes(field),
+            ),
+          );
+    // Keep explicit defaults through the merge. Canonical storage then removes them, so a round
+    // opener clears a rectangular Place's stored shape even though round itself takes no key.
+    const checked = canonical(route, { ...opener, fields: { ...retained, ...opener.fields } });
     if (checked.kind === "refused") return checked;
-    const found = matchingPlace(places, act.route, { ...act, fields: checked.fields });
-    if (found) return unchanged(found);
-    const { id, route, document, work } = act;
-    return added({ id, route, document, work, fields: checked.fields, at: act.at });
+    if (!found) return added({ id, route, document, work, fields: checked.fields, at });
+    if (
+      found.document === document &&
+      found.work === work &&
+      sameFields(found.fields, checked.fields)
+    )
+      return unchanged(found);
+    return saved({ ...found, document, work, fields: checked.fields, at });
   }
 
   const index = places.findIndex(({ id }) => id === act.id);
   const current = places[index];
   if (act.kind === "close-place") {
-    if (!current) return { kind: "place-closed", next: null, places };
-    const rest = places.filter(({ id }) => id !== current.id);
     return {
       kind: "place-closed",
-      next: rest[Math.min(index, rest.length - 1)] ?? null,
-      places: rest,
+      places: current ? places.filter(({ id }) => id !== current.id) : places,
     };
   }
   if (!current) return refuse("missing");
-  if (act.kind === "duplicate-place") return added({ ...current, id: act.copy, at: act.at });
+  if (act.kind === "duplicate-place")
+    return placePolicy(current.route) === "singleton"
+      ? refuse("singleton")
+      : added({ ...current, id: act.copy, at: act.at });
 
   if (act.kind === "retarget-place") {
     const closed = admit(roster, act.document);

@@ -13,6 +13,13 @@ async function start(p: Page) {
 const place = async (p: Page) => new URL(await p.url()).searchParams.get("place");
 const at = (p: Page, id: string) =>
   p.until(async () => (await place(p)) === id, `the browser shows Place ${id}`);
+async function savedRows() {
+  const evidence = dirname(process.env.E2E_RESULT_PATH!);
+  const custody = JSON.parse(await readFile(join(evidence, "custody.json"), "utf8"));
+  return JSON.parse(
+    await readFile(join(custody.home, ".local-state", "state", "places.json"), "utf8"),
+  ).places as { id: string; route: string; fields: Record<string, unknown> }[];
+}
 
 async function find(p: Page, path: string) {
   await p.press("l", CTRL);
@@ -63,6 +70,10 @@ test("closed tabs leave no Back or Forward stops", async () => {
     await select(a);
     await select(b);
     await p.clickAt(`[data-desk-layer][data-shown] [data-place="${b}"] [data-place-x] button`);
+    await p.until(async () => {
+      const ids = (await savedRows()).map(({ id }) => id);
+      return !ids.includes(b) && ids.includes(a) && ids.includes(c);
+    }, "the host closed Pods and kept Settings and Ops");
     await at(p, a);
     await history(p, -1);
     await at(p, c);
@@ -75,10 +86,7 @@ test("closed tabs leave no Back or Forward stops", async () => {
     expect(await p.text()).not.toContain("This Place was closed");
     await p.dump(evidence, "history");
     await p.open(new URL(`/pods?place=${b}`, process.env.E2E_WEB!).href);
-    await p.until(
-      async () => new URL(await p.url()).pathname === "/pea",
-      "an old address opens the desk without reopening its closed Place",
-    );
+    await at(p, a);
     expect(await p.text()).not.toContain("This Place was closed");
     await writeFile(
       join(evidence, "journey-result.json"),
@@ -122,18 +130,17 @@ test("five open gestures agree on which Settings Place they mean", async () => {
   const evidence = dirname(process.env.E2E_RESULT_PATH!);
   try {
     await start(p);
-    // A typed bookmark opens the same Place while its fields still match.
     const providers = await address(p, "/settings?section=pea");
     await picker(p);
-    await p.click(/^Open another Place on this route$/);
-    const copy = await p.until(async () => {
-      const id = await place(p);
-      return id && id !== providers && id;
-    }, "Duplicate opens a distinct Place");
+    expect(await p.has(/^Open another Place on this route$/)).toBe(false);
+    await p.press("Escape");
     const recent = await address(p, "/settings?section=update");
-    expect(new Set([providers, copy, recent]).size).toBe(3);
+    expect(recent).toBe(providers);
+    expect((await savedRows()).filter(({ route }) => route === "settings")).toMatchObject([
+      { id: providers, fields: { section: "update" } },
+    ]);
     await p.open(new URL("/settings?section=pea", process.env.E2E_WEB!).href);
-    await at(p, copy);
+    await at(p, providers);
     await p.open(new URL("/settings", process.env.E2E_WEB!).href);
     await at(p, recent);
     await address(p, "/pods");
@@ -150,7 +157,7 @@ test("five open gestures agree on which Settings Place they mean", async () => {
     await p.type("settings");
     await p.clickAt('[role="option"][data-key="tool:settings"]');
     await at(p, recent);
-    expect(await address(p, "/settings?section=pea")).toBe(copy);
+    expect(await address(p, "/settings?section=pea")).toBe(providers);
     await p.dump(evidence, "five-openers");
     await writeFile(
       process.env.E2E_RESULT_PATH!,
@@ -172,6 +179,18 @@ test("a committed open times out when Places updates stall and retries the same 
     source: `{
       const message = Object.getOwnPropertyDescriptor(EventSource.prototype, "onmessage");
       window.heldShellFrames = 0;
+      window.openRequests = [];
+      const nativeFetch = fetch;
+      window.fetch = async (input, init) => {
+        const act = init?.method === "PUT" && new URL(input, location.href).pathname === "/pe/places"
+          ? JSON.parse(init.body) : null;
+        if (act?.kind === "open-place" && act.fields?.lane === "held-place-stream-fixture")
+          window.openRequests.push(act.id);
+        const response = await nativeFetch(input, init);
+        if (act?.kind === "open-place" && act.fields?.lane === "held-place-stream-fixture"
+          && window.openRequests.length === 1) return new Promise(() => {});
+        return response;
+      };
       Object.defineProperty(EventSource.prototype, "onmessage", {
         ...message,
         set(handler) {
@@ -186,10 +205,7 @@ test("a committed open times out when Places updates stall and retries the same 
       });
     }`,
   });
-  const custody = JSON.parse(await readFile(join(evidence, "custody.json"), "utf8"));
-  const rows = async () =>
-    JSON.parse(await readFile(join(custody.home, ".local-state", "state", "places.json"), "utf8"))
-      .places as { id: string; fields: Record<string, unknown> }[];
+  const rows = savedRows;
   try {
     await start(p);
     await address(p, "/pods");
@@ -210,6 +226,9 @@ test("a committed open times out when Places updates stall and retries the same 
     await p.send("Runtime.evaluate", { expression: "window.holdShell = false" });
     await p.click(/^Try again$/);
     await at(p, committed.id);
+    const requests = await p.read<string[]>("window.openRequests");
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).toBe(requests[0]);
     expect((await rows()).filter(({ fields }) => fields.lane === lane)).toEqual([committed]);
     await p.dump(evidence, "stream-recovered");
     await writeFile(
@@ -221,6 +240,46 @@ test("a committed open times out when Places updates stall and retries the same 
     throw error;
   } finally {
     await p.send("Page.removeScriptToEvaluateOnNewDocument", instrument);
+    await p.close();
+  }
+});
+
+test("installed window Forward skips a closed Place after reload", async () => {
+  const p = await connect();
+  const evidence = dirname(process.env.E2E_RESULT_PATH!);
+  try {
+    await start(p);
+    await p.until(
+      () => p.read<boolean>('document.documentElement.dataset.shell === "pwa"'),
+      "the installed app window",
+    );
+    const a = await address(p, "/settings");
+    const b = await address(p, "/pods");
+    const c = await address(p, "/ops");
+    const closePods = `[data-desk-layer][data-shown] [data-place="${b}"] [data-place-x] button`;
+    await p.clickAt(closePods);
+    await p.until(async () => {
+      const ids = (await savedRows()).map(({ id }) => id);
+      return !ids.includes(b) && ids.includes(a) && ids.includes(c);
+    }, "the host closed only Pods");
+    await p.click(/^Back$/);
+    await at(p, a);
+    await p.send("Page.reload", { ignoreCache: true });
+    await p.until(
+      () => p.read<boolean>('document.documentElement.dataset.shell === "pwa"'),
+      "the app window reloaded",
+    );
+    await p.click(/^Forward$/);
+    await at(p, c);
+    await p.dump(evidence, "installed-forward-after-reload");
+    await writeFile(
+      process.env.E2E_RESULT_PATH!,
+      JSON.stringify({ result: "PROVEN_BROWSER_SOURCE" }),
+    );
+  } catch (error) {
+    await p.dump(evidence, "installed-forward-failure");
+    throw error;
+  } finally {
     await p.close();
   }
 });

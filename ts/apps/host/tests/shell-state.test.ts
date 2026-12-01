@@ -165,7 +165,6 @@ test("Save As publishes the destination and fields in one commit, once", async (
     });
     expect(shell.act({ kind: "close-place", reads: {}, id: tab.id })).toMatchObject({
       kind: "place-closed",
-      next: null,
     });
     expect(places(shell).places).toEqual([]);
     shell.project({

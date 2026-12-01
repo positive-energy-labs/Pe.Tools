@@ -9,6 +9,8 @@ import {
   persistActionReceipt,
 } from "./action-receipts.ts";
 import { identityRefusalCodes, refusalCodes } from "./caller.ts";
+import { routeKeys } from "./route-address.ts";
+import { shellRefusalCodes } from "./shell-state.ts";
 
 const uuid = z.uuid();
 const token = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$/);
@@ -194,10 +196,22 @@ export const navigationReceiptSchema = z.strictObject({
     "pane",
     "chat",
   ]),
-  destination: token.nullable(),
+  destination: z.enum(routeKeys).nullable(),
   history: z.enum(["push", "replace", "back", "forward", "none"]),
   place: uuid.nullable(),
-  refusal: token.nullable(),
+  refusal: z
+    .enum([
+      ...shellRefusalCodes,
+      ...identityRefusalCodes,
+      ...refusalCodes,
+      "invalid-place-link",
+      "timeout",
+      "failed",
+      "refused",
+      "superseded",
+      "route.refused",
+    ])
+    .nullable(),
 });
 export type NavigationReceipt = z.infer<typeof navigationReceiptSchema>;
 

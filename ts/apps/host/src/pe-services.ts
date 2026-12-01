@@ -232,7 +232,7 @@ function* hostPeRoutes(
       );
     },
   };
-  const shell = openShellState(hostState(), admittedRoutes);
+  const shell = openShellState(hostState(), admittedRoutes, true);
   const inventoryInput: { current?: object; committed?: object } = {};
   type Census = {
     inputs: Partial<ShellVector>;
