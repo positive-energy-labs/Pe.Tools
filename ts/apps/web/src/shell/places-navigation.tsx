@@ -656,6 +656,7 @@ function useNavigationInput() {
   latestFollowTuple.current = eligible ? followTuple : null;
   const follow = useRef({ tuple: null as string | null, attempted: false });
   useEffect(() => {
+    // Switching away and back starts a fresh visit, even for a previously settled tuple.
     if (follow.current.tuple !== followTuple)
       follow.current = { tuple: followTuple, attempted: false };
     const visit = follow.current;
@@ -680,8 +681,12 @@ function useNavigationInput() {
     })
       .then(async (next) => {
         const live = next?.row && rowOf(next.row.id);
-        if (next && live?.document === paneDocument && current())
-          await navigate(live, { replace: true, places: next.places }).landing;
+        if (!next) return;
+        if (live?.document !== paneDocument || !current()) {
+          visit.attempted = false;
+          return;
+        }
+        await navigate(live, { replace: true, places: next.places }).landing;
       })
       .catch((error) => {
         if (current()) fail(error);

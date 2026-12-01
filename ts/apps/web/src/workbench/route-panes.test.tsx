@@ -1308,7 +1308,7 @@ test.each(["place-limit", "ambiguous", "closed"] as const)(
   },
 );
 
-test("the pane stays on its current Place when another window retargets the reopened Place", async () => {
+test("the pane declines a retargeted reopen and follows when the Place returns to the active document", async () => {
   surfaceHost.surface = "revit-pane";
   surfaceHost.paneSession = "S";
   pageNeed.value = "document";
@@ -1347,6 +1347,25 @@ test("the pane stays on its current Place when another window retargets the reop
     expect(acts).toHaveBeenCalledTimes(1);
     expect(search(router).place).toBe(source.id);
     expect(places()).toContainEqual(redirected);
+
+    const candidate = places().find((row) => row.document === third)!;
+    await act(async () => {
+      expect(
+        await host.sendPlace({
+          kind: "retarget-place",
+          id: candidate.id,
+          document: tabB.document!,
+          at: new Date().toISOString(),
+          reads: {},
+        }),
+      ).toMatchObject({
+        kind: "place-saved",
+        place: { id: candidate.id, document: tabB.document },
+      });
+    });
+    await waitFor(() => expect(search(router).place).toBe(candidate.id));
+    expect(places().find((row) => row.id === search(router).place)?.document).toBe(tabB.document);
+    expect(acts).toHaveBeenCalledTimes(2);
   } finally {
     acts.mockRestore();
     host.seedThreads(["T", "U"]);
