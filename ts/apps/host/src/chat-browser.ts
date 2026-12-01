@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
 import { Context, Effect, Layer } from "effect";
 import { gestures, openBrowser, type BrowserPage, type BrowserSession } from "@pe/browser";
 import {
@@ -12,7 +11,7 @@ import {
 } from "@pe/agent-contracts/browser";
 import type { Origin } from "@pe/agent-contracts";
 import type { z } from "zod";
-import { hostState } from "./host-ownership.ts";
+import { hostOwnership, hostState } from "./host-ownership.ts";
 import { RunRegistry } from "./run-registry.ts";
 
 const handoffLifetimeMs = 15 * 60_000;
@@ -41,7 +40,7 @@ type Window = {
   closing?: Promise<void>;
 };
 
-export function makeChatBrowser(runs: RunRegistry["Service"], directory: string) {
+function makeChatBrowser(runs: RunRegistry["Service"], home: string, profile: string) {
   // The retained browser profile belongs to the local Windows coworker. Chromium leases its
   // profile exclusively, so a second chat receives a busy result until the first window closes.
   let window: Window | undefined;
@@ -151,8 +150,8 @@ export function makeChatBrowser(runs: RunRegistry["Service"], directory: string)
           browser: openBrowser({
             mode: "visible",
             lifetime: "caller",
-            home: directory,
-            profile: join(directory, "pea-profile"),
+            home,
+            profile,
           }),
         };
         window = owned;
@@ -295,7 +294,13 @@ export class ChatBrowser extends Context.Service<ChatBrowser, ReturnType<typeof 
     Effect.gen(function* () {
       const runs = yield* RunRegistry;
       return yield* Effect.acquireRelease(
-        Effect.sync(() => makeChatBrowser(runs, join(hostState().state, "browser"))),
+        Effect.sync(() =>
+          makeChatBrowser(
+            runs,
+            hostOwnership.rootPath,
+            hostState().directory("browser", "pea-profile").path,
+          ),
+        ),
         (browser) =>
           Effect.tryPromise(() => browser.shutdown()).pipe(
             Effect.catch(() => Effect.logWarning("Pea could not confirm that its browser closed.")),

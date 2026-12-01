@@ -1628,7 +1628,7 @@ test("Pea gives a visible browser to the person and resumes the same signed-in t
   const base = process.env.WEB_BASE_URL!;
   const custody = JSON.parse(await readFile(join(dir, "custody.json"), "utf8"));
   const seed = JSON.parse(await readFile(join(dir, "seed.json"), "utf8"));
-  const home = join(custody.home, ".local-state", "state", "browser");
+  const home = join(custody.home, ".local-state");
   const loginCode = randomUUID();
   const marker = "PEA FIXTURE SIGNED IN";
   const server = createServer(async (request, response) => {
@@ -1712,6 +1712,21 @@ test("Pea gives a visible browser to the person and resumes the same signed-in t
       const first = await current();
       expect(first.mode).toBe("visible");
       expect(first.custody).toBe("owned");
+      if (process.platform === "win32") {
+        expect(Number.isSafeInteger(first.pid)).toBe(true);
+        const handle = execFileSync(
+          "powershell.exe",
+          [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            `(Get-Process -Id ${first.pid}).MainWindowHandle.ToInt64()`,
+          ],
+          { encoding: "utf8", windowsHide: true },
+        );
+        expect(Number(handle)).toBeGreaterThan(0);
+        evidence.windowsHandle = handle.trim();
+      }
       const controlled = await connectBrowser(first.id, { home });
       const targets = await controlled.targets();
       const target = targets.find(({ url }) => url === login)!;
@@ -1788,6 +1803,9 @@ test("Pea gives a visible browser to the person and resumes the same signed-in t
     } finally {
       await unrelated.close();
     }
+  } catch (error) {
+    await chat.dump(dir, "browser-handoff-failure").catch(() => undefined);
+    throw error;
   } finally {
     await writeFile(join(dir, "browser-handoff.json"), JSON.stringify(evidence, null, 2));
     await chat.close();

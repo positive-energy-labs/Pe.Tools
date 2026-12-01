@@ -141,7 +141,7 @@ async function browserFixture(threadId, turn, mode, argument) {
       status: "inProgress",
       arguments: args,
     };
-    notify(threadId, "item/started", { turnId: turn.id, item });
+    notify(threadId, "item/started", { turnId: turn.id, item, startedAtMs: Date.now() });
     const result = await client.callTool({
       name: tool,
       arguments: args,
@@ -149,6 +149,7 @@ async function browserFixture(threadId, turn, mode, argument) {
     });
     notify(threadId, "item/completed", {
       turnId: turn.id,
+      completedAtMs: Date.now(),
       item: { ...item, status: result.isError ? "failed" : "completed", result },
     });
     const text = result.content.find(({ type }) => type === "text")?.text;
