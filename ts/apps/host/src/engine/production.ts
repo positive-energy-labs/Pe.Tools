@@ -219,6 +219,9 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         })),
       ),
   });
+  // The pin binds browser access when a native provider session starts. Set it before any
+  // Pea provider is admitted; reapplying it to a running provider cannot revoke that session.
+  yield* disableEngineBrowser(engine.settings);
   const readSettings = () =>
     engine.settings
       .getSettings()
@@ -357,9 +360,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const lastCatalog = new Map<string, GatewayReading>();
   const pendingRetirements = new Set<string>();
   const reconcileLanes = Effect.fn("InferencePolicy.reconcile")(function* (refreshNew?: LaneId) {
-    const { providerInstances, projectSettingsOverrides } = yield* disableEngineBrowser(
-      engine.settings,
-    ).pipe(Effect.flatMap(Schema.decodeUnknownEffect(providerSettings)));
+    const { providerInstances, projectSettingsOverrides } = yield* readSettings();
     const { override, firm } = yield* policy.gateway();
     const preferred = override === "direct" ? "" : override || firm;
     const gateways = [...new Set([preferred, firm].filter(Boolean))];

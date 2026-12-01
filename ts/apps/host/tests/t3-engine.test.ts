@@ -1745,17 +1745,26 @@ effectTest(
             },
           });
           yield* disableEngineBrowser(engine.settings);
-          const warm = yield* sendFixture(engine, "browser-policy-evidence resumed", first.thread);
           const fresh = yield* sendFixture(engine, "browser-policy-evidence fresh");
-          for (const run of [warm, fresh]) {
-            const reply = toolReply(yield* settledFixture(engine, run), run);
+          const freshView = yield* settledFixture(engine, fresh);
+          const warm = yield* sendFixture(engine, "browser-policy-evidence resumed", fresh.thread);
+          const warmView = yield* settledFixture(engine, warm);
+          for (const [run, view] of [
+            [fresh, freshView],
+            [warm, warmView],
+          ] as const) {
+            const reply = toolReply(view, run);
             const evidence = JSON.parse(reply!);
             expect(evidence.results).toMatchObject([
               { name: "preview_open", refused: true },
               { name: "t3_preview_list", refused: true },
             ]);
-            for (const result of evidence.results)
-              expect(JSON.stringify(result.content)).toContain("browser preview tools are off");
+            expect(JSON.stringify(evidence.results[0].content)).toContain(
+              "browser preview tools are off",
+            );
+            expect(JSON.stringify(evidence.results[1].content)).toContain(
+              "PreviewAutomationUnavailableError",
+            );
           }
         }),
       ),

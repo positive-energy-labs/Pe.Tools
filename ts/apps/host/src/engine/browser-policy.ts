@@ -23,7 +23,7 @@ export const disableEngineBrowser = Effect.fn("T3Engine.disableBrowser")(functio
   const previous = yield* settings.getSettings();
   const current = yield* decode(previous);
   const overrides = enabledOverrides(current);
-  if (!current.enableAgentBrowserAccess && !overrides.length) return previous;
+  if (!current.enableAgentBrowserAccess && !overrides.length) return;
   yield* settings.updateSettings({
     patch: {
       enableAgentBrowserAccess: false,
@@ -38,5 +38,4 @@ export const disableEngineBrowser = Effect.fn("T3Engine.disableBrowser")(functio
   const applied = yield* decode(observed);
   if (applied.enableAgentBrowserAccess || enabledOverrides(applied).length)
     return yield* new EngineBrowserPolicyRefused();
-  return observed;
 });

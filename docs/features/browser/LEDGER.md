@@ -39,7 +39,7 @@
 
 ## Owed
 
-- 2026-12-01: The pinned engine still advertises its browser despite refusing its calls for Pea. Upstream must make discovery and provider instructions follow the same browser policy.
+- 2026-12-01: The pinned engine still advertises its browser despite refusing its calls for Pea. Pe applies the setting before starting providers because changing it retains old access in a running provider. Upstream needs discovery, provider instructions, and credential revocation to follow the same browser policy.
 - `pea browser launch --help` ignores `--help` and launches a browser. Found by the journey trial on 2026-11-10.
 
 - Under Git Bash a `/regex/` argument to `pea browser` or a journey is rewritten into a Windows path unless `MSYS_NO_PATHCONV=1` is set. Found by the journey trial on 2026-11-10; the CLI could take the pattern from a flag that Git Bash leaves alone.
