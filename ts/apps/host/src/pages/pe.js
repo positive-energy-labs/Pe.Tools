@@ -869,10 +869,23 @@
         if (lifted) root.setProperty(property, `${strip}px`, "important");
         else root.removeProperty(property);
     };
+    // The platform's methods, never the element's own properties: a form's named controls shadow them, an element
+    // adopted from another frame fails this realm's instanceof, and SVG has no popover API (that call throws).
+    const isPopover = (el) => {
+      try {
+        return Element.prototype.hasAttribute.call(el, "popover");
+      } catch {
+        return false; // not an element
+      }
+    };
+    const hide = (el) => {
+      try {
+        HTMLElement.prototype.hidePopover.call(el);
+      } catch {} // ponytail: SVG (no popover API) only; a hidden popover's hide is already a no-op
+    };
+    const box = (el) => Element.prototype.getBoundingClientRect.call(el);
     const report = () => {
-      const bottom = Math.ceil(
-        Math.max(0, ...[...open].map((el) => el.getBoundingClientRect().bottom)),
-      );
+      const bottom = Math.ceil(Math.max(0, ...[...open].map((el) => box(el).bottom)));
       if (bottom !== reach)
         native.postMessage({ kind: "pe.strip-extent", height: (reach = bottom) });
     };
@@ -881,21 +894,19 @@
       report();
     });
     // Every popover, not only those whose toggle event has arrived (the browser queues it): hiding a closed one is a
-    // no-op. Anything with hidePopover, not `instanceof HTMLElement`: a stray `popover` attribute on SVG has none and
-    // must not stop the sweep, and an element adopted from another frame has it but fails this realm's instanceof.
+    // no-op. `hide` and `isPopover` are defined above `report`.
     addEventListener("blur", () => {
-      for (const el of document.querySelectorAll("[popover]"))
-        if (typeof el.hidePopover === "function") el.hidePopover();
+      for (const el of document.querySelectorAll("[popover]")) hide(el);
     });
     let sizes; // made at the first open popover: a Page that never opens one needs none
     document.addEventListener(
       "toggle",
       (event) => {
         const el = event.target;
-        if (!el?.hasAttribute?.("popover")) return; // not instanceof: an adopted element fails this realm's check
+        if (!isPopover(el)) return;
         // An open that arrives after the Page lost focus (its toggle was queued before the blur) closes again.
         if (event.newState === "open" && !document.hasFocus()) {
-          el.hidePopover();
+          hide(el);
           return;
         }
         sizes ??= new ResizeObserver(report);

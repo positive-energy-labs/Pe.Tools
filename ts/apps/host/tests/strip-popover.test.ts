@@ -36,10 +36,12 @@ test("a strip Page reports how far its open popovers reach, and closes them itse
     window.eval(pageLibrary("/pages/pe.js")!);
     const menu = window.document.getElementById("menu")!;
     let reach = 239.4;
-    menu.getBoundingClientRect = () => ({ bottom: reach }) as DOMRect;
+    // pe.js calls the platform prototypes (never the element's own properties), so the fakes live there.
+    window.Element.prototype.getBoundingClientRect = () => ({ bottom: reach }) as DOMRect;
     const toggle = (newState: string) =>
       menu.dispatchEvent(Object.assign(new window.Event("toggle"), { newState }));
-    menu.hidePopover = vi.fn(() => toggle("closed"));
+    const hidePopover = vi.fn(() => toggle("closed"));
+    window.HTMLElement.prototype.hidePopover = hidePopover;
     const sent = () => native.postMessage.mock.calls.map(([message]) => message);
 
     toggle("open");
@@ -57,7 +59,7 @@ test("a strip Page reports how far its open popovers reach, and closes them itse
     // Losing focus (a canvas click, another tab, Alt+Tab) closes the Page's popovers, which reports 0.
     focused = false;
     window.dispatchEvent(new window.Event("blur"));
-    expect(menu.hidePopover).toHaveBeenCalledOnce();
+    expect(hidePopover).toHaveBeenCalledOnce();
     expect(observed.has(menu)).toBe(false);
     expect(sent().at(-1)).toEqual({ kind: "pe.strip-extent", height: 0 });
     resize(68);
@@ -114,11 +116,17 @@ test("blur closes a popover whose toggle has not arrived, and a toggle-open whil
       const menu = window.document.getElementById("menu")!;
       if (menu instanceof window.HTMLElement)
         throw new Error("fixture: menu must come from another realm");
+      // review-popover-9 #1: a form's named controls shadow the element's own methods (`<input name="hidePopover">`).
+      for (const name of ["hasAttribute", "hidePopover", "getBoundingClientRect"])
+        Object.defineProperty(menu, name, { value: foreign.document.createElement("input") });
       let open = true; // showPopover has run; its toggle event is queued
-      menu.getBoundingClientRect = () => ({ bottom: open ? 240 : 0 }) as DOMRect;
+      // pe.js calls the platform prototypes, so the fakes live there; like the browser, SVG has no popover API.
+      window.Element.prototype.getBoundingClientRect = () =>
+        ({ bottom: open ? 240 : 0 }) as DOMRect;
       const toggle = (newState: string) =>
         menu.dispatchEvent(Object.assign(new window.Event("toggle"), { newState }));
-      menu.hidePopover = () => {
+      window.HTMLElement.prototype.hidePopover = function (this: Element) {
+        if (this !== menu) throw new TypeError("Illegal invocation");
         if (!open) return;
         open = false;
         toggle("closed"); // in the browser, queued; here, at once
