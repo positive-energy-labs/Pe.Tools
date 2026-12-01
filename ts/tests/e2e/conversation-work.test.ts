@@ -113,6 +113,51 @@ async function pickerJourney() {
           }
       await p.send("Emulation.clearDeviceMetricsOverride");
     }
+    // Settings → Pea's specimen on its sample machines, for review screenshots only: a 388 px
+    // column (the Settings pane) and the pane a 1366 px window gives it (w=0 fills the pane).
+    const settingsShots = process.env.PE_SETTINGS_SHOTS;
+    if (settingsShots) {
+      await resize(1366);
+      for (const width of [388, 0])
+        for (const machine of ["coworker", "owner", "nothing", "failure"]) {
+          await p.open(
+            new URL(`/design-system/lanes-settings?machine=${machine}&w=${width}`, base).href,
+          );
+          await p
+            .until(
+              async () => (await p.count(`#lanes-settings-${machine} [role="listbox"]`)) > 0,
+              `the ${machine} Settings specimen draws its list`,
+              30_000,
+            )
+            .finally(() => p.dump(settingsShots, `settings-${machine}-${width || 1366}`));
+        }
+      await p.send("Emulation.clearDeviceMetricsOverride");
+    }
+    // A section that cannot answer is a sentence with a real button beside it, in the picker and
+    // in Settings alike. The gesture refuses a disabled control, so this falsifies the fix sitting
+    // inside an aria-disabled row (2026-11-30, "buttons should b proper buttons").
+    await p.open(draftUrl);
+    await reveal();
+    await p.click(picker);
+    await p.until(() => shows("Codex · Your key"), "the picker shows the key section");
+    await p.click(/^Add API key$/, "[data-list-popup]");
+    const keyField = 'input[aria-label="API key for Codex · Your key"]';
+    await p.until(
+      async () => (await p.count(keyField)) > 0,
+      "the picker's fix opens Settings on the key field",
+    );
+    if (settingsShots) {
+      await resize(1366);
+      await p.dump(settingsShots, "settings-fixture-app-1366");
+      await resize(388);
+      await p.until(() => p.read<boolean>("innerWidth === 388"), "388px viewport");
+      await p.dump(settingsShots, "settings-fixture-app-388");
+      await p.send("Emulation.clearDeviceMetricsOverride");
+    }
+    await p.click(/^Cancel$/, '[aria-label="Providers"]');
+    await p.until(async () => (await p.count(keyField)) === 0, "Cancel closes the key field");
+    await p.click(/^Add key: Codex · Your key$/);
+    await p.until(async () => (await p.count(keyField)) > 0, "Settings' own fix opens it again");
     await p.open(draftUrl);
     await reveal();
     expect(new URL(await p.url()).searchParams.has("thread")).toBe(false);
