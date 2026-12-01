@@ -123,6 +123,10 @@ The app shell owns the sentence line, desk, Find, control panel, Places, pane ar
   - A reload with an edit in flight may lose that edit without saying so.
   - Document keys stay path-based (ADR 0060). The host owns the Save As rename, and its record is the only store renamed.
   - Pea works with no browser window: `view.open` and `view.set` are host acts (`open-place`, `patch-place`); an open window only draws the result.
+- 2026-12-01, builder's readings of those rulings after the non-author review (no owner quote; `.artifacts/runs/place-rebuild-20261130/REPORT.md`):
+  - An opener never changes a Place that stands. It shows the newest Place on its binding holding every field the link names, or seeds a new Place with them, as `PlaceStore.tla` models. A proposal's "keep" is a patch of only the fields that differ.
+  - Each stored field must decode by its route's declaration; an undeclared name is refused, so Pea's `view.set` cannot save text a page would not read ([place-acts.ts](../../../ts/packages/agent-contracts/src/place-acts.ts), `canonicalPlace`).
+  - A `?fixture=` window never reaches the host, so it keeps its own Places in memory under the same act rules ([local-places.ts](../../../ts/apps/web/src/shell/local-places.ts)); two fixture windows do not share Places.
 
 ## Tried & rejected
 
@@ -131,7 +135,12 @@ The app shell owns the sentence line, desk, Find, control panel, Places, pane ar
 - 2026-11-23, S7b round 1: a frame rail passed by props to the frame's own splits only, with `null` for no rail. The protoui re-port (6fd9ed6f) needed four frame-local patches, rails stayed in route-owned splits (Rulings, Threads), and a null rail that reached a route split would leave its panes unreachable. Replaced by the `PaneRailFrame` context. Evidence in `.artifacts/runs/shell-crusade-20261122/wave/6.md` (Round 2).
 
 ## Owed
-- 2026-12-01, an agent opening Pods can lose a race with the web's own Places write: Pods shows "This tool didn't open." with "Places update refused (stale-basis)" ([shell-place-intent.ts:54](../../../ts/apps/host/src/shell-place-intent.ts#L54)). Seen once in three runs of the `real conversation Work cutover` journey on main `726dee88`; evidence `.artifacts/runs/browser-20261201-route-launch/20261023-1796105681293/failure.png`. Cause not yet found.
+- 2026-12-01, open questions from the Place rebuild review (`.artifacts/runs/place-rebuild-20261130/REPORT.md`):
+  - A Place on no document may hold document-owned fields (a fixture's Places do); `PlaceStore.tla` still refuses that (`accept_pinless`). Either the model learns the fixture case or real-host openers refuse it.
+  - Places carry no owner: Pea in one conversation may patch a Place another conversation shows. Fine if Places are shared by design; otherwise `view.set` needs an owner check.
+  - Window-key moves (desk, facing, a recorded point) still push history entries, so Back can undo a desk move rather than switch Place.
+  - A registered route (a Pod) has no document-owned fields on the host (`documentFields` reads only builtins), so a move keeps them.
+- 2026-12-01, an agent opening Pods can lose a race with the web's own Places write: Pods shows "This tool didn't open." with "Places update refused (stale-basis)" ([place-acts.ts](../../../ts/packages/agent-contracts/src/place-acts.ts), `added`). Seen once in three runs of the `real conversation Work cutover` journey on main `726dee88`; evidence `.artifacts/runs/browser-20261201-route-launch/20261023-1796105681293/failure.png`. Cause not yet found.
 - Pea lane: merged into `crusade/t3-engine` 2026-11-28 (fast-forward to `dfcf3539`, not pushed); it feeds the lane from T3's wire and deletes `recordSessionRuns`. Handoff: `.artifacts/handoffs/t3-engine-20261127.md`.
 - openId cutover: done on `chrono/openid-cutover` at `cd25a089`, merged into `crusade/t3-engine` at `0f846ddc` by its owner 2026-11-29, not pushed. Addresses carry the DocumentKey; acts carry key and fence; the fence order has one authority on the Revit thread per `ts/tools/kernel-tla/models/FenceAuthority.tla`. Host 1,693 and the fast gate green with no retries; the web suite's intermittent `route-panes` failures also occur on `crusade/t3-engine` alone. Still owed: the SDK gaps in the spatial ledger (`expectDoc` takes only an open id; `DocRoutes.cs:659` begins before validation), and a live reopen and Save As drive on a running host. Census and reviews: `.artifacts/runs/openid-census-20261128/`, `.artifacts/runs/openid-cutover-review-20261128/`.
 
