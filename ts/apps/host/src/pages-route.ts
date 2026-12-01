@@ -795,10 +795,18 @@ export function createPagesHandler(
     }
     // So do its act outcomes (review 3): `/actions` reads the session scope's document, as the
     // call door sends it. On no document a Page acts on the host, so it sees only those acts.
+    // Only what pe.js sends crosses (review 4): `/actions?output=` answers an act's stored files
+    // by owner alone, with no document, so it is not this door's.
+    const outcomes = new URLSearchParams(
+      ["id", "wait"].flatMap((name) => {
+        const value = url.searchParams.get(name);
+        return value === null ? [] : [[name, value]];
+      }),
+    );
     const response = await cross(
       page,
       at,
-      `${host}?${query}`,
+      `${host}?${outcomes}`,
       document ? { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(document) } : {},
     );
     if (document || !response.ok) return response;

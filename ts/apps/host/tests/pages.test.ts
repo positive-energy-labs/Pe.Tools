@@ -596,8 +596,12 @@ describe("pages", () => {
           const minted = callerOf({ kind: "local" }, headers);
           if (!("caller" in minted)) return Response.json(minted, { status: 403 });
           if (path === "/call") return Response.json({ caller: minted.caller });
-          // As `/actions` reads: the document is the session scope's, else every document.
+          // As `/actions` reads: `?output=` answers the act's stored files by owner alone
+          // (call-route.ts); every other read takes the session scope's document, else all.
           if (path.startsWith("/actions?")) {
+            const output = new URL(path, "http://host").searchParams.get("output");
+            if (output)
+              return Response.json({ id: output, files: { input: `input of ${output}` } });
             const named = headers["x-pe-document-key"];
             const key = named === undefined ? undefined : decodeURIComponent(named);
             return Response.json(
@@ -834,6 +838,16 @@ describe("pages", () => {
       };
       expect(await listed(docA)).toEqual(["on-a"]);
       expect(await listed(null)).toEqual(["on-host"]);
+      // Review 4: the door forwards only what pe.js sends (`id`, `wait`), so the act's stored
+      // inputs and results (`?output=`) are not this door's to read, from any load.
+      const loadedOnA: Caller = {
+        kind: "page",
+        page: "page:@pages/todo",
+        load: { document: docA, expiresAt: Date.now() + 60_000 },
+      };
+      const output = await asCaller(loadedOnA, f.fetch)("/pages/todo/actions?output=on-b&id=on-b");
+      expect(await output.text()).not.toContain("input of on-b");
+      expect(f.forwarded.at(-1)?.path).toBe("/actions?id=on-b");
     });
 
     it("/actions from a page's own browser is page.use-page-door; only the minted door crosses", async () => {
