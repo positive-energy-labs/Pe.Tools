@@ -35,7 +35,7 @@ internal sealed class RibbonStripPresenter : ContentControl {
         this.IsEnabledChanged += (_, _) => this.UpdateEnabled();
     }
 
-    internal static DataTemplate Template(Type itemType) => new(itemType) {
+    internal static DataTemplate CreateTemplate(Type itemType) => new(itemType) {
         VisualTree = new FrameworkElementFactory(typeof(RibbonStripPresenter))
     };
 

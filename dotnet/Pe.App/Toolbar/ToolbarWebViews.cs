@@ -103,7 +103,7 @@ internal sealed class ToolbarWebViews : IDisposable {
             Log.Error("Could not attach toolbar panels to Revit ribbon tab {Tab}", this._tabName);
             return;
         }
-        ribbon.Resources.Add(new DataTemplateKey(typeof(RibbonStripHost)), RibbonStripPresenter.Template(typeof(RibbonStripHost)));
+        ribbon.Resources.Add(new DataTemplateKey(typeof(RibbonStripHost)), RibbonStripPresenter.CreateTemplate(typeof(RibbonStripHost)));
         this._ribbon = ribbon;
         foreach (var strip in this._strips.Values) strip.Attach(tab);
     }
