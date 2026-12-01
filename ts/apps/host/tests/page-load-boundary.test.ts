@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { HOST_RUNTIME_SERVICE_QUERY } from "@pe/host-contracts/contracts";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
@@ -90,6 +92,43 @@ test("a Page load is minted for the person's app frame and for no one else", asy
       const bare = await fetch(`${host.base}/pages/carriage/${path}`, { headers: opaque });
       expect([path, bare.status]).toEqual([path, 403]);
     }
+  } finally {
+    await host.close();
+  }
+}, 60_000);
+
+/**
+ * Review 3 finding 2: cookies ignore ports and SameSite compares sites, so a page on another
+ * 127.0.0.1 port sends the person's cookie with its frames and top-level links (Chromium rows in
+ * review-3-repros/nav.out.json: `same-site`, cookie present, 200). Only the app's own origin mints,
+ * and no top-level link runs a Page file outside the app.
+ */
+test("a page on another local port mints no load and cannot run a Page file outside the app", async () => {
+  const host = await bootHost();
+  try {
+    const dir = join(host.home, "Pages", "twofile");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "index.html"), "<!doctype html><title>one</title>");
+    writeFileSync(join(dir, "second.html"), "<!doctype html><title>two</title>");
+    const person = {
+      cookie: mintBrowserContext({ kind: "local" }).split(";")[0]!,
+      "sec-fetch-site": "same-site",
+      accept: "text/html",
+      referer: "http://127.0.0.1:1/",
+    };
+    const runtime = `${HOST_RUNTIME_SERVICE_QUERY}=${hostOwnership.serviceName}`;
+    const framed = await fetch(`${host.base}/pages/twofile/?target=doc-x&${runtime}`, {
+      headers: { ...person, "sec-fetch-dest": "iframe" },
+    });
+    expect(loadOf(await framed.text())).toBeUndefined();
+    const top = await fetch(`${host.base}/pages/twofile/second.html?target=doc-x&${runtime}`, {
+      headers: { ...person, "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" },
+      redirect: "manual",
+    });
+    expect([top.status, new URL(top.headers.get("location") ?? "", host.base).pathname]).toEqual([
+      302,
+      "/page",
+    ]);
   } finally {
     await host.close();
   }

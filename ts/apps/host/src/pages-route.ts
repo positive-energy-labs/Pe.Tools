@@ -287,6 +287,18 @@ function resolvePageTarget(
   return resolveCallTarget({ needs: "document", target: { kind: "document", key } }, inventory);
 }
 
+/** A receipt whose target is not a document: what a Page loaded on no document acted on. */
+const onNoDocument = (row: unknown) =>
+  !(
+    typeof row === "object" &&
+    row !== null &&
+    "target" in row &&
+    typeof row.target === "object" &&
+    row.target !== null &&
+    "kind" in row.target &&
+    row.target.kind === "document"
+  );
+
 /** The host-stamped origin of a row; never a header. */
 const originOf = (caller: Caller) =>
   caller.kind === "page" ? "page" : caller.kind === "human" ? "person" : "agent";
@@ -611,6 +623,7 @@ export function createPagesHandler(
     segments: string[],
     url: URL,
     caller: Caller,
+    fromApp: boolean,
   ) {
     if (!segments.every((s) => SEGMENT.test(s)))
       return problem(400, "that is not a page file path");
@@ -624,12 +637,13 @@ export function createPagesHandler(
         return problem(404, `no ${segments.join("/")} in page ${slug}`);
       const raw = await readFile(actual);
       const html = extname(path).toLowerCase() === ".html";
-      // ADR 0062 rule 3, ADR 0017 D2 (anonymous loopback is read-only): only the person mints a
-      // load, and a load is enough to act as the Page. "Is this the person" has one answer, the
-      // caller `callerOf` (control.ts) resolved for this request; nothing here reads a credential.
-      // Today that is the app frame's navigation (SameSite=Strict cookie, so another site's frame
-      // or link mints none). A Revit-hosted view becomes the person in `callerOf`, not here (the
-      // toolbar run). The Page itself may read its own document as data, unloaded.
+      // ADR 0062 rule 7: only the person, framing the Page from the app's own origin, mints a load,
+      // and a load is enough to act as the Page. "Is this the person" has one answer, the caller
+      // `callerOf` (control.ts) resolved; nothing here reads a credential. A Revit-hosted view
+      // becomes the person there, not here (the toolbar run). `fromApp` is about the frame, not the
+      // person: cookies ignore ports, so a page on another 127.0.0.1 port sends the person's cookie
+      // too (review 3 finding 2); it gets the document unloaded, and its doors refuse. The Page
+      // itself may read its own document as data, unloaded.
       if (html && caller.kind !== "human" && caller.kind !== "page")
         return refused({
           code: "context.missing",
@@ -641,7 +655,7 @@ export function createPagesHandler(
         ? withPageKey(
             raw.toString("utf8"),
             page,
-            caller.kind === "human"
+            caller.kind === "human" && fromApp
               ? mintPageLoad(page, target.success ? target.data : null)
               : undefined,
           )
@@ -772,12 +786,24 @@ export function createPagesHandler(
     const query = new URLSearchParams(url.searchParams);
     query.delete(PAGE_LOAD_QUERY);
     query.delete(HOST_RUNTIME_SERVICE_QUERY);
+    const document = caller.load.document;
     // The catalogue answers for the load's document, as every other door of the Page does.
     if (verb === "find") {
       query.delete("target");
-      if (caller.load.document) query.set("target", caller.load.document);
+      if (document) query.set("target", document);
+      return cross(page, at, `${host}?${query}`, {});
     }
-    return cross(page, at, `${host}?${query}`, {});
+    // So do its act outcomes (review 3): `/actions` reads the session scope's document, as the
+    // call door sends it. On no document a Page acts on the host, so it sees only those acts.
+    const response = await cross(
+      page,
+      at,
+      `${host}?${query}`,
+      document ? { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(document) } : {},
+    );
+    if (document || !response.ok) return response;
+    const rows: unknown = await response.json();
+    return Response.json(Array.isArray(rows) ? rows.filter(onNoDocument) : rows);
   }
 
   const stalePageAct = (door: string) =>
@@ -1218,13 +1244,22 @@ export function createPagesHandler(
     }
     if (request.method !== "GET")
       return problem(405, `${request.method} has no meaning on a page file`);
+    // A top-level visit to any Page document lands on the Page's Place: a Page runs only framed
+    // in the app, so no link runs one of its files outside it (review 3 finding 2).
     if (
-      request.method === "GET" &&
       request.headers.get("sec-fetch-dest") === "document" &&
-      (rest.length === 0 || (rest.length === 1 && rest[0] === "index.html"))
+      (rest.length === 0 || extname(rest.at(-1) ?? "").toLowerCase() === ".html")
     )
       return pagePlace(slug, where.dir, url);
-    return file(slug, where.dir, where.key, rest.length ? rest : ["index.html"], url, caller);
+    return file(
+      slug,
+      where.dir,
+      where.key,
+      rest.length ? rest : ["index.html"],
+      url,
+      caller,
+      request.headers.get("sec-fetch-site") === "same-origin",
+    );
   }
 }
 

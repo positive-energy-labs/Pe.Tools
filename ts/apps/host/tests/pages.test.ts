@@ -581,6 +581,12 @@ describe("pages", () => {
      * A host with these Revits. Its `/actions` is the real decision: the minted context goes
      * through `callerOf` and `admitCrossing` at "/actions", as the identity gate and door 2 do.
      */
+    /** This Page's act outcomes on two documents and on none (the host). */
+    const receipts = [
+      { id: "on-a", target: { kind: "document", key: docA } },
+      { id: "on-b", target: { kind: "document", key: docB } },
+      { id: "on-host", target: { kind: "host" } },
+    ];
     async function host(sessions: LiveSession[]) {
       const forwarded: Forwarded[] = [];
       const live: PageLive = {
@@ -590,6 +596,16 @@ describe("pages", () => {
           const minted = callerOf({ kind: "local" }, headers);
           if (!("caller" in minted)) return Response.json(minted, { status: 403 });
           if (path === "/call") return Response.json({ caller: minted.caller });
+          // As `/actions` reads: the document is the session scope's, else every document.
+          if (path.startsWith("/actions?")) {
+            const named = headers["x-pe-document-key"];
+            const key = named === undefined ? undefined : decodeURIComponent(named);
+            return Response.json(
+              receipts.filter(
+                (row) => !key || (row.target.kind === "document" && row.target.key === key),
+              ),
+            );
+          }
           try {
             const basis = admitCrossing(
               minted.caller,
@@ -801,6 +817,23 @@ describe("pages", () => {
       });
       expect(response.status).toBe(202);
       expect(f.forwarded[0]!.body.target).toMatchObject({ kind: "document", key: docA });
+    });
+
+    // Review 3, unconfirmed 1: a Page loaded on A listed its acts on B. The load binds the document
+    // (ADR 0062 rule 3), so its act outcomes follow the load, as its call and act do.
+    it("a Page lists only its act outcomes on the document it was loaded on", async () => {
+      const f = await host([session("S1")]);
+      const listed = async (document: DocumentKey | null) => {
+        const loaded: Caller = {
+          kind: "page",
+          page: "page:@pages/todo",
+          load: { document, expiresAt: Date.now() + 60_000 },
+        };
+        const response = await asCaller(loaded, f.fetch)("/pages/todo/actions");
+        return ((await response.json()) as { id: string }[]).map((row) => row.id);
+      };
+      expect(await listed(docA)).toEqual(["on-a"]);
+      expect(await listed(null)).toEqual(["on-host"]);
     });
 
     it("/actions from a page's own browser is page.use-page-door; only the minted door crosses", async () => {

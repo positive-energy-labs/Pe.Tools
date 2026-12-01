@@ -108,6 +108,8 @@ afterAll(async () => {
   for (const dir of cleanup) await rm(dir, { recursive: true, force: true });
 });
 
+/** The app frame's navigation: from the app's own origin (review 3 finding 2). */
+const appFrame = { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" };
 test("every Page document is served sandboxed, so the browser gives it an opaque origin", async () => {
   const root = await mkdtemp(join(tmpdir(), "pe-page-person-"));
   cleanup.push(root);
@@ -126,7 +128,7 @@ test("every Page document is served sandboxed, so the browser gives it an opaque
     const response = await asCaller(
       human,
       handle,
-    )(new Request(`http://host${path}`, { headers: { "sec-fetch-dest": "iframe" } }));
+    )(new Request(`http://host${path}`, { headers: appFrame }));
     expect(response.status, path).toBe(200);
     const policy = response.headers.get("content-security-policy") ?? "";
     expect(policy, path).toMatch(/(^|;)\s*sandbox\b/);
@@ -138,10 +140,7 @@ test("every Page document is served sandboxed, so the browser gives it an opaque
   const loadOf = async (path: string) =>
     /<meta name="pe-page-load" content="([^"]+)">/.exec(
       await (
-        await asCaller(
-          human,
-          handle,
-        )(new Request(`http://host${path}`, { headers: { "sec-fetch-dest": "iframe" } }))
+        await asCaller(human, handle)(new Request(`http://host${path}`, { headers: appFrame }))
       ).text(),
     )?.[1];
   const [one, two] = [await loadOf("/pages/probe/?target=a"), await loadOf("/pages/probe/")];
