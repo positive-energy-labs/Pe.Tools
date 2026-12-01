@@ -1693,7 +1693,14 @@ test("Pea gives a visible browser to the person and resumes the same signed-in t
   };
   const send = async (prompt: string) => {
     await chat.clickAt(field);
-    await chat.type(prompt);
+    await chat.press("a", CTRL);
+    await chat.send("Input.insertText", { text: prompt });
+    await chat.until(
+      async () =>
+        (await chat.read<string>(`document.querySelector(${JSON.stringify(field)})?.value`)) ===
+        prompt,
+      "the composer contains the exact browser prompt",
+    );
     await chat.click(/^send$/i);
   };
   try {
@@ -1786,6 +1793,8 @@ test("Pea gives a visible browser to the person and resumes the same signed-in t
       await chat.until(async () => !(await current()), "the second window is closed");
       evidence.retainedSignIn = true;
 
+      await chat.open(new URL(seed.workUrl, base).href);
+      await reveal();
       await send(`fixture-browser stop ${login}`);
       await chat.waitText("Sign in in the browser window", 60_000);
       await chat.waitText('"refused":true', 60_000);

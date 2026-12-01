@@ -172,10 +172,7 @@ async function browserFixture(threadId, turn, mode, argument) {
     mode === "handoff"
       ? await step("browser_act", { action: "type", target: "#code", text: "fixture-invalid" })
       : undefined;
-  if (mode === "reopen") {
-    await step("browser_close");
-    return JSON.stringify({ opened, snapshot });
-  }
+  if (mode === "reopen") return JSON.stringify({ opened, snapshot });
   const takeover = await step("browser_takeover", { reason: "sign-in" });
   const refused = await step("browser_act", { action: "navigate", url: argument });
   return JSON.stringify({ browser, opened, snapshot, protectedField, takeover, refused });
