@@ -39,6 +39,14 @@ const instanceIdFor = (engine: Lane["engine"], route: InferenceRoute, revision?:
       .slice(0, 60)}`,
   );
 
+/** A gateway as people read it: its host, and its path when it has one, so two gateways on one
+ *  host never read alike ("gateway.example/team-a"). */
+const gatewayName = (gateway: string) => {
+  const url = new URL(gateway);
+  const path = url.pathname.replace(/\/+$/, "");
+  return `${url.host}${path}`;
+};
+
 export function laneRoute(
   engine: Lane["engine"],
   route: InferenceRoute,
@@ -46,7 +54,7 @@ export function laneRoute(
 ): LaneRoute {
   const { gateway, credential: pays } = route;
   const via = gateway
-    ? { kind: "gateway" as const, name: new URL(gateway).host }
+    ? { kind: "gateway" as const, name: gatewayName(gateway) }
     : { kind: "direct" as const };
   const name = engine === "codex" ? "Codex" : "Claude";
   const payer = {

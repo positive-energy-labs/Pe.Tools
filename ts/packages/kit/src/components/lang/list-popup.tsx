@@ -204,7 +204,7 @@ export function List<T>(props: ListProps<T>) {
           {...collection.rowProps(row.key)}
           lead={<Ellipsis aria-hidden />}
           label={
-            <span className="text-ink-2">{`${row.count} more ${row.group.toLowerCase()}`}</span>
+            <span className="text-ink-2">{`${row.count} more ${row.label.toLowerCase()}`}</span>
           }
         />
       );

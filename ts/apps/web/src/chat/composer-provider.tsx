@@ -157,6 +157,7 @@ export function ProviderControl({
         { started: true },
       );
   const list = laneListParts({
+    lanes,
     ...(isNew ? { startsHere } : {}),
     action: (entry) => <LaneRepair lane={entry} onNavigate={() => onOpenChange(false)} />,
   });

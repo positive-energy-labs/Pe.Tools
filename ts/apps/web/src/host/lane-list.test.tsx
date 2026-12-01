@@ -109,7 +109,51 @@ test("an engine that is not installed is one section with one fix, whatever its 
   ];
   const { hits } = laneHits(lanes);
   expect(hits.map(({ key }) => key)).toEqual(["engine:codex"]);
-  expect(laneListParts({}).groupOf(hits[0]!)).toBe("Codex");
+  const parts = laneListParts({ lanes });
+  expect(parts.groupLabelOf(parts.groupOf(hits[0]!)!)).toBe("Codex");
+});
+
+test("two gateways on one host are two sections, even when their titles read alike", () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+  const onGateway = (id: string, name: string, model: string): Lane => ({
+    id: LaneId.make(id),
+    engine: "codex",
+    pays: "gateway-key",
+    via: { kind: "gateway", name },
+    state: { is: "ready", models: [{ model, label: model }] },
+  });
+  const heads = () => [...document.querySelectorAll(".dl-row-head")].map((h) => h.textContent);
+  const draw = (lanes: Lane[]) =>
+    render(
+      <LaneList
+        aria-label="Ways to answer"
+        reading={{ state: "ready", observation: { lanes } }}
+        onChoose={() => {}}
+      />,
+    );
+  draw([
+    onGateway("team-a", "gateway.example/team-a", "a-model"),
+    onGateway("team-b", "gateway.example/team-b", "b-model"),
+  ]);
+  expect(heads()).toEqual([
+    "Codex · Gateway key through gateway.example/team-a",
+    "Codex · Gateway key through gateway.example/team-b",
+  ]);
+  cleanup();
+  // Grouping is by setup: two setups that read alike still keep their own models apart.
+  draw([
+    onGateway("one", "gateway.example", "a-model"),
+    onGateway("two", "gateway.example", "b-model"),
+  ]);
+  expect(heads()).toHaveLength(2);
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["a-model", "b-model"]);
 });
 
 test("switched-off sections are drawn only when the caller asks (Settings)", () => {

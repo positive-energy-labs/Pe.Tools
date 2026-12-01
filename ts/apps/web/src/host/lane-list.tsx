@@ -140,18 +140,27 @@ export function laneFold(
  *  names, each row, and the fold. `startsHere` carries the new-chats marker; `fold` shows that many
  *  rows of a section, then one "N more" row that opens the rest in place. */
 export function laneListParts({
+  lanes,
   startsHere,
   action,
   fold,
 }: {
+  lanes: readonly Lane[];
   startsHere?: LaneChoice | undefined;
   action?: LaneAction | undefined;
   fold?: number | undefined;
 }) {
   const marked = startsHere && choiceKey(startsHere);
   return {
+    // A section is keyed by its setup, never its title: two setups may read alike.
     groupOf: (hit: LaneHit) =>
-      hit.kind === "lane" && hit.engine ? engineName(hit.lane) : laneTitle(hit.lane),
+      hit.kind === "lane" && hit.engine ? `engine:${hit.lane.engine}` : hit.lane.id,
+    groupLabelOf: (group: string) => {
+      const lane = lanes.find(({ id }) => id === group);
+      return lane
+        ? laneTitle(lane)
+        : engineName({ engine: group.slice("engine:".length) as Lane["engine"] });
+    },
     detailOf: (hit: LaneHit) => laneTitle(hit.lane),
     groupCounts: false as const,
     ...(fold === undefined ? {} : { groupCap: fold }),
@@ -221,7 +230,7 @@ export function LaneList({
     <List<LaneHit>
       aria-label={label}
       items={hits}
-      {...laneListParts({ startsHere, action, fold: laneFold(hits, fold, startsHere) })}
+      {...laneListParts({ lanes, startsHere, action, fold: laneFold(hits, fold, startsHere) })}
       status={status}
       failure={FAILURE}
       select="single"
