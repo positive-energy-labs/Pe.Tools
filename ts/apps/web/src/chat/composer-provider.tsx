@@ -252,12 +252,12 @@ export function ProviderControl({
       triggerLabel={
         words
           ? `Choose a model, current ${selected!.label}${reasoning ? `, ${reasoning}` : ""}`
-          : "Choose a model"
+          : unchosen
       }
       title={
         selected && lane
           ? [laneTitle(lane), selected.label, reasoning].filter(Boolean).join(", ")
-          : "Choose a model"
+          : unchosen
       }
       trigger={
         <>
