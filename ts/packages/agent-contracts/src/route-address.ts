@@ -484,14 +484,8 @@ export function canonicalPlace(
   }
   const checked = placeFieldsSchema.safeParse(fields);
   if (!checked.success) return { ok: false, error: checked.error.issues[0]!.message };
-  if (place.document === null) {
-    const owned = documentFields(route).find((name) => Object.hasOwn(checked.data, name));
-    if (owned)
-      return {
-        ok: false,
-        error: `a ${route} Place whose '${owned}' belongs to a document names that document`,
-      };
-  }
+  // A Place on no document (a fixture's, or one not yet placed) may hold document-owned fields:
+  // the move that gives it a document resets them (`retarget-place`).
   return { ok: true, fields: checked.data };
 }
 

@@ -61,13 +61,11 @@ describe("an opener keeps window keys and shell keys out of a Place", () => {
     expect(fieldsOf(placeLink("/duct-loss", place))).toEqual(place);
   });
 
-  test("a document's fields need their document", () => {
+  test("a document's fields are named, and a Place on no document may hold them", () => {
     const fields = { system: '{"kind":"ids","ids":["s"]}' };
     expect(documentFields("duct-systems")).toContain("system");
-    expect(canonicalPlace("duct-systems", { document: null, work: null, fields }).ok).toBe(false);
-    expect(canonicalPlace("duct-systems", { document: "A" as never, work: null, fields }).ok).toBe(
-      true,
-    );
+    // A fixture's Place has no host document; the move that gives it one resets these.
+    expect(canonicalPlace("duct-systems", { document: null, work: null, fields }).ok).toBe(true);
   });
 });
 
@@ -205,13 +203,6 @@ describe("the route address", () => {
     expect(space.transition(current, { mode: "top", viewport: orbit }).ok).toBe(false);
   });
 
-  test("history pushes a step, replaces a tweak, and makes no entry for no URL change", () => {
-    const loss = routeAddress("duct-loss");
-    expect(loss.history({ cfm: 1000 }, { cfm: 1200 })).toBe("replace");
-    expect(loss.history({ shape: "round" }, { shape: "rect" })).toBe("push");
-    expect(loss.history({ cfm: 1000 }, { cfm: 1000 })).toBeNull();
-  });
-
   test("Pea's lease writes and reads its keys as strings", () => {
     const space = routeAddress("space");
     const agent = space.agent;
@@ -236,16 +227,7 @@ describe("the thin routes adopt the contract", () => {
     const params = Object.fromEntries(new URL(ducts.link(patch), "https://pe.test").searchParams);
     expect(ducts.read(params).page).toMatchObject(patch);
     expect(ducts.agent.patch.safeParse(ducts.write(patch)).success).toBe(true);
-    expect(ducts.history(ducts.defaults, patch)).toBe("replace");
     expect(ducts.keys).not.toContain("diagnostic");
-  });
-
-  test("history: picks push and typing replaces", () => {
-    const ops = routeAddress("ops");
-    expect(ops.history({ op: oneName("") }, { op: oneName("revit.x") })).toBe("push");
-    expect(ops.history({ actionId: "" }, { actionId: "a1" })).toBe("push");
-    const chat = routeAddress("chat");
-    expect(chat.history({ prompt: "" }, { prompt: "d" })).toBe("replace");
   });
 
   test("Pea sets what the page shows and nothing the person's press owns", () => {

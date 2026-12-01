@@ -101,20 +101,24 @@ test("review 5 finding 3: an opener names only a document the roster holds", asy
   expect(rows(shell)).toEqual([]);
 });
 
-test("a Place whose fields belong to a document names it (ruling B)", async () => {
+test("a Place on no document keeps its fields until a move gives it one", async () => {
   const { shell } = host();
   await shell.ingest(roster([A]));
-  expect(
-    act(shell, {
-      kind: "open-place",
-      id: P,
-      route: "duct-systems",
-      document: null,
-      work: null,
-      fields: { system: system("S1") },
-      at,
-    }),
-  ).toMatchObject({ kind: "refused", reason: "invalid-place-link" });
+  // A fixture's Place has no host document; its document-owned fields are still its own.
+  act(shell, {
+    kind: "open-place",
+    id: P,
+    route: "duct-systems",
+    document: null,
+    work: null,
+    fields: { system: system("S1"), contextRadiusFt: "15" },
+    at,
+  });
+  expect(rows(shell)[0]!.fields).toEqual({ system: system("S1"), contextRadiusFt: "15" });
+  expect(patch(shell, null, 0, { system: system("S2") })).toMatchObject({ kind: "place-saved" });
+  // The move onto A resets what a document owns.
+  act(shell, { kind: "retarget-place", id: P, document: A, at });
+  expect(rows(shell)[0]).toMatchObject({ document: A, fields: { contextRadiusFt: "15" } });
 });
 
 test("a patch changes only the named fields, on the document the person saw", async () => {
