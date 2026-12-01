@@ -7,7 +7,7 @@ import * as Ownership from "../src/host-ownership.ts";
 import * as CodexSetup from "../src/engine/codex-setup.ts";
 import { openHostEngine } from "../src/engine/production.ts";
 import { execFile } from "node:child_process";
-import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -718,7 +718,14 @@ effectTest(
         let sidecar: Effect.Success<ReturnType<typeof startSidecar>> | undefined;
         const open = vi.spyOn(Engine, "openEngine").mockImplementation((options) =>
           Effect.gen(function* () {
-            const started = yield* startSidecar(options.baseDir, { ...options.env, ...env });
+            const started = yield* startSidecar(options.baseDir, {
+              ...options.env,
+              ...env,
+              // Discovery can start an installed Claude CLI even though the sends use fake Codex.
+              ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
+              CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+              OPENAI_BASE_URL: "http://127.0.0.1:1",
+            });
             sidecar = started;
             const rpc = yield* connectT3(started);
             yield* rpc.settings
@@ -1101,12 +1108,100 @@ effectTest(
           key: fingerprint(secondCredential),
         });
         expect((yield* engine.readSession(personalChat.session)).runs).toHaveLength(2);
-        const sendLines = logs.lines
-          .flatMap(({ message }) => message)
-          .filter(
-            (line): line is string =>
-              typeof line === "string" && line.startsWith('Pea {"event":"send",'),
-          );
+        const receipt = join(machine.state, "secrets", "inference-codex-personal-key.json");
+        const recorded = yield* Effect.tryPromise(() => readFile(receipt, "utf8"));
+        const currentFingerprint = () =>
+          door
+            .read()
+            .pipe(
+              Effect.map(
+                (state) => state.providers?.find((row) => row.id === secondKey.id)?.keyFingerprint,
+              ),
+            );
+        yield* Effect.tryPromise(() => unlink(receipt));
+        expect(yield* currentFingerprint()).toBe("unknown");
+        yield* Effect.tryPromise(() =>
+          writeFile(receipt, JSON.stringify({ ...JSON.parse(recorded), seedId: "old-seed" })),
+        );
+        expect(yield* currentFingerprint()).toBe("unknown");
+        yield* Effect.tryPromise(() => writeFile(receipt, recorded));
+        expect(yield* currentFingerprint()).toMatch(/^[0-9a-f]{16}$/);
+        const replacementView = yield* completed(replacement.session);
+        const { sqlite } = readEvidence(replacementView);
+        const swapped = crypto.randomUUID();
+        const setFixtureKey = (sensitive: boolean) =>
+          rpc.settings.updateSettings({
+            patch: {},
+            providerInstanceMutation: {
+              operation: "upsert",
+              instanceId: secondKey.id,
+              instance: {
+                driver: "codex",
+                enabled: true,
+                config: settingsConfig,
+                environment: [
+                  { name: "CODEX_SQLITE_HOME", value: sqlite },
+                  { name: "OPENAI_API_KEY", value: swapped, sensitive },
+                ],
+              },
+            },
+          });
+        const savedInstances = settings(yield* rpc.settings.getSettings()).providerInstances;
+        const settingsConfig = savedInstances[secondKey.id]?.config;
+        yield* setFixtureKey(true);
+        const secretSlot = join(
+          machine.state,
+          "t3",
+          "userdata",
+          "secrets",
+          `provider-env-${Buffer.from(secondKey.id).toString("base64url")}-${Buffer.from("OPENAI_API_KEY").toString("base64url")}.bin`,
+        );
+        expect(yield* Effect.tryPromise(() => readFile(secretSlot, "utf8"))).toBe(swapped);
+        expect(yield* currentFingerprint()).toBe("unknown");
+        const swappedSend = yield* engine.handle.send({
+          ...draft("lane-evidence"),
+          session: replacement.session,
+        });
+        if (!swappedSend.ok || !swappedSend.value.run)
+          throw Error("The swapped-key send did not start");
+        const readSendLines = () =>
+          logs.lines
+            .flatMap(({ message }) => message)
+            .filter(
+              (line): line is string =>
+                typeof line === "string" && line.startsWith('Pea {"event":"send",'),
+            );
+        const readSendRecords = () => readSendLines().map((line) => JSON.parse(line.slice(4)));
+        const swappedRun = swappedSend.value.run.turn;
+        const swapRecord = yield* Effect.sync(() =>
+          readSendRecords().find((row) => row.runId === swappedRun),
+        ).pipe(
+          Effect.repeat({
+            until: (row) => row !== undefined,
+            schedule: Schedule.spaced("20 millis"),
+          }),
+          Effect.timeout("5 seconds"),
+        );
+        expect(swapRecord).toMatchObject({
+          payer: "personal-key",
+          credentialSource: "unknown",
+          keyFingerprint: "unknown",
+          keyFingerprintEvidence: "unknown",
+        });
+        yield* completed(swappedSend.value.session);
+        yield* setFixtureKey(false);
+        expect(
+          settings(yield* rpc.settings.getSettings()).providerInstances[secondKey.id]?.environment,
+        ).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ name: "OPENAI_API_KEY", value: swapped }),
+          ]),
+        );
+        const masked = (yield* door.read()).providers?.find((row) => row.id === secondKey.id);
+        expect(masked?.environment).toContainEqual({ name: "OPENAI_API_KEY", secret: true });
+        expect(masked?.keyFingerprint).toBe("unknown");
+        expect(JSON.stringify(masked)).not.toContain(swapped);
+        const sendLines = readSendLines();
         expect(sendLines.map((line) => JSON.parse(line.slice(4)))).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
@@ -1152,7 +1247,7 @@ effectTest(
       ),
     );
   },
-  150_000,
+  240_000,
 );
 
 const request = (body: unknown) =>

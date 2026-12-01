@@ -19,34 +19,66 @@ const quotedCredentials =
   /("[\w-]*(?:key|token|secret|password|credential)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi;
 type LogValue = string | number | boolean | null | undefined;
 
-export function configuredPayer(entry: LaneRoute | undefined) {
-  if (!entry) return {};
-  const {
-    lane: { engine, pays },
-    route: { gateway },
-    keyFingerprint,
-  } = entry;
+export const safeKeyFingerprint = (value: string | undefined) =>
+  value && /^[0-9a-f]{16}$/i.test(value) ? value.toLowerCase() : "unknown";
+
+export function configuredPayer(
+  entry: LaneRoute | undefined,
+  observation: {
+    fingerprint?: string;
+    endpointWritten?: boolean;
+    gatewayCredentialWritten?: boolean;
+    endpointOverride?: boolean;
+  } = {},
+) {
+  const engine = entry?.lane.engine;
+  const pays = entry?.lane.pays ?? "unknown";
+  const gateway = entry?.route.gateway;
+  const keyFingerprint = safeKeyFingerprint(observation.fingerprint);
+  const engineDefault =
+    entry &&
+    !gateway &&
+    !observation.endpointOverride &&
+    (engine === "claude" || pays === "subscription");
   const endpointHost = gateway
-    ? URL.parse(gateway)?.host
+    ? (URL.parse(gateway)?.host ?? "unknown")
     : engine === "claude"
       ? "api.anthropic.com"
       : pays === "subscription"
         ? "chatgpt.com"
-        : "api.openai.com";
+        : entry
+          ? "api.openai.com"
+          : "unknown";
+  const credentialSource =
+    pays === "subscription"
+      ? "native-sign-in"
+      : pays === "gateway-key" && observation.gatewayCredentialWritten
+        ? engine === "claude"
+          ? "gateway-placeholder"
+          : "none"
+        : engine && keyFingerprint !== "unknown"
+          ? laneKeyName[engine]
+          : "unknown";
   return {
-    credentialEvidence: "host-configured",
     requestedPayer: pays,
+    requestedPayerEvidence: entry ? "setup-label" : "unknown",
     payer: gateway ? "gateway-decides" : pays,
-    credentialSource:
-      pays === "subscription"
-        ? "native-sign-in"
-        : pays === "gateway-key"
-          ? engine === "claude"
-            ? "gateway-placeholder"
-            : "none"
-          : laneKeyName[engine],
-    endpointHost,
+    payerEvidence: entry ? (gateway ? "gateway-route" : "setup-label") : "unknown",
+    credentialSource,
+    credentialEvidence:
+      credentialSource === "unknown"
+        ? "unknown"
+        : pays === "subscription"
+          ? "engine-default"
+          : "host-configured",
+    endpointHost: engineDefault || observation.endpointWritten ? endpointHost : "unknown",
+    endpointEvidence: engineDefault
+      ? "engine-default"
+      : observation.endpointWritten
+        ? "host-configured"
+        : "unknown",
     keyFingerprint,
+    keyFingerprintEvidence: keyFingerprint === "unknown" ? "unknown" : "host-configured",
   };
 }
 

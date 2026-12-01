@@ -23,7 +23,7 @@ import {
   type GatewayReading,
 } from "./gateway-models.ts";
 import { withNativeCodexAuth } from "./provider-wire.ts";
-import { gatewayReference } from "./diagnostic.ts";
+import { configuredPayer, gatewayReference } from "./diagnostic.ts";
 import { openKeyFingerprint } from "./inference-secrets.ts";
 
 const providerSettings = Schema.Struct({
@@ -110,9 +110,6 @@ const personalLanesKind = stateKind({
   schema: z.object({
     codex: z.string().uuid().optional(),
     claude: z.string().uuid().optional(),
-    fingerprints: z
-      .object({ codex: z.string().optional(), claude: z.string().optional() })
-      .optional(),
   }),
   place: () => "Personal inference key references",
   segments: () => ["agent-personal-lanes.json"],
@@ -138,6 +135,19 @@ const instanceEnvironment = Schema.decodeUnknownOption(
     }),
   ),
 );
+const fingerprintReceipt = Schema.Struct({
+  setupId: Schema.String,
+  seedId: Schema.String,
+  digest: Schema.String,
+});
+const decodeFingerprintReceipt = Schema.decodeUnknownOption(
+  Schema.fromJsonString(fingerprintReceipt),
+);
+const fingerprintKind = stateKind<typeof fingerprintReceipt.Type, [string]>({
+  schema: z.custom<typeof fingerprintReceipt.Type>(Schema.is(fingerprintReceipt)),
+  place: () => "Inference key fingerprint",
+  segments: (engine: string) => ["secrets", `inference-${engine}-personal-key.json`],
+});
 
 export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   hostBaseUrl: string,
@@ -191,11 +201,96 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     Effect.timeout("10 seconds"),
     Effect.orElseSucceed(() => undefined),
   );
+  const keyFingerprint = Effect.fn("InferencePolicy.readKeyFingerprint")(
+    function* (entry: LaneRoute, environment: unknown) {
+      const {
+        lane: { engine, pays },
+        instanceId,
+      } = entry;
+      if (!fingerprint || (pays !== "firm-key" && pays !== "personal-key")) return;
+      const name = laneKeyName[engine];
+      const rows = Option.getOrUndefined(instanceEnvironment(environment))?.filter(
+        (row) => row.name.toUpperCase() === name,
+      );
+      const row = rows?.length === 1 ? rows[0] : undefined;
+      if (row?.name !== name || !row.valueRedacted || row.value) return;
+      if (!(yield* fingerprint.isCurrent)) return;
+      // T3 v0.1.13 supplies this slot to its adapter and masks it in Settings. This
+      // corroborates the host's key, with no claim about a reused engine process.
+      const slot = `provider-env-${Buffer.from(instanceId).toString("base64url")}-${Buffer.from(name).toString("base64url")}.bin`;
+      const key = yield* fs.readFileString(join(baseDir, "userdata", "secrets", slot));
+      if (!key) return;
+      const digest = fingerprint.digest(key);
+      if (pays === "firm-key") {
+        const current = resolveKey(
+          undefined,
+          engine === "codex" ? "openai.api-key" : "anthropic.api-key",
+          machine,
+        );
+        if ("value" in current && fingerprint.digest(current.value) === digest)
+          return digest.slice(0, 16);
+        return;
+      }
+      const receipt = Option.getOrUndefined(
+        decodeFingerprintReceipt(
+          yield* fs.readFileString(fingerprintKind.in(machine, engine).path),
+        ),
+      );
+      if (
+        receipt?.setupId === instanceId &&
+        receipt.seedId === fingerprint.seedId &&
+        receipt.digest === digest
+      )
+        return digest.slice(0, 16);
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.orElseSucceed(() => undefined),
+        Effect.catchDefect(() => Effect.succeed(undefined)),
+      ),
+  );
   const engine = yield* openEngine({
     baseDir,
     lanes: [],
     retiredLanes: descriptions,
     diagnosticSecrets: () => diagnosticSecrets,
+    payerRecord: (entry, settings) =>
+      settings.getSettings().pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(providerSettings)),
+        Effect.flatMap(({ providerInstances }) =>
+          Effect.gen(function* () {
+            const saved = providerInstances[entry.instanceId];
+            const { lane, route } = entry;
+            const env = Option.getOrUndefined(instanceEnvironment(saved?.environment)) ?? [];
+            const setting = (name: string, value: string) =>
+              env.filter((row) => row.name.toUpperCase() === name).length === 1 &&
+              env.some((row) => row.name === name && row.value === value);
+            const endpointWritten =
+              lane.engine === "codex"
+                ? Boolean(route.gateway || lane.pays !== "subscription") &&
+                  asObject(saved?.config).launchArgs === codexLaneArgs(route)
+                : !!route.gateway && setting("ANTHROPIC_BASE_URL", route.gateway);
+            return configuredPayer(entry, {
+              fingerprint: yield* keyFingerprint(entry, saved?.environment),
+              endpointWritten,
+              endpointOverride:
+                !route.gateway &&
+                env.some(
+                  (row) =>
+                    row.name.toUpperCase() ===
+                    (lane.engine === "codex" ? "OPENAI_BASE_URL" : "ANTHROPIC_BASE_URL"),
+                ),
+              gatewayCredentialWritten:
+                lane.engine === "codex"
+                  ? endpointWritten &&
+                    !env.some((row) => row.name.toUpperCase() === "OPENAI_API_KEY")
+                  : setting("ANTHROPIC_AUTH_TOKEN", "x"),
+            });
+          }),
+        ),
+        Effect.timeout("2 seconds"),
+        Effect.orElseSucceed(() => configuredPayer(entry)),
+      ),
     ...(savedDefault.kind === "ok" ? { defaultChoice: savedDefault.value } : {}),
     saveDefault: (choice) =>
       Effect.try({
@@ -304,6 +399,17 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
             ]
           : (saved.environment ?? []),
     });
+    if (lane.pays === "personal-key" && key && fingerprint)
+      yield* Effect.try(() =>
+        writeState(
+          fingerprintKind.in(machine, lane.engine),
+          JSON.stringify({
+            setupId: instanceId,
+            seedId: fingerprint.seedId,
+            digest: fingerprint.digest(key),
+          }),
+        ),
+      ).pipe(Effect.ignore);
     if (!saved)
       yield* (
         engine.providers.diagnostics?.event("setup-lifecycle", {
@@ -404,7 +510,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
           ({ name, value, valueRedacted }) =>
             name === laneKeyName[kind] && (value || valueRedacted),
         )
-          ? { ...entry, keyFingerprint: personal.fingerprints?.[kind] }
+          ? entry
           : laneRoute(kind, { gateway: "", credential: "personal-key" });
       }),
       ...gatewayLanes.filter(
@@ -426,7 +532,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
           firmKeys.set(entry.instanceId, value);
           diagnosticSecrets.add(value);
         }
-        return { ...entry, keyFingerprint: value && fingerprint?.(value) };
+        return entry;
       }),
       ...gatewayLanes.filter(({ route }) => route.gateway !== preferred),
     ];
@@ -539,11 +645,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     if (replacement && value) {
       yield* configure(replacement, undefined, value);
     }
-    const next = {
-      ...personal,
-      [kind]: revision,
-      fingerprints: { ...personal.fingerprints, [kind]: value && fingerprint?.(value) },
-    };
+    const next = { ...personal, [kind]: revision };
     yield* Effect.try({
       try: () => writeState(personalLanes, JSON.stringify(next)),
       catch: () => new InferencePolicyFailure({ operation: "write" }),
@@ -568,6 +670,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
             policy.setGateway(value).pipe(Effect.andThen(reconcileLanes())),
           ),
         setKey,
+        keyFingerprint,
       },
     },
   };

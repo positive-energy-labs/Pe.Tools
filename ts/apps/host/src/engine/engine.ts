@@ -66,6 +66,10 @@ export interface EngineOptions {
   readonly lanes: AppliedLanes;
   readonly retiredLanes?: readonly LaneIdentity[];
   readonly diagnosticSecrets?: () => Iterable<string>;
+  readonly payerRecord?: (
+    entry: LaneRoute,
+    settings: Effect.Success<ReturnType<typeof connectT3>>["settings"],
+  ) => Effect.Effect<ReturnType<typeof configuredPayer>>;
   readonly recordFrame?: (frame: string) => void;
   readonly bindRuns?: (feed: RunBindingFeed) => Effect.Effect<
     {
@@ -1139,7 +1143,22 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     return ok({ session, ...(runId ? { run: { thread: session, turn: runId } } : {}) });
   };
 
-  type SendFacts = { setupId?: string; model?: string; cause?: string; entry?: LaneRoute };
+  type SendFacts = {
+    setupId?: string;
+    model?: string;
+    cause?: string;
+    entry?: LaneRoute;
+    payer?: Fiber.Fiber<ReturnType<typeof configuredPayer>>;
+  };
+  const observePayer = (facts: SendFacts, entry: LaneRoute) => {
+    facts.entry = entry;
+    if (options.payerRecord)
+      facts.payer = observe(
+        options
+          .payerRecord(entry, rpc.settings)
+          .pipe(Effect.catchDefect(() => Effect.succeed(configuredPayer(entry)))),
+      );
+  };
   const send = Effect.fn("T3Engine.send")(function* (input: Parameters<AgentHandle["send"]>[0]) {
     const commandId = stableId("send", input.session ?? "", input.draftRevision);
     const messageId = stableId("message", commandId);
@@ -1147,18 +1166,21 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const facts: SendFacts = {
       setupId: input.model?.lane,
       model: input.model?.model,
-      entry: byLane(input.model?.lane),
+      entry: input.session === undefined ? byLane(input.model?.lane) : undefined,
     };
-    const report = (outcome: Outcome<{ session: SessionRef; run?: RunRef }>) =>
-      diagnostics.event("send", {
-        sessionId: session,
-        messageId,
-        setupId: facts.setupId,
-        model: facts.model,
-        outcome: outcome.ok ? "accepted" : "refused",
-        runId: outcome.ok ? outcome.value.run?.turn : undefined,
-        cause: facts.cause ?? (outcome.ok ? undefined : outcome.refusal),
-        ...configuredPayer(facts.entry),
+    const report = (outcome?: Outcome<{ session: SessionRef; run?: RunRef }>) =>
+      Effect.gen(function* () {
+        const record = facts.payer ? yield* Fiber.join(facts.payer) : configuredPayer(facts.entry);
+        yield* diagnostics.event("send", {
+          sessionId: session,
+          messageId,
+          setupId: facts.setupId,
+          model: facts.model,
+          outcome: outcome ? (outcome.ok ? "accepted" : "refused") : "interrupted",
+          runId: outcome?.ok ? outcome.value.run?.turn : undefined,
+          cause: facts.cause ?? (outcome?.ok === false ? outcome.refusal : undefined),
+          ...record,
+        });
       });
     if (!input.draftRevision.trim()) {
       const outcome = refuse("stale", "A draft revision is required");
@@ -1170,16 +1192,9 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     if (admitted) sends.add(session);
     return yield* act(sendTurn(input, commandId, messageId, session, admitted, facts)).pipe(
       Effect.onExit((exit) =>
-        exit._tag === "Success"
-          ? report(exit.value)
-          : diagnostics.event("send", {
-              sessionId: session,
-              messageId,
-              setupId: facts.setupId,
-              model: facts.model,
-              outcome: "interrupted",
-              ...configuredPayer(facts.entry),
-            }),
+        Effect.sync(() => {
+          observe(report(exit._tag === "Success" ? exit.value : undefined));
+        }),
       ),
       Effect.ensuring(
         Effect.sync(() => {
@@ -1285,6 +1300,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       const initialMessage = yield* wireJson(message);
       const final = yield* stillReady;
       if (final.problem) return decline("refused", final.problem, final.cause);
+      observePayer(facts, entry);
       const launched = yield* rpc["orchestration.launchThread"]({
         commandId,
         threadId: session,
@@ -1319,6 +1335,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         threadId: session,
         modelSelection: modelSelection(entry, choice),
       });
+    observePayer(facts, entry);
     yield* dispatch(command);
     yield* watchSend(session, messageId, entry, life, model, order);
     return sent(session, messageId, yield* view(session));

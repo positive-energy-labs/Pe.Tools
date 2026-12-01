@@ -1,13 +1,58 @@
 import { laneNeedAct } from "@pe/agent-contracts/pea-session";
 import { expect, test } from "vite-plus/test";
 import { creditRefusal, laneRoute, laneState, refusedLane } from "../src/engine/lanes.ts";
-import { makeEngineDiagnostics } from "../src/engine/diagnostic.ts";
+import {
+  configuredPayer,
+  makeEngineDiagnostics,
+  safeKeyFingerprint,
+} from "../src/engine/diagnostic.ts";
 import { fixtureLanes } from "./fixtures/t3-engine/provider.ts";
-import { Effect, Logger } from "effect";
+import { Effect, FileSystem, Logger } from "effect";
+import { NodeServices } from "@effect/platform-node";
+import { stateTree } from "@pe/host-contracts/service-identity";
+import { openKeyFingerprint } from "../src/engine/inference-secrets.ts";
+import { join } from "node:path";
 import { effectTest } from "./effect-test.ts";
 
 const [codex, claude] = fixtureLanes;
 const personal = laneRoute("codex", { gateway: "", credential: "personal-key" }, "key-one");
+
+test("payer records distinguish unknown credentials from assumed destinations", () => {
+  expect(configuredPayer(personal)).toMatchObject({
+    credentialSource: "unknown",
+    keyFingerprint: "unknown",
+    endpointHost: "unknown",
+  });
+  expect(configuredPayer(codex)).toMatchObject({
+    endpointHost: "chatgpt.com",
+    endpointEvidence: "engine-default",
+  });
+  expect(configuredPayer(claude)).toMatchObject({
+    endpointHost: "api.anthropic.com",
+    endpointEvidence: "engine-default",
+  });
+  expect(safeKeyFingerprint("sk-fake-malformed")).toBe("unknown");
+});
+
+effectTest("a malformed fingerprint seed regenerates while an unreadable one stays untouched", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const machine = stateTree(yield* fs.makeTempDirectoryScoped());
+    const path = join(machine.state, "secrets", "inference.json");
+    const first = yield* openKeyFingerprint(machine);
+    expect(yield* first.isCurrent).toBe(true);
+    yield* fs.writeFileString(path, "{invalid JSON");
+    const replacement = yield* openKeyFingerprint(machine);
+    expect(replacement.seedId).not.toBe(first.seedId);
+    expect(yield* first.isCurrent).toBe(false);
+    expect(yield* replacement.isCurrent).toBe(true);
+    yield* fs.remove(path);
+    yield* fs.makeDirectory(path);
+    expect(yield* replacement.isCurrent).toBe(false);
+    expect((yield* Effect.result(openKeyFingerprint(machine)))._tag).toBe("Failure");
+    expect((yield* fs.stat(path)).type).toBe("Directory");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
 
 test("diagnostic logs redact a known credential in plain, JSON and URL form", () => {
   const marker = ["test canary", "+", '"quoted"'].join("");

@@ -1,8 +1,8 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { Effect, Schema } from "effect";
+import { Effect, FileSystem, Option, Schema } from "effect";
 import { z } from "zod";
-import { read, stateKind, writeState, type StateRoot } from "@pe/host-contracts/kinds";
+import { stateKind, writeState, type StateRoot } from "@pe/host-contracts/kinds";
 import { runHostChild } from "@pe/host-internal/host-child";
 
 const secretFile = stateKind({
@@ -15,7 +15,7 @@ const contents = Schema.Struct({
 });
 class InferenceSecretFailure extends Schema.TaggedError<InferenceSecretFailure>()(
   "InferenceSecretFailure",
-  { operation: Schema.Literals(["read", "write", "protect", "unprotect"]) },
+  { operation: Schema.Literals(["write", "protect", "unprotect"]) },
 ) {}
 
 // The HMAC seed is DPAPI-protected on Windows. On other
@@ -55,26 +55,38 @@ export const openKeyFingerprint = Effect.fn("InferenceSecrets.open")(function* (
   machine: StateRoot,
 ) {
   const file = secretFile.in(machine);
-  const saved = yield* Effect.sync(() => read(file));
-  const persist = Effect.fn("InferenceSecrets.persist")(function* (next: typeof contents.Type) {
-    const protectedText = yield* transform("protect", JSON.stringify(next));
+  const fs = yield* FileSystem.FileSystem;
+  let bytes = yield* fs
+    .readFileString(file.path)
+    .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
+  const saved =
+    bytes === undefined
+      ? undefined
+      : Option.getOrUndefined(
+          Schema.decodeUnknownOption(Schema.fromJsonString(Schema.NonEmptyString))(bytes),
+        );
+  const plain = saved === undefined ? undefined : yield* transform("unprotect", saved);
+  let state = Option.getOrUndefined(
+    Schema.decodeUnknownOption(Schema.fromJsonString(contents))(plain),
+  );
+  if (!state) {
+    state = { seed: randomBytes(32).toString("hex") };
+    const encoded = JSON.stringify(yield* transform("protect", JSON.stringify(state)));
     yield* Effect.try({
-      try: () => writeState(file, JSON.stringify(protectedText)),
+      try: () => writeState(file, encoded),
       catch: () => new InferenceSecretFailure({ operation: "write" }),
     });
-  });
-  let state: typeof contents.Type;
-  if (saved.kind === "ok") {
-    const plain = yield* transform("unprotect", saved.value);
-    state = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(contents))(plain).pipe(
-      Effect.mapError(() => new InferenceSecretFailure({ operation: "read" })),
-    );
-  } else if (saved.kind === "missing") {
-    state = { seed: randomBytes(32).toString("hex") };
-    yield* persist(state);
-  } else return yield* new InferenceSecretFailure({ operation: "read" });
+    bytes = encoded;
+  }
 
   const seed = Buffer.from(state.seed, "hex");
-  // First 16 hex digits of HMAC-SHA256 over the UTF-8 key with a per-install secret.
-  return (key: string) => createHmac("sha256", seed).update(key, "utf8").digest("hex").slice(0, 16);
+  return {
+    isCurrent: fs.readFileString(file.path).pipe(
+      Effect.map((current) => current === bytes),
+      Effect.orElseSucceed(() => false),
+    ),
+    seedId: createHmac("sha256", seed).update("Pea inference fingerprint seed").digest("hex"),
+    // Compare the whole HMAC-SHA256 of the UTF-8 key. Logs and Settings show 16 hex digits.
+    digest: (key: string) => createHmac("sha256", seed).update(key, "utf8").digest("hex"),
+  };
 });

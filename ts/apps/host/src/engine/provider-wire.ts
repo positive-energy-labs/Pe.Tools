@@ -135,6 +135,10 @@ export interface ProviderRuntime {
     readonly gateway: () => Effect.Effect<{ override: string; firm: string }, unknown>;
     readonly setGateway: (value: string) => Effect.Effect<void, unknown>;
     readonly setKey: (lane: LaneRoute, key?: string) => Effect.Effect<void, unknown>;
+    readonly keyFingerprint?: (
+      lane: LaneRoute,
+      environment: unknown,
+    ) => Effect.Effect<string | undefined>;
   };
   list(): Effect.Effect<readonly RuntimeProvider[], unknown>;
   installation(id: string): Effect.Effect<ProviderInstallation | undefined, unknown>;

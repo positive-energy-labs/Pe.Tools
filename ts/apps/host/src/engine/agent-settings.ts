@@ -11,7 +11,7 @@ import { laneKeyName } from "../t3-provider-homes.ts";
 import generated from "./agent-settings.generated.json" with { type: "json" };
 import { makeGatewayModelReader, type GatewayModelReader } from "./gateway-models.ts";
 import type { ProviderRuntime } from "./provider-wire.ts";
-import { engineDiagnostics } from "./diagnostic.ts";
+import { engineDiagnostics, safeKeyFingerprint } from "./diagnostic.ts";
 
 const instance = Schema.StructWithRest(
   Schema.Struct({
@@ -190,8 +190,9 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
       );
       const projected = yield* Effect.forEach(
         port.lanes?.() ?? [],
-        ({ instanceId: id, setupInstanceId: setupId, lane, route, missingKey, keyFingerprint }) =>
+        (entry) =>
           Effect.gen(function* () {
+            const { instanceId: id, setupInstanceId: setupId, lane, route, missingKey } = entry;
             const driver = lane.engine === "codex" ? "codex" : "claudeAgent";
             const directStatus = providers.find((row) => row.instanceId === setupId);
             const actual = providers.find((row) => row.instanceId === id);
@@ -199,6 +200,15 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
             const saved = Object.hasOwn(current.providerInstances, id)
               ? current.providerInstances[id]
               : undefined;
+            const keyFingerprint =
+              lane.pays === "firm-key" || lane.pays === "personal-key"
+                ? safeKeyFingerprint(
+                    yield* (
+                      port.inference?.keyFingerprint?.(entry, saved?.environment) ??
+                        Effect.succeed(undefined)
+                    ),
+                  )
+                : undefined;
             const definition = spec.drivers.find((row) => row.driver === driver);
             const label = definition?.label ?? driver;
             const enabled = saved?.enabled ?? actual?.enabled ?? false;
@@ -307,11 +317,16 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
                 : port.inference
                   ? (saved?.environment ?? []).filter(
                       ({ name }) =>
-                        lane.pays === "personal-key" && name === laneKeyName[lane.engine],
+                        lane.pays === "personal-key" &&
+                        name.toUpperCase() === laneKeyName[lane.engine],
                     )
                   : (saved?.environment ?? [])
               ).map(({ name, value, sensitive, valueRedacted, secret }) =>
-                sensitive || valueRedacted || secret
+                sensitive ||
+                valueRedacted ||
+                secret ||
+                name.toUpperCase() === laneKeyName.codex ||
+                name.toUpperCase() === laneKeyName.claude
                   ? { name, secret: true }
                   : { name, secret: false, value: value ?? "" },
               ),
