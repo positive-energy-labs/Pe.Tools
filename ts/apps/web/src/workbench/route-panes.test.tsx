@@ -1136,20 +1136,21 @@ test.each(["revit-pane", "web"])(
     surfaceHost.surface = surface;
     surfaceHost.paneSession = "S";
     const source = { ...tabA, fields: { ...tabA.fields, contextRadiusFt: "15" } };
-    const read = (active: DocumentKey): BridgeSessionsListData["sessions"] =>
-      [
-        {
-          sessionId: "S",
-          connected: true,
-          openDocuments: [tabA.document!, tabB.document!].map((key) => ({
-            key,
-            openId: key,
-            title: key,
-            isFamilyDocument: false,
-            isActive: key === active,
-          })),
-        },
-      ] as BridgeSessionsListData["sessions"];
+    const read = (active: DocumentKey): BridgeSessionsListData["sessions"] => [
+      {
+        sessionId: "S",
+        connected: true,
+        openDocumentCount: 2,
+        openDocuments: [tabA.document!, tabB.document!].map((key) => ({
+          key,
+          openId: key,
+          title: key,
+          isFamilyDocument: false,
+          isActive: key === active,
+          projectHome: null,
+        })),
+      },
+    ];
     inventory.sessions = read(tabA.document!);
     await seedPlaces([source]);
     const router = await mount(`/duct-systems?place=${tabA.id}`);
