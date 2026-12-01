@@ -2,6 +2,7 @@ import { Cause, Effect, Schema } from "effect";
 import type { SessionEngine } from "./engine.ts";
 import { makeGatewayModelReader } from "./gateway-models.ts";
 import { openHostEngine } from "./production.ts";
+import { engineDiagnostics } from "./diagnostic.ts";
 
 export type SessionEnginePort = Pick<
   SessionEngine,
@@ -82,10 +83,38 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
 
   const engine: SessionEnginePort = {
     handle: {
-      send: (input) => dispatch((owner) => owner.handle.send(input)),
+      send: (input) =>
+        Effect.suspend(() =>
+          ready
+            ? ready.handle.send(input)
+            : engineDiagnostics
+                .event("send", {
+                  sessionId: input.session,
+                  setupId: input.model?.lane,
+                  model: input.model?.model,
+                  outcome: "refused",
+                  cause: "engine-unavailable",
+                })
+                .pipe(Effect.andThen(unavailable)),
+        ),
       cancel: (input) => dispatch((owner) => owner.handle.cancel(input)),
       fork: (input) => dispatch((owner) => owner.handle.fork(input)),
-      setModel: (input) => dispatch((owner) => owner.handle.setModel(input)),
+      setModel: (input) =>
+        Effect.suspend(() =>
+          ready
+            ? ready.handle.setModel(input)
+            : input.session === undefined
+              ? engineDiagnostics
+                  .event("settings-act", {
+                    act: "set-default",
+                    setupId: input.lane,
+                    model: input.model,
+                    outcome: "refused",
+                    cause: "engine-unavailable",
+                  })
+                  .pipe(Effect.andThen(unavailable))
+              : unavailable,
+        ),
       organize: (input) => dispatch((owner) => owner.handle.organize(input)),
     },
     assets: { stage: (input) => Effect.suspend(() => ready?.assets.stage(input) ?? unavailable) },

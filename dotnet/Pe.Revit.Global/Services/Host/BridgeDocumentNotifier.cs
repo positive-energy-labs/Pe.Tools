@@ -13,7 +13,7 @@ namespace Pe.Revit.Global.Services.Host;
 ///     Publishes document invalidation events to the TS host while the external bridge is
 ///     connected. Pure tracker subscriber: identity, dedupe (ActiveChanged), and sandbox
 ///     filtering (ChangeFilter) are the tracker's job; cache upkeep is DocumentCacheMaintenance's.
-///     Open notifications and script completion share one queued census. Change notifications
+///     Opens, activations, re-keys and script completion share one queued census. Change notifications
 ///     publish their trailing edge: a change
 ///     inside the 750 ms window arms one pending publish on the next Revit idle past the window,
 ///     carrying every document that changed in it. Nothing is dropped.
@@ -157,7 +157,8 @@ internal sealed class BridgeDocumentNotifier : IDisposable {
         _ = this.PublishCurrentAsync(DocumentInvalidationReason.Closed);
 
     private void OnActiveChanged(TrackedDocument? active) =>
-        _ = this.PublishCurrentAsync(DocumentInvalidationReason.Changed);
+        // The SDK marks its roster stale in a separate ViewActivated handler. Read after both handlers return.
+        _ = this.QueueRefresh();
 
     // The SDK publishes the new key and its lineage when the save call settles.
     // A snapshot inside KeyChanged still reads the previous SDK cut.

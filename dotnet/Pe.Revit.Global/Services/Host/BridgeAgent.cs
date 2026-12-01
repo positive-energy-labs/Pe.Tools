@@ -901,18 +901,24 @@ internal sealed class BridgeAgent : IDisposable {
 
     private BridgeStateSnapshot BuildStateSnapshot() {
         var activeDocument = RevitUiSession.CurrentUIApplication.GetActiveDocument();
+        var activeOpenId = activeDocument != null && PeDocumentIdentity.TryGetOpenId(activeDocument, out var id)
+            ? id
+            : null;
         var identity = PeDocumentIdentity.ReadSnapshot();
         var tracker = DocumentTrackerAccessor.Current;
         var documents = new List<BridgeDocumentSnapshot>();
         // A loaded link is in the roster with its hosts; it is read-only through them, not a document of its own here.
-        foreach (var row in identity.Documents.Where(row => row.Hosts.Count == 0)) {
+        var roster = identity.Documents.Where(row => row.Hosts.Count == 0).ToArray();
+        var activeIdentity = BridgeDocumentRoster.SelectActive(roster, activeOpenId);
+        foreach (var row in roster) {
             var openId = row.Fence.OpenId;
+            var isActive = openId == activeIdentity?.Fence.OpenId;
             var captured = new BridgeDocumentSnapshot(openId, row.Title, row.Path, row.Kind == "family",
-                row.IsActive, null);
+                isActive, null);
             try {
                 var tracked = tracker?.FindOpenId(openId);
                 if (tracked?.Resolve() is { IsValidObject: true } document)
-                    captured = CaptureDocument(document, openId, row.IsActive);
+                    captured = CaptureDocument(document, openId, isActive);
             } catch (Exception ex) {
                 Log.Debug(ex, "Host bridge could not enrich SDK document {OpenId}.", openId);
             }
@@ -929,7 +935,6 @@ internal sealed class BridgeAgent : IDisposable {
                 ChangeRevision = row.ChangeRevision
             });
         }
-        var activeIdentity = identity.Documents.FirstOrDefault(row => row.IsActive);
         var runtimeAssemblies = CaptureRuntimeAssemblies();
         Log.Debug(
             "Host bridge state snapshot: ActiveDocument={ActiveDocumentTitle}",

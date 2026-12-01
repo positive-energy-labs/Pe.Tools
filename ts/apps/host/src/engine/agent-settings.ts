@@ -6,7 +6,7 @@
   type AgentSettingsValue,
   type ProviderReading,
 } from "@pe/agent-contracts/agent-settings";
-import { Context, Effect, Option, Schema, Semaphore } from "effect";
+import { Cause, Context, Effect, Option, Schema, Semaphore } from "effect";
 import { laneKeyName } from "../t3-provider-homes.ts";
 import generated from "./agent-settings.generated.json" with { type: "json" };
 import { makeGatewayModelReader, type GatewayModelReader } from "./gateway-models.ts";
@@ -358,7 +358,10 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
       );
   });
 
-  const mutate = Effect.fn("AgentSettingsDoor.mutate")(function* (act: AgentSettingsAct) {
+  const mutate = Effect.fn("AgentSettingsDoor.mutate")(function* (
+    act: AgentSettingsAct,
+    applied: () => void,
+  ) {
     const port = runtime?.();
     const entry = port?.lanes?.().find(({ lane }) => lane.id === act.instanceId);
     if (!entry || !port) return yield* new AgentSettingsRefusal({ problem: "missing-instance" });
@@ -370,6 +373,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           lane.engine === "codex" ? "codex" : "claudeAgent",
         )
         .pipe(Effect.mapError(settingsFailure("update")));
+      applied();
       return project(yield* settings);
     }
     if (port.inference && (act.kind === "set-environment" || act.kind === "remove-environment")) {
@@ -382,6 +386,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
             cause instanceof AgentSettingsRefusal ? cause : settingsFailure("update")(cause),
           ),
         );
+      applied();
       return project(yield* settings);
     }
     if (
@@ -429,6 +434,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           current.driver,
         )
         .pipe(Effect.mapError(settingsFailure("update")));
+      applied();
       return project(yield* settings);
     }
     const driver = spec.drivers.find((driver) => driver.driver === current.driver);
@@ -448,52 +454,124 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
     for (const { lane } of port?.lanes?.() ?? []) port?.forgetSend?.(lane.id);
   };
 
+  const runAct = Effect.fn("AgentSettingsDoor.apply")(
+    function* (act: AgentSettingsAct, applied: () => void) {
+      if (act.kind === "field" && act.instanceId === undefined) {
+        const inference = runtime?.()?.inference;
+        if (inference && act.path.length === 1 && act.path[0] === gatewayField.path[0]) {
+          yield* checkedField([gatewayField], act);
+          if (typeof act.value !== "string")
+            return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
+          yield* inference
+            .setGateway(act.value)
+            .pipe(
+              Effect.mapError((cause) =>
+                cause instanceof AgentSettingsRefusal ? cause : settingsFailure("update")(cause),
+              ),
+            );
+          forgetSends();
+          applied();
+          return yield* read();
+        }
+        const { path } = yield* checkedField(spec.general, act);
+        const patch = path.reduceRight<Record<string, AgentSettingsValue>>(
+          (rest, key, index) => ({ [key]: index === path.length - 1 ? act.value : rest }),
+          {},
+        );
+        const response = yield* update({ patch });
+        applied();
+        forgetSends();
+        return runtime?.() ? yield* read() : response;
+      }
+      const port = runtime?.();
+      const writes = port?.providerWrites ?? providerWrites;
+      const result = yield* writes.withPermitsIfAvailable(1)(
+        mutate(act, applied).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              applied();
+              if (act.instanceId && act.kind !== "check-again") port?.forgetSend?.(act.instanceId);
+            }),
+          ),
+        ),
+      );
+      if (Option.isNone(result)) return yield* new AgentSettingsRefusal({ problem: "busy" });
+      return runtime?.() ? yield* read() : result.value;
+    },
+    Effect.catchDefect(settingsFailure("update")),
+  );
   return {
     read,
-    act: Effect.fn("AgentSettingsDoor.act")(
-      function* (act: AgentSettingsAct) {
-        if (act.kind === "field" && act.instanceId === undefined) {
-          const inference = runtime?.()?.inference;
-          if (inference && act.path.length === 1 && act.path[0] === gatewayField.path[0]) {
-            yield* checkedField([gatewayField], act);
-            if (typeof act.value !== "string")
-              return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
-            yield* inference
-              .setGateway(act.value)
-              .pipe(
-                Effect.mapError((cause) =>
-                  cause instanceof AgentSettingsRefusal ? cause : settingsFailure("update")(cause),
-                ),
-              );
-            forgetSends();
-            return yield* read();
-          }
-          const { path } = yield* checkedField(spec.general, act);
-          const patch = path.reduceRight<Record<string, AgentSettingsValue>>(
-            (rest, key, index) => ({ [key]: index === path.length - 1 ? act.value : rest }),
-            {},
-          );
-          const response = yield* update({ patch });
-          forgetSends();
-          return runtime?.() ? yield* read() : response;
-        }
-        const port = runtime?.();
-        const writes = port?.providerWrites ?? providerWrites;
-        const result = yield* writes.withPermitsIfAvailable(1)(
-          mutate(act).pipe(
-            Effect.tap(() =>
-              Effect.sync(() => {
-                if (act.instanceId && act.kind !== "check-again")
-                  port?.forgetSend?.(act.instanceId);
-              }),
-            ),
-          ),
-        );
-        if (Option.isNone(result)) return yield* new AgentSettingsRefusal({ problem: "busy" });
-        return runtime?.() ? yield* read() : result.value;
-      },
-      Effect.catchDefect(settingsFailure("update")),
-    ),
+    act: Effect.fn("AgentSettingsDoor.act")(function* (act: AgentSettingsAct) {
+      const port = runtime?.();
+      const entry = port?.lanes?.().find(({ lane }) => lane.id === act.instanceId);
+      const diagnostics = port?.diagnostics ?? engineDiagnostics;
+      const gateway =
+        act.kind === "field" &&
+        act.instanceId === undefined &&
+        act.path.length === 1 &&
+        act.path[0] === gatewayField.path[0];
+      const action = gateway
+        ? typeof act.value === "string" && !act.value.trim()
+          ? "clear-gateway"
+          : "set-gateway"
+        : act.kind === "enable-provider"
+          ? act.enabled
+            ? "switch-on"
+            : "switch-off"
+          : act.kind === "set-environment" && entry?.lane.pays === "personal-key"
+            ? entry.missingKey
+              ? "save-key"
+              : "replace-key"
+            : act.kind === "remove-environment" && entry?.lane.pays === "personal-key"
+              ? "remove-key"
+              : act.kind;
+      let applied = false;
+      const markApplied = () => {
+        applied = true;
+      };
+      return yield* runAct(act, markApplied).pipe(
+        Effect.onExit((exit) => {
+          const error =
+            exit._tag === "Failure"
+              ? Option.getOrUndefined(Cause.findErrorOption(exit.cause))
+              : undefined;
+          return diagnostics.event("settings-act", {
+            act: action,
+            setupId: entry?.lane.id,
+            runtimeSetupId:
+              entry?.setupInstanceId !== entry?.lane.id ? entry?.setupInstanceId : undefined,
+            operationId:
+              act.kind === "cancel-install" &&
+              /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(act.operationId)
+                ? act.operationId
+                : undefined,
+            engine: entry?.lane.engine,
+            payer: entry?.lane.pays,
+            route: entry?.lane.via.kind,
+            outcome:
+              exit._tag === "Success"
+                ? "accepted"
+                : Cause.hasInterruptsOnly(exit.cause)
+                  ? "interrupted"
+                  : error instanceof AgentSettingsRefusal
+                    ? "refused"
+                    : "failed",
+            stage: applied ? "read-back" : "apply",
+            cause:
+              error instanceof AgentSettingsRefusal
+                ? error.problem
+                : error instanceof AgentSettingsUnavailable
+                  ? error.offline
+                    ? "engine-unavailable"
+                    : error.operation
+                  : exit._tag === "Failure"
+                    ? "unexpected"
+                    : undefined,
+          });
+        }),
+      );
+    }),
   };
 });
 

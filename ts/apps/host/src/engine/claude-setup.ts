@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Effect, Fiber, FileSystem, Schema, Stream } from "effect";
+import { Cause, Effect, Fiber, FileSystem, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { ProviderInstallation, ProviderSignIn } from "@pe/agent-contracts/agent-settings";
 import type { ProviderRuntime } from "./provider-wire.ts";
+import { engineDiagnostics } from "./diagnostic.ts";
 
 export const nativeClaudeBin = () => join(homedir(), ".local", "bin");
 
@@ -46,6 +47,7 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
   const scope = yield* Effect.scope;
   const fs = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const diagnostics = runtime.diagnostics ?? engineDiagnostics;
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
       ([key]) => !/^(ANTHROPIC_|CLAUDE_|CODEX_|OPENAI_)/i.test(key),
@@ -85,6 +87,7 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
             message: "Running the Claude Code installer.",
           };
           installation = state;
+          let exitCode: number | undefined;
           const command = ChildProcess.make(
             join(
               process.env.SystemRoot ?? "C:\\Windows",
@@ -106,6 +109,7 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
           );
           installFiber = yield* Effect.gen(function* () {
             const status = yield* spawner.exitCode(command);
+            exitCode = status;
             if (status !== 0 || !(yield* fs.exists(join(nativeClaudeBin(), "claude.exe"))))
               return yield* new ClaudeSetupRefused();
           }).pipe(
@@ -121,6 +125,20 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
                         phase: "failed",
                         message: "Claude Code installation did not finish.",
                       };
+              }),
+            ),
+            Effect.onExit((exit) =>
+              diagnostics.event("setup-operation", {
+                act: "install",
+                setupId: instanceId,
+                operationId: state.operationId,
+                outcome:
+                  exit._tag === "Success"
+                    ? "succeeded"
+                    : Cause.hasInterruptsOnly(exit.cause)
+                      ? "cancelled"
+                      : "failed",
+                exitCode,
               }),
             ),
             Effect.ignore,
@@ -149,6 +167,7 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
             message: "Opening Claude sign-in.",
           };
           signIn = state;
+          let exitCode: number | undefined;
           signInFiber = yield* Effect.gen(function* () {
             const handle = yield* spawner.spawn(
               ChildProcess.make(yield* claude, ["auth", "login"], { env, stdin: "ignore" }),
@@ -174,7 +193,10 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
                   ),
                 ),
                 handle.exitCode.pipe(
-                  Effect.flatMap((code) => (code === 0 ? Effect.void : new ClaudeSetupRefused())),
+                  Effect.flatMap((code) => {
+                    exitCode = code;
+                    return code === 0 ? Effect.void : new ClaudeSetupRefused();
+                  }),
                 ),
               ],
               { concurrency: 2 },
@@ -189,6 +211,20 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
                   exit._tag === "Success"
                     ? { ...state, phase: "succeeded", message: "Signed in with Claude." }
                     : { ...state, phase: "failed", message: "Claude sign-in did not finish." };
+              }),
+            ),
+            Effect.onExit((exit) =>
+              diagnostics.event("setup-operation", {
+                act: "sign-in",
+                setupId: instanceId,
+                operationId: flowId,
+                outcome:
+                  exit._tag === "Success"
+                    ? "succeeded"
+                    : Cause.hasInterruptsOnly(exit.cause)
+                      ? "cancelled"
+                      : "failed",
+                exitCode,
               }),
             ),
             Effect.ignore,

@@ -1,4 +1,5 @@
 import { Cache, Effect, Option, Schema } from "effect";
+import { engineDiagnostics, gatewayReference } from "./diagnostic.ts";
 
 export type GatewayReading = {
   gateway: string;
@@ -40,7 +41,10 @@ const decodeEndpoints = Schema.decodeUnknownOption(Schema.Array(Schema.String));
 
 class GatewayModelsUnavailable extends Schema.TaggedError<GatewayModelsUnavailable>()(
   "GatewayModelsUnavailable",
-  {},
+  {
+    problem: Schema.Literals(["transport", "http", "invalid-response"]),
+    status: Schema.optionalKey(Schema.Number),
+  },
 ) {}
 
 const gatewayModelListLimit = 1_000_000;
@@ -59,19 +63,27 @@ const readGatewayModels = Effect.fn("GatewayModels.read")(
         });
         if (!response.ok || !response.body) {
           await response.body?.cancel();
-          throw new GatewayModelsUnavailable();
+          throw new GatewayModelsUnavailable({ problem: "http", status: response.status });
         }
         // A model list is kilobytes. Leaving the loop early cancels the stream.
         const chunks: Uint8Array[] = [];
         let size = 0;
         for await (const chunk of response.body) {
           size += chunk.byteLength;
-          if (size > gatewayModelListLimit) throw new GatewayModelsUnavailable();
+          if (size > gatewayModelListLimit)
+            throw new GatewayModelsUnavailable({ problem: "invalid-response" });
           chunks.push(chunk);
         }
-        return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        try {
+          return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        } catch {
+          throw new GatewayModelsUnavailable({ problem: "invalid-response" });
+        }
       },
-      catch: () => new GatewayModelsUnavailable(),
+      catch: (error) =>
+        error instanceof GatewayModelsUnavailable
+          ? error
+          : new GatewayModelsUnavailable({ problem: "transport" }),
     });
     const { data } = yield* Schema.decodeUnknownEffect(gatewayModelList)(payload);
     return {
@@ -100,7 +112,30 @@ const readGatewayModels = Effect.fn("GatewayModels.read")(
     } satisfies GatewayReading;
   },
   Effect.timeout("2 seconds"),
-  Effect.orElseSucceed(() => undefined),
+  (effect, gateway) =>
+    effect.pipe(
+      Effect.tap((reading) =>
+        engineDiagnostics.event("gateway-reading", {
+          gatewayRef: gatewayReference(gateway),
+          outcome: "reachable",
+          modelCount: reading.models.length,
+        }),
+      ),
+      Effect.tapError((error) =>
+        engineDiagnostics.event("gateway-reading", {
+          gatewayRef: gatewayReference(gateway),
+          outcome: "unavailable",
+          cause:
+            error instanceof GatewayModelsUnavailable
+              ? error.problem
+              : error._tag === "TimeoutError"
+                ? "timeout"
+                : "invalid-response",
+          status: error instanceof GatewayModelsUnavailable ? error.status : undefined,
+        }),
+      ),
+      Effect.orElseSucceed(() => undefined),
+    ),
 );
 
 export const makeGatewayModelReader = Effect.fn("GatewayModels.makeReader")(function* () {
