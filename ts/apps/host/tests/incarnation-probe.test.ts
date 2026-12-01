@@ -19,20 +19,13 @@ const process = {
   processStartUtc: new Date(start).toISOString(),
   executable: "Revit.exe",
 };
-const attachment = (pid: number) => ({
-  sessionId: "session-1",
-  sdkSessionId: "pe.app-25",
+const attachment = {
   connected: true,
-  processId: pid,
+  processId: process.pid,
   processStartUtcUnixMs: start,
-  state: { openDocuments: [{ openId: "open-1", key: fixtureDocumentKey("C:/probe.rvt") }] },
-});
-const resources = (pid = 10) =>
-  commandResources(
-    { list: Effect.succeed([attachment(pid)]) } as never,
-    {} as never,
-    async () => undefined,
-  );
+};
+const resources = (sockets = [attachment]) =>
+  commandResources({ list: Effect.succeed(sockets) } as never, {} as never, async () => undefined);
 const dependency = {
   kind: "incarnation",
   probe: { target: { kind: "document", key: fixtureDocumentKey("C:/probe.rvt") }, process },
@@ -52,8 +45,13 @@ test("a probe that names no moment asks the SDK", async () => {
   expect(reads.count).toBe(1);
 });
 
-test("between the SDK proofs a bridge attachment with another pid still refuses", async () => {
-  await expect(resources(99).probe(dependency, "turn")).rejects.toThrow(
+test.each([
+  ["a different PID", [{ ...attachment, processId: 99 }]],
+  ["a different start time", [{ ...attachment, processStartUtcUnixMs: start + 1 }]],
+  ["a missing attachment", []],
+  ["a disconnected attachment", [{ ...attachment, connected: false }]],
+] as const)("between the SDK proofs the turn gate refuses %s", async (_, sockets) => {
+  await expect(resources([...sockets]).probe(dependency, "turn")).rejects.toThrow(
     "Original process incarnation or document lifetime is no longer available",
   );
 });

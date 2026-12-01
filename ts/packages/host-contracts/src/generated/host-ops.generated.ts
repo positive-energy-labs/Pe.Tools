@@ -3469,51 +3469,20 @@ export namespace FamilyTemporaryAcquire {
   }
 }
 
-/** List every bridge operation this Revit session supports, with JSON Schemas for request and response payloads. */
+/** List the key of every bridge operation this Revit session binds, with the host contract version it speaks. */
 export namespace HostOpsCatalog {
   export namespace Req {
     export interface Request {}
   }
   export namespace Res {
     /**
-     * The op catalog plus the contract constants typegen emits as `export const`s.
+     * The live answer of `host.ops.catalog`: the keys this session binds and the host contract it
+     * speaks. The host takes every row's metadata from its generated catalog.
+     *
      */
     export interface Response {
-      operations: HostOpsCatalogEntry[];
-      constants: {
-        [k: string]: {
-          [k: string]: unknown;
-        };
-      };
-    }
-    export interface HostOpsCatalogEntry {
-      key: string;
-      displayName?: null | string;
-      intent: string;
-      costTier: string;
-      visibility: string;
-      needs: string;
-      description: string;
-      searchTerms: string[];
-      requestExamples: HostOperationRequestExample[];
-      safeDefaultRequestJson?: null | string;
-      callGuidance: string[];
-      requestSchemaJson: string;
-      responseSchemaJson: string;
-      actor: string;
-      usesTransactions: boolean;
-      artifactSchemaJson?: null | string;
-      subject: string;
-      touches: string;
-      effect: string;
-      cardinality: string;
-      internal: boolean;
-      rollsBack: boolean;
-    }
-    export interface HostOperationRequestExample {
-      name: string;
-      description: string;
-      json: string;
+      hostContractVersion: number;
+      keys: string[];
     }
   }
 }
@@ -3727,34 +3696,40 @@ export namespace PodMemberCompose {
   }
 }
 
-/** Search Revit ribbon/postable commands by name and execute one by command id — the same discovery and PostCommand machinery as the command palette. Call with searchText to list candidates without executing, then commandId to post. */
-export namespace RevitApplyCommandExecute {
+/** Assign the selected shared-drive project folder to the exact open project model. Returns the stored path from Project Information. */
+export namespace ProjectHomeSet {
   export namespace Req {
     /**
-     * Request for revit.apply.command.execute. Provide SearchText to discover commands
-     * (no execution), or CommandId to post a command — the same discovery and PostCommand
-     * machinery as the command palette.
-     *
+     * The host-validated folder, relative to the shared root with forward slashes.
      */
     export interface Request {
-      commandId?: null | string;
-      searchText?: null | string;
-      maxMatches?: number;
+      path: string;
     }
   }
   export namespace Res {
+    /**
+     * The stored pointer read back from Project Information and whether it changed.
+     */
     export interface Response {
-      posted: boolean;
-      executed?: null | RibbonCommandInfo;
-      matches: RibbonCommandInfo[];
-      message?: null | string;
+      path: string;
+      changed: boolean;
     }
-    export interface RibbonCommandInfo {
-      id: string;
-      name: string;
-      paths?: null | string;
-      shortcut?: null | string;
-      canExecute: boolean;
+  }
+}
+
+/** Queue one supported built-in ribbon command by exact ID in the active Revit window. A receipt confirms that Revit accepted the post. */
+export namespace RevitApplyCommandExecute {
+  export namespace Req {
+    export interface Request {
+      commandId: string;
+    }
+  }
+  export namespace Res {
+    /**
+     * Revit accepted the command into its post queue.
+     */
+    export interface Response {
+      commandId: string;
     }
   }
 }
@@ -11121,6 +11096,34 @@ export namespace RevitMatrixScheduleProfiles {
   }
 }
 
+/** List supported built-in ribbon commands in the active Revit window, with current postability, shortcuts and bounded PNG icons. */
+export namespace RevitReadCommandsList {
+  export namespace Req {
+    export interface Request {
+      maxRows?: number;
+    }
+  }
+  export namespace Res {
+    export interface Response {
+      rows: RibbonCommandRow[];
+      page: RevitDataResultPage;
+    }
+    export interface RibbonCommandRow {
+      id: string;
+      title: string;
+      path?: null | string;
+      shortcut?: null | string;
+      canPost: boolean;
+      iconPngBase64?: null | string;
+    }
+    export interface RevitDataResultPage {
+      totalCount: number;
+      returnedCount: number;
+      isTruncated: boolean;
+    }
+  }
+}
+
 /** Resolve the exact captured familyId and familyUniqueId into current placed FamilyInstance refs across all of that family's types in this project document. Checks the paired family identity with no name or UniqueId fallback. Read-only; no transaction, family editor, active-view filter, or linked traversal. Scans document instances, returns exact total and at most maxResults refs (default 500, range 1..1000) with IDs and UniqueIds. Error issues refuse identity; empty or truncated results must not authorize Select or Selection Box. Does not select a family definition or resolve a type name. Use the captured document lifetime for this read and any later action. */
 export namespace RevitResolveFamilyInstances {
   export namespace Req {
@@ -12617,6 +12620,7 @@ export interface HostOps {
   "mep.system.members": { request: MepSystemMembers.Req.Request; response: MepSystemMembers.Res.Response };
   "op.cancel": { request: OpCancel.Req.Request; response: OpCancel.Res.Response };
   "pod.member.compose": { request: PodMemberCompose.Req.Request; response: PodMemberCompose.Res.Response };
+  "project.home.set": { request: ProjectHomeSet.Req.Request; response: ProjectHomeSet.Res.Response };
   "revit.apply.command.execute": { request: RevitApplyCommandExecute.Req.Request; response: RevitApplyCommandExecute.Res.Response };
   "revit.apply.parameter-links": { request: RevitApplyParameterLinks.Req.Request; response: RevitApplyParameterLinks.Res.Response };
   "revit.apply.parameter-links.preview": { request: RevitApplyParameterLinksPreview.Req.Request; response: RevitApplyParameterLinksPreview.Res.Response };
@@ -12666,6 +12670,7 @@ export interface HostOps {
   "revit.matrix.parameter-coverage": { request: RevitMatrixParameterCoverage.Req.Request; response: RevitMatrixParameterCoverage.Res.Response };
   "revit.matrix.schedule-coverage": { request: RevitMatrixScheduleCoverage.Req.Request; response: RevitMatrixScheduleCoverage.Res.Response };
   "revit.matrix.schedule-profiles": { request: RevitMatrixScheduleProfiles.Req.Request; response: RevitMatrixScheduleProfiles.Res.Response };
+  "revit.read.commands.list": { request: RevitReadCommandsList.Req.Request; response: RevitReadCommandsList.Res.Response };
   "revit.resolve.family-instances": { request: RevitResolveFamilyInstances.Req.Request; response: RevitResolveFamilyInstances.Res.Response };
   "revit.resolve.references": { request: RevitResolveReferences.Req.Request; response: RevitResolveReferences.Res.Response };
   "revit.resolve.unit-value": { request: RevitResolveUnitValue.Req.Request; response: RevitResolveUnitValue.Res.Response };
@@ -12724,6 +12729,7 @@ export const hostOpKeys = [
   "mep.system.members",
   "op.cancel",
   "pod.member.compose",
+  "project.home.set",
   "revit.apply.command.execute",
   "revit.apply.parameter-links",
   "revit.apply.parameter-links.preview",
@@ -12773,6 +12779,7 @@ export const hostOpKeys = [
   "revit.matrix.parameter-coverage",
   "revit.matrix.schedule-coverage",
   "revit.matrix.schedule-profiles",
+  "revit.read.commands.list",
   "revit.resolve.family-instances",
   "revit.resolve.references",
   "revit.resolve.unit-value",
@@ -12831,6 +12838,7 @@ export const hostOpSafety = {
   "mep.system.members": {"costTier":"Bounded","subject":"Document","touches":"Topology","effect":"Read","cardinality":"One","internal":false},
   "op.cancel": {"costTier":"Mutation","subject":"None","touches":"Metadata","effect":"SessionWrite","cardinality":"One","internal":false},
   "pod.member.compose": {"costTier":"Cheap","subject":"None","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
+  "project.home.set": {"costTier":"Mutation","subject":"Document","touches":"Metadata","effect":"ModelWrite","cardinality":"One","internal":false},
   "revit.apply.command.execute": {"costTier":"Mutation","subject":"Document","touches":"Metadata","effect":"ModelWrite","cardinality":"One","internal":true},
   "revit.apply.parameter-links": {"costTier":"Mutation","subject":"Document","touches":"Topology","effect":"ModelWrite","cardinality":"One","internal":true},
   "revit.apply.parameter-links.preview": {"costTier":"Mutation","subject":"Document","touches":"Topology","effect":"Read","cardinality":"One","internal":false},
@@ -12880,6 +12888,7 @@ export const hostOpSafety = {
   "revit.matrix.parameter-coverage": {"costTier":"Expensive","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.matrix.schedule-coverage": {"costTier":"Expensive","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.matrix.schedule-profiles": {"costTier":"Expensive","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
+  "revit.read.commands.list": {"costTier":"Bounded","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":true},
   "revit.resolve.family-instances": {"costTier":"Bounded","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.resolve.references": {"costTier":"Bounded","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.resolve.unit-value": {"costTier":"Bounded","subject":"None","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},

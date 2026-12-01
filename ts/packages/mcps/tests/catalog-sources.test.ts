@@ -1,11 +1,22 @@
 import { expect, test, vi } from "vite-plus/test";
 import { createCapabilityCatalogSource } from "../src/pea/capabilities.ts";
 
+const status = (notices: string[]) => ({
+  state: "ready" as const,
+  ...(notices.length ? { reason: notices.join("; ") } : {}),
+});
 const content = (sourceDiagnostics?: { packages: string[]; skills: string[] }) => async () => ({
   packages: [],
   skills: [],
   diagnostics: [],
-  ...(sourceDiagnostics ? { sourceDiagnostics } : {}),
+  ...(sourceDiagnostics
+    ? {
+        sources: {
+          packages: status(sourceDiagnostics.packages),
+          skills: status(sourceDiagnostics.skills),
+        },
+      }
+    : {}),
 });
 const read = async (sourceDiagnostics?: { packages: string[]; skills: string[] }) => {
   vi.stubGlobal("fetch", async () => Response.json({ operations: [] }));
@@ -28,17 +39,19 @@ test("a Pod problem answers for packages and never for skills", async () => {
     packages: ["default/src/Missing.cs: Entrypoint has no admitted source file."],
     skills: [],
   });
-  expect(sources.packages).toBe("default/src/Missing.cs: Entrypoint has no admitted source file.");
-  expect(sources.skills).toBe("ok");
+  expect(sources.packages?.reason).toBe(
+    "default/src/Missing.cs: Entrypoint has no admitted source file.",
+  );
+  expect(sources.skills).toEqual({ state: "ready" });
 });
 
 test("a skill publication notice answers for skills and never for packages", async () => {
   const sources = await read({ packages: [], skills: ["skill pea/x: not published"] });
-  expect(sources.skills).toBe("skill pea/x: not published");
-  expect(sources.packages).toBe("ok");
+  expect(sources.skills?.reason).toBe("skill pea/x: not published");
+  expect(sources.packages).toEqual({ state: "ready" });
 });
 
 test("no diagnostics read ok on both", async () => {
   const sources = await read();
-  expect([sources.packages, sources.skills]).toEqual(["ok", "ok"]);
+  expect([sources.packages, sources.skills]).toEqual([{ state: "ready" }, { state: "ready" }]);
 });

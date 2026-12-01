@@ -1,4 +1,8 @@
-import { readSettingTiers, readTier } from "@pe/host-internal/settings-files";
+import {
+  projectSettingsHomeId,
+  readSettingTiers,
+  readTier,
+} from "@pe/host-internal/settings-files";
 import { settingOwners } from "@pe/mcps/product-contracts";
 /**
  * Tiered settings (ADR 0037 rule 8; homes MAP slice 6b): `Settings/<owner>.json` in the user home,
@@ -259,6 +263,7 @@ export function writeSettingTier(
     path: readonly string[];
     value: unknown;
     expectedSha256: string | null;
+    expectedHomeId?: string;
   },
   context: {
     pointer?: string | null;
@@ -283,6 +288,15 @@ export function writeSettingTier(
       message: `No declared setting accepts ${request.owner} ${request.path.join(".")} with that value.`,
     };
   const read = readTier(request.tier, request.owner, context.pointer);
+  if (request.owner === "toolbar" && request.tier === "project") {
+    const homeId = projectSettingsHomeId(context.pointer);
+    if (!homeId || homeId !== request.expectedHomeId)
+      return {
+        ok: false,
+        status: 409,
+        message: "Project toolbar settings home changed. Reopen the toolbar menu.",
+      };
+  }
   if (read.home === null || read.path === null)
     return { ok: false, status: 404, message: read.notFound ?? `No ${request.tier} home` };
   if (context.expectedPath !== undefined && read.path !== context.expectedPath)

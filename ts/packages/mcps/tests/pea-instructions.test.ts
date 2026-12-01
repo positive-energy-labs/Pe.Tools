@@ -20,7 +20,7 @@ test("one MCP connection discovers session and target changes without startup co
       return Response.json({
         at: new Date().toISOString(),
         machine,
-        sources: { catalog: "ok" },
+        sources: { catalog: { state: "ready" } },
         diagnostics: [],
         capabilities: [],
       });

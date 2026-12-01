@@ -13,12 +13,12 @@ import {
 } from "@pe/runtime/context";
 import {
   sdkSessionSelectionSchema,
-  routeFacingSchema,
   type JsonValue,
-  type RouteFacing,
   actionControls,
   familiesRouteState,
   routeAddress,
+  routeFacingSchema,
+  type RouteFacing,
   builtinViewRoute,
   familyCatalogRequest,
   refusalSchema,
@@ -31,7 +31,7 @@ import {
   type DetachedAction,
   actionReceiptSchema,
 } from "@pe/agent-contracts";
-import { receiptForModel, recoverAction, submitAction } from "../shared/action-client.ts";
+import { receiptForModel, submitAction } from "../shared/action-client.ts";
 import {
   runCapability,
   readCapabilityIntent,
@@ -44,6 +44,8 @@ import { createTool } from "../shared/tool.ts";
 import z from "zod";
 import {
   capabilityCatalogSchema,
+  capabilityActRequestSchema,
+  doCapabilityKindOf,
   capabilityKindSchema,
   capabilityMap,
   capabilityNeedsSchema,
@@ -54,9 +56,9 @@ import {
   readDocumentMention,
   message,
   parseContributionKey,
-  declaredScriptRun,
   parseRouteKey,
   settingsRouteState,
+  pageSlugOf,
   type Capability,
   type CapabilityCatalog,
   type DocumentRequest,
@@ -77,8 +79,6 @@ function base(): string {
 }
 export const peaHostBaseUrl = base;
 
-type Target = DocumentRequest | null;
-
 /** A request carries no evidence of which session answered. */
 const unresolvedTarget = (): ResolvedTarget => ({ session: null });
 
@@ -90,7 +90,7 @@ async function openToolPlace(
   client: ReturnType<typeof createPeClient>,
   thread: string,
   route: string,
-  target: Target,
+  target: DocumentRequest | null,
   facing: RouteFacing | undefined,
   subject: Record<string, JsonValue> | undefined,
 ): Promise<
@@ -207,6 +207,7 @@ const runInputSchema = z.object({
     .describe(
       "SDK selection {id} or {pid} for session work. Document requests may instead use flat documentKey and session.",
     ),
+  mode: z.enum(["safe", "full"]).optional(),
   expectedRevision: z
     .number()
     .int()
@@ -302,27 +303,94 @@ export const peDo = createTool({
         );
       return row.result;
     }
-    return executeTool(
-      runInputSchema.parse(input),
-      context,
-      (row) =>
-        row.kind === "document"
-          ? `'${row.key}' is a document, a pointer and not an action; pass its documentKey to an op.`
-          : row.kind === "recent"
-            ? `'${row.key}' is a recent document, a pointer and not an action; open it first: pe_read it for openWith, then open it with pe_do op:instances.open, input {source: <openWith>, into: {session: {id}} or {start: {year, owner: pea, addins: on}}}.`
-            : row.kind === "member"
-              ? `'${row.key}' is a read/mention-only member and cannot execute.`
-              : null,
-      true,
-    );
+    const parsed = runInputSchema.parse(input);
+    const { key, documentKey, session, target } = parsed;
+    if ((target && (documentKey || session)) || (session && !documentKey))
+      return refuse(key, "Use documentKey with optional session, or pass target.");
+    if (parseContributionKey(key)?.kind === "member")
+      return refuse(key, "Members are read/mention-only and cannot execute.");
+    if (!doCapabilityKindOf(key))
+      return executeTool(parsed, context, (row) => {
+        if (row.effect === "command" && (row.kind === "route-doc" || row.key.endsWith(".set")))
+          return null;
+        return "Use pe_read for this key. Do runs operations, scripts, Pages, tools or Revit commands.";
+      });
+    try {
+      const seed = parsed.actionId ?? requestIdentity(context);
+      const principal = invocationContext()?.caller;
+      const namespace = principal?.kind === "pea" ? principal.thread : (principal?.kind ?? "cli");
+      const digest = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(JSON.stringify([namespace, seed])),
+      );
+      const hex = [...new Uint8Array(digest)]
+        .map((value) => value.toString(16).padStart(2, "0"))
+        .join("");
+      const id =
+        z.uuid().safeParse(seed).data ??
+        `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+      const body = capabilityActRequestSchema.parse({
+        key,
+        input: coerceJsonObject(parsed.input),
+        mode: parsed.mode,
+        id,
+        target: documentKey
+          ? { kind: "document", key: documentKey, session }
+          : target && "kind" in target
+            ? target
+            : target && { kind: "sdk-session", selection: target },
+      });
+      const outcome = await createPeClient(base(), fetch).call("capabilities.act", { body });
+      if (outcome.kind === "refused")
+        return { ...refuse(key, JSON.stringify({ refusal: outcome })), refusal: outcome };
+      if (outcome.kind !== "executed") return { ok: true, key, result: outcome };
+      const { result } = outcome;
+      if (result.kind === "immediate") return { ok: true, key, result: result.data };
+      const receipt = result.receipt;
+      return {
+        ok: receipt.state === "succeeded" || Object.hasOwn(actionControls, key.slice(3)),
+        key,
+        target: receiptTarget(receipt),
+        result:
+          receipt.key === "scripting.execute" && receipt.state === "succeeded"
+            ? scriptResultForModel({
+                ok: true,
+                key: receipt.key,
+                elapsedMs: 0,
+                response: receipt.result,
+                action: receipt,
+              })
+            : receiptForModel(receipt),
+      };
+    } catch (error) {
+      return refuse(key, message(error));
+    }
   },
+});
+
+const pageMutationKey = z.string().refine((key) => pageSlugOf(key) !== null, "Expected a Page key");
+export const pePageAppend = createTool({
+  id: "pe_page_append",
+  description:
+    "Append one event to the shared state of a Page. Pass documentKey to stamp the row with the document you worked on; a Page's log is one log for every document it is open on.",
+  inputSchema: z.strictObject({
+    key: pageMutationKey,
+    event: z.record(z.string(), z.unknown()),
+    documentKey: z.string().min(1).optional(),
+  }),
+  // The row names the document Pea worked on, as a Page's own row names its load's (ADR 0062).
+  execute: ({ key, event, documentKey }) =>
+    createPeClient(base(), fetch).call("page.append", {
+      params: { slug: pageSlugOf(key)! },
+      body: event,
+      ...(documentKey ? { query: { target: documentKey } } : {}),
+    }),
 });
 
 async function executeTool(
   input: RunInput,
   context: unknown,
   gate: (row: Capability) => string | null,
-  replayOperations = false,
 ): Promise<Record<string, unknown>> {
   if (
     (input.target && (input.documentKey !== undefined || input.session !== undefined)) ||
@@ -344,7 +412,7 @@ async function executeTool(
       if (key === "family.temporary.acquire")
         throw Error("family.temporary.acquire has no turn-owned release on the harness lane.");
       let intent: CapabilityIntent | undefined;
-      if (!replayOperations) {
+      {
         const catalog = await readCatalog(transportScope(input.target));
         if ("isError" in catalog) return catalog;
         const row = catalog.capabilities.find((row) => row.key === input.key);
@@ -416,66 +484,17 @@ async function executeTool(
       };
     }
   }
-  if (replayOperations && contribution?.kind === "script" && documentTarget(input.target)) {
-    const payload = coerceJsonObject(input.input) as Record<string, unknown> | undefined;
-    const key = input.target && "kind" in input.target ? input.target.key : undefined;
-    const recovered = await recoverAction(
-      requestId,
-      contribution?.kind === "script" ? input.key : input.key.slice(3),
-      payload ?? {},
-      key,
-      base(),
-      input.timeoutSeconds * 1000,
-      documentTarget(input.target)?.session,
-    );
-    if (recovered) {
-      return {
-        ok: recovered.state === "succeeded" || recovered.state === "detached",
-        key: input.key,
-        kind: "op",
-        recovered: true,
-        target: recovered.state === "detached" ? { session: null } : receiptTarget(recovered),
-        result:
-          input.key === "op:scripting.execute" || contribution?.kind === "script"
-            ? scriptResultForModel(
-                recovered.state === "succeeded"
-                  ? {
-                      ok: true,
-                      key: "scripting.execute",
-                      elapsedMs: 0,
-                      response: recovered.result,
-                      action: recovered,
-                    }
-                  : {
-                      ok: false,
-                      key: "scripting.execute",
-                      elapsedMs: 0,
-                      message: `${recovered.id}: ${recovered.state}`,
-                      problem: recovered,
-                      action: recovered,
-                      nextSteps: ["Read/recover the original receipt."],
-                    },
-              )
-            : recovered,
-      };
-    }
-  }
   if (/^(pod|script|page|skill|member):/.test(input.key) && !contribution)
     return refuse(
       input.key,
       "Legacy or malformed contribution key; obtain a canonical key with pe_find.",
     );
-  if (contribution?.kind === "member" && replayOperations)
-    return refuse(input.key, "Members are read/mention-only and cannot execute.");
   const catalog = await readCatalog(transportScope(input.target));
   if ("isError" in catalog) return catalog;
   const found = catalog.capabilities.find((candidate) => candidate.key === input.key);
-  const row =
-    !replayOperations && (!found || found.kind === "document")
-      ? readDocumentMention(catalog, input.key)
-      : found;
+  const row = !found || found.kind === "document" ? readDocumentMention(catalog, input.key) : found;
   if (row?.kind === "ambiguous") return refuse(input.key, "ambiguous");
-  if (!row && contribution?.kind === "member" && !replayOperations && !input.target) {
+  if (!row && contribution?.kind === "member" && !input.target) {
     const response = await createPeClient(base(), fetch).response("contributions.read", {
       query: { key: input.key },
     });
@@ -506,13 +525,12 @@ async function executeTool(
     );
   if (
     row.kind === "page" &&
-    !replayOperations &&
     input.input &&
     !z
       .strictObject({ after: z.number().int().nonnegative().optional() })
       .safeParse(coerceJsonObject(input.input)).success
   )
-    return refuse(row.key, "pe_read reads a Page; use pe_do to append an event.");
+    return refuse(row.key, "pe_read reads a Page. Use pe_page_append to append an event.");
   const refusal = gate(row);
   if (refusal) return refuse(row.key, refusal);
   // TODO: docs/features/routes/LEDGER.md#s7-eaaaf0f792 a temporary document needs an owner that releases it when the harness turn ends.
@@ -525,10 +543,7 @@ async function executeTool(
     input.target !== undefined &&
     row.kind !== "op" &&
     row.kind !== "script" &&
-    // Pea targets a Page wherever it wants (owner ruling 2): its documentKey stamps the event it appends.
-    row.kind !== "page" &&
-    !(row.kind === "route-doc" && row.needs === "document") &&
-    !row.key.endsWith(".set-view")
+    !(row.kind === "route-doc" && row.needs === "document")
   )
     return refuse(
       row.key,
@@ -540,7 +555,6 @@ async function executeTool(
     const outcome = await dispatch(
       row,
       input,
-      requestId,
       caller?.kind === "pea" ? caller.thread : carriesCallerContext() ? "self" : undefined,
       catalog,
     );
@@ -578,7 +592,6 @@ type Outcome = {
 async function dispatch(
   row: Capability,
   input: RunInput,
-  requestId: string,
   viewThread?: string,
   catalog?: CapabilityCatalog,
 ): Promise<Outcome> {
@@ -604,6 +617,9 @@ async function dispatch(
   switch (row.kind) {
     case "op":
       throw Error("Operation capabilities use the shared invocation adapter");
+    case "tool":
+    case "revit":
+      throw Error(`This Pea door does not handle ${row.key}.`);
     case "document":
     case "recent": {
       // Reading a document pointer is its mention: the facts a first hop needs, read now.
@@ -611,39 +627,15 @@ async function dispatch(
       return { ok: true, target: scopeTarget, result: mentionOf(row, catalog) };
     }
     case "page": {
-      const document = documentTarget(input.target);
-      if (input.target && !document) throw Error("A Page names a document, never a session.");
-      if (!row.projection?.openUrl)
-        throw Error("Page open URL unavailable from its host descriptor.");
-      const open = new URL(row.projection.openUrl, base());
-      if (open.origin !== new URL(base()).origin)
-        throw Error("Page descriptor has a foreign origin.");
+      if (input.target) throw Error("A Page shelf takes no Revit target override.");
+      const slug = pageSlugOf(row.key);
+      if (slug === null) throw Error(`Invalid Page key '${row.key}'.`);
       const client = createPeClient(base(), fetch);
-      const params = { slug: decodeURIComponent(open.pathname.split("/")[2]!) };
+      const params = { slug };
       const read = async (response: Response) => ({
         ok: response.ok,
         result: await response.json(),
       });
-      if (Object.hasOwn(payload, "event")) {
-        const { event } = z
-          .strictObject({ event: z.record(z.string(), z.unknown()) })
-          .parse(payload);
-        // The row names the document Pea worked on, as a Page's own row names its load's (ADR 0062).
-        const answer = await read(
-          await client.response("page.append", {
-            params,
-            body: event,
-            ...(document ? { query: { target: document.key } } : {}),
-          }),
-        );
-        return {
-          ...answer,
-          target: document ? { session: null, documentKey: document.key } : { session: null },
-        };
-      }
-      if (document)
-        throw Error("A Page's state is one log for every document; documentKey stamps an event.");
-      // Without an event this is pe_read: the Page's shared state.
       const cursor = z
         .strictObject({ after: z.number().int().nonnegative().optional() })
         .parse(payload);
@@ -662,45 +654,32 @@ async function dispatch(
       };
     }
     case "script": {
-      const reference = parseContributionKey(row.key);
-      if (!reference || reference.kind !== "script")
-        throw Error(`Malformed script key '${row.key}'.`);
-      const run = declaredScriptRun(row, payload);
-      const admitted = await contributionRead(row);
-      if (!admitted.sourceBundle || !admitted.folder)
-        throw Error("Frozen admitted script input unavailable");
-      const target = await operationTarget(row.needs, input.target);
-      const caller = new HostRpcCaller({
-        hostBaseUrl: base(),
-        ...target,
-        requestId,
-        timeoutMs: input.timeoutSeconds * 1000,
+      const document = documentTarget(input.target);
+      const outcome = await createPeClient(base(), fetch).call("capabilities.act", {
+        body: capabilityActRequestSchema.parse({
+          key: row.key,
+          input: payload,
+          target: document,
+          mode: "safe",
+        }),
       });
-      // Only the script's input, mode and timeout pass; the source is the admitted bundle, never the payload's.
-      const result = await caller.callOperation("scripting.execute", {
-        ...run,
-        workspaceKey: admitted.folder,
-        sourcePath: reference.path,
-        sourceBundle: admitted.sourceBundle,
-      });
-      return {
-        ok: result.ok,
-        target:
-          result.action && result.action.state !== "detached"
-            ? receiptTarget(result.action)
-            : {
-                session: target.bridgeSessionId ?? null,
-                ...(target.documentKey ? { documentKey: target.documentKey } : {}),
-              },
-        result: scriptResultForModel(result),
-      };
+      if (outcome.kind === "executed") {
+        const { result } = outcome;
+        return result.kind === "immediate"
+          ? { ok: true, target: scopeTarget, result: result.data }
+          : {
+              ok: result.receipt.state === "succeeded",
+              target: receiptTarget(result.receipt),
+              result: receiptForModel(result.receipt),
+            };
+      }
+      return { ok: false, target: scopeTarget, result: outcome };
     }
     case "route-doc":
     case "route-command": {
       // One executor for every leasing route's projected row (`viewRoutes`). The host's channel
       // rechecks the live registration, so a withdrawn or unregistered route refuses there.
-      const view =
-        row.source === "browser Page" ? /^route:(.+)\.(view|set-view)$/.exec(row.key) : null;
+      const view = row.source === "browser Page" ? /^route:(.+)\.(view|set)$/.exec(row.key) : null;
       const route = view?.[1];
       if (view && route) {
         if (!viewThread) throw Error("This MCP server has no thread (no harness context).");

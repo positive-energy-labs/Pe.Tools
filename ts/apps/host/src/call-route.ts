@@ -24,7 +24,7 @@ import { scriptCallerEvidence } from "./guards.ts";
 import { NATIVE_BODY_VERSION_HEADER } from "@pe/agent-contracts";
 import { readingBasisHeaders } from "@pe/mcps/product-contracts";
 import { receiptsForWork } from "@pe/agent-contracts";
-import { commandTool } from "@pe/mcps/product-actions";
+import { commands, commandTool } from "@pe/mcps/product-actions";
 import type { Caller, DocumentActTarget } from "@pe/agent-contracts";
 import { ADMISSION_RESEND_HEADER, actionAdmissionSchema, workKeySchema } from "@pe/agent-contracts";
 import { addressSchema, actionStatusSchema } from "@pe/agent-contracts";
@@ -54,6 +54,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
 import { ActionJournal } from "./action-journal.ts";
+import { commandLeafRefusal } from "./bridge.ts";
 import { apsAuthLogin, apsAuthLogout, apsAuthStatus, apsAuthToken } from "./aps-auth.ts";
 import { RevitBridge, BridgeError, NoRevitSession } from "@pe/host-internal/bridge";
 import { PictureCaptureStore, PictureStoreFull } from "./captures-route.ts";
@@ -89,6 +90,7 @@ import {
   gatewayTarget,
   requireEligibleCaller,
 } from "./gateway-catalog.ts";
+import { readRibbon, resolveRibbonPage } from "./ribbon-settings.ts";
 import { httpProblems, isDoorFailure } from "./http-problems.ts";
 import { HostInputContext } from "./input-context.ts";
 import type { InstancesActionDependencies } from "./instances-actions.ts";
@@ -768,6 +770,16 @@ function callRoutes(
       const row = yield* Effect.tryPromise({
         try: () => {
           const input = actionAdmissionSchema.parse(body);
+          // A registered journal command can share its key with an Internal native leaf.
+          const refusal = Object.hasOwn(commands, input.key)
+            ? null
+            : commandLeafRefusal(input.key, undefined);
+          if (refusal)
+            throw new CommandRejected({
+              kind: "domain",
+              code: "capability.not-actionable",
+              message: refusal,
+            });
           return owner().invoke(
             input,
             { caller, parent: requestId, resent: sentAt !== undefined, sentAt, basis: null },
@@ -1259,6 +1271,10 @@ const localEntries = {
     const { owner } = yield* decodeRequest("settings.tiers.read", request);
     return { tiers: readSettingTiers(owner, (yield* targetHomes(bridge, scope)).pointer) };
   }),
+  "toolbar.ribbon.read": Effect.fnUntraced(function* ({ request, scope, bridge }: LocalCall) {
+    const key = "toolbar.ribbon.read";
+    return yield* readRibbon(yield* decodeRequest(key, request), scope, bridge);
+  }),
   "settings.tiers.write": Effect.fnUntraced(function* ({
     request,
     scope,
@@ -1277,6 +1293,12 @@ const localEntries = {
       return yield* Effect.fail(
         new StepFailure("The project document's admitted opening is unavailable", 409, "refused"),
       );
+    if (input.owner === "toolbar" && input.value !== null)
+      yield* Effect.tryPromise({
+        try: () => resolveRibbonPage(input.tier, input.value, pointer),
+        catch: (error) =>
+          new StepFailure(error instanceof Error ? error.message : String(error), 422, "refused"),
+      });
     const wrote = yield* Effect.try({
       try: () =>
         writeSettingTier(input, {

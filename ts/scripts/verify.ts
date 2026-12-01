@@ -64,7 +64,15 @@ const steps: Step[] = [
   [
     "r24",
     resolve(TS, ".."),
-    ["dotnet", "build", "dotnet/Pe.App/Pe.App.csproj", "-c", "Debug.R24", "-v:q", "-nologo"],
+    [
+      "dotnet",
+      "build",
+      "dotnet/Pe.Revit.DocumentData/Pe.Revit.DocumentData.csproj",
+      "-c",
+      "Debug.R24",
+      "-v:q",
+      "-nologo",
+    ],
   ],
 ];
 

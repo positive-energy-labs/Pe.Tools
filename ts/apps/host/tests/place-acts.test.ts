@@ -32,6 +32,7 @@ const system = (id: string) => [id];
 const plans = {
   pick: placeField({ schema: z.string().default(""), document: true }),
   zoom: placeField({ schema: z.number().default(1) }),
+  face: placeField({ schema: z.enum(["plan", "section"]).default("plan") }),
 };
 
 function host() {
@@ -150,15 +151,15 @@ test("a values-only row: a number is stored as a number, an enum as its bare tex
   act(shell, {
     kind: "open-place",
     id: P,
-    route: "fans",
+    route: "plans",
     document: A,
     work: null,
-    fields: { contextRadiusFt: 15, context: "lines" },
+    fields: { zoom: 15, face: "section" },
     at,
   });
-  expect(rows(shell)[0]!.fields).toEqual({ contextRadiusFt: 15, context: "lines" });
+  expect(rows(shell)[0]!.fields).toEqual({ zoom: 15, face: "section" });
   // Link text is no value: a quoted number is refused where it is stored.
-  expect(patch(shell, A, 0, { contextRadiusFt: "15" })).toMatchObject({
+  expect(patch(shell, A, 0, { zoom: "15" })).toMatchObject({
     reason: "invalid-place-link",
   });
 });

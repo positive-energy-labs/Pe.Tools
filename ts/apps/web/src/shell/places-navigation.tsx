@@ -1,5 +1,6 @@
 import {
   documentKeySchema,
+  documentFields,
   linkDocument,
   openerOf,
   placeBinding,
@@ -40,9 +41,9 @@ import { z } from "zod";
 import { focusQuiet } from "@pe/kit/lib/utils";
 import { subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
 import { useEnvironmentAccess } from "#/host/environment-state";
-import { usePageOpening } from "#/page/opening";
+import { usePageNeed, usePageOpening } from "#/page/opening";
 import { peClient } from "#/host/pe-client";
-import { useHostEvents } from "#/host/resource-stream";
+import { READING_DEADLINE_MS, useHostEvents } from "#/host/resource-stream";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { publicRoutes } from "#/route/route-discovery";
 import { parseTarget } from "#/route/target-codec";
@@ -209,7 +210,7 @@ function useNavigationInput() {
   useSyncExternalStore(publicRoutes.subscribe, publicRoutes.revision, publicRoutes.revision);
   useSubjects();
   const router = useRouter();
-  const surface = useSurfaceHost().surface;
+  const { surface, paneSession } = useSurfaceHost();
   const location = useRouterState({ select: (state) => state.location });
   const thread = location.search.thread ?? "";
   const route = tabRouteAt(location.pathname);
@@ -225,18 +226,22 @@ function useNavigationInput() {
   };
   const rowOf = (id: string) => stream().rows.find((row) => row.id === id) ?? null;
   /** Settles once the stream's Places basis reaches `basis`. */
-  const streamReaches = (basis: Basis) =>
+  const streamReaches = (basis: Basis, signal?: AbortSignal) =>
     new Promise<void>((resolve) => {
       const covered = () => {
         const at = stream().basis;
         return at !== undefined && compareBasis(at, basis) >= 0;
       };
       if (covered()) return resolve();
-      const stop = frame.subscribe(() => {
-        if (!covered()) return;
+      const finish = () => {
         stop();
+        signal?.removeEventListener("abort", finish);
         resolve();
+      };
+      const stop = frame.subscribe(() => {
+        if (covered()) finish();
       });
+      signal?.addEventListener("abort", finish, { once: true });
     });
   /** The Places basis the stream must reach before the next act: the last commit's. */
   const floor = useRef<Basis | null>(null);
@@ -292,7 +297,7 @@ function useNavigationInput() {
   const opening = (route: string, opener: Opener) => {
     if (route !== "page" || opener.document) return opener;
     const page = routeAddress("page").pageOf(opener.fields).page;
-    const sole = documentKeySchema.safeParse(pageOpening(nameOf(page)));
+    const sole = documentKeySchema.safeParse(pageOpening.choose(nameOf(page)));
     return sole.success ? { ...opener, document: sole.data } : opener;
   };
   /** Open the Place `opener` names on `route`: the host finds the one holding it, or enrolls one. */
@@ -397,18 +402,22 @@ function useNavigationInput() {
         fail(error);
       });
   };
+  const addressed = placeOf(location.searchStr);
+  const addressedRow = tabs.find((tab) => tab.id === addressed);
   useEffect(() => {
-    if (!ready || entered.current === keyOf(location)) return;
+    const paneReceivedPlace =
+      surface === "revit-pane" && shown.current.kind === "none" && addressedRow;
+    if (!ready || (entered.current === keyOf(location) && !paneReceivedPlace)) return;
+    if (paneReceivedPlace) setFailure(null);
     enter(location);
-  }, [location.href, location.state.__TSR_key, ready]);
+  }, [location.href, location.state.__TSR_key, ready, surface, addressedRow]);
 
   // This render's view: an entry not yet taken shows its live `?place=` already.
   const pending = entered.current !== keyOf(location);
-  const addressed = pending ? placeOf(location.searchStr) : null;
   const view: Shown = !pending
     ? shown.current
-    : addressed && tabs.some((tab) => tab.id === addressed && tab.route === route)
-      ? { kind: "place", id: addressed }
+    : addressedRow?.route === route && addressedRow
+      ? { kind: "place", id: addressedRow.id }
       : route
         ? { kind: "opening" }
         : { kind: "none" };
@@ -647,6 +656,68 @@ function useNavigationInput() {
     }
   };
 
+  const paneDocument =
+    surface === "revit-pane" && paneSession
+      ? documentKeySchema.safeParse(
+          pageOpening.roster
+            ?.find((session) => session.connected && session.sessionId === paneSession)
+            ?.openDocuments?.find((document) => document.isActive)?.key,
+        ).data
+      : undefined;
+  const pageNeed = usePageNeed(
+    surface === "revit-pane" && shownRow?.route === "page"
+      ? nameOf(routeAddress("page").pageOf(shownRow.fields).page)
+      : undefined,
+    shownRow?.document,
+  );
+  const needsDocument =
+    shownRow?.route !== "page" || (pageNeed !== undefined && pageNeed !== "none");
+  const followTuple =
+    paneDocument && shownRow?.document
+      ? JSON.stringify([shownRow.id, shownRow.document, paneDocument])
+      : null;
+  const eligible = needsDocument && shownRow?.document !== paneDocument;
+  const latestFollowTuple = useRef<string | null>(null);
+  latestFollowTuple.current = eligible ? followTuple : null;
+  const follow = useRef({ tuple: null as string | null, attempted: false });
+  useEffect(() => {
+    // Switching away and back starts a fresh visit, even for a previously settled tuple.
+    if (follow.current.tuple !== followTuple)
+      follow.current = { tuple: followTuple, attempted: false };
+    const visit = follow.current;
+    if (!eligible || !followTuple || !paneDocument || !shownRow || visit.attempted) return;
+    const { id, document } = shownRow;
+    const current = () =>
+      follow.current === visit &&
+      latestFollowTuple.current === followTuple &&
+      placeOf(router.state.location.searchStr) === id;
+    visit.attempted = true;
+    void serial(async () => {
+      const row = rowOf(id);
+      if (!row || row.document !== document || !current()) {
+        visit.attempted = false;
+        return;
+      }
+      const owned = documentFields(row.route, registeredPlace(row.route));
+      const fields = Object.fromEntries(
+        Object.entries(row.fields).filter(([name]) => !owned.includes(name)),
+      );
+      return opened(row.route, { document: paneDocument, fields, work: null });
+    })
+      .then(async (next) => {
+        const live = next?.row && rowOf(next.row.id);
+        if (!next) return;
+        if (live?.document !== paneDocument || !current()) {
+          visit.attempted = false;
+          return;
+        }
+        await navigate(live, { replace: true, places: next.places }).landing;
+      })
+      .catch((error) => {
+        if (current()) fail(error);
+      });
+  }, [eligible, followTuple, paneDocument, shownRow, pageOpening.roster]);
+
   // Pea's open, made in the host; the window showing its conversation follows it to the Place.
   const realThread = Boolean(thread) && knowsThread(snapshot, thread);
   /** How many of Pea's opens this window has followed: each reveals a folded tools pane. */
@@ -761,6 +832,16 @@ function useNavigationInput() {
         targeted.resolution.kind === "resolved" && targeted.resolution.target.kind === "document",
       closed: targeted.bindingLost !== null,
       busy: targeted.busy,
+    },
+    showPlace: async (id: string, revision: Basis, current: () => boolean) => {
+      const signal = AbortSignal.timeout(READING_DEADLINE_MS);
+      await streamReaches(revision, signal);
+      if (signal.aborted) {
+        console.warn("The Places stream did not reach the opened Place's revision.", id);
+        return;
+      }
+      const row = rowOf(id);
+      if (row && current()) await navigate(row).landing.catch(fail);
     },
     select: (tab: Place) => select(tab).catch(stayed),
     /** Place `id`'s page port: its row's fields, its field changes sent as patches. */

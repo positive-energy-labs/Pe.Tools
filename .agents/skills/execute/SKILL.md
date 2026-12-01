@@ -56,6 +56,7 @@ HTTP responses, source reads, screenshots, logs, and hot-reload verdicts are evi
 - Never mutate installed product state without explicit user authority.
 - `ts/packages/host-contracts/src/vendor/generated/pe-revit-contract.ts` owns `pe-revit` argv and envelopes—do not hand-write them.
 - Revit-backed drives use their own controlled session, a disposable model copy, and an isolated `PE_TOOLS_PRODUCT_HOME` (pass the same `PE_TOOLS_PRODUCT_HOME` to `pea script`).
+- Unattended runs on the owner's desk machine: letting the display turn off locks Windows at the PIN prompt on wake (2026-12-01). Keep the display timeout at "never" and stop the ASUS OLED Care screensaver launcher instead. Before a live drive, check `Get-Process LockApp,LogonUI`; if either is running, the desk is locked, so report "display blocked" and launch nothing.
 - `--quarantine` disables third-party add-ins across sessions of one Revit year and restores them when the last session stops. If the last holder crashes, run any session start/stop/restart to restore them (`session list` does not restore them).
 
 ## Host, web, Pea, and machine admission

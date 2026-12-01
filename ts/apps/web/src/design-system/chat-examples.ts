@@ -14,6 +14,7 @@ import {
   documentKeySchema,
   contributionSourcePath,
   documentRows,
+  defaultCapabilityIcon,
   parseContributionKey,
   mentionOf,
   mentionToken,
@@ -240,7 +241,12 @@ const CATALOG = {
     ),
     recent("PE Duct Tag", "C:\\Standards\\Families\\Annotation\\PE Duct Tag.rfa", 3),
   ],
-  sources: { ops: "ok", routes: "ok", pods: "ok", skills: "ok" },
+  sources: {
+    ops: { state: "ready" },
+    routes: { state: "ready" },
+    pods: { state: "ready" },
+    skills: { state: "ready" },
+  },
   diagnostics: [],
   capabilities: [
     row(
@@ -317,6 +323,7 @@ function row(
   return {
     key,
     kind,
+    icon: defaultCapabilityIcon(kind),
     title,
     description,
     needs: kind === "op" || kind === "script" ? "document" : "nothing",

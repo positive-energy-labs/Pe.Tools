@@ -11,10 +11,9 @@ export const reads = {
       // Every owner a route declares a `setting` for. /settings has no target model, so no project home.
       settings: Object.fromEntries(
         await Promise.all(
-          Object.keys(settingOwners).map(async (owner) => [
-            owner,
-            await ctx.files.tiers(owner, null),
-          ]),
+          Object.entries(settingOwners)
+            .filter(([, owner]) => owner.bindings.length > 0)
+            .map(async ([owner]) => [owner, await ctx.files.tiers(owner, null)]),
         ),
       ),
     };

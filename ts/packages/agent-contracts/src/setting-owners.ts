@@ -1,5 +1,6 @@
 import { schemaOf, type Domain, type Placement, type SheetBinding } from "./slots/sheet.ts";
 import { type SettingTier } from "./tiered-setting.ts";
+import { pageKeySchema } from "./contribution.ts";
 export { settingLayer } from "./slots/sheet.ts";
 
 export const NO_SHARED_ROOT =
@@ -27,17 +28,16 @@ export function defineSettingOwners(
     groups.set(home.owner, group);
   }
   return Object.fromEntries(
-    [...groups].map(([owner, bindings]) => [owner, settingOwner(bindings)]),
+    [...groups].map(([owner, bindings]) => [owner, { ...settingOwner(bindings), bindings }]),
   );
 }
 
-function settingOwner(declared: readonly SettingDeclaration[]): SettingOwner {
+function settingOwner(declared: readonly SettingDeclaration[]): Omit<SettingOwner, "bindings"> {
   const at = (path: readonly string[]) =>
     declared.find(
       (b) => b.home.path.length === path.length && b.home.path.every((key, i) => key === path[i]),
     ) ?? null;
   return {
-    bindings: declared,
     at,
     accepts(path, value, tier) {
       const b = at(path);
@@ -49,3 +49,24 @@ function settingOwner(declared: readonly SettingDeclaration[]): SettingOwner {
     },
   };
 }
+
+/** Platform settings have no sheet or product route. */
+export const platformSettingOwners = {
+  toolbar: {
+    bindings: [],
+    ...settingOwner([
+      {
+        name: "toolbar.ribbon",
+        label: "Ribbon Page",
+        default: null,
+        domain: { kind: "text", shape: pageKeySchema },
+        home: {
+          at: "setting",
+          owner: "toolbar",
+          path: ["ribbon"],
+          tiers: ["firm", "project", "user"],
+        },
+      },
+    ]),
+  },
+} satisfies Record<string, SettingOwner>;

@@ -1,4 +1,4 @@
-import { soleOpening, type CapabilityCatalog } from "@pe/agent-contracts";
+import { soleOpening, type CapabilityCatalog, type DocumentKey } from "@pe/agent-contracts";
 import { useEnvironmentAccess } from "#/host/environment-state";
 import { inventoryOf, previousOf, useInventory, useReading } from "#/host/resource-state";
 import { pagesOf } from "./pages-of";
@@ -33,10 +33,21 @@ export function usePageOpening() {
   const { remote } = useEnvironmentAccess();
   const inventory = useInventory(remote);
   const catalog = useReading<CapabilityCatalog>({ kind: "capabilities" });
-  return (slug: string) =>
-    pageOpening(
-      slug,
-      previousOf(catalog),
-      openDocumentsOf(inventoryOf(previousOf(inventory)?.sessions ?? [])),
-    );
+  const roster = previousOf(inventory)?.sessions;
+  const capabilities = previousOf(catalog);
+  return {
+    roster,
+    choose: (slug: string) =>
+      pageOpening(slug, capabilities, openDocumentsOf(inventoryOf(roster ?? []))),
+  };
+}
+
+/** Follow waits for the declaration in the content homes of the Place's document. */
+export function usePageNeed(slug: string | undefined, document: DocumentKey | null | undefined) {
+  const catalog = useReading<CapabilityCatalog>(
+    slug && document ? { kind: "capabilities", doc: document } : null,
+  );
+  return catalog.state === "ready"
+    ? pagesOf(catalog.observation).find((page) => page.slug === slug)?.needs
+    : undefined;
 }

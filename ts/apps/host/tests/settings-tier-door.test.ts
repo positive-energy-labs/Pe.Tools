@@ -1,3 +1,4 @@
+import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -37,11 +38,9 @@ test.each(["firm", "project"] as const)(
     const drive = mkdtempSync(join(tmpdir(), "pe-tier-door-"));
     const firm = join(drive, "04 PE Software Files", "Pe.Tools");
     mkdirSync(firm, { recursive: true });
-    writeFileSync(join(firm, "pe-home.json"), JSON.stringify({ tier: "firm" }));
     const pointer = "Projects/target";
     const home = tier === "firm" ? firm : join(drive, pointer, "Pe.Tools");
     mkdirSync(join(home, "Settings"), { recursive: true });
-    writeFileSync(join(home, "pe-home.json"), JSON.stringify({ tier }));
     const path = join(home, "Settings", "ducts.json");
     const prior = Buffer.from('{"criteria":{"allowanceInWg":{"return":0.2}}}\n');
     writeFileSync(path, prior);
@@ -77,6 +76,7 @@ test.each(["firm", "project"] as const)(
             kind: "Registration",
             registration: {
               contractVersion: BRIDGE_CONTRACT_VERSION,
+              hostContractVersion: HOST_CONTRACT_VERSION,
               processId: 42,
               processStartUtcUnixMs: 1000,
               ...ownedSession,

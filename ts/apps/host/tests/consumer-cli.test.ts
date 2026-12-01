@@ -71,34 +71,30 @@ test("missing or ambiguous bridge keeps generated discovery metadata and reports
     });
     const catalog = await source.read();
     expect(catalog.bridgeSessionId).toBeUndefined();
-    expect(catalog.sources.catalog).toContain("bridge catalog unavailable");
-    expect(
-      catalog.capabilities.find((op) => op.key === "op:revit.catalog.loaded-families"),
-    ).toMatchObject({
-      needs: "document",
-      effect: "query",
-      mutates: false,
-      input: { type: "object" },
-    });
-    expect(catalog.capabilities.find((op) => op.key === "op:families.plan")).toMatchObject({
-      effect: "query",
-      mutates: false,
-      principal: expect.arrayContaining(["human", "pea"]),
-    });
-    expect(catalog.capabilities.filter((op) => op.key === "op:families.plan")).toHaveLength(1);
+    expect(catalog.sources.catalog).toMatchObject({ state: "unknown", reason: expect.any(String) });
+    expect(catalog.capabilities.some((op) => op.key === "op:revit.catalog.loaded-families")).toBe(
+      false,
+    );
+    expect(catalog.capabilities.some((op) => op.key === "op:families.plan")).toBe(false);
+    expect(catalog.capabilities).toContainEqual(
+      expect.objectContaining({
+        key: "op:pod.list",
+        effect: "query",
+        mutates: false,
+      }),
+    );
     for (const op of tsOnlyOperationCatalog)
       expect(body.operations.filter((row: { key: string }) => row.key === op.key)).toEqual([op]);
 
-    // A nonempty attachment inventory enters SDK resolution. Its ambiguity is not catalog absence.
+    // The unscoped capability browse stays document-free even with more than one attachment.
     await native.connect();
     await native.connect({}, 43);
-    sdk.mockRejectedValueOnce(Error("Several Revit sessions match; select one."));
-    source.invalidate();
+    await source.changed({ kind: "connected", sessionId: "arrival" });
     const ambiguous = await source.read();
-    expect(ambiguous.sources.catalog).toContain("Several Revit sessions match");
+    expect(ambiguous.sources.catalog?.reason).toContain("Select a Revit session and document");
     expect(ambiguous.capabilities).toEqual(catalog.capabilities);
     expect(ambiguous.bridgeSessionId).toBeUndefined();
-    expect(sdk).toHaveBeenCalledTimes(1);
+    expect(sdk).not.toHaveBeenCalled();
     expect(native.calls).toEqual([]);
   } finally {
     vi.unstubAllGlobals();

@@ -1,3 +1,4 @@
+import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -87,6 +88,7 @@ export const connectTestBridge = (
           processStartUtcUnixMs: 1000,
           sdkSessionId: "4242",
           contractVersion: BRIDGE_CONTRACT_VERSION,
+          hostContractVersion: HOST_CONTRACT_VERSION,
           ...ownedSession,
           ...ownership,
           state: {

@@ -46,7 +46,9 @@ test("under a test run no content home may resolve outside the temp directory", 
     delete process.env[homeVariable];
     expect(() => userRoot()).toThrow("Test isolation"); // the unset override is the real Documents home
     process.env[productPathNames.sharedRootVariable] = "S:\Pe.Tools";
-    expect(() => firmHome({ exists: () => true, marker: () => null })).toThrow("Test isolation");
+    expect(() =>
+      firmHome({ exists: () => true, real: (path) => path, entry: () => "missing" }),
+    ).toThrow("Test isolation");
   } finally {
     delete process.env[productPathNames.sharedRootVariable];
     if (original === undefined) delete process.env[homeVariable];
@@ -55,7 +57,7 @@ test("under a test run no content home may resolve outside the temp directory", 
 });
 
 afterEach(() => vi.unstubAllEnvs());
-test("firm resolution uses Settings, else the literal default folder, with no marker read", async () => {
+test("firm resolution uses Settings, else the literal default folder", async () => {
   const { defaultFirmHome, useHomesConfig, homesConfigPath, homesFound } =
     await import("../src/product-paths.ts");
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", "");
@@ -65,11 +67,12 @@ test("firm resolution uses Settings, else the literal default folder, with no ma
   const file = join(root, "homes.json");
   const prior = homesConfigPath();
   const chosen = join(root, "firm");
-  const marker = vi.fn(() => {
-    throw Error("firm marker read");
-  });
   let present = new Set([defaultFirmHome]);
-  const facts = { exists: (path: string) => present.has(path), marker };
+  const facts = {
+    exists: (path: string) => present.has(path),
+    real: (path: string) => path,
+    entry: () => "missing" as const,
+  };
   try {
     useHomesConfig(file);
     expect(firmHome(facts).root).toBe(defaultFirmHome);
@@ -85,7 +88,6 @@ test("firm resolution uses Settings, else the literal default folder, with no ma
     writeFileSync(file, "{}");
     present.clear();
     expect(firmHome(facts).root).toBeNull();
-    expect(marker).not.toHaveBeenCalled();
   } finally {
     useHomesConfig(prior);
   }
@@ -101,7 +103,11 @@ test("homes.json names the user home; a homes.json that does not validate is rep
   const file = join(mkdtempSync(join(tmpdir(), "pe-homes-file-")), "homes.json");
   const chosenUser = mkdtempSync(join(tmpdir(), "pe-chosen-user-"));
   const prior = homesConfigPath();
-  const facts = { exists: (path: string) => path === defaultFirmHome, marker: () => null };
+  const facts = {
+    exists: (path: string) => path === defaultFirmHome,
+    real: (path: string) => path,
+    entry: () => "missing" as const,
+  };
   try {
     useHomesConfig(file);
     writeFileSync(file, JSON.stringify({ user: chosenUser }));

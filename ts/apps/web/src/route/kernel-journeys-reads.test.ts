@@ -1087,20 +1087,7 @@ test("JX4 Families apply readback cannot overwrite a newer manual read or certif
       Effect.promise(async () => {
         let value: unknown;
         if (operation === "host.ops.catalog")
-          value = {
-            operations: [
-              {
-                key: "revit.matrix.loaded-families",
-                intent: "Read",
-                needs: "project-document",
-                subject: "None",
-                touches: "Metadata",
-                effect: "Read",
-                cardinality: "One",
-                costTier: "Cheap",
-              },
-            ],
-          };
+          value = { hostContractVersion: 58, keys: ["revit.matrix.loaded-families"] };
         else if (operation === "revit.catalog.loaded-families")
           value = {
             summary: { truncated: false },

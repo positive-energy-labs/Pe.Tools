@@ -8,10 +8,12 @@ import {
   callerOf,
   mintBrowserContext,
   mintPageLoad,
+  pageLoadOf,
   PAGE_LOAD_HEADER,
   PAGE_LOAD_QUERY,
 } from "../src/control.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
+import { nativeViewHeader, nativeViews } from "../src/page-native-view.ts";
 import { readRequestIdentity, type IdentityOptions } from "../src/request-identity.ts";
 import { asCaller, human, serviceHeaders } from "./callers.ts";
 
@@ -110,6 +112,49 @@ afterAll(async () => {
 
 /** The app frame's navigation: from the app's own origin (review 3 finding 2). */
 const appFrame = { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" };
+
+test("a pane iframe mints from its person's cookie, and native credentials mint only a strip document", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pe-page-native-view-"));
+  cleanup.push(root);
+  await mkdir(join(root, "probe"));
+  await writeFile(join(root, "probe", "index.html"), "<title>Probe</title>");
+  const views = nativeViews();
+  const pane = views.register({ surface: "revit-pane", session: "revit-session" });
+  const strip = views.register({ surface: "revit-strip", session: "revit-session" });
+  const handle = createPagesHandler(
+    root,
+    undefined,
+    undefined,
+    undefined,
+    stateFixture(join(root, "state")),
+    undefined,
+    views,
+  );
+  const target = fixtureDocumentKey("a");
+  const path = `/pages/probe/?target=${encodeURIComponent(target)}`;
+  const request = async (headers: Record<string, string>) => {
+    const sent = { host: new URL(base).host, ...serviceHeaders(), ...headers };
+    const identity = await readRequestIdentity(sent, path, options);
+    if (!("caller" in identity)) throw Error(identity.refusal.detail);
+    const served = await asCaller(
+      identity.caller,
+      handle,
+    )(new Request(base + path, { headers: sent }));
+    return pageLoadOf(
+      /<meta name="pe-page-load" content="([^"]+)">/.exec(await served.text())?.[1],
+    );
+  };
+  expect(
+    await request({ ...appFrame, cookie, referer: base + "/page?place=opened" }),
+  ).toMatchObject({ target, view: null });
+  for (const credential of [pane, strip])
+    expect(await request({ ...appFrame, [nativeViewHeader]: credential })).toBeNull();
+  expect(await request({ "sec-fetch-dest": "document", [nativeViewHeader]: strip })).toMatchObject({
+    target,
+    view: { surface: "revit-strip", session: "revit-session" },
+  });
+});
+
 test("every Page document is served sandboxed, so the browser gives it an opaque origin", async () => {
   const root = await mkdtemp(join(tmpdir(), "pe-page-person-"));
   cleanup.push(root);

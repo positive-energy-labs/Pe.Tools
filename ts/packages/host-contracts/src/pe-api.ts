@@ -137,6 +137,10 @@ export type PeApiSchemas = Record<
   | "pluginStatusSchema"
   | "threadExportSchema"
   | "capabilityCatalogSchema"
+  | "capabilitySearchSchema"
+  | "capabilityFindQuerySchema"
+  | "capabilityActRequestSchema"
+  | "capabilityActOutcomeSchema"
   | "threadWorkSnapshotSchema"
   | "sessionSendInput"
   | "sessionCancelInput"
@@ -185,7 +189,15 @@ export type PeApiSchemas = Record<
 export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
   const schema = <Key extends keyof S>(key: Key): S[Key] => schemas[key];
   const pluginStatusSchema = schemas.pluginStatusSchema as S["pluginStatusSchema"];
-  const capabilityCatalogSchema = schemas.capabilityCatalogSchema as S["capabilityCatalogSchema"];
+  const capabilityFindRoute = route(
+    "GET",
+    "/pe/capabilities",
+    none,
+    z.union([schema("capabilityCatalogSchema"), schema("capabilitySearchSchema")]),
+    "read",
+    "pe",
+    "read",
+  );
   const routeViewSchema = schemas.routeViewSchema as S["routeViewSchema"];
   const routeViewSetSchema = schemas.routeViewSetSchema as S["routeViewSetSchema"];
   const documentKeySchema = schema("documentKeySchema");
@@ -513,14 +525,21 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "pe",
       "read",
     ),
-    "capabilities.find": route(
-      "GET",
-      "/pe/capabilities",
-      none,
-      capabilityCatalogSchema,
-      "read",
+    "capabilities.find": {
+      ...capabilityFindRoute,
+      input: capabilityFindRoute.input.refine(
+        ({ query }) => schemas.capabilityFindQuerySchema.safeParse(query).success,
+        { path: ["query"], message: "Invalid catalog filters" },
+      ),
+    },
+    "capabilities.act": route(
+      "POST",
+      "/pe/do",
+      schema("capabilityActRequestSchema"),
+      schema("capabilityActOutcomeSchema"),
+      "caller",
       "pe",
-      "read",
+      "caller",
     ),
     "contributions.read": route("GET", "/pe/contributions", none, object, "read", "pe", "read"),
     "family.spec": route(
@@ -722,6 +741,39 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "gateway",
       "read",
     ),
+    "page.native-view.register": route(
+      "POST",
+      "/pe/native-view",
+      z.strictObject({
+        surface: z.enum(["revit-strip", "revit-pane"]),
+        session: z.string().min(1),
+      }),
+      z.strictObject({ credential: z.string(), origins: z.array(z.string()) }),
+      "human",
+      "pages",
+      "human",
+    ),
+    "page.native-view.read": route(
+      "GET",
+      "/pe/native-view",
+      none,
+      z.strictObject({
+        surface: z.enum(["revit-strip", "revit-pane"]),
+        session: z.string().min(1),
+      }),
+      "read",
+      "pages",
+      "read",
+    ),
+    "page.native-view.retire": route(
+      "DELETE",
+      "/pe/native-view",
+      none,
+      ok,
+      "human",
+      "pages",
+      "human",
+    ),
     "page.export": route(
       "POST",
       "/pages/:slug/export",
@@ -762,6 +814,8 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       z.strictObject({
         key: z.string().min(1),
         input: z.unknown().optional(),
+        mode: z.enum(["safe", "full"]).optional(),
+        id: z.uuid().optional(),
         expectedDocument: (
           schemas.documentActTargetSchema as S["documentActTargetSchema"]
         ).optional(),
@@ -778,7 +832,7 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "GET",
       "/pages/:slug/find",
       none,
-      capabilityCatalogSchema,
+      z.union([schema("capabilityCatalogSchema"), schema("capabilitySearchSchema")]),
       "read",
       "pages",
       "read",
@@ -1426,6 +1480,22 @@ export const builtinLocalCatalog: readonly HostLocalCatalogEntry[] = [
     requestTypeName: "PodMemberComposeRequest",
     responseTypeName: "PodMemberComposeResponse",
     searchTerms: ["pod", "member", "compose", "validate", "schema", "include", "preset"],
+  },
+  {
+    key: "toolbar.ribbon.read",
+    subject: "None",
+    touches: "Metadata",
+    cardinality: "One",
+    effect: "Read",
+    origin: "host-local",
+    displayName: "Read Toolbar Ribbon",
+    description: "Resolve the configured toolbar Page in each tier for the requested document.",
+    visibility: "DefaultVisible",
+    costTier: "Bounded",
+    needs: "nothing",
+    requestTypeName: "RibbonReadRequest",
+    responseTypeName: "RibbonReadData",
+    searchTerms: ["toolbar", "ribbon", "firm", "project", "mine", "page"],
   },
   {
     key: "settings.tiers.read",

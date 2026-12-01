@@ -131,7 +131,7 @@ test("import into a running production-root lifecycle activates Pages and retain
   expect(content.lifecycle.inventory().find((p) => p.id === "pod:imported")?.status).toBe("active");
   await content.lifecycle.setEnabled("pod:imported", false);
   expect((await pages(new Request("http://host/pages/imported--tour/"))).status).toBe(404);
-  await content.lifecycle.close();
+  await content.close();
 });
 test("public disable removes Page, script, member, catalog and receipted skill; re-enable restores bytes", async () => {
   root = await mkdtemp(join(tmpdir(), "pe-plugin-integration-"));
@@ -206,7 +206,7 @@ test("public disable removes Page, script, member, catalog and receipted skill; 
     })
     .toBe(true);
   expect((await pages(new Request("http://host/pages/new--tour/"))).status).toBe(200);
-  await content.lifecycle.close();
+  await content.close();
 });
 
 test("Pod JavaScript is never imported and its package contribution still installs", async () => {

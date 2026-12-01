@@ -3,7 +3,12 @@ import { documentKeySchema, documentRequestSchema, valueReadRequest } from "@pe/
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
 import { stateScope } from "@pe/host-contracts/service-identity";
 import { currentCaller, workActorOf } from "./control.ts";
-import { contentHomes, contentRootsReady, contentFirmHome } from "./content-roots.ts";
+import {
+  contentHomes,
+  contentRootsReady,
+  contentFirmHome,
+  observeContentRoots,
+} from "./content-roots.ts";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { join } from "node:path";
 import { admitNativeCaller } from "./native-read-policy.ts";
@@ -811,6 +816,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
         reading: Parameters<ResourceObserver>[0],
         publish: Parameters<ResourceObserver>[1],
         after: Parameters<ResourceObserver>[2],
+        subscription?: Request,
         recordedFrame?: InputConsumption,
       ) => {
         if (
@@ -818,7 +824,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
           !["work", "work-acks", "inventory"].includes(reading.kind) &&
           !retainedRequest(reading)
         )
-          return fallback(reading, publish, after);
+          return fallback(reading, publish, after, subscription);
         class FrameCarriage extends WorkCarriage {
           constructor(
             readonly subscription?: ReadSetId,
@@ -1082,7 +1088,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
               if (owner === frameOwner) void finishFrame(current);
         };
       };
-      const observe: ResourceObserver = (reading, publish, after) => {
+      const observe: ResourceObserver = (reading, publish, after, subscription) => {
         // A read publication's invalidation rides the tab's one stream (HTTP/1.1 gives an origin 6
         // sockets; a stream per read starved the rest). Metadata only, per caller: the value travels
         // once in the read response. It is answered before the lanes part, so it opens no read set
@@ -1127,7 +1133,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
             stop();
           };
         }
-        if (!recorded) return observeFrame(reading, publish, after);
+        if (!recorded) return observeFrame(reading, publish, after, subscription);
         let released = false,
           release = () => {};
         void invoke(
@@ -1151,6 +1157,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                   });
                 },
                 after,
+                subscription,
                 current,
               );
               release = () => {
@@ -1559,18 +1566,15 @@ export const readInputRoutes = (
 
 /** Built-in domain registration lives here; the HTTP kernel composes this module without route knowledge. */
 export const builtinFileLayer = () =>
-  Layer.unwrap(
-    Effect.promise(async () => {
-      await contentRootsReady();
-      return HomeFiles.layer(hostState().home, {
-        firm: () => {
-          const root = contentFirmHome().root;
-          return root && join(root, productPathNames.homeSettingsDirectoryName);
-        },
-        homes: contentHomes(),
-      });
-    }),
-  );
+  HomeFiles.layer(hostState().home, {
+    firm: () => {
+      const root = contentFirmHome().root;
+      return root && join(root, productPathNames.homeSettingsDirectoryName);
+    },
+    homes: contentHomes,
+    ready: contentRootsReady,
+    observeHomes: observeContentRoots,
+  });
 export const defaultReadOwner = (
   inputs: HostInputContext["Service"],
   options: Omit<ReadOwnerOptions, "live"> & {

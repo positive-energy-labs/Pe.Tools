@@ -10,6 +10,9 @@ import { fakeRuntimeHost } from "../../../../packages/mcps/tests/runtime-host-fi
 import { admitCrossing, callerOf } from "../../src/control.ts";
 import { Refused } from "@pe/host-internal/refused";
 import { fixtureNative } from "../fixture-native.ts";
+import { actAs } from "../callers.ts";
+import { canonicalDo } from "../canonical-do-fixture.mjs";
+import { peRoutes } from "@pe/mcps/product-catalog";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -106,7 +109,8 @@ test("pea script execute dispatches only to the named session when two sessions 
 });
 
 test("CLI has no actor flag; no-context host and script writes get context.missing", async () => {
-  fakeRuntimeHost("http://127.0.0.1:9");
+  const base = fakeRuntimeHost("http://127.0.0.1:9");
+  const act = canonicalDo(base);
   vi.stubEnv("PE_CONTEXT", "");
   const posts: Record<string, unknown>[] = [];
   const roster = rosterOf("you", "a");
@@ -129,12 +133,14 @@ test("CLI has no actor flag; no-context host and script writes get context.missi
         ],
       });
     if (url.pathname === "/call") return roster.response();
+    const identity = callerOf({ kind: "local" }, Object.fromEntries(new Headers(init?.headers)));
+    if ("refusal" in identity) throw Error(identity.refusal.detail);
+    if (url.pathname === peRoutes["capabilities.act"].path)
+      return actAs(identity.caller, () => act(new Request(input, init)));
     expect(url.pathname).toBe("/actions");
     const body = JSON.parse(await new Response(init?.body).text());
     posts.push(body);
     expect(body).not.toHaveProperty("actor");
-    const identity = callerOf({ kind: "local" }, Object.fromEntries(new Headers(init?.headers)));
-    if ("refusal" in identity) throw Error(identity.refusal.detail);
     try {
       admitCrossing(identity.caller, body.target, "/actions");
     } catch (error) {
@@ -148,7 +154,7 @@ test("CLI has no actor flag; no-context host and script writes get context.missi
     }
     throw Error("Anonymous write was admitted");
   });
-  const commands = new PeaCliCommands({ hostBaseUrl: "http://127.0.0.1:9" });
+  const commands = new PeaCliCommands({ hostBaseUrl: base });
   const host = commands.hostCommand();
   const output = vi.spyOn(console, "log").mockImplementation(() => {});
   const disclosure = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -156,9 +162,11 @@ test("CLI has no actor flag; no-context host and script writes get context.missi
     const invoke = (args: string[]) => cli(args, host, { subCommands: host.subCommands });
     const call = host.subCommands.call;
     expect(call.args).not.toHaveProperty("actor");
-    await expect(
-      invoke(["call", "--key", "scripting.execute", "--document-key", roster.key]),
-    ).rejects.toMatchObject({ refusal: { code: "context.missing" } });
+    await invoke(["call", "--key", "scripting.execute", "--document-key", roster.key]);
+    expect(JSON.parse(String(output.mock.calls.at(-1)?.[0]))).toMatchObject({
+      kind: "refused",
+      code: "context.missing",
+    });
     const script = commands.scriptCommand();
     expect(script.subCommands.execute.args).not.toHaveProperty("actor");
     await expect(

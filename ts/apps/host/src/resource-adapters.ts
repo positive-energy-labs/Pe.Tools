@@ -45,8 +45,8 @@ import {
  */
 const HTTP_READ: Record<string, (r: never) => readonly [string, RequestInit?]> = {
   "host-status": () => ["/host/status"],
-  capabilities: (r: { doc?: string }) => [
-    peRouteUrl("capabilities.find", { query: { doc: r.doc } }),
+  capabilities: (r: { doc?: string; session?: string }) => [
+    peRouteUrl("capabilities.find", { query: { target: r.doc, session: r.session } }),
   ],
   "ops-catalog": (r: { session?: string; document?: string }) => [
     `/ops${r.session ? `?session=${encodeURIComponent(r.session)}` : ""}`,
@@ -234,6 +234,8 @@ export function hostResourceObserver(
     bridge: RevitBridge["Service"],
     scope: HostSessionScope,
   ) => Effect.Effect<{ sessionId: string }, BridgeError> = sdkSession,
+  /** The capability catalog's landed-refresh signal: a held `capabilities` Reading reads again. */
+  catalogChanged: (notify: () => void, scope: HostSessionScope) => () => void = () => () => {},
 ): ResourceObserver {
   return (request, publish) => {
     const headers = invocationContext()?.headers;
@@ -244,6 +246,7 @@ export function hostResourceObserver(
       [path, init]: readonly [string, RequestInit?],
       periodMs?: number,
       project: (value: unknown, replyHeaders: Headers) => unknown = (value) => value,
+      watch: (notify: () => void) => () => void = () => () => {},
     ) =>
       new Demand().observe(
         key,
@@ -267,7 +270,7 @@ export function hostResourceObserver(
             );
           return project(value, response.headers);
         },
-        () => () => {},
+        watch,
         accept,
         periodMs,
       );
@@ -325,8 +328,23 @@ export function hostResourceObserver(
             accept,
             (notify) => (bridge ? bridge.subscribe(() => notify()) : () => {}),
           );
+        case "capabilities": {
+          const scope = { bridgeSessionId: request.session, documentKey: request.doc };
+          if (request.changesOnly) {
+            let revision = 0;
+            const changed = () => accept({ value: ++revision });
+            const release = catalogChanged(changed, scope);
+            changed();
+            return release;
+          }
+          return observeHttp(
+            HTTP_READ.capabilities!(request as never),
+            undefined,
+            undefined,
+            (notify) => catalogChanged(notify, scope),
+          );
+        }
         case "host-status":
-        case "capabilities":
         case "ops-catalog":
         case "schedule-reading":
           return observeHttp(HTTP_READ[request.kind]!(request as never), POLL_MS[request.kind]);

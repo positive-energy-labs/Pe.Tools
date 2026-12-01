@@ -30,9 +30,8 @@ let project: string;
 const pointer = "Projects/2026-014 Chadds Ford";
 const run = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
   settle(effect.pipe(Effect.provide(NodeServices.layer)));
-const home = (root: string, tier: string) => {
+const home = (root: string) => {
   mkdirSync(root, { recursive: true });
-  writeFileSync(join(root, "pe-home.json"), JSON.stringify({ tier }));
   return root;
 };
 const pod = (root: string, id: string) => {
@@ -45,9 +44,9 @@ const pod = (root: string, id: string) => {
 beforeEach(async () => {
   user = mkdtempSync(join(tmpdir(), "pe-user-"));
   drive = mkdtempSync(join(tmpdir(), "pe-drive-"));
-  project = home(join(drive, ...pointer.split("/"), "Pe.Tools"), "project");
+  project = home(join(drive, ...pointer.split("/"), "Pe.Tools"));
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", user);
-  vi.stubEnv("PE_TOOLS_SHARED_ROOT", home(join(drive, "04 PE Software Files", "Pe.Tools"), "firm"));
+  vi.stubEnv("PE_TOOLS_SHARED_ROOT", home(join(drive, "04 PE Software Files", "Pe.Tools")));
   pod(user, "mine");
   pod(project, "site");
   await contentRootsReady();

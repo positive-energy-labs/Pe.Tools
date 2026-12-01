@@ -8,10 +8,9 @@ using System.Reflection;
 namespace Pe.Dev.Cli;
 
 /// <summary>
-///     Offline projection of the bridge op catalog — the same entries a live session's
-///     host.ops.catalog serves, plus the native home table. Powers host-contracts
-///     typegen without a running host; live sessions verify the projection (codegen:verify-live)
-///     rather than generate it.
+///     Offline projection of the bridge op catalog, plus the native home table: the public-contract
+///     authority host-contracts typegen emits. A live session's host.ops.catalog reports only the
+///     keys it binds; codegen:verify-live checks those keys against this catalog.
 /// </summary>
 internal static class OpsCatalogCommand {
     private const BindingFlags HomeFields = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly;
@@ -143,13 +142,20 @@ internal static class OpsCatalogCommand {
     private static IEnumerable<string> FindRevitReferenceAssemblies() {
         var packageRoot = Environment.GetEnvironmentVariable("NUGET_PACKAGES")
                           ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
-        foreach (var package in new[] { "nice3point.revit.api.revitapi", "nice3point.revit.api.revitapiui" }) {
+        // Ribbon and WebView base types are compile-time references supplied by Revit at runtime.
+        foreach (var (package, versionPattern, assetPath) in new[] {
+                     ("nice3point.revit.api.revitapi", "2025.*", "ref/net8.0-windows7.0"),
+                     ("nice3point.revit.api.revitapiui", "2025.*", "ref/net8.0-windows7.0"),
+                     ("nice3point.revit.api.adwindows", "2025.*", "ref/net8.0-windows7.0"),
+                     ("microsoft.web.webview2", "*", "lib/netcoreapp3.0")
+                 }) {
             var root = Path.Combine(packageRoot, package);
             if (!Directory.Exists(root))
                 continue;
-            foreach (var path in Directory.EnumerateFiles(root, "*.dll", SearchOption.AllDirectories)
-                         .Where(path => path.Contains($"{Path.DirectorySeparatorChar}2025.", StringComparison.OrdinalIgnoreCase))
-                         .Where(path => path.Contains("net8.0-windows7.0", StringComparison.OrdinalIgnoreCase)))
+            foreach (var path in Directory.EnumerateDirectories(root, versionPattern)
+                         .Select(version => Path.Combine(version, assetPath))
+                         .Where(Directory.Exists)
+                         .SelectMany(assets => Directory.EnumerateFiles(assets, "*.dll")))
                 yield return path;
         }
     }

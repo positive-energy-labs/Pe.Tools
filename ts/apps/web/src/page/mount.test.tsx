@@ -2,10 +2,42 @@
 // The Page frame (ADR 0062): an iframe of the Page's address, sandboxed, reloaded on a new target,
 // and the one place a framed Page's refusal reaches the person.
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import { PageFrame, type PageFrameMessage } from "./mount";
 
-afterEach(cleanup);
+const navigation = vi.hoisted(() => ({ showPlace: vi.fn() }));
+vi.mock("#/shell/places-navigation", () => ({ useShellNavigation: () => navigation }));
+const host = vi.hoisted(() => ({ surface: "web" }));
+vi.mock("#/navigation/surface-host", () => ({ useSurfaceHost: () => host }));
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  host.surface = "web";
+});
+
+test("the pane relays focus only from its own opaque Page frame", () => {
+  host.surface = "revit-pane";
+  const postMessage = vi.fn();
+  vi.stubGlobal("chrome", { webview: { postMessage } });
+  render(<PageFrame slug="report" target={null} query={{}} fragment="" />);
+  const frame = screen.getByTitle("Page report") as HTMLIFrameElement;
+  post(window, { kind: "pe.focus-return" });
+  post(frame.contentWindow, { kind: "pe.focus-return" });
+  expect(postMessage).not.toHaveBeenCalled();
+  act(() =>
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: frame.contentWindow,
+        origin: "null",
+        data: { kind: "pe.focus-return" },
+      }),
+    ),
+  );
+  expect(postMessage).toHaveBeenCalledExactlyOnceWith({ kind: "pe.focus-return" });
+});
 
 const refusal: PageFrameMessage = {
   pe: "page",
@@ -47,4 +79,25 @@ test("a framed Page's refusal shows as an alert; another window's message does n
   const alert = screen.getByRole("alert");
   expect(alert.textContent).toBe("Chadds was reopened since this Page read it. Read it again.");
   expect(alert.dataset.refusalCode).toBe("stale-fence");
+});
+
+test("only the current frame can ask the owner to show a Place", () => {
+  const props = { slug: "report", query: {}, fragment: "" };
+  const { rerender } = render(<PageFrame {...props} target="chadds" />);
+  const frame = screen.getByTitle("Page report") as HTMLIFrameElement;
+  const revision = { incarnation: 1, epoch: 0, rev: 1 };
+  const message = { pe: "page", kind: "show-place", place: "place-id", revision };
+  post(window, message);
+  post(frame.contentWindow, { ...message, revision: "invalid" });
+  expect(navigation.showPlace).not.toHaveBeenCalled();
+  post(frame.contentWindow, message);
+  expect(navigation.showPlace).toHaveBeenCalledExactlyOnceWith(
+    "place-id",
+    revision,
+    expect.any(Function),
+  );
+  const current = navigation.showPlace.mock.calls[0]![2];
+  expect(current()).toBe(true);
+  rerender(<PageFrame {...props} target="snowdon" />);
+  expect(current()).toBe(false);
 });

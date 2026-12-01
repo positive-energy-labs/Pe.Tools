@@ -49,7 +49,6 @@ test.each(["bundle", "source-path", "unscoped"] as const)(
         const home = join(root, "home");
         vi.stubEnv("PE_TOOLS_PRODUCT_HOME", home);
         await mkdir(join(home, "Pods", "Tour", "src"), { recursive: true });
-        await writeFile(join(home, "pe-home.json"), '{"tier":"user"}');
         await writeFile(join(home, "Pods", "Tour", "pod.json"), JSON.stringify(manifest));
         await writeFile(join(home, "Pods", "Tour", "src", "Run.cs"), "class Run {}");
       }

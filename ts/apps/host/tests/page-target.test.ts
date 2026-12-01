@@ -3,7 +3,7 @@ import { mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
-import { actionAdmissionSchema, type Caller, type DocumentKey } from "@pe/agent-contracts";
+import { capabilityActRequestSchema, type Caller, type DocumentKey } from "@pe/agent-contracts";
 import { httpRoutes } from "@pe/agent-contracts/pe-api";
 import { HOST_CONTEXT_HEADER, HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/contracts";
 import { CommandRejected } from "@pe/host-internal/command-executor";
@@ -81,7 +81,13 @@ async function fixture(sessions = [inventory(first), inventory(second)]) {
       if ("refusal" in identity) throw Error(identity.refusal.detail);
       const { caller } = identity;
       if (path === "/call") return Response.json({ caller });
-      const { target, key, input } = actionAdmissionSchema.parse(body);
+      // The act door crosses to the one Do resolver (capabilities.act); this models the action it admits: the bare
+      // operation, its input, and the exact opening (the resolver routes by session, which the action never names).
+      const sent = capabilityActRequestSchema.parse(body);
+      const key = sent.key.replace(/^op:/, "");
+      const input = (sent.input ?? {}) as Record<string, unknown>;
+      const target = sent.target ?? { kind: "host" as const };
+      if (target.kind === "document") delete target.session;
       const readOnly = readsOnly(key, input);
       const basis = admitCrossing(caller, target, path, readOnly);
       if (target.kind !== "document") return Response.json({ caller, target, basis });
@@ -139,7 +145,9 @@ test("one Page writes two documents, one per load, with no grant, pin, acquisiti
       basis: null,
     });
   }
-  expect(f.forwarded.map(({ path }) => path)).toEqual(["/actions", "/actions"]);
+  // One act resolver: a Page act crosses to capabilities.act.
+  const act = httpRoutes["capabilities.act"].path;
+  expect(f.forwarded.map(({ path }) => path)).toEqual([act, act]);
   expect(existsSync(join(f.state, "probe", "binding.json"))).toBe(false);
 });
 

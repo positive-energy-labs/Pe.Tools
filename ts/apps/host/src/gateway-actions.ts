@@ -1,7 +1,7 @@
 import { resolve, basename, dirname, join } from "node:path";
 import { hostState } from "./host-ownership.ts";
 import { createHash } from "node:crypto";
-import { readSettingTiers } from "@pe/host-internal/settings-files";
+import { projectSettingsHomeId, readSettingTiers } from "@pe/host-internal/settings-files";
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { captureDirectory } from "./packages.ts";
 import { directorySnapshot } from "./command-reads.ts";
@@ -28,6 +28,12 @@ import {
   type CommandExecutor,
 } from "@pe/host-internal/command-executor";
 import { scratchPageDirectory } from "./page-libraries.ts";
+import { refreshProjectContent } from "./content-roots.ts";
+import {
+  bindProjectFolder,
+  projectFolderSchema,
+  projectHomeOperation,
+} from "./project-home-action.ts";
 import { runSdkBoundary, sdkSession, SdkSession } from "./sdk-session.ts";
 import {
   freezeScript,
@@ -53,6 +59,7 @@ import { admitScript, consentedRead } from "./control.ts";
 import { scriptCallerEvidence } from "./guards.ts";
 import { productLocal } from "./product-executors.generated.ts";
 import { type HostSessionScope } from "@pe/host-contracts/operation-types";
+import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { isTsOnlyOperationKey, tsOnlyOperationSchemas } from "@pe/mcps/product-operations";
 import { checkFailure } from "./action-journal.ts";
 import { type ActionExecution, type AttemptHost } from "@pe/host-internal/action-execution";
@@ -87,6 +94,7 @@ const preparedGatewaySchema = z.discriminatedUnion("kind", [
     kind: z.literal("native-leaf"),
     process: nativeProcessSchema,
     sdkSession: z.string().nullish(),
+    projectFolder: projectFolderSchema.optional(),
     script: z
       .strictObject({
         sourceBundle: z.strictObject({
@@ -196,6 +204,7 @@ export function gatewayExecutor(
       let payload: z.infer<typeof preparedGatewaySchema> = { kind: "host-leaf" };
       let process: NativeProcess | undefined;
       let script: Awaited<ReturnType<typeof freezeScript>>;
+      let projectFolder: z.infer<typeof projectFolderSchema> | undefined;
       requireEligibleCaller(metadata, caller, "/actions");
       if (
         (metadata.effect === "Read" || metadata.effect === "TransactRead") &&
@@ -204,7 +213,8 @@ export function gatewayExecutor(
         throw refused("Only catalogued commands enter action admission");
       const expected =
         target &&
-        (key === "settings.tiers.write" || ("fence" in target && metadata.needs !== "nothing"))
+        (key === "settings.tiers.write" ||
+          (key !== projectHomeOperation && "fence" in target && metadata.needs !== "nothing"))
           ? { kind: "document" as const, key: target.key }
           : gatewayTarget(key, metadata.needs, session, target?.key);
       const actual = admission.target;
@@ -215,6 +225,7 @@ export function gatewayExecutor(
       }
       validateInput(admission.input, metadata);
       if (session) {
+        if (target && !session.document) throw refused("The document has no exact opening fence");
         process = await readOriginalProcess(
           session.processId,
           session.processStartUtcUnixMs ?? NaN,
@@ -222,9 +233,23 @@ export function gatewayExecutor(
         );
         consumes.push({
           kind: "incarnation",
-          probe: { target: admission.target, process },
+          probe: {
+            target: session.document
+              ? { kind: "document", ...session.document, session: session.sessionId }
+              : admission.target,
+            process,
+          },
           expected: true,
         });
+        if (key === projectHomeOperation) {
+          // The native fence owns the pointer write, and the pointer alone binds the home (ADR 0064).
+          ctx.act();
+          try {
+            projectFolder = await bindProjectFolder(z.string().parse(admission.input.path));
+          } catch (error) {
+            throw refused(error instanceof Error ? error.message : String(error));
+          }
+        }
         if (key === "scripting.execute") {
           script = await freezeScript(admission.input);
           if (script && admission.input.sourceBundle == null) {
@@ -266,6 +291,11 @@ export function gatewayExecutor(
             const tier = readSettingTiers(String(authored.owner), pointer).find(
               (tier) => tier.tier === authored.tier,
             );
+            if (authored.owner === "toolbar" && authored.tier === "project") {
+              const homeId = projectSettingsHomeId(pointer);
+              if (!homeId || homeId !== authored.expectedHomeId)
+                throw refused("Project toolbar settings home changed. Reopen the toolbar menu.");
+            }
             if (!tier?.path) throw refused(tier?.notFound ?? "The setting home was not found");
             payload = { kind: "host-leaf", settingPath: tier.path };
             effects.push({ kind: "file", path: tier.path });
@@ -410,6 +440,7 @@ export function gatewayExecutor(
             kind: "native-leaf",
             process,
             sdkSession: session?.sdkSessionId,
+            ...(projectFolder ? { projectFolder } : {}),
             ...(script ? { script } : {}),
           };
         },
@@ -429,11 +460,13 @@ export function gatewayExecutor(
         const capturedInput = capturedScript
           ? { ...admission.input, sourceBundle: capturedScript.sourceBundle }
           : admission.input;
-        const input =
-          key === "scripting.execute"
+        const projectFolder = prepared.kind === "native-leaf" ? prepared.projectFolder : undefined;
+        const input: Record<string, unknown> = projectFolder
+          ? { path: projectFolder.pointer }
+          : key === "scripting.execute"
             ? { ...capturedInput, ...scriptCallerEvidence(caller) }
             : capturedInput;
-        return execution
+        const step = execution
           .step(
             prepared.kind === "native-leaf" ? "native" : "file",
             key,
@@ -536,7 +569,7 @@ export function gatewayExecutor(
             },
             {
               process: prepared.kind === "native-leaf" ? prepared.process : undefined,
-              check: stepCheck(key),
+              check: stepCheck(key, input),
             },
           )
           .pipe(
@@ -556,6 +589,12 @@ export function gatewayExecutor(
               return refusal;
             }),
           );
+        if (!projectFolder) return step;
+        return Effect.gen(function* () {
+          const result = yield* step;
+          yield* io(() => refreshProjectContent(projectFolder.pointer));
+          return result;
+        });
       }),
     recover: async (step: import("@pe/agent-contracts").ActionStep, raw: unknown) => {
       const prepared = raw as z.infer<typeof preparedGatewaySchema>;
@@ -568,10 +607,9 @@ export function gatewayExecutor(
         await successorOf(bridge, prepared.sdkSession),
       );
       if (read.step.state !== "succeeded") return read;
-      // The live step's own check decides a read-back success too: an op that answered ok with a
-      // failed script is a failed step, exactly as it would have been had its reply arrived.
+      // The live step's own check decides whether the saved response confirms the requested step.
       try {
-        stepCheck(step.key)(read.step.result);
+        stepCheck(step.key, step.input)(read.step.result);
         return read;
       } catch (error) {
         const { result, state: _state, ...intent } = read.step;
@@ -585,10 +623,25 @@ export function gatewayExecutor(
 }
 
 /** Whether a native step's answer is a success; the live step and its recovery read share it. */
-const stepCheck = (key: string) => (value: unknown) => {
+const stepCheck = (key: string, input: unknown) => (value: unknown) => {
   if (key === "scripting.execute") requireScriptSuccess(value);
   if (isTemporary(key) && !temporarySucceeded(value))
     throw refused("Temporary lifecycle requires reconciliation");
+  if (key === "revit.apply.command.execute") {
+    const requested = nativeRequestSchema(key).safeParse(input);
+    const reported = nativeResponseSchema(key).safeParse(value);
+    if (
+      !requested.success ||
+      !reported.success ||
+      requested.data.commandId !== reported.data.commandId
+    )
+      throw new StepFailure(
+        "Revit did not confirm the requested ribbon command.",
+        503,
+        "unknown",
+        value,
+      );
+  }
 };
 const isTemporary = (key: string) =>
   key === "family.temporary.acquire" || key === "document.temporary.release";

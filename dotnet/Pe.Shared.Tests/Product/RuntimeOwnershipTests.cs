@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -67,40 +68,45 @@ namespace Pe.Revit.Tests {
             return rows.Select(row => new TestCaseData(row).SetName($"{section}: {row.GetProperty("name").GetString()}"));
         }
 
-        private static IEnumerable<TestCaseData> MarkerRows() => Rows("markers", 10);
         private static IEnumerable<TestCaseData> HomeRows() => Rows("homes", 5);
         private static IEnumerable<TestCaseData> StateTreeRows() => Rows("stateTree", 3);
 
-        // Mutant, run red once: accept any tier text (`(user|project|firm)` to `(\w+)`) fails "an unknown tier proves nothing".
-        [TestCaseSource(nameof(MarkerRows))]
-        public void Marker_tier_matches_the_shared_fixture(JsonElement row) {
-            HomeTier? expected = row.GetProperty("tier").GetString() switch {
-                "user" => HomeTier.User, "project" => HomeTier.Project, "firm" => HomeTier.Firm, _ => null
-            };
-            Assert.That(ProductPathing.MarkerTier(row.GetProperty("text").GetString()), Is.EqualTo(expected));
-        }
-
         // The same table TS codes to. Every disk fact is injected, so no row reads this machine's drives.
-        // Firm folders need no marker; project folders still do.
+        // No home reads a marker (ADR 0064); the project home is AcceptProjectHome over the row's entries.
         [TestCaseSource(nameof(HomeRows))]
         public void Homes_match_the_shared_fixture(JsonElement row) {
             var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
             string? Text(string name) => row.GetProperty(name).GetString()?.Replace("%DOCUMENTS%", documents);
             string[] Texts(JsonElement list) => list.EnumerateArray().Select(item => item.GetString()!.Replace("%DOCUMENTS%", documents)).ToArray();
-            Dictionary<string, T> Map<T>(string name, Func<JsonElement, T> value) => row.GetProperty(name).EnumerateObject()
-                .ToDictionary(entry => entry.Name, entry => value(entry.Value), StringComparer.OrdinalIgnoreCase);
             var existing = Texts(row.GetProperty("existing"));
-            var markers = Map("markerFiles", text => text.GetString());
+            var files = Texts(row.GetProperty("files"));
+            var linkTargets = row.GetProperty("links").EnumerateObject().ToDictionary(link => link.Name, link => link.Value.GetString()!);
+            var links = linkTargets.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            // The TS twin (factsOf) reads the same columns the same way: a folder above a listed one exists too.
+            HomeEntry EntryOf(string path) =>
+                links.Contains(path) ? HomeEntry.Link
+                : files.Contains(path) ? HomeEntry.File
+                : existing.Any(folder => folder == path || folder.StartsWith(path + "\\", StringComparison.Ordinal)) ? HomeEntry.Directory
+                : HomeEntry.Missing;
+            // A real path replaces a link prefix with its target, and exists only when that target does.
+            string? RealOf(string folder) {
+                var link = linkTargets.Keys.FirstOrDefault(path => folder == path || folder.StartsWith(path + "\\", StringComparison.Ordinal));
+                var at = link is null ? folder : linkTargets[link] + folder.Substring(link.Length);
+                return EntryOf(at) == HomeEntry.Directory ? at : null;
+            }
 
             var homes = ProductPathing.Homes(
                 row.GetProperty("productHome").GetString(), row.GetProperty("sharedRoot").GetString(),
                 directory => existing.Contains(directory),
-                home => markers.TryGetValue(home, out var text) ? text : null,
+                EntryOf,
+                RealOf,
                 row.GetProperty("pointer").GetString());
+            var refusal = ProductPathing.AcceptProjectHome(row.GetProperty("pointer").GetString(), homes.Firm, EntryOf, RealOf).Refusal;
 
             Assert.Multiple(() => {
                 Assert.That(homes.User, Is.EqualTo(Text("user")), "user");
                 Assert.That(homes.Project, Is.EqualTo(Text("project")), "project");
+                Assert.That(Kebab(refusal), Is.EqualTo(Text("refusal")), "refusal");
                 Assert.That(homes.Firm, Is.EqualTo(Text("firm")), "firm");
                 Assert.That(homes.SharedDriveRoot, Is.EqualTo(Text("sharedDriveRoot")), "sharedDriveRoot");
                 Assert.That(homes.List, Is.EqualTo(Texts(row.GetProperty("homes"))), "homes");
@@ -109,6 +115,75 @@ namespace Pe.Revit.Tests {
                 Assert.That(homes.FirmKeysPath, Is.EqualTo(Text("firmKeys")), "firmKeys");
             });
         }
+
+        // D10 on a real disk: the configured firm path is a junction to the project's Pe.Tools folder. Spelling differs,
+        // identity does not, so the project tier is refused and the firm keeps its home.
+        [Test]
+        public void A_firm_junction_to_a_project_home_is_not_also_the_project_home() {
+            if (!OperatingSystem.IsWindows()) Assert.Ignore("Windows junctions");
+            var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "pe-firm-alias-" + Guid.NewGuid().ToString("N"))).FullName;
+            var child = Directory.CreateDirectory(Path.Combine(root, "Projects", "Mixed Case", ProductName)).FullName;
+            var firm = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "Standards")).FullName, ProductName);
+            TestJunctions.Create(firm, child);
+            try {
+                var homes = ProductPathing.Homes(Path.Combine(root, "User"), firm, Directory.Exists,
+                    ProductPathing.EntryAt, ProductPathing.RealDirectory, "Projects/Mixed Case");
+                var accepted = ProductPathing.AcceptProjectHome("Projects/Mixed Case", firm, ProductPathing.EntryAt, ProductPathing.RealDirectory);
+                Assert.Multiple(() => {
+                    Assert.That(homes.Firm, Is.EqualTo(firm));
+                    Assert.That(homes.Project, Is.Null);
+                    Assert.That(accepted.Refusal, Is.EqualTo(ProjectHomeRefusal.FirmAlias));
+                });
+            } finally {
+                Directory.Delete(firm);
+                Directory.Delete(root, true);
+            }
+        }
+
+        // D12 on a real disk: the firm is a junction to one project's Pe.Tools; a sibling whose name only case-folds the
+        // same (`İ` vs `i` + U+0307) is another directory, so it binds. Final paths compare exactly, never case-folded.
+        [Test]
+        public void A_distinct_project_that_case_folds_like_the_firm_target_still_binds() {
+            if (!OperatingSystem.IsWindows()) Assert.Ignore("Windows junctions");
+            var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "pe-firm-fold-" + Guid.NewGuid().ToString("N"))).FullName;
+            var first = Directory.CreateDirectory(Path.Combine(root, "Projects", "Jobİ", ProductName)).FullName;
+            var second = Directory.CreateDirectory(Path.Combine(root, "Projects", "Jobi̇", ProductName)).FullName;
+            var firm = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "Standards")).FullName, ProductName);
+            TestJunctions.Create(firm, first);
+            try {
+                var accepted = ProductPathing.AcceptProjectHome("Projects/Jobi̇", firm, ProductPathing.EntryAt, ProductPathing.RealDirectory);
+                var alias = ProductPathing.AcceptProjectHome("Projects/Jobİ", firm, ProductPathing.EntryAt, ProductPathing.RealDirectory);
+                Assert.Multiple(() => {
+                    Assert.That(accepted.Refusal, Is.Null);
+                    Assert.That(accepted.Root, Is.EqualTo(second));
+                    Assert.That(alias.Refusal, Is.EqualTo(ProjectHomeRefusal.FirmAlias));
+                });
+            } finally {
+                Directory.Delete(firm);
+                Directory.Delete(root, true);
+            }
+        }
+
+        // D13: the child resolves but the firm lookup fails. The fallback compares the two configured spellings; comparing
+        // the child's `\\?\` final path with the configured firm path accepted the firm folder as a project.
+        [Test]
+        public void An_unresolvable_firm_still_refuses_a_pointer_that_spells_the_firm_home() {
+            var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "pe-firm-mixed-" + Guid.NewGuid().ToString("N"))).FullName;
+            var firm = Directory.CreateDirectory(Path.Combine(root, "Software", ProductName)).FullName;
+            var asked = 0;
+            string? Real(string path) => string.Equals(path, firm, StringComparison.OrdinalIgnoreCase) && asked++ > 0
+                ? null
+                : ProductPathing.RealDirectory(path);
+            try {
+                var accepted = ProductPathing.AcceptProjectHome("Software", firm, ProductPathing.EntryAt, Real);
+                Assert.That(accepted.Refusal, Is.EqualTo(ProjectHomeRefusal.FirmAlias));
+            } finally {
+                Directory.Delete(root, true);
+            }
+        }
+
+        private static string? Kebab(ProjectHomeRefusal? refusal) =>
+            refusal is null ? null : Regex.Replace(refusal.Value.ToString(), "(?<=[a-z])(?=[A-Z])", "-").ToLowerInvariant();
 
         // Freeze shape 7: every homes folder sits under <state root>\state, the one folder an MSI upgrade keeps.
         // Mutant, run red once: hang Runs off the state root's parent (`RunsPath` from `this.RootPath` to

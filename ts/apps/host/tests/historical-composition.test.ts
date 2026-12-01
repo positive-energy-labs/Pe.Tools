@@ -27,9 +27,11 @@ import { nativeCatalogIdentity, openRecordingWriter } from "../src/native-record
 import { admitBuild } from "../src/receipt-export.ts";
 import { relaunchOutOfGuard } from "../src/redirection-trust.ts";
 import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
-import { readSchemas } from "../src/request-services.ts";
+import { createReadSchemas } from "../src/request-services.ts";
 import { threadPointerPort } from "../src/thread-pointers.ts";
 import { bootHost } from "./real-server.ts";
+
+const readSchemas = createReadSchemas();
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -61,7 +63,7 @@ const bundle = async () => {
   };
   const outcome = {
     kind: "answered" as const,
-    value: { operations: [], constants: {} },
+    value: { hostContractVersion: 58, keys: [] },
     answer: {
       nativeRequestId: "recorded-native",
       actualTarget: {
@@ -133,7 +135,7 @@ test("existing native call and resolve replay with zero live graph; provenance i
       expect("append" in app.inputs.lane.recordingStore).toBe(false);
     const answer = await app.send("/call", { key, request: {} });
     expect(answer.status, await answer.clone().text()).toBe(200);
-    expect(await answer.json()).toEqual({ operations: [], constants: {} });
+    expect(await answer.json()).toEqual({ hostContractVersion: 58, keys: [] });
     expect(answer.headers.get("x-pe-native-request-id")).toBe("recorded-native");
     const resolved = await app.send(nativeReadResolveEndpoint.path, {
       operationKey: key,

@@ -45,7 +45,6 @@ test("lane selection: dev never uses the installed key, and no person's file opt
   // The dev key is the firm's, by role.
   const firm = join(dir, "firm");
   mkdirSync(firm);
-  writeFileSync(join(firm, "pe-home.json"), `{"tier":"firm"}`);
   writeFileSync(join(firm, "keys.json"), JSON.stringify({ "posthog.api-key": "firm-dev-key" }));
   process.env.PE_TOOLS_SHARED_ROOT = firm;
   expect(analyticsConfig("dev")).toEqual({

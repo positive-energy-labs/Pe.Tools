@@ -6,8 +6,8 @@ import { pageOpening } from "./opening";
 // `pageOpening` for a Page opened with no target.
 const catalog = {
   capabilities: [
-    { kind: "page", projection: { openUrl: "/pages/plain/", pageNeeds: "none" } },
-    { kind: "page", projection: { openUrl: "/pages/report/", pageNeeds: "document" } },
+    { kind: "page", key: "page:@pages/plain", projection: { pageNeeds: "none" } },
+    { kind: "page", key: "page:@pages/report", projection: { pageNeeds: "document" } },
   ],
 } as unknown as CapabilityCatalog;
 const open = [

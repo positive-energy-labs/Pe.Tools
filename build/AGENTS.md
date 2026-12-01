@@ -29,9 +29,8 @@ See `../BUILD.md` for the complete build/runtime decision table. This executable
 
 ## Living Memory
 
-- `Directory.Build.props` owns the repo Revit year list and default year consumed by the SDK. The
-  release manifest repeats that list as an installed transport contract; installer packaging must
-  mechanically reject any mismatch rather than treating the JSON as an independent authority.
+- `Directory.Build.props` owns the repo Revit year list and default year consumed by the SDK.
+  `product.payloads.json` selects the desktop payload years from that list.
 - `Pe.Revit.Sdk` owns project taxonomy, target-framework projection, Revit package policy, deploy, and generated configuration behavior.
 - `Pe.Revit.Versioning` owns Revit suffixes and Design Automation eligibility outside MSBuild.
 - `product.payloads.json` owns the installed layout; `Pe.Shared.Product` owns product identity and product-owned local/user paths; `ProductLayoutAuthority` owns repo/artifact topology.
@@ -47,7 +46,7 @@ See `../BUILD.md` for the complete build/runtime decision table. This executable
 - The default Revit target remains `Debug.R25`.
 - `--configuration <BuildType>` narrows ordinary desktop/automation packaging to one selected
   configuration such as `Release.R25`. Installer packaging is the exception: releases must contain
-  the complete `Directory.Build.props` year matrix and reject `--configuration`.
+  every desktop year in `product.payloads.json` and reject `--configuration`.
 - Installer Revit publish roots under `.artifacts/publish/installer/revit/...` are staged by `pack`.
 - `.slnx` is IDE organization and parity input only; it is not the build-matrix source of truth.
 - `.slnx` and configuration strings are compatibility surfaces, not the intended orchestration authority.

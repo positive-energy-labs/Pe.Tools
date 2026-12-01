@@ -404,6 +404,10 @@ function hostRouteAxes(
     // Capability publication may write harness skill/config files on a cold cache.
     "capabilities.find": axes("Session", "One", ["Metadata"], "SessionWrite", "Expensive", [
       "host.ops.catalog",
+      "revit.read.commands.list",
+    ]),
+    "capabilities.act": axes("Document", "One", ["Metadata"], "ModelWrite", "Expensive", [
+      "revit.apply.command.execute",
     ]),
     "contributions.read": axes("None", "One", ["Metadata"], "SessionWrite", "Expensive", []),
     "blobs.put": axes("None", "One", ["Metadata"], "SessionWrite", "Bounded", []),
@@ -461,6 +465,9 @@ function hostRouteAxes(
     "device.revoke": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "device.claim": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "device.environment": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
+    "page.native-view.register": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
+    "page.native-view.read": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
+    "page.native-view.retire": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "page.export": axes("Document", "One", ["Metadata"], "Read", "Bounded", []),
     "page.publish": axes("None", "One", ["Metadata"], "SessionWrite", "Mutation", []),
     "page.call": axes(

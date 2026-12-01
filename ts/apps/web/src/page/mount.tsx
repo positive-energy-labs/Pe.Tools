@@ -1,8 +1,10 @@
-import { pageAddress } from "@pe/agent-contracts";
+import { pageAddress, shellBasisSchema } from "@pe/agent-contracts";
 import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
 import { useEffect, useRef, useState } from "react";
 import { nameOf } from "@pe/web-kernel/route/typed-route";
+import { useSurfaceHost } from "#/navigation/surface-host";
 import type { PageContext } from "./route";
+import { useShellNavigation } from "#/shell/places-navigation";
 
 /**
  * What a framed Page posts to the app (ADR 0062, the Page frame contract). A closed union: a later
@@ -42,18 +44,47 @@ export function PageFrame({
   fragment: string;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const navigation = useShellNavigation();
+  const showPlace = useRef(navigation?.showPlace);
+  showPlace.current = navigation?.showPlace;
   const [refusal, setRefusal] = useState<PageFrameMessage | null>(null);
+  const { surface } = useSurfaceHost();
   const src = runtimeFrameUrl(pageAddress(slug, target, query, fragment));
   useEffect(() => {
     setRefusal(null);
+    const viewer = frame.current;
+    const source = viewer?.contentWindow;
+    let active = true;
+    const current = () => active && frame.current === viewer && viewer?.contentWindow === source;
     // Only this frame's own window speaks for this Page; the sandboxed Page has an opaque origin.
     const hear = (event: MessageEvent) => {
-      if (event.source === frame.current?.contentWindow && isFrameMessage(event.data))
-        setRefusal(event.data);
+      if (!viewer || !source || event.source !== source || !current()) return;
+      const { data } = event;
+      if (data?.pe === "page" && data.kind === "show-place" && typeof data.place === "string") {
+        const revision = shellBasisSchema.safeParse(data.revision);
+        if (revision.success) void showPlace.current?.(data.place, revision.data, current);
+      }
+      if (isFrameMessage(event.data)) setRefusal(event.data);
+      if (
+        surface === "revit-pane" &&
+        event.origin === "null" &&
+        event.data?.kind === "pe.focus-return" &&
+        !viewer.closest("[hidden], [inert]")
+      ) {
+        const native = (
+          window as Window & {
+            chrome?: { webview?: { postMessage(message: { kind: "pe.focus-return" }): void } };
+          }
+        ).chrome?.webview;
+        native?.postMessage({ kind: "pe.focus-return" });
+      }
     };
     window.addEventListener("message", hear);
-    return () => window.removeEventListener("message", hear);
-  }, [src]);
+    return () => {
+      active = false;
+      window.removeEventListener("message", hear);
+    };
+  }, [src, surface, slug, target]);
   return (
     <>
       {refusal && (
@@ -67,7 +98,7 @@ export function PageFrame({
         </p>
       )}
       <iframe
-        key={`${slug}\n${target ?? ""}`}
+        key={src}
         ref={frame}
         className="size-full flex-1 border-0"
         title={`Page ${slug}`}

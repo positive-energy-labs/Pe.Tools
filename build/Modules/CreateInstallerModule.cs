@@ -52,10 +52,9 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
 
         if (!string.IsNullOrWhiteSpace(buildOptions.Value.Configuration))
             throw new InvalidOperationException(
-                "Installer packaging always requires the complete Revit-year matrix; omit --configuration."
+                "Installer packaging requires every desktop Revit year in product.payloads.json. Omit --configuration."
             );
         var configurations = matrix.PackConfigurations.ToArray();
-        ValidateManifestYears(sourceManifestPath, configurations);
         var revitPayloadRoot = layout.GetSdkInstallerRevitPayloadRoot();
         var targetDirectories = configurations.Select(configuration => {
             RevitVersionCatalog.TryResolveFromConfiguration(configuration, out var spec)
@@ -373,19 +372,6 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
             new CommandExecutionOptions { WorkingDirectory = rootDirectory.Path },
             cancellationToken
         );
-    }
-
-    private static void ValidateManifestYears(string manifestPath, IReadOnlyCollection<string> configurations) {
-        using var document = JsonDocument.Parse(System.IO.File.ReadAllText(manifestPath));
-        var declared = document.RootElement.GetProperty("years").EnumerateArray()
-            .Select(value => value.GetString()).Where(value => value is not null).Select(value => value!).Order().ToArray();
-        var expected = configurations.Select(configuration => {
-                RevitVersionCatalog.TryResolveFromConfiguration(configuration, out var spec)
-                    .ShouldBeTrue($"Installer configuration '{configuration}' does not map to a Revit year.");
-                return spec.Year.ToString();
-            })
-            .Distinct(StringComparer.Ordinal).Order().ToArray();
-        declared.ShouldBe(expected, "product.payloads.json years must equal the Directory.Build.props pack matrix");
     }
 
     private static void RefreshInstallerReceiptHash(string receiptPath, string msiPath) {

@@ -37,7 +37,7 @@ import { HomeFiles } from "@pe/host-internal/home-files";
 import { HostDocumentMarks, hostMarks } from "../../src/document-marks.ts";
 import { HostSessionInventory } from "../../src/session-inventory.ts";
 import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
-import { readSchemas } from "../../src/request-services.ts";
+import { createReadSchemas } from "../../src/request-services.ts";
 import { fileRouteDocumentStore } from "../../src/route-document-store.ts";
 import { FIRM_SEED } from "@pe/ducts-host/ducts-inputs";
 import { admitNativeCaller } from "../../src/native-read-policy.ts";
@@ -70,6 +70,8 @@ import {
   HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 import { hostOwnership, hostState } from "../../src/host-ownership.ts";
+
+const readSchemas = createReadSchemas();
 
 const terminalSubject = elementSubject(capturedWalk.nodes.find((node) => node.id === 8718801)!);
 
@@ -385,7 +387,7 @@ test
       native,
       files: HomeFiles.layer(hostState().home, {
         firm: join(dir, "Settings"),
-        homes: [{ tier: "firm", root: dir }],
+        homes: () => [{ tier: "firm", root: dir }],
       }),
       marks: Layer.succeed(
         HostDocumentMarks,

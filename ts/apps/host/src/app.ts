@@ -74,10 +74,15 @@ import { makeInstalledUpdateReader, updateRoutes } from "./update-route.ts";
 
 export { resolveWebRoot } from "./static-spa.ts";
 
-const bridgeWsRoute = HttpRouter.add(
-  ...requireHostMount("GET", BRIDGE_PATH, "Act").address,
-  (req) => Effect.flatMap(RevitBridge, (bridge) => bridge.handleConnection(req)),
-);
+const bridgeWsRoute = (frontendReady: Effect.Effect<boolean>) =>
+  HttpRouter.add(...requireHostMount("GET", BRIDGE_PATH, "Act").address, (req) =>
+    Effect.flatMap(frontendReady, (ready) =>
+      ready
+        ? Effect.flatMap(RevitBridge, (bridge) => bridge.handleConnection(req))
+        : // Revit's supervisor retries. Do not admit a bridge whose views cannot use the dev frontend.
+          Effect.succeed(Response.empty({ status: 503 })),
+    ),
+  );
 
 // Live settings authoring schema, straight from the connected session, at the
 // library path settings documents store as $schema.
@@ -171,11 +176,15 @@ const hostInstallRoute = HttpRouter.add(
     }),
 );
 
-function makeRevitComposition(spa: SpaFallback = () => emptyNotFound, origin?: () => string) {
+function makeRevitComposition(
+  spa: SpaFallback = () => emptyNotFound,
+  origin?: () => string,
+  frontendReady = Effect.succeed(true),
+) {
   return {
     provider: RevitBridgeLive,
     routes: Layer.mergeAll(
-      bridgeWsRoute,
+      bridgeWsRoute(frontendReady),
       opsCatalogRoute(spa),
       settingsSchemaRoute,
       hostStatusRoute,
@@ -341,26 +350,27 @@ function liveHttpLive(options: HttpLiveOptions) {
     });
   const devices =
     options.devices ?? createDevices(devicesKind.in(hostState(), hostOwnership.serviceName));
+  const webUrl = options.webUrl;
+  // The dev frontend's URL settles after the layer is built.
+  const frontendOrigin = webUrl
+    ? Deferred.poll(webUrl).pipe(
+        Effect.flatMap(
+          Option.match({ onNone: () => Effect.succeed(undefined), onSome: (url) => url }),
+        ),
+      )
+    : Effect.succeed(undefined);
   const identity = Layer.unwrap(
     Effect.map(ReceiptExport, (telemetry) =>
       requestIdentityLayer({
         devices,
         port,
         telemetry,
-        // Read on each request's fiber: the dev frontend's URL settles after the layer is built.
-        frontendOrigin: options.webUrl
-          ? Deferred.poll(options.webUrl).pipe(
-              Effect.flatMap(
-                Option.match({ onNone: () => Effect.succeed(undefined), onSome: (url) => url }),
-              ),
-            )
-          : Effect.succeed(undefined),
+        frontendOrigin,
         share,
       }),
     ),
   ).pipe(Layer.provide(peApiErrorsLayer));
 
-  const webUrl = options.webUrl;
   const webRoot = options.webRoot;
   const spa: SpaFallback = webUrl
     ? (req) => Effect.map(Deferred.await(webUrl), (url) => Response.redirect(url + req.originalUrl))
@@ -372,6 +382,7 @@ function liveHttpLive(options: HttpLiveOptions) {
     ? (options.revitCompositionFactory ?? makeRevitComposition)(
         spa,
         () => `http://127.0.0.1:${port()}`,
+        webUrl ? Deferred.isDone(webUrl) : Effect.succeed(true),
       )
     : {
         provider: RevitBridgeLive,
@@ -409,7 +420,7 @@ function liveHttpLive(options: HttpLiveOptions) {
         deviceRoutes(devices),
         mcpRoute(() => `http://127.0.0.1:${port()}`),
         capturesRoute,
-        pagesRoute(),
+        pagesRoute(undefined, undefined, frontendOrigin),
         historyRoutes(reads.history),
         adminShutdownRoute,
         adminWindowRoute,

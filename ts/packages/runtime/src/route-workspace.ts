@@ -246,21 +246,23 @@ type WorkActor = Extract<ShellTimelineActor, { kind: WorkAuthor }>;
 const unread = { encode: JSON.stringify, decode: () => INVALID };
 function placeTable(fields: AdmittedFields, schemas: Readonly<Record<string, z.ZodType>>) {
   return Object.fromEntries(
-    Object.entries(fields).map(([name, field]) => [
-      name,
-      field.role === "selection"
-        ? placeField({ schema: focusSelectionSchema, document: true })
-        : placeField({
-            schema: schemas[field.schema]!,
-            codec:
-              "link" in field && field.link
-                ? spellingCodec(field.link, schemas[field.schema]!)
-                : unread,
-            initial: field.initial,
-            share: field.share,
-            document: field.document,
-          }),
-    ]),
+    Object.entries(fields).map(([name, field]) => {
+      if (field.role === "selection")
+        return [name, placeField({ schema: focusSelectionSchema, document: true })];
+      const schema = schemas[field.schema];
+      if (!schema) throw Error(`${name} names no admitted schema '${field.schema}'`);
+      const codec = "link" in field && field.link ? spellingCodec(field.link, schema) : unread;
+      return [
+        name,
+        placeField({
+          schema,
+          codec,
+          initial: field.initial,
+          share: field.share,
+          document: field.document,
+        }),
+      ];
+    }),
   ) satisfies PlaceFieldTable;
 }
 

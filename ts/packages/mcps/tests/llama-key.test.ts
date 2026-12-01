@@ -8,7 +8,6 @@ afterEach(() => vi.unstubAllEnvs());
 
 test("LlamaParse uses the person's own key, then the firm keys.json, and refuses without quoting either", () => {
   const shared = mkdtempSync(join(tmpdir(), "pe-llama-firm-"));
-  writeFileSync(join(shared, "pe-home.json"), `{"tier":"firm"}`);
   writeFileSync(join(shared, "keys.json"), JSON.stringify({ "llamaparse.api-key": "llx-firm" }));
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", shared);
   expect(requireLlamaCloudKey({})).toBe("llx-firm");

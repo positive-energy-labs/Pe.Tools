@@ -39,7 +39,8 @@ public static class HostProtocol {
     // 55: revit.context.view-image imageUrl names /captures/<imageSha256>.png; /view-image is gone
     // 56: seeing answers disclose lens and counted hidden categories; show-elements target ids are hiddenElementIds.
     // 57: invalidation names document keys and temporary document operations use exact fences.
-    public const int ContractVersion = 57;
+    // 58: host.ops.catalog answers { hostContractVersion, keys }; the host's generated catalog owns every row.
+    public const int ContractVersion = 58;
 }
 
 [JsonConverter(typeof(StringEnumConverter))]

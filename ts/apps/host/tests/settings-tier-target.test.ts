@@ -40,7 +40,6 @@ function homeHistory() {
   const firm = join(root, "firm");
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
   mkdirSync(join(firm, "Settings"), { recursive: true });
-  writeFileSync(join(firm, "pe-home.json"), JSON.stringify({ tier: "firm" }));
   const path = join(firm, "Settings", "ducts.json");
   writeFileSync(path, '{"designFriction":0.07}');
   const owner = journalAt(join(root, "actions.json"), Date.now);
@@ -183,7 +182,6 @@ test("Pea's first home write records its caller and refuses undo with a reason, 
   const firm = join(root, "firm");
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
   mkdirSync(firm, { recursive: true });
-  writeFileSync(join(firm, "pe-home.json"), JSON.stringify({ tier: "firm" }));
   const owner = journalAt(join(root, "actions.json"), Date.now);
   const server = await serveRoutes(
     callRouteOver(owner, captureStore(join(root, "captures"))).pipe(Layer.provide(testHostInputs)),
@@ -271,12 +269,10 @@ test.each(["project pointer", "document fence"] as const)(
     const root = mkdtempSync(join(tmpdir(), "pe-tier-target-"));
     const firm = join(root, "04 PE Software Files", "Pe.Tools");
     mkdirSync(firm, { recursive: true });
-    writeFileSync(join(firm, "pe-home.json"), JSON.stringify({ tier: "firm" }));
     const prior = Buffer.from('{"criteria":{"allowanceInWg":{"return":0.2}}}');
     const paths = ["before", "after"].map((name) => {
       const home = join(root, "Projects", name, "Pe.Tools");
       mkdirSync(join(home, "Settings"), { recursive: true });
-      writeFileSync(join(home, "pe-home.json"), JSON.stringify({ tier: "project" }));
       const path = join(home, "Settings", "ducts.json");
       writeFileSync(path, prior);
       return path;

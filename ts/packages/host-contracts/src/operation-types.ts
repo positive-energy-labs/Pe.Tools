@@ -197,6 +197,7 @@ export type MemberIssue = Schema.Schema.Type<typeof memberIssueSchema>;
 /** `sourcePath` is the entrypoint identity; canonical keys live on `contributions`. */
 const podEntrypointSchema = Schema.Struct({
   sourcePath: Schema.String,
+  icon: Schema.optional(Schema.String),
   name: Schema.optional(Schema.NullOr(Schema.String)),
   description: Schema.optional(Schema.NullOr(Schema.String)),
   /** Declared, it is every door's default, and `ReadOnly` refuses a write mode (pods map, contract C1). */
@@ -213,6 +214,7 @@ export const podContributionSchema = Schema.Struct({
   key: Schema.String,
   name: Schema.String,
   description: Schema.NullOr(Schema.String),
+  icon: Schema.optional(Schema.String),
 });
 export type PodContribution = Schema.Schema.Type<typeof podContributionSchema>;
 
@@ -560,7 +562,7 @@ export const hostProbeDataSchema = Schema.Struct({
       }),
     ),
   ),
-  // Null with a firm home. Otherwise where the host looked, or the folders refused for holding two firm markers.
+  // Null with a firm home. Otherwise where the host looked.
   firmHomeNotice: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
@@ -656,6 +658,23 @@ export const settingsTiersDataSchema = Schema.Struct({
     }),
   ),
 });
+export const ribbonReadRequestSchema = Schema.Struct({
+  picker: Schema.optional(Schema.Struct({ tier: settingTier, keys: Schema.Array(Schema.String) })),
+});
+export const ribbonReadDataSchema = Schema.Struct({
+  projectHome: Schema.Literals(["no-project", "needs-folder", "ready"]),
+  projectSettingsHomeId: Schema.NullOr(Schema.String),
+  tiers: Schema.Array(
+    Schema.Struct({
+      tier: settingTier,
+      key: Schema.NullOr(Schema.String),
+      href: Schema.NullOr(Schema.String),
+      refusal: Schema.NullOr(Schema.String),
+      sha256: Schema.NullOr(Schema.String),
+    }),
+  ),
+  eligible: Schema.optional(Schema.Array(Schema.String)),
+});
 export const settingsTiersWriteRequestSchema = Schema.Struct({
   owner: Schema.String,
   tier: settingTier,
@@ -664,6 +683,8 @@ export const settingsTiersWriteRequestSchema = Schema.Struct({
   value: Schema.Unknown,
   /** The tier's `sha256` as read; null when the home holds no file yet. */
   expectedSha256: Schema.NullOr(Schema.String),
+  /** Required for Project toolbar writes, from the same read as expectedSha256. */
+  expectedHomeId: Schema.optional(Schema.String),
 });
 export const settingsTiersWrittenSchema = Schema.Struct({
   tier: settingTier,
@@ -676,6 +697,7 @@ export const settingsTiersWrittenSchema = Schema.Struct({
 });
 
 export const builtinLocalSchemas = {
+  "toolbar.ribbon.read": { request: ribbonReadRequestSchema, response: ribbonReadDataSchema },
   "settings.tiers.read": {
     request: settingsTiersReadRequestSchema,
     response: settingsTiersDataSchema,

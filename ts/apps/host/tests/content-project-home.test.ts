@@ -1,6 +1,6 @@
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { expect, test } from "vite-plus/test";
-import { Layer } from "effect";
+import { Effect, Layer } from "effect";
 import { HttpServer } from "effect/http";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -12,6 +12,57 @@ import { pagesRoute } from "../src/pages-route.ts";
 import { readProjectCatalogs } from "./project-home-fixture.ts";
 import { projectFixture } from "./project-home-fixture.ts";
 import { createContributionContent } from "../src/pe-routes.ts";
+import { detachedBridge, sessionView } from "./effect-test.ts";
+import { ActionJournalService } from "../src/receipt-services.ts";
+import { serveRoutes } from "./real-server.ts";
+
+test("a scoped browser navigation opens the Page's Place even with a claimed strip header", async ({
+  onTestFinished,
+}) => {
+  const f = await projectFixture(false);
+  const page = join(f.project, "Pages", "strip-test");
+  await mkdir(page, { recursive: true });
+  await writeFile(join(page, "index.html"), "<title>Scoped strip Page</title>");
+  const server = await serveRoutes(
+    pagesRoute().pipe(Layer.provide(ActionJournalService.live(null))),
+    detachedBridge({
+      list: Effect.succeed([
+        sessionView({
+          sessionId: f.session,
+          connected: true,
+          state: {
+            openDocuments: [
+              { key: f.target.key, openId: "selected-open", projectHome: "Projects/Example" },
+            ],
+          },
+        }),
+      ]),
+    }),
+  );
+  onTestFinished(() => server.close());
+  const navigate = (path: string, surface?: string) =>
+    fetch(
+      // A Page's address names its document, never a session (ADR 0062).
+      `${server.base}${path}?${new URLSearchParams({ target: f.target.key })}`,
+      {
+        redirect: "manual",
+        headers: {
+          accept: "text/html",
+          "sec-fetch-dest": "document",
+          "sec-fetch-site": "none",
+          ...(surface && { "x-pe-surface": surface }),
+        },
+      },
+    );
+  const strip = await navigate("/pages/strip-test/", "revit-strip");
+  expect(strip.status).toBe(302);
+  expect(strip.headers.get("location")).toMatch(/^\/page\?/);
+  const browser = await navigate("/pages/strip-test/");
+  expect(browser.status).toBe(302);
+  expect(browser.headers.get("location")).toMatch(/^\/page\?/);
+  expect((await navigate("/pages/strip-test/index.html", "revit-strip")).status).toBe(302);
+  expect((await navigate("/pages/missing/", "revit-strip")).status).toBe(302);
+});
 
 test("Pages and the Catalogs reading read the target document's project home", async () => {
   const f = await projectFixture(false, () =>
@@ -93,10 +144,10 @@ test("Pages and the Catalogs reading read the target document's project home", a
     homeRoot: join(f.dir, "user"),
   });
   try {
-    expect(await content.pages("Projects/Example")).toEqual([
+    expect((await content.pages("Projects/Example")).rows).toEqual([
       expect.objectContaining({ key: "page:@pages/project-page" }),
     ]);
-    expect(await content.pages()).toEqual([]);
+    expect((await content.pages()).rows).toEqual([]);
   } finally {
     await content.close();
   }

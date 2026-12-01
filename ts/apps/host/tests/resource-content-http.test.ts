@@ -162,10 +162,8 @@ test("machine HTTP version ignores the SDK queue's running request; the host set
   }
 }, 60_000);
 
-test("capabilities HTTP version ignores TTL and embedded-machine samples, but fences changed capabilities", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  let samples = 0,
-    mode: "catalog" | "machine" | "content" = "catalog";
+/** A publicly discoverable native operation: unavailable until a bridge catalog names it. */
+const nativeRow = () => {
   const native = buildCapabilities({
     ops: [],
     availabilityKnown: true,
@@ -174,16 +172,33 @@ test("capabilities HTTP version ignores TTL and embedded-machine samples, but fe
     skills: [],
   }).find((row) => row.kind === "op" && row.availability?.state === "unavailable");
   if (!native) throw Error("Fixture needs one publicly discoverable native operation");
+  return native;
+};
+const stubOps = (operations: () => { key: string }[]) =>
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     const url = String(input instanceof Request ? input.url : input);
-    if (url.endsWith("/ops"))
-      return Response.json({
-        operations: mode === "content" && samples % 2 === 0 ? [{ key: native.key.slice(3) }] : [],
-      });
+    if (url.endsWith("/ops")) return Response.json({ operations: operations() });
     if (url.includes("/instances/readings?read=recents"))
       return Response.json({ result: { recents: [] } });
     throw Error(`Unexpected catalogue transport ${url}`);
   });
+const availabilityOf = (catalog: unknown, key: string) =>
+  (
+    catalog as { capabilities: { key: string; availability?: { state: string } }[] }
+  ).capabilities.find((row) => row.key === key)?.availability?.state;
+
+// The catalog serves its last list and refreshes behind it (stale-while-revalidate). The fence is
+// the reading's: a refresh that lands between a read and its validation read and changes the
+// list must refuse, never publish two generations as current; one that changes only the clock
+// or the embedded machine sample publishes.
+test("capabilities HTTP version ignores refreshes and embedded-machine samples, but fences a refresh that changes capabilities mid-read", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  let samples = 0,
+    live = false,
+    mode: "catalog" | "machine" | "content" = "catalog";
+  const native = nativeRow();
+  const scope = { bridgeSessionId: "fixture", documentKey: fixtureDocumentKey("catalog") };
+  stubOps(() => (live ? [{ key: native.key.slice(3) }] : []));
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl: "http://recorded",
     registrations: [],
@@ -197,10 +212,16 @@ test("capabilities HTTP version ignores TTL and embedded-machine samples, but fe
     undefined,
     "http://host",
     async () => {
-      ++samples;
-      vi.setSystemTime(instant(mode === "machine" ? 0 : samples));
-      const value = await catalog.read();
+      const n = ++samples;
+      vi.setSystemTime(instant(mode === "machine" ? 0 : n));
+      const value = await catalog.read(scope);
       observed.push(value);
+      // After each odd read, a change signal's refresh lands before the validation read.
+      if (n % 2 === 1 && mode !== "machine") {
+        vi.setSystemTime(new Date(Date.parse(instant(n)) + 30_000));
+        if (mode === "content") live = !live;
+        await catalog.changed({ kind: "documents", sessionId: scope.bridgeSessionId });
+      }
       return Response.json(value);
     },
   );
@@ -210,7 +231,7 @@ test("capabilities HTTP version ignores TTL and embedded-machine samples, but fe
       mode = drift;
       samples = 0;
       observed.length = 0;
-      catalog.invalidate();
+      await catalog.changed({ kind: "documents", sessionId: scope.bridgeSessionId });
       const packet = await http.post({ kind: "capabilities" });
       expect
         .soft(packet, `${drift}: ${JSON.stringify(packet)}`)
@@ -229,26 +250,149 @@ test("capabilities HTTP version ignores TTL and embedded-machine samples, but fe
     mode = "content";
     samples = 0;
     observed.length = 0;
-    catalog.invalidate();
     expect(await http.post({ kind: "capabilities" })).toMatchObject({
       state: "refresh-needed",
       value: null,
       reason: "The capabilities input changed while this was being read.",
     });
-    expect(observed[0]).toMatchObject({
-      capabilities: expect.arrayContaining([
-        expect.objectContaining({ key: native.key, availability: { state: "unavailable" } }),
-      ]),
-    });
-    expect(observed[1]).toMatchObject({
-      capabilities: expect.arrayContaining([
-        expect.objectContaining({ key: native.key, availability: { state: "available" } }),
-      ]),
-    });
+    expect(availabilityOf(observed[0], native.key)).toBe("unavailable");
+    expect(availabilityOf(observed[1], native.key)).toBe("available");
   } finally {
     await http.close();
   }
 }, 60_000);
+
+test("a held capabilities Reading republishes after each settled catalog refresh", async () => {
+  let live = false,
+    reads = 0;
+  const native = nativeRow();
+  const scope = { bridgeSessionId: "fixture", documentKey: fixtureDocumentKey("catalog") };
+  let landed = Promise.withResolvers<void>();
+  let started = Promise.withResolvers<void>();
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!url.endsWith("/ops")) return Response.json({ result: { recents: [] } });
+    if (live) {
+      started.resolve();
+      await landed.promise;
+    }
+    return Response.json({ operations: live ? [{ key: native.key.slice(3) }] : [] });
+  });
+  const catalog = createCapabilityCatalogSource({
+    hostBaseUrl: "http://recorded",
+    registrations: [],
+    machine: async () => machineAt(0),
+    content: async () => ({ packages: [], skills: [], diagnostics: [] }),
+  });
+  const published: { kind: string; value?: unknown }[] = [];
+  const stop = hostResourceObserver(
+    undefined,
+    undefined,
+    undefined,
+    "http://host",
+    async () => {
+      reads++;
+      return Response.json(await catalog.read(scope));
+    },
+    undefined,
+    undefined,
+    catalog.observe,
+  )(
+    readingRequestSchema.parse({
+      kind: "capabilities",
+      doc: scope.documentKey,
+      session: scope.bridgeSessionId,
+    }),
+    (frame) => published.push(frame),
+  );
+  try {
+    await vi.waitFor(() => expect(published).toHaveLength(1));
+    expect(availabilityOf(published[0]!.value, native.key)).toBe("unavailable");
+    for (let i = 0; i < 10; i++) await catalog.read({ ...scope, bridgeSessionId: `idle-${i}` });
+    live = true;
+    const refresh = catalog.changed({ kind: "documents", sessionId: scope.bridgeSessionId });
+    await started.promise;
+    let served: string | undefined;
+    void catalog.read(scope).then((value) => {
+      served = availabilityOf(value, native.key);
+    });
+    await vi.waitFor(() => expect(served).toBe("unknown"));
+    await vi.waitFor(() => expect(published).toHaveLength(2));
+    expect(availabilityOf(published[1]!.value, native.key)).toBe("unknown");
+    landed.resolve();
+    await refresh;
+    await vi.waitFor(() => expect(published).toHaveLength(3));
+    expect(published[2]).toMatchObject({ kind: "snapshot" });
+    expect(availabilityOf(published[2]!.value, native.key)).toBe("available");
+
+    landed = Promise.withResolvers<void>();
+    started = Promise.withResolvers<void>();
+    const readsBeforeRepeat = reads;
+    const repeated = catalog.changed({ kind: "documents", sessionId: scope.bridgeSessionId });
+    await started.promise;
+    await vi.waitFor(() => expect(published).toHaveLength(4));
+    landed.resolve();
+    await repeated;
+    await vi.waitFor(() => expect(published).toHaveLength(5));
+    expect(reads).toBe(readsBeforeRepeat + 2);
+    expect(availabilityOf(published[4]!.value, native.key)).toBe("available");
+  } finally {
+    landed.resolve();
+    stop();
+  }
+});
+
+test("an evicted cold scope rejoins its original flight and disconnect clears availability before refresh", async () => {
+  const key = nativeRow().key;
+  const first = Promise.withResolvers<void>();
+  const replacement = Promise.withResolvers<void>();
+  const replacementStarted = Promise.withResolvers<void>();
+  let reads = 0;
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!url.endsWith("/ops")) return Response.json({ result: { recents: [] } });
+    const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
+    const session = headers.get("x-pe-bridge-session-id");
+    if (session !== "held") return Response.json({ operations: [] });
+    if (++reads === 1) await first.promise;
+    else {
+      replacementStarted.resolve();
+      await replacement.promise;
+      return Response.json({ bridgeCatalogError: "No session matched" });
+    }
+    return Response.json({ operations: [{ key: key.slice(3) }], bridgeSessionId: session });
+  });
+  const catalog = createCapabilityCatalogSource({
+    hostBaseUrl: "http://recorded",
+    registrations: [],
+    machine: async () => machineAt(0),
+  });
+  const scope = { bridgeSessionId: "held", documentKey: fixtureDocumentKey("catalog") };
+  const cold = catalog.read(scope);
+  try {
+    for (let i = 0; i < 9; i++) await catalog.read({ ...scope, bridgeSessionId: `idle-${i}` });
+    const joined = catalog.read(scope);
+    await Promise.resolve();
+    expect(reads).toBe(1);
+    first.resolve();
+    expect(availabilityOf(await cold, key)).toBe("available");
+    expect(availabilityOf(await joined, key)).toBe("available");
+
+    const invalidating = catalog.changed({ kind: "disconnected", sessionId: "held" });
+    await replacementStarted.promise;
+    const before = await catalog.read(scope);
+    expect(availabilityOf(before, key)).toBe("unknown");
+    expect(before.sources.catalog).toMatchObject({
+      state: "unknown",
+      reason: expect.stringContaining("disconnected"),
+    });
+    replacement.resolve();
+    await invalidating;
+  } finally {
+    first.resolve();
+    replacement.resolve();
+  }
+});
 
 // Host startup: the background Pod import, the recents read (slower than its 2 s budget when cold)
 // and the machine's sessions each land on their own clock, and the catalog carries all three. Each
@@ -276,6 +420,7 @@ test("a catalog read during startup settles current: other owners' content is no
   const page = {
     key: "page:@pages/shipped",
     kind: "page" as const,
+    icon: { glyph: "PanelTop" },
     title: "Shipped",
     description: "Page shared state.",
     needs: "nothing" as const,
@@ -286,7 +431,7 @@ test("a catalog read during startup settles current: other owners' content is no
     source: "pages",
     rank: 1,
     package: { id: "pages", path: "shipped/index.html", sha256: "0".repeat(64) },
-    projection: { openUrl: "/pages/shipped/", pane: "page" as const },
+    projection: { pane: "page" },
   };
   let imported = false;
   const catalog = createCapabilityCatalogSource({
@@ -300,14 +445,17 @@ test("a catalog read during startup settles current: other owners' content is no
       diagnostics: [],
     }),
   });
-  const observed: { sources: Record<string, string>; capabilities: { kind: string }[] }[] = [];
+  const observed: {
+    sources: Record<string, { state: string; reason?: string }>;
+    capabilities: { kind: string }[];
+  }[] = [];
   const http = await surface(
     hostResourceObserver(undefined, undefined, undefined, "http://host", async () => {
       const n = ++samples;
       // The import's `changed` invalidates the catalog (pe-routes.ts, createContributionContent).
       if (n === 2) {
         imported = true;
-        catalog.invalidate();
+        await catalog.changed({ kind: "content" });
       }
       if (n === 4) recents.resolve(Response.json({ result: { recents: [recent] } }));
       const value = await catalog.read();
@@ -325,8 +473,11 @@ test("a catalog read during startup settles current: other owners' content is no
     expect(packet, JSON.stringify(packet).slice(0, 400)).toMatchObject({ state: "current" });
     expect(packet.reason).toBeUndefined();
     expect(samples, "the import's rows raced one evaluation; the next one settled").toBe(4);
-    expect(observed[2]!.sources.recents).toMatch(/^still reading/);
-    expect(observed[3]!.sources.recents).toBe("ok");
+    expect(observed[2]!.sources.recents).toMatchObject({
+      state: "unknown",
+      reason: expect.stringMatching(/^still reading/),
+    });
+    expect(observed[3]!.sources.recents).toEqual({ state: "ready" });
     expect(observed[3]!.capabilities.some((row) => row.kind === "recent")).toBe(true);
     expect(packet.value?.data.capabilities, "the published Value is the read's own sample").toEqual(
       observed[2]!.capabilities,

@@ -2,11 +2,12 @@ import { fixtureDocumentKey, fixtureFence } from "../../agent-contracts/tests/do
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { buildCapabilities } from "../src/pea/capabilities.ts";
-import { peDo, peRead } from "../src/pea/capability-tools.ts";
+import { peDo, pePageAppend, peRead } from "../src/pea/capability-tools.ts";
+import { peRoutes } from "../src/pea/product-catalog.generated.ts";
+import { canonicalDo } from "../../../apps/host/tests/canonical-do-fixture.mjs";
 import { fakeRuntimeHost } from "./runtime-host-fixture.ts";
 import { machineFixture } from "../../agent-contracts/tests/machine-fixture.ts";
 import { createHash } from "node:crypto";
-import { scriptSourceRevision } from "@pe/host-contracts/script-revision";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -19,7 +20,7 @@ test.each(["read", "do"])(
   "%s names the non-active lifetime in the request and receipt, and requires an explicit key",
   async (door) => {
     const tool = door === "read" ? peRead : peDo;
-    fakeRuntimeHost("http://127.0.0.1:9");
+    const base = fakeRuntimeHost("http://127.0.0.1:9");
     vi.stubEnv("PE_CONTEXT", "test-context");
     const key = "script:@demo/src/Run.cs";
     const ref = fixtureDocumentKey("brodie");
@@ -46,8 +47,7 @@ test.each(["read", "do"])(
         sha256: createHash("sha256").update(Buffer.from(file.bytesBase64, "base64")).digest("hex"),
         sizeBytes: 1,
       }));
-    const originalBundle = bundle(1),
-      originalRevision = scriptSourceRevision(members(originalBundle));
+    const originalBundle = bundle(1);
     const capabilities = buildCapabilities({
       ops: operations,
       routes: [],
@@ -68,17 +68,24 @@ test.each(["read", "do"])(
               sourcePath: "pages/compare/index.html",
               title: "Compare",
               description: "",
-              projection: { openUrl: "/pages/demo--compare/", pane: "page" },
+              projection: { pane: "page" },
             },
           ],
         },
       ],
     });
     const admitted: Record<string, unknown>[] = [];
-    let corruptRevision = false;
+    let sourceAvailable = true;
+    const events: unknown[] = [];
+    const act = canonicalDo(base, async (requested) =>
+      sourceAvailable && requested === key
+        ? { mode: "ReadOnly", sourceBundle: bundle(helperVersion) }
+        : undefined,
+    );
     vi.stubGlobal("fetch", async (input: Request | string | URL, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(String(input), init);
       const url = new URL(request.url);
+      if (url.pathname === peRoutes["capabilities.act"].path) return act(request);
       if (url.pathname === "/pe/capabilities")
         return Response.json({
           at: new Date().toISOString(),
@@ -87,18 +94,6 @@ test.each(["read", "do"])(
           diagnostics: [],
           capabilities,
         });
-      if (url.pathname === "/pe/contributions") {
-        const pin = url.searchParams.get("sha256");
-        const sourceBundle = pin === originalRevision ? originalBundle : bundle(helperVersion);
-        const sha256 = scriptSourceRevision(members(sourceBundle));
-        if (pin && pin !== sha256)
-          return Response.json({ error: "revision unavailable" }, { status: 409 });
-        return Response.json({
-          sha256: corruptRevision ? originalRevision : sha256,
-          folder: "demo",
-          sourceBundle,
-        });
-      }
       if (url.pathname === "/ops") return Response.json({ operations, bridgeSessionId: "s" });
       if (url.pathname === "/call")
         return Response.json({
@@ -127,7 +122,10 @@ test.each(["read", "do"])(
             },
           ],
         });
-      if (url.pathname === "/pages/demo--compare/events") return Response.json({ seq: 1 });
+      if (url.pathname === "/pages/demo--compare/events" && request.method === "POST") {
+        events.push(await request.json());
+        return Response.json({ seq: events.length });
+      }
       if (url.pathname === "/actions") {
         if (request.method === "GET") return Response.json([]);
         const body = (await request.json()) as Record<string, unknown>;
@@ -158,31 +156,37 @@ test.each(["read", "do"])(
     expect(exact).toMatchObject({ ok: true, target: { documentKey: ref } });
     expect(admitted.at(-1)).toMatchObject({
       target: destination,
+      input: { sourceBundle: originalBundle, permissionMode: "ReadOnly" },
     });
-    if (door === "do")
+    if (door === "do") {
       expect(
-        await peDo.execute(
-          {
-            key: "page:@demo/pages/compare",
-            input: { event: { type: "note" } },
-            timeoutSeconds: 30,
-          },
+        await pePageAppend.execute(
+          { key: "page:@demo/pages/compare", event: { type: "note" } },
           undefined,
         ),
-      ).toMatchObject({ ok: true, target: { session: null } });
+      ).toEqual({ seq: 1 });
+      expect(events).toEqual([{ type: "note" }]);
+    }
     helperVersion = 2;
     const fresh = await run({ target: { kind: "document", key: ref } });
     expect(fresh).toMatchObject({
       ok: true,
-      package: { sha256: scriptSourceRevision(members(bundle(2))) },
+      target: { documentKey: ref },
     });
-    expect(admitted.at(-1)).toMatchObject({ input: { sourceBundle: bundle(2) } });
-    corruptRevision = true;
-    const beforeCorrupt = admitted.length;
-    expect(await run({ target: { kind: "document", key: ref } })).toMatchObject({
+    expect(admitted).toHaveLength(2);
+    expect(admitted.at(-1)).toMatchObject({
+      target: destination,
+      input: { sourceBundle: bundle(2) },
+    });
+    sourceAvailable = false;
+    const unavailable = await run({ documentKey: ref });
+    expect(unavailable).toMatchObject({
       ok: false,
-      content: expect.stringContaining("revision unavailable"),
+      [door === "do" ? "refusal" : "result"]: {
+        kind: "refused",
+        code: "capability.unavailable",
+      },
     });
-    expect(admitted).toHaveLength(beforeCorrupt);
+    expect(admitted).toHaveLength(2);
   },
 );

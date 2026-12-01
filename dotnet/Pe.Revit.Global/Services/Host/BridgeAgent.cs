@@ -143,6 +143,7 @@ internal sealed class BridgeAgent : IDisposable {
         Log.Information("Host bridge agent queued initial document state publish.");
 
         this.IsConnected = true;
+        HostRuntime.MarkConnected();
         RevitReceiptTransport.Sender = this.ForwardEventAsync;
         this.RuntimeFramework = RuntimeInformation.FrameworkDescription;
         this.RevitVersion = uiapp.Application.VersionNumber;
@@ -338,7 +339,7 @@ internal sealed class BridgeAgent : IDisposable {
                 ran = await responseTask.ConfigureAwait(false);
             } finally {
                 // Cover prefix faults and early outcomes too, with a bounded wait for the final census.
-                if (request.OperationKey == "scripting.execute")
+                if (request.OperationKey is "scripting.execute" or "project.home.set")
                     await this._documentNotifier.RefreshAfterRunAsync(cancellationToken).ConfigureAwait(false);
             }
             if (ran is null)
@@ -855,6 +856,7 @@ internal sealed class BridgeAgent : IDisposable {
         );
         var registration = new BridgeRegistrationRequest(
             BridgeProtocol.ContractVersion,
+            HostProtocol.ContractVersion,
             RequestEvidence.ProcessId,
             this.BuildStateSnapshot(),
             RequestEvidence.ProcessStartUtcUnixMs,

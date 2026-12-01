@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AppExposure, AppRouteMount, AppSurface } from "./route-directory.ts";
+import type { AppExposure, AppRouteMount, RouteSurface } from "./route-directory.ts";
 import { stableKeyKinds, type RouteField } from "./route-field.ts";
 import type { RouteStatePatch } from "./route-state.ts";
 import type { RouteViewRefusalCode } from "./route-view.ts";
@@ -237,7 +237,7 @@ export interface RouteDirectory {
   runtimeNeed: string;
   resume?: "document";
   satellites: readonly { to: string; label: string }[];
-  surfaces: Readonly<Record<AppSurface, AppRouteMount | false>>;
+  surfaces: Readonly<Record<RouteSurface, AppRouteMount | false>>;
 }
 
 export interface RouteGraph<P = Record<string, unknown>, W = unknown> {

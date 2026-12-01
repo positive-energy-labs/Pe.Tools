@@ -3,7 +3,10 @@ import { peRoutes } from "@pe/mcps/product-catalog";
 import type { createContributionContent } from "./pe-routes.ts";
 
 /** Served behind `servePeRoute`: the route matched and its input parsed before this runs. */
-export function createPluginsHandler(content: ReturnType<typeof createContributionContent>) {
+export function createPluginsHandler(
+  content: ReturnType<typeof createContributionContent>,
+  publishCatalog = async () => {},
+) {
   return async (request: Request) => {
     const declared = matchPeRoute(request.method, new URL(request.url).pathname)!;
     await content.lifecycle.ready;
@@ -19,7 +22,8 @@ export function createPluginsHandler(content: ReturnType<typeof createContributi
     // A Pod's folder is the user's; only its activation is host state, and PUT is its one door.
     const { enabled } = peRoutes["plugin.update"].body.parse(await request.json());
     await content.lifecycle.setEnabled(id, enabled);
-    await content.read();
+    await content.settled();
+    await publishCatalog();
     return json(content.lifecycle.inventory());
   };
 }

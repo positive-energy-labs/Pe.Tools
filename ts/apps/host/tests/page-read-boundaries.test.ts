@@ -22,6 +22,7 @@ async function page(
     URL,
     URLSearchParams,
     Response,
+    crypto,
     document: {
       querySelector: () => null,
       body: { prepend: (n: any) => nodes.unshift(n) },
@@ -101,11 +102,33 @@ test("pe.do consumes its notDispatched409 probe without a refusal banner", async
     calls.push(key);
     return key === "page.call"
       ? Response.json({ notDispatched: true }, { status: 409 })
-      : Response.json({ id: "a", state: "succeeded", result: { ok: true } });
+      : Response.json({
+          kind: "executed",
+          result: {
+            kind: "receipt",
+            receipt: { id: "a", state: "succeeded", result: { ok: true } },
+          },
+        });
   });
   expect(await pe.do("mutate")).toEqual({ ok: true });
   expect(calls).toEqual(["page.call", "page.act"]);
   expect(nodes.find((n) => n.id === "pe-refusal")).toBeUndefined();
+});
+test("a typed Pod discovery refusal leaves the Page act unsent a second time", async () => {
+  const calls: string[] = [];
+  const { pe } = await page(async (key) => {
+    calls.push(key);
+    return Response.json(
+      { code: "pod.discovery.exceeded", message: "Pods unavailable", notDispatched: true },
+      { status: 503 },
+    );
+  });
+  await expect(pe.script("script:@probe/Run.csx")).rejects.toMatchObject({
+    code: "pod.discovery.exceeded",
+    message: "Pods unavailable",
+    notDispatched: true,
+  });
+  expect(calls).toEqual(["page.act"]);
 });
 test("buffered reads retain capture headers", async () => {
   const { pe } = await page(async () =>

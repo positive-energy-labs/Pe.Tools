@@ -1,9 +1,23 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace Pe.Shared.Product;
 
-/// <summary>The tier a home's marker proves (homes freeze shape 1).</summary>
+/// <summary>A content home's tier (ADR 0037).</summary>
 public enum HomeTier { User, Project, Firm }
+
+/// <summary>What one path is, read without following a link at that path (TS <c>HomeEntry</c>).</summary>
+public enum HomeEntry { Missing, Directory, File, Link, Unreadable }
+
+/// <summary>Why a pointer names no project home; TS <c>ProjectHomeRefusal</c> spells the same set in kebab case.</summary>
+public enum ProjectHomeRefusal {
+    NoPointer, NoFirmHome, InvalidPointer, ProjectMissing, OutsideSharedRoot, ChildFile, ChildLink, ChildUnreadable, FirmAlias,
+}
+
+/// <summary>A bound project home (<see cref="Root" />) or the named reason there is none.</summary>
+public sealed record ProjectHomeAcceptance(string? Root, ProjectHomeRefusal? Refusal) {
+    internal static ProjectHomeAcceptance Refuse(ProjectHomeRefusal reason) => new(null, reason);
+}
 
 /// <summary>
 ///     The resolved homes. <see cref="List" /> is the read order <c>[user, project, firm]</c>. Project is null for
@@ -18,7 +32,8 @@ public sealed record ProductHomes(string User, string? Project, string? Firm, st
 
 /// <summary>
 ///     The product's path rules: the three content homes of ADR 0037 (user, project, firm) and the machine state
-///     root. Only a project home requires a <c>pe-home.json</c> marker; the user home always exists.
+///     root. A project home is the folder the model's pointer names when that project folder exists (ADR 0064:
+///     no marker file); the user home always exists.
 ///     The TS twin is host-contracts product-paths.ts / service-identity.ts; all assert runtime-ownership.fixture.json.
 /// </summary>
 public static class ProductPathing {
@@ -91,47 +106,114 @@ public static class ProductPathing {
     public static string DocumentsUserRoot =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), ProductIdentity.ProductName);
 
-    // "Tier and nothing else" (freeze shape 1) is a whole-text match, so a marker with a second field proves nothing.
-    private static readonly Regex Marker = new(@"\A\s*\{\s*""tier""\s*:\s*""(user|project|firm)""\s*\}\s*\z", RegexOptions.CultureInvariant);
-
-    /// <summary>The tier a <c>pe-home.json</c> proves; null when its text proves none. A byte order mark is not content.</summary>
-    public static HomeTier? MarkerTier(string? text) =>
-        Marker.Match((text ?? string.Empty).TrimStart('﻿')) is { Success: true } match
-            ? match.Groups[1].Value switch { "user" => HomeTier.User, "project" => HomeTier.Project, _ => HomeTier.Firm }
-            : null;
-
     /// <summary>This machine's homes, read from disk. <paramref name="pointer" /> is the open model's project-home path.</summary>
     public static ProductHomes Homes(string? pointer = null) => Homes(
         ToldHome(ProductPathNames.ProductHomeVariable, ChosenHomes().User),
         ToldHome(ProductPathNames.SharedRootVariable, ChosenHomes().Firm),
-        Directory.Exists, MarkerText, pointer);
+        Directory.Exists, EntryAt, RealDirectory, pointer);
 
-    /// <summary>Settings, else the literal default when present. Markers apply only to project homes.</summary>
+    /// <summary>
+    ///     Settings, else the literal default when present. The project home is whatever
+    ///     <see cref="AcceptProjectHome" /> binds; no file in it is read.
+    /// </summary>
     public static ProductHomes Homes(string? productHome, string? sharedRoot,
-        Func<string, bool> exists, Func<string, string?> markerText, string? pointer) {
+        Func<string, bool> exists, Func<string, HomeEntry> entry, Func<string, string?> real, string? pointer) {
         var user = string.IsNullOrWhiteSpace(productHome) ? DocumentsUserRoot : Path.GetFullPath(productHome!.Trim());
         var candidate = string.IsNullOrWhiteSpace(sharedRoot) ? ProductPathNames.DefaultFirmHome : Path.GetFullPath(sharedRoot!.Trim());
         if (!exists(candidate)) return new ProductHomes(user, null, null, null);
         var sharedDriveRoot = Path.GetDirectoryName(Path.GetDirectoryName(candidate) ?? string.Empty);
-        var project = ProjectHome(sharedDriveRoot, pointer);
-        return new ProductHomes(user, project is not null && MarkerTier(markerText(project)) == HomeTier.Project ? project : null,
-            candidate, sharedDriveRoot);
+        return new ProductHomes(user, AcceptProjectHome(pointer, candidate, entry, real).Root, candidate, sharedDriveRoot);
     }
 
-    // The stored pointer is a forward-slash path relative to the shared drive root, with no drive letter (freeze shape 4).
-    private static string? ProjectHome(string? sharedDriveRoot, string? pointer) {
-        if (string.IsNullOrEmpty(sharedDriveRoot) || string.IsNullOrWhiteSpace(pointer)) return null;
+    /// <summary>
+    ///     The project-home rule (ADR 0064), the twin of TS <c>acceptProjectHome</c> and asserted by the same fixture
+    ///     rows: the pointer is stable segments under the shared drive root (the firm home's grandparent); every
+    ///     folder from there down to the project folder is a directory and no link; <c>Pe.Tools</c> is absent (the
+    ///     first write creates it) or a directory, never a file, a link (dangling or not) or unreadable; and it is not
+    ///     the firm home, compared by resolved identity (<paramref name="real" />: every link and short name resolved),
+    ///     so a firm path that is a link to this <c>Pe.Tools</c>, or another spelling of it, is refused too. Checks run
+    ///     in that order, so both twins name the same refusal.
+    /// </summary>
+    public static ProjectHomeAcceptance AcceptProjectHome(string? pointer, string? firm,
+        Func<string, HomeEntry> entry, Func<string, string?> real) {
+        if (string.IsNullOrEmpty(pointer)) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.NoPointer);
+        var sharedDriveRoot = string.IsNullOrEmpty(firm) ? null : Path.GetDirectoryName(Path.GetDirectoryName(firm) ?? string.Empty);
+        if (string.IsNullOrEmpty(sharedDriveRoot)) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.NoFirmHome);
+        if (!IsProjectPointer(pointer)) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.InvalidPointer);
         var segments = pointer!.Split('/');
-        return segments.Any(segment => segment.Trim().Length == 0 || segment is "." or ".."
-                || segment.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-            ? null
-            : Path.Combine(new[] { sharedDriveRoot! }.Concat(segments).Concat(new[] { ProductIdentity.ProductName }).ToArray());
+        foreach (var depth in Enumerable.Range(1, segments.Length)) {
+            var folder = entry(Path.Combine(new[] { sharedDriveRoot! }.Concat(segments.Take(depth)).ToArray()));
+            if (folder == HomeEntry.Link) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.OutsideSharedRoot);
+            if (folder != HomeEntry.Directory) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.ProjectMissing);
+        }
+        var root = Path.Combine(new[] { sharedDriveRoot! }.Concat(segments).Concat(new[] { ProductIdentity.ProductName }).ToArray());
+        var child = entry(root);
+        if (child is not (HomeEntry.Missing or HomeEntry.Directory))
+            return ProjectHomeAcceptance.Refuse(child switch {
+                HomeEntry.File => ProjectHomeRefusal.ChildFile,
+                HomeEntry.Link => ProjectHomeRefusal.ChildLink,
+                _ => ProjectHomeRefusal.ChildUnreadable,
+            });
+        if (child == HomeEntry.Directory) {
+            if (real(root) is not { } at) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.ChildUnreadable);
+            // Two final paths are canonical, so they compare exactly. An unresolvable firm falls back to the two configured
+            // spellings, never a final path (`\\?\`-prefixed) against a configured one.
+            if (real(firm!) is { } firmAt ? string.Equals(at, firmAt, StringComparison.Ordinal) : SamePath(root, firm!))
+                return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.FirmAlias);
+        } else if (SamePath(root, firm!)) return ProjectHomeAcceptance.Refuse(ProjectHomeRefusal.FirmAlias);
+        return new ProjectHomeAcceptance(root, null);
     }
 
-    private static string? MarkerText(string home) {
-        var marker = Path.Combine(home, ProductPathNames.HomeMarkerFileName);
-        try { return File.Exists(marker) ? File.ReadAllText(marker) : null; }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { return null; }
+    private static bool SamePath(string a, string b) =>
+        string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
+
+    private static readonly UnicodeCategory[] UnstableCategories = {
+        UnicodeCategory.Control, UnicodeCategory.Format, UnicodeCategory.Surrogate,
+        UnicodeCategory.LineSeparator, UnicodeCategory.ParagraphSeparator,
+    };
+
+    /// <summary>
+    ///     The stored project pointer's syntax (homes freeze shape 4), one predicate for the model blob
+    ///     (<c>ProjectHomePointer.Create</c>) and <see cref="AcceptProjectHome" />; TS <c>stableProjectSegment</c> is the
+    ///     twin. A forward-slash path whose every segment is strict, with no trimming: not empty; no control, format,
+    ///     surrogate, line or paragraph separator character anywhere (by code point, so a surrogate pair is one
+    ///     character); none of <c>\ / : * ? " &lt; &gt; |</c>; no space separator at either end; no trailing dot.
+    /// </summary>
+    public static bool IsProjectPointer(string? pointer) =>
+        !string.IsNullOrEmpty(pointer) && pointer!.Split('/').All(IsStableSegment);
+
+    private static bool IsStableSegment(string segment) {
+        if (segment.Length == 0 || segment.EndsWith(".", StringComparison.Ordinal)) return false;
+        if (char.GetUnicodeCategory(segment[0]) == UnicodeCategory.SpaceSeparator
+            || char.GetUnicodeCategory(segment[segment.Length - 1]) == UnicodeCategory.SpaceSeparator)
+            return false;
+        for (var index = 0; index < segment.Length; index += char.IsSurrogatePair(segment, index) ? 2 : 1) {
+            if ("\\/:*?\"<>|".IndexOf(segment[index]) >= 0
+                || UnstableCategories.Contains(CharUnicodeInfo.GetUnicodeCategory(segment, index)))
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>A directory's final path (links and short names resolved), or null when it cannot be opened.</summary>
+    internal static string? RealDirectory(string path) {
+        try { return FinalPaths.FinalDirectory(path); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                                              or System.ComponentModel.Win32Exception) { return null; }
+    }
+
+    /// <summary>The entry at a path itself, a link never followed; only a missing entry reads as missing.</summary>
+    internal static HomeEntry EntryAt(string path) {
+        try {
+            var attributes = File.GetAttributes(path);
+            return (attributes & FileAttributes.ReparsePoint) != 0 ? HomeEntry.Link
+                : (attributes & FileAttributes.Directory) != 0 ? HomeEntry.Directory
+                : HomeEntry.File;
+        } catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) {
+            return HomeEntry.Missing;
+        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+            return HomeEntry.Unreadable;
+        }
     }
 
     private static bool IsAtOrUnder(string path, string root) =>

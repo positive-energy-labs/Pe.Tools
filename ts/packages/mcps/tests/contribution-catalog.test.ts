@@ -2,14 +2,15 @@ import { createHash } from "node:crypto";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
   capabilityCatalogSchema,
-  declaredScriptRun,
+  defaultCapabilityIcon,
+  type Capability,
   type PackageProjection,
 } from "@pe/agent-contracts";
 import { machineFixture } from "../../agent-contracts/tests/machine-fixture.ts";
 import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 import { buildCapabilities } from "../src/pea/capabilities.ts";
 import { skillSnapshot } from "../src/pea/skill-publication.ts";
-import { peDo, peRead } from "../src/pea/capability-tools.ts";
+import { peDo, pePageAppend, peRead } from "../src/pea/capability-tools.ts";
 import { fakeRuntimeHost } from "./runtime-host-fixture.ts";
 
 const bytes = Buffer.from(
@@ -39,7 +40,7 @@ const pod: PackageProjection = {
       sourcePath: "pages/tour/index.html",
       title: "Duct tour",
       description: "Duct loss tour",
-      projection: { openUrl: "/pages/host-projected/", pane: "page" },
+      projection: { pane: "page" },
     },
     {
       key: "skill:@snowdon-ducts/skills/duct-loss",
@@ -55,7 +56,23 @@ const pod: PackageProjection = {
     },
   ],
 };
-const rows = () => buildCapabilities({ ops: [], routes: [], packages: [pod], skills });
+const descriptor: Capability = {
+  key: pod.contributions[1]!.key,
+  kind: "page",
+  icon: defaultCapabilityIcon("page"),
+  title: "Duct tour",
+  description: "",
+  source: "pages",
+  rank: 1,
+  needs: "nothing",
+  effect: "query",
+  mutates: false,
+  principal: ["human", "pea", "page"],
+  input: {},
+  package: { id: pod.id, path: "pages/tour/index.html", sha256 },
+};
+const rows = () =>
+  buildCapabilities({ ops: [], routes: [], packages: [pod], skills, pages: [descriptor] });
 const catalog = () =>
   capabilityCatalogSchema.parse({
     at: "2026-10-13T15:00:00.000Z",
@@ -113,7 +130,7 @@ test("skill reads exact admitted bytes, members refuse execution, and old keys r
 });
 
 // Owner ruling 2: Pea targets a Page wherever it wants. Mutant, run red once (review 2952551f): the
-// target gate refused documentKey on a Page row, and the append sent no target.
+// append sent no target.
 test("Pea stamps a Page event with the document it names", async () => {
   fakeRuntimeHost("http://127.0.0.1:9");
   vi.stubEnv("PE_CONTEXT", "");
@@ -121,28 +138,17 @@ test("Pea stamps a Page event with the document it names", async () => {
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(String(input), init);
     const url = new URL(request.url);
-    if (url.pathname === "/pe/capabilities") return Response.json(catalog());
-    expect(url.pathname).toBe("/pages/host-projected/events");
+    expect(url.pathname).toMatch(/^\/pages\/[^/]+\/events$/);
     appended.push(url.search);
     return Response.json({ seq: 1, document: url.searchParams.get("target") }, { status: 201 });
   });
   const documentKey = fixtureDocumentKey("C:/Chadds.rvt");
   const page = pod.contributions[1]!.key;
-  const stamped = await peDo.execute(
-    { key: page, documentKey, input: { event: { type: "note" } }, timeoutSeconds: 30 },
-    undefined,
-  );
-  expect(stamped).toMatchObject({ ok: true, target: { documentKey } });
+  await pePageAppend.execute({ key: page, event: { type: "note" }, documentKey }, undefined);
   expect(appended).toEqual([`?target=${encodeURIComponent(documentKey)}`]);
-  // Without documentKey the row names no document; a state read never takes one.
-  await peDo.execute(
-    { key: page, input: { event: { type: "note" } }, timeoutSeconds: 30 },
-    undefined,
-  );
+  // Without documentKey the row names no document.
+  await pePageAppend.execute({ key: page, event: { type: "note" } }, undefined);
   expect(appended[1]).toBe("");
-  expect(
-    await peRead.execute({ key: page, documentKey, timeoutSeconds: 30 }, undefined),
-  ).toMatchObject({ ok: false, content: expect.stringMatching(/one log for every document/) });
 });
 
 // Contract C1, Pea's script door. Mutants, each run red once: restore `effect: "command"` for every
@@ -186,56 +192,35 @@ test("a ReadOnly entrypoint is a read Pea runs with pe_read, with its input, and
     calls.push({ path: url.pathname, body });
     if (url.pathname === "/pe/capabilities")
       return Response.json({ ...catalog(), capabilities: built });
-    if (url.pathname === "/pe/contributions")
-      return Response.json({
-        content: "Result(1);",
-        bytesBase64: "",
-        sha256,
-        folder: "renamed-local",
-        sourceBundle: { files: [] },
-      });
-    if (request.method === "GET" && url.pathname.endsWith("/actions")) return Response.json([]);
-    return Response.json({ ok: true });
+    if (url.pathname === "/pe/do")
+      return Response.json({ kind: "executed", result: { kind: "immediate", data: { ok: true } } });
+    throw Error("Unexpected path " + url.pathname);
   });
   // A script that declares no mode is still a command: pe_read refuses it and nothing is sent.
   expect(
     await peRead.execute({ key: pod.contributions[0]!.key, timeoutSeconds: 30 }, undefined),
   ).toMatchObject({ ok: false, content: expect.stringMatching(/pe_do/) });
-  for (const tool of [peRead, peDo])
-    expect(
-      await tool.execute(
-        {
-          key: check,
-          input: { permissionMode: "WriteTransaction" },
-          documentKey: fixtureDocumentKey("document"),
-          timeoutSeconds: 30,
-        },
-        undefined,
-      ),
-    ).toMatchObject({ ok: false, content: expect.stringMatching(/declared ReadOnly in pod.json/) });
-  // Refused before the admitted bytes are even read.
-  expect(calls.some((call) => call.path === "/pe/contributions")).toBe(false);
-  // What crosses for a declared script: its input, the mode and the timeout. The source never does.
-  expect(
-    declaredScriptRun(built.find((row) => row.key === check)!, {
-      input: { level: "L2" },
-      scriptContent: "Result(2);",
-      sourcePath: "src/Census.cs",
-      sourceBundle: { files: [] },
-    }),
-  ).toEqual({ input: { level: "L2" }, permissionMode: "ReadOnly" });
-  expect(
-    declaredScriptRun(
-      { key: "script:@a/src/B.cs" },
-      { permissionMode: "NoTransaction", timeoutSeconds: 9 },
-    ),
-  ).toEqual({ permissionMode: "NoTransaction", timeoutSeconds: 9 });
-  expect(declaredScriptRun({ key: "script:@a/src/B.cs" }, {})).toEqual({
-    permissionMode: "ReadOnly",
-  });
+  const documentKey = fixtureDocumentKey("document");
+  const args = { key: check, documentKey, input: { input: { level: "L2" } }, timeoutSeconds: 30 };
+  expect(await peRead.execute(args, undefined)).toMatchObject({ ok: true });
+  expect(await peDo.execute({ ...args, mode: "full" }, undefined)).toMatchObject({ ok: true });
+  expect(calls.filter(({ path }) => path === "/pe/do").map(({ body }) => body)).toMatchObject([
+    {
+      key: check,
+      input: { input: { level: "L2" } },
+      mode: "safe",
+      target: { kind: "document", key: documentKey },
+    },
+    {
+      key: check,
+      input: { input: { level: "L2" } },
+      mode: "full",
+      target: { kind: "document", key: documentKey },
+    },
+  ]);
 });
 
-test("Page shelf follows its projected URL and never borrows the Page action door", async () => {
+test("Page shelf derives its slug from the canonical key and uses the event and binding doors", async () => {
   fakeRuntimeHost("http://127.0.0.1:9");
   vi.stubEnv("PE_CONTEXT", "");
   const paths: string[] = [];
@@ -248,10 +233,7 @@ test("Page shelf follows its projected URL and never borrows the Page action doo
   expect(
     await peRead.execute({ key: pod.contributions[1]!.key, timeoutSeconds: 30 }, undefined),
   ).toMatchObject({ ok: true, result: { text: "Page text" } });
-  await peDo.execute(
-    { key: pod.contributions[1]!.key, input: { event: { text: "note" } }, timeoutSeconds: 30 },
-    undefined,
-  );
-  expect(paths).toContain("/pages/host-projected/events");
+  await pePageAppend.execute({ key: descriptor.key, event: { text: "note" } }, undefined);
+  expect(paths).toContain("/pages/snowdon-ducts--tour/events");
   expect(paths.some((p) => p.endsWith("/act") || p.endsWith("/call"))).toBe(false);
 });

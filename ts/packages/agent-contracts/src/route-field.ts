@@ -63,15 +63,16 @@ export const textCodec: Codec<string> = { encode: (value) => value, decode: (tex
  * anything structured. A Place stores the value itself (`places.ts`), never this text.
  */
 export type LinkSpelling = "text" | "number" | "boolean" | "json";
-const SPELLINGS: Record<Exclude<LinkSpelling, "json">, Codec<unknown>> = {
-  text: textCodec as Codec<unknown>,
+const SPELLINGS = {
+  text: textCodec,
   number: {
-    encode: (value) => String(value),
-    decode: (text) => (text.trim() && Number.isFinite(Number(text)) ? Number(text) : INVALID),
+    encode: (value: number) => String(value),
+    decode: (text: string) =>
+      text.trim() && Number.isFinite(Number(text)) ? Number(text) : INVALID,
   },
   boolean: {
-    encode: (value) => String(value),
-    decode: (text) => (text === "true" ? true : text === "false" ? false : INVALID),
+    encode: (value: boolean) => String(value),
+    decode: (text: string) => (text === "true" ? true : text === "false" ? false : INVALID),
   },
 };
 

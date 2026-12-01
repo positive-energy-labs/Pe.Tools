@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Xml.Linq;
 using Pe.Shared.RevitVersions;
 
@@ -23,6 +24,7 @@ internal static class BuildConfigurationFile {
         var revitReleaseConfigurations = specs
             .Select(spec => FormatConfiguration("Release", spec))
             .ToArray();
+        var desktopPackConfigurations = LoadDesktopPackConfigurations(repositoryRoot, specs);
         var revitTestConfigurations = specs
             .Select(spec => $"{FormatConfiguration("Debug", spec)}.Tests")
             .Concat(specs.Select(spec => $"{FormatConfiguration("Release", spec)}.Tests"))
@@ -31,10 +33,23 @@ internal static class BuildConfigurationFile {
         return new BuildMatrix(
             FormatConfiguration("Debug", defaultSpec),
             revitReleaseConfigurations,
-            revitReleaseConfigurations,
+            desktopPackConfigurations,
             specs.Where(spec => spec.SupportsDesignAutomation).Select(spec => FormatConfiguration("Release", spec)).ToArray(),
             [.. revitDebugConfigurations, .. revitReleaseConfigurations, .. revitTestConfigurations]
         );
+    }
+
+    private static string[] LoadDesktopPackConfigurations(string repositoryRoot, IReadOnlyList<RevitVersionSpec> specs) {
+        const string manifest = "product.payloads.json";
+        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(repositoryRoot, manifest)));
+        var years = document.RootElement.GetProperty("years").EnumerateArray()
+            .Select(value => value.GetString())
+            .ToArray();
+        var selected = specs.Where(spec => years.Contains(spec.Year.ToString())).ToArray();
+        if (selected.Length == 0 || selected.Length != years.Length)
+            throw new InvalidOperationException($"'{manifest}' must declare a nonempty list of distinct years from {FilePath}.");
+
+        return selected.Select(spec => FormatConfiguration("Release", spec)).ToArray();
     }
 
     private static XDocument LoadDocument(string repositoryRoot) {

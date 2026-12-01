@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { RouteWorkspace } from "@pe/runtime";
 import {
+  capabilityActOutcomeSchema,
   address,
   catalogWorkSpecs,
   type Caller,
@@ -28,8 +29,14 @@ import { bindControl } from "../src/control.ts";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { nativeFixture } from "./fans/fans-native.fixture.ts";
 import { pagesRoute } from "../src/pages-route.ts";
+import { createPeRoutes, peCoreRoutes } from "../src/pe-routes.ts";
+import { opsCatalogRoute } from "../src/ops-catalog.ts";
+import { resolvePodActScript } from "../src/operation-script.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
-import { Layer } from "effect";
+import { Effect, Layer } from "effect";
+import { HttpServer } from "effect/http";
+import { productPodsRootPath } from "../src/product-paths.ts";
+import { stopPackageDiscovery } from "../src/pod-capture.ts";
 
 const terminalSubject = elementSubject(capturedWalk.nodes.find((node) => node.id === 8718801)!);
 
@@ -67,10 +74,34 @@ async function fixture(withPage = false) {
     await writeFile(join(pageRoot, "probe", "index.html"), "<p>Write safety probe</p>", "utf8");
   }
   const routes = withPage
-    ? pagesRoute(
-        () => pageRoot,
-        () => join(dir, "pods"),
-      ).pipe(Layer.provide(Layer.succeed(ActionJournalService, native.journal)))
+    ? Layer.mergeAll(
+        opsCatalogRoute(() => Effect.die("not navigation")),
+        pagesRoute(
+          () => pageRoot,
+          () => join(dir, "pods"),
+        ).pipe(Layer.provide(Layer.succeed(ActionJournalService, native.journal))),
+        Layer.unwrap(
+          Effect.gen(function* () {
+            const { address } = yield* HttpServer.HttpServer;
+            if (address._tag === "UnixPathAddress") throw Error("Expected a TCP fixture");
+            return peCoreRoutes(
+              createPeRoutes({
+                workspace,
+                registrations: [],
+                capabilityAct: {
+                  hostBaseUrl: `http://127.0.0.1:${address.port}`,
+                  script: (key, _scope, page) => resolvePodActScript(key, page),
+                  pages: async () => [],
+                  postRevit: async () => {
+                    throw Error("Unexpected Revit post");
+                  },
+                },
+              }),
+              async () => ({}),
+            );
+          }),
+        ),
+      )
     : Layer.empty;
   let post = native.actions({ workspace }, undefined, {}, routes);
   const patch = async (value: unknown) =>
@@ -118,31 +149,45 @@ async function fixture(withPage = false) {
       return { kind: "document" as const, key, fence };
     },
     key,
+    caller,
     definition,
     patch,
     admit,
     submit,
     apply,
     send: (body: unknown, actor: Caller = caller) => post(body, actor),
-    async page(command: string, workKey: WorkKey = key) {
-      const response = await post.request(
+    pageAct(key: string, input: unknown, id: string, mode?: "full") {
+      return post.request(
         new Request("http://host/pages/probe/act", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            key: command,
+            key,
+            id,
+            mode,
             expectedDocument: selectedAct,
-            input: {
-              work: {
-                key: workKey,
-                revision: (await workspace.read(workKey, workKey.route))!.revision,
-              },
-            },
+            input,
           }),
         }),
       );
+    },
+    async page(command: string, workKey: WorkKey = key, id = crypto.randomUUID()) {
+      const response = await this.pageAct(
+        command,
+        {
+          work: {
+            key: workKey,
+            revision: (await workspace.read(workKey, workKey.route))!.revision,
+          },
+        },
+        id,
+      );
       expect(response.status, await response.clone().text()).toBeLessThan(400);
-      return (await response.json()) as { id: string };
+      const outcome = capabilityActOutcomeSchema.parse(await response.json());
+      if (outcome.kind !== "executed" || outcome.result.kind !== "receipt")
+        throw Error(`Expected a Page action receipt: ${JSON.stringify(outcome)}`);
+      expect(outcome.result.receipt.id).toBe(id);
+      return outcome.result.receipt;
     },
     async restart() {
       const target = socket.target;
@@ -211,13 +256,13 @@ test("R8 a Page keeps its caller through suspended preparation", async () => {
         await hold;
       }
     });
-    const apply = await f.page("parameter-links.apply");
+    const id = crypto.randomUUID();
+    const apply = f.page("parameter-links.apply", f.key, id);
     await vi.waitFor(async () =>
-      expect(held, JSON.stringify(await f.native.journal.list(undefined, apply.id))).toBe(true),
+      expect(held, JSON.stringify(await f.native.journal.list(undefined, id))).toBe(true),
     );
     release();
-    const receipt = await f.native.journal.wait(apply.id);
-    expect(receipt, JSON.stringify(receipt)).toMatchObject({ state: "succeeded" });
+    expect(await apply).toMatchObject({ state: "succeeded" });
     expect(f.native.calls.filter((c) => c.key === "revit.apply.parameter-links")).toHaveLength(1);
   } finally {
     release();
@@ -363,7 +408,12 @@ test("R5 a real native rehearsal receipt cannot substitute for the declared Plan
       ["rehearsal", "ducts.rehearse-heal"],
       ["apply", "ducts.apply-heal"],
     ]) {
-      const response = await f.post("/actions", { id, key, target: f.target, input });
+      const response = await f.post("/actions", {
+        id,
+        key,
+        target: { ...f.target, session: f.session },
+        input,
+      });
       expect(response.status, await response.clone().text()).toBeLessThan(400);
       const receipt = await f.journal.wait(id);
       if (id === "rehearsal") {

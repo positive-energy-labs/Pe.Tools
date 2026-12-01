@@ -4,12 +4,12 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { productInstallLayout } from "../src/contracts/product.ts";
 import {
+  acceptProjectHome,
   documentsUserRoot,
   firmHome,
   firmKeysPath,
   firmSettingsDir,
   homes,
-  markerTier,
   sharedDriveRoot,
   type Home,
   type HomeFacts,
@@ -38,14 +38,15 @@ const fixture = JSON.parse(
     stateRoot?: string;
     error?: string;
   }[];
-  markers: { name: string; text: string; tier: HomeTier | null }[];
   homes: {
     name: string;
     productHome: string | null;
     sharedRoot: string | null;
     existing: string[];
-    markerFiles: Record<string, string>;
+    files: string[];
+    links: Record<string, string>;
     pointer: string | null;
+    refusal: string | null;
     user: string;
     project: string | null;
     firm: string | null;
@@ -91,14 +92,26 @@ test.each(fixture.stateRoots)("state root: $name", (row) => {
   }
 });
 
-test.each(fixture.markers)("marker: $name", (row) => {
-  expect(markerTier(row.text)).toBe(row.tier);
-});
-
-const factsOf = (row: (typeof fixture.homes)[number]): HomeFacts => ({
-  exists: (folder) => row.existing.includes(folder),
-  marker: (folder) => row.markerFiles[folder] ?? null,
-});
+// The C# twin (RuntimeOwnershipTests.EntryOf) reads the same columns the same way.
+const factsOf = (row: (typeof fixture.homes)[number]): HomeFacts => {
+  const entry = (path: string) =>
+    path in row.links
+      ? "link"
+      : row.files.includes(path)
+        ? "file"
+        : row.existing.some((folder) => folder === path || folder.startsWith(`${path}\\`))
+          ? "directory"
+          : "missing";
+  // A real path replaces a link prefix with its target, and exists only when that target does.
+  const real = (folder: string) => {
+    const link = Object.keys(row.links).find(
+      (path) => folder === path || folder.startsWith(`${path}\\`),
+    );
+    const at = link ? row.links[link] + folder.slice(link.length) : folder;
+    return entry(at) === "directory" ? at : null;
+  };
+  return { exists: (folder) => row.existing.includes(folder), entry, real };
+};
 
 test.each(fixture.homes)("homes: $name", (row) => {
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", row.productHome ?? undefined);
@@ -111,6 +124,8 @@ test.each(fixture.homes)("homes: $name", (row) => {
   expect(list.map((home) => home.root)).toEqual(row.homes.map(at));
   expect(of("user")).toBe(at(row.user));
   expect(of("project")).toBe(row.project);
+  const accepted = acceptProjectHome(row.pointer, firmHome(facts).root, facts);
+  expect(accepted.kind === "refused" ? accepted.reason : null).toBe(row.refusal);
   expect(of("firm")).toBe(row.firm);
   expect(firmHome(facts).root).toBe(row.firm);
   expect(sharedDriveRoot(facts)).toBe(row.sharedDriveRoot);

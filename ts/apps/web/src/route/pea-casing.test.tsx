@@ -226,7 +226,7 @@ test.each([
       return Response.json({
         at: new Date().toISOString(),
         machine: machineFixture([]),
-        sources: { catalog: "ok" },
+        sources: { catalog: { state: "ready" } },
         diagnostics: [],
         capabilities: buildCapabilities({
           ops: [],
@@ -292,7 +292,7 @@ test.each([
         () =>
           peDo.execute!(
             {
-              key: `route:${key}.set-view`,
+              key: `route:${key}.set`,
               input: {
                 place: id,
                 [field]: name,

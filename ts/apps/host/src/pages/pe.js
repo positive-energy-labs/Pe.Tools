@@ -2,7 +2,7 @@
  *
  *   <script src="/pages/pe.js"></script>
  *   await pe.target();                                   // the document of this Page's address: { title, kind }, or null
- *   await pe.find("show elements");                      // the host's catalog ranked by words → [{ key, kind, title, description }]
+ *   await pe.find("show elements");                      // ranked capabilities and source status
  *   await pe.read("revit.context.summary");              // run a read on the Page's document; the answer is the op's response
  *   const expectedDocument = await pe.documentAct();    // capture before reading or preparing inputs for this opening
  *   await pe.do("revit.context.show-elements", { elementIds: [1234] }, expectedDocument);
@@ -17,7 +17,7 @@
  *
  * `find`, `read` and `do` are the same words and keys as Pea's `pe_find`, `pe_read` and `pe_do`. The host knows which
  * page is calling from the page's own path (`pe.page` is the key it minted) and which document from the Page's
- * address: the `target` in its URL, the document the app's top bar shows for it (ADR 0062). `pe.doc` is that key, or
+ * address: the document segment in its URL, the document the app's top bar shows for it (ADR 0062). `pe.doc` is that key, or
  * null for a Page opened on no document; the host takes every door's document from this document's load. A Page acts as Pea does; the receipt names the
  * Page and the document. Anything the host refuses is thrown with the host's words: shown across the top of the page
  * when it stands alone, and posted to the app when it is framed there.
@@ -117,7 +117,7 @@
   }
   /*pe:offline-state:end*/
 
-  // The serving host writes `{ header, query, service }` here (pages-route), so the page names the runtime that
+  // The serving host writes its request markers here, so the page names the runtime that
   // served it, like the web app's `hostFetch`: a host that later takes over the port refuses this copy.
   const RUNTIME = /*pe:runtime*/ null;
   if (!RUNTIME) throw new Error("pe.js was not served by a Pe host; load it from /pages/pe.js");
@@ -165,6 +165,13 @@
     return fetch(input, { ...init, headers: h });
   };
   const client = /*pe:client*/ null;
+  // The Host projects the view's surface when it mints the load. Strip popovers and pane focus
+  // read this marker; Page requests themselves carry the load.
+  const nativeView =
+    typeof document === "undefined"
+      ? null
+      : document.querySelector?.('meta[name="pe-native-view"]');
+  const nativeSurface = nativeView?.getAttribute("data-surface");
   // EventSource cannot send headers: the runtime rides the query, as the web app's `runtimeStreamUrl` does.
   const streamUrl = (path) => {
     const url = new URL(path, location.href);
@@ -290,7 +297,10 @@
     // Only a typed refusal (a door refusal, a target resolution, or an issue with a code) is the host's words alone
     // and bannered; any other 4xx or 5xx keeps its status, so an empty 404 or a polled JSON 404 never becomes a
     // blank or sticky banner.
-    const refused = Boolean(m && j && (j.refusal || j.resolution || issue?.code));
+    const discoveryRefusal = j?.code === "pod.discovery.exceeded" && j.notDispatched === true;
+    const refused = Boolean(
+      m && j && (j.refusal || j.resolution || issue?.code || discoveryRefusal),
+    );
     const error = new Error(refused ? m : `${r.status} ${r.statusText}${m ? `: ${m}` : ""}`);
     error.status = r.status;
     if (refused) {
@@ -298,7 +308,8 @@
         name: "PeRefusal",
         code: j.refusal
           ? j.refusal.code
-          : j.resolution?.reason || j.resolution?.kind || issue?.code,
+          : j.resolution?.reason || j.resolution?.kind || issue?.code || j.code,
+        notDispatched: j.notDispatched === true,
         refusal: j.refusal || null,
         resolution: j.resolution || null,
       });
@@ -326,14 +337,11 @@
   /** Capture the exact opening of the address's document, for a read or a deferred edit. */
   pe.documentAct = async () => {
     if (target === null) throw new Error("This Page was opened on no document.");
-    const r = await whenDiscovered(() =>
-      client.response("page.call", doorInput({ key: "revit.context.summary", request: {} })),
-    );
+    const r = await summary();
     if (!r.ok) return fail(r);
-    const key = r.headers.get("x-pe-resolved-document-key");
-    const fence = r.headers.get("x-pe-resolved-fence");
-    if (!key || !fence) throw new Error(`The host named no exact opening of ${target}.`);
-    return { key: decodeURIComponent(key), fence: JSON.parse(decodeURIComponent(fence)) };
+    const opened = openingOf(r);
+    if (!opened) throw new Error(`The host named no exact opening of ${target}.`);
+    return { key: opened.key, fence: opened.fence };
   };
 
   /** Compare two acts without turning a document address into an act. */
@@ -345,26 +353,77 @@
     first.fence.incarnationId === second.fence.incarnationId &&
     first.fence.keyEpoch === second.fence.keyEpoch;
 
+  /*
+   * The catalog as this Page sees it. Its document is fixed for the load (ADR 0062: another document reloads the
+   * Page), so a change is only ever a new answer: the Page's own event stream carries it as `catalog`.
+   */
+  const catalogListeners = new Set();
+  // The exact opening of the load's document, read once per catalog answer: a catalog change (a document reopened
+  // is one) reads it again. Null on a Page opened on no document, or while its document is not open.
+  let opening;
+  const summary = () =>
+    whenDiscovered(() =>
+      client.response("page.call", doorInput({ key: "revit.context.summary", request: {} })),
+    );
+  const openingOf = (r) => {
+    const key = r.headers.get("x-pe-resolved-document-key");
+    const fence = r.headers.get("x-pe-resolved-fence");
+    return key && fence
+      ? {
+          kind: "document",
+          key: decodeURIComponent(key),
+          fence: JSON.parse(decodeURIComponent(fence)),
+        }
+      : null;
+  };
+  const currentOpening = () =>
+    (opening ??=
+      target === null
+        ? Promise.resolve(null)
+        : summary().then(
+            (r) => (r.ok ? openingOf(r) : null),
+            (error) => {
+              opening = undefined;
+              throw error;
+            },
+          ));
+  // Each change starts a new catalog answer: rows read before it no longer stand in for a read (see `answeredFor`).
+  const catalogChanged = () => {
+    answeredFor = new WeakMap();
+    opening = undefined;
+    for (const change of catalogListeners) change();
+  };
+  /** Calls `listener()` each time this Page's catalog changes; answers an unsubscribe function. */
+  pe.followCatalog = (listener) => {
+    catalogListeners.add(listener);
+    return () => void catalogListeners.delete(listener);
+  };
+  // The opening each catalog answer was read for, by row object, since the last catalog change. A `<pe-do>` handed a
+  // `pe.find` row (its `row` property) checks its row still answers the current opening; a row read before the last
+  // change is in no map and is neither shown in place of a read nor pressed. Weak: an answer nobody holds is not kept.
+  let answeredFor = new WeakMap();
+  // Through this Page's own `find` door, which answers for the load's document (ADR 0062 rule 3).
+  const readCatalog = async (query) => {
+    const answers = answeredFor; // a change while this read is out leaves its rows in the replaced map
+    const [answer, opened] = await Promise.all([
+      whenDiscovered(() => client.response("page.find", { ...pageInput(), query })).then(json),
+      currentOpening(),
+    ]);
+    for (const row of answer.capabilities) answers.set(row, opened);
+    return answer;
+  };
+
   /**
    * Find catalog rows by words, exactly as `pe_find` and the `@` menu do: the host's one catalog and ranker answer,
-   * in its order (`/pe/capabilities`, through this page's own `find` door). `kind` narrows (`op`, `script`, `page`, `skill`, `member`, ...). Rows are
-   * `{ key, kind, title, description }`; `pe.do(row.key)` runs an `op:` or `script:` row.
+   * in its order, through this page's own `find` door. `kind` narrows (`op`, `script`, `page`, `skill`, ...);
+   * `actions: true` keeps the keys `<pe-do>` can run. Answers `{ capabilities, sources, diagnostics }`.
    */
-  pe.find = async (words = "", { kind } = {}) => {
-    const q = new URLSearchParams({ query: words });
-    if (kind) q.set("kind", kind);
-    const { capabilities } = await json(
-      await whenDiscovered(() =>
-        client.response("page.find", { ...pageInput(), query: Object.fromEntries(q) }),
-      ),
-    );
-    return capabilities.map(({ key, kind, title, description }) => ({
-      key,
-      kind,
-      title,
-      description,
-    }));
-  };
+  pe.find = async (words = "", { kind, actions = false } = {}) =>
+    readCatalog({
+      query: words,
+      ...(kind ? { kind } : {}),
+      ...(actions ? { actions: "true" } : {}),
+    });
 
   /** Run a read on the address's document (`/pages/<slug>/call`). A mutation is refused here by the host; use `pe.do`. */
   pe.read = async (key, request = {}, expectedDocument) =>
@@ -375,10 +434,33 @@
     );
 
   /** One act as this page (`/pages/<slug>/act`), waited until its receipt settles; answers the settled row. */
-  const act = async (key, input, expectedDocument) => {
-    let row = await json(
-      await sendAct(() => client.response("page.act", doorInput({ key, input, expectedDocument }))),
+  const act = async (key, input, expectedDocument, mode, canOpen = () => true) => {
+    const outcome = await json(
+      await sendAct(() =>
+        client.response(
+          "page.act",
+          doorInput({ key, input, expectedDocument, mode, id: crypto.randomUUID() }),
+        ),
+      ),
     );
+    if (outcome.kind === "refused")
+      throw Object.assign(new Error(outcome.reason), { refusal: outcome });
+    if (outcome.kind === "opened") {
+      if (canOpen()) {
+        if (nativeSurface === "revit-strip" && window.top === window)
+          window.chrome?.webview?.postMessage({ kind: "pe.pane-open", href: outcome.href });
+        else if (window.parent !== window)
+          window.parent.postMessage(
+            { pe: "page", kind: "show-place", place: outcome.place.id, revision: outcome.revision },
+            location.origin,
+          );
+      }
+      return { state: "succeeded", result: outcome };
+    }
+    if (outcome.kind === "posted") return { state: "succeeded", result: outcome };
+    if (outcome.result.kind === "immediate")
+      return { state: "succeeded", result: outcome.result.data };
+    let row = outcome.result.receipt;
     const id = row.id;
     while (row.state === "running") {
       await new Promise((ok) => setTimeout(ok, 250));
@@ -393,27 +475,32 @@
   };
 
   /**
-   * Run any op. A read answers at once on the address's document; a mutation runs as this page through
-   * `/pages/<slug>/act` and waits until its receipt settles. The answer is the op's response either way. A script key
-   * (`script:@sample-pod/src/Census.cs`) is `pe.script(key, input)`: the same call, the same answer.
+   * An op asks the read door first: `/call` never dispatches a mutation, so a discovery 503 there is asked again.
+   * Only its typed "this is a mutation" refusal sends the one act. Other keys are acts and go straight to `act`.
    */
+  const opAct = async (key, input, expectedDocument, canOpen) => {
+    if (key.includes(":") && !key.startsWith("op:"))
+      return act(key, input, expectedDocument, undefined, canOpen);
+    const r = await whenDiscovered(() =>
+      client.response("page.call", doorInput({ key, request: input, expectedDocument })),
+    );
+    if (r.ok) return { state: "succeeded", result: await json(r) };
+    const wire = await r.json().catch(() => null);
+    const answer = wire?.error?.details ?? wire;
+    // A document that resolves to no one open document stops here; it is not a mutation.
+    if (!(r.status === 409 && answer?.notDispatched && !answer.resolution))
+      return fail(r, answer ?? "");
+    return act(key, input, expectedDocument, undefined, canOpen);
+  };
+
+  /** Run a catalog act as this Page. A document act carries the opening captured by pe.documentAct(). */
   pe.do = async (key, input = {}, expectedDocument) => {
     if (key.startsWith("script:"))
       return pe.script(key, {
         ...input,
         expectedDocument: expectedDocument ?? input.expectedDocument,
       });
-    // `/call` never dispatches a mutation, so asking it again is safe; `act` below is sent once.
-    const r = await whenDiscovered(() =>
-      client.response("page.call", doorInput({ key, request: input, expectedDocument })),
-    );
-    if (r.ok) return json(r);
-    const wire = await r.json().catch(() => null);
-    const answer = wire?.error?.details ?? wire;
-    // Only "this is a mutation" moves on to act; a target that names no one document stops here.
-    if (!(r.status === 409 && answer && answer.notDispatched && !answer.resolution))
-      return fail(r, answer ?? "");
-    const row = await act(key, input, expectedDocument);
+    const row = await opAct(key, input, expectedDocument);
     if (row.state !== "succeeded")
       throw new Error(`${key} ${row.state}: ${row.message || row.error || ""}`.trim());
     return row.result;
@@ -438,9 +525,9 @@
    * beside index.html, `src/Census.cs` or `/src/Census.cs` from the Pod root). The Pod declares it in pod.json `entrypoints`; a path it
    * does not declare is refused. A string with a newline is C# source and runs inline (Execute-body statements with
    * `doc`, `uidoc`, `app`, `selection` in scope), for a scratch Page or a probe; nobody else can run that by name.
-   * `input` is one JSON object the script reads with `Arg<T>("name")`. `mode` is ReadOnly (every change rolls back),
-   * WriteTransaction (one host-owned transaction) or NoTransaction (the script owns its transactions); a declared
-   * entrypoint runs in the mode pod.json gives it, and inline source runs ReadOnly, unless you say otherwise.
+   * `input` is the JSON object the script reads with `Arg<T>("name")`. For a declared script, `mode: "safe"`
+   * rolls back changes and `mode: "full"` uses the Pod declaration or WriteTransaction. Inline source
+   * uses `permissionMode`, which defaults to ReadOnly.
    * Answers what the script gave `Result(...)`. Throws with the compiler's or the runtime's own words when the script
    * did not succeed; the whole run record (status, diagnostics, output, artifacts) is `error.run` and `pe.lastRun`.
    */
@@ -459,16 +546,27 @@
       if (!r.ok) return fail(r);
       scriptContent = await r.text();
     }
-    const run = { input, permissionMode: mode ?? permissionMode, timeoutSeconds };
+    const permission =
+      mode === "safe"
+        ? "ReadOnly"
+        : mode === "full"
+          ? "WriteTransaction"
+          : (mode ?? permissionMode ?? "ReadOnly");
     const row =
       scriptContent === undefined
-        ? await act(key, run, expectedDocument)
+        ? await act(
+            key,
+            { input, timeoutSeconds },
+            expectedDocument,
+            mode === "safe" || mode === "full" ? mode : permission === "ReadOnly" ? "safe" : "full",
+          )
         : await act(
-            "scripting.execute",
+            "op:scripting.execute",
             {
-              ...run,
+              input,
+              timeoutSeconds,
               scriptContent,
-              permissionMode: run.permissionMode ?? "ReadOnly",
+              permissionMode: permission,
             },
             expectedDocument,
           );
@@ -617,7 +715,7 @@
     const ids = (changes, ...kinds) => kinds.flatMap((kind) => changes?.[kind]?.ids || []);
     const dry = { ran: false, why: null, changes: null };
     try {
-      await pe.script(script, { input, mode: "ReadOnly", timeoutSeconds, expectedDocument });
+      await pe.script(script, { input, mode: "safe", timeoutSeconds, expectedDocument });
       Object.assign(dry, { ran: true, changes: pe.lastRun?.changes ?? null });
     } catch (error) {
       if (!error.run) throw error;
@@ -626,7 +724,13 @@
     const before = await read([
       ...new Set([...ids(dry.changes, "modified", "deleted"), ...expect]),
     ]);
-    const data = await pe.script(script, { input, mode, timeoutSeconds, expectedDocument });
+    // The real run keeps its changes: no mode is the declared one (full), never the safe default.
+    const data = await pe.script(script, {
+      input,
+      mode: mode ?? "full",
+      timeoutSeconds,
+      expectedDocument,
+    });
     const changes = pe.lastRun?.changes ?? null;
     const after = await read(ids(changes, "added", "modified"));
     const elements = [];
@@ -675,7 +779,446 @@
     };
   };
 
+  /*
+   * Focus (toolbar contract 8). A click that does not type hands the keyboard back to Revit's drawing, so the
+   * next shortcut (VV) reaches the model. A top-level WebView Page tells its native host; a framed Page tells its
+   * same-origin parent, which forwards only messages from a frame it hosts. Native checks the sender, that Revit
+   * is foreground and that focus is still in its WebView, so another app's window is never touched; in a browser
+   * the message has no listener. A click on a field (or inside `[data-pe-keep-focus]`) keeps focus in the Page;
+   * a keyboard flow returns with Escape, or when a `<pe-do>` settles while nothing editable holds focus.
+   */
+  const FOCUS_RETURN = "pe.focus-return";
+  const TYPED =
+    /^(?:text|search|email|url|tel|password|number|date|datetime-local|month|week|time)$/;
+  // Every read goes through the platform's prototypes, never the node's own properties: a form's named
+  // controls shadow them (`<input name="parentElement">`), and an element adopted from another frame fails
+  // this realm's instanceof. A read the platform refuses (an SVG receiver, a non-element) answers undefined.
+  const platform = (type, name, el, ...args) => {
+    try {
+      const own = Object.getOwnPropertyDescriptor(type.prototype, name);
+      return own?.get ? own.get.call(el) : own?.value?.call(el, ...args);
+    } catch {
+      return undefined;
+    }
+  };
+  const near = (node, selector) => platform(Element, "closest", node, selector) ?? null;
+  const field = (el) =>
+    !!el &&
+    (!!platform(Element, "matches", el, "textarea,select") ||
+      (!!platform(Element, "matches", el, "input") &&
+        TYPED.test(platform(HTMLInputElement, "type", el) ?? "")));
+  // No recursion: the keep-focus region, the node's editability (inherited, so an editor's children count;
+  // an SVG asks the HTML element that holds it), the field it is in, and the field its label names.
+  const keepsFocus = (node) => {
+    if (near(node, "[data-pe-keep-focus]")) return true;
+    // Editability is defined on HTML elements only: from a non-HTML node (SVG, nested SVG, MathML) walk the
+    // platform's parent getter up to the nearest HTML element. HTML inside foreignObject answers for itself.
+    let html = node;
+    while (html && platform(HTMLElement, "isContentEditable", html) === undefined)
+      html = platform(Node, "parentElement", html);
+    if (html && platform(HTMLElement, "isContentEditable", html)) return true;
+    if (field(near(node, "input,textarea,select"))) return true;
+    const label = near(node, "label");
+    return !!label && field(platform(HTMLLabelElement, "control", label));
+  };
+  /** Hand the keyboard back to the host's drawing window, when one is listening. */
+  pe.focusReturn = () => {
+    if (window.top === window) window.chrome?.webview?.postMessage({ kind: FOCUS_RETURN });
+    else window.parent.postMessage({ kind: FOCUS_RETURN }, location.origin);
+  };
+  const focusSettled = () => {
+    if (document.hasFocus?.() && !keepsFocus(document.activeElement)) pe.focusReturn();
+  };
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("click", (event) => {
+      if (!event.isTrusted || keepsFocus(event.target)) return;
+      // After the Page's own handlers: one that moved focus into a field keeps it there. Enter in a field
+      // submits through a click on its button and leaves focus where it was, so that returns.
+      const before = document.activeElement;
+      setTimeout(() => {
+        const now = document.activeElement;
+        if (now === before || !keepsFocus(now)) pe.focusReturn();
+      });
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) pe.focusReturn();
+    });
+  }
+
+  /*
+   * Strip popovers. A strip WebView is a child of Revit's ribbon and clipped at the strip's edge. A strip Page shows a
+   * dropdown with the HTML `popover` attribute and nothing else. This runtime tells native how far the open popovers
+   * reach (0 when none is open) whenever that changes; native applies the latest value only while this Page holds
+   * the keyboard, lifting this same WebView (no reload) into a taller window over the canvas, at most 320px. There are
+   * no replies: a close always starts here, from the Page losing focus (a canvas click, another tab, Alt+Tab), which
+   * closes its open popovers and so reports 0. While lifted, the root keeps the strip's height, so a Page laid out in
+   * % of it (not vh) does not move.
+   */
+  if (window.top === window && nativeSurface === "revit-strip" && window.chrome?.webview) {
+    const native = window.chrome.webview;
+    const open = new Set();
+    const root = document.documentElement.style;
+    let reach = 0;
+    let strip = innerHeight;
+    const pin = () => {
+      const lifted = reach > strip && innerHeight > strip;
+      if (!lifted) strip = innerHeight;
+      for (const property of ["height", "min-height", "max-height"])
+        if (lifted) root.setProperty(property, `${strip}px`, "important");
+        else root.removeProperty(property);
+    };
+    // The platform's methods, never the element's own properties: a form's named controls shadow them, an element
+    // adopted from another frame fails this realm's instanceof, and SVG has no popover API (that call throws).
+    const isPopover = (el) => {
+      try {
+        return Element.prototype.hasAttribute.call(el, "popover");
+      } catch {
+        return false; // not an element
+      }
+    };
+    const hide = (el) => {
+      try {
+        HTMLElement.prototype.hidePopover.call(el);
+      } catch {} // ponytail: SVG (no popover API) only; a hidden popover's hide is already a no-op
+    };
+    const box = (el) => Element.prototype.getBoundingClientRect.call(el);
+    const report = () => {
+      const bottom = Math.ceil(Math.max(0, ...[...open].map((el) => box(el).bottom)));
+      if (bottom !== reach)
+        native.postMessage({ kind: "pe.strip-extent", height: (reach = bottom) });
+    };
+    addEventListener("resize", () => {
+      pin();
+      report();
+    });
+    // Every popover, not only those whose toggle event has arrived (the browser queues it): hiding a closed one is a
+    // no-op. `hide` and `isPopover` are defined above `report`.
+    addEventListener("blur", () => {
+      for (const el of document.querySelectorAll("[popover]")) hide(el);
+    });
+    let sizes; // made at the first open popover: a Page that never opens one needs none
+    document.addEventListener(
+      "toggle",
+      (event) => {
+        const el = event.target;
+        if (!isPopover(el)) return;
+        // An open that arrives after the Page lost focus (its toggle was queued before the blur) closes again.
+        if (event.newState === "open" && !document.hasFocus()) {
+          hide(el);
+          return;
+        }
+        sizes ??= new ResizeObserver(report);
+        if (event.newState === "open") {
+          open.add(el);
+          sizes.observe(el);
+        } else {
+          open.delete(el);
+          sizes.unobserve(el);
+        }
+        report();
+      },
+      true,
+    );
+  }
+
+  const DO_KINDS = ["op", "script", "page", "tool", "revit"];
+  // A row runs only while the catalog says it is available now; "unknown" is not available either.
+  const unavailable = (row) => !!row.availability && row.availability.state !== "available";
+  const pressKey = (key, target) =>
+    JSON.stringify([
+      key,
+      target?.kind,
+      target?.key,
+      target?.session,
+      target?.fence?.incarnationId,
+      target?.fence?.openId,
+      target?.fence?.keyEpoch,
+    ]);
+  // Replacing a button keeps the pending act in this Page runtime. Reloading starts a new intent.
+  const pendingPresses = new Map();
+  const pressListeners = new Set();
+  const notifyPress = (id, settledRow) => {
+    for (const listener of pressListeners) listener(id, settledRow);
+  };
+  /**
+   * `<pe-do key="op:…" mode="safe|full" input='{"…":…}'>` — one catalog act as a button, by exact key: the row's
+   * icon, title and description, its refusal, busy while it runs, and that act's own settled receipt. `mode` is
+   * for scripts (safe = ReadOnly; full = the declared mode, or WriteTransaction). A document act captures the
+   * opening of the Page's document when pressed. Set `element.input` for input built in code. Every press fires a bubbling
+   * `pe-do` event whose `detail` is `{ key, state, receipt, error }` once it settles.
+   */
+  if (typeof customElements !== "undefined" && !customElements.get("pe-do"))
+    customElements.define(
+      "pe-do",
+      class PeDo extends HTMLElement {
+        static observedAttributes = ["key"];
+        #row = null;
+        #receipt = null; // the last run's outcome, display only: the next press replaces it
+        #seed = null;
+        #seen = 0;
+        #problem; // a refused read of this row: its source is not answering
+        #unfollow;
+        #pressChanged = (id, settledRow) => {
+          if (this.#row?.id === id && this.#row !== settledRow) this.#ready();
+        };
+        connectedCallback() {
+          // Mounted again within the task that removed it (a move without moveBefore): it keeps its opening and
+          // pending act, and still reads its row afresh, so its availability is current.
+          if (this.#unfollow) return void this.resolve();
+          pressListeners.add(this.#pressChanged);
+          this.#unfollow = pe.followCatalog(() => void this.resolve());
+          if (this.button) {
+            void this.resolve();
+            return;
+          }
+          // As an option (presentation="option", in a listbox its page drives), the element itself is the one
+          // selectable item, carrying its name, aria-disabled and refusal reason: no nested button.
+          const option = this.getAttribute("presentation") === "option";
+          this.button = option
+            ? this
+            : Object.assign(document.createElement("button"), { type: "button" });
+          if (option) this.setAttribute("role", "option");
+          else this.button.className = "pe-do";
+          this.icon = document.createElement("span");
+          this.icon.className = "pe-do-icon";
+          this.icon.setAttribute("aria-hidden", "true");
+          this.label = document.createElement("span");
+          this.status = Object.assign(document.createElement("span"), {
+            className: "pe-do-status",
+          });
+          this.status.id = `pe-do-${crypto.randomUUID()}`;
+          if (!option) this.status.setAttribute("role", "status");
+          this.button.setAttribute("aria-describedby", this.status.id);
+          if (option) this.append(this.icon, this.label, this.status);
+          else {
+            this.button.append(this.icon, this.label);
+            this.append(this.button, this.status);
+          }
+          this.button.addEventListener("click", () => this.press());
+          void this.resolve();
+        }
+        /** A row from a `pe.find` answer: shown at once and in place, with no read of its own, while it answers the
+         * current opening and no catalog change came after it. The page hands in each newer answer; after a change the
+         * element reads its own row. */
+        set row(row) {
+          if (row === this.#seed) return;
+          this.#seed = row;
+          if (this.button && this.isConnected) void this.resolve();
+        }
+        // Moving the element (moveBefore, or a remove and insert in one task) is not a removal: it keeps its row,
+        // receipt and pending act. Only an element still detached after this task forgets them.
+        connectedMoveCallback() {}
+        disconnectedCallback() {
+          queueMicrotask(() => {
+            if (this.isConnected) return;
+            pressListeners.delete(this.#pressChanged);
+            this.#unfollow?.();
+            this.#unfollow = undefined;
+            this.#seed = null;
+            this.#row = null;
+            ++this.#seen;
+          });
+        }
+        attributeChangedCallback() {
+          if (this.button && this.isConnected) void this.resolve();
+        }
+        // Busy is its own attribute: a running act never hides why the row cannot run now.
+        #show(state, text, busy = false) {
+          if (busy) this.setAttribute("aria-busy", "true");
+          else this.removeAttribute("aria-busy");
+          this.dataset.state = state;
+          this.status.textContent = text;
+          this.status.title = text; // a clipped reason reads in full on hover
+        }
+        #ready() {
+          const { row, id } = this.#row;
+          const busy = pendingPresses.has(id);
+          this.#disable(busy || this.#blocked(this.#row));
+          // The current reason first, every time, ahead of a run in flight: a refused read of this row (its source is
+          // not answering), then the row's availability. A receipt shows only while the row can run again.
+          if (this.#problem) this.#show("refused", this.#problem, busy);
+          else if (unavailable(row))
+            this.#show(
+              "refused",
+              row.availability.reason ??
+                (row.availability.state === "unknown" ? "Availability unknown" : "Unavailable"),
+              busy,
+            );
+          else if (busy) this.#show("running", "Running…", busy);
+          else if (this.#receipt) this.#show(this.#receipt.state, this.#receipt.text);
+          else this.#show("ready", "");
+        }
+        async resolve() {
+          const key = this.getAttribute("key") ?? "";
+          const seen = ++this.#seen;
+          const seed = this.#seed?.key === key && answeredFor.has(this.#seed) ? this.#seed : null;
+          if (seed && DO_KINDS.includes(seed.kind)) this.#render(seed, answeredFor.get(seed));
+          // Another key is another action: it shows nothing of the old row while it resolves. The same key on another
+          // opening keeps its row on screen, unpressable (its answer is gone), until #render replaces it.
+          else if (!this.#row || this.#row.row.key !== key) {
+            this.#row = null;
+            delete this.dataset.receipt;
+            this.#disable(true);
+            this.label.textContent = key;
+            this.icon.hidden = true;
+            this.#show("resolving", "");
+          }
+          let catalog, target;
+          try {
+            target = await currentOpening();
+            if (seen !== this.#seen) return;
+            // A seed read for this opening is the answer; any other opening reads the catalog.
+            catalog =
+              seed && pressKey(key, answeredFor.get(seed)) === pressKey(key, target)
+                ? { capabilities: [seed] }
+                : await readCatalog({ key, actions: "true" });
+          } catch (error) {
+            if (seen === this.#seen) this.#refuse(error.message);
+            return;
+          }
+          if (seen !== this.#seen) return;
+          const row = catalog.capabilities.find((r) => r.key === key);
+          const sourceName = {
+            revit: "Revit commands",
+            script: "packages",
+            page: "pages",
+            op: "catalog",
+          }[key.split(":")[0]];
+          const source = catalog.sources?.[sourceName];
+          if (!row || !DO_KINDS.includes(row.kind))
+            return this.#refuse(
+              row
+                ? `${key} is not an action`
+                : source?.state === "unknown"
+                  ? source.reason
+                  : `Nothing in the catalog is named ${key}`,
+            );
+          this.#render(row, target);
+        }
+        #render(row, target) {
+          const id = pressKey(row.key, target);
+          this.#problem = undefined;
+          if (this.#row?.id === id) Object.assign(this.#row, { row });
+          else {
+            this.#row = { row, target, id };
+            this.#receipt = null;
+            delete this.dataset.receipt;
+          }
+          this.label.textContent = row.title;
+          this.button.title = row.description;
+          if (this.button === this) this.setAttribute("aria-label", row.title);
+          // A newer answer updates the button in place: an unchanged icon is not rebuilt, so it does not flicker.
+          if ("image" in row.icon) {
+            if (this.icon.firstElementChild?.getAttribute("src") !== row.icon.image)
+              this.icon.replaceChildren(
+                Object.assign(document.createElement("img"), {
+                  alt: "",
+                  width: 16,
+                  height: 16,
+                  src: row.icon.image,
+                }),
+              );
+          } else {
+            const glyphs = /*pe:glyphs*/ null;
+            const name = Object.hasOwn(glyphs.assets, row.icon.glyph)
+              ? row.icon.glyph
+              : glyphs.fallback[row.kind];
+            // Only host-projected Lucide assets supply markup; a row can only select a key.
+            this.icon.innerHTML = glyphs.assets[name] ?? "";
+          }
+          this.icon.hidden = !this.icon.firstElementChild;
+          this.dataset.kind = row.kind;
+          this.#ready();
+        }
+        #refuse(message) {
+          this.#problem = message;
+          if (this.#row) return this.#ready();
+          this.#disable(true);
+          this.#show("refused", message);
+        }
+        /** Starts the action unless it is unresolved, unavailable or already running. Answers undefined when it did
+         * not start, else this run's handle `{ key, settled }`: `settled` resolves to its outcome
+         * (`{ key, state, receipt, error }`), also when the element has left the page meanwhile. The outcome is also
+         * the bubbling `pe-do` event, shown here until the next press; a finished or failed action can run again. */
+        press() {
+          if (!this.isConnected || !this.#row) return undefined;
+          const opening = this.#row;
+          // Only a row from the catalog's current answer: one read before the last change waits for its re-read.
+          if (
+            this.#blocked(opening) ||
+            !answeredFor.has(opening.row) ||
+            pendingPresses.has(opening.id)
+          )
+            return undefined;
+          pendingPresses.set(opening.id, opening);
+          this.#receipt = null;
+          notifyPress(opening.id);
+          return { key: opening.row.key, settled: this.#run(opening) };
+        }
+        async #run(opening) {
+          const { row, target, id } = opening;
+          const isCurrent = () =>
+            this.isConnected && this.#row === pendingPresses.get(id) && !this.#blocked(opening);
+          const mode = row.kind === "script" ? (this.getAttribute("mode") ?? undefined) : undefined;
+          let detail;
+          try {
+            const input = this.input ?? JSON.parse(this.getAttribute("input") ?? "{}");
+            let expectedDocument;
+            if (row.needs !== "nothing") {
+              if (target?.kind === "document" && target.fence)
+                expectedDocument = { key: target.key, fence: target.fence };
+              else if (row.needs !== "session")
+                throw Error("This Page has no open document to act on.");
+            }
+            const receipt =
+              row.kind === "script"
+                ? await act(row.key, input, expectedDocument, mode, isCurrent)
+                : await opAct(row.key, input, expectedDocument, isCurrent);
+            const run = row.kind === "script" ? (receipt.result ?? receipt.evidence?.result) : null;
+            const state = run && run.status !== "Succeeded" ? "failed" : receipt.state;
+            const why = run?.diagnostics
+              ?.find((d) => d.severity === "Error")
+              ?.message.split("\n")[0];
+            detail = { key: row.key, state, receipt, error: why ?? receipt.error ?? null };
+          } catch (error) {
+            detail = { key: row.key, state: "refused", receipt: null, error: error.message };
+          }
+          const current = isCurrent();
+          pendingPresses.delete(id);
+          if (current) {
+            this.dataset.receipt = detail.receipt?.id ?? "";
+            this.#receipt = {
+              state: detail.state,
+              text:
+                detail.state === "succeeded"
+                  ? "Done"
+                  : `${detail.state}: ${detail.error ?? ""}`.trim(),
+            };
+            this.#ready();
+            try {
+              focusSettled();
+            } catch (error) {
+              // A focus side effect never changes a finished run's outcome, its event or its handle.
+              console.error("pe-do: could not return focus after a run", error);
+            }
+          }
+          notifyPress(id, current ? opening : undefined);
+          this.dispatchEvent(new CustomEvent("pe-do", { bubbles: true, detail }));
+          return detail;
+        }
+        // Whether this opening cannot run now: its read was refused, or its row is not available.
+        #blocked(opening) {
+          return !!this.#problem || unavailable(opening.row);
+        }
+        #disable(off) {
+          if (this.button === this) this.setAttribute("aria-disabled", String(off));
+          else this.button.disabled = off;
+        }
+      },
+    );
+
   let streamSeq = 0;
+  let streamOpened = false;
   let rowListener = null;
   const pendingRows = [];
   let stopped = false;
@@ -693,6 +1236,9 @@
     es.onopen = () => {
       retryMs = 1000;
       heard = Date.now();
+      // A change may have come while the stream was down: a reopened stream starts a new catalog answer.
+      if (streamOpened) catalogChanged();
+      streamOpened = true;
     };
     es.onmessage = (message) => {
       heard = Date.now();
@@ -703,6 +1249,10 @@
     };
     es.addEventListener("ping", () => {
       heard = Date.now();
+    });
+    es.addEventListener("catalog", () => {
+      heard = Date.now();
+      catalogChanged();
     });
     es.addEventListener("file", (message) => {
       heard = Date.now();
@@ -749,6 +1299,7 @@
       clearTimeout(retry);
       clearInterval(watchdog);
       pe.events?.close();
+      catalogStream?.close();
     },
     { once: true },
   );

@@ -10,11 +10,12 @@ import {
 import type { ShellState } from "./shell-state.ts";
 import type { ShellDomain } from "../../../packages/agent-contracts/src/shell-state.ts";
 import { workKeySchema as mountedWorkKeySchema } from "@pe/agent-contracts";
-import { sdkSessionSelectionSchema, type DocumentKey } from "@pe/agent-contracts";
+import { sdkSessionSelectionSchema, type DocumentKey, type JsonValue } from "@pe/agent-contracts";
 import {
   documentKeySchema,
   bindWork,
   documentRows,
+  doCapabilityKindOf,
   routeViewOpenSchema,
   viewOpenFields,
   routeViewSetSchema,
@@ -25,11 +26,9 @@ import {
   isCanonicalSlug,
   parseContributionKey,
   packageProjectionSchema,
-  capabilityKindSchema,
-  capabilityNeedsSchema,
+  capabilityFindQuerySchema,
   findCapabilities,
   hostAuthoredRefusal,
-  type Capability,
   type CapabilityCatalog,
   type WorkKey,
   type TurnElementNamesRequest,
@@ -45,7 +44,8 @@ import { hostDescriptor } from "@pe/host-contracts/host-descriptor";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { normalizePeError } from "@pe/host-contracts/pe-api";
 import type { RequestIdentity as RequestIdentityKey } from "@pe/host-internal/request-contracts";
-import { publishPeaSkills } from "@pe/mcps";
+import { RequestIdentity } from "@pe/host-internal/request-identity";
+import { publishPeaSkills, type CapabilityCatalogSource } from "@pe/mcps";
 import {
   Demand,
   observeResources,
@@ -65,18 +65,30 @@ import { createHash } from "node:crypto";
 import { scriptSourceRevision } from "@pe/host-contracts/script-revision";
 import { unwatchFile, watchFile } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import type { CapabilityContent } from "../../../packages/mcps/src/pea/capabilities.ts";
-import { skillSnapshot } from "../../../packages/mcps/src/pea/skill-publication.ts";
+import {
+  personalSkillDirectories,
+  skillSnapshot,
+} from "../../../packages/mcps/src/pea/skill-publication.ts";
 import { alignBootstrap } from "./bootstrap.ts";
 import {
   callerThread,
   currentCaller,
+  pageCatalogSession,
   refusalHeaders,
   workAuthorOf,
   workActorOf,
 } from "./control.ts";
+import { actCapability, actRefusal, type CapabilityActPorts } from "./capability-act.ts";
+import { catalogCommandContext } from "@pe/host-internal/catalog-command-context";
+import {
+  appRouteByKey,
+  appRouteMount,
+  isDoToolRoute,
+  routeFacingSchema,
+} from "@pe/agent-contracts";
 import { familySpecAsset } from "./family-spec.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
 import { hostOwnership, hostState } from "./host-ownership.ts";
@@ -93,18 +105,30 @@ import {
   captureDirectory,
   capturePackage,
   listPackages,
+  podIconResponse,
+  productPodsRoots,
+  projectPodsRoot,
+  scriptCapabilityIcon,
   type AdmittedPackage,
+  type PackageListing,
 } from "./packages.ts";
 import {
-  pageDescriptors,
+  pageCapabilityRows,
+  packagePageDescriptors,
+  scratchPageDescriptors,
+  scratchPageFolders,
   pageFolderCollisions,
   productPagesRoots,
-  scratchPageDescriptors,
   type PageDescriptor,
 } from "./page-libraries.ts";
 import { PackageDiscoveryExceeded, requirePackageAvailable } from "./pod-capture.ts";
 import { userRoot } from "@pe/host-contracts/product-paths";
-import { graphRouteIds, peMountKind, requirePeMount } from "./command-registry.ts";
+import {
+  graphRouteIds,
+  peMountKind,
+  requireHostMount,
+  requirePeMount,
+} from "./command-registry.ts";
 import { type AgentReportContext, type ReceiptExporter } from "./receipt-export.ts";
 import { AgentSettingsRefusal, type AgentSettingsDoor } from "./engine/agent-settings.ts";
 import { readSessionScope } from "./sdk-session.ts";
@@ -134,7 +158,10 @@ export interface PeRoutesOptions {
   store?: RouteDocumentStore;
   navigation?: NavigationSources;
   turnElementNames?: (request: TurnElementNamesRequest) => Promise<TurnElementNamesObservation>;
-  capabilityCatalog?: { read(scope?: HostSessionScope): Promise<CapabilityCatalog> };
+  capabilityCatalog?: Pick<CapabilityCatalogSource, "read" | "search">;
+  capabilityAct?: Pick<CapabilityActPorts, "hostBaseUrl" | "script" | "pages" | "postRevit">;
+  podIconPackages?: (scope: HostSessionScope) => Promise<readonly AdmittedPackage[]>;
+  revitCommandIcon?: (hash: string) => Buffer | null;
   contributionRead?: (key: string, sha256?: string) => unknown;
   observeHostResource?: ResourceObserver;
   /** Wraps every served Reading, Work included, e.g. with the host's document change mark. */
@@ -146,6 +173,7 @@ export interface PeRoutesOptions {
   readGraph?: (request: unknown) => Promise<unknown>;
 }
 export interface PeRouteInvocation {
+  readonly requestId?: string;
   readonly readGraph?: (request: unknown) => Promise<unknown>;
   readonly document?: (key: DocumentKey) => Promise<DocumentRow>;
   readonly observe?: ResourceObserver;
@@ -167,6 +195,10 @@ const applyBody = peRoutes["work.apply"].body;
 const historyBody = peRoutes["work.history"].body;
 
 const json = (value: unknown, status = 200) => Response.json(value, { status });
+const capabilityActResponse = (outcome: Awaited<ReturnType<typeof actCapability>>) =>
+  outcome.kind === "refused" && outcome.code === "pod.discovery.exceeded"
+    ? json({ ...outcome, notDispatched: true }, 503)
+    : json(outcome);
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const historicalPeRefusal = (
@@ -228,6 +260,26 @@ export function createPeRoutes(options: PeRoutesOptions) {
       store: options.store!,
       publicationActor: () => workActorOf(currentCaller()),
     });
+  async function openPlace(
+    route: string,
+    document: DocumentKey | null,
+    fields?: Record<string, JsonValue>,
+  ) {
+    if (!shell) return { ok: false as const, status: 503, error: "Shell state unavailable" };
+    const result = await shell.answer({
+      kind: "open-place",
+      reads: {},
+      id: crypto.randomUUID(),
+      route,
+      document,
+      work: null,
+      ...(fields ? { fields } : {}),
+      at: new Date().toISOString(),
+    });
+    return result.kind === "place-saved"
+      ? { ok: true as const, place: result.place, revision: result.bases.Places }
+      : { ok: false as const, status: 409, ...placeRefusal(result) };
+  }
   const views = new ViewDeliveryBroker(() => work.admittedRoutes());
   const workReads = new Demand();
   const resources = observeResources(work, (request, publish, after) => {
@@ -334,6 +386,26 @@ export function createPeRoutes(options: PeRoutesOptions) {
     const caller = currentCaller();
     const url = new URL(request.url);
     const method = request.method;
+    if (method === "GET" && url.pathname.startsWith("/pe/pod-icons/"))
+      return options.podIconPackages
+        ? podIconResponse(
+            url.pathname,
+            await options.podIconPackages(readSessionScope(Object.fromEntries(request.headers))),
+          )
+        : new Response(null, { status: 404 });
+    if (method === "GET" && url.pathname.startsWith("/pe/revit-command-icons/")) {
+      const hash = /^\/pe\/revit-command-icons\/([a-f0-9]{64})\.png$/.exec(url.pathname)?.[1];
+      const png = hash && options.revitCommandIcon?.(hash);
+      return png
+        ? new Response(Uint8Array.from(png), {
+            headers: {
+              "content-type": "image/png",
+              "cache-control": "private, no-cache",
+              "x-content-type-options": "nosniff",
+            },
+          })
+        : new Response(null, { status: 404 });
+    }
     const declared = matchPeRoute(method, url.pathname);
     if (!declared || declared.route.owner !== "pe") return json({ error: "Unknown Pe route" }, 404);
     const denied = historicalPeRefusal(options.inputs, method, declared.id);
@@ -482,53 +554,118 @@ export function createPeRoutes(options: PeRoutesOptions) {
         );
       }
     }
+    if (declared.id === "capabilities.act") {
+      const { capabilityAct } = options;
+      if (!capabilityAct)
+        return json(actRefusal("capability.unavailable", "The act resolver is unavailable."));
+      const parsed = peRoutes["capabilities.act"].body.safeParse(await body());
+      if (!parsed.success)
+        return json({ error: "Invalid Do request", diagnostics: parsed.error.issues }, 400);
+      return capabilityActResponse(
+        await actCapability(parsed.data, caller, {
+          ...capabilityAct,
+          postRevit: (id, target, commandId, caller) =>
+            catalogCommandContext.run(`route:${declared.id}`, () =>
+              capabilityAct.postRevit(id, target, commandId, caller, invocation.requestId),
+            ),
+          tool: (route) => {
+            const builtin = appRouteByKey(route);
+            return builtin
+              ? builtin.key === route && isDoToolRoute(builtin)
+                ? { address: builtin.path }
+                : undefined
+              : work.admittedRoutes().find((entry) => entry.key === route);
+          },
+          open: async ({ route, document, fields }, sent, principal) => {
+            const builtin = appRouteByKey(route);
+            const path =
+              builtin?.path ?? work.admittedRoutes().find((entry) => entry.key === route)?.address;
+            if (!path) return actRefusal("capability.unavailable", "This tool is unavailable.");
+            if (sent.surface === "revit-strip" && builtin && !appRouteMount(path, "revit-pane"))
+              return actRefusal(
+                "capability.no-surface",
+                "This tool is unavailable in the Revit pane.",
+              );
+            const facing = routeFacingSchema.optional().parse(sent.input?.facing);
+            const result = await openPlace(route, document, fields);
+            if (!result.ok)
+              return actRefusal(result.reason ?? "capability.open-failed", result.error);
+            if (principal.kind === "pea")
+              views.opened(route, principal.thread, result.place.id, facing);
+            return {
+              kind: "opened",
+              place: result.place,
+              revision: result.revision,
+              href: `${path}?place=${result.place.id}`,
+            };
+          },
+        }),
+      );
+    }
     if (method === "GET" && declared.id === "capabilities.find") {
       if (!options.capabilityCatalog) return json({ error: "no capability catalog" }, 503);
       const scope = workKey(url, "", "read");
       if (scope instanceof Response) return scope;
       try {
-        const query = url.searchParams;
-        const catalog = await options.capabilityCatalog.read({
-          bridgeSessionId: query.get("session") ?? undefined,
-          documentKey: query.get("target") ?? undefined,
-          session: query.has("sdk")
-            ? sdkSessionSelectionSchema.parse(JSON.parse(query.get("sdk")!))
-            : undefined,
-        });
+        const parsed = capabilityFindQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+        if (!parsed.success)
+          return json({ error: "Invalid catalog filters", diagnostics: parsed.error.issues }, 400);
+        const { session, target, sdk, ...filters } = parsed.data;
+        const nativeSession = pageCatalogSession(caller);
+        const selected = {
+          bridgeSessionId: nativeSession ?? session,
+          documentKey: target,
+          session: sdk === undefined ? undefined : sdkSessionSelectionSchema.parse(JSON.parse(sdk)),
+        };
+        const revalidate = Boolean(
+          session &&
+          target &&
+          /(?:^|,)\s*no-cache\s*(?:,|$)/i.test(request.headers.get("cache-control") ?? ""),
+        );
+        const ribbon =
+          filters.kind === "revit" ||
+          (!filters.kind && doCapabilityKindOf(filters.key ?? "") === "revit");
+        if (ribbon || filters.actions) {
+          const matching = await options.capabilityCatalog.search(
+            selected,
+            ribbon ? "revit" : "actions",
+            revalidate,
+          );
+          return json({
+            ...matching,
+            capabilities: findCapabilities(matching.capabilities, filters),
+          });
+        }
+        const read = await options.capabilityCatalog.read(selected, revalidate);
+        const catalog = nativeSession
+          ? {
+              ...read,
+              recents: [],
+              machine: {
+                ...read.machine,
+                revit: {
+                  ...read.machine.revit,
+                  sessions:
+                    read.machine.revit.sessions?.filter(
+                      ({ attachment }) => attachment?.session === nativeSession,
+                    ) ?? null,
+                  unclassifiedAttachments: read.machine.revit.unclassifiedAttachments.filter(
+                    ({ session }) => session === nativeSession,
+                  ),
+                },
+              },
+            }
+          : read;
         // Open and recent documents are rows too, so every door's one search finds them to mention.
         const capabilities = [
           ...catalog.capabilities,
           ...documentRows(catalog),
           ...recentRows(catalog),
         ];
-        const filtering = ["query", "kind", "needs", "mutates", "limit"].some((name) =>
-          query.has(name),
-        );
-        const mutates = query.get("mutates");
-        if (mutates !== null && mutates !== "true" && mutates !== "false")
-          return json({ error: "mutates must be true or false" }, 400);
-        const filters = z
-          .object({
-            query: z.string().optional(),
-            kind: capabilityKindSchema.optional(),
-            needs: capabilityNeedsSchema.optional(),
-            limit: z.coerce.number().int().min(1).max(500).optional(),
-          })
-          .safeParse({
-            query: query.get("query") ?? undefined,
-            kind: query.get("kind") ?? undefined,
-            needs: query.get("needs") ?? undefined,
-            limit: query.get("limit") ?? undefined,
-          });
-        if (!filters.success)
-          return json({ error: "Invalid catalog filters", diagnostics: filters.error.issues }, 400);
         return json({
           ...catalog,
-          capabilities: filtering
-            ? findCapabilities(capabilities, {
-                ...filters.data,
-                ...(mutates !== null ? { mutates: mutates === "true" } : {}),
-              })
+          capabilities: Object.keys(filters).length
+            ? findCapabilities(capabilities, filters)
             : capabilities,
         });
       } catch (error) {
@@ -626,7 +763,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
             403,
           );
         // The host opens the Place itself (open-place) and answers with it: no window is needed.
-        if (!shell) return json({ ok: false, error: "Shell state unavailable" }, 503);
         const view = views.admission(route);
         const fields = view && viewOpenFields(view, parsed.data.subject);
         if (!fields?.ok)
@@ -639,17 +775,11 @@ export function createPeRoutes(options: PeRoutesOptions) {
           : null;
         if (document === undefined)
           return json({ ok: false, error: `not a document key: ${parsed.data.target}` }, 400);
-        const result = await shell.answer({
-          kind: "open-place",
-          reads: {},
-          id: crypto.randomUUID(),
-          route,
-          document,
-          work: null,
-          ...(fields.fields ? { fields: fields.fields } : {}),
-          at: new Date().toISOString(),
-        });
-        if (result.kind !== "place-saved") return json({ ok: false, ...placeRefusal(result) }, 409);
+        const result = await openPlace(route, document, fields.fields);
+        if (!result.ok) {
+          const { status, ...refusal } = result;
+          return json(refusal, status);
+        }
         views.opened(route, thread, result.place.id, parsed.data.facing);
         return json({ ok: true, place: result.place });
       }
@@ -869,21 +999,99 @@ export function createContributionContent(options: {
     const home = homeRoot();
     return options.pagesRoots ?? (home ? [join(home, "Pages")] : []);
   };
-  const revisions = new Map<string, Map<string, unknown>>();
-  const latest = new Map<string, unknown>();
-  let snapshot: Promise<CapabilityContent> | undefined;
-  let observedAt = 0;
-  let pending = false;
+  const revisions = new Map<string, Map<string, StoredMember>>();
+  const latest = new Map<string, StoredMember>();
+  let snapshot: CapabilityContent | undefined;
+  let building: Promise<CapabilityContent> | undefined;
+  /** A change signal arrived since the last rebuild began. */
+  let stale = true;
+  let closed = false;
   let bootstrapProblem: string | undefined;
   let admitted: readonly AdmittedPackage[] = [];
+  // One rebuild at a time; a signal during it runs one more, and only the last one's members are
+  // kept. Readers keep the last snapshot, and `changed` tells the catalog a new one landed
+  // (stale-while-revalidate, toolbar-20261130).
+  const refresh = (): Promise<CapabilityContent> =>
+    (building ??= (async () => {
+      try {
+        await lifecycle.ready;
+        let next: Awaited<ReturnType<typeof build>>;
+        do {
+          stale = false;
+          next = await build();
+        } while (stale && !closed);
+        latest.clear();
+        for (const [key, value] of next.members) remember(key, value);
+        rememberScratchPages(next.scratchPages);
+        publish(next.content);
+        return next.content;
+      } catch (error) {
+        const problem = { state: "unknown" as const, reason: message(error) };
+        const failed: CapabilityContent = {
+          packages: [],
+          skills: [],
+          pages: [],
+          diagnostics: [],
+          sources: { packages: problem, skills: problem, pages: problem },
+        };
+        publish(failed);
+        return failed;
+      } finally {
+        building = undefined;
+      }
+    })());
+  const publish = (content: CapabilityContent) => {
+    const replaced = snapshot !== undefined;
+    snapshot = content;
+    if (replaced && !closed) options.changed?.();
+  };
+  // A change signal. Member bytes must be fresh, so a Pod key reads its folder again until the
+  // rebuild lands; the lists keep serving. Nothing rebuilds before the first read asks.
+  const revalidate = () => {
+    if (closed) return;
+    stale = true;
+    latest.clear();
+    if (!snapshot) return;
+    const { pods, podProblems: _podProblems, ...inventory } = projectInventory();
+    const checkingPages = { state: "unknown", reason: "Checking Pages again." } as const;
+    const keys = new Set(["product", "skills", "pages", ...pods.map((pod) => pod.id)]);
+    // Inventory settles independently, even if a prior Page or skill rebuild is still reading.
+    publish({
+      ...snapshot,
+      ...inventory,
+      skills: snapshot.skills.filter((row) => keys.has(row.package.id)),
+      pages: snapshot.pages
+        ?.filter((row) => !row.package || keys.has(row.package.id))
+        .map((row) => ({ ...row, availability: checkingPages })),
+      sources: {
+        ...snapshot.sources,
+        ...inventory.sources,
+        pages: checkingPages,
+      },
+    });
+    void refresh();
+  };
+  let personalSkills: string | undefined;
+  let scratchPages: string | undefined;
+  const scanPersonal = async () => {
+    const [skills, pages] = await Promise.all([
+      signature(() => skillSignature(homeRoot())),
+      signature(() => pageSignature(pagesRoots())),
+    ]);
+    const different = skills !== personalSkills || pages !== scratchPages;
+    personalSkills = skills;
+    scratchPages = pages;
+    return (
+      different ||
+      snapshot?.sources?.skills?.state === "unknown" ||
+      (!building && snapshot?.sources?.pages?.state === "unknown")
+    );
+  };
   const lifecycle = createPackageLifecycle({
     machine: options.decisionsMachine,
     packages: options.packages,
-    changed: () => {
-      snapshot = undefined;
-      latest.clear();
-      options.changed?.();
-    },
+    changed: revalidate,
+    scanPersonal,
   });
   // Shipped examples are optional content, not a prerequisite for the host door. The import races
   // the start census, and `activateImportedPackage` waits for that census, so what the import adds
@@ -897,93 +1105,62 @@ export function createContributionContent(options: {
       await options.bootstrap(bootstrapStop.signal);
       bootstrapStop.signal.throwIfAborted();
       await lifecycle.refresh();
-      snapshot = undefined;
-      options.changed?.();
+      revalidate();
     })
     .catch((error) => {
       if (bootstrapStop.signal.aborted) return;
       bootstrapProblem = `Shipped Pods unavailable: ${String(error)}`;
-      snapshot = undefined;
-      options.changed?.();
+      revalidate();
     });
-  const remember = (key: string, value: { sha256: string } & Record<string, unknown>) => {
+  const remember = (key: string, value: StoredMember) => {
     let versions = revisions.get(key);
     if (!versions) revisions.set(key, (versions = new Map()));
     if (!versions.has(value.sha256)) versions.set(value.sha256, value);
     if (versions.size > 4) versions.delete(versions.keys().next().value!);
     latest.set(key, value);
   };
-  const memberValue = (bytes: Uint8Array, sha256: string) => ({
-    content: new TextDecoder().decode(bytes),
-    bytesBase64: Buffer.from(bytes).toString("base64"),
-    sha256,
-  });
-  /** Scratch Page rows with their content remembered for member reads. */
-  function pageRows(descriptors: readonly PageDescriptor[]): Capability[] {
-    return descriptors
-      .filter((p) => p.key !== null && p.openUrl !== null)
-      .filter((p) => parseContributionKey(p.key!)?.packageId === "pages")
-      .map((p) => {
-        const ref = parseContributionKey(p.key!)!;
-        remember(p.key!, memberValue(p.entry.bytes, p.entry.sha256));
-        return {
-          key: p.key!,
-          kind: "page",
-          title: p.title,
-          description: "Page shared state.",
-          needs: "nothing",
-          effect: "query",
-          mutates: false,
-          principal: ["human", "pea", "page", "external-mcp"],
-          input: {},
-          source: "pages",
-          rank: 1,
-          package: { id: "pages", path: `${ref.path}/index.html`, sha256: p.entry.sha256 },
-          projection: { openUrl: p.openUrl!, pane: "page", pageNeeds: p.needs },
-        };
-      });
-  }
-  async function build(): Promise<CapabilityContent> {
-    const userHome = homeRoot();
-    if (!userHome) throw new ContentHomeUnavailable();
+  const rememberScratchPages = (pages: readonly PageDescriptor[]) => {
+    for (const page of pages)
+      if (page.pod === null && page.key && page.openUrl)
+        remember(page.key, { bytes: page.entry.bytes, sha256: page.entry.sha256 });
+  };
+  const globalPodProblems = () => {
+    const outcome = lifecycle.listingOutcome();
+    return [
+      ...(outcome.state === "unknown" ? [outcome.reason] : []),
+      ...(bootstrapProblem ? [bootstrapProblem] : []),
+      ...packageReadProblems(lifecycle.listing()),
+    ];
+  };
+  const scopedInventory = async (pointer?: string | null) => {
+    await contentRootsReady(pointer);
     await lifecycle.ready;
+    if (!pointer) return { pods: lifecycle.packages(), errors: globalPodProblems() };
+    const roots = productPodsRoots(pointer);
+    const project = projectPodsRoot(pointer);
+    const listing = await (options.packages ?? listPackages)({ podsRoots: roots });
+    const healthy = listing.packages.filter((pod) => !pod.discoveryFailure);
+    const projectIds = project
+      ? healthy
+          .filter((pod) => resolve(dirname(pod.directory)) === resolve(project))
+          .map((pod) => pod.id)
+      : [];
+    return {
+      pods: await activePackages(healthy, roots, projectIds, lifecycle),
+      errors: packageReadProblems(listing),
+    };
+  };
+  async function collectPages(pods: readonly AdmittedPackage[], roots: readonly string[]) {
+    if (!options.pages) return readPages(pods, roots);
+    try {
+      return { rows: await options.pages(pods), errors: [] as string[] };
+    } catch (error) {
+      return { rows: [], errors: [message(error)] };
+    }
+  }
+  function projectInventory() {
     const listing = lifecycle.listing();
     admitted = lifecycle.packages();
-    const allDescriptors = options.pages
-      ? await options.pages(admitted)
-      : await pageDescriptors(admitted, pagesRoots());
-    const descriptors = allDescriptors.filter((p) => p.key !== null && p.openUrl !== null);
-    const scratch = allDescriptors.filter((p) => p.pod === null).map((p) => p.slug);
-    const collisions = pageFolderCollisions(scratch);
-    const diagnostics: CapabilityCatalog["diagnostics"] = [
-      ...collisions.map((folders) => ({
-        code: "page.folder-collision" as const,
-        folders,
-        message: `Page folders ${folders.join(", ")} differ only by case; none is a Page until all but one are renamed.`,
-      })),
-      ...allDescriptors
-        .filter(
-          (p) => p.pod === null && !isCanonicalSlug(p.slug) && !collisions.flat().includes(p.slug),
-        )
-        .map((p) => {
-          const canonicalSlug =
-            p.slug
-              .toLowerCase()
-              .replace(/[^a-z0-9]+/g, "-")
-              .replace(/^-+|-+$/g, "") || "page";
-          return {
-            code: "page.noncanonical-folder" as const,
-            folder: p.slug,
-            canonicalSlug,
-            message: p.key
-              ? `'${p.slug}' works as ${p.key}; '${canonicalSlug}' would be its canonical slug.`
-              : `${p.reason} Rename it to '${canonicalSlug}' (or another distinct name).`,
-          };
-        }),
-    ];
-    const pageProjections = new Map(
-      descriptors.map((p) => [p.key, { openUrl: p.openUrl!, pane: "page", pageNeeds: p.needs }]),
-    );
     const packages = admitted.map((pod) =>
       packageProjectionSchema.parse({
         id: pod.id,
@@ -1004,84 +1181,140 @@ export function createContributionContent(options: {
           sourcePath: c.memberPath,
           title: `${pod.name}: ${c.name}`,
           description: c.description ?? "",
-          projection: pageProjections.get(c.key),
           ...(c.mode ? { mode: c.mode } : {}),
         })),
       }),
     );
-    const packagedSkills = admitted.flatMap((pod) =>
-      pod.discoveryFailure || pod.diagnostics.some((d) => d.severity === "error")
-        ? []
-        : pod.contributions
-            .filter((c) => c.kind === "skill")
-            .map((c) => {
-              const prefix = `${c.path}/`;
-              return skillSnapshot(
-                pod.id,
-                c.path.split("/").at(-1)!,
-                pod.members
-                  .filter((m) => m.path.startsWith(prefix))
-                  .map((m) => ({
-                    path: m.path.slice(prefix.length),
-                    sha256: m.sha256,
-                    bytes: m.bytes,
-                  })),
-              );
-            }),
+    const podProblems = globalPodProblems();
+    const packageNotices = [
+      ...podProblems,
+      ...listing.packages.flatMap((p) =>
+        p.diagnostics.map((d) => `${p.id}/${d.path}: ${d.message}`),
+      ),
+      ...lifecycle
+        .inventory()
+        .filter((p) => p.status !== "active")
+        .map((p) => `${p.id}: ${p.status}${p.error ? `: ${p.error}` : ""}`),
+    ];
+    const packageStatus = sourceStatus(packageNotices, podProblems.length > 0);
+    const scriptIcons = new Map(
+      admitted.flatMap((pod) =>
+        pod.contributions
+          .filter((row) => row.kind === "script" && row.icon)
+          .map((row) => [row.key, scriptCapabilityIcon(pod, row)] as const),
+      ),
     );
-    const publication = await publishPeaSkills(
-      { productHomePath: userHome, agent: options.worldRoot, captureDirectory },
-      packagedSkills,
-      lifecycle.skills(),
-    );
-    latest.clear();
-    for (const pod of admitted) {
-      if (pod.discoveryFailure) continue;
-      if (pod.diagnostics.some((d) => d.severity === "error")) continue;
-      const frozen = await capturePackage(pod);
-      for (const member of pod.members) {
-        const value = memberValue(member.bytes, member.sha256);
-        remember(contributionKey({ kind: "member", packageId: pod.id, path: member.path }), value);
-        for (const c of pod.contributions.filter((c) => c.memberPath === member.path))
-          remember(c.key, {
-            ...value,
-            folder: pod.folder,
-            ...(c.kind === "script"
-              ? { sha256: scriptSourceRevision(pod.members), sourceBundle: frozen.sourceBundle }
-              : {}),
-          });
+    return {
+      pods: admitted,
+      podProblems,
+      packages,
+      scriptIcons,
+      sources: { packages: packageStatus },
+    };
+  }
+  async function build() {
+    const userHome = homeRoot();
+    const { pods, podProblems, ...inventory } = projectInventory();
+    const stage = ({ sources, ...part }: Partial<CapabilityContent>) => {
+      if (snapshot && !stale && !closed)
+        publish({ ...snapshot, ...part, sources: { ...snapshot.sources, ...sources } });
+    };
+    const [pages, skills] = await Promise.all([
+      collectPages(pods, pagesRoots()).then(({ rows, errors }) => {
+        const { descriptors, diagnostics } = projectPages(rows);
+        const part = {
+          pages: pageCapabilityRows(descriptors),
+          diagnostics,
+          sources: { pages: pageStatus(podProblems, errors) },
+        };
+        stage(part);
+        return { ...part, descriptors };
+      }),
+      readSkills().then(({ skills, notices, problem }) => {
+        const part = {
+          skills,
+          sources: { skills: problem ? sourceStatus([problem], true) : sourceStatus(notices) },
+        };
+        stage(part);
+        return part;
+      }),
+    ]);
+    async function readSkills() {
+      const builtins = lifecycle.skills();
+      try {
+        if (!userHome) throw new ContentHomeUnavailable();
+        const packagedSkills = pods.flatMap((pod) =>
+          pod.discoveryFailure || pod.diagnostics.some((d) => d.severity === "error")
+            ? []
+            : pod.contributions
+                .filter((c) => c.kind === "skill")
+                .map((c) => {
+                  const prefix = `${c.path}/`;
+                  return skillSnapshot(
+                    pod.id,
+                    c.path.split("/").at(-1)!,
+                    pod.members
+                      .filter((m) => m.path.startsWith(prefix))
+                      .map((m) => ({
+                        path: m.path.slice(prefix.length),
+                        sha256: m.sha256,
+                        bytes: m.bytes,
+                      })),
+                  );
+                }),
+        );
+        const publication = await publishPeaSkills(
+          { productHomePath: userHome, agent: options.worldRoot, captureDirectory },
+          packagedSkills,
+          builtins,
+        );
+        return { ...publication, problem: undefined };
+      } catch (error) {
+        return { skills: builtins, notices: [], problem: message(error) };
       }
     }
-    for (const skill of publication.skills) {
-      const entry = skill.files.find((f) => f.path === "SKILL.md")!;
-      remember(skill.key, {
-        content: skill.content,
-        bytesBase64: Buffer.from(entry.bytes).toString("base64"),
-        sha256: entry.sha256,
-      });
+    // Kept only if this is the rebuild that lands; a member read meanwhile reads its Pod again.
+    const members: [string, StoredMember][] = [];
+    for (const pod of pods) {
+      if (pod.discoveryFailure) continue;
+      if (pod.diagnostics.some((d) => d.severity === "error")) continue;
+      const frozen = pod.contributions.some((c) => c.kind === "script")
+        ? await capturePackage(pod)
+        : undefined;
+      for (const member of pod.members) {
+        const value = { bytes: member.bytes, sha256: member.sha256 };
+        members.push([
+          contributionKey({ kind: "member", packageId: pod.id, path: member.path }),
+          value,
+        ]);
+        for (const c of pod.contributions.filter((c) => c.memberPath === member.path))
+          members.push([
+            c.key,
+            {
+              ...value,
+              folder: pod.folder,
+              ...(c.kind === "script"
+                ? { sha256: scriptSourceRevision(pod.members), sourceBundle: frozen!.sourceBundle }
+                : {}),
+            },
+          ]);
+      }
     }
-    const pages = pageRows(descriptors);
-    return {
-      packages,
-      skills: publication.skills,
-      pages,
-      diagnostics,
-      // Pod problems answer for `packages`; only the skill publication's own notices answer for `skills`.
-      sourceDiagnostics: {
-        packages: [
-          ...(bootstrapProblem ? [bootstrapProblem] : []),
-          ...listing.unreadable.map((d) => `${d.folder}: ${d.message}`),
-          ...listing.packages.flatMap((p) =>
-            p.diagnostics.map((d) => `${p.id}/${d.path}: ${d.message}`),
-          ),
-          ...lifecycle
-            .inventory()
-            .filter((p) => p.status !== "active")
-            .map((p) => `${p.id}: ${p.status}${p.error ? `: ${p.error}` : ""}`),
-        ],
-        skills: [...publication.notices],
-      },
+    for (const skill of skills.skills) {
+      const entry = skill.files.find((f) => f.path === "SKILL.md")!;
+      members.push([
+        skill.key,
+        { bytes: entry.bytes, sha256: entry.sha256, content: skill.content },
+      ]);
+    }
+    const content: CapabilityContent = {
+      ...inventory,
+      skills: skills.skills,
+      pages: pages.pages,
+      diagnostics: pages.diagnostics,
+      sources: { ...inventory.sources, ...pages.sources, ...skills.sources },
     };
+    return { content, members, scratchPages: pages.descriptors };
   }
   return {
     lifecycle,
@@ -1089,34 +1322,39 @@ export function createContributionContent(options: {
       // Optional first-run imports never hold host shutdown. Their owner checks the signal
       // before publishing more home bytes; an uncancellable read may finish without publishing.
       bootstrapStop.abort();
+      closed = true;
       await lifecycle.close();
+      // A rebuild writes skill projections; it finishes before the host's state goes away.
+      await building?.catch(() => {});
     },
+    /** The last snapshot at once; only the first read waits for a rebuild. */
     read: () => {
-      if (!snapshot || (!pending && Date.now() - observedAt >= 30_000)) {
-        pending = true;
-        snapshot = build()
-          .catch((error) => {
-            snapshot = undefined;
-            throw error;
-          })
-          .finally(() => {
-            observedAt = Date.now();
-            pending = false;
-          });
+      if (!snapshot) return refresh();
+      return Promise.resolve(snapshot);
+    },
+    /** A snapshot that includes every change signalled so far: a write awaits its own effect. */
+    settled: () => (stale || building || !snapshot ? refresh() : Promise.resolve(snapshot)),
+    /** Fresh Page descriptors use exactly the homes visible from the selected target. */
+    pages: async (pointer?: string | null, fresh = false) => {
+      if (!pointer && !fresh) {
+        const current = snapshot ?? (await refresh());
+        return { rows: current.pages ?? [], status: current.sources?.pages ?? sourceStatus([]) };
       }
-      return snapshot;
+      const { pods, errors } = await scopedInventory(pointer).catch((error) => ({
+        pods: [],
+        errors: [message(error)],
+      }));
+      const result = await collectPages(pods, pointer ? productPagesRoots(pointer) : pagesRoots());
+      rememberScratchPages(result.rows);
+      return {
+        rows: pageCapabilityRows(result.rows),
+        status: pageStatus(errors, result.errors),
+      };
     },
-    /** Scratch Pages are files an agent writes at any moment; they are never served from the 30 s snapshot. */
-    pages: async (pointer?: string | null) => {
-      await contentRootsReady(pointer);
-      const descriptors = options.pages
-        ? await options.pages(admitted)
-        : await scratchPageDescriptors(pointer ? productPagesRoots(pointer) : pagesRoots());
-      return pageRows(descriptors);
-    },
+    scopedPackages: async (pointer?: string | null) => (await scopedInventory(pointer)).pods,
     member: async (key: string, sha256?: string) => {
       const ref = parseContributionKey(key);
-      // The catalog is a 30 s projection. A named Pod read validates its own bytes and every
+      // The catalog serves its last snapshot. A named Pod read validates its own bytes and every
       // identity now; explicit hashes still name retained immutable revisions of that member.
       if (ref && (admitted.some((pod) => pod.id === ref.packageId) || !latest.has(key))) {
         const listing = await (options.packages ?? listPackages)({ packageId: ref.packageId });
@@ -1134,9 +1372,8 @@ export function createContributionContent(options: {
             : pod.contributions.find((row) => row.key === key)?.memberPath;
         const member = pod.members.find((member) => member.path === path);
         if (!member) return undefined;
-        const value = memberValue(member.bytes, member.sha256);
-        remember(
-          key,
+        const value = { bytes: member.bytes, sha256: member.sha256 };
+        const fresh: StoredMember =
           ref.kind === "script"
             ? {
                 ...value,
@@ -1146,16 +1383,136 @@ export function createContributionContent(options: {
               }
             : ref.kind === "page"
               ? { ...value, folder: pod.folder }
-              : value,
-        );
+              : value;
+        remember(key, fresh);
+        if (!sha256) return memberValue(fresh);
       }
-      return latest.has(key)
+      const found = latest.has(key)
         ? sha256
           ? revisions.get(key)?.get(sha256)
           : latest.get(key)
         : undefined;
+      return found && memberValue(found);
     },
   };
+}
+
+/** A remembered member keeps its bytes; text and base64 are built for the one member read. */
+type StoredMember = { bytes: Uint8Array; sha256: string; content?: string } & Record<
+  string,
+  unknown
+>;
+const memberValue = ({ bytes, content, ...value }: StoredMember) => ({
+  ...value,
+  content: content ?? new TextDecoder().decode(bytes),
+  bytesBase64: Buffer.from(bytes).toString("base64"),
+});
+
+const sourceStatus = (notices: string[], unknown = false) =>
+  unknown
+    ? { state: "unknown" as const, reason: notices.join("; ") }
+    : { state: "ready" as const, ...(notices.length ? { reason: notices.join("; ") } : {}) };
+
+const pageStatus = (podErrors: string[], pageErrors: string[]) =>
+  sourceStatus([...podErrors, ...pageErrors], podErrors.length + pageErrors.length > 0);
+
+function packageReadProblems(listing: PackageListing): string[] {
+  return [
+    ...listing.unreadable.map(({ folder, message }) => `${folder}: ${message}`),
+    ...listing.packages.flatMap((pod) =>
+      pod.discoveryFailure ? [`${pod.folder}: ${pod.discoveryFailure}`] : [],
+    ),
+    ...(listing.unknownHomes ?? [])
+      .filter((home) => !listing.unreadable.some(({ folder }) => folder === home))
+      .map((home) => `${home}: Pod discovery unavailable`),
+  ];
+}
+
+const signature = (read: () => Promise<unknown>) =>
+  Promise.resolve()
+    .then(read)
+    .then(
+      (value) => JSON.stringify(["ready", value]),
+      (error) => JSON.stringify(["unknown", message(error)]),
+    );
+
+async function skillSignature(home: string | undefined) {
+  if (!home) throw new ContentHomeUnavailable();
+  const files = [];
+  for (const name of await personalSkillDirectories(home)) {
+    try {
+      const { members, diagnostics } = await captureDirectory(join(home, "Skills", name));
+      files.push([name, members.map((file) => [file.path, file.sha256]), diagnostics]);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+  return files;
+}
+
+async function pageSignature(roots: readonly string[]) {
+  const pages = [];
+  for (const root of roots)
+    for (const folder of (await scratchPageFolders(root)).sort()) {
+      const path = join(root, folder, "index.html");
+      try {
+        pages.push([
+          path,
+          createHash("sha256")
+            .update(await readFile(path))
+            .digest("hex"),
+        ]);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+  return pages;
+}
+
+async function readPages(pods: readonly AdmittedPackage[], roots: readonly string[]) {
+  const results = await Promise.allSettled([
+    scratchPageDescriptors(roots),
+    packagePageDescriptors(pods),
+  ]);
+  return {
+    rows: results.flatMap((result) => (result.status === "fulfilled" ? result.value : [])),
+    errors: results.flatMap((result) =>
+      result.status === "rejected" ? [message(result.reason)] : [],
+    ),
+  };
+}
+
+function projectPages(allDescriptors: readonly PageDescriptor[]) {
+  const descriptors = allDescriptors.filter((p) => p.key !== null && p.openUrl !== null);
+  const scratch = allDescriptors.filter((p) => p.pod === null).map((p) => p.slug);
+  const collisions = pageFolderCollisions(scratch);
+  const diagnostics: CapabilityCatalog["diagnostics"] = [
+    ...collisions.map((folders) => ({
+      code: "page.folder-collision" as const,
+      folders,
+      message: `Page folders ${folders.join(", ")} differ only by case; none is a Page until all but one are renamed.`,
+    })),
+    ...allDescriptors
+      .filter(
+        (p) => p.pod === null && !isCanonicalSlug(p.slug) && !collisions.flat().includes(p.slug),
+      )
+      .map((p) => {
+        const canonicalSlug =
+          p.slug
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-+|-+$/g, "") || "page";
+        return {
+          code: "page.noncanonical-folder" as const,
+          folder: p.slug,
+          canonicalSlug,
+          message: p.key
+            ? `'${p.slug}' works as ${p.key}; '${canonicalSlug}' would be its canonical slug.`
+            : `${p.reason} Rename it to '${canonicalSlug}' (or another distinct name).`,
+        };
+      }),
+  ];
+  return { descriptors, diagnostics };
 }
 
 /** The exporter a route needs but its composition did not provide; reading it is a wiring fault. */
@@ -1289,7 +1646,12 @@ export const peOwnerHandler =
     const ports = await invocation?.(context, request, routes.observe);
     let result: { response: Response } | { error: unknown };
     try {
-      result = { response: await routes.fetch(request, ports) };
+      result = {
+        response: await routes.fetch(request, {
+          ...ports,
+          requestId: Context.get(context, RequestIdentity).requestId,
+        }),
+      };
     } catch (error) {
       result = { error };
     }
@@ -1297,6 +1659,21 @@ export const peOwnerHandler =
     if ("error" in result) throw result.error;
     return result.response;
   };
+
+export const addCapabilityIconRoutes = (
+  router: HttpRouter.HttpRouter,
+  routes: ReturnType<typeof createPeRoutes>,
+) =>
+  Effect.gen(function* () {
+    for (const path of ["/pe/pod-icons/*", "/pe/revit-command-icons/:asset"] as const) {
+      const mount = requireHostMount("GET", path, "File");
+      yield* router.add(
+        mount.method,
+        mount.path,
+        HttpEffect.fromWebHandler((request) => routes.fetch(request)),
+      );
+    }
+  });
 
 export const peCoreRoutes = (
   routes: ReturnType<typeof createPeRoutes>,

@@ -34,6 +34,7 @@ export * from "./guards.ts";
 export * from "./principal.ts";
 export * from "./instances.ts";
 export * from "./capability.ts";
+export * from "./capability-act.ts";
 export * from "./contribution.ts";
 export * from "./mention.ts";
 

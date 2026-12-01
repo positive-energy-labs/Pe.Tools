@@ -1,0 +1,244 @@
+using Microsoft.Win32;
+using Newtonsoft.Json.Linq;
+using Pe.App.Host;
+using Pe.Revit.Ui.Core;
+using Pe.Shared.Product;
+using Serilog;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using UIApplication = Autodesk.Revit.UI.UIApplication;
+
+namespace Pe.App.Toolbar;
+
+internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
+    private const string ChooseFolder = "Choose this project's folder";
+    private static readonly (HomeTier Tier, string Wire, string Title)[] Tiers = [
+        (HomeTier.Firm, "firm", "Firm"),
+        (HomeTier.Project, "project", "Project"),
+        (HomeTier.User, "user", "Mine")
+    ];
+    private readonly CancellationTokenSource _lifetime = new();
+    private ToolbarOpening? _opening;
+    private CapabilityTarget? _target;
+    private ContextMenu? _menu;
+    private readonly Dictionary<string, LeadingControl> _controls = new();
+    internal bool IsTarget(CapabilityTarget target) => this._target == target;
+    internal CapabilityTarget? Target => this._target;
+
+    internal void Observe(UIApplication app, CapabilityTarget target, bool renew) {
+        if (renew || target != this._target) this.Reset(target);
+        if (target.Session is null || this._opening is not { } opening || !opening.TryBeginRead(Environment.TickCount64))
+            return;
+        var revision = opening.Revision;
+        _ = owner.Dispatcher.InvokeAsync(() => this.RefreshAsync(app, target, opening, revision));
+    }
+
+    private void Reset(CapabilityTarget? target) {
+        this._opening?.Dispose();
+        this._opening = target is null ? null : new();
+        this._target = target;
+        if (this._menu is { } menu) menu.IsOpen = false;
+        this._menu = null;
+        this._controls.Clear();
+        foreach (var (tier, _, _) in Tiers) owner.Strip(tier).SetContent(null, null);
+    }
+
+    private async Task<bool> CurrentAsync(UIApplication app, CapabilityTarget target, CancellationToken ct) {
+        try {
+            return !ct.IsCancellationRequested && this._target == target &&
+                await PaletteThreading.RunRevitAsync(() => CapabilityTarget.Capture(app), ct) == target &&
+                !ct.IsCancellationRequested && this._target == target;
+        } catch (Exception error) {
+            if (!ct.IsCancellationRequested) Log.Debug(error, "Could not confirm the active Revit toolbar target");
+            return false;
+        }
+    }
+
+    private async Task RefreshAsync(UIApplication app, CapabilityTarget target, ToolbarOpening opening, int revision) {
+        var ct = opening.Token;
+        try {
+            if (ct.IsCancellationRequested) return;
+            var read = await ToolbarContentClient.ReadAsync(target, ct);
+            if (await this.CurrentAsync(app, target, ct) && opening.CanRender(revision))
+                this.Render(app, target, read, opening);
+        } catch (Exception error) {
+            if (!ct.IsCancellationRequested) Log.Debug(error, "Could not refresh Revit toolbar tiers");
+        } finally {
+            opening.CompleteRead(Environment.TickCount64);
+        }
+    }
+
+    private void Render(UIApplication app, CapabilityTarget target, RibbonRead read, ToolbarOpening opening) {
+        foreach (var (tier, wire, title) in Tiers) {
+            var strip = owner.Strip(tier);
+            var row = read.Tiers.Single(candidate => candidate.Tier == wire);
+            if (!this._controls.TryGetValue(wire, out var control)) {
+                control = new();
+                control.Button.Click += async (_, _) => {
+                    if (control.ChoosingFolder) await this.PickFolderAsync(app, target, control, opening);
+                    else await this.PickAsync(app, target, wire, control, opening);
+                };
+                this._controls.Add(wire, control);
+            }
+            var choosingFolder = tier == HomeTier.Project && read.ProjectHome == "needs-folder";
+            if (choosingFolder && this._menu is { } menu && menu.PlacementTarget == control.Button)
+                menu.IsOpen = false;
+            control.Present(choosingFolder, title, row.Refusal);
+            var page = choosingFolder ? null : ToolbarPageNavigation.SameOrigin(read.Host, row.Href);
+            strip.SetContent(page, control);
+        }
+    }
+
+    private async Task PickAsync(UIApplication app, CapabilityTarget target, string tier,
+        LeadingControl control, ToolbarOpening opening) {
+        var ct = opening.Token;
+        if (!opening.CanAct) return;
+        var gear = control.Button;
+        var revision = opening.Revision;
+        gear.IsEnabled = false;
+        try {
+            var pages = (await CapabilityCatalogClient.FindAsync(target, ct)).Rows
+                .Where(row => row.Kind == "page").ToArray();
+            var read = await ToolbarContentClient.ReadAsync(target, ct, new() {
+                ["tier"] = tier, ["keys"] = new JArray(pages.Select(page => page.Key))
+            });
+            if (!await this.CurrentAsync(app, target, ct) || !opening.CanRender(revision) ||
+                control.ChoosingFolder || !gear.IsVisible)
+                return;
+            var setting = read.Tiers.Single(row => row.Tier == tier);
+            var eligible = (read.Eligible ?? []).ToHashSet(StringComparer.Ordinal);
+            var canSetPage = tier != "project" || read.ProjectSettingsHomeId is not null;
+            if (this._menu is { } previous) previous.IsOpen = false;
+            var menu = this._menu = new ContextMenu {
+                PlacementTarget = gear, Placement = PlacementMode.Bottom, MaxHeight = 260
+            };
+            if (setting.Refusal is { } refusal)
+                menu.Items.Add(new MenuItem { Header = refusal, IsEnabled = false });
+            void AddPageItem(MenuItem item, string? key) {
+                JObject input = new() {
+                    ["owner"] = "toolbar", ["tier"] = tier, ["path"] = new JArray("ribbon"),
+                    ["value"] = key is null ? JValue.CreateNull() : new JValue(key), ["expectedSha256"] = setting.Sha256
+                };
+                if (tier == "project") input["expectedHomeId"] = read.ProjectSettingsHomeId;
+                item.Click += async (_, _) => await this.ApplyAsync(app, target, control, "settings.tiers.write", input, opening);
+                menu.Items.Add(item);
+            }
+            foreach (var page in pages.Where(page => eligible.Contains(page.Key)).OrderBy(page => page.Title))
+                AddPageItem(new() { Header = page.Title, ToolTip = page.Key, IsEnabled = canSetPage && setting.Key != page.Key },
+                    page.Key);
+            if (eligible.Count == 0)
+                menu.Items.Add(new MenuItem { Header = "No Pages available for this tier", IsEnabled = false });
+            menu.Items.Add(new Separator());
+            AddPageItem(new() {
+                Header = "Clear toolbar Page",
+                IsEnabled = canSetPage && (setting.Key is not null || (setting.Refusal is not null && setting.Sha256 is not null))
+            }, null);
+            if (tier == "project") {
+                var item = new MenuItem { Header = "Change project folder", IsEnabled = read.ProjectHome == "ready" };
+                item.Click += async (_, _) => await this.PickFolderAsync(app, target, control, opening);
+                menu.Items.Add(item);
+            }
+            gear.IsEnabled = true;
+            menu.IsOpen = true;
+        } catch (Exception error) {
+            if (await this.CurrentAsync(app, target, ct) && opening.CanRender(revision) && !control.ChoosingFolder && gear.IsVisible)
+                control.Report(error.Message, failed: true);
+        } finally {
+            gear.IsEnabled = true;
+        }
+    }
+
+    private async Task PickFolderAsync(UIApplication app, CapabilityTarget target,
+        LeadingControl control, ToolbarOpening opening) {
+        if (!opening.CanAct) return;
+        if (this._menu is { IsOpen: true } menu) menu.IsOpen = false;
+        var dialog = new OpenFolderDialog { Title = ChooseFolder };
+        if (dialog.ShowDialog() == true)
+            await this.ApplyAsync(app, target, control, "project.home.set", new() { ["path"] = dialog.FolderName }, opening);
+    }
+
+    private async Task ApplyAsync(UIApplication app, CapabilityTarget target,
+        LeadingControl control, string key, JObject input, ToolbarOpening opening) {
+        if (!opening.TryBeginAction()) return;
+        var ct = opening.Token;
+        control.Button.IsEnabled = false;
+        try {
+            if (!await this.CurrentAsync(app, target, ct)) return;
+            var folder = key == "project.home.set";
+            control.Report(folder ? "Setting project folder…" : null, failed: false);
+            var problem = await ToolbarContentClient.ApplyAsync(key, target, input, this._lifetime.Token);
+            var read = problem is null && !ct.IsCancellationRequested
+                ? await ToolbarContentClient.ReadAsync(target, ct) : null;
+            if (!await this.CurrentAsync(app, target, ct)) return;
+            if (folder && read is { ProjectHome: not "ready" })
+                problem = "The folder was saved. The toolbar has yet to confirm the project home.";
+            control.Report(problem, failed: problem is not null);
+            if (problem is null && read is not null)
+                this.Render(app, target, read, opening);
+        } catch (Exception error) {
+            if (await this.CurrentAsync(app, target, ct))
+                control.Report(error.Message, failed: true);
+        } finally {
+            opening.CompleteAction();
+            control.Button.IsEnabled = true;
+        }
+    }
+
+    // An unset strip stays collapsed small (owner): status lives in the button's tooltip, and a failure also shows a dot
+    // on the button. Status never changes the control's width, so it never rebuilds the strip's window (review D1).
+    private sealed class LeadingControl : StackPanel {
+        private readonly TextBlock _label = new() {
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+        };
+        private readonly System.Windows.Shapes.Ellipse _failureMark = new() {
+            Width = 6, Height = 6, Fill = System.Windows.Media.Brushes.Firebrick, IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+            Visibility = System.Windows.Visibility.Collapsed
+        };
+        private string? _actionStatus;
+        private bool _actionFailed;
+        private string? _refusal;
+
+        internal LeadingControl() {
+            this.Button.Content = new System.Windows.Controls.Grid { Children = { this._label, this._failureMark } };
+            this.Children.Add(this.Button);
+        }
+
+        internal Button Button { get; } = new() { HorizontalAlignment = HorizontalAlignment.Left };
+        internal bool ChoosingFolder { get; private set; }
+
+        internal void Present(bool choosingFolder, string title, string? refusal) {
+            this.ChoosingFolder = choosingFolder;
+            this.Margin = new Thickness(choosingFolder ? 4 : 0);
+            this._label.Text = choosingFolder ? ChooseFolder : "⚙";
+            this.Button.Width = choosingFolder ? double.NaN : 24;
+            this.Button.Height = choosingFolder ? double.NaN : 24;
+            AutomationProperties.SetName(this.Button, choosingFolder ? ChooseFolder : $"{title} toolbar settings");
+            this._refusal = refusal;
+            this.UpdateHelp();
+        }
+
+        internal void Report(string? status, bool failed) {
+            this._actionStatus = status;
+            this._actionFailed = failed && status is not null;
+            this.UpdateHelp();
+        }
+
+        // A refused pointer is a failure too, until an action reports something newer.
+        private void UpdateHelp() {
+            var help = this._actionStatus ?? this._refusal;
+            this.Button.ToolTip = help ?? AutomationProperties.GetName(this.Button);
+            AutomationProperties.SetHelpText(this.Button, help ?? "");
+            this._failureMark.Visibility = this._actionFailed || (this._actionStatus is null && this._refusal is not null)
+                ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+        }
+    }
+
+    public void Dispose() {
+        this._lifetime.Cancel();
+        this.Reset(null);
+        this._lifetime.Dispose();
+    }
+}

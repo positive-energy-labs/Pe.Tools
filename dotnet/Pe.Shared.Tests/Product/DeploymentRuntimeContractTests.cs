@@ -114,7 +114,6 @@ public sealed class DeploymentRuntimeContractTests {
             // The override is read from the environment and names a folder that does not exist yet, so no firm home.
             Assert.That(ProductPathing.Homes().List, Is.EqualTo(new[] { documents }));
             Directory.CreateDirectory(shared);
-            File.WriteAllText(Path.Combine(shared, ProductPathNames.HomeMarkerFileName), "{\"tier\":\"firm\"}");
             Assert.That(ProductPathing.Homes().List, Is.EqualTo(new[] { documents, shared }));
             Assert.That(ProductPathing.Homes().FirmSettingsDir, Is.EqualTo(Path.Combine(shared, "Settings")));
             Assert.That(ProductRuntimeLayout.For(ProductLane.Dev, @"C:\src\Pe.Tools", null).RootPath, Is.EqualTo(@"C:\src\Pe.Tools\.artifacts\pe-tools"));
@@ -152,7 +151,6 @@ public sealed class DeploymentRuntimeContractTests {
             Assert.That(ProductPathing.UserRoot(), Is.EqualTo(user));
             Assert.That(ProductPathing.Homes().List, Is.EqualTo(new[] { user }), "a chosen firm folder that does not exist is no firm home");
             Directory.CreateDirectory(firm);
-            File.WriteAllText(Path.Combine(firm, ProductPathNames.HomeMarkerFileName), "{\"tier\":\"firm\"}");
             Assert.That(ProductPathing.Homes().List, Is.EqualTo(new[] { user, firm }));
             Environment.SetEnvironmentVariable(ProductPathNames.ProductHomeVariable, isolated);
             Assert.That(ProductPathing.Homes().User, Is.EqualTo(isolated), "the isolation override beats the file");

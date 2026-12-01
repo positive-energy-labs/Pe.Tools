@@ -51,6 +51,7 @@ export const decodeInventoryState = (state: BridgeStateSnapshot): BridgeStateSna
 });
 import {
   BRIDGE_CONTRACT_VERSION,
+  HOST_CONTRACT_VERSION,
   computeBridgeSessionId,
   bridgeFrameSchema,
   type BridgeFrame,
@@ -58,7 +59,7 @@ import {
   type Lane,
 } from "@pe/host-contracts/contracts";
 
-/** Provenance grants only the Internal leaves the command declares in the catalog. */
+/** Provenance grants only the Internal leaves its owner declares in the catalog. */
 export function commandLeafRefusal(
   operationKey: string,
   command: string | undefined,
@@ -73,7 +74,9 @@ export function commandLeafRefusal(
     )
   )
     return null;
-  const owner = command && linkedCatalog().entries.get(`command:${command}`);
+  const owner =
+    command &&
+    linkedCatalog().entries.get(command.startsWith("route:") ? command : `command:${command}`);
   return owner &&
     owner.uses.some((use) => (typeof use === "string" ? use : use.key) === operationKey)
     ? null
@@ -96,6 +99,29 @@ function removedLifetimes(from: BridgeStateSnapshot, to: BridgeStateSnapshot) {
         ),
     ),
   });
+}
+
+function rosterChange(sessionId: string, before: BridgeStateSnapshot, after: BridgeStateSnapshot) {
+  return {
+    sessionId,
+    kind: "state-sync",
+    documents: rosterKeys(after),
+    closedDocuments: removedLifetimes(before, after),
+    openedDocuments: removedLifetimes(after, before),
+    changedDocuments: rosterKeys({
+      openDocuments: after.openDocuments.filter((next) =>
+        before.openDocuments.some(
+          (previous) =>
+            previous.key === next.key &&
+            (previous.projectHome !== next.projectHome || previous.isActive !== next.isActive),
+        ),
+      ),
+    }),
+    docTitle: after.activeDocumentTitle ?? null,
+    ...(before.activeDocumentKey !== after.activeDocumentKey
+      ? { docChanged: true, prevDocTitle: before.activeDocumentTitle ?? null }
+      : {}),
+  } satisfies HostBridgeEvent;
 }
 
 /**
@@ -187,9 +213,11 @@ function getBridgeRegistrationRejection(registration: BridgeRegistrationRequest)
     (registration.processStartUtcUnixMs ?? 0) <= 0
   )
     return "Bridge registration requires a verified process incarnation.";
-  return registration.contractVersion === BRIDGE_CONTRACT_VERSION
-    ? runtimeOwnerRejection(hostOwnership, registration)
-    : `Unsupported bridge contract version '${registration.contractVersion}'. Expected '${BRIDGE_CONTRACT_VERSION}'.`;
+  if (registration.contractVersion !== BRIDGE_CONTRACT_VERSION)
+    return `Unsupported bridge contract version '${registration.contractVersion}'. Expected '${BRIDGE_CONTRACT_VERSION}'.`;
+  if (registration.hostContractVersion !== HOST_CONTRACT_VERSION)
+    return `Unsupported Host contract version '${registration.hostContractVersion ?? "<missing>"}'. Expected '${HOST_CONTRACT_VERSION}'.`;
+  return runtimeOwnerRejection(hostOwnership, registration);
 }
 
 /** Accepts only Host/UI lanes; lane-less sessions remain targetable by process identity. */
@@ -406,13 +434,18 @@ export const RevitBridgeLive = Layer.effect(
               sdkSessionId: registration.sdkSessionId ?? null,
               buildStamp: registration.buildStamp ?? null,
             };
+            let replacementRosterChange: ReturnType<typeof rosterChange> | undefined;
             if (previous) {
               // Reconnect of the SAME process: the session, its line and its occupied slot carry
               // over; only the transport is replaced. The old socket's close is then harmless.
               yield* Effect.logInfo(
                 `bridge session ${sessionId} re-registered (pid ${registration.processId}); epoch ${attachment.epoch} replaces the previous connection`,
               );
-              yield* Ref.set(previous.state, registration.state);
+              const priorState = yield* Ref.modify(previous.state, (state) => [
+                state,
+                registration.state,
+              ]);
+              replacementRosterChange = rosterChange(sessionId, priorState, registration.state);
               yield* Ref.set(previous.connection, attachment);
               session = previous;
             } else {
@@ -438,6 +471,14 @@ export const RevitBridgeLive = Layer.effect(
               docTitle: registration.state.activeDocumentTitle ?? null,
               documents: rosterKeys(yield* Ref.get(session.state)),
             });
+            // Any change the shared comparison sees, including a new active document; an identical roster is only `connected`.
+            if (
+              replacementRosterChange &&
+              (replacementRosterChange.closedDocuments.length ||
+                replacementRosterChange.openedDocuments.length ||
+                replacementRosterChange.docChanged)
+            )
+              yield* emit(replacementRosterChange);
             // Re-adoption: a request inFlight lists is still held, because the carried-over session
             // keeps it dispatched and its worker reconciling. Only replayed terminals act here.
             for (const terminal of inFlight?.terminals ?? []) {
@@ -479,17 +520,7 @@ export const RevitBridgeLive = Layer.effect(
               const nextState = decodeInventoryState(frame.stateSync.state);
               yield* Ref.set(session.state, nextState);
               yield* dispatcher.notifyFleetChange;
-              yield* emit({
-                sessionId: session.sessionId,
-                kind: "state-sync",
-                documents: rosterKeys(nextState),
-                closedDocuments: removedLifetimes(prevState, nextState),
-                openedDocuments: removedLifetimes(nextState, prevState),
-                docTitle: nextState.activeDocumentTitle ?? null,
-                ...(prevState.activeDocumentKey !== nextState.activeDocumentKey
-                  ? { docChanged: true, prevDocTitle: prevState.activeDocumentTitle ?? null }
-                  : {}),
-              });
+              yield* emit(rosterChange(session.sessionId, prevState, nextState));
             }
             return;
           case "Response": {

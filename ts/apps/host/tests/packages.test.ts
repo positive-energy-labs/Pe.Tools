@@ -4,12 +4,16 @@ import { mkdir, mkdtemp, open, rename, rm, symlink, writeFile } from "node:fs/pr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { defaultCapabilityIcon } from "@pe/agent-contracts";
+import { pageCapabilityRows, pageDescriptors } from "../src/page-libraries.ts";
 import {
   capturePackage,
   isPackageMember,
   kindOfMember,
   listPackages,
+  podIconResponse,
   readPackage,
+  scriptCapabilityIcon,
 } from "../src/packages.ts";
 
 let root: string;
@@ -36,6 +40,108 @@ beforeEach(async () => {
 });
 // Windows holds fresh files open for a moment (scanners, a timed-out writer still finishing): retry.
 afterEach(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+
+test("script icons are optional, projected, and served only from admitted Pod members", async () => {
+  const old = await readPackage("mixed", { podsRoots: root });
+  expect(
+    scriptCapabilityIcon(old, old.contributions.find((row) => row.kind === "script")!),
+  ).toEqual(defaultCapabilityIcon("script"));
+  await put("Original", "assets/run.svg", "<svg/>");
+  await put("Original", "output/run.svg", "<svg/>");
+  for (const icon of [
+    "assets/run.svg",
+    "../run.svg",
+    "https://example.org/run.svg",
+    "//example.org/run.svg",
+    "C:/run.svg",
+    "output/run.svg",
+    "assets/missing.svg",
+    "README.md",
+  ]) {
+    await put(
+      "Original",
+      "pod.json",
+      JSON.stringify({ id: "mixed", entrypoints: [{ sourcePath: "src/Run.cs", icon }] }),
+    );
+    const { packages } = await listPackages({ podsRoots: root });
+    const pod = packages[0]!;
+    const row = pod.contributions.find((one) => one.kind === "script");
+    if (icon !== "assets/run.svg") {
+      expect(pod.diagnostics, icon).toContainEqual(
+        expect.objectContaining({ code: "InvalidEntrypoint" }),
+      );
+      expect(row, icon).toBeUndefined();
+      continue;
+    }
+    expect(row?.icon).toBe(icon);
+    const projected = scriptCapabilityIcon(pod, row!);
+    expect(projected).toHaveProperty("image");
+    if (!("image" in projected)) throw Error("Missing projected image");
+    const response = podIconResponse(projected.image, [pod]);
+    expect(response.headers.get("content-type")).toBe("image/svg+xml");
+    expect(await response.text()).toBe("<svg/>");
+    expect(podIconResponse(projected.image, []).status).toBe(404);
+  }
+});
+
+test("Page descriptors project one row per scoped Page and refuse foreign or escaping favicons", async () => {
+  await put(
+    "Original",
+    "pages/tour/index.html",
+    "<title>Tour</title><link rel='shortcut icon' href='art/run.svg'>",
+  );
+  await put("Original", "pages/tour/art/run.svg", "<svg/>");
+  const pod = await readPackage("mixed", { podsRoots: root });
+  await put("UserPages", "local/index.html", "<link rel=icon href='./local.png'>");
+  await put("UserPages", "local/local.png", new Uint8Array([0]));
+  await put("UserPages", "outside.png", new Uint8Array([0]));
+  for (const [index, href] of [
+    "https://example.org/icon.png",
+    "http://example.org/icon.png",
+    "//example.org/icon.png",
+    "data:image/png,foo",
+    "../outside.png",
+    "%2e%2e/outside.png",
+    "/pages/local/local.png",
+    "aux/local.png",
+    "missing.png",
+  ].entries()) {
+    await put("ProjectPages", `p${index}/index.html`, `<link rel=icon href="${href}">`);
+  }
+  await put("ProjectPages", "outside.png", new Uint8Array([0]));
+  const user = join(root, "UserPages");
+  const project = join(root, "ProjectPages");
+  const rows = pageCapabilityRows(await pageDescriptors([pod], [user, project]));
+  expect(rows).toHaveLength(11);
+  expect(new Set(rows.map((row) => row.key)).size).toBe(rows.length);
+  expect(rows.find((row) => row.key === "page:@mixed/pages/tour")).toMatchObject({
+    icon: { image: "/pages/mixed--tour/art/run.svg" },
+    package: {
+      sha256: pod.members.find((member) => member.path === "pages/tour/index.html")?.sha256,
+    },
+  });
+  expect(rows.find((row) => row.key === "page:@pages/local")?.icon).toEqual({
+    image: "/pages/local/local.png",
+  });
+  expect(
+    rows.filter((row) => row.key.startsWith("page:@pages/p")).every((row) => "glyph" in row.icon),
+  ).toBe(true);
+  expect(pageCapabilityRows(await pageDescriptors([], user)).map((row) => row.key)).toEqual([
+    "page:@pages/local",
+  ]);
+
+  await put("Original", "pages/outside.svg", "<svg/>");
+  await put(
+    "Original",
+    "pages/tour/index.html",
+    "<link rel=icon href='https://example.org/run.svg'><link rel=icon href='../outside.svg'>",
+  );
+  const updated = await readPackage("mixed", { podsRoots: root });
+  expect((await pageDescriptors([updated], []))[0]?.icon).toEqual(defaultCapabilityIcon("page"));
+  expect((await pageDescriptors([pod], []))[0]?.icon).toEqual({
+    image: "/pages/mixed--tour/art/run.svg",
+  });
+});
 
 // Mutant, run red once (2026-11-11): drop ".state" from the debris set in packages.ts.
 test("a Page's .state folder in a Pod is stale debris, never a member", () => {

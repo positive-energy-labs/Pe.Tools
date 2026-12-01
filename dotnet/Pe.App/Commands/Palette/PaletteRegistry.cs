@@ -25,10 +25,10 @@ public static class PaletteRegistry {
         },
         new() {
             Name = "Do",
-            Description = "Run any Revit command or task",
+            Description = "Run Revit commands, operations and scripts, or open Pages and tools",
             Icon = SymbolRegular.Flash24,
             Family = PaletteFamily.Navigate,
-            Launch = uiapp => CmdPltCommands.Show(uiapp, 0)
+            Launch = uiapp => CmdPltCommands.Show(uiapp)
         },
         new() {
             Name = "MRU Views",

@@ -15,6 +15,8 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { openThreadPointers, pointerThread, threadPointerPort } from "../src/thread-pointers.ts";
+import { canonicalDo } from "./canonical-do-fixture.mjs";
+import { peRoutes } from "@pe/mcps/product-catalog";
 
 let root = "";
 beforeAll(async () => {
@@ -34,6 +36,8 @@ test("Pea points at a families type through the action door and the next pointer
   try {
     const caller = approvedPea(id);
     const door = native.actions({}, undefined, { pointers: threads });
+    const base = "http://point.test";
+    const act = canonicalDo(base);
     const stream = resourceResponse(
       new Request(
         `http://host/pe/resources?keys=${encodeURIComponent(
@@ -79,7 +83,9 @@ test("Pea points at a families type through the action door and the next pointer
           capabilities: buildCapabilities({ ops: [], routes: [], packages: [], skills: [] }),
         });
       if (path === "/ops") return Response.json({ operations: tsOnlyOperationCatalog });
-      const response = await door.request(request, caller);
+      const response = await (path === peRoutes["capabilities.act"].path
+        ? act(request)
+        : door.request(request, caller));
       requests.push({ path, status: response.status });
       return response;
     });
@@ -87,7 +93,7 @@ test("Pea points at a families type through the action door and the next pointer
       withInvocationContext(
         {
           caller,
-          hostBaseUrl: "http://point.test",
+          hostBaseUrl: base,
         },
         () =>
           peDo.execute(peDo.inputSchema.parse({ key, input, timeoutSeconds: 30 }), {

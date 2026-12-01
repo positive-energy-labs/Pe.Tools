@@ -502,21 +502,24 @@ export function familyExecutors(
     return { key: target.key, fence: target.fence };
   };
   const nativeBinding = async (ctx: CommandContext) => {
+    const act = lifetimeOf(ctx);
     const selected = ctx.admission.target;
-    const target = targetOf(ctx);
-    const { process } = await lifetime(
+    const { session, process } = await lifetime(
       bridge,
-      selected.kind === "document" && "fence" in selected ? selected : target,
+      selected.kind === "document" ? { ...act, session: selected.session } : act,
       "project",
       deps,
     );
     return {
-      target,
+      target: act.key,
       process,
       consumes: [
         {
           kind: "incarnation" as const,
-          probe: { target: ctx.admission.target, process },
+          probe: {
+            target: { kind: "document" as const, ...act, session: session.sessionId },
+            process,
+          },
           expected: true as const,
         },
       ],

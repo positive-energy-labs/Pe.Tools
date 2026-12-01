@@ -12,7 +12,6 @@ const resolveKey = (user: string | null, role: Parameters<typeof resolve>[1]) =>
 afterEach(() => vi.unstubAllEnvs());
 const sharedWith = (text: string) => {
   const shared = mkdtempSync(join(tmpdir(), "pe-shared-keys-"));
-  writeFileSync(join(shared, "pe-home.json"), `{"tier":"firm"}`);
   writeFileSync(join(shared, "keys.json"), text);
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", shared);
 };

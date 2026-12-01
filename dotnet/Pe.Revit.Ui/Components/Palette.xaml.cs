@@ -163,7 +163,7 @@ public sealed partial class Palette : ICloseRequestable, ITitleable {
     ) where TItem : class, IPaletteListItem {
         this.DataContext = viewModel;
         this._customKeyBindings = customKeyBindings;
-        this._refreshItems = viewModel.RefreshItems;
+        this._refreshItems = () => viewModel.RefreshItems();
 
         // Initialize tabs if provided
         if (viewModel.TabCount > 1)
@@ -576,7 +576,7 @@ public sealed partial class Palette : ICloseRequestable, ITitleable {
                 "Palette host not set. Use PaletteFactory.Create or call SetParentWindow.");
         }
 
-        if (!this._host.IsEphemeral)
+        if (!this._host.IsEphemeral || action.ExecuteOnUiAsync is not null)
             return actionBinding.ExecuteAsync(action, item);
 
         this.ExecuteDeferred(() => actionBinding.ExecuteAsync(action, item));

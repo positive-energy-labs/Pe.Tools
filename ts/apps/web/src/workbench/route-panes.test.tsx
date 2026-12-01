@@ -27,6 +27,9 @@ import { createRootRoute, createRoute, createRouter, RouterProvider } from "@tan
 import {
   address,
   routeAddress,
+  oneName,
+  shellTransferSchema,
+  type ShellBasis,
   type Place,
   type DocumentKey,
   placeSearch,
@@ -127,12 +130,35 @@ vi.mock("#/host/resource-stream", async (actual) => {
       }, [enabled, onEvent]),
   };
 });
+const surfaceHost = vi.hoisted(() => ({
+  surface: "web",
+  paneSession: undefined as string | undefined,
+}));
+vi.mock("#/navigation/surface-host", async (actual) => {
+  const real = await actual<typeof import("#/navigation/surface-host")>();
+  return { ...real, useSurfaceHost: () => ({ ...real.useSurfaceHost(), ...surfaceHost }) };
+});
 const inventory = vi.hoisted((): { sessions: BridgeSessionsListData["sessions"] } => ({
   sessions: [],
 }));
+const pageNeed = vi.hoisted(() => ({ value: undefined as "document" | "none" | undefined }));
 vi.mock("#/host/resource-state", async (actual) => ({
   ...(await actual<typeof import("#/host/resource-state")>()),
-  useReading: () => ({ state: "pending" }),
+  useReading: (request: { kind: string; doc?: string } | null) =>
+    request?.kind === "capabilities" && request.doc === tabA.document && pageNeed.value
+      ? {
+          state: "ready",
+          observation: {
+            capabilities: [
+              {
+                kind: "page",
+                key: "page:@pages/report",
+                projection: { pageNeeds: pageNeed.value },
+              },
+            ],
+          },
+        }
+      : { state: "pending" },
   useInventory: () => ({ state: "ready", observation: inventory }),
 }));
 
@@ -188,6 +214,9 @@ function DuctsProbe() {
 
 beforeEach(async () => {
   mounts = 0;
+  pageNeed.value = undefined;
+  surfaceHost.surface = "web";
+  surfaceHost.paneSession = undefined;
   inventory.sessions = [];
   host.seedDocuments(
     [
@@ -259,6 +288,7 @@ async function mount(entry = "/pea?thread=T", strict = false, validate = false) 
   });
   const routes = [
     createRoute({ getParentRoute: () => root, path: "/pea" }),
+    createRoute({ getParentRoute: () => root, path: "/page" }),
     createRoute({ getParentRoute: () => root, path: "/duct-systems", component: DuctsProbe }),
     createRoute({ getParentRoute: () => root, path: "/families", component: FamiliesProbe }),
     createRoute({ getParentRoute: () => root, path: "/fans", component: FansProbe }),
@@ -1077,3 +1107,260 @@ test("D10 a folded Pea pane is still folded after a remount, and an expanded one
   await settle();
   expect(folded(), "a page load keeps Pea expanded").toBeNull();
 }, 60_000);
+
+function nextPlacesRevision(): ShellBasis {
+  let revision: ShellBasis | undefined;
+  const stop = host.stream.subscribe({ kind: "shell" }, (update) => {
+    if (update.kind !== "snapshot") return;
+    revision = shellTransferSchema
+      .parse(update.value)
+      .frames.find((frame) => frame.domain === "Places")?.basis;
+  });
+  stop();
+  if (!revision) throw Error("The fixture did not publish its Places revision.");
+  return { ...revision, rev: revision.rev + 1 };
+}
+
+test.each([false, true])(
+  "a Page Open draws after the Places revision arrives (delayed: %s)",
+  async (delayed) => {
+    const router = await mount(`/duct-systems?place=${tabA.id}`);
+    const opened = { ...tabB, id: "aaaaaaaa-0000-4000-8000-0000000000ff" };
+    const basis = nextPlacesRevision();
+    if (!delayed) await act(async () => seedPlaces([...seeded, opened]));
+    await act(async () => {
+      void shellCommands().showPlace(opened.id, basis, () => true);
+    });
+    if (delayed) {
+      expect(search(router).place).toBe(tabA.id);
+      await act(async () => seedPlaces([...seeded, opened]));
+    }
+    await waitFor(() => expect(search(router).place).toBe(opened.id));
+  },
+);
+
+const paneRoster = (active: DocumentKey): BridgeSessionsListData["sessions"] => [
+  {
+    sessionId: "S",
+    connected: true,
+    openDocumentCount: 2,
+    openDocuments: [tabA.document!, tabB.document!].map((key) => ({
+      key,
+      openId: key,
+      title: key,
+      isFamilyDocument: false,
+      isActive: key === active,
+      projectHome: null,
+    })),
+  },
+];
+test.each(["revit-pane", "web"])(
+  "only the Revit pane follows its own session's active document (%s)",
+  async (surface) => {
+    surfaceHost.surface = surface;
+    surfaceHost.paneSession = "S";
+    const source = { ...tabA, fields: { ...tabA.fields, contextRadiusFt: "15" } };
+    inventory.sessions = paneRoster(tabA.document!);
+    await seedPlaces([source]);
+    const router = await mount(`/duct-systems?place=${tabA.id}`);
+    inventory.sessions = paneRoster(tabB.document!);
+    await act(async () => seedPlaces([source]));
+    if (surface === "revit-pane") {
+      await waitFor(() => expect(search(router).place).not.toBe(source.id));
+      expect(places().find((row) => row.id === search(router).place)).toMatchObject({
+        route: source.route,
+        document: tabB.document,
+        fields: { contextRadiusFt: "15" },
+      });
+      expect(places().find((row) => row.id === search(router).place)?.fields).not.toHaveProperty(
+        "system",
+      );
+    } else {
+      expect(search(router).place).toBe(source.id);
+      expect(places()).toHaveLength(1);
+    }
+    expect(places().find((row) => row.id === source.id)).toEqual(source);
+  },
+);
+
+test("show-place ignores an unknown id or a frame retired before the revision", async () => {
+  const router = await mount(`/duct-systems?place=${tabA.id}`);
+  const revision = nextPlacesRevision();
+  await act(async () => {
+    const unknown = shellCommands().showPlace("unknown", revision, () => true);
+    const retired = shellCommands().showPlace(tabB.id, revision, () => false);
+    await seedPlaces([...seeded]);
+    await Promise.all([unknown, retired]);
+  });
+  expect(search(router).place).toBe(tabA.id);
+});
+
+test("the pane follows an active document observed before its Place row arrives", async () => {
+  surfaceHost.surface = "revit-pane";
+  surfaceHost.paneSession = "S";
+  inventory.sessions = paneRoster(tabA.document!);
+  await seedPlaces([]);
+  const router = await mount(`/duct-systems?place=${tabA.id}`);
+  inventory.sessions = paneRoster(tabB.document!);
+  await act(async () => seedPlaces([]));
+  expect(places()).toHaveLength(0);
+
+  await act(async () => seedPlaces([tabA]));
+  await waitFor(() => {
+    expect(places().find((row) => row.id === search(router).place)?.document).toBe(tabB.document);
+  });
+  expect(places().find((row) => row.id === tabA.id)).toEqual(tabA);
+});
+
+test.each(["document", "none"] as const)(
+  "the pane waits for a Page need of %s before deciding whether to follow",
+  async (need) => {
+    surfaceHost.surface = "revit-pane";
+    surfaceHost.paneSession = "S";
+    const source: Place = {
+      ...tabA,
+      route: "page",
+      fields: openerAt(
+        "page",
+        new URL(routeAddress("page").link({ page: oneName("report") }), "http://place.invalid")
+          .searchParams,
+      ).fields,
+    };
+    inventory.sessions = paneRoster(tabA.document!);
+    await seedPlaces([source]);
+    const router = await mount(`/page?place=${source.id}`);
+
+    inventory.sessions = paneRoster(tabB.document!);
+    await act(async () => seedPlaces([source]));
+    expect(search(router).place).toBe(source.id);
+    expect(places()).toEqual([source]);
+
+    pageNeed.value = need;
+    await act(async () => seedPlaces([source]));
+    if (need === "document") {
+      await waitFor(() =>
+        expect(places().find((row) => row.id === search(router).place)).toMatchObject({
+          route: "page",
+          document: tabB.document,
+          fields: source.fields,
+        }),
+      );
+    } else {
+      expect(search(router).place).toBe(source.id);
+      expect(places()).toEqual([source]);
+    }
+    expect(places().find((row) => row.id === source.id)).toEqual(source);
+  },
+);
+
+test.each(["place-limit", "ambiguous", "closed"] as const)(
+  "a %s pane follow refuses once per active-document visit",
+  async (reason) => {
+    surfaceHost.surface = "revit-pane";
+    surfaceHost.paneSession = "S";
+    inventory.sessions = paneRoster(tabA.document!);
+    const full = Array.from({ length: 11 }, (_, i) => ({
+      ...tabA,
+      id: `cccccccc-0000-4000-8000-${String(i).padStart(12, "0")}`,
+    }));
+    await seedPlaces(reason === "place-limit" ? [tabA, ...full] : [tabA]);
+    host.seedDocuments(
+      reason === "ambiguous"
+        ? [tabA.document!, tabB.document!, tabB.document!]
+        : reason === "closed"
+          ? [tabA.document!]
+          : [tabA.document!, tabB.document!],
+    );
+    const acts = vi.spyOn(shellTestPorts, "sendPlace");
+    try {
+      const router = await mount(`/duct-systems?place=${tabA.id}`);
+      inventory.sessions = paneRoster(tabB.document!);
+      await act(async () => host.seedThreads(["T", "U", "switch"]));
+      await expect(acts.mock.results[0]!.value).resolves.toMatchObject({ kind: "refused", reason });
+      expect(acts).toHaveBeenCalledTimes(1);
+      for (const thread of ["one", "two", "three"]) {
+        await act(async () => host.seedThreads(["T", "U", thread]));
+      }
+
+      expect(search(router).place).toBe(tabA.id);
+      expect(acts).toHaveBeenCalledTimes(1);
+
+      inventory.sessions = paneRoster(tabA.document!);
+      await act(async () => host.seedThreads(["T", "U", "switched away"]));
+      expect(acts).toHaveBeenCalledTimes(1);
+      inventory.sessions = paneRoster(tabB.document!);
+      await act(async () => host.seedThreads(["T", "U", "switched back"]));
+      expect(acts).toHaveBeenCalledTimes(2);
+      await expect(acts.mock.results[1]!.value).resolves.toMatchObject({ kind: "refused", reason });
+      expect(search(router).place).toBe(tabA.id);
+    } finally {
+      acts.mockRestore();
+      host.seedThreads(["T", "U"]);
+    }
+  },
+);
+
+test("the pane declines a retargeted reopen and follows when the Place returns to the active document", async () => {
+  surfaceHost.surface = "revit-pane";
+  surfaceHost.paneSession = "S";
+  pageNeed.value = "document";
+  const third = fixtureDocumentKey("C:/Jobs/Level C.rvt");
+  const source: Place = {
+    ...tabA,
+    route: "page",
+    fields: openerAt(
+      "page",
+      new URL(routeAddress("page").link({ page: oneName("report") }), "http://place.invalid")
+        .searchParams,
+    ).fields,
+  };
+  inventory.sessions = paneRoster(tabA.document!);
+  await seedPlaces([source]);
+  let redirected: Place | undefined;
+  const acts = vi.spyOn(shellTestPorts, "sendPlace").mockImplementationOnce(async (act) => {
+    const receipt = await host.sendPlace(act);
+    if (receipt.kind !== "place-saved") throw Error("Expected a successful open");
+    expect(receipt.place.document).toBe(tabB.document);
+    const moved = await host.sendPlace({
+      kind: "retarget-place",
+      id: receipt.place.id,
+      document: third,
+      at: new Date().toISOString(),
+      reads: {},
+    });
+    if (moved.kind !== "place-saved") throw Error("Expected the concurrent retarget");
+    redirected = moved.place;
+    return receipt;
+  });
+  try {
+    const router = await mount(`/page?place=${source.id}`);
+    inventory.sessions = paneRoster(tabB.document!);
+    await act(async () => host.seedThreads(["T", "U", "switch"]));
+    expect(redirected).toMatchObject({ document: third });
+    expect(acts).toHaveBeenCalledTimes(1);
+    expect(search(router).place).toBe(source.id);
+    expect(places()).toContainEqual(redirected);
+
+    const candidate = places().find((row) => row.document === third)!;
+    await act(async () => {
+      expect(
+        await host.sendPlace({
+          kind: "retarget-place",
+          id: candidate.id,
+          document: tabB.document!,
+          at: new Date().toISOString(),
+          reads: {},
+        }),
+      ).toMatchObject({
+        kind: "place-saved",
+        place: { id: candidate.id, document: tabB.document },
+      });
+    });
+    await waitFor(() => expect(search(router).place).toBe(candidate.id));
+    expect(places().find((row) => row.id === search(router).place)?.document).toBe(tabB.document);
+    expect(acts).toHaveBeenCalledTimes(2);
+  } finally {
+    acts.mockRestore();
+    host.seedThreads(["T", "U"]);
+  }
+});

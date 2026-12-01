@@ -111,7 +111,7 @@ internal static class ElementDigestOps {
         var path = Path.GetFullPath(input);
         var root = new[] { storeRoot, derivedRoot }.OfType<string>()
             .Select(Path.GetFullPath)
-            .FirstOrDefault(value => path.StartsWith(DigestPaths.DirectoryPrefix(value), StringComparison.OrdinalIgnoreCase));
+            .FirstOrDefault(value => path.StartsWith(FinalPaths.DirectoryPrefix(value), StringComparison.OrdinalIgnoreCase));
         if (root is null)
             throw new ArgumentException("A digest path must be inside the sync digest store or the open project's Derived directory.");
         return (path, root);
@@ -120,9 +120,9 @@ internal static class ElementDigestOps {
     internal static ElementVersionDigest Read(string path, string root) {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         // Validate and read the same handle. Resolve the root itself so drive aliases and junctions above it work.
-        using var directory = DigestPaths.OpenDirectory(root);
-        if (!DigestPaths.FinalPath(stream.SafeFileHandle).StartsWith(
-                DigestPaths.DirectoryPrefix(DigestPaths.FinalPath(directory)), StringComparison.Ordinal))
+        using var directory = FinalPaths.OpenDirectory(root);
+        if (!FinalPaths.FinalPath(stream.SafeFileHandle).StartsWith(
+                FinalPaths.DirectoryPrefix(FinalPaths.FinalPath(directory)), StringComparison.Ordinal))
             throw new ArgumentException("The opened digest is outside the approved directory.");
         if (stream.Length > MaxCompressedBytes)
             throw new InvalidDataException("The compressed digest exceeds the 32 MiB size limit.");

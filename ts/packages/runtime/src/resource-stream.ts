@@ -65,11 +65,12 @@ export function applyShellTransfer(
   return { sequence, cut };
 }
 
-/** `after` is the connection's host log cursor (absent: none); only log-backed Readings read it. */
+/** `after` is the host log cursor. `subscription` is the owner-checked POST that added this key. */
 export type ResourceObserver = (
   request: ReadingRequest,
   publish: (frame: ReadingFrame, carriage?: WorkCarriage) => void,
   after?: number | null,
+  subscription?: Request,
 ) => () => void;
 export const resourceSnapshot = (key: string, result: DemandValue<unknown>): ReadingFrame =>
   "error" in result
@@ -175,7 +176,14 @@ const connections = new WeakMap<
   ResourceObserver,
   Map<
     string,
-    { update: (add: ReadingRequest[], remove: string[], owner: string | null) => Response | void }
+    {
+      update: (
+        add: ReadingRequest[],
+        remove: string[],
+        owner: string | null,
+        subscription: Request,
+      ) => Response | void;
+    }
   >
 >();
 /** The host and its borrowed-read proxy admit the same bounded subscription body. */
@@ -210,7 +218,7 @@ export async function updateResourceSubscriptions(
   if (!update) return retiredConnection();
   const value = decodeResourceSubscriptionUpdate(await request.text(), requests);
   if ("error" in value) return Response.json({ error: value.error }, { status: 400 });
-  return update.update(value.add, value.remove, owner) ?? Response.json({ ok: true });
+  return update.update(value.add, value.remove, owner, request) ?? Response.json({ ok: true });
 }
 
 const retiredConnection = () =>
@@ -411,7 +419,7 @@ export function resourceResponse(
           abort();
           return;
         }
-        const update = (add: ReadingRequest[], remove: string[]) => {
+        const update = (add: ReadingRequest[], remove: string[], subscription?: Request) => {
           if (closed) return;
           for (const key of remove) {
             requested.delete(key);
@@ -436,7 +444,7 @@ export function resourceResponse(
             );
             if (value.kind === "world") publish({ kind: "gap", key, dropped: null });
             try {
-              const release = observe(value, publish, after);
+              const release = observe(value, publish, after, subscription);
               if (closed) release();
               else releases.set(key, release);
             } catch (error) {
@@ -446,14 +454,14 @@ export function resourceResponse(
         };
         if (connection)
           registry!.set(connection, {
-            update: (add, remove, caller) => {
+            update: (add, remove, caller, subscription) => {
               if (closed) return retiredConnection();
               if (owner && caller !== owner)
                 return Response.json(
                   { code: "reading.foreign", error: "Foreign reading connection" },
                   { status: 403 },
                 );
-              update(add, remove);
+              update(add, remove, subscription);
             },
           });
         update([...requested.values()], []);

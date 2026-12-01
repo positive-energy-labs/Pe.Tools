@@ -16,7 +16,6 @@ import {
   documentsUserRoot,
   firmHome,
   insideTestRoot,
-  projectHomeAbove,
   useHomesConfig,
   type Home,
 } from "./product-paths.ts";
@@ -194,14 +193,13 @@ export function stateDirectory(
 }
 
 /**
- * The derived store for a source file (ADR 0037 rule 6): the `Derived` folder of the project home
- * the first of `near` sits in, so every person on that project finds the same files; with no
- * project home, this machine's `state\Derived`. Never the user home, never a temp folder.
+ * The derived store (ADR 0037 rule 6): the `Derived` folder of the project home the caller names
+ * (resolved from its target document's pointer, ADR 0064), so every person on that project finds
+ * the same files; with none, this machine's `state\Derived`. Never the user home, never a temp folder.
  */
-export function derivedFor(root: string, ...near: string[]): DerivedDir {
+export function derivedFor(root: string, project: string | null): DerivedDir {
   const tree = stateTree(root);
-  const home = near.map((path) => projectHomeAbove(path)).find(Boolean);
-  return derivedIn(home ? tree.home({ root: home, tier: "project" }) : tree);
+  return derivedIn(project ? tree.home({ root: project, tier: "project" }) : tree);
 }
 
 /** OS-user product state namespace, independent of product-home overrides; test isolation still applies. */

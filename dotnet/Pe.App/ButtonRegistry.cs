@@ -152,24 +152,6 @@ public sealed class ButtonRegistry {
             ToolTip = "Select and zoom to elements in the current document: family elements in family docs, placed instances in projects.",
             Container = new ButtonContainer.PullDown("Native Family Foundry", "Family Foundry")
         }),
-        Register(new ButtonRegistration<CmdPltTasks> {
-            Text = "Task Palette",
-            SmallImage = "Red_16.png",
-            LargeImage = "Red_32.png",
-            ToolTip = "Execute custom code snippets and tasks for prototyping and testing.",
-            LongDescription = """
-                              Task Palette provides quick access to executable code snippets and utilities.
-
-                              Perfect for:
-                              - Rapid prototyping of new features
-                              - Testing Revit API behavior
-                              - Running one-off cleanup or export operations
-                              - Debugging and inspection tasks
-
-                              Tasks are organized by category and tracked by usage frequency.
-                              """,
-            Container = new ButtonContainer.PullDown("Preview / Admin", "Setup")
-        }),
         Register(new ButtonRegistration<CmdTapMaker> {
             Text = "Tap Maker",
             SmallImage = "Red_16.png",
@@ -226,6 +208,18 @@ public sealed class ButtonRegistry {
                               """,
             Container = new ButtonContainer.Panel("Revit Tools")
         }),
+        Register(new ButtonRegistration<CmdFocusFirmToolbar> {
+            Text = "Focus Firm toolbar",
+            Container = new ButtonContainer.Stack("Toolbar focus")
+        }),
+        Register(new ButtonRegistration<CmdFocusProjectToolbar> {
+            Text = "Focus Project toolbar",
+            Container = new ButtonContainer.Stack("Toolbar focus")
+        }),
+        Register(new ButtonRegistration<CmdFocusMineToolbar> {
+            Text = "Focus Mine toolbar",
+            Container = new ButtonContainer.Stack("Toolbar focus")
+        }),
         Register(new ButtonRegistration<CmdPeTools> {
             Text = "Connection / Setup",
             SmallImage = "monitor-down16.png",
@@ -265,6 +259,7 @@ public sealed class ButtonRegistry {
                 ButtonContainer.Panel p => p.PanelName,
                 ButtonContainer.PullDown pd => pd.PanelName,
                 ButtonContainer.Split s => s.PanelName,
+                ButtonContainer.Stack s => s.PanelName,
                 _ => null
             })
             .OfType<string>()
@@ -276,8 +271,23 @@ public sealed class ButtonRegistry {
             panels[panelName] = context.Application.CreatePanel(panelName, tabName);
 
         // Create all buttons in registration order
-        foreach (var registration in Registrations)
-            _ = registration.CreateButton(context.Commands, panels, pulldowns, splitButtons);
+        var stacks = new HashSet<ButtonContainer.Stack>();
+        foreach (var registration in Registrations) {
+            if (registration.Container is not ButtonContainer.Stack stack) {
+                _ = registration.CreateButton(context.Commands, panels, pulldowns, splitButtons);
+                continue;
+            }
+            if (!stacks.Add(stack)) continue;
+            var group = Registrations.Where(entry => entry.Container == stack).ToArray();
+            var data = group.Select(entry => entry.CreateData(context.Commands)).ToArray();
+            var buttons = data.Length switch {
+                2 => panels[stack.PanelName].AddStackedItems(data[0], data[1]),
+                3 => panels[stack.PanelName].AddStackedItems(data[0], data[1], data[2]),
+                _ => throw new InvalidOperationException($"Stack '{stack.PanelName}' needs two or three buttons.")
+            };
+            for (var index = 0; index < group.Length; index++)
+                group[index].HydrateButtonMetadata((PushButton)buttons[index]);
+        }
     }
 
     /// <summary>
@@ -298,6 +308,8 @@ public sealed class ButtonRegistry {
         ///     Button should be added to a split button within a panel.
         /// </summary>
         public sealed record Split(string SplitName, string PanelName) : ButtonContainer;
+
+        public sealed record Stack(string PanelName) : ButtonContainer;
     }
 
     /// <summary>
@@ -307,6 +319,8 @@ public sealed class ButtonRegistry {
         ButtonContainer Container { get; }
 
         PeCommandTarget Bind(IPeCommandBinder binder);
+        PushButtonData CreateData(IPeCommandBinder binder);
+        void HydrateButtonMetadata(PushButton button);
 
         PushButton CreateButton(IPeCommandBinder binder,
             Dictionary<string, RibbonPanel> panels,
@@ -328,13 +342,17 @@ public sealed class ButtonRegistry {
         public PeCommandTarget Bind(IPeCommandBinder binder) =>
             binder.Bind(typeof(TCommand).FullName!, typeof(TCommand));
 
+        public PushButtonData CreateData(IPeCommandBinder binder) {
+            var target = this.Bind(binder);
+            return new PushButtonData(typeof(TCommand).FullName, this.Text, target.AssemblyPath, target.ClassName);
+        }
+
         public PushButton CreateButton(
             IPeCommandBinder binder,
             Dictionary<string, RibbonPanel> panels,
             Dictionary<string, PulldownButton> pulldowns,
             Dictionary<string, SplitButton> splitButtons) {
-            var target = this.Bind(binder);
-            var data = new PushButtonData(typeof(TCommand).FullName, this.Text, target.AssemblyPath, target.ClassName);
+            var data = this.CreateData(binder);
 
             var button = this.Container switch {
                 ButtonContainer.Panel panel => this.CreatePanelButton(panels, panel, data),
@@ -403,10 +421,10 @@ public sealed class ButtonRegistry {
             return splitButton.AddPushButton(data);
         }
 
-        private void HydrateButtonMetadata(PushButton button) {
-            _ = button.SetImage(ValidateImageUri(this.SmallImage))
-                .SetLargeImage(ValidateImageUri(this.LargeImage))
-                .SetToolTip(this.ToolTip);
+        public void HydrateButtonMetadata(PushButton button) {
+            if (!string.IsNullOrEmpty(this.SmallImage)) _ = button.SetImage(ValidateImageUri(this.SmallImage));
+            if (!string.IsNullOrEmpty(this.LargeImage)) _ = button.SetLargeImage(ValidateImageUri(this.LargeImage));
+            if (!string.IsNullOrEmpty(this.ToolTip)) _ = button.SetToolTip(this.ToolTip);
 
             if (!string.IsNullOrEmpty(this.LongDescription))
                 _ = button.SetLongDescription(this.LongDescription);

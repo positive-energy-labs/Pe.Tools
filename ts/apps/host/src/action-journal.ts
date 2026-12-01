@@ -612,16 +612,16 @@ function settle(
     };
   const failedStep = [...steps].reverse().find((step) => step.state === "failed");
   const why = reason ?? (failedStep?.state === "failed" ? failedStep : undefined);
-  if (steps.some(effected)) {
+  const partial =
+    cause.kind === "threw" && cause.error instanceof ActionIncomplete ? cause.error : undefined;
+  // A successful idempotent step can establish part of the outcome without changing any bytes.
+  if (steps.some(effected) || (partial && steps.some((step) => step.state === "succeeded"))) {
     if (!why) return null;
     return {
       state: "incomplete",
       error: why.error,
       status: why.status,
-      result:
-        cause.kind === "threw" && cause.error instanceof ActionIncomplete
-          ? cause.error.result
-          : null,
+      result: partial?.result ?? null,
     };
   }
   if (!why) return null;
@@ -1820,11 +1820,19 @@ export class ActionJournal implements ReceiptReader {
             const step = yield* io(async (): Promise<ActionStep> => {
               const process = options?.process;
               if (kind === "native") validateNativeInput(key, input);
-              const incarnation = row.consumes.find(
-                (dependency) =>
-                  dependency.kind === "incarnation" &&
-                  canonicalRouteInput(dependency.probe.target) === canonicalRouteInput(row.target),
-              );
+              const incarnation = row.consumes.find((dependency) => {
+                if (dependency.kind !== "incarnation") return false;
+                const bound = dependency.probe.target;
+                const requested = row.target;
+                if (bound.kind === "document" && requested.kind === "document")
+                  return (
+                    bound.key === requested.key &&
+                    (requested.session === undefined || bound.session === requested.session) &&
+                    (!("fence" in requested) ||
+                      ("fence" in bound && sameOpenFence(bound.fence, requested.fence)))
+                  );
+                return canonicalRouteInput(bound) === canonicalRouteInput(requested);
+              });
               const exactProcess =
                 process ??
                 (incarnation?.kind === "incarnation" ? incarnation.probe.process : undefined);

@@ -4,11 +4,16 @@ import { toolRefusal, type DeskDoc } from "./model";
 import { needsDocument, plusTools } from "./plus";
 
 // The plus lists builtin tools and Pod Pages (owner ruling 9); a Page is a tool with its own need.
-const pageRow = (slug: string, title: string, pageNeeds?: string) => ({
-  kind: "page",
-  title,
-  projection: { openUrl: `/pages/${slug}/`, pane: "page", ...(pageNeeds ? { pageNeeds } : {}) },
-});
+// A Page row's key names its slug: `<pod>--<page>` for a Pod's Page, the bare slug for a scratch one.
+const pageRow = (slug: string, title: string, pageNeeds?: string) => {
+  const [pod, page] = slug.split("--");
+  return {
+    kind: "page",
+    key: page ? `page:@${pod}/pages/${page}` : `page:@pages/${slug}`,
+    title,
+    projection: { pane: "page", ...(pageNeeds ? { pageNeeds } : {}) },
+  };
+};
 const catalog = {
   capabilities: [
     pageRow("snowdon-circuits--tour", "Voltage drop", "project"),

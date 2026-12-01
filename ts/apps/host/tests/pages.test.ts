@@ -125,7 +125,7 @@ describe("pages", () => {
 
   it("a plain navigation opens a Page Place carrying the Page's query and the target it names", async () => {
     const { fetch } = await pagesRoot();
-    const response = await fetch("/pages/todo/?walk=1&x=2&target=chadds-key", {
+    const response = await fetch("/pages/todo/?target=chadds-key&walk=1&x=2", {
       headers: { "sec-fetch-dest": "document" },
     });
     expect(response.status).toBe(302);
@@ -741,72 +741,35 @@ describe("pages", () => {
         caller: { kind: "page", page: "page:@ducts/pages/tour" },
         basis: null,
       });
-      const body = forwarded[0]!.body as {
-        key: string;
-        target: unknown;
-        input: {
-          sourcePath: string;
-          permissionMode: string;
-          sourceBundle: { files: { path: string }[] };
-        };
-      };
-      expect(body.key).toBe("scripting.execute");
-      expect(body.target).toEqual({
-        kind: "document",
-        key: docA,
-        fence: lifeA.fence,
+      // The door forwards one canonical act on the binding's opening. The resolver alone turns the key
+      // into its declared bytes and mode, and keeps only `input.input` and `input.timeoutSeconds`
+      // (capability-act.test.ts), so a page-sent selector, bundle or path names nothing.
+      const body = forwarded[0]!.body as Record<string, unknown>;
+      expect(body).toMatchObject({
+        key: "script:@ducts/src/Census.cs",
+        surface: "web",
+        target: { kind: "document", key: docA, fence: lifeA.fence },
       });
-      expect(Object.keys(body.input).sort()).toEqual([
-        "permissionMode",
-        "sourceBundle",
-        "sourcePath",
-      ]);
-      expect(body.input.sourcePath).toBe("src/Census.cs");
-      expect(body.input.sourceBundle.files.map((file) => file.path).sort()).toEqual([
-        "pages/tour/checks/census.csx",
-        "pod.json",
-        "src/Census.cs",
-        "src/Helper.cs",
-      ]);
-      // Contract C1: an entrypoint beside the Page runs by key, its `input` passes untouched, and
-      // its declared mode is the default. Mutants, each run red once: drop `input` from the run
-      // `operationOf` builds; default `asked` to `sent.permissionMode` alone; drop the ReadOnly
-      // refusal (the write below is forwarded).
+      expect(body.mode).toBeUndefined();
+      // Contract C1: an entrypoint beside the Page runs by key, its `input` passes untouched, and the
+      // Page's mode rides as safe or full.
       const check = "script:@ducts/pages/tour/checks/census.csx";
-      const checked = await act(check, { input: { level: "L2" }, scriptContent: "Result(2);" });
-      expect(checked.status, await checked.clone().text()).toBe(202);
-      expect((forwarded[1]!.body as { input: Record<string, unknown> }).input).toEqual({
-        input: { level: "L2" },
-        permissionMode: "ReadOnly",
-        sourcePath: "pages/tour/checks/census.csx",
-        sourceBundle: body.input.sourceBundle,
+      const checked = await tour.post("/pages/ducts--tour/act", {
+        key: check,
+        input: { input: { level: "L2" } },
+        mode: "full",
+        target: docA,
       });
-      const write = await act(check, { permissionMode: "WriteTransaction" });
-      expect(write.status).toBe(400);
-      expect(await write.text()).toContain("declared ReadOnly in pod.json");
-      const undeclared = await act("script:@ducts/pages/tour/checks/other.csx");
-      expect(await undeclared.text()).toContain(
-        "declare pages/tour/checks/other.csx in pod.json entrypoints",
-      );
-      for (const [path, declared] of [
-        ["pages/tour/src/Census.cs", "src/Census.cs"],
-        ["checks/census.csx", "pages/tour/checks/census.csx"],
-      ]) {
-        const missed = await act(`script:@ducts/${path}`);
-        expect(missed.status).toBe(400);
-        const refusal = await missed.text();
-        expect(refusal).toContain(`did you mean /${declared}?`);
-        expect(refusal).not.toContain("declare ");
-      }
-      // A member reads, never runs; an undeclared source is no script; another package is not this page's.
-      for (const key of [
-        "member:@ducts/settings/checks.json",
-        "script:@ducts/src/Helper.cs",
-        "script:@other/src/Census.cs",
-      ]) {
-        const refused = await act(key);
-        expect(refused.status, key).toBe(400);
-      }
+      expect(checked.status, await checked.clone().text()).toBe(202);
+      expect(forwarded[1]!.body).toMatchObject({
+        key: check,
+        input: { input: { level: "L2" } },
+        mode: "full",
+        target: { key: docA, fence: lifeA.fence },
+      });
+      // A member reads, never runs: it is no Do key, so nothing crosses.
+      const member = await act("member:@ducts/settings/checks.json");
+      expect(member.status).toBe(400);
       expect(forwarded).toHaveLength(2);
     });
 
@@ -895,6 +858,7 @@ describe("pages", () => {
       /** The page's `setTimeout`: a test that owns it decides when a wait ends. */
       sleep: typeof setTimeout = setTimeout,
       documentKey: string | null = null,
+      embedding?: { signal?: string; search?: string; framed?: boolean },
     ) {
       const { fetch } = await pagesRoot();
       const source = await (await fetch("/pages/pe.js")).text();
@@ -911,8 +875,14 @@ describe("pages", () => {
           textContent: declaration,
         });
       const location = new URL("http://127.0.0.1:5180/pages/todo/");
+      location.search = embedding?.search ?? "";
       if (documentKey !== null) location.searchParams.set("target", documentKey);
       const window: Record<string, unknown> = { addEventListener: () => {} };
+      if (embedding) {
+        window.chrome = { webview: {} };
+        window.top = embedding.framed ? {} : window;
+        window.__PE_SURFACE__ = embedding.signal;
+      }
       const streams: {
         onmessage?: (message: { data: string }) => void;
         listeners: Map<string, (message: { data: string }) => void>;
@@ -933,6 +903,7 @@ describe("pages", () => {
         clearInterval: () => {},
         document: {
           body,
+          addEventListener: () => {},
           querySelector: (selector: string) =>
             selector === 'meta[name="pe-page"]' ? { getAttribute: () => pageKey } : null,
           getElementById: (id: string) => nodes.get(id) ?? null,
@@ -973,6 +944,8 @@ describe("pages", () => {
                 },
                 { key: "op:a.x", kind: "op", title: "A", description: "x x x", needs: "document" },
               ],
+              sources: { catalog: { state: "ready" } },
+              diagnostics: [],
             });
           if (url.pathname.endsWith("/state"))
             return Response.json({ seq: 0, events: [], text: null, textSeq: null, agent: {} });
@@ -1006,6 +979,25 @@ describe("pages", () => {
         body,
       };
     }
+    it.each([
+      { signal: "revit-strip", framed: false },
+      { signal: "revit-pane", framed: true },
+      { search: "?surface=revit-pane", framed: false },
+    ])("leaves Page surface authority to the Host with embedding %j", async (embedding) => {
+      const { pe, sent } = await page(
+        (url) =>
+          url.pathname.endsWith("/act")
+            ? Response.json({ kind: "posted", commandId: "ID_LINE" })
+            : undefined,
+        undefined,
+        undefined,
+        undefined,
+        null,
+        embedding,
+      );
+      await pe.do!("revit:ID_LINE");
+      expect(sent.find(({ url }) => url.endsWith("/act"))?.body).not.toHaveProperty("surface");
+    });
     it.each(["MepBoundExceeded", "MepSystemsEmpty"])(
       "W50: native %s words reach the Page banner without HTTP noise",
       async (code) => {
@@ -1073,21 +1065,33 @@ describe("pages", () => {
       const { pe, sent } = await page(
         (url) =>
           url.pathname === "/pages/todo/act"
-            ? Response.json(
-                failing
-                  ? {
-                      id: "a1",
-                      state: "failed",
-                      error: "Script execution CompilationFailed",
-                      status: 422,
-                      evidence: { result: broken },
-                    }
-                  : { id: "a1", state: "succeeded", result: run },
-              )
+            ? Response.json({
+                kind: "executed",
+                result: {
+                  kind: "receipt",
+                  receipt: failing
+                    ? {
+                        id: "a1",
+                        state: "failed",
+                        error: "Script execution CompilationFailed",
+                        status: 422,
+                        evidence: { result: broken },
+                      }
+                    : { id: "a1", state: "succeeded", result: run },
+                },
+              })
             : undefined,
         "page:@ducts/pages/tour",
       );
-      const acts = () => sent.filter((one) => one.url === "/pages/todo/act").map((one) => one.body);
+      // Each act names its own attempt; the witness is everything else it sends.
+      const acts = () =>
+        sent
+          .filter((one) => one.url === "/pages/todo/act")
+          .map((one) => {
+            const { id, surface, ...rest } = one.body as Record<string, unknown>;
+            expect([typeof id, surface]).toEqual(["string", undefined]);
+            return rest;
+          });
       expect(await pe.script!("./checks/census.csx", { input: { level: "L2" } })).toEqual({
         rows: [1],
       });
@@ -1101,24 +1105,27 @@ describe("pages", () => {
       expect(await pe.script!("src/Census.cs")).toEqual({ rows: [1] });
       expect(await pe.script!("../checks/census.csx")).toEqual({ rows: [1] });
       expect(await pe.script!("Result(1);\n")).toEqual({ rows: [1] });
+      // A declared script sends safe or full and the resolver maps it; a write mode asks for full.
       expect(acts()).toEqual([
         {
           key: "script:@ducts/pages/tour/checks/census.csx",
           input: { input: { level: "L2" }, timeoutSeconds: 120 },
+          mode: "safe",
         },
         {
           key: "script:@ducts/src/Census.cs",
-          input: {
-            input: { level: "L2" },
-            permissionMode: "WriteTransaction",
-            timeoutSeconds: 120,
-          },
+          input: { input: { level: "L2" }, timeoutSeconds: 120 },
+          mode: "full",
         },
-        { key: "script:@ducts/src/Census.cs", input: { timeoutSeconds: 120 } },
-        { key: "script:@ducts/src/Census.cs", input: { timeoutSeconds: 120 } },
-        { key: "script:@ducts/pages/checks/census.csx", input: { timeoutSeconds: 120 } },
+        { key: "script:@ducts/src/Census.cs", input: { timeoutSeconds: 120 }, mode: "safe" },
+        { key: "script:@ducts/src/Census.cs", input: { timeoutSeconds: 120 }, mode: "safe" },
         {
-          key: "scripting.execute",
+          key: "script:@ducts/pages/checks/census.csx",
+          input: { timeoutSeconds: 120 },
+          mode: "safe",
+        },
+        {
+          key: "op:scripting.execute",
           input: { timeoutSeconds: 120, scriptContent: "Result(1);\n", permissionMode: "ReadOnly" },
         },
       ]);
@@ -1138,10 +1145,54 @@ describe("pages", () => {
     });
 
     // Slice 6. Mutants, each run red once: read `before` from the real run's ids instead of the dry run's
-    // (the deleted element has no row and the modified one no before); drop `mode: "ReadOnly"` from the
+    // (the deleted element has no row and the modified one no before); drop `mode: "safe"` from the
     // first run (the script writes twice); compare on the shown value (the 0.004 change is `unchanged`);
     // drop `expect` from the before read (the aimed element is unread); delete the array refusal (an
     // array reaches pe.script and the host is called).
+    it.each(["Result(1);\n", "./local.csx"])(
+      "pe.diff sends native permissions for inline and scratch source (%s)",
+      async (script) => {
+        const expectedDocument = {
+          key: fixtureDocumentKey("s1/d1"),
+          fence: fixtureFence({ openId: "s1-fixture" }),
+        };
+        const { pe, sent } = await page((url) => {
+          if (url.pathname === "/pages/todo/local.csx") return new Response("Result(1);\n");
+          if (url.pathname === "/pages/todo/act")
+            return Response.json({
+              kind: "executed",
+              result: {
+                kind: "receipt",
+                receipt: {
+                  id: "run",
+                  state: "succeeded",
+                  result: { status: "Succeeded", data: 1 },
+                },
+              },
+            });
+        });
+        await pe.diff({ script, expectedDocument });
+        expect(sent.filter(({ url }) => url.endsWith("/act")).map(({ body }) => body)).toEqual([
+          expect.objectContaining({
+            key: "op:scripting.execute",
+            expectedDocument,
+            input: expect.objectContaining({
+              scriptContent: "Result(1);\n",
+              permissionMode: "ReadOnly",
+            }),
+          }),
+          expect.objectContaining({
+            key: "op:scripting.execute",
+            expectedDocument,
+            input: expect.objectContaining({
+              scriptContent: "Result(1);\n",
+              permissionMode: "WriteTransaction",
+            }),
+          }),
+        ]);
+      },
+    );
+
     it("pe.diff dry-runs a script, runs it, and answers rows from the run's own change ids", async () => {
       const ids = (...list: number[]) => ({ ids: list, total: list.length });
       const changes = (kept: boolean) => ({
@@ -1165,9 +1216,11 @@ describe("pages", () => {
       const { pe, sent } = await page((url, init) => {
         const body = JSON.parse(String(init.body ?? "{}"));
         if (url.pathname === "/pages/todo/act") {
-          const dry = body.input.permissionMode === "ReadOnly";
+          const dry = body.mode === "safe";
+          const receipt = (row: Record<string, unknown>) =>
+            Response.json({ kind: "executed", result: { kind: "receipt", receipt: row } });
           if (dry && dryFails)
-            return Response.json({
+            return receipt({
               id: "a",
               state: "failed",
               status: 422,
@@ -1180,7 +1233,7 @@ describe("pages", () => {
               },
             });
           wrote ||= !dry;
-          return Response.json({
+          return receipt({
             id: "a",
             state: "succeeded",
             result: {
@@ -1227,15 +1280,17 @@ describe("pages", () => {
             one.body as {
               key: string;
               expectedDocument: typeof expectedDocument;
-              input?: { permissionMode?: string };
+              mode?: string;
               request?: { query: { elementIds: number[] } };
             },
         );
-      expect(
-        posts.map(
-          (one) => one.input?.permissionMode ?? one.request?.query.elementIds ?? "declared",
-        ),
-      ).toEqual(["ReadOnly", [1, 2], "declared", [3, 1]]);
+      // The dry run is safe; the real run is full, the declared mode, so its changes are kept.
+      expect(posts.map((one) => one.mode ?? one.request?.query.elementIds)).toEqual([
+        "safe",
+        [1, 2],
+        "full",
+        [3, 1],
+      ]);
       expect(posts.map((post) => post.expectedDocument)).toEqual(Array(4).fill(expectedDocument));
       expect(answer).toMatchObject({
         data: { healed: 1 },
@@ -1416,10 +1471,20 @@ describe("pages", () => {
       expect(pe.page).toBe("page:@pages/todo");
       await pe.target!();
       // The host's one ranker answers; the page keeps its order and never ranks again.
-      expect(await pe.find!("x")).toEqual([
-        { key: "op:b.show", kind: "op", title: "B", description: "second by text" },
-        { key: "op:a.x", kind: "op", title: "A", description: "x x x" },
-      ]);
+      expect(await pe.find!("x")).toEqual({
+        capabilities: [
+          {
+            key: "op:b.show",
+            kind: "op",
+            title: "B",
+            description: "second by text",
+            needs: "document",
+          },
+          { key: "op:a.x", kind: "op", title: "A", description: "x x x", needs: "document" },
+        ],
+        sources: { catalog: { state: "ready" } },
+        diagnostics: [],
+      });
       await pe.read!("revit.context.summary");
       await pe.state!({ base: {}, reduce: (state: unknown) => state });
       const paths = sent.map((r) => r.url);
@@ -1463,7 +1528,10 @@ describe("pages", () => {
       const { pe, sent } = await page(
         async (url, init) => {
           if (url.pathname.endsWith("/act"))
-            return Response.json({ state: "succeeded", result: 1 });
+            return Response.json({
+              kind: "executed",
+              result: { kind: "receipt", receipt: { id: "run", state: "succeeded", result: 1 } },
+            });
           if (url.pathname.endsWith("/call") && JSON.parse(String(init.body)).key === "write")
             return Response.json({ notDispatched: true }, { status: 409 });
           return Response.json({ document: { title: "Fixture", isFamilyDocument: true } });
@@ -1483,7 +1551,7 @@ describe("pages", () => {
         // No door body names a document: the host takes it from the load (ADR 0062 rule 7).
         ["/pages/todo/call", { key: "revit.context.summary", request: {} }],
         ["/pages/todo/call", { key: "write", request: {} }],
-        ["/pages/todo/act", { key: "write", input: {} }],
+        ["/pages/todo/act", { key: "write", input: {}, id: expect.any(String) }],
       ]);
       const noTarget = await page();
       expect(noTarget.pe.doc).toBeNull();
@@ -1491,12 +1559,12 @@ describe("pages", () => {
       expect(noTarget.sent.filter(({ method }) => method === "POST")).toEqual([]);
     });
 
-    it.each(["state", "text", "read", "do"])(
+    it.each(["state", "text", "read"])(
       "D43: %s retries transport reads on 1/2/5/10 seconds and clears its waiting line",
       async (door) => {
         const { sleep, pass, waits } = owned();
         let attempts = 0;
-        const path = door === "read" || door === "do" ? "call" : door;
+        const path = door === "read" ? "call" : door;
         const { pe, body } = await page(
           (url) => {
             if (url.pathname.endsWith(`/${path}`) && ++attempts <= 5)
@@ -1508,8 +1576,8 @@ describe("pages", () => {
           sleep,
         );
         const result =
-          door === "read" || door === "do"
-            ? pe[door]!("revit.context.summary")
+          door === "read"
+            ? pe.read!("revit.context.summary")
             : pe.state!({ base: 0, reduce: (s: unknown) => s });
         // Observe rejection immediately so the red mutant leaves no unhandled rejection.
         const outcome = result.then(
@@ -1608,7 +1676,11 @@ describe("pages", () => {
         (url) => {
           if (url.pathname.endsWith("/call"))
             return Response.json({ notDispatched: true }, { status: 409 });
-          if (url.pathname.endsWith("/act")) return Response.json({ id: "a1", state: "running" });
+          if (url.pathname.endsWith("/act"))
+            return Response.json({
+              kind: "executed",
+              result: { kind: "receipt", receipt: { id: "a1", state: "running" } },
+            });
           if (url.pathname.endsWith("/actions")) {
             if (++polls === 1) throw new TypeError("Failed to fetch");
             return Response.json([{ id: "a1", state: "succeeded", result: { kept: true } }]);
@@ -1628,6 +1700,22 @@ describe("pages", () => {
       expect(await result).toEqual({ value: { kept: true } });
       expect(sent.filter((r) => r.url.endsWith("/act"))).toHaveLength(1);
       expect(polls).toBe(2);
+    });
+
+    it("a named script through pe.do returns its data from the shared act receipt", async () => {
+      const { pe, sent } = await page((url) =>
+        url.pathname.endsWith("/act")
+          ? Response.json({
+              kind: "executed",
+              result: {
+                kind: "receipt",
+                receipt: { state: "succeeded", result: { status: "Succeeded", data: 42 } },
+              },
+            })
+          : undefined,
+      );
+      expect(await pe.do!("script:@kit/src/Copy.cs")).toBe(42);
+      expect(sent.filter((request) => request.url.endsWith("/act"))).toHaveLength(1);
     });
 
     /** The Pages handler's own discovery expiry, through the route envelope the browser receives. */
@@ -1805,6 +1893,7 @@ describe("pages", () => {
       expect(sent.find((r) => r.url === "/pages/todo/act")!.body).toEqual({
         key: "revit.context.lens",
         input: { elementIds: [1] },
+        id: expect.any(String),
       });
       expect(sent.some((r) => r.url === "/actions")).toBe(false);
     });

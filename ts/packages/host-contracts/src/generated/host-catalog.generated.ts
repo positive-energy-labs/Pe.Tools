@@ -37,6 +37,7 @@ type CatalogEntry = Omit<HostOperationDefinition, "intent" | "rollsBack" | "uses
   | { readonly key: "mep.system.members" }
   | { readonly key: "op.cancel" }
   | { readonly key: "pod.member.compose" }
+  | { readonly key: "project.home.set" }
   | { readonly key: "revit.apply.command.execute" }
   | { readonly key: "revit.apply.parameter-links" }
   | { readonly key: "revit.apply.parameter-links.preview" }
@@ -86,6 +87,7 @@ type CatalogEntry = Omit<HostOperationDefinition, "intent" | "rollsBack" | "uses
   | { readonly key: "revit.matrix.parameter-coverage" }
   | { readonly key: "revit.matrix.schedule-coverage" }
   | { readonly key: "revit.matrix.schedule-profiles" }
+  | { readonly key: "revit.read.commands.list" }
   | { readonly key: "revit.resolve.family-instances" }
   | { readonly key: "revit.resolve.references" }
   | { readonly key: "revit.resolve.unit-value" }
@@ -848,18 +850,17 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "costTier": "Cheap",
     "visibility": "EscalationVisible",
     "needs": "nothing",
-    "description": "List every bridge operation this Revit session supports, with JSON Schemas for request and response payloads.",
+    "description": "List the key of every bridge operation this Revit session binds, with the host contract version it speaks.",
     "searchTerms": [
       "operations",
       "catalog",
-      "schema",
-      "discovery",
-      "typegen"
+      "availability",
+      "discovery"
     ],
     "requestExamples": [],
     "callGuidance": [],
     "requestSchemaJson": "{\r\n  \"$schema\": \"http://json-schema.org/draft-04/schema#\",\r\n  \"title\": \"NoRequest\",\r\n  \"type\": \"object\",\r\n  \"additionalProperties\": false\r\n}",
-    "responseSchemaJson": "{\r\n  \"$schema\": \"http://json-schema.org/draft-04/schema#\",\r\n  \"title\": \"HostOpsCatalogData\",\r\n  \"type\": \"object\",\r\n  \"description\": \"The op catalog plus the contract constants typegen emits as `export const`s.\",\r\n  \"additionalProperties\": false,\r\n  \"required\": [\r\n    \"operations\",\r\n    \"constants\"\r\n  ],\r\n  \"properties\": {\r\n    \"operations\": {\r\n      \"type\": \"array\",\r\n      \"items\": {\r\n        \"$ref\": \"#/definitions/HostOpsCatalogEntry\"\r\n      }\r\n    },\r\n    \"constants\": {\r\n      \"type\": \"object\",\r\n      \"additionalProperties\": {\r\n        \"type\": \"object\",\r\n        \"additionalProperties\": {}\r\n      }\r\n    }\r\n  },\r\n  \"definitions\": {\r\n    \"HostOpsCatalogEntry\": {\r\n      \"type\": \"object\",\r\n      \"additionalProperties\": false,\r\n      \"required\": [\r\n        \"key\",\r\n        \"intent\",\r\n        \"costTier\",\r\n        \"visibility\",\r\n        \"needs\",\r\n        \"description\",\r\n        \"searchTerms\",\r\n        \"requestExamples\",\r\n        \"callGuidance\",\r\n        \"requestSchemaJson\",\r\n        \"responseSchemaJson\",\r\n        \"actor\",\r\n        \"usesTransactions\",\r\n        \"subject\",\r\n        \"touches\",\r\n        \"effect\",\r\n        \"cardinality\",\r\n        \"internal\",\r\n        \"rollsBack\"\r\n      ],\r\n      \"properties\": {\r\n        \"key\": {\r\n          \"type\": \"string\"\r\n        },\r\n        \"displayName\": {\r\n          \"type\": [\r\n            \"null\",\r\n            \"string\"\r\n          ]\r\n        },\r\n        \"intent\": {\r\n          \"type\": \"string\"\r\n        },\r\n        \"costTier\": {\r\n          \"type\": \"string\"\r\n        },\r\n        \"visibility\": {\r\n          \"type\": \"string\"\r\n        },\r\n        \"needs\": {\r\n          \"type\": \"string\"\r\n        },\r\n        \"description\": {\r\n          \"type\": \"string\"\r\n        },\r\n        \"searchTerms\": {\r\n          \"type\": \"array\",\r\n          \"items\": {\r\n            \"type\": \"string\"\r\n          }\r\n        },\r\n        \"requestExamples\": {\r\n          \"type\": \"array\",\r\n          \"items\": {\r\n            \"$ref\": \"#/definitions/HostOperationRequestExample\"\r\n          }\r\n        },\r\n        \"safeDefaultRequestJson\": {\r\n          \"type\": [\r\n            \"null\",\r\n            \"string\"\r\n          ]\r\n        },\r\n        \"callGuidance\": {\r\n          \"type\": \"array\",\r\n          \"items\": {\r\n            \"type\": \"string\"\r\n          }\r\n        },\r\n        \"requestSchemaJson\": {\r\n          \"type\": \"string\"\r\n        },\r\n        \"responseSchemaJson\": {\r\n          \"type\": \"string\"\r\n        },\r\n        \"actor\": {\r\n          \"type\": \"string\"\r\n        },\r\n        \"usesTransactions\": {\r\n          \"type\": \"boolean\"\r\n        },\r\n        \"artifactSchemaJson\": {\r\n          \"type\": [\r\n            \"null\",\r\n            \"string\"\r\n          ]\r\n        },\r\n        \"subject\": {\r\n          \"type\": \"string\"\r\n        },\r\n        \"touches\": {\r\n          \"type\": \"string\"\r\n        },\r\n        \"effect\": {\r\n          \"type\": \"string\"\r\n        },\r\n        \"cardinality\": {\r\n          \"type\": \"string\"\r\n        },\r\n        \"internal\": {\r\n          \"type\": \"boolean\"\r\n        },\r\n        \"rollsBack\": {\r\n          \"type\": \"boolean\"\r\n        }\r\n      }\r\n    },\r\n    \"HostOperationRequestExample\": {\r\n      \"type\": \"object\",\r\n      \"additionalProperties\": false,\r\n      \"required\": [\r\n        \"name\",\r\n        \"description\",\r\n        \"json\"\r\n      ],\r\n      \"properties\": {\r\n        \"name\": {\r\n          \"type\": \"string\"\r\n        },\r\n        \"description\": {\r\n          \"type\": \"string\"\r\n        },\r\n        \"json\": {\r\n          \"type\": \"string\"\r\n        }\r\n      }\r\n    }\r\n  }\r\n}",
+    "responseSchemaJson": "{\r\n  \"$schema\": \"http://json-schema.org/draft-04/schema#\",\r\n  \"title\": \"HostOpsCatalogData\",\r\n  \"type\": \"object\",\r\n  \"description\": \"The live answer of `host.ops.catalog`: the keys this session binds and the host contract it\\nspeaks. The host takes every row's metadata from its generated catalog.\\n            \",\r\n  \"additionalProperties\": false,\r\n  \"required\": [\r\n    \"hostContractVersion\",\r\n    \"keys\"\r\n  ],\r\n  \"properties\": {\r\n    \"hostContractVersion\": {\r\n      \"type\": \"integer\",\r\n      \"format\": \"int32\"\r\n    },\r\n    \"keys\": {\r\n      \"type\": \"array\",\r\n      \"items\": {\r\n        \"type\": \"string\"\r\n      }\r\n    }\r\n  }\r\n}",
     "actor": "any",
     "subject": "None",
     "touches": "Metadata",
@@ -987,32 +988,48 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "internal": false
   },
   {
+    "key": "project.home.set",
+    "displayName": "Set Project Home",
+    "costTier": "Mutation",
+    "visibility": "EscalationVisible",
+    "needs": "project-document",
+    "description": "Assign the selected shared-drive project folder to the exact open project model. Returns the stored path from Project Information.",
+    "searchTerms": [
+      "project",
+      "home",
+      "folder",
+      "toolbar"
+    ],
+    "requestExamples": [],
+    "safeDefaultRequestJson": "{}",
+    "callGuidance": [],
+    "requestSchemaJson": "{\r\n  \"$schema\": \"http://json-schema.org/draft-04/schema#\",\r\n  \"title\": \"ProjectHomeSetRequest\",\r\n  \"type\": \"object\",\r\n  \"description\": \"The host-validated folder, relative to the shared root with forward slashes.\",\r\n  \"additionalProperties\": false,\r\n  \"required\": [\r\n    \"path\"\r\n  ],\r\n  \"properties\": {\r\n    \"path\": {\r\n      \"type\": \"string\"\r\n    }\r\n  }\r\n}",
+    "responseSchemaJson": "{\r\n  \"$schema\": \"http://json-schema.org/draft-04/schema#\",\r\n  \"title\": \"ProjectHomeSetData\",\r\n  \"type\": \"object\",\r\n  \"description\": \"The stored pointer read back from Project Information and whether it changed.\",\r\n  \"additionalProperties\": false,\r\n  \"required\": [\r\n    \"path\",\r\n    \"changed\"\r\n  ],\r\n  \"properties\": {\r\n    \"path\": {\r\n      \"type\": \"string\"\r\n    },\r\n    \"changed\": {\r\n      \"type\": \"boolean\"\r\n    }\r\n  }\r\n}",
+    "actor": "any",
+    "subject": "Document",
+    "touches": "Metadata",
+    "effect": "ModelWrite",
+    "cardinality": "One",
+    "internal": false
+  },
+  {
     "key": "revit.apply.command.execute",
-    "displayName": "Execute Ribbon Command",
+    "displayName": "Post Ribbon Command",
     "costTier": "Mutation",
     "visibility": "EscalationVisible",
     "needs": "document",
-    "description": "Search Revit ribbon/postable commands by name and execute one by command id — the same discovery and PostCommand machinery as the command palette. Call with searchText to list candidates without executing, then commandId to post.",
+    "description": "Queue one supported built-in ribbon command by exact ID in the active Revit window. A receipt confirms that Revit accepted the post.",
     "searchTerms": [
-      "command",
-      "execute",
-      "postable",
+      "revit",
       "ribbon",
-      "palette",
-      "post",
-      "trigger"
+      "command",
+      "post"
     ],
-    "requestExamples": [
-      {
-        "name": "example",
-        "description": "Example request.",
-        "json": "{ \"searchText\": \"sheet\" }"
-      }
-    ],
+    "requestExamples": [],
     "safeDefaultRequestJson": "{}",
     "callGuidance": [],
-    "requestSchemaJson": "{\r\n  \"$schema\": \"http://json-schema.org/draft-04/schema#\",\r\n  \"title\": \"RibbonCommandExecuteRequest\",\r\n  \"type\": \"object\",\r\n  \"description\": \"Request for revit.apply.command.execute. Provide SearchText to discover commands\\n(no execution), or CommandId to post a command — the same discovery and PostCommand\\nmachinery as the command palette.\\n            \",\r\n  \"additionalProperties\": false,\r\n  \"properties\": {\r\n    \"commandId\": {\r\n      \"type\": [\r\n        \"null\",\r\n        \"string\"\r\n      ]\r\n    },\r\n    \"searchText\": {\r\n      \"type\": [\r\n        \"null\",\r\n        \"string\"\r\n      ]\r\n    },\r\n    \"maxMatches\": {\r\n      \"type\": \"integer\",\r\n      \"format\": \"int32\"\r\n    }\r\n  }\r\n}",
-    "responseSchemaJson": "{\r\n  \"$schema\": \"http://json-schema.org/draft-04/schema#\",\r\n  \"title\": \"RibbonCommandExecuteData\",\r\n  \"type\": \"object\",\r\n  \"additionalProperties\": false,\r\n  \"required\": [\r\n    \"posted\",\r\n    \"matches\"\r\n  ],\r\n  \"properties\": {\r\n    \"posted\": {\r\n      \"type\": \"boolean\"\r\n    },\r\n    \"executed\": {\r\n      \"oneOf\": [\r\n        {\r\n          \"type\": \"null\"\r\n        },\r\n        {\r\n          \"$ref\": \"#/definitions/RibbonCommandInfo\"\r\n        }\r\n      ]\r\n    },\r\n    \"matches\": {\r\n      \"type\": \"array\",\r\n      \"items\": {\r\n        \"$ref\": \"#/definitions/RibbonCommandInfo\"\r\n      }\r\n    },\r\n    \"message\": {\r\n      \"type\": [\r\n        \"null\",\r\n        \"string\"\r\n      ]\r\n    }\r\n  },\r\n  \"definitions\": {\r\n    \"RibbonCommandInfo\": {\r\n      \"type\": \"object\",\r\n      \"additionalProperties\": false,\r\n      \"required\": [\r\n        \"id\",\r\n        \"name\",\r\n        \"canExecute\"\r\n      ],\r\n      \"properties\": {\r\n        \"id\": {\r\n          \"type\": \"string\"\r\n        },\r\n        \"name\": {\r\n          \"type\": \"string\"\r\n        },\r\n        \"paths\": {\r\n          \"type\": [\r\n            \"null\",\r\n            \"string\"\r\n          ]\r\n        },\r\n        \"shortcut\": {\r\n          \"type\": [\r\n            \"null\",\r\n            \"string\"\r\n          ]\r\n        },\r\n        \"canExecute\": {\r\n          \"type\": \"boolean\"\r\n        }\r\n      }\r\n    }\r\n  }\r\n}",
+    "requestSchemaJson": "{\r\n  \"$schema\": \"http://json-schema.org/draft-04/schema#\",\r\n  \"title\": \"RibbonCommandPostRequest\",\r\n  \"type\": \"object\",\r\n  \"additionalProperties\": false,\r\n  \"required\": [\r\n    \"commandId\"\r\n  ],\r\n  \"properties\": {\r\n    \"commandId\": {\r\n      \"type\": \"string\"\r\n    }\r\n  }\r\n}",
+    "responseSchemaJson": "{\r\n  \"$schema\": \"http://json-schema.org/draft-04/schema#\",\r\n  \"title\": \"RibbonCommandPostData\",\r\n  \"type\": \"object\",\r\n  \"description\": \"Revit accepted the command into its post queue.\",\r\n  \"additionalProperties\": false,\r\n  \"required\": [\r\n    \"commandId\"\r\n  ],\r\n  \"properties\": {\r\n    \"commandId\": {\r\n      \"type\": \"string\"\r\n    }\r\n  }\r\n}",
     "actor": "any",
     "subject": "Document",
     "touches": "Metadata",
@@ -2581,6 +2598,30 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "effect": "Read",
     "cardinality": "One",
     "internal": false
+  },
+  {
+    "key": "revit.read.commands.list",
+    "displayName": "List Ribbon Commands",
+    "costTier": "Bounded",
+    "visibility": "EscalationVisible",
+    "needs": "document",
+    "description": "List supported built-in ribbon commands in the active Revit window, with current postability, shortcuts and bounded PNG icons.",
+    "searchTerms": [
+      "revit",
+      "ribbon",
+      "commands"
+    ],
+    "requestExamples": [],
+    "safeDefaultRequestJson": "{}",
+    "callGuidance": [],
+    "requestSchemaJson": "{\r\n  \"$schema\": \"http://json-schema.org/draft-04/schema#\",\r\n  \"title\": \"RibbonCommandListRequest\",\r\n  \"type\": \"object\",\r\n  \"additionalProperties\": false,\r\n  \"properties\": {\r\n    \"maxRows\": {\r\n      \"type\": \"integer\",\r\n      \"format\": \"int32\",\r\n      \"maximum\": 10000.0,\r\n      \"minimum\": 1.0\r\n    }\r\n  }\r\n}",
+    "responseSchemaJson": "{\r\n  \"$schema\": \"http://json-schema.org/draft-04/schema#\",\r\n  \"title\": \"RibbonCommandListData\",\r\n  \"type\": \"object\",\r\n  \"additionalProperties\": false,\r\n  \"required\": [\r\n    \"rows\",\r\n    \"page\"\r\n  ],\r\n  \"properties\": {\r\n    \"rows\": {\r\n      \"type\": \"array\",\r\n      \"items\": {\r\n        \"$ref\": \"#/definitions/RibbonCommandRow\"\r\n      }\r\n    },\r\n    \"page\": {\r\n      \"$ref\": \"#/definitions/RevitDataResultPage\"\r\n    }\r\n  },\r\n  \"definitions\": {\r\n    \"RibbonCommandRow\": {\r\n      \"type\": \"object\",\r\n      \"additionalProperties\": false,\r\n      \"required\": [\r\n        \"id\",\r\n        \"title\",\r\n        \"canPost\"\r\n      ],\r\n      \"properties\": {\r\n        \"id\": {\r\n          \"type\": \"string\"\r\n        },\r\n        \"title\": {\r\n          \"type\": \"string\"\r\n        },\r\n        \"path\": {\r\n          \"type\": [\r\n            \"null\",\r\n            \"string\"\r\n          ]\r\n        },\r\n        \"shortcut\": {\r\n          \"type\": [\r\n            \"null\",\r\n            \"string\"\r\n          ]\r\n        },\r\n        \"canPost\": {\r\n          \"type\": \"boolean\"\r\n        },\r\n        \"iconPngBase64\": {\r\n          \"type\": [\r\n            \"null\",\r\n            \"string\"\r\n          ]\r\n        }\r\n      }\r\n    },\r\n    \"RevitDataResultPage\": {\r\n      \"type\": \"object\",\r\n      \"additionalProperties\": false,\r\n      \"required\": [\r\n        \"totalCount\",\r\n        \"returnedCount\",\r\n        \"isTruncated\"\r\n      ],\r\n      \"properties\": {\r\n        \"totalCount\": {\r\n          \"type\": \"integer\",\r\n          \"format\": \"int32\"\r\n        },\r\n        \"returnedCount\": {\r\n          \"type\": \"integer\",\r\n          \"format\": \"int32\"\r\n        },\r\n        \"isTruncated\": {\r\n          \"type\": \"boolean\"\r\n        }\r\n      }\r\n    }\r\n  }\r\n}",
+    "actor": "any",
+    "subject": "Document",
+    "touches": "Metadata",
+    "effect": "Read",
+    "cardinality": "One",
+    "internal": true
   },
   {
     "key": "revit.resolve.family-instances",

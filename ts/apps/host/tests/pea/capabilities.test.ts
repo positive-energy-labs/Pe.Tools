@@ -11,6 +11,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
   address,
   documentRows,
+  defaultCapabilityIcon,
   familiesRouteState,
   placeSchema,
   type CapabilityCatalog,
@@ -27,6 +28,8 @@ import { nativeFixture as workFixture } from "../fans/fans-work-fixture.ts";
 import { closedFan, recordedTables } from "@pe/fans-host/tests/closed-fan.fixture";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import { commands } from "@pe/mcps/product-actions";
+import { peRoutes } from "@pe/mcps/product-catalog";
+import { canonicalDo } from "../canonical-do-fixture.mjs";
 import { fakeRuntimeHost } from "../../../../packages/mcps/tests/runtime-host-fixture.ts";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -78,6 +81,7 @@ const packages: PackageProjection[] = [
   },
 ];
 const admittedSkills = builtinPeaSkillSnapshots();
+const doPath = peRoutes["capabilities.act"].path;
 
 test("host route read joins the fans field and losses input to their real schemas", () => {
   const host = routeRegistry.fans!.host;
@@ -95,7 +99,7 @@ function catalog(routes = [familiesRouteState]): CapabilityCatalog {
   return {
     at: "2026-09-04T00:00:00.000Z",
     machine: machineFixture([{ session: "b1", documents: null }]),
-    sources: { catalog: "ok" },
+    sources: { catalog: { state: "ready" } },
     diagnostics: [],
     capabilities: buildCapabilities({
       ops,
@@ -228,6 +232,11 @@ test.each(["http", "stdio"])(
                 new Request(url, { method: req.method, headers, ...(body ? { body } : {}) }),
               ),
           );
+        if (url.pathname === doPath)
+          return withInvocationContext(
+            { caller: identity.caller, headers: { "x-pe-context": headers["x-pe-context"] ?? "" } },
+            () => act(new Request(url, { method: req.method, headers, body })),
+          );
         if (url.pathname === "/pe/capabilities")
           return Response.json({
             at: new Date().toISOString(),
@@ -320,6 +329,7 @@ test.each(["http", "stdio"])(
     const bound = backend.address();
     if (!bound || typeof bound === "string") throw Error("No fake host port");
     hostBase = fakeRuntimeHost(`http://127.0.0.1:${bound.port}`);
+    const act = canonicalDo(hostBase);
     const clients: Client[] = [];
     const peaToken = mintContext({ kind: "pea", thread: "chat" });
     try {
@@ -492,7 +502,7 @@ test("a cached catalog still reads the open documents fresh: a closed one is gon
   open = [];
   const again = await source.read();
   expect(documentRows(again)).toEqual([]);
-  expect(opsReads).toBe(1);
+  expect(opsReads).toBe(0);
 });
 
 type ExecutableTool = { execute?: (input: never, context: never) => Promise<unknown> };
@@ -533,6 +543,7 @@ test.each([false, true])(
         listed.capabilities.push({
           key,
           kind: "page",
+          icon: defaultCapabilityIcon("page"),
           title: "Todo",
           description: "",
           needs: "nothing",
@@ -543,7 +554,6 @@ test.each([false, true])(
           input: {},
           principal: ["human", "pea"],
           package: { id: "pages", path: "todo/index.html", sha256: "a".repeat(64) },
-          projection: { openUrl: "/pages/todo/" },
         });
         return Response.json(listed);
       }
@@ -599,7 +609,7 @@ test("pe_read route graphs read the real host door before releasing their public
 });
 
 test("Pea discovers the sheet plan, decodes any route's handle, and previews a complete fan", async () => {
-  fakeRuntimeHost("http://127.0.0.1:19999");
+  const act = canonicalDo(fakeRuntimeHost("http://127.0.0.1:19999"));
   const closed = closedFan(100),
     tables = recordedTables();
   const f = await workFixture(
@@ -647,6 +657,7 @@ test("Pea discovers the sheet plan, decodes any route's handle, and previews a c
       paths.push(path);
       if (path === "/pe/capabilities") return Response.json(source);
       if (path === "/ops") return Response.json({ operations: [] });
+      if (path === doPath) return act(request);
       return path.startsWith("/pe/")
         ? f.api.fetch(request)
         : f.request(request, {
@@ -985,7 +996,7 @@ test("a linked catalog route dispatches through its declared transport whatever 
     called.push(`${init?.method ?? "GET"} ${url.pathname}`);
     return Response.json({ rows: [] });
   });
-  const done = (await run(peDo, {
+  const done = (await run(peRead, {
     key: "route:reads.value",
     input: {
       read: "fans.roster",
@@ -1363,7 +1374,7 @@ test("Pea dispatches roster and sheet through the registered read door without a
   });
 });
 
-test("route:duct-systems.set-view opens and patches a Place without a mounted view", async () => {
+test("route:duct-systems.set opens and patches a Place without a mounted view", async () => {
   fakeRuntimeHost("http://127.0.0.1:9");
   const opens: unknown[] = [];
   const sets: unknown[] = [];
@@ -1393,7 +1404,7 @@ test("route:duct-systems.set-view opens and patches a Place without a mounted vi
     return servePeRoute(request, app.fetch);
   });
   const setView = (input: object) =>
-    run(peDo, { key: "route:duct-systems.set-view", input, timeoutSeconds: 30 });
+    run(peDo, { key: "route:duct-systems.set", input, timeoutSeconds: 30 });
 
   const subject = { contextRadiusFt: 15 };
   const opened = await setView(subject);
@@ -1425,7 +1436,7 @@ test("route:duct-systems.set-view opens and patches a Place without a mounted vi
 test("person-only admin routes expose no Page fields in builtin or admitted capability discovery", () => {
   for (const admitted of [
     [],
-    ["bind", "ops"].map((key) => ({ key, name: key, address: `/${key}`, fields: {} })),
+    ["ops"].map((key) => ({ key, name: key, address: `/${key}`, fields: {} })),
   ]) {
     const rows = buildCapabilities({
       ops: [],
@@ -1438,10 +1449,10 @@ test("person-only admin routes expose no Page fields in builtin or admitted capa
           return { key: data.key, title: data.name, address: data.address, fields: data.fields };
         }),
     });
-    for (const key of ["bind", "ops"]) {
+    for (const key of ["ops"]) {
       expect(rows.filter((row) => row.key.startsWith(`route:${key}.`))).toEqual([]);
     }
-    expect(rows.some((row) => row.key === "route:duct-systems.set-view")).toBe(true);
+    expect(rows.some((row) => row.key === "route:duct-systems.set")).toBe(true);
   }
 });
 
@@ -1460,7 +1471,7 @@ test("an admitted route's view rows project keys from its agent policy, never th
   });
   const view = rows.find((row) => row.key === "route:fans.view")!;
   expect(view.description).toContain("its keys (fan, viewport; settable: fan)");
-  const set = rows.find((row) => row.key === "route:fans.set-view")!;
+  const set = rows.find((row) => row.key === "route:fans.set")!;
   // An undeclared admitted field takes any JSON value, never a text encoding of one.
   expect(set.input).toHaveProperty("properties.fan");
   expect(JSON.stringify(set.input)).not.toContain("Encoded page field");
@@ -1472,7 +1483,14 @@ test("an admitted route's view rows project keys from its agent policy, never th
 });
 
 test("every document capability in the assembled catalog refuses an omitted key", async () => {
-  fakeRuntimeHost("http://127.0.0.1:9");
+  const act = canonicalDo(fakeRuntimeHost("http://127.0.0.1:9"), async (key) =>
+    key === packages[0]?.contributions[0]?.key
+      ? {
+          mode: "WriteTransaction",
+          sourceBundle: { files: [{ path: "src/Rename.cs", bytesBase64: "YQ==" }] },
+        }
+      : undefined,
+  );
   const routes = Object.values(routeRegistry).flatMap(({ host }) =>
     host.workState ? [host.workState] : [],
   );
@@ -1491,6 +1509,7 @@ test("every document capability in the assembled catalog refuses an omitted key"
     if (url.pathname === "/pe/capabilities") return Response.json(listed);
     if (url.pathname === "/ops") return Response.json({ operations: hostOpCatalog });
     if (url.pathname === "/actions" && init?.method !== "POST") return Response.json([]);
+    if (url.pathname === doPath) return act(new Request(input, init));
     reached.push(url.pathname);
     return Response.json({ error: "Unexpected execution" }, { status: 500 });
   });

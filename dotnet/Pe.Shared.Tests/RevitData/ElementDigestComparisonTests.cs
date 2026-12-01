@@ -73,7 +73,7 @@ public sealed class ElementDigestComparisonTests {
             ElementVersionDigests.Write(file, Snapshot("source", Guid.Empty, 1));
         var (admitted, root) = ElementDigestOps.Resolve(new(Path: Path.Combine(inside, "digest.json.gz")), store, null);
         Directory.Delete(inside);
-        CreateJunction(inside, outside);
+        TestJunctions.Create(inside, outside);
         try {
             Assert.That(Assert.Throws<ArgumentException>(() => ElementDigestOps.Read(admitted, root))!.Message,
                 Does.Contain("outside the approved"));
@@ -113,7 +113,7 @@ public sealed class ElementDigestComparisonTests {
         var store = Directory.CreateDirectory(Path.Combine(this._root, "store")).FullName;
         var folder = Directory.CreateDirectory(Path.Combine(store, "source")).FullName;
         var alias = Path.Combine(store, "alias");
-        if (aliasLatest) CreateJunction(alias, folder);
+        if (aliasLatest) TestJunctions.Create(alias, folder);
         var @base = Path.Combine(folder, "base.json.gz");
         var latest = Path.Combine(aliasLatest ? alias : folder, "latest.json.gz");
         using var started = new ManualResetEventSlim();
@@ -136,15 +136,6 @@ public sealed class ElementDigestComparisonTests {
         }
         Assert.That(await pair, Is.EqualTo(("after compaction", "after compaction")));
         Assert.That(readWhileCompacting, Is.False);
-    }
-
-    private static void CreateJunction(string path, string target) {
-        using var junction = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo {
-            FileName = "cmd.exe", Arguments = $"/d /c mklink /J \"{path}\" \"{target}\"",
-            UseShellExecute = false, CreateNoWindow = true
-        })!;
-        junction.WaitForExit();
-        Assert.That(junction.ExitCode, Is.Zero);
     }
 
     private static ElementVersionDigest Snapshot(string source, Guid version, params int[] ids) =>

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { scriptSourceRevision } from "@pe/host-contracts/script-revision";
 import {
   capabilityPrincipals,
+  defaultCapabilityIcon,
   nativePrincipals,
   admittedRouteEntries,
   routeAddress,
@@ -11,6 +12,8 @@ import {
   ROUTE_DIRECTORY,
   agentFields,
   parseContributionKey,
+  routeOpenKey,
+  isDoToolRoute,
   type Capability,
   type RouteStateSpec,
   type PackageProjection,
@@ -32,6 +35,7 @@ export function podCapabilities(): Capability[] {
         ([key, entry]): Capability => ({
           key: `op:${key}`,
           kind: "op",
+          icon: defaultCapabilityIcon("op"),
           title: entry.says,
           description: entry.says,
           needs: entry.needs,
@@ -48,33 +52,63 @@ export function podCapabilities(): Capability[] {
 
 /** The runtime provider for packages, skills, Pages, route Work docs and leased views. */
 export function dynamicCapabilityProvider(sources: CapabilitySources): Capability[] {
+  const admitted = sources.admittedRoutes?.() ?? [];
   return [
-    ...podCapabilities(),
     // V3: every admitted route's Work is a Pea door, builtin or Pod; a builtin registration already listed is not repeated.
     ...[
       ...sources.routes,
-      ...(sources.admittedRoutes?.() ?? []).flatMap((view) =>
+      ...admitted.flatMap((view) =>
         view.work && !sources.routes.some((spec) => spec.route === view.work!.route)
           ? [view.work]
           : [],
       ),
     ].flatMap(routeRows),
-    ...viewRoutes(sources.admittedRoutes?.() ?? []).flatMap(routeViewRows),
-    ...[
-      ...new Set([
-        ...ROUTE_DIRECTORY.map((row) => row.key),
-        ...(sources.admittedRoutes?.() ?? []).map((row) => row.key),
-      ]),
-    ]
+    ...viewRoutes(admitted).flatMap(routeViewRows),
+    ...ROUTE_DIRECTORY.filter(isDoToolRoute).map(
+      (route): Capability => ({
+        key: routeOpenKey(route.key),
+        kind: "tool",
+        icon: { glyph: route.iconKey },
+        title: route.title,
+        description: route.description,
+        needs: "nothing",
+        effect: "command",
+        mutates: false,
+        principal: ["human", "pea", "page"],
+        input: {},
+        source: "route directory",
+        rank: 1,
+      }),
+    ),
+    ...admitted
+      .filter((route) => !ROUTE_DIRECTORY.some((builtin) => builtin.key === route.key))
+      .map(
+        (route): Capability => ({
+          key: routeOpenKey(route.key),
+          kind: "tool",
+          icon: defaultCapabilityIcon("tool"),
+          title: route.title,
+          description: `Open ${route.title}.`,
+          needs: "nothing",
+          effect: "command",
+          mutates: false,
+          principal: ["human", "pea", "page"],
+          input: {},
+          source: "route registration",
+          rank: 1,
+        }),
+      ),
+    ...[...new Set([...ROUTE_DIRECTORY.map((row) => row.key), ...admitted.map((row) => row.key)])]
       .filter(
         (key) =>
           !sources.routes.some((route) => route.route === key) &&
-          !(sources.admittedRoutes?.() ?? []).some((row) => row.work?.route === key),
+          !admitted.some((row) => row.work?.route === key),
       )
       .map(
         (key): Capability => ({
           key: `route:${key}`,
           kind: "route-doc",
+          icon: defaultCapabilityIcon("route-doc"),
           title: key,
           description: `Read the current ${key} route graph, field schemas and verb input schemas from the host.`,
           needs: "nothing",
@@ -86,7 +120,7 @@ export function dynamicCapabilityProvider(sources: CapabilitySources): Capabilit
           rank: 1,
         }),
       ),
-    ...sources.packages.flatMap(packageRows),
+    ...sources.packages.flatMap((pod) => packageRows(pod, sources.scriptIcons)),
     ...sources.skills.map(skillRow),
     ...(sources.pages ?? []),
   ];
@@ -103,6 +137,7 @@ export function opRow(op: OpsCatalogEntry): Capability {
   return {
     key: `op:${op.key}`,
     kind: "op",
+    icon: defaultCapabilityIcon("op"),
     title: op.displayName ?? op.key,
     description: [op.description ?? "", ...(op.callGuidance ?? [])].filter(Boolean).join(" "),
     // [Op(Finds = ...)] is the op's search vocabulary; without it "point at" or "highlight" never reach the op.
@@ -147,8 +182,9 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
     {
       key: `route:${route}.view`,
       kind: "route-command",
+      icon: defaultCapabilityIcon("route-command"),
       title: `${title} visible view`,
-      description: `Read the ${title} page associated with this conversation in the person's browser: its keys (${keys.join(", ")}; settable: ${sets.join(", ")}) with their current values, the identity of what is shown, and the facts it derives. ${policy} Needs a window showing it; ${`route:${route}.set-view`} needs none. If two panes are open, pass an instance from the ambiguity result. No Revit read.`,
+      description: `Read the ${title} page associated with this conversation in the person's browser: its keys (${keys.join(", ")}; settable: ${sets.join(", ")}) with their current values, the identity of what is shown, and the facts it derives. ${policy} Needs a window showing it; ${`route:${route}.set`} needs none. If two panes are open, pass an instance from the ambiguity result. No Revit read.`,
       finds: [lower, "visible", "page", ...finds],
       needs: "nothing",
       effect: "query",
@@ -159,8 +195,9 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
       rank: 2,
     },
     {
-      key: `route:${route}.set-view`,
+      key: `route:${route}.set`,
       kind: "route-command",
+      icon: defaultCapabilityIcon("route-command"),
       title: `Set ${title} visible view`,
       description: `${policy} Opens or changes this tool's Place on a document in Pe itself; no browser window is needed, and a window showing this conversation draws the result. Omit place to open the tool on documentKey's document with the keys you pass: the newest Place there already holding them, else a new one seeded with them (a Place someone else is using is never changed this way). Pass place (from an earlier answer) to change that Place. With facing (tutorial or settings) a window shows the tool's Tutorial or its settings in front of it; facing alone sets nothing. Pass a nonempty subset of ${sets.join(", ")}${words ? ` or ${Object.keys(words.shape).join(", ")}` : ""}. The answer is Pe's saved Place, or why it was refused.`,
       finds: [lower, "filter", "visible", "page", ...finds],
@@ -190,6 +227,7 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
   const read: Capability = {
     key: `route:${spec.route}`,
     kind: "route-doc",
+    icon: defaultCapabilityIcon("route-doc"),
     title: spec.title,
     description: `Read the ${spec.title} document you co-edit with the user: current doc, revision, handle and host route graph with real field and verb input schemas. Pass input {schema: true} only when you need its JSON Schema. ${spec.description} ${scopeHint}`,
     needs,
@@ -203,6 +241,7 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
   const edit: Capability = {
     key: `route:${spec.route}.edit`,
     kind: "route-doc",
+    icon: defaultCapabilityIcon("route-doc"),
     title: `${spec.title}: edit`,
     description: `Edit shared Work with expectedRevision from the read. Each cell holds one staged edit; either author may replace it and the last writer wins, shown with its author. Attribution and host evidence are host-owned. Omit value to delete an authored key. To take back your own edit, use route:${spec.route}.history, never a null or cleared value. ${spec.finds?.join(" ") ?? ""} ${scopeHint}`,
     finds: spec.finds ? [...spec.finds] : undefined,
@@ -224,6 +263,7 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
   const history: Capability = {
     key: `route:${spec.route}.history`,
     kind: "route-doc",
+    icon: defaultCapabilityIcon("route-doc"),
     title: `${spec.title}: undo or redo`,
     description: `Undo or redo your own last step through the host Timeline, the door the user's Undo uses for theirs: undo restores what your step changed (no null placeholders) as one new revision, and redo puts it back. It never takes the user's step. Refuses, writing nothing, when a Revit write already consumed the step, when its values changed elsewhere, or when you have no step left. ${scopeHint}`,
     finds: ["undo", "redo", "revert", "take back", "roll back edit"],
@@ -241,10 +281,16 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
   return [read, edit, history];
 }
 
-function packageRows(pod: PackageProjection): Capability[] {
+function packageRows(
+  pod: PackageProjection,
+  icons: CapabilitySources["scriptIcons"],
+): Capability[] {
   if (pod.diagnostics.some((d) => d.severity === "error")) return [];
   return pod.contributions
-    .filter((c) => parseContributionKey(c.key)?.kind !== "skill")
+    .filter((c) => {
+      const kind = parseContributionKey(c.key)?.kind;
+      return kind === "script" || kind === "member";
+    })
     .map((entry) => {
       const reference = parseContributionKey(entry.key)!;
       const member = pod.members.find((m) => m.path === entry.sourcePath)!;
@@ -253,6 +299,7 @@ function packageRows(pod: PackageProjection): Capability[] {
       return {
         key: entry.key,
         kind: reference.kind,
+        icon: icons?.get(entry.key) ?? defaultCapabilityIcon(reference.kind),
         title: entry.title,
         description:
           entry.description ||
@@ -288,10 +335,6 @@ const podInputSchema = z.toJSONSchema(
       .record(z.string(), z.unknown())
       .optional()
       .describe('What the script reads with Arg<T>("name"): one JSON object, at most 256 KiB.'),
-    permissionMode: z
-      .enum(["ReadOnly", "WriteTransaction", "NoTransaction"])
-      .optional()
-      .describe("Defaults to the row's mode when pod.json declares one, else ReadOnly."),
     timeoutSeconds: z.number().int().min(1).max(3600).optional(),
   }),
 ) as Record<string, unknown>;
@@ -300,6 +343,7 @@ function skillRow(skill: SkillSnapshot): Capability {
   return {
     key: skill.key,
     kind: "skill",
+    icon: defaultCapabilityIcon("skill"),
     title: skill.name,
     description: /^description:\s*(.+)$/m.exec(skill.content)?.[1]?.trim() ?? "",
     needs: "nothing",

@@ -43,6 +43,7 @@ function fixtureHost(sessions: unknown[]) {
   const base = fakeRuntimeHost("http://127.0.0.1:9");
   vi.stubEnv("PE_CONTEXT", "test-context");
   const admitted: Record<string, unknown>[] = [];
+  const acts: unknown[] = [];
   const opsHeaders: Headers[] = [];
   vi.stubGlobal("fetch", async (input: Request | string | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(String(input), init);
@@ -52,6 +53,10 @@ function fixtureHost(sessions: unknown[]) {
       return Response.json({ operations: [operation], bridgeSessionId: "s" });
     }
     if (url.pathname === "/call") return Response.json({ sessions });
+    if (url.pathname === "/pe/do") {
+      acts.push(await request.json());
+      return Response.json({ kind: "executed", result: { kind: "immediate", data: null } });
+    }
     if (url.pathname === "/actions" && request.method === "POST") {
       const body = (await request.json()) as Record<string, unknown>;
       admitted.push(body);
@@ -75,6 +80,7 @@ function fixtureHost(sessions: unknown[]) {
   const host = commands.hostCommand();
   return {
     admitted,
+    acts,
     opsHeaders,
     script,
     execute: (...extra: string[]) =>
@@ -90,13 +96,19 @@ function fixtureHost(sessions: unknown[]) {
 
 // Mutants: submit the open reference without key and fence; take the first of two rows with one key;
 // submit a row that has no fence yet. Each must fail through the CLI command, not a resolver helper.
-test("pea script execute and host call submit the key's exact act: key and fence", async () => {
+test("script execute submits an exact opening and host call sends the canonical address to Do", async () => {
   const host = fixtureHost([row("s")]);
   await host.execute("--document-key", key);
   await host.call("--document-key", key, "--request", '{"scriptContent":"WriteLine(1);"}');
-  expect(host.admitted).toHaveLength(2);
-  for (const admission of host.admitted)
-    expect(admission.target).toEqual({ kind: "document", key, fence });
+  expect(host.admitted).toHaveLength(1);
+  expect(host.admitted[0]?.target).toEqual({ kind: "document", key, fence });
+  expect(host.acts).toEqual([
+    {
+      key: "op:scripting.execute",
+      input: { scriptContent: "WriteLine(1);" },
+      target: { kind: "document", key },
+    },
+  ]);
   // The address on the wire is the key alone, never a session or open id.
   for (const headers of host.opsHeaders) {
     expect(headers.get("x-pe-document-key")).toBe(encodeURIComponent(key));

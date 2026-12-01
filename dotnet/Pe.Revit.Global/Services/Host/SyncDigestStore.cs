@@ -3,6 +3,7 @@ using Autodesk.Revit.DB.Events;
 using Newtonsoft.Json;
 using Pe.Revit.DocumentData.Versions;
 using Pe.Revit.Loader.Documents;
+using Pe.Shared.Product;
 using Pe.Shared.RevitData;
 using Pe.Shared.StorageRuntime;
 using Serilog;
@@ -278,16 +279,16 @@ public static class SyncDigestStore {
 
     /// <summary>Read store checkpoints under the writers' directory locks, including paths naming base and latest directly.</summary>
     internal static (T Before, T After) ReadPair<T>(string before, string after, string storeRoot, Func<string, T> read) {
-        var prefix = DigestPaths.DirectoryPrefix(Path.GetFullPath(storeRoot));
+        var prefix = FinalPaths.DirectoryPrefix(Path.GetFullPath(storeRoot));
         var inputs = new[] { before, after }
             .Where(path => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             .Select(path => Path.GetDirectoryName(path)!)
             .ToArray();
         if (inputs.Length == 0) return (read(before), read(after));
 
-        var root = DigestPaths.FinalDirectory(storeRoot);
-        var finalPrefix = DigestPaths.DirectoryPrefix(root);
-        var directories = inputs.Select(DigestPaths.FinalDirectory)
+        var root = FinalPaths.FinalDirectory(storeRoot);
+        var finalPrefix = FinalPaths.DirectoryPrefix(root);
+        var directories = inputs.Select(FinalPaths.FinalDirectory)
             .Distinct(StringComparer.Ordinal)
             .OrderBy(path => path, StringComparer.Ordinal)
             .ToArray();

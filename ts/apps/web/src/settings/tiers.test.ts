@@ -44,10 +44,9 @@ beforeEach(() => {
   drive = mkdtempSync(join(tmpdir(), "pe-drive-"));
   firm = join(drive, "04 PE Software Files", "Pe.Tools");
   project = join(drive, ...pointer.split("/"), "Pe.Tools");
-  // The firm home needs only its folder; only the project home proves itself with a marker.
+  // Each home needs only its folder; the project home is the folder the pointer names (ADR 0064).
   mkdirSync(firm, { recursive: true });
   mkdirSync(project, { recursive: true });
-  writeFileSync(join(project, "pe-home.json"), JSON.stringify({ tier: "project" }));
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", user);
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
 });
@@ -272,7 +271,7 @@ test("FS steps 1, 2, 6 and 7: the sheet's tier label is the home the host served
   // Step 7: the named firm folder is absent, so neither it nor the relative project home is served.
   rmSync(firm, { recursive: true });
   expect(existsSync(firm)).toBe(false);
-  expect(existsSync(join(project, "pe-home.json"))).toBe(true);
+  expect(existsSync(project)).toBe(true);
   at = await sheet();
   const labels = JSON.stringify(
     [at.cell("terminalDropInWg"), at.cell("velocitySupplyFpm"), at.criteria, at.terminalDrop].map(
@@ -509,17 +508,17 @@ test("all eight criteria display the engine defaults when the firm folder is gon
 });
 
 // Mutant H5-marker-blame: skip the shared-drive-root absence branch.
-test("a present project marker is not blamed when the firm home cannot anchor its relative pointer", () => {
+test("a present project folder is not blamed when the firm home cannot anchor its relative pointer", () => {
   rmSync(firm, { recursive: true });
   expect(existsSync(firm)).toBe(false);
-  expect(existsSync(join(project, "pe-home.json"))).toBe(true);
+  expect(existsSync(project)).toBe(true);
   const reason = readSettingTiers("ducts", pointer).find(
     (read) => read.tier === "project",
   )!.notFound!;
   expect(reason).toContain(pointer);
   expect(reason).toContain("relative to the shared drive root");
   expect(reason).toContain("no firm home");
-  expect(reason).not.toContain("no folder with");
+  expect(reason).not.toContain("no such project folder");
 });
 
 test("the write door refuses an unknown parameter slot", () => {

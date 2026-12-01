@@ -182,11 +182,16 @@ export const OPAQUE_ORIGIN = "null";
  * own requests (real-browser probe, 2026-11-30), so a Page cannot be named by either. The host mints
  * one record per served Page document and writes its token into that document alone; every request
  * the Page then makes carries it (`PAGE_LOAD_HEADER`, or `PAGE_LOAD_QUERY` on an event stream). The
- * record is a plain value so a later shell can add what it knows of the serving request.
+ * record also carries the identity of the native view when Revit made the document request.
  */
 export type PageLoad = {
   readonly page: string;
   readonly target: DocumentKey | null;
+  readonly view: {
+    readonly id: string;
+    readonly surface: "revit-strip";
+    readonly session: string;
+  } | null;
   readonly issuedAt: number;
   readonly lifetimeMs: number;
 };
@@ -196,13 +201,21 @@ export const PAGE_LOAD_QUERY = "pe-page-load";
 const PAGE_LOAD_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const pageLoads = new Map<string, PageLoad>();
 /** Mint the load of one served Page document; its token goes into that document only. */
-export function mintPageLoad(page: string, target: DocumentKey | null, now = Date.now()) {
-  for (const [token, load] of pageLoads)
-    if (now - load.issuedAt > load.lifetimeMs) pageLoads.delete(token);
+export function mintPageLoad(
+  page: string,
+  target: DocumentKey | null,
+  now = Date.now(),
+  view: PageLoad["view"] = null,
+) {
+  for (const [token, load] of pageLoads) {
+    if (now - load.issuedAt <= load.lifetimeMs) continue;
+    pageLoads.delete(token);
+  }
   const token = randomBytes(24).toString("base64url");
-  pageLoads.set(token, { page, target, issuedAt: now, lifetimeMs: PAGE_LOAD_LIFETIME_MS });
+  pageLoads.set(token, { page, target, view, issuedAt: now, lifetimeMs: PAGE_LOAD_LIFETIME_MS });
   return token;
 }
+
 /** The live load a token names, or null. */
 export function pageLoadOf(token: string | undefined, now = Date.now()): PageLoad | null {
   const load = token ? pageLoads.get(token) : undefined;
@@ -262,7 +275,11 @@ export function callerOf(
           caller: {
             kind: "page",
             page: load.page,
-            load: { document: load.target, expiresAt: load.issuedAt + load.lifetimeMs },
+            load: {
+              document: load.target,
+              expiresAt: load.issuedAt + load.lifetimeMs,
+              ...(load.view && { view: load.view }),
+            },
           },
         }
       : anonymous;
@@ -607,7 +624,9 @@ export function admitCrossing(
  * request. Only a caller minted here may cross; a page's own browser request to
  * `/actions` (a Referer-minted `page`) is `page.use-page-door`.
  */
-const pageDoors = new WeakMap<Caller, string>();
+const pageDoors = new WeakMap<Caller, { door: string; catalogSession?: string }>();
+
+export const pageCatalogSession = (caller: Caller) => pageDoors.get(caller)?.catalogSession;
 
 /** An action owns a distinct weak capability; retiring its request still revokes direct reads. */
 export function retainActionCaller(caller: Caller): Caller {
@@ -618,11 +637,11 @@ export function retainActionCaller(caller: Caller): Caller {
   return retained;
 }
 
-export function mintPageDoor(page: string, door: string) {
+export function mintPageDoor(page: string, door: string, catalogSession?: string) {
   const caller: Caller = { kind: "page", page };
   const token = randomBytes(24).toString("base64url");
   contexts.set(token, caller);
-  pageDoors.set(caller, door);
+  pageDoors.set(caller, { door, catalogSession });
   return {
     token,
     retire: () => {

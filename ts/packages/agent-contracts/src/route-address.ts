@@ -302,9 +302,9 @@ function build(route: RouteKey) {
     read,
     pageOf: (values: Readonly<Record<string, unknown>>) =>
       Object.fromEntries(
-        urlKeys.map((key) => {
-          const parsed = fields[key]!.schema.safeParse(values[key]);
-          return [key, parsed.success ? parsed.data : initial(key)];
+        Object.entries(fields).map(([key, field]) => {
+          const parsed = field.schema.safeParse(values[key]);
+          return [key, parsed.success ? parsed.data : field.schema.parse(undefined)];
         }),
       ),
     write: (page: Page) =>

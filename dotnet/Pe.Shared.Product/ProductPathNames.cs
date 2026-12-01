@@ -15,8 +15,6 @@ public static class ProductPathNames {
     public const string SettingsDirectoryName = "settings";
     public const string AssetsDirectoryName = "assets";
     public const string GlobalDirectoryName = "Global";
-    /// <summary>The marker that proves a folder is a project home; its one field is <c>tier</c>.</summary>
-    public const string HomeMarkerFileName = "pe-home.json";
     /// <summary>A home's <c>Settings\&lt;owner&gt;.json</c> folder. A pod's own members folder is <see cref="SettingsDirectoryName" />.</summary>
     public const string HomeSettingsDirectoryName = "Settings";
     public const string KeysFileName = "keys.json";

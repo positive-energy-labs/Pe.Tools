@@ -9,6 +9,7 @@ import { z } from "zod";
 import {
   capabilityKindSchema,
   capabilityPrincipals,
+  defaultCapabilityIcon,
   type Capability,
   type CapabilityRecent,
 } from "./capability.ts";
@@ -63,6 +64,7 @@ export function documentRows(catalog: { machine: MentionMachine }): Capability[]
       rows.set(doc.key, {
         key: doc.key,
         kind: "document",
+        icon: defaultCapabilityIcon("document"),
         title: doc.title,
         finds: [doc.address ?? "", doc.isFamilyDocument ? "family" : "project"].filter(Boolean),
         description: doc.isFamilyDocument
@@ -178,6 +180,7 @@ export function recentRows(catalog: {
       .map((recent) => ({
         key: recentKey(recent),
         kind: "recent" as const,
+        icon: defaultCapabilityIcon("recent"),
         title: recent.title,
         // A local key already carries the path, so its words count once; a cloud key is guids, so its
         // decoded project and model names are the search words. Open documents then win the tie on rank.
@@ -254,7 +257,6 @@ export function mentionOf(
       ...(row.package
         ? { packageId: row.package.id, sourcePath: row.package.path, sha256: row.package.sha256 }
         : {}),
-      ...(row.projection?.openUrl ? { openUrl: row.projection.openUrl } : {}),
     },
   };
 }

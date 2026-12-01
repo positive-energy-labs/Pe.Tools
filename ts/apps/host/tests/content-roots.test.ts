@@ -1,3 +1,4 @@
+import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import * as filesystem from "node:fs";
@@ -67,40 +68,12 @@ test("an unanswered Documents lookup keeps health and bridge up, refuses Pages, 
   vi.spyOn(paths, "resolveHomes")
     .mockImplementationOnce(() => new Promise(() => {}))
     .mockResolvedValue(snapshot(root));
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  const started = performance.now();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   const host = await bootHost({ productHome: null });
   let socket: WebSocket | undefined;
   try {
     expect((await fetch(`${host.base}/host/status`)).status).toBe(200);
-    const startupSchedulingMarginMs = 750;
-    expect(performance.now() - started).toBeLessThan(
-      contentRootsResolveTimeoutMs + startupSchedulingMarginMs,
-    );
     expect((await fetch(`${host.base}/host/install`)).status).toBe(200);
-    const pages = await fetch(`${host.base}/pages`);
-    expect(pages.status).toBe(503);
-    expect(await pages.json()).toMatchObject({
-      code: "pod.home-unavailable",
-      message: expect.stringContaining("Settings › Host › Content homes"),
-    });
-    await expect(listPackages()).rejects.toMatchObject({
-      code: "pod.home-unavailable",
-      status: 503,
-    });
-    const exportStarted = performance.now();
-    await expect(
-      exportPod({ pod: "missing", archivePath: join(root, "missing.zip") }),
-    ).rejects.toMatchObject({
-      code: "pod.home-unavailable",
-      status: 503,
-      message: expect.stringContaining("Settings › Host › Content homes"),
-    });
-    expect(performance.now() - exportStarted).toBeLessThan(
-      contentRootsResolveTimeoutMs + startupSchedulingMarginMs,
-    );
-    expect(() => productPodsRootPath()).toThrow("Settings › Host › Content homes");
-    expect(paths.userRoot).not.toHaveBeenCalled();
     socket = new WebSocket(
       `${host.base.replace("http:", "ws:")}${BRIDGE_PATH}?${HOST_RUNTIME_SERVICE_QUERY}=${hostOwnership.serviceName}`,
     );
@@ -118,6 +91,7 @@ test("an unanswered Documents lookup keeps health and bridge up, refuses Pages, 
         kind: "Registration",
         registration: {
           contractVersion: BRIDGE_CONTRACT_VERSION,
+          hostContractVersion: HOST_CONTRACT_VERSION,
           processId: 42,
           processStartUtcUnixMs: 1000,
           ...ownedSession,
@@ -136,6 +110,22 @@ test("an unanswered Documents lookup keeps health and bridge up, refuses Pages, 
       }),
     );
     expect(await ack).toMatchObject({ registrationAck: { accepted: true } });
+    expect(paths.resolveHomes).toHaveBeenCalledTimes(1);
+    expect(contentRootsUnavailable()).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(contentRootsResolveTimeoutMs);
+    expect(contentRootsUnavailable()).toBe(true);
+    const pages = await fetch(`${host.base}/pages`);
+    expect(pages.status).toBe(503);
+    expect(await pages.json()).toMatchObject({
+      code: "pod.home-unavailable",
+      message: expect.stringContaining("Settings › Host › Content homes"),
+    });
+    await expect(listPackages()).rejects.toMatchObject({
+      code: "pod.home-unavailable",
+      status: 503,
+    });
+    expect(paths.userRoot).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(contentRootsRefreshMs);
     expect((await fetch(`${host.base}/pages`)).status).toBe(200);
   } finally {
@@ -406,10 +396,9 @@ test("a timed-out refresh is retired for one working replacement and cannot late
   }
 });
 
-test("a known firm refresh checks its folder without reading markers or listing directories", async () => {
+test("a known firm refresh checks its folder without reading files or listing directories", async () => {
   const { root, firm } = await rootsFixture();
   await mkdir(firm);
-  await writeFile(join(firm, "pe-home.json"), '{"tier":"firm"}');
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
   const access = vi.spyOn(asyncFilesystem, "access"),
     list = vi.spyOn(asyncFilesystem, "readdir");
@@ -417,9 +406,7 @@ test("a known firm refresh checks its folder without reading markers or listing 
   expect((await paths.resolveHomes([])).get("")).toEqual(snapshot(root, firm).get(""));
   expect(access).not.toHaveBeenCalled();
   expect(list).not.toHaveBeenCalled();
-  expect(
-    read.mock.calls.filter(([path]) => String(path) === join(firm, "pe-home.json")),
-  ).toHaveLength(0);
+  expect(read).not.toHaveBeenCalled();
 });
 
 test("Page, lifecycle and omitted-roots requests use one async snapshot and never call the sync resolver", async () => {
@@ -468,7 +455,6 @@ test("one 30 second background resolution picks up a late firm home for both Pod
     await owner.ready;
     expect(productPodsRoots()).toEqual([join(root, "Pods")]);
     await mkdir(firm);
-    await writeFile(join(firm, "pe-home.json"), '{"tier":"firm"}');
     await vi.advanceTimersByTimeAsync(contentRootsRefreshMs - 1);
     expect(productPagesRoots()).toEqual([join(root, "Pages")]);
     expect(resolve).toHaveBeenCalledOnce();

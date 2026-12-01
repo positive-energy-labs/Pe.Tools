@@ -37,7 +37,7 @@ type Frame = (ReadingFrame & { stale?: boolean }) | { kind: "stale"; key: string
 type Source = Pick<EventSource, "onopen" | "onmessage" | "onerror" | "close">;
 
 /** How long a fresh connection may stay silent with keys unanswered; past it the connection is dead. */
-const READING_DEADLINE_MS = 30_000;
+export const READING_DEADLINE_MS = 30_000;
 /** A visible tab should be able to re-admit its readings as soon as its host is back. */
 const VISIBLE_RECONNECT_CEILING_MS = 2_000;
 /**

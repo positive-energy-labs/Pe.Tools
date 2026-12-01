@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en" data-pe>
+<meta charset="utf-8">
+<title>Quick command</title>
+<meta name="description" content="Type a few letters of a Revit command; matches drop down as you type. Arrow keys pick one, Enter runs it, Escape goes back to the drawing. Fits a toolbar strip.">
+<link rel="stylesheet" href="/pages/pe.css">
+<script src="/pages/pe.js"></script>
+<style>
+  /* The input fits the 68px strip; the matches are a native popover below it, which Revit shows over the canvas. */
+  html, body { height: 100%; max-height: 68px; overflow: hidden; }
+  body { display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; gap: 2px; padding: 0 6px; box-sizing: border-box; }
+  #cmd { anchor-name: --cmd; }
+  #drop {
+    position-anchor: --cmd; inset: auto; top: anchor(bottom); left: anchor(left); width: anchor-size(width);
+    box-sizing: border-box; margin: 2px 0 0; padding: 2px;
+    background: var(--pe-page); color: var(--pe-ink); border: 1px solid var(--pe-line); border-radius: var(--radius, 4px);
+  }
+  #matches { display: grid; gap: 1px; }
+  /* The highlighted row's whole refusal: the row itself clips it. */
+  #detail { padding: 2px 6px; white-space: normal; overflow-wrap: anywhere; }
+  #detail:empty { display: none; }
+  #matches > pe-do > span:nth-child(2) { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #matches .pe-do-status { flex: 0 1 auto; min-width: 0; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; align-self: center; }
+  #matches .pe-do-status:empty { display: none; }
+  /* Always one line tall, so a note appearing never moves the box (or the list anchored to it). */
+  #why { min-height: 1lh; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>
+<input id="cmd" data-pe-focus type="search" role="combobox" aria-label="Command" aria-controls="matches"
+  aria-expanded="false" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Command">
+<div id="drop" popover="manual">
+  <div id="matches" role="listbox" aria-label="Matching commands"></div>
+  <div id="detail" class="mute" aria-hidden="true"></div>
+</div>
+<output id="why" class="mute" aria-live="polite"></output>
+<script>
+  const input = document.getElementById("cmd");
+  const drop = document.getElementById("drop");
+  const list = document.getElementById("matches");
+  const detail = document.getElementById("detail"); // visual only: each option already describes its refusal
+  const why = document.getElementById("why");
+
+  /*
+   * One state, changed only by on(event):
+   *   words: the query, compared by value (the normalized words; the Page's document is fixed by its address)
+   *   asked: the newest search (its sequence number)   answer: { asked, rows, sources, note }, the newest received
+   *   highlight: a command key                          held: the query an Enter waits for (null = none)
+   * Enter runs the highlighted match of the newest search's answer. While that answer is pending, Enter is held and
+   * runs when it arrives, unless blur, Escape, IME composition, another keystroke or other words come first. An answer to an older search changes nothing. The list closes when the box loses
+   * focus, so a list that is off screen has no keyboard to choose from it. A catalog change searches again for the
+   * same query while the box has the keyboard: a new answer, not a new query, so a held Enter waits for it.
+   * Each run is its <pe-do>'s own. The page keeps the query it pressed for with the run's handle; a success clears
+   * the line only if the query is still that one, by value.
+   */
+  let state = {
+    words: "", asked: 0, answer: { asked: 0, rows: [], sources: {}, note: "" }, highlight: null,
+    held: null,
+  };
+  const query = (s) => s.words;
+  // Whether the box has the keyboard. Asked of the box's own document: a run can settle after the Page has gone.
+  const focused = () => input.ownerDocument.activeElement === input && input.ownerDocument.hasFocus();
+  // The row's current availability (design rule 5): "unknown" is not available either.
+  const available = (row) => !!row && (!row.availability || row.availability.state === "available");
+  const answered = (s) => s.answer.asked === s.asked;
+  const cleared = (s, words = s.words) => {
+    const asked = s.asked + 1;
+    return { ...s, words, asked, answer: { asked, rows: [], sources: {}, note: "" }, highlight: null, held: null };
+  };
+  const search = (s) => [s, [{ search: s.asked, words: s.words }]];
+  // Searches the words afresh, dropping a held Enter. The catalog ignores one-letter words.
+  const ask = (s, words) =>
+    words.length < 2 ? [cleared(s, words), []] : search({ ...s, words, asked: s.asked + 1, held: null });
+  const reduce = (s, e) => {
+    switch (e.type) {
+      case "input": // a keystroke: same words (a trailing space) are the same query, but the Enter is dropped
+      case "focus": // coming back asks again, even with older matches on screen
+        return ask(s, e.words);
+      case "catalog": // the catalog changed: a new answer to the same query, which a held Enter waits for
+        return e.focused && s.words.length >= 2 ? search({ ...s, asked: s.asked + 1 }) : [s, []];
+      case "answer": {
+        if (e.asked !== s.asked) return [s, []];
+        const kept = e.rows.some((row) => row.key === s.highlight);
+        const highlight = kept ? s.highlight : (e.rows.find(available)?.key ?? null);
+        const answer = { asked: e.asked, rows: e.rows, sources: e.sources, note: e.note };
+        const next = { ...s, answer, highlight, held: null };
+        return s.held === query(s) && highlight ? [next, [{ press: highlight }]] : [next, []];
+      }
+      case "key": // any other keystroke, which keeps its own action (a caret move, a composing IME)
+        return s.held ? [{ ...s, held: null }, []] : [s, []];
+      case "move": {
+        const { rows } = s.answer;
+        if (!rows.length) return [{ ...s, held: null }, []];
+        const at = rows.findIndex((row) => row.key === s.highlight);
+        const next = at < 0 ? (e.by > 0 ? 0 : rows.length - 1) : (at + e.by + rows.length) % rows.length;
+        return [{ ...s, highlight: rows[next].key, held: null }, []];
+      }
+      case "enter":
+        if (answered(s)) return s.highlight ? [s, [{ press: s.highlight }]] : [s, []];
+        return s.words.length >= 2 ? [{ ...s, held: query(s) }, []] : [s, []];
+      case "click":
+        return answered(s) ? [{ ...s, highlight: e.key }, [{ press: e.key }]] : [s, []];
+      case "blur":
+        return [cleared(s), []];
+      case "escape":
+        return [cleared(s, ""), [{ clear: true }]];
+      case "succeeded":
+        return e.query === query(s) ? [cleared(s, ""), [{ clear: true }, { focusReturn: true }]] : [s, []];
+      default:
+        return [s, []];
+    }
+  };
+
+  const option = (key) => [...list.children].find((el) => el.getAttribute("key") === key);
+  const SOURCES = [["packages", "Pods"], ["pages", "Pages"], ["catalog", "Operations"], ["Revit commands", "Revit commands"]];
+  // The status lines, from the latest accepted answer: a catalog source not answering (its reason, such as "Checking
+  // Pages again."), else the answer's own note; and the highlighted row's whole refusal.
+  const renderStatus = (s) => {
+    const { sources, note } = s.answer;
+    const unknown = SOURCES.flatMap(([name, title]) =>
+      sources[name]?.state === "unknown" ? [`${title}: ${sources[name].reason}`] : []);
+    why.value = why.title = unknown.join(" | ") || note;
+    const off = s.answer.rows.find((row) => row.key === s.highlight)?.availability;
+    detail.textContent = off && off.state !== "available"
+      ? (off.reason ?? (off.state === "unknown" ? "Availability unknown" : "Unavailable"))
+      : "";
+  };
+  let made = 0;
+  // Each match is the shared <pe-do> as an option, handed its row from the answer: title, icon, availability,
+  // refusal and receipt are the catalog's own, with no read per row. A match still in the answer keeps its element,
+  // connected (a removed element forgets its row and its receipt), so typing updates the list in place.
+  const render = () => {
+    const s = state;
+    const { rows } = s.answer;
+    const kept = new Map([...list.children].map((el) => [el.getAttribute("key"), el]));
+    const options = rows.map((row) => {
+      let el = kept.get(row.key);
+      kept.delete(row.key);
+      if (!el) {
+        el = Object.assign(document.createElement("pe-do"), { id: `match-${++made}` });
+        el.setAttribute("presentation", "option");
+        el.setAttribute("key", row.key);
+      }
+      return el;
+    });
+    for (const gone of kept.values()) gone.remove();
+    options.forEach((el, n) => {
+      const at = list.children[n] ?? null;
+      if (el === at) return;
+      if (el.isConnected && list.moveBefore) list.moveBefore(el, at);
+      else list.insertBefore(el, at);
+    });
+    rows.forEach((row, n) => (options[n].row = row));
+    for (const el of options) el.setAttribute("aria-selected", String(el.getAttribute("key") === s.highlight));
+    const highlighted = s.highlight && option(s.highlight);
+    if (highlighted) input.setAttribute("aria-activedescendant", highlighted.id);
+    else input.removeAttribute("aria-activedescendant");
+    if (answered(s)) list.removeAttribute("aria-busy");
+    else list.setAttribute("aria-busy", "true");
+    input.setAttribute("aria-expanded", String(rows.length > 0));
+    renderStatus(s);
+    drop.togglePopover(rows.length > 0);
+  };
+  const effect = (fx) => {
+    if (fx.search)
+      pe.find(fx.words, { actions: true }).then(
+        ({ capabilities, sources = {} }) => on({
+          type: "answer", asked: fx.search, rows: capabilities.slice(0, 8), sources,
+          note: capabilities.length ? "" : `No command matches “${fx.words}”`,
+        }),
+        (error) => on({ type: "answer", asked: fx.search, rows: [], sources: {}, note: error.message }),
+      );
+    if (fx.press) {
+      // The run's own handle settles it, even after a refresh took its option out of the list.
+      const pressedFor = query(state);
+      option(fx.press)?.press()?.settled.then(({ state: outcome }) => {
+        if (outcome === "succeeded") on({ type: "succeeded", query: pressedFor });
+      });
+    }
+    if (fx.clear) input.value = "";
+    if (fx.focusReturn && focused()) pe.focusReturn(); // only a box that still has the keyboard hands it back
+  };
+  function on(event) {
+    const [next, effects] = reduce(state, event);
+    if (next === state && !effects.length) return;
+    state = next;
+    render();
+    effects.forEach(effect);
+  }
+
+  input.addEventListener("input", () => on({ type: "input", words: input.value.trim() }));
+  input.addEventListener("focus", () => on({ type: "focus", words: input.value.trim() }));
+  input.addEventListener("blur", () => on({ type: "blur" }));
+  // Only a box with the keyboard searches again: a background refresh must not reopen a blurred Page's list.
+  const unfollow = pe.followCatalog(() => on({ type: "catalog", focused: focused() }));
+  window.addEventListener("pagehide", unfollow, { once: true });
+  input.addEventListener("keydown", (event) => {
+    if (event.isComposing || event.keyCode === 229) on({ type: "key" }); // the IME's key, Enter included
+    else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      on({ type: "move", by: event.key === "ArrowDown" ? 1 : -1 });
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      on({ type: "enter" });
+    } else if (event.key === "Escape") on({ type: "escape" }); // not prevented: pe.js returns the keyboard to the drawing
+    else on({ type: "key" });
+  });
+  // Choosing with the pointer keeps the keyboard in the box (so it is not a blur) and takes the same path as Enter.
+  list.addEventListener("mousedown", (event) => event.preventDefault());
+  list.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const el = event.target.closest?.("pe-do");
+    if (el) on({ type: "click", key: el.getAttribute("key") });
+  }, true);
+</script>

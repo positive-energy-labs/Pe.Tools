@@ -13,7 +13,7 @@ import { projectRouteRead } from "../../src/reads/routes.ts";
 const catalog = () => ({
   at: "2026-11-16T00:00:00Z",
   machine: machineFixture([{ session: "b1", documents: null }]),
-  sources: { catalog: "ok" },
+  sources: { catalog: { state: "ready" } },
   diagnostics: [],
   capabilities: buildCapabilities({
     ops: [],
