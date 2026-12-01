@@ -343,7 +343,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           lane.engine === "codex" ? "codex" : "claudeAgent",
         )
         .pipe(
-          Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "read", cause })),
+          Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "update", cause })),
         );
       return project(yield* settings);
     }
@@ -459,7 +459,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
         mutate(act).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
-              if (act.instanceId) port?.forgetSend?.(act.instanceId);
+              if (act.instanceId && act.kind !== "check-again") port?.forgetSend?.(act.instanceId);
             }),
           ),
         ),

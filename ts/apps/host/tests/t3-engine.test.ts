@@ -2108,11 +2108,11 @@ effectTest(
           expect(view.items).toContainEqual(
             expect.objectContaining({
               kind: "notice",
-              text: expect.stringContaining("Credit balance is too low"),
+              text: expect.stringContaining("Quota exceeded"),
             }),
           );
           const state = yield* Deferred.await(blocked).pipe(Effect.timeout("15 seconds"));
-          expect(state.what).toContain("Credit balance is too low");
+          expect(state.what).toContain("Quota exceeded");
           expect(
             yield* engine.handle.send({
               session: first.value.session,
@@ -2130,6 +2130,82 @@ effectTest(
           expect(recovered.runs.at(-1)?.phase).toBe("completed");
           expect(toolReply(recovered, next)).toBeTruthy();
         }),
+      ),
+    ),
+  90_000,
+);
+
+effectTest(
+  "pinned T3 preserves project settings when Pe disables unmanaged providers at startup",
+  () =>
+    TestClock.withLive(
+      isolatedEngine((engine, binaryPath) =>
+        Effect.gen(function* () {
+          yield* engine.settings.updateSettings({
+            patch: {
+              projectSettingsOverrides: {
+                affected: {
+                  defaultAutoPull: true,
+                  providerInstances: { office: { enabled: true }, codex: { enabled: true } },
+                },
+                untouched: {
+                  defaultAutoPull: false,
+                  providerInstances: { codex: { enabled: false } },
+                },
+              },
+            },
+            providerInstanceMutation: {
+              operation: "upsert",
+              instanceId: "office",
+              instance: { driver: "cursor", enabled: true },
+            },
+          });
+          const updateSettings = vi.fn(engine.settings.updateSettings);
+          const open = vi
+            .spyOn(Engine, "openEngine")
+            .mockReturnValue(
+              Effect.succeed({ ...engine, settings: { ...engine.settings, updateSettings } }),
+            );
+          const root = yield* Effect.tryPromise(() =>
+            mkdtemp(join(tmpdir(), "pe-lane-overrides-")),
+          );
+          const machine = vi
+            .spyOn(Ownership, "hostState")
+            .mockReturnValue(stateTree(stateRoot("dev", root, root)));
+          const firmHome = vi
+            .spyOn(ProductPaths, "firmHome")
+            .mockReturnValue({ root: null, looked: [] });
+          const binary = vi
+            .spyOn(CodexSetup, "resolveCodexBinary")
+            .mockReturnValue(Effect.succeed({ path: binaryPath, source: "path" as const }));
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              binary.mockRestore();
+              firmHome.mockRestore();
+              machine.mockRestore();
+              open.mockRestore();
+            }),
+          );
+          const start = () =>
+            openHostEngine("http://127.0.0.1", () => Effect.die("Unexpected gateway read"));
+          yield* start();
+          expect(yield* engine.settings.getSettings()).toMatchObject({
+            providerInstances: { office: { enabled: false } },
+            projectSettingsOverrides: {
+              affected: {
+                defaultAutoPull: true,
+                providerInstances: { office: { enabled: false }, codex: { enabled: false } },
+              },
+              untouched: {
+                defaultAutoPull: false,
+                providerInstances: { codex: { enabled: false } },
+              },
+            },
+          });
+          updateSettings.mockClear();
+          yield* start();
+          expect(updateSettings).not.toHaveBeenCalled();
+        }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
       ),
     ),
   90_000,

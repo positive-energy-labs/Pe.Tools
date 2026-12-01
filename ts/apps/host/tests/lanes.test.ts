@@ -1,9 +1,41 @@
 import { expect, test } from "vite-plus/test";
-import { laneRoute, refusedLane } from "../src/engine/lanes.ts";
+import { laneRoute, laneState, refusedLane } from "../src/engine/lanes.ts";
 import { fixtureLanes } from "./fixtures/t3-engine/provider.ts";
 
 const [codex, claude] = fixtureLanes;
 const personal = laneRoute("codex", { gateway: "", credential: "personal-key" }, "key-one");
+
+test("a completed Codex probe on a direct key does not need a signed-in account", () => {
+  const lane = laneRoute("codex", { gateway: "", credential: "firm-key" }, "firm-key");
+  const models = [{ slug: "o4-mini", name: "Mini" }];
+  expect(
+    laneState(
+      lane,
+      {
+        instanceId: codex.instanceId,
+        enabled: true,
+        installed: true,
+        availability: "available",
+        auth: { status: "unknown" },
+        models,
+      },
+      undefined,
+      undefined,
+    ),
+  ).toEqual({ is: "ready", models: [{ model: "o4-mini", label: "Mini" }] });
+});
+
+test("a completed Codex probe without a catalog needs another check", () => {
+  const message = "Codex did not return its model catalog in time.";
+  expect(
+    laneState(
+      codex,
+      { instanceId: codex.instanceId, enabled: true, installed: true, message, models: [] },
+      undefined,
+      undefined,
+    ),
+  ).toEqual({ is: "needs", what: message, act: "check-again" });
+});
 
 test("payer, route and key revision determine the provider instance", () => {
   const gateway = "https://gateway.test";
@@ -21,7 +53,19 @@ test("payer, route and key revision determine the provider instance", () => {
 test.each([
   [
     "rate limit",
-    { class: "usage_limit", code: "api_error_429", message: "Out of credits for this rate window" },
+    {
+      class: "usage_limit",
+      code: "responseTooManyFailedAttempts",
+      message: "exceeded retry limit, last status: 429 Too Many Requests",
+    },
+  ],
+  [
+    "subscription usage limit",
+    {
+      class: "usage_limit",
+      code: "usageLimitExceeded",
+      message: "You've hit your usage limit.",
+    },
   ],
   ["overload", { code: "serverOverloaded", message: "Selected model is at capacity" }],
   ["cancel", { message: "Run cancelled" }],
@@ -38,11 +82,34 @@ test.each([
   ["engine missing", { message: "spawn C:/Program Files/claude.exe ENOENT" }, "install"],
   ["refused key", { code: "invalid_api_key", message: "The API key was rejected" }, "add-key"],
   [
-    "exhausted credit",
-    { code: "api_error_402", message: "Credit balance is too low" },
+    "Claude credit refusal with its reason",
+    { class: "provider_error", code: "api_error_400", message: "Credit balance is too low" },
+    "check-again",
+  ],
+  [
+    "Claude credit refusal with its reason hidden by T3",
+    {
+      class: "provider_error",
+      code: "api_error_400",
+      message: "Claude gave up after repeated API errors.",
+      retryable: null,
+    },
+    "check-again",
+  ],
+  [
+    "Codex quota exhaustion",
+    {
+      class: "usage_limit",
+      code: "usageLimitExceeded",
+      message: "Quota exceeded. Check your plan and billing details.",
+    },
     "check-again",
   ],
 ] as const)("%s keeps the provider's reason and offers a repair", (name, failure, act) => {
-  const lane = name === "sign-in" || name === "engine missing" ? claude : personal;
+  const lane = name.startsWith("Claude")
+    ? laneRoute("claude", { gateway: "", credential: "personal-key" }, "claude-key")
+    : name === "sign-in" || name === "engine missing"
+      ? claude
+      : personal;
   expect(refusedLane(lane, failure)).toEqual({ is: "needs", what: failure.message, act });
 });

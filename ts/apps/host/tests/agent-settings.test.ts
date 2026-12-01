@@ -277,11 +277,11 @@ effectTest(
     expect(updateSettings).not.toHaveBeenCalled();
     expect(forgetSend.mock.calls).toEqual([[codexLane]]);
     yield* door.act({ kind: "check-again", instanceId: claudeLane });
-    expect(refresh).toHaveBeenCalledWith(
+    expect(refresh).toHaveBeenCalledExactlyOnceWith(
       { kind: "refresh-provider", instanceId: claudeLane },
       "claudeAgent",
     );
-    expect(forgetSend.mock.calls).toEqual([[codexLane], [claudeLane]]);
+    expect(forgetSend.mock.calls).toEqual([[codexLane]]);
     expect(JSON.stringify(result)).not.toContain("personal-fixture");
   }),
 );

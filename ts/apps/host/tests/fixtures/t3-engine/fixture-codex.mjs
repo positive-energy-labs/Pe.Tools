@@ -227,9 +227,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       break;
     case "account/read":
       reply({
-        account: process.env.OPENAI_API_KEY
-          ? { type: "apiKey" }
-          : { type: "chatgpt", email: "fixture@example.test", planType: "plus" },
+        account: process.env.PE_TEST_CODEX_NO_ACCOUNT
+          ? null
+          : process.env.OPENAI_API_KEY
+            ? { type: "apiKey" }
+            : { type: "chatgpt", email: "fixture@example.test", planType: "plus" },
         requiresOpenaiAuth: false,
       });
       break;
@@ -324,8 +326,8 @@ for await (const line of createInterface({ input: process.stdin })) {
                 ...turn,
                 status: "failed",
                 error: {
-                  message: "Credit balance is too low",
-                  codexErrorInfo: null,
+                  message: "Quota exceeded. Check your plan and billing details.",
+                  codexErrorInfo: "usageLimitExceeded",
                   additionalDetails: null,
                 },
               },

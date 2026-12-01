@@ -149,6 +149,11 @@ export function laneState(
         provider.message?.trim() ||
         `${lane.engine === "codex" ? "Codex" : "Claude"} is not installed.`,
     };
+  const checkAgain = (fallback: string): Needs => ({
+    is: "needs",
+    act: "check-again",
+    what: provider.message?.trim() || fallback,
+  });
   const account = (gatewayRoute ? subscription : provider)?.auth;
   if (
     lane.pays === "subscription" &&
@@ -158,8 +163,14 @@ export function laneState(
   )
     return { is: "needs", act: "sign-in", what: "Sign in to use your subscription on this lane." };
   if (gatewayRoute) {
-    if (lane.pays === "subscription" && subscription?.auth?.status !== "authenticated")
-      return { is: "checking" };
+    if (lane.pays === "subscription" && account?.status !== "authenticated") {
+      if (
+        !subscription ||
+        subscription.message?.endsWith("provider status has not been checked in this session yet.")
+      )
+        return { is: "checking" };
+      return checkAgain("Pea could not confirm your subscription.");
+    }
     const match = gatewayModelMatch(
       gatewayRoute,
       reading,
@@ -167,7 +178,10 @@ export function laneState(
     );
     if (typeof match === "string")
       return { is: "needs", act: reading ? "fix-gateway" : "check-again", what: match };
-    return ready(models.filter(({ model }) => match.has(model))) ?? { is: "checking" };
+    return (
+      ready(models.filter(({ model }) => match.has(model))) ??
+      checkAgain("The engine has no models that match the gateway.")
+    );
   }
   if (provider.auth?.status === "unauthenticated")
     return {
@@ -182,10 +196,10 @@ export function laneState(
     };
   if (
     provider.availability === "unavailable" ||
-    (provider.auth && provider.auth.status !== "authenticated")
+    (lane.pays === "subscription" && provider.auth?.status === "unknown")
   )
-    return { is: "checking" };
-  return ready(models) ?? { is: "checking" };
+    return checkAgain("The engine could not confirm that it is available.");
+  return ready(models) ?? checkAgain("The engine did not report any models.");
 }
 
 export function refusedLane(
@@ -194,15 +208,22 @@ export function refusedLane(
 ): Needs | undefined {
   const what = detail.message.trim();
   if (!what) return;
-  if (detail.retryable || detail.class === "usage_limit" || detail.class === "validation_error")
-    return;
   const code = detail.code?.toLowerCase();
+  const wrappedHttp = code === "httpconnectionfailed" || code === "responsetoomanyfailedattempts";
+  // Codex folds quota exhaustion and subscription limits into usageLimitExceeded.
+  // The terminal message is the remaining distinction at the pinned T3 boundary.
+  const exhaustedQuota =
+    lane.lane.engine === "codex" &&
+    code === "usagelimitexceeded" &&
+    what === "Quota exceeded. Check your plan and billing details.";
+  if (
+    detail.retryable ||
+    (detail.class === "usage_limit" && !exhaustedQuota) ||
+    detail.class === "validation_error"
+  )
+    return;
   const generic =
-    !code ||
-    code === "other" ||
-    code === "api_error" ||
-    code === "repeated_api_errors" ||
-    code === "error_during_execution";
+    !code || code === "other" || code === "api_error" || code === "error_during_execution";
   const program = lane.lane.engine;
   const missing = new RegExp(
     String.raw`^(?:Error: )?spawn (?:.*[/\\])?${program}(?:\.exe)? ENOENT\b`,
@@ -211,9 +232,6 @@ export function refusedLane(
   if ((generic || code === "queued_start_failed" || code === "enoent") && missing.test(what))
     return { is: "needs", what, act: "install" };
 
-  // T3 exposes Claude's HTTP status as a code. Codex can expose the service code or
-  // wrap the status in a generic connection error and keep the details in its message.
-  const wrappedHttp = code === "httpconnectionfailed" || code === "responsetoomanyfailedattempts";
   const status =
     /^api_error_(\d{3})$/.exec(code ?? "")?.[1] ??
     (generic || wrappedHttp
@@ -221,7 +239,10 @@ export function refusedLane(
       : undefined);
   const credit =
     status === "402" ||
-    code === "insufficient_quota" ||
+    exhaustedQuota ||
+    (lane.lane.engine === "claude" &&
+      status === "400" &&
+      /^(?:API Error:\s*400\b[:\s]*)?Credit balance is too low\b/i.test(what)) ||
     (generic &&
       !status &&
       /^(?:API Error:\s*)?(?:Credit balance is too low|Insufficient (?:credits?|funds)|Out of credits)\b/i.test(
@@ -243,6 +264,16 @@ export function refusedLane(
       what: lane.lane.pays === "firm-key" ? `${what} Your firm must top up its key.` : what,
       act: "check-again",
     };
+  // The pinned Claude adapter can discard the upstream 400 reason. Offer recovery
+  // for its generic terminal refusal without telling the person it was a billing failure.
+  if (
+    lane.lane.engine === "claude" &&
+    lane.lane.pays !== "subscription" &&
+    code === "api_error_400" &&
+    detail.class === "provider_error" &&
+    what === "Claude gave up after repeated API errors."
+  )
+    return { is: "needs", what, act: "check-again" };
   if (!auth) return;
   const act = (
     {
