@@ -38,7 +38,7 @@ import { z } from "zod";
 import { focusQuiet } from "@pe/kit/lib/utils";
 import { subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
 import { useEnvironmentAccess } from "#/host/environment-state";
-import { usePageOpening } from "#/page/opening";
+import { usePageNeed, usePageOpening } from "#/page/opening";
 import { peClient } from "#/host/pe-client";
 import { READING_DEADLINE_MS, useHostEvents } from "#/host/resource-stream";
 import { useSurfaceHost } from "#/navigation/surface-host";
@@ -392,6 +392,7 @@ function useNavigationInput() {
     const paneReceivedPlace =
       surface === "revit-pane" && shown.current.kind === "none" && addressedRow;
     if (!ready || (entered.current === keyOf(location) && !paneReceivedPlace)) return;
+    if (paneReceivedPlace) setFailure(null);
     enter(location);
   }, [location.href, location.state.__TSR_key, ready, surface, addressedRow]);
 
@@ -638,12 +639,16 @@ function useNavigationInput() {
             ?.openDocuments?.find((document) => document.isActive)?.key,
         ).data
       : undefined;
-  const pageNeed =
-    shownRow?.route === "page"
-      ? pageOpening.needOf(nameOf(routeAddress("page").read(shownRow.fields).page.page))
-      : undefined;
+  const pageNeed = usePageNeed(
+    surface === "revit-pane" && shownRow?.route === "page"
+      ? nameOf(routeAddress("page").read(shownRow.fields).page.page)
+      : undefined,
+    shownRow?.document,
+  );
+  const needsDocument =
+    shownRow?.route !== "page" || (pageNeed !== undefined && pageNeed !== "none");
   const followPair =
-    paneDocument && shownRow?.document && shownRow.document !== paneDocument && pageNeed !== "none"
+    paneDocument && shownRow?.document && shownRow.document !== paneDocument && needsDocument
       ? `${shownRow.id}:${paneDocument}`
       : null;
   const latestFollowPair = useRef(followPair);
@@ -651,13 +656,13 @@ function useNavigationInput() {
   const following = useRef(new Set<string>());
   useEffect(() => {
     if (!followPair || !paneDocument || !shownRow || following.current.has(followPair)) return;
-    const { id, document } = shownRow;
+    const { id } = shownRow;
     const current = () =>
       latestFollowPair.current === followPair && placeOf(router.state.location.searchStr) === id;
     following.current.add(followPair);
     void serial(async () => {
       const row = rowOf(id);
-      if (!row || row.document !== document || !current()) return;
+      if (!row?.document || row.document === paneDocument || !current()) return;
       const owned = documentFields(row.route);
       const fields = Object.fromEntries(
         Object.entries(row.fields).filter(([name]) => !owned.includes(name)),

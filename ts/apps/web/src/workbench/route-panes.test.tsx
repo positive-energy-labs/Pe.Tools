@@ -28,6 +28,7 @@ import { createRootRoute, createRoute, createRouter, RouterProvider } from "@tan
 import {
   address,
   routeAddress,
+  oneName,
   shellTransferSchema,
   type ShellBasis,
   type Place,
@@ -139,9 +140,24 @@ vi.mock("#/navigation/surface-host", async (actual) => {
 const inventory = vi.hoisted((): { sessions: BridgeSessionsListData["sessions"] } => ({
   sessions: [],
 }));
+const pageNeed = vi.hoisted(() => ({ value: undefined as "document" | "none" | undefined }));
 vi.mock("#/host/resource-state", async (actual) => ({
   ...(await actual<typeof import("#/host/resource-state")>()),
-  useReading: () => ({ state: "pending" }),
+  useReading: (request: { kind: string; doc?: string } | null) =>
+    request?.kind === "capabilities" && request.doc === tabA.document && pageNeed.value
+      ? {
+          state: "ready",
+          observation: {
+            capabilities: [
+              {
+                kind: "page",
+                key: "page:@pages/report",
+                projection: { pageNeeds: pageNeed.value },
+              },
+            ],
+          },
+        }
+      : { state: "pending" },
   useInventory: () => ({ state: "ready", observation: inventory }),
 }));
 
@@ -197,6 +213,7 @@ function DuctsProbe() {
 
 beforeEach(async () => {
   mounts = 0;
+  pageNeed.value = undefined;
   surfaceHost.surface = "web";
   surfaceHost.paneSession = undefined;
   inventory.sessions = [];
@@ -270,6 +287,7 @@ async function mount(entry = "/pea?thread=T", strict = false, validate = false) 
   });
   const routes = [
     createRoute({ getParentRoute: () => root, path: "/pea" }),
+    createRoute({ getParentRoute: () => root, path: "/page" }),
     createRoute({ getParentRoute: () => root, path: "/duct-systems", component: DuctsProbe }),
     createRoute({ getParentRoute: () => root, path: "/families", component: FamiliesProbe }),
     createRoute({ getParentRoute: () => root, path: "/fans", component: FansProbe }),
@@ -1202,3 +1220,43 @@ test("the pane follows an active document observed before its Place row arrives"
   });
   expect(places().find((row) => row.id === tabA.id)).toEqual(tabA);
 });
+
+test.each(["document", "none"] as const)(
+  "the pane waits for a Page need of %s before deciding whether to follow",
+  async (need) => {
+    surfaceHost.surface = "revit-pane";
+    surfaceHost.paneSession = "S";
+    const source: Place = {
+      ...tabA,
+      route: "page",
+      fields: openerOf(
+        new URL(routeAddress("page").link({ page: oneName("report") }), "http://place.invalid")
+          .searchParams,
+      ).fields,
+    };
+    inventory.sessions = paneRoster(tabA.document!);
+    await seedPlaces([source]);
+    const router = await mount(`/page?place=${source.id}`);
+
+    inventory.sessions = paneRoster(tabB.document!);
+    await act(async () => seedPlaces([source]));
+    expect(search(router).place).toBe(source.id);
+    expect(places()).toEqual([source]);
+
+    pageNeed.value = need;
+    await act(async () => seedPlaces([source]));
+    if (need === "document") {
+      await waitFor(() =>
+        expect(places().find((row) => row.id === search(router).place)).toMatchObject({
+          route: "page",
+          document: tabB.document,
+          fields: source.fields,
+        }),
+      );
+    } else {
+      expect(search(router).place).toBe(source.id);
+      expect(places()).toEqual([source]);
+    }
+    expect(places().find((row) => row.id === source.id)).toEqual(source);
+  },
+);
