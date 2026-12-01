@@ -137,16 +137,19 @@ test.each([
 });
 
 // The lane classifier, the transcript and the credit recovery all read this one pattern.
-test.each([
-  "Credit balance is too low",
-  "API Error: 400 Credit balance is too low",
-  "Insufficient funds for this request",
-  "Insufficient credits",
-  "Out of credits",
-])("%s is read as a credit refusal", (text) => {
-  expect(creditRefusal.test(text)).toBe(true);
-});
+test.each(["Credit balance is too low", "API Error: 400 Credit balance is too low"])(
+  "%s is read as a credit refusal",
+  (text) => {
+    expect(creditRefusal.test(text)).toBe(true);
+  },
+);
 
 test("a reply that only mentions credit is not a credit refusal", () => {
   expect(creditRefusal.test("Your Credit balance is too low to matter here.")).toBe(false);
+});
+
+test("a guessed credit wording is left alone, so the transcript cannot swallow a reply", () => {
+  expect(creditRefusal.test("Insufficient funds errors usually mean the card was declined.")).toBe(
+    false,
+  );
 });

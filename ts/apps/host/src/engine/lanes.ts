@@ -166,9 +166,13 @@ export function laneState(
 export const awaitingProviderProbe = (provider: (typeof Providers.Type)[number]) =>
   provider.message?.endsWith("provider status has not been checked in this session yet.") === true;
 
-/** The one reading of "the payer is out of credit" at the start of engine text. */
-export const creditRefusal =
-  /^(?:API Error:\s*(?:\d{3}\b[:\s]*)?)?(?:Credit balance is too low|Insufficient (?:credits?|funds)|Out of credits)\b/i;
+/**
+ * The one reading of "the payer is out of credit" at the start of engine text.
+ * ponytail: only the wording observed from a real engine (Claude, 0.7.34 field export). The
+ * transcript hides a frame that matches, so every guessed wording is an ordinary reply it could
+ * swallow. Add a wording when a real engine is seen to send it.
+ */
+export const creditRefusal = /^(?:API Error:\s*(?:\d{3}\b[:\s]*)?)?Credit balance is too low\b/i;
 
 export function refusedLane(
   lane: LaneRoute,
