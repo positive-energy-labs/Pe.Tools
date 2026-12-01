@@ -851,32 +851,33 @@
   const FOCUS_RETURN = "pe.focus-return";
   const TYPED =
     /^(?:text|search|email|url|tel|password|number|date|datetime-local|month|week|time)$/;
-  // The platform's methods, never the node's own properties: a form's named controls shadow them
-  // (`<input name="closest">`), and an element adopted from another frame fails this realm's instanceof.
-  const editable = (el) =>
-    Object.getOwnPropertyDescriptor(HTMLElement.prototype, "isContentEditable")?.get?.call(el);
-  const keepsFocus = (node) => {
-    let el;
+  // Every read goes through the platform's prototypes, never the node's own properties: a form's named
+  // controls shadow them (`<input name="parentElement">`), and an element adopted from another frame fails
+  // this realm's instanceof. A read the platform refuses (an SVG receiver, a non-element) answers undefined.
+  const platform = (type, name, el, ...args) => {
     try {
-      el = Element.prototype.closest.call(
-        node,
-        "input,textarea,select,label,[contenteditable],[data-pe-keep-focus]",
-      );
+      const own = Object.getOwnPropertyDescriptor(type.prototype, name);
+      return own?.get ? own.get.call(el) : own?.value?.call(el, ...args);
     } catch {
-      return false; // not an element
+      return undefined;
     }
-    if (!el) return false;
-    const is = (selector) => Element.prototype.matches.call(el, selector);
-    if (is("label")) return keepsFocus(el.control);
-    if (is("input")) return TYPED.test(el.type);
-    // The getter, not `el.isContentEditable`: on a form a field named isContentEditable would answer.
-    if (!is("[contenteditable]")) return true;
-    let on = false;
-    try {
-      on = !!editable(el);
-    } catch {} // not an HTML element (SVG): the attribute means nothing
-    // A non-editable match does not decide: an ancestor may still keep focus ([data-pe-keep-focus], an editor).
-    return on || keepsFocus(el.parentElement);
+  };
+  const near = (node, selector) => platform(Element, "closest", node, selector) ?? null;
+  const field = (el) =>
+    !!el &&
+    (!!platform(Element, "matches", el, "textarea,select") ||
+      (!!platform(Element, "matches", el, "input") &&
+        TYPED.test(platform(HTMLInputElement, "type", el) ?? "")));
+  // No recursion: the keep-focus region, the node's editability (inherited, so an editor's children count;
+  // an SVG asks the HTML element that holds it), the field it is in, and the field its label names.
+  const keepsFocus = (node) => {
+    if (near(node, "[data-pe-keep-focus]")) return true;
+    const svg = near(node, "svg");
+    const html = svg ? platform(Node, "parentElement", svg) : node;
+    if (platform(HTMLElement, "isContentEditable", html)) return true;
+    if (field(near(node, "input,textarea,select"))) return true;
+    const label = near(node, "label");
+    return !!label && field(platform(HTMLLabelElement, "control", label));
   };
   /** Hand the keyboard back to the host's drawing window, when one is listening. */
   pe.focusReturn = () => {

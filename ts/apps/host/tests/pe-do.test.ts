@@ -289,10 +289,27 @@ describe("<pe-do>", () => {
   });
   // review-catalog-integ-5 #1: the HTMLElement getter throws on SVG; a non-HTML element is never editable.
   // review-catalog-integ-6 #1: and a non-editable match does not decide; a keep-focus ancestor still keeps focus.
+  // review-catalog-integ-7 #1: a label around a non-editable button returns the keyboard (no loop). #2 (a form
+  // field named parentElement) is proved in Chromium only: JSDOM's own closest() walks the wrapper's
+  // parentElement, so shadowing it loops inside JSDOM itself.
+  const back = [{ kind: "pe.focus-return" }];
   it.each([
-    ["on its own returns the keyboard", "", [{ kind: "pe.focus-return" }]],
-    ["inside a keep-focus region keeps it", "data-pe-keep-focus", []],
-  ])("an SVG marked contenteditable %s after a run", async (_name, region, expected) => {
+    [
+      "an SVG on its own returns the keyboard",
+      `<div><svg id="t" tabindex="0" contenteditable="false"></svg></div>`,
+      back,
+    ],
+    [
+      "an SVG inside a keep-focus region keeps it",
+      `<div data-pe-keep-focus><svg id="t" tabindex="0" contenteditable="false"></svg></div>`,
+      [],
+    ],
+    [
+      "a non-editable button inside its label returns it",
+      `<label>Go <button id="t" contenteditable="false">go</button></label>`,
+      back,
+    ],
+  ])("%s after a run", async (_name, html, expected) => {
     const key = "script:@witness/src/Witness.cs";
     const { window, document, native } = page(
       async (url) => {
@@ -317,20 +334,28 @@ describe("<pe-do>", () => {
               return getter?.get?.call(this) ?? false;
             },
           });
+          // Like Chromium (JSDOM's own does not name a button): a label names its first labelable descendant.
+          const label = (w as unknown as { HTMLLabelElement: typeof HTMLLabelElement })
+            .HTMLLabelElement;
+          Object.defineProperty(label.prototype, "control", {
+            configurable: true,
+            get() {
+              return (this as HTMLLabelElement).querySelector("button,input,select,textarea");
+            },
+          });
         },
       },
     );
     targetStream(window);
-    document.body.innerHTML = `<pe-do key="${key}"></pe-do><div ${region}><svg tabindex="0" contenteditable="false"></svg></div>`;
+    document.body.innerHTML = `<pe-do key="${key}"></pe-do>${html}`;
     const element = document.querySelector<
       HTMLElement & { press(): { settled: Promise<unknown> } }
     >("pe-do")!;
     await until(() => element.dataset.state === "ready");
-    const svg = document.querySelector("svg")!;
-
+    const target = document.getElementById("t")!;
     Reflect.set(document, "hasFocus", () => true);
     const run = element.press();
-    (svg as unknown as HTMLElement).focus();
+    target.focus();
     await expect(run.settled).resolves.toMatchObject({ key, state: "succeeded" });
     expect(native).toEqual(expected);
   });
