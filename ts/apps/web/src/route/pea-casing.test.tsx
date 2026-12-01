@@ -294,7 +294,7 @@ test.each([
         () =>
           peDo.execute!(
             {
-              key: `route:${key}.view.edit`,
+              key: `route:${key}.set`,
               input: {
                 place: id,
                 [field]: name,

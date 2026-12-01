@@ -757,7 +757,10 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "GET",
       "/pe/native-view",
       none,
-      z.strictObject({ surface: z.enum(["revit-strip", "revit-pane"]) }),
+      z.strictObject({
+        surface: z.enum(["revit-strip", "revit-pane"]),
+        session: z.string().min(1),
+      }),
       "read",
       "pages",
       "read",

@@ -142,12 +142,7 @@ export const readRibbon = Effect.fn("Toolbar.readRibbon")(function* (
       const tiers = reads.map(({ tier, key, page, refusal, sha256 }) => ({
         tier,
         key: pageKeySchema.safeParse(key).data ?? null,
-        href: page?.openUrl
-          ? scopedPageUrl(page.openUrl, {
-              documentKey: target?.document.key ?? undefined,
-              bridgeSessionId: target?.sessionId,
-            })
-          : null,
+        href: page?.openUrl ? scopedPageUrl(page.openUrl, target?.document.key ?? undefined) : null,
         refusal,
         sha256,
       }));

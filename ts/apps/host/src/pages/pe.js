@@ -133,8 +133,7 @@
     lastRun: null,
   };
   /** The document key of this Page's address (the target in its URL), or null for a Page opened on no document; the host takes every door's document from this document's load, never from a request. */
-  const documentSegment = /^\/pages\/[^/]+\/@([^/]+)\//.exec(location.pathname)?.[1];
-  const target = documentSegment ? decodeURIComponent(documentSegment) : null;
+  const target = new URLSearchParams(location.search).get("target");
   Object.defineProperty(pe, "doc", { value: target, enumerable: true });
   const pageInput = (body) => ({
     params: { slug: pe.slug },

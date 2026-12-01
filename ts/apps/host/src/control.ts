@@ -189,7 +189,7 @@ export type PageLoad = {
   readonly target: DocumentKey | null;
   readonly view: {
     readonly id: string;
-    readonly surface: "revit-strip" | "revit-pane";
+    readonly surface: "revit-strip";
     readonly session: string;
   } | null;
   readonly issuedAt: number;

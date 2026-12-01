@@ -51,7 +51,7 @@ export const callerSchema = z.discriminatedUnion("kind", [
         view: z
           .strictObject({
             id: z.uuid(),
-            surface: z.enum(["revit-strip", "revit-pane"]),
+            surface: z.literal("revit-strip"),
             session: z.string().min(1),
           })
           .optional(),

@@ -10,6 +10,22 @@ public sealed class ToolbarPageNavigationTests {
     [TestCase("/pages/project-pod--strip/?target=project-one", true)]
     [TestCase("/page/", false)]
     [TestCase("/pages/", false)]
+    [TestCase("/pages/foo/index.html", false)]
+    public void Strip_navigation_marks_only_canonical_page_addresses(string path, bool expected) =>
+        Assert.That(ToolbarPageNavigation.IsCanonicalPage(new Uri(Destination, path)), Is.EqualTo(expected));
+
+    [TestCase("http://localhost:5180/pages/foo/", true)]
+    [TestCase("HTTP://LOCALHOST:5180/pages/foo", true)]
+    [TestCase("http://localhost:5180/pages/foo?view=2#bottom", true)]
+    [TestCase("http://example.test:5180/pages/foo", false)]
+    [TestCase("https://localhost:5180/pages/foo", false)]
+    [TestCase("http://localhost:5181/pages/foo", false)]
+    [TestCase("http://localhost:5180/pages/bar", false)]
+    [TestCase("http://localhost:5180/pages/foobar", false)]
+    [TestCase("http://localhost:5180/pages/Foo", false)]
+    public void Hosted_page_identity(string source, bool expected) =>
+        Assert.That(ToolbarPageNavigation.MatchesHostedPage(new Uri(source), Destination), Is.EqualTo(expected));
+
     [TestCase("/page?place=123", true)]
     [TestCase("http://localhost:5180/page?place=123", false)]
     [TestCase("//localhost:5180/page?place=123", false)]

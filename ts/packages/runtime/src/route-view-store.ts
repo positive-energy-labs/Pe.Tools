@@ -37,7 +37,7 @@ class MountIndex {
           ok: false,
           error: views.length
             ? `ambiguous mounted ${route} views`
-            : `no mounted ${route} view; route:${route}.set-view opens and sets its Place with no window`,
+            : `no mounted ${route} view; route:${route}.set opens and sets its Place with no window`,
           instances: views.map((view) => view.instance),
         };
   }

@@ -113,65 +113,46 @@ afterAll(async () => {
 /** The app frame's navigation: from the app's own origin (review 3 finding 2). */
 const appFrame = { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" };
 
-test("a stamped Revit iframe mints a view-bound load and its opaque acts need only that load", async () => {
+test("a pane iframe mints from its person's cookie, and native credentials mint only a strip document", async () => {
   const root = await mkdtemp(join(tmpdir(), "pe-page-native-view-"));
   cleanup.push(root);
   await mkdir(join(root, "probe"));
   await writeFile(join(root, "probe", "index.html"), "<title>Probe</title>");
   const views = nativeViews();
-  const credential = views.register({ surface: "revit-pane", session: "revit-session" });
-  const sent: unknown[] = [];
+  const pane = views.register({ surface: "revit-pane", session: "revit-session" });
+  const strip = views.register({ surface: "revit-strip", session: "revit-session" });
   const handle = createPagesHandler(
     root,
     undefined,
-    {
-      sessions: async () => [],
-      forward: async (_path, _headers, body) => {
-        sent.push(body);
-        return Response.json({
-          kind: "opened",
-          destination: { kind: "tool", route: "settings", href: "/settings" },
-        });
-      },
-    },
+    undefined,
     undefined,
     stateFixture(join(root, "state")),
     undefined,
     views,
   );
   const target = fixtureDocumentKey("a");
-  const url = `${base}/pages/probe/@${encodeURIComponent(target)}/`;
-  const frame = { "sec-fetch-dest": "iframe" };
-  const loadOf = (html: string) => /<meta name="pe-page-load" content="([^"]+)">/.exec(html)?.[1];
-  const bare = await asCaller(human, handle)(new Request(url, { headers: frame }));
-  expect(loadOf(await bare.text())).toBeUndefined();
-  const loaded = await asCaller(
-    human,
-    handle,
-  )(new Request(url, { headers: { ...frame, [nativeViewHeader]: credential } }));
-  const token = loadOf(await loaded.text());
-  expect(pageLoadOf(token)).toMatchObject({
-    page: "page:@pages/probe",
+  const path = `/pages/probe/?target=${encodeURIComponent(target)}`;
+  const request = async (headers: Record<string, string>) => {
+    const sent = { host: new URL(base).host, ...serviceHeaders(), ...headers };
+    const identity = await readRequestIdentity(sent, path, options);
+    if (!("caller" in identity)) throw Error(identity.refusal.detail);
+    const served = await asCaller(
+      identity.caller,
+      handle,
+    )(new Request(base + path, { headers: sent }));
+    return pageLoadOf(
+      /<meta name="pe-page-load" content="([^"]+)">/.exec(await served.text())?.[1],
+    );
+  };
+  expect(
+    await request({ ...appFrame, cookie, referer: base + "/page?place=opened" }),
+  ).toMatchObject({ target, view: null });
+  for (const credential of [pane, strip])
+    expect(await request({ ...appFrame, [nativeViewHeader]: credential })).toBeNull();
+  expect(await request({ "sec-fetch-dest": "document", [nativeViewHeader]: strip })).toMatchObject({
     target,
-    view: { id: expect.any(String), surface: "revit-pane", session: "revit-session" },
+    view: { surface: "revit-strip", session: "revit-session" },
   });
-  expect(pageLoadOf(token)?.view?.id).not.toBe(credential);
-  const opaque = { ...sandboxed(), [PAGE_LOAD_HEADER]: token! };
-  const identity = await readRequestIdentity(opaque, "/pages/probe/act", options, "POST");
-  expect(identity).toMatchObject({ caller: { kind: "page" } });
-  if (!("caller" in identity)) throw Error(identity.refusal.detail);
-  const response = await asCaller(
-    identity.caller,
-    handle,
-  )(
-    new Request(`${base}/pages/probe/act`, {
-      method: "POST",
-      headers: opaque,
-      body: JSON.stringify({ key: "route:settings.open" }),
-    }),
-  );
-  expect(sent).toEqual([expect.objectContaining({ surface: "revit-pane" })]);
-  expect((await response.json()).kind).toBe("opened");
 });
 
 test("every Page document is served sandboxed, so the browser gives it an opaque origin", async () => {
@@ -207,7 +188,7 @@ test("every Page document is served sandboxed, so the browser gives it an opaque
         await asCaller(human, handle)(new Request(`http://host${path}`, { headers: appFrame }))
       ).text(),
     )?.[1];
-  const [one, two] = [await loadOf("/pages/probe/@a/"), await loadOf("/pages/probe/")];
+  const [one, two] = [await loadOf("/pages/probe/?target=a"), await loadOf("/pages/probe/")];
   expect(one).toBeTruthy();
   expect(one).not.toBe(two);
   // A load names one Page: another Page's routes refuse it.

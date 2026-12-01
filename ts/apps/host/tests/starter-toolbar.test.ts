@@ -67,7 +67,7 @@ function quickCommand() {
   let bound = target;
   const live = () => streams.filter((stream) => !stream.closed);
   const dom = new JSDOM(source.slice(0, source.lastIndexOf("<script>")), {
-    url: `http://127.0.0.1:5180/pages/starter/@${encodeURIComponent(target.key)}/`,
+    url: `http://127.0.0.1:5180/pages/starter/?target=${encodeURIComponent(target.key)}`,
     runScripts: "outside-only",
   });
   const { window } = dom;

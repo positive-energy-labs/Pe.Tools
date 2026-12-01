@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { documentKeySchema } from "./document-key.ts";
 
 const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** A scratch Page is its folder as named: one URL segment, `--` reserved for `<pod>--<page>`. */
@@ -95,7 +94,7 @@ export function pageOpenUrl(key: string): string | null {
 }
 /**
  * A Page's frame address (ADR 0062): its slug, its own query and fragment, and the document it works
- * on as an @-prefixed path segment, so the browser resolves relative files in that document's scope.
+ * on as `target`. The one way to write it: the Place pane, the host's redirect and Pea's links use it.
  */
 export function pageAddress(
   slug: string,
@@ -105,25 +104,9 @@ export function pageAddress(
 ): string {
   const search = new URLSearchParams(query);
   search.delete("target");
+  if (target) search.set("target", target);
   const text = search.toString();
-  return `${pageFilePath(`/pages/${encodeURIComponent(slug)}/`, target)}${text ? `?${text}` : ""}${fragment ? `#${fragment}` : ""}`;
-}
-
-export function pageFilePath(path: string, target: string | null): string {
-  return target
-    ? path.replace(/^\/pages\/[^/]+\//, (root) => `${root}@${encodeURIComponent(target)}/`)
-    : path;
-}
-
-/** undefined is a malformed document segment, null is an unscoped Page address. */
-export function pageFileTarget(path: string) {
-  const marker = /^\/pages\/[^/]+\/@([^/]*)/.exec(path);
-  if (!marker) return null;
-  try {
-    return documentKeySchema.safeParse(decodeURIComponent(marker[1]!)).data;
-  } catch {
-    return undefined;
-  }
+  return `/pages/${encodeURIComponent(slug)}/${text ? `?${text}` : ""}${fragment ? `#${fragment}` : ""}`;
 }
 
 export function contributionKey(reference: ContributionReference): string {

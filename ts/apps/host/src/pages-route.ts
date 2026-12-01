@@ -36,7 +36,6 @@ import {
   doCapabilityKindOf,
   locateInventoryDocument,
   pageKeyOf,
-  pageFileTarget,
   ROUTE_DIRECTORY,
   resolveCallTarget,
   type Caller,
@@ -355,11 +354,11 @@ function fromRevitView(caller: Caller, request: Request, views: ReturnType<typeo
   )
     return null;
   const path = new URL(request.url).pathname;
-  if (!/^\/pages\/[^/]+\/(?:@[^/]+\/)?(?:.*\.html)?$/i.test(path)) return null;
+  if (!/^\/pages\/[^/]+\/$/.test(path)) return null;
   const view = views.read(request);
   const destination = request.headers.get("sec-fetch-dest");
-  return view && destination === (view.surface === "revit-strip" ? "document" : "iframe")
-    ? view
+  return view?.surface === "revit-strip" && destination === "document"
+    ? { ...view, surface: view.surface }
     : null;
 }
 
@@ -1241,10 +1240,7 @@ export function createPagesHandler(
       return wantsHtml
         ? listPage(await list(requestWait))
         : json({ root: [root].flat(), pages: await list(requestWait) });
-    const [, slug = "", ...tail] = parts;
-    const fileTarget = pageFileTarget(url.pathname);
-    if (fileTarget === undefined) return problem(400, "Invalid Page document address");
-    const rest = fileTarget === null ? tail : tail.slice(1);
+    const [, slug = "", ...rest] = parts;
     const library = request.method === "GET" ? pageLibrary(url.pathname) : null;
     if (library !== null)
       return new Response(library, {
@@ -1270,7 +1266,7 @@ export function createPagesHandler(
         reason: `This request belongs to ${caller.page}, not ${where.key}.`,
       });
     const state = stateOf(where);
-    const verb = fileTarget === null && rest.length === 1 ? rest[0] : undefined;
+    const verb = rest.length === 1 ? rest[0] : undefined;
     if (verb === "export" && (request.method === "GET" || request.method === "POST")) {
       const sent: unknown =
         request.method === "POST"
@@ -1401,6 +1397,7 @@ export function createPagesHandler(
       return problem(405, `${request.method} has no meaning on a page file`);
     // A browser visit lands on the Page's Place. Only a registered Revit strip loads it directly.
     const html = rest.length === 0 || extname(rest.at(-1) ?? "").toLowerCase() === ".html";
+    const fileTarget = documentKeySchema.safeParse(url.searchParams.get("target")).data ?? null;
     if (html && !view && request.headers.get("sec-fetch-dest") === "document")
       return pagePlace(slug, where.dir, url, fileTarget);
     return file(
@@ -1478,7 +1475,10 @@ export const pagesRoute = (
         if (request.method === "GET") {
           const view = views.read(request);
           return view
-            ? Response.json({ surface: view.surface }, { headers: { "cache-control": "no-store" } })
+            ? Response.json(
+                { surface: view.surface, session: view.session },
+                { headers: { "cache-control": "no-store" } },
+              )
             : problem(404, "This request does not name a Revit view.");
         }
         if (caller.kind !== "human" || caller.via !== "cli")
@@ -1527,17 +1527,15 @@ export const pagesRoute = (
           const caller = currentCaller();
           const view = fromRevitView(caller, request, views);
           const url = new URL(request.url);
-          const fileTarget = pageFileTarget(url.pathname);
-          if (fileTarget === undefined) return problem(400, "Invalid Page document address");
           const named =
             caller.kind === "page"
               ? caller.load?.document
-              : matchPeRoute(request.method, url.pathname)
+              : view || caller.kind === "human"
                 ? documentKeySchema.safeParse(url.searchParams.get("target")).data
                 : undefined;
           const scope = {
             ...headerScope,
-            documentKey: fileTarget ?? headerScope.documentKey ?? named ?? undefined,
+            documentKey: headerScope.documentKey ?? named ?? undefined,
             bridgeSessionId:
               (caller.kind === "page" ? caller.load?.view?.session : view?.session) ??
               headerScope.bridgeSessionId,

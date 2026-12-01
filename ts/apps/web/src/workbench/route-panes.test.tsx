@@ -126,6 +126,14 @@ vi.mock("#/host/resource-stream", async (actual) => {
       }, [enabled, onEvent]),
   };
 });
+const surfaceHost = vi.hoisted(() => ({
+  surface: "web",
+  paneSession: undefined as string | undefined,
+}));
+vi.mock("#/navigation/surface-host", async (actual) => {
+  const real = await actual<typeof import("#/navigation/surface-host")>();
+  return { ...real, useSurfaceHost: () => ({ ...real.useSurfaceHost(), ...surfaceHost }) };
+});
 const inventory = vi.hoisted((): { sessions: BridgeSessionsListData["sessions"] } => ({
   sessions: [],
 }));
@@ -187,6 +195,8 @@ function DuctsProbe() {
 
 beforeEach(async () => {
   mounts = 0;
+  surfaceHost.surface = "web";
+  surfaceHost.paneSession = undefined;
   inventory.sessions = [];
   host.seedDocuments(
     [
@@ -1104,3 +1114,58 @@ test.each([false, true])(
     await waitFor(() => expect(search(router).place).toBe(opened.id));
   },
 );
+
+test.each(["revit-pane", "web"])(
+  "only the Revit pane follows its own session's active document (%s)",
+  async (surface) => {
+    surfaceHost.surface = surface;
+    surfaceHost.paneSession = "S";
+    const source = { ...tabA, fields: { ...tabA.fields, contextRadiusFt: "15" } };
+    const read = (active: DocumentKey): BridgeSessionsListData["sessions"] =>
+      [
+        {
+          sessionId: "S",
+          connected: true,
+          openDocuments: [tabA.document!, tabB.document!].map((key) => ({
+            key,
+            openId: key,
+            title: key,
+            isFamilyDocument: false,
+            isActive: key === active,
+          })),
+        },
+      ] as BridgeSessionsListData["sessions"];
+    inventory.sessions = read(tabA.document!);
+    await seedPlaces([source]);
+    const router = await mount(`/duct-systems?place=${tabA.id}`);
+    inventory.sessions = read(tabB.document!);
+    await act(async () => seedPlaces([source]));
+    if (surface === "revit-pane") {
+      await waitFor(() => expect(search(router).place).not.toBe(source.id));
+      expect(places().find((row) => row.id === search(router).place)).toMatchObject({
+        route: source.route,
+        document: tabB.document,
+        fields: { contextRadiusFt: "15" },
+      });
+      expect(places().find((row) => row.id === search(router).place)?.fields).not.toHaveProperty(
+        "system",
+      );
+    } else {
+      expect(search(router).place).toBe(source.id);
+      expect(places()).toHaveLength(1);
+    }
+    expect(places().find((row) => row.id === source.id)).toEqual(source);
+  },
+);
+
+test("show-place ignores an unknown id or a frame retired before the revision", async () => {
+  const router = await mount(`/duct-systems?place=${tabA.id}`);
+  const revision = { incarnation: 1, epoch: 0, rev: 4 };
+  await act(async () => {
+    const unknown = shellCommands().showPlace("unknown", revision, () => true);
+    const retired = shellCommands().showPlace(tabB.id, revision, () => false);
+    await seedPlaces([...seeded]);
+    await Promise.all([unknown, retired]);
+  });
+  expect(search(router).place).toBe(tabA.id);
+});

@@ -105,7 +105,7 @@ test("toolbar read projects only eligible Pages in the exact opening's homes", a
       {
         tier: "project",
         key: projectPage,
-        href: "/pages/project/@project-one/",
+        href: "/pages/project/?target=project-one",
         refusal: null,
         sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
       },

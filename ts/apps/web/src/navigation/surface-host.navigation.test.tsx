@@ -57,7 +57,7 @@ test("A Page's Place hydrates and learns its pane surface from the Host record",
   const postMessage = vi.fn();
   const webview = Object.assign(new EventTarget(), { postMessage });
   vi.stubGlobal("chrome", { webview });
-  const read = Promise.withResolvers<{ surface: "revit-pane" }>();
+  const read = Promise.withResolvers<{ surface: "revit-pane"; session: "S" }>();
   const call = vi.spyOn(peClient, "call").mockImplementation(() => read.promise);
   const recoverable = vi.fn();
   let hydrated: ReturnType<typeof hydrateRoot> | undefined;
@@ -68,7 +68,7 @@ test("A Page's Place hydrates and learns its pane surface from the Host record",
     expect(recoverable).not.toHaveBeenCalled();
     expect(container.textContent).toBe("web");
     expect(call).toHaveBeenCalledWith("page.native-view.read", {});
-    await act(async () => read.resolve({ surface: "revit-pane" }));
+    await act(async () => read.resolve({ surface: "revit-pane", session: "S" }));
     expect(container.textContent).toBe("revit-pane");
   } finally {
     await act(async () => hydrated?.unmount());

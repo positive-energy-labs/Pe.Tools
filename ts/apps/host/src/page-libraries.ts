@@ -10,7 +10,6 @@ import {
   parseContributionKey,
   pageSlugOf,
   pageOpenUrl,
-  pageFilePath,
   type Capability,
   type CapabilityIcon,
   pageNeedsSchema,
@@ -18,7 +17,7 @@ import {
 } from "@pe/agent-contracts";
 import { imageMediaType, isPackageMember, type AdmittedPackage } from "./packages.ts";
 import { productPathNames } from "@pe/host-contracts/contracts";
-import type { HostSessionScope } from "@pe/host-contracts/operation-types";
+
 import { contentHomes, contentRootsReady, ContentHomeUnavailable } from "./content-roots.ts";
 import { sha256Hex as sha } from "./page-artifacts.ts";
 
@@ -46,9 +45,11 @@ export type PageDescriptor = {
 };
 
 /** Links that leave the RPC scope carry enough selection to read the same content homes. */
-export function scopedPageUrl(path: string, scope: HostSessionScope): string {
-  if (!scope.documentKey) return path;
-  return pageFilePath(path, scope.documentKey);
+export function scopedPageUrl(path: string, documentKey: string | undefined): string {
+  if (!documentKey) return path;
+  const url = new URL(path, "http://127.0.0.1");
+  url.searchParams.set("target", documentKey);
+  return url.pathname + url.search + url.hash;
 }
 
 const titleOf = (html: string, slug: string) =>

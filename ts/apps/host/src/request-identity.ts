@@ -40,13 +40,7 @@ import {
   type RoutePermission,
 } from "./control.ts";
 import { Refused } from "@pe/host-internal/refused";
-import {
-  loadOffItsPage,
-  opaqueAdmitted,
-  scopedPageAsset,
-  pageCors,
-  pagePreflight,
-} from "./page-identity.ts";
+import { loadOffItsPage, opaqueAdmitted, pageCors, pagePreflight } from "./page-identity.ts";
 import { recordHostFact, type ReceiptExporter } from "./receipt-export.ts";
 import { recordBoundMcpCall } from "./mcp-analytics.ts";
 import { HostLifecycle } from "./host-lifecycle.ts";
@@ -124,17 +118,13 @@ export async function readRequestIdentity(
     headers = { ...headers, [HOST_RUNTIME_SERVICE_HEADER]: queryServices[0] };
   let pathname: string;
   try {
-    const raw = new URL(path, "http://127.0.0.1").pathname;
-    // The encoded document key is one address segment. Decoding it here would turn key bytes
-    // into route syntax before Page file admission and lookup see the actual address.
-    pathname = /^\/pages\/[^/]+\/@/.test(raw)
-      ? raw
-      : new URL(
-          decodeURIComponent(raw)
-            .replaceAll("\\", "/")
-            .replace(/\/{2,}/g, "/"),
-          "http://127.0.0.1",
-        ).pathname.replace(/\/$/, "") || "/";
+    pathname =
+      new URL(
+        decodeURIComponent(new URL(path, "http://127.0.0.1").pathname)
+          .replaceAll("\\", "/")
+          .replace(/\/{2,}/g, "/"),
+        "http://127.0.0.1",
+      ).pathname.replace(/\/$/, "") || "/";
   } catch {
     return { refusal: { code: "identity.path", detail: "Request path cannot be normalized." } };
   }
@@ -151,17 +141,14 @@ export async function readRequestIdentity(
     (headers["sec-fetch-mode"] === "navigate" ||
       ["document", "iframe"].includes(headers["sec-fetch-dest"] ?? ""));
   const staticResource =
-    (method === "GET" && scopedPageAsset(pathname)) ||
-    ((method === "GET" || method === "HEAD") &&
-      ((headers["sec-fetch-dest"] === "worker" &&
-        headers["sec-fetch-site"] === "same-origin" &&
-        /^\/assets\/[^/]+\.js$/i.test(pathname)) ||
-        (["script", "style", "image", "font", "manifest"].includes(
-          headers["sec-fetch-dest"] ?? "",
-        ) &&
-          (/\.(?:m?js|css|png|jpe?g|gif|svg|ico|woff2?|ttf|webmanifest|map)$/i.test(pathname) ||
-            // The app's own manifest; never a general .json allowance.
-            pathname === "/manifest.json"))));
+    (method === "GET" || method === "HEAD") &&
+    ((headers["sec-fetch-dest"] === "worker" &&
+      headers["sec-fetch-site"] === "same-origin" &&
+      /^\/assets\/[^/]+\.js$/i.test(pathname)) ||
+      (["script", "style", "image", "font", "manifest"].includes(headers["sec-fetch-dest"] ?? "") &&
+        (/\.(?:m?js|css|png|jpe?g|gif|svg|ico|woff2?|ttf|webmanifest|map)$/i.test(pathname) ||
+          // The app's own manifest; never a general .json allowance.
+          pathname === "/manifest.json")));
   if (
     browser &&
     !navigation &&
@@ -242,7 +229,7 @@ export async function readRequestIdentity(
       navigation &&
       (pathname === "/" ||
         /^\/(?:chat|settings|open|machine|design-system|captures)(?:\/|$)/.test(pathname) ||
-        /^\/pages\/[^/]+(?:\/@[^/]+)?\/?$/.test(pathname));
+        /^\/pages\/[^/]+\/?$/.test(pathname));
     const publicAsset =
       (staticResource && (pathname.startsWith("/assets/") || pathname.startsWith("/pages/"))) ||
       (method === "GET" && /^\/captures\/[0-9a-f]{64}\.png$/.test(pathname));

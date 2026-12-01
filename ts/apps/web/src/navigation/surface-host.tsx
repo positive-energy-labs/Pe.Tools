@@ -29,6 +29,7 @@ type NativeWindow = Window & { chrome?: { webview?: NativeWebView } };
 
 export interface SurfaceHost {
   surface: AppSurface;
+  paneSession?: string;
   /** What this surface's shell may do; the bar and the router read it, never the surface name. */
   shell: SurfaceShell;
   /** Caption drawing alone is insufficient: the page must receive usable geometry. */
@@ -127,7 +128,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   const browserArea = useTitlebarArea();
   const [pinned, syncPinned] = useState(false);
   const [native, setNative] = useState(false);
-  const [pane, setPane] = useState(false);
+  const [paneSession, setPaneSession] = useState<string>();
   const [nativeHistory, setNativeHistory] = useState<SurfaceHost["nativeHistory"]>(null);
   useEffect(() => {
     const webview = (window as NativeWindow).chrome?.webview;
@@ -151,8 +152,8 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
     let active = true;
     if (webview)
       peClient.call("page.native-view.read", {}).then(
-        ({ surface }) => {
-          if (active) setPane(surface === "revit-pane");
+        ({ surface, session }) => {
+          if (active && surface === "revit-pane") setPaneSession(session);
         },
         () => undefined,
       );
@@ -169,7 +170,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   const titlebarArea = native || shell === "tray" ? null : browserArea;
   const overlay = titlebarArea !== null;
   const open = useCallback(openFullWindow, []);
-  const surface: AppSurface = pane
+  const surface: AppSurface = paneSession
     ? "revit-pane"
     : shell === "tray"
       ? "tray"
@@ -249,6 +250,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   const value = useMemo<SurfaceHost>(
     () => ({
       surface,
+      paneSession,
       shell: SURFACE_SHELLS[surface],
       overlay,
       titlebarArea,
@@ -261,7 +263,17 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
       openFullWindow: open,
       navigationRefusal,
     }),
-    [surface, overlay, titlebarArea, native, pinned, nativeHistory, open, navigationRefusal],
+    [
+      surface,
+      paneSession,
+      overlay,
+      titlebarArea,
+      native,
+      pinned,
+      nativeHistory,
+      open,
+      navigationRefusal,
+    ],
   );
   return <Context value={value}>{children}</Context>;
 }

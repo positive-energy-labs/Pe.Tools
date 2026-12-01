@@ -1,5 +1,6 @@
 import {
   documentKeySchema,
+  documentFields,
   openerOf,
   placeBinding,
   placeLink,
@@ -196,7 +197,7 @@ function useNavigationInput() {
   useSyncExternalStore(publicRoutes.subscribe, publicRoutes.revision, publicRoutes.revision);
   useSubjects();
   const router = useRouter();
-  const surface = useSurfaceHost().surface;
+  const { surface, paneSession } = useSurfaceHost();
   const location = useRouterState({ select: (state) => state.location });
   const thread = location.search.thread ?? "";
   const route = tabRouteAt(location.pathname);
@@ -283,7 +284,7 @@ function useNavigationInput() {
   const opening = (route: string, opener: ReturnType<typeof openerOf>) => {
     if (route !== "page" || opener.document) return opener;
     const page = routeAddress("page").read(opener.fields).page.page;
-    const sole = documentKeySchema.safeParse(pageOpening(nameOf(page)));
+    const sole = documentKeySchema.safeParse(pageOpening.choose(nameOf(page)));
     return sole.success ? { ...opener, document: sole.data } : opener;
   };
   /** Open the Place `opener` names on `route`: the host finds the one holding it, or enrolls one. */
@@ -625,6 +626,44 @@ function useNavigationInput() {
       return stayed(error);
     }
   };
+
+  const paneDocument =
+    surface === "revit-pane" && paneSession
+      ? documentKeySchema.safeParse(
+          pageOpening.sessions
+            .find((session) => session.sessionId === paneSession)
+            ?.openDocuments?.find((document) => document.isActive)?.key,
+        ).data
+      : undefined;
+  const latestPaneDocument = useRef(paneDocument);
+  latestPaneDocument.current = paneDocument;
+  const following = useRef<typeof paneDocument>(undefined);
+  useEffect(() => {
+    if (following.current === paneDocument) return;
+    following.current = paneDocument;
+    if (!paneDocument || !shownRow?.document || shownRow.document === paneDocument) return;
+    if (shownRow.route === "page") {
+      const page = routeAddress("page").read(shownRow.fields).page.page;
+      if (pageOpening.needOf(nameOf(page)) === "none") return;
+    }
+    const { id } = shownRow;
+    const current = () =>
+      latestPaneDocument.current === paneDocument &&
+      placeOf(router.state.location.searchStr) === id;
+    void serial(async () => {
+      const row = rowOf(id);
+      if (!row || !current()) return;
+      const owned = documentFields(row.route);
+      const fields = Object.fromEntries(
+        Object.entries(row.fields).filter(([name]) => !owned.includes(name)),
+      );
+      const next = await opened(row.route, { document: paneDocument, fields, work: null });
+      if (next.row && current())
+        void navigate(next.row, { replace: true, places: next.places }).landing.catch(fail);
+    }).catch((error) => {
+      if (current()) fail(error);
+    });
+  }, [paneDocument, shownRow?.id]);
 
   // Pea's open, made in the host; the window showing its conversation follows it to the Place.
   const realThread = Boolean(thread) && knowsThread(snapshot, thread);

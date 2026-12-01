@@ -537,7 +537,7 @@ function* hostPeRoutes(
           ...pages,
           rows: pages.rows.map((page) =>
             "image" in page.icon
-              ? { ...page, icon: { image: scopedPageUrl(page.icon.image, scope) } }
+              ? { ...page, icon: { image: scopedPageUrl(page.icon.image, scope.documentKey) } }
               : page,
           ),
         }

@@ -1,13 +1,12 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { z } from "zod";
 import type { peRoutes } from "@pe/mcps/product-catalog";
-import type { PageLoad } from "./control.ts";
 
 export const nativeViewHeader = "x-pe-native-view";
 type Registration = z.infer<(typeof peRoutes)["page.native-view.register"]["body"]>;
 
 export function nativeViews() {
-  const views = new Map<string, NonNullable<PageLoad["view"]>>();
+  const views = new Map<string, Registration & { id: string }>();
   return {
     register(view: Registration) {
       const credential = randomBytes(32).toString("base64url");

@@ -1436,7 +1436,7 @@ test("route:duct-systems.set opens and patches a Place without a mounted view", 
 test("person-only admin routes expose no Page fields in builtin or admitted capability discovery", () => {
   for (const admitted of [
     [],
-    ["bind", "ops"].map((key) => ({ key, name: key, address: `/${key}`, fields: {} })),
+    ["ops"].map((key) => ({ key, name: key, address: `/${key}`, fields: {} })),
   ]) {
     const rows = buildCapabilities({
       ops: [],
@@ -1449,7 +1449,7 @@ test("person-only admin routes expose no Page fields in builtin or admitted capa
           return { key: data.key, title: data.name, address: data.address, fields: data.fields };
         }),
     });
-    for (const key of ["bind", "ops"]) {
+    for (const key of ["ops"]) {
       expect(rows.filter((row) => row.key.startsWith(`route:${key}.`))).toEqual([]);
     }
     expect(rows.some((row) => row.key === "route:duct-systems.set")).toBe(true);

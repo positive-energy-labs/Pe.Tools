@@ -7,7 +7,7 @@ test.each([
   ["route:settings.open", "tool", "/settings?place=settings", true],
   ["route:settings.open", "tool", "/settings?place=settings", "stale"],
 ] as const)("strip Do sends %s to the pane (%s, %s, %s)", async (key, kind, href, opened) => {
-  const stripUrl = "http://127.0.0.1:5180/pages/toolbar/@A/";
+  const stripUrl = "http://127.0.0.1:5180/pages/toolbar/?target=A";
   const { window } = new JSDOM(
     '<meta name="pe-native-view" content="admitted" data-surface="revit-strip">',
     { url: stripUrl, runScripts: "outside-only" },

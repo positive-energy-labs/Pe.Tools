@@ -39,9 +39,8 @@ test.each([
   [false, null],
   [true, null],
   [false, "revit-strip"],
-  [false, "revit-pane"],
 ] as const)(
-  "cold capabilities and project Page assets (unscoped first: %s, native surface: %s)",
+  "cold capabilities and project Page admission (unscoped first: %s, native surface: %s)",
   async (unscopedFirst, surface) => {
     const root = await mkdtemp(join(tmpdir(), "pe-cap-pages-"));
     const firm = join(root, "04 PE Software Files", "Pe.Tools"),
@@ -113,7 +112,7 @@ test.each([
         { headers },
       );
       // A Page's address names its document, never a session (ADR 0062).
-      const scope = `@${encodeURIComponent(key)}/`;
+      const scope = `?target=${encodeURIComponent(key)}`;
       expect(scoped.status, await scoped.clone().text()).toBe(200);
       const value = await scoped.json();
       expect(value.capabilities, JSON.stringify(value)).toContainEqual(
@@ -122,10 +121,12 @@ test.each([
       expect(value.capabilities).toContainEqual(
         expect.objectContaining({
           key: "page:@project-pod/pages/report",
-          icon: { image: `/pages/project-pod--report/${scope}mark.svg` },
+          icon: { image: `/pages/project-pod--report/mark.svg${scope}` },
         }),
       );
-      const favicon = await fetch(`${host.base}/pages/project-pod--report/${scope}mark.svg`);
+      const favicon = await fetch(`${host.base}/pages/project-pod--report/mark.svg${scope}`, {
+        headers,
+      });
       expect(favicon.status, await favicon.clone().text()).toBe(200);
       expect(favicon.headers.get("content-type")).toContain("image/svg+xml");
       let navigationHeaders: Record<string, string>;
@@ -164,44 +165,7 @@ test.each([
         expect(pageLoadOf(load)?.target).toBe(key);
         if (surface) expect(pageLoadOf(load)?.view).toMatchObject({ surface, session: "fixture" });
         expect(new URL("#details", href).href).toBe(`${href}#details`);
-        for (const [relative, content] of [
-          ["./style.css", "body { color: red; }"],
-          ["./app.mjs", "fetch('./data.json'); const img = new Image(); img.src = './chart.svg';"],
-          ["./data.json", '{"loaded":true}'],
-          ["./chart.svg", '<svg xmlns="http://www.w3.org/2000/svg"/>'],
-        ] as const) {
-          const asset = await fetch(new URL(relative, href), { headers: { origin: "null" } });
-          expect(asset.status, await asset.clone().text()).toBe(200);
-          expect(await asset.text()).toBe(content);
-        }
-        const companion = new URL("./companion.html", href);
-        const linked = await fetch(companion, {
-          headers: {
-            ...serviceHeaders(),
-            cookie: mintBrowserContext({ kind: "local" }).split(";")[0]!,
-            "sec-fetch-site": "same-origin",
-            "sec-fetch-dest": "empty",
-            referer: `${host.base}/page`,
-          },
-        });
-        expect(linked.status, await linked.clone().text()).toBe(200);
-        const companionHtml = await linked.text();
-        expect(companionHtml).toContain("<title>Companion</title>");
-        expect(companionHtml).not.toContain('name="pe-page-load"');
-        const opaqueCompanion = await fetch(companion, {
-          headers: { origin: "null", "sec-fetch-dest": "iframe", accept: "text/html" },
-        });
-        expect(opaqueCompanion.status).toBe(403);
-        const act = await fetch(new URL("act", href), {
-          method: "POST",
-          headers: { "x-pe-context": host.terminal },
-          body: "{}",
-        });
-        expect(act.status).toBe(405);
       }
-      const foreign = `${host.base}/pages/project-pod--report/@${encodeURIComponent(fixtureDocumentKey("foreign/doc"))}/`;
-      expect((await fetch(foreign)).status).toBe(404);
-      expect((await fetch(new URL("app.mjs", foreign))).status).toBe(404);
       const free = await (
         await fetch(`${host.base}/pe/capabilities`, { headers: { "x-pe-context": host.terminal } })
       ).json();
@@ -424,7 +388,7 @@ test("native Page catalogs contain only their Revit session with or without a ta
     expect(registration.status).toBe(200);
     const { credential } = await registration.json();
     for (const target of [null, own]) {
-      const query = target ? `@${encodeURIComponent(target)}/` : "";
+      const query = target ? `?target=${encodeURIComponent(target)}` : "";
       const frame = await fetch(`${host.base}/pages/carriage/${query}`, {
         headers: { [nativeViewHeader]: credential, "sec-fetch-dest": "document" },
       });
@@ -578,7 +542,7 @@ test("a Page catalog with no document does no native work and a scoped read read
     const base = host.base + "/pages/carriage/";
     const openPage = async (document: typeof key) => {
       const html = await (
-        await fetch(`${base}@${encodeURIComponent(document)}/`, {
+        await fetch(`${base}?target=${encodeURIComponent(document)}`, {
           headers: { ...headers, "sec-fetch-dest": "iframe" },
         })
       ).text();

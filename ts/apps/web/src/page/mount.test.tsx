@@ -59,14 +59,14 @@ test("a Page frames its address sandboxed and reloads on a new target", () => {
   // The frame names this tab's runtime owner, so the person's navigation mints the Page's load
   // (ADR 0062 rule 7): a navigation sends no header.
   expect(first.getAttribute("src")).toBe(
-    `/pages/report/@chadds/?scope=all&peRuntimeService=${import.meta.env.PE_RUNTIME_SERVICE}#airflow`,
+    `/pages/report/?scope=all&target=chadds&peRuntimeService=${import.meta.env.PE_RUNTIME_SERVICE}#airflow`,
   );
   expect(first.getAttribute("sandbox")).not.toContain("allow-same-origin");
   rerender(<PageFrame {...props} target="snowdon" />);
   const second = screen.getByTitle("Page report") as HTMLIFrameElement;
   // A new element, not a new src on the old one: the Page never changes document while it runs.
   expect(second).not.toBe(first);
-  expect(second.getAttribute("src")).toContain("/@snowdon/");
+  expect(second.getAttribute("src")).toContain("target=snowdon");
 });
 
 test("a framed Page's refusal shows as an alert; another window's message does not", () => {
