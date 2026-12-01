@@ -1395,7 +1395,7 @@ test("route:duct-systems.set-view opens and patches a Place without a mounted vi
   const setView = (input: object) =>
     run(peDo, { key: "route:duct-systems.set-view", input, timeoutSeconds: 30 });
 
-  const subject = { contextRadiusFt: "15" };
+  const subject = { contextRadiusFt: 15 };
   const opened = await setView(subject);
   expect(opened).toMatchObject({ ok: true, result: { place: { fields: subject } } });
   expect(opens).toEqual([{ thread: "t1", subject }]);
@@ -1403,7 +1403,7 @@ test("route:duct-systems.set-view opens and patches a Place without a mounted vi
   const { id } = placeSchema.parse((opened as { result: { place: unknown } }).result.place);
   expect(shell.place(id)).toMatchObject({ route: "duct-systems", fields: subject });
 
-  const patch = { contextRadiusFt: "40" };
+  const patch = { contextRadiusFt: 40 };
   expect(await setView({ place: id, ...patch })).toMatchObject({
     ok: true,
     result: { place: { id, fields: patch } },
@@ -1461,9 +1461,9 @@ test("an admitted route's view rows project keys from its agent policy, never th
   const view = rows.find((row) => row.key === "route:fans.view")!;
   expect(view.description).toContain("its keys (fan, viewport; settable: fan)");
   const set = rows.find((row) => row.key === "route:fans.set-view")!;
-  expect(set.input).toMatchObject({
-    properties: { fan: { type: "string", description: "Encoded page field" } },
-  });
+  // An undeclared admitted field takes any JSON value, never a text encoding of one.
+  expect(set.input).toHaveProperty("properties.fan");
+  expect(JSON.stringify(set.input)).not.toContain("Encoded page field");
   expect(JSON.stringify(set.input)).not.toContain('"viewport"');
   // A legacy route keeps its own lease projection.
   expect(rows.find((row) => row.key === "route:duct-systems.view")!.description).not.toContain(
