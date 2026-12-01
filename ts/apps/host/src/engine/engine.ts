@@ -1353,17 +1353,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       ),
     );
     if (!current) {
-      // T3 treats the first bare maintenance prompt as an untitled chat. A later user
-      // message can opt it into generation implicitly, even though Pe never opted in.
-      if (
-        message.attachments.length === 0 &&
-        ["/compact", "/logout"].includes(message.text.trim().toLowerCase())
-      )
-        return decline(
-          "refused",
-          "Open an existing chat before sending a maintenance command.",
-          "maintenance",
-        );
       const selection = modelSelection(entry, choice);
       const project = yield* ensureProject();
       const initialMessage = yield* wireJson(message);
