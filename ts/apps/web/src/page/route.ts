@@ -2,7 +2,8 @@ import * as contracts from "./contract.ts";
 import type { ContextOf } from "@pe/web-kernel/route";
 import { read, localField, subjectSchema, hostRead } from "@pe/agent-contracts/route";
 import { z } from "zod";
-import { route, oneName } from "@pe/web-kernel/route";
+import { subjectCode } from "@pe/agent-contracts/subject-ref";
+import { route } from "@pe/web-kernel/route";
 import { draw } from "@pe/web-kernel/route/draw";
 
 /**
@@ -47,7 +48,10 @@ export const module = route({
     pane: "main",
     read: loaded,
     options: (data) =>
-      (data?.pages ?? []).map((p) => ({ id: oneName(p.slug).ids[0]!, label: p.title || p.slug })),
+      (data?.pages ?? []).map((p) => ({
+        id: subjectCode({ keyKind: "name", key: [p.slug] }),
+        label: p.title || p.slug,
+      })),
   },
   core: loaded,
   panes: {

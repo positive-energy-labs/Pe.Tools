@@ -152,7 +152,7 @@ export function soleOpening<K extends string>(
 ): K | undefined {
   if (needs === "none") return undefined;
   const fits = open.filter((doc) => needs === "document" || doc.family === (needs === "family"));
-  return fits.length === 1 ? fits[0]!.key : undefined;
+  return fits.length === 1 ? fits[0]?.key : undefined;
 }
 /** Host-derived navigation metadata cannot grant execution authority. */
 export const capabilityProjectionSchema = z.strictObject({

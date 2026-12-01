@@ -84,10 +84,13 @@ export function viewOpenLink(
     return { ok: false, error: `${view.key} subject: ${checked.error.message}` };
   try {
     const page = address.agent.read(checked.data);
-    return { ok: true, link: address.link(page as never, target ? { target } : undefined) };
+    return { ok: true, link: address.link(page, target ? { target } : undefined) };
   } catch (error) {
     // An agent-only key is not in a link; it is set once the view mounts.
-    return { ok: false, error: `${view.key} subject: ${(error as Error).message}` };
+    return {
+      ok: false,
+      error: `${view.key} subject: ${error instanceof Error ? error.message : String(error)}`,
+    };
   }
 }
 
