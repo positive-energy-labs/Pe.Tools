@@ -2,6 +2,7 @@ import { testInputContext } from "./effect-test.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { setTimeout as waitForIo } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Deferred, Effect, Layer } from "effect";
@@ -149,7 +150,7 @@ export async function bootHost(
   const appBase = hostOwnership.rootPath;
   let file = await readServiceFile(appBase, hostOwnership.serviceName);
   for (let i = 0; !file && i < 200; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitForIo(50);
     file = await readServiceFile(appBase, hostOwnership.serviceName);
   }
   // The claim holder writes its terminal context right after the service file appears.
@@ -158,7 +159,7 @@ export async function bootHost(
     !existsSync(hostContextTokenPath(hostOwnership.rootPath, hostOwnership.serviceName)) && i < 200;
     i++
   )
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await waitForIo(10);
   return {
     base: `http://127.0.0.1:${file!.port}`,
     /** The product home (its `Pages` root) and the served web root, for a test's own files. */

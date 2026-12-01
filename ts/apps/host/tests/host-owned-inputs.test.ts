@@ -128,7 +128,7 @@ test("recorded host-local inputs and immutable capture files replay without a li
                 }),
                 files: HomeFiles.layer(hostState().home, {
                   firm: join(dir, "Settings"),
-                  homes: [{ tier: "firm", root: dir }],
+                  homes: () => [{ tier: "firm", root: dir }],
                 }),
                 marks: Layer.succeed(
                   HostDocumentMarks,

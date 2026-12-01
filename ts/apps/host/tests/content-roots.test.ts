@@ -68,40 +68,12 @@ test("an unanswered Documents lookup keeps health and bridge up, refuses Pages, 
   vi.spyOn(paths, "resolveHomes")
     .mockImplementationOnce(() => new Promise(() => {}))
     .mockResolvedValue(snapshot(root));
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  const started = performance.now();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   const host = await bootHost({ productHome: null });
   let socket: WebSocket | undefined;
   try {
     expect((await fetch(`${host.base}/host/status`)).status).toBe(200);
-    const startupSchedulingMarginMs = 750;
-    expect(performance.now() - started).toBeLessThan(
-      contentRootsResolveTimeoutMs + startupSchedulingMarginMs,
-    );
     expect((await fetch(`${host.base}/host/install`)).status).toBe(200);
-    const pages = await fetch(`${host.base}/pages`);
-    expect(pages.status).toBe(503);
-    expect(await pages.json()).toMatchObject({
-      code: "pod.home-unavailable",
-      message: expect.stringContaining("Settings › Host › Content homes"),
-    });
-    await expect(listPackages()).rejects.toMatchObject({
-      code: "pod.home-unavailable",
-      status: 503,
-    });
-    const exportStarted = performance.now();
-    await expect(
-      exportPod({ pod: "missing", archivePath: join(root, "missing.zip") }),
-    ).rejects.toMatchObject({
-      code: "pod.home-unavailable",
-      status: 503,
-      message: expect.stringContaining("Settings › Host › Content homes"),
-    });
-    expect(performance.now() - exportStarted).toBeLessThan(
-      contentRootsResolveTimeoutMs + startupSchedulingMarginMs,
-    );
-    expect(() => productPodsRootPath()).toThrow("Settings › Host › Content homes");
-    expect(paths.userRoot).not.toHaveBeenCalled();
     socket = new WebSocket(
       `${host.base.replace("http:", "ws:")}${BRIDGE_PATH}?${HOST_RUNTIME_SERVICE_QUERY}=${hostOwnership.serviceName}`,
     );
@@ -138,6 +110,22 @@ test("an unanswered Documents lookup keeps health and bridge up, refuses Pages, 
       }),
     );
     expect(await ack).toMatchObject({ registrationAck: { accepted: true } });
+    expect(paths.resolveHomes).toHaveBeenCalledTimes(1);
+    expect(contentRootsUnavailable()).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(contentRootsResolveTimeoutMs);
+    expect(contentRootsUnavailable()).toBe(true);
+    const pages = await fetch(`${host.base}/pages`);
+    expect(pages.status).toBe(503);
+    expect(await pages.json()).toMatchObject({
+      code: "pod.home-unavailable",
+      message: expect.stringContaining("Settings › Host › Content homes"),
+    });
+    await expect(listPackages()).rejects.toMatchObject({
+      code: "pod.home-unavailable",
+      status: 503,
+    });
+    expect(paths.userRoot).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(contentRootsRefreshMs);
     expect((await fetch(`${host.base}/pages`)).status).toBe(200);
   } finally {

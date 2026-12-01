@@ -3,7 +3,12 @@ import { documentKeySchema, documentRequestSchema, valueReadRequest } from "@pe/
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
 import { stateScope } from "@pe/host-contracts/service-identity";
 import { currentCaller, workActorOf } from "./control.ts";
-import { contentHomes, contentRootsReady, contentFirmHome } from "./content-roots.ts";
+import {
+  contentHomes,
+  contentRootsReady,
+  contentFirmHome,
+  observeContentRoots,
+} from "./content-roots.ts";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { join } from "node:path";
 import { admitNativeCaller } from "./native-read-policy.ts";
@@ -1561,18 +1566,15 @@ export const readInputRoutes = (
 
 /** Built-in domain registration lives here; the HTTP kernel composes this module without route knowledge. */
 export const builtinFileLayer = () =>
-  Layer.unwrap(
-    Effect.promise(async () => {
-      await contentRootsReady();
-      return HomeFiles.layer(hostState().home, {
-        firm: () => {
-          const root = contentFirmHome().root;
-          return root && join(root, productPathNames.homeSettingsDirectoryName);
-        },
-        homes: contentHomes(),
-      });
-    }),
-  );
+  HomeFiles.layer(hostState().home, {
+    firm: () => {
+      const root = contentFirmHome().root;
+      return root && join(root, productPathNames.homeSettingsDirectoryName);
+    },
+    homes: contentHomes,
+    ready: contentRootsReady,
+    observeHomes: observeContentRoots,
+  });
 export const defaultReadOwner = (
   inputs: HostInputContext["Service"],
   options: Omit<ReadOwnerOptions, "live"> & {

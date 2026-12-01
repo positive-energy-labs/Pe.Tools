@@ -130,102 +130,127 @@ export class HomeFiles extends Context.Service<
     bindHome: (home: Home) => HomeRoot,
     roots: {
       readonly firm: string | null | (() => string | null);
-      readonly homes: readonly Home[];
+      readonly homes: (pointer?: string | null) => readonly Home[];
+      readonly ready?: (pointer?: string | null) => Promise<void>;
+      readonly observeHomes?: (changed: () => void) => () => void;
     } = {
       firm: firmRootPath,
-      homes: homes(),
+      homes: (pointer) => homes(pointer ? { pointer } : undefined),
     },
   ) => {
     const firmRoot = () => (typeof roots.firm === "function" ? roots.firm() : roots.firm);
     return Layer.succeed(HomeFiles, {
       firm: (owner) => Effect.sync(() => readFirmFile(firmRoot(), owner)),
       home: (name, pointer) =>
-        Effect.promise(async () =>
-          declared(name).read(pointer ? homes({ pointer }) : roots.homes, bindHome),
-        ),
+        Effect.promise(async () => {
+          await roots.ready?.(pointer);
+          return declared(name).read(roots.homes(pointer), bindHome);
+        }),
       subscribe: (changed) => {
-        const stops = [
-          ["firm", firmRoot()] as const,
-          ...[...readers].flatMap(([name, { directory }]) =>
-            roots.homes.map((home) => [name, join(home.root, directory)] as const),
-          ),
-        ].map(([name, path]) => {
-          // A filesystem hint (including an ancestor change) is not a changed input.
-          // Compare the producer's answer so absent files and access metadata stay quiet.
-          const read =
-            name === "firm"
-              ? async () => {
-                  const root = firmRoot();
-                  return { root, files: await readFirmRoot(root) };
-                }
-              : () => declared(name).read(roots.homes, bindHome);
-          let closed = false;
-          let value: string | undefined;
-          const failed = (error: unknown) => {
-            console.warn(`Could not refresh ${name} files: ${String(error)}`);
-            return value;
-          };
-          let previous = read()
-            .then((next) => (value = JSON.stringify(next)))
-            .catch(failed);
-          let watchedPath = path;
-          let watcher: ReturnType<typeof watch> | undefined;
-          const refresh = () => {
-            previous = previous
-              .then(async (before) => {
-                if (closed) return before;
-                if (name === "firm" && firmRoot() !== watchedPath) bind(firmRoot());
-                const next = JSON.stringify(await read());
-                if (!closed && next !== before) changed(name);
-                return (value = next);
-              })
+        const watchInputs = (homes: readonly Home[]) => {
+          const stops = [
+            ["firm", firmRoot()] as const,
+            ...[...readers].flatMap(([name, { directory }]) =>
+              homes.map((home) => [name, join(home.root, directory)] as const),
+            ),
+          ].map(([name, path]) => {
+            // A filesystem hint (including an ancestor change) is not a changed input.
+            // Compare the producer's answer so absent files and access metadata stay quiet.
+            const read =
+              name === "firm"
+                ? async () => {
+                    const root = firmRoot();
+                    return { root, files: await readFirmRoot(root) };
+                  }
+                : () => declared(name).read(homes, bindHome);
+            let closed = false;
+            let value: string | undefined;
+            const failed = (error: unknown) => {
+              console.warn(`Could not refresh ${name} files: ${String(error)}`);
+              return value;
+            };
+            let previous = read()
+              .then((next) => (value = JSON.stringify(next)))
               .catch(failed);
-          };
-          // Watch an existing ancestor: absence, directory creation and atomic replacement still notify.
-          const bind = (path: string | null) => {
-            if (path === null) {
+            let watchedPath = path;
+            let watcher: ReturnType<typeof watch> | undefined;
+            const refresh = () => {
+              previous = previous
+                .then(async (before) => {
+                  if (closed) return before;
+                  if (name === "firm" && firmRoot() !== watchedPath) bind(firmRoot());
+                  const next = JSON.stringify(await read());
+                  if (!closed && next !== before) changed(name);
+                  return (value = next);
+                })
+                .catch(failed);
+            };
+            // Watch an existing ancestor: absence, directory creation and atomic replacement still notify.
+            const bind = (path: string | null) => {
+              if (path === null) {
+                watchedPath = path;
+                return;
+              }
+              let base = dirname(resolve(path));
+              while (!existsSync(base) && dirname(base) !== base) base = dirname(base);
+              const nextWatcher = watch(
+                base,
+                { recursive: true, persistent: false },
+                (_event, file) => {
+                  const changedPath = file === null ? null : resolve(base, file.toString());
+                  const child = changedPath === null ? "" : relative(resolve(path), changedPath);
+                  const ancestor = changedPath === null ? "" : relative(changedPath, resolve(path));
+                  if (
+                    changedPath === null ||
+                    child === "" ||
+                    (!child.startsWith(`..${sep}`) && child !== "..") ||
+                    (!ancestor.startsWith(`..${sep}`) && ancestor !== "..")
+                  )
+                    refresh();
+                },
+              );
+              nextWatcher.on("error", () => changed(name));
+              watcher?.close();
+              watcher = nextWatcher;
               watchedPath = path;
-              return;
-            }
-            let base = dirname(resolve(path));
-            while (!existsSync(base) && dirname(base) !== base) base = dirname(base);
-            const nextWatcher = watch(
-              base,
-              { recursive: true, persistent: false },
-              (_event, file) => {
-                const changedPath = file === null ? null : resolve(base, file.toString());
-                const child = changedPath === null ? "" : relative(resolve(path), changedPath);
-                const ancestor = changedPath === null ? "" : relative(changedPath, resolve(path));
-                if (
-                  changedPath === null ||
-                  child === "" ||
-                  (!child.startsWith(`..${sep}`) && child !== "..") ||
-                  (!ancestor.startsWith(`..${sep}`) && ancestor !== "..")
-                )
-                  refresh();
-              },
-            );
-            nextWatcher.on("error", () => changed(name));
-            watcher?.close();
-            watcher = nextWatcher;
-            watchedPath = path;
-          };
-          bind(path);
-          // A missing drive supplies no filesystem hints. Retry on the firm probe cadence.
-          const probe =
-            name === "firm"
-              ? setInterval(() => {
-                  if (firmRoot() !== watchedPath) refresh();
-                }, 30_001)
-              : undefined;
-          probe?.unref();
-          return () => {
-            closed = true;
-            clearInterval(probe);
-            watcher?.close();
-          };
+            };
+            bind(path);
+            // A missing drive supplies no filesystem hints. Retry on the firm probe cadence.
+            const probe =
+              name === "firm"
+                ? setInterval(() => {
+                    if (firmRoot() !== watchedPath) refresh();
+                  }, 30_001)
+                : undefined;
+            probe?.unref();
+            return () => {
+              closed = true;
+              clearInterval(probe);
+              watcher?.close();
+            };
+          });
+          return () => stops.forEach((stop) => stop());
+        };
+        const initial = roots.homes();
+        let snapshot = JSON.stringify(initial);
+        let firm = firmRoot();
+        let stop = watchInputs(initial);
+        const unobserve = roots.observeHomes?.(() => {
+          const current = roots.homes();
+          const next = JSON.stringify(current);
+          if (next === snapshot) return;
+          snapshot = next;
+          stop();
+          stop = watchInputs(current);
+          const nextFirm = firmRoot();
+          if (nextFirm !== firm) changed("firm");
+          firm = nextFirm;
+          for (const name of readers.keys()) changed(name);
         });
-        return () => stops.forEach((stop) => stop());
+        return () => {
+          unobserve?.();
+          stop();
+        };
       },
     });
   };

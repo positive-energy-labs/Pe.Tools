@@ -175,7 +175,7 @@ test("a failed firm refresh keeps its value and the next refresh still notifies"
   };
   const files = await settle(
     Effect.service(HomeFiles).pipe(
-      Effect.provide(HomeFiles.layer(hostState().home, { firm: root, homes: [] })),
+      Effect.provide(HomeFiles.layer(hostState().home, { firm: root, homes: () => [] })),
     ),
   );
   const changes: string[] = [];
