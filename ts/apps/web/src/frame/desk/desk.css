@@ -328,7 +328,7 @@
 }
 [data-run-row] {
   display: grid;
-  grid-template-columns: minmax(8rem, 1.2fr) minmax(4rem, 0.4fr) minmax(0, 0.8fr) minmax(0, 2fr);
+  grid-template-columns: minmax(8rem, 1.2fr) minmax(6rem, 0.4fr) minmax(0, 0.8fr) minmax(0, 2fr);
   align-items: center;
   gap: var(--gutter);
   border-bottom: 1px solid var(--pe-line);

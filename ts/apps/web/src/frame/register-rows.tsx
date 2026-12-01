@@ -34,7 +34,7 @@ export function RowState({ row, unread }: { row: RegisterRow; unread: boolean })
   if (chatRun(row)) return <RunMark state={runState(row.verb, unread)} />;
   return (
     <span className="inline-flex min-w-0 items-center gap-1">
-      <RunMark state={unread ? "unread" : null} />
+      {unread ? <RunMark state="unread" /> : null}
       <span className="t-small face-mono truncate">{row.verb}</span>
     </span>
   );

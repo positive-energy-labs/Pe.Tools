@@ -267,6 +267,11 @@
   text-overflow: ellipsis;
   line-height: calc(var(--control-h) - 2px);
 }
+/* A pane's subject gives way first: the marks and verbs after it keep their own width. */
+[data-slot="pane-subject"] ~ *,
+[data-slot="pane-subject"] ~ * .dl-button {
+  flex-shrink: 0;
+}
 [data-slot="pane-actions"] > * + *,
 [data-slot="pane-strip"] > * + * {
   border-left: 1px solid var(--pe-line);
