@@ -3,66 +3,67 @@ import { NodeServices } from "@effect/platform-node";
 import { Effect, Fiber, FileSystem } from "effect";
 import { TestClock } from "effect/testing";
 import { expect } from "vite-plus/test";
-import { resolveCodexBinary } from "../src/engine/codex-setup.ts";
+import { codexCandidates } from "../src/engine/codex-setup.ts";
+import { makeEngineProgram } from "../src/engine/programs.ts";
 import { effectTest } from "./effect-test.ts";
+import { fixtureProvider } from "./fixtures/t3-engine/provider.ts";
 
-effectTest("prefers T3 Codex, then PATH, then the newest complete Pe release", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const root = yield* fs.makeTempDirectoryScoped();
-    const t3 = join(root, "t3");
-    const pe = join(root, "pe");
-    const t3Bin = join(t3, "1.0.0", "bin");
-    const t3Binary = join(t3Bin, process.platform === "win32" ? "codex.exe" : "codex");
-    const firstPath = join(root, "first bin");
-    const secondPath = join(root, "second bin");
-    const older = join(pe, "1.9.0", "bin");
-    const newer = join(pe, "1.10.0", "bin");
-    const searchPath = ["", `"${firstPath}"`, secondPath, ""].join(delimiter);
-    const resolve = () => resolveCodexBinary(t3, pe, searchPath);
-
-    expect(yield* resolve()).toBeUndefined();
-    for (const directory of [t3Bin, join(firstPath, "codex.exe"), secondPath, older, newer])
-      yield* fs.makeDirectory(directory, { recursive: true });
-    yield* fs.makeDirectory(join(pe, "2.0.0"));
-    for (const path of [secondPath, older, newer])
-      yield* fs.writeFileString(join(path, "codex.exe"), "");
-    yield* fs.writeFileString(join(t3, "active.json"), '{"version":"1.0.0"}');
-    yield* fs.writeFileString(t3Binary, "");
-
-    expect(yield* resolve()).toEqual({ source: "t3", path: t3Binary });
-    yield* fs.remove(t3Binary);
-    if (process.platform === "win32") {
-      expect(yield* resolve()).toEqual({ source: "path", path: join(secondPath, "codex.exe") });
-      yield* fs.remove(join(firstPath, "codex.exe"), { recursive: true });
-      yield* fs.writeFileString(join(firstPath, "codex.exe"), "");
-      expect(yield* resolve()).toEqual({ source: "path", path: join(firstPath, "codex.exe") });
-    }
-    expect(yield* resolveCodexBinary(t3, pe, undefined)).toEqual({
-      source: "pe",
-      path: join(newer, "codex.exe"),
-    });
-  }).pipe(Effect.provide(NodeServices.layer)),
+effectTest("an unverified Codex cannot shadow a working candidate or survive a failed apply", () =>
+  TestClock.withLive(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const t3 = join(root, "t3");
+      const pe = join(root, "pe");
+      const t3Bin = join(t3, "1.0.0", "bin");
+      const name = process.platform === "win32" ? "codex.exe" : "codex";
+      const pathDir = join(root, "path");
+      yield* fs.makeDirectory(t3Bin, { recursive: true });
+      yield* fs.makeDirectory(pathDir);
+      yield* fs.writeFileString(join(t3, "active.json"), '{"version":"1.0.0"}');
+      yield* fs.writeFileString(join(t3Bin, name), "broken");
+      const working = yield* Effect.tryPromise(() => fixtureProvider(pathDir, "codex"));
+      const candidates = codexCandidates(t3, pe, [t3Bin, pathDir].join(delimiter));
+      expect((yield* candidates).map(({ source }) => source)).toEqual(["t3", "path", "path"]);
+      const program = yield* makeEngineProgram(candidates);
+      const observed: string[] = [];
+      const changed = () => observed.push(program.read().state);
+      expect(
+        yield* program.verify(
+          true,
+          (_selected, checking) =>
+            Effect.sync(checking).pipe(Effect.andThen(Effect.fail("write failed"))),
+          changed,
+        ),
+      ).toEqual({ state: "failed" });
+      expect(
+        yield* program.verify(
+          false,
+          (_selected, checking, applied) =>
+            Effect.sync(() => {
+              checking();
+              applied();
+            }),
+          changed,
+        ),
+      ).toMatchObject({ state: "installed", path: working.binaryPath, version: "0.159.0" });
+      expect(observed).toEqual(["failed", "checking", "installed"]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  ),
 );
 
-effectTest("a stalled PATH entry falls through to the Pe release instead of holding startup", () =>
+effectTest("a lookup that never answers settles and can be retried", () =>
   Effect.gen(function* () {
-    if (process.platform !== "win32") return;
-    const fs = yield* FileSystem.FileSystem;
-    const root = yield* fs.makeTempDirectoryScoped();
-    const pe = join(root, "pe");
-    const bin = join(pe, "1.0.0", "bin");
-    yield* fs.makeDirectory(bin, { recursive: true });
-    yield* fs.writeFileString(join(bin, "codex.exe"), "");
-    const stalled = { ...fs, stat: () => Effect.never };
-    const fiber = yield* resolveCodexBinary(join(root, "t3"), pe, join(root, "share")).pipe(
-      Effect.provideService(FileSystem.FileSystem, stalled),
-      Effect.forkChild,
-    );
-    yield* TestClock.adjust("2 seconds");
-    expect(yield* Fiber.join(fiber)).toEqual({
-      source: "pe",
-      path: join(bin, "codex.exe"),
-    });
+    const program = yield* makeEngineProgram(Effect.never);
+    const observed: string[] = [];
+    const changed = () => observed.push(program.read().state);
+    for (const force of [false, true]) {
+      const check = yield* program
+        .verify(force, () => Effect.die("Unexpected application"), changed)
+        .pipe(Effect.forkScoped);
+      yield* TestClock.adjust("8 seconds");
+      expect(yield* Fiber.join(check)).toEqual({ state: "failed" });
+    }
+    expect(observed).toEqual(["failed"]);
   }).pipe(Effect.provide(NodeServices.layer)),
 );

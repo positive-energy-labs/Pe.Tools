@@ -6,6 +6,7 @@ import { stripVTControlCharacters } from "node:util";
 import {
   providerInstallation,
   providerSignIn,
+  type AgentSettingsAct,
   type ProviderAct,
   type ProviderInstallation,
   type ProviderSignIn,
@@ -127,11 +128,11 @@ export interface ProviderRuntime {
   readonly lanes?: () => AppliedLanes;
   readonly diagnostics?: typeof engineDiagnostics;
   readonly forgetSend?: (lane: LaneId) => void;
-  readonly providerWrites?: Semaphore.Semaphore;
+  readonly providerWrites?: (act: AgentSettingsAct, entry: LaneRoute) => Semaphore.Semaphore;
   readonly nativeClaude?: string;
   readonly nativeCodex?: string;
   readonly program?: (name: Lane["engine"]) => EngineProgram;
-  readonly subscriptionAccount?: (directInstance: string) => SubscriptionAccount;
+  readonly subscriptionAccount?: (entry: LaneRoute) => SubscriptionAccount;
   readonly codexSetup?: () => {
     installation: ProviderInstallation | undefined;
   };

@@ -57,7 +57,7 @@ export interface T3SettingsClient<E = unknown> {
 export class AgentSettingsRefusal extends Schema.TaggedError<AgentSettingsRefusal>()(
   "AgentSettingsRefusal",
   {
-    problem: Schema.Literals(["invalid-act", "invalid-field", "missing-instance", "busy"]),
+    problem: Schema.Literals(["invalid-act", "invalid-field", "missing-instance"]),
   },
 ) {}
 
@@ -188,12 +188,14 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
         claude: port.program?.("claude"),
       };
       const accounts = new Map(
-        [...new Set(entries.map(({ setupInstanceId }) => setupInstanceId))].map((id) => [
-          id,
-          port.subscriptionAccount
-            ? port.subscriptionAccount(id)
-            : providers.find(({ instanceId }) => instanceId === id)?.auth,
-        ]),
+        entries
+          .filter(({ lane }) => lane.pays === "subscription")
+          .map((entry) => [
+            entry.instanceId,
+            port.subscriptionAccount
+              ? port.subscriptionAccount(entry)
+              : providers.find(({ instanceId }) => instanceId === entry.setupInstanceId)?.auth,
+          ]),
       );
       const projected = yield* Effect.forEach(
         entries,
@@ -219,7 +221,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
             const codexSetup = lane.engine === "codex" ? port.codexSetup?.() : undefined;
             const canInstall =
               codexSetup || nativeClaude
-                ? program?.state === "missing"
+                ? program?.state === "missing" || program?.state === "broken"
                 : directStatus?.setup?.canInstall === true;
             const canSignIn =
               nativeClaude || nativeCodex
@@ -230,29 +232,25 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
                 !codexSetup && (nativeClaude || canInstall)
                   ? port.installation(setupId).pipe(Effect.orElseSucceed(() => undefined))
                   : Effect.succeed(undefined),
-                nativeClaude || canSignIn
+                lane.pays === "subscription" && (nativeClaude || canSignIn)
                   ? port.signIn(setupId).pipe(Effect.orElseSucceed(() => undefined))
                   : Effect.succeed(undefined),
               ],
               { concurrency: 2 },
             );
             const installation = codexSetup ? codexSetup.installation : runtimeInstallation;
-            const account = accounts.get(setupId);
+            const account = accounts.get(id);
             const accountSignedIn =
               lane.pays === "subscription" &&
               account?.status === "authenticated" &&
               !accountNeedsSignIn(account);
-            const signedIn =
-              lane.pays === "subscription"
-                ? accountSignedIn
-                : actual?.auth.status === "authenticated";
             const status = !enabled
               ? "Disabled"
               : installed === undefined || !actual
                 ? "Checking status"
                 : !installed
                   ? "Runtime unavailable"
-                  : signedIn
+                  : accountSignedIn
                     ? "Authenticated"
                     : lane.pays === "subscription" && accountNeedsSignIn(account)
                       ? "Sign-in required"
@@ -285,7 +283,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
               ...(installed !== undefined ? { installed } : {}),
               ...(version ? { version } : {}),
               ...(accountSignedIn && account.label ? { account: redact(account.label) } : {}),
-              signedIn: accountSignedIn,
+              ...(lane.pays === "subscription" ? { signedIn: accountSignedIn } : {}),
               ...(port.inference ? { inference: route } : {}),
               ...(actual?.runtimePaths ? { home: actual.runtimePaths.homePath } : {}),
               canInstall,
@@ -506,8 +504,9 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
         return runtime?.() ? yield* read() : response;
       }
       const port = runtime?.();
-      const writes = port?.providerWrites ?? providerWrites;
-      const result = yield* writes.withPermitsIfAvailable(1)(
+      const entry = port?.lanes?.().find(({ lane }) => lane.id === act.instanceId);
+      const writes = (entry && port?.providerWrites?.(act, entry)) ?? providerWrites;
+      const result = yield* writes.withPermit(
         mutate(act, applied).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
@@ -517,8 +516,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           ),
         ),
       );
-      if (Option.isNone(result)) return yield* new AgentSettingsRefusal({ problem: "busy" });
-      return runtime?.() ? yield* read() : result.value;
+      return runtime?.() ? yield* read() : result;
     },
     Effect.catchDefect(settingsFailure("update")),
   );

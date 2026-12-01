@@ -38,6 +38,7 @@ import {
   awaitingProviderProbe,
   laneState,
   refusedLane,
+  subscriptionSource,
   type AppliedLanes,
   type LaneRoute,
   type LaneResult,
@@ -677,6 +678,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   type Membership = {
     scope: Scope.Closeable;
     probe: "initial" | "queued" | "running" | "settled" | "failed";
+    probeGeneration: number;
     report?: (row: (typeof Wire.Providers.Type)[number]) => void;
     invalidated: number;
     result?: { order: number; result: LaneResult };
@@ -688,6 +690,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     memberships.set(entry.instanceId, {
       scope: Scope.forkUnsafe(engineScope),
       probe: "initial",
+      probeGeneration: 0,
       invalidated: sendOrder,
     });
   };
@@ -705,9 +708,12 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   const providerReport = (rows: typeof Wire.Providers.Type | undefined, entry: LaneRoute) => {
     const id = entry.instanceId;
     const row = rows?.find(({ instanceId }) => instanceId === id);
+    const source = subscriptionSource(entry, routes);
     const account =
       entry.lane.pays === "subscription"
-        ? settledRow(rows, entry.setupInstanceId)?.auth
+        ? source
+          ? settledRow(rows, source)?.auth
+          : undefined
         : row?.auth;
     return (
       row &&
@@ -748,16 +754,17 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const lanes = routes.map((entry) => {
       const provider = rows.get(entry.instanceId);
       const life = memberships.get(entry.instanceId)!;
+      const source = subscriptionSource(entry, routes);
       const state = laneState(
         options.gatewayReading && entry.gatewayRoute
           ? { ...entry, reading: options.gatewayReading(entry.route.gateway) }
           : entry,
         provider,
         life.result?.result,
-        settledRow(providers, entry.setupInstanceId),
+        source ? settledRow(providers, source) : undefined,
         pending(entry.instanceId) ? "pending" : life.probe === "failed" ? "failed" : "settled",
         options.program?.(entry.lane.engine),
-        pending(entry.setupInstanceId),
+        source !== undefined && pending(source),
       );
       if (state.is === "ready" && !includeHiddenOptions) {
         const visible = ({ traits, ...model }: Model): Model => {
@@ -840,6 +847,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const entry = byInstance(instanceId);
     const life = entry && memberships.get(entry.instanceId);
     if (!life || life.probe === "running") return;
+    const generation = life.probeGeneration;
     const report = yield* Deferred.make<void>();
     const before = settledRow(evidence, instanceId);
     life.probe = "running";
@@ -855,6 +863,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       workspaceSnapshotsOnDemand: true,
     }).pipe(
       Effect.flatMap(({ providers }) => {
+        if (life.probeGeneration !== generation) return Effect.void;
         // Only the stream publishes status. A partial reply can precede its completed report.
         const reply = settledRow(providers, instanceId);
         const accepts = (row: (typeof Wire.Providers.Type)[number]) =>
@@ -873,7 +882,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       Effect.timeout("30 seconds"),
       Effect.onExit((exit) =>
         Effect.sync(() => {
-          if (memberships.get(entry.instanceId) !== life) return;
+          if (memberships.get(entry.instanceId) !== life || life.probeGeneration !== generation)
+            return;
           delete life.report;
           invalidate(life);
           life.probe = Exit.isSuccess(exit) ? "settled" : "failed";
@@ -1518,7 +1528,12 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       }
       for (const id of refresh) {
         const life = memberships.get(id);
-        if (life && life.probe !== "running") life.probe = "queued";
+        if (life) {
+          life.probeGeneration++;
+          delete life.report;
+          life.probe = "queued";
+          invalidate(life);
+        }
       }
       routes = next;
       lanesChanged();
@@ -1561,7 +1576,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       diagnostics,
       lanes: () => routes,
       ...(options.program ? { program: options.program } : {}),
-      subscriptionAccount: (id: string) => settledRow(evidence, id)?.auth,
+      subscriptionAccount: (entry: LaneRoute) => {
+        const source = subscriptionSource(entry, routes);
+        return source ? settledRow(evidence, source)?.auth : undefined;
+      },
       forgetSend: (lane: LaneId) => {
         const life = memberships.get(lane);
         if (!life) return;

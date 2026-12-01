@@ -7,7 +7,7 @@
 import { engineName, laneNeed, laneTitle } from "#/host/agent-lanes";
 import { LaneList } from "#/host/lane-list";
 import type { Lane, LaneAct, LaneChoice } from "@pe/agent-contracts/pea-session";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AgentSettingsAct, AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
 import { Accordion, type AccordionGroup } from "@pe/kit/lang/accordion";
 import { Button } from "@pe/kit/lang/button";
@@ -58,14 +58,35 @@ export function ProviderSettings({
   defaultChoice?: LaneChoice;
 }) {
   const initialAct = laneNeed(lanes?.find(({ id }) => id === initialProviderId))?.act;
-  const [keying, setKeying] = useState(initialAct === "add-key" ? initialProviderId : undefined);
+  const [keyChoice, setKeying] = useState<string | null>();
+  const keying =
+    keyChoice === undefined && initialAct === "add-key" ? initialProviderId : keyChoice;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [openExtra, setOpenExtra] = useState<string | null>(
-    initialAct === "fix-gateway" ? "defaults" : null,
-  );
+  const [extraChoice, setOpenExtra] = useState<string | null>();
+  const openExtra =
+    extraChoice === undefined && initialAct === "fix-gateway" ? "defaults" : (extraChoice ?? null);
   const providers = snapshot.providers ?? [];
   const locked = busy || disabled;
+  const surface = useRef<HTMLElement>(null);
+  const focused = useRef(false);
+  useEffect(() => {
+    if (locked || focused.current || !initialProviderId) return;
+    const selector =
+      initialAct === "add-key" && keying === initialProviderId
+        ? 'input[name="key"]'
+        : initialAct === "fix-gateway" && openExtra === "defaults"
+          ? 'input[name="inferenceGateway"]'
+          : undefined;
+    if (!selector) return;
+    const frame = requestAnimationFrame(() => {
+      const input = surface.current?.querySelector<HTMLInputElement>(selector);
+      if (!input) return;
+      input.focus();
+      focused.current = document.activeElement === input;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [initialAct, initialProviderId, keying, locked, openExtra]);
   const wait = locked ? "Wait for the current change to finish." : undefined;
 
   const run = async (work: () => Promise<void>) => {
@@ -202,7 +223,7 @@ export function ProviderSettings({
               value,
               secret: true,
             });
-            if (saved) setKeying(undefined);
+            if (saved) setKeying(null);
           }}
         >
           <span className="min-w-0 flex-1">
@@ -218,7 +239,7 @@ export function ProviderSettings({
           <Button label={`Save key: ${title}`} type="submit" refusal={wait}>
             Save
           </Button>
-          <Button label="Cancel" onClick={() => setKeying(undefined)}>
+          <Button label="Cancel" onClick={() => setKeying(null)}>
             Cancel
           </Button>
         </form>
@@ -266,7 +287,7 @@ export function ProviderSettings({
       : undefined;
 
   return (
-    <section aria-label="Providers" className="flex min-w-0 flex-col gap-3">
+    <section ref={surface} aria-label="Providers" className="flex min-w-0 flex-col gap-3">
       {/* The list marks the model too; this line says it without scrolling to its section. */}
       <OutcomeLine
         kind="advisory"

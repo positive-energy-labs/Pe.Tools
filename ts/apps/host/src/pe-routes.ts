@@ -1526,7 +1526,6 @@ const settingsRefusals = {
   "invalid-act": [400, "Invalid agent settings change."],
   "invalid-field": [400, "This setting does not accept that value."],
   "missing-instance": [409, "The provider instance is unavailable."],
-  busy: [409, "A provider change is still being saved."],
 } as const;
 
 const settingsResponse = Effect.fn("AgentSettingsDoor.respond")(function* (

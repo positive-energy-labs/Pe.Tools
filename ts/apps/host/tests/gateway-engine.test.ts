@@ -865,7 +865,18 @@ effectTest("all billing setups read one executable even when provider rows disag
     } as const;
     let current: keyof typeof programs = "missing";
     const { engine } = yield* engineFixture(
-      undefined,
+      {
+        read: Effect.succeed({
+          gateway,
+          models: [
+            {
+              id: original.model,
+              endpoints: ["/v1/responses"],
+              requiresClientAuth: false,
+            },
+          ],
+        }),
+      },
       original,
       reports,
       routes,
@@ -888,10 +899,7 @@ effectTest("all billing setups read one executable even when provider rows disag
     yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
     current = "installed";
     engine.programChanged("codex");
-    expect(latest?.lanes).toHaveLength(3);
-    expect(
-      latest?.lanes.some(({ state }) => state.is === "needs" && state.why === "not-installed"),
-    ).toBe(false);
+    expect(latest?.lanes.map(({ state }) => state.is)).toEqual(["ready", "ready", "ready"]);
   }),
 );
 

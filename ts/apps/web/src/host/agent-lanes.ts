@@ -28,11 +28,13 @@ export const laneTitle = (lane: Pick<Lane, "engine" | "pays" | "via">) =>
   `${lane.engine === "codex" ? "Codex" : "Claude"} · ${payerWords[lane.pays]}${lane.via.kind === "gateway" ? ` through ${lane.via.name}` : ""}`;
 const needCopy = {
   "not-installed": (lane) => `${engineName(lane)} is not installed.`,
+  "program-broken": (lane) => `Pea could not run ${engineName(lane)}. Install a working copy.`,
   "not-signed-in": () => "Sign in to use your subscription.",
   "sign-in-refused": (lane) => `${engineName(lane)} rejected your sign-in.`,
   "subscription-unconfirmed": () => "Pea could not confirm your subscription.",
   "key-missing": (lane) =>
     firmPays(lane) ? "Your firm must add its API key." : "Add your API key.",
+  "firm-key-unreadable": () => "The firm key file could not be read.",
   "key-refused": (lane) =>
     lane.pays === "firm-key"
       ? "Your firm must check its API key."

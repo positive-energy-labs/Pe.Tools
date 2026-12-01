@@ -345,7 +345,7 @@ effectTest("keeps unmanaged instances out of Settings and rejects settings acts 
 );
 
 effectTest(
-  "refuses overlapping provider writes and admits a later write",
+  "queues overlapping provider writes",
   Effect.fnUntraced(function* () {
     const started = yield* Deferred.make<void>();
     const finish = yield* Deferred.make<void>();
@@ -366,14 +366,11 @@ effectTest(
     const write = door.act({ kind: "name-provider", instanceId: codexLane, name: "Office" });
     const first = yield* Effect.forkChild(write);
     yield* Deferred.await(started);
-    expect(yield* Effect.flip(write)).toMatchObject({
-      _tag: "AgentSettingsRefusal",
-      problem: "busy",
-    });
+    const second = yield* Effect.forkChild(write);
     expect(updateSettings).toHaveBeenCalledTimes(1);
     yield* Deferred.succeed(finish, undefined);
     yield* Fiber.join(first);
-    yield* write;
+    yield* Fiber.join(second);
     expect(updateSettings).toHaveBeenCalledTimes(2);
   }),
 );

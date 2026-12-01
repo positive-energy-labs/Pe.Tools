@@ -276,7 +276,7 @@ restated here.
 
 ## Owed
 
-- 2026-12-01, distinguish an unreadable firm key file from a missing role while preserving the existing setup identity. Verify the shared subscription reading after an external sign-out.
+- 2026-12-01, verify the shared subscription reading after an external sign-out.
 
 - 2026-12-01, Pea's in-chat message hides the last failed turn's notices whenever the chat's setup now needs something, so a later sign-out can explain an earlier, unrelated failure as a sign-in problem (`ts/apps/web/src/chat/pea-guidance.tsx:67`, `ts/apps/host/src/engine/view.ts:181`). Tie the hiding to the refusal recorded on that turn. From the stage 3 review.
 - 2026-12-01, a withdrawn model is named by its id in Pea's message (“gpt-5.2 is no longer offered by …”): the reading no longer carries its display name.

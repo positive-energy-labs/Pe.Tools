@@ -175,6 +175,7 @@ function TextSetting({
   const [invalid, setInvalid] = useState(false);
   const props = {
     id,
+    name: field.path.join("."),
     value: draft,
     disabled,
     placeholder:

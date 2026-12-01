@@ -700,19 +700,22 @@ effectTest(
         const orphan = laneRoute("codex", { gateway: partial, credential: "subscription" });
         const secondPartial = laneRoute("codex", { gateway: partial, credential: "gateway-key" });
         let failSecondWrite = true;
+        let unreadableFirmKey = false;
         const machineState = vi.spyOn(Ownership, "hostState").mockReturnValue(machine);
         const firmHome = vi
           .spyOn(ProductPaths, "firmHome")
           .mockReturnValue({ root: null, looked: [] });
         const binary = vi
-          .spyOn(CodexSetup, "resolveCodexBinary")
-          .mockReturnValue(Effect.succeed({ path: binaryPath, source: "path" as const }));
+          .spyOn(CodexSetup, "codexCandidates")
+          .mockReturnValue(Effect.succeed([{ path: binaryPath, source: "path" as const }]));
         const firmKey = vi
           .spyOn(SharedKeys, "resolveKey")
           .mockImplementation((_key, role) =>
-            role === "openai.api-key"
-              ? { value: firmCredential, from: "shared" }
-              : { refused: "no-shared-key" },
+            role === "openai.api-key" && unreadableFirmKey
+              ? { refused: "keys-unreadable" }
+              : role === "openai.api-key"
+                ? { value: firmCredential, from: "shared" }
+                : { refused: "no-shared-key" },
           );
         let sidecar: Effect.Success<ReturnType<typeof startSidecar>> | undefined;
         const open = vi.spyOn(Engine, "openEngine").mockImplementation((options) =>
@@ -820,6 +823,28 @@ effectTest(
           (lane) => lane.engine === "codex" && lane.pays === "firm-key",
         )!;
         const firmChoice = { lane: firm.id, model: fixtureModel.model };
+        const firmPrivateState = join(machine.state, "t3", "lane-state", firm.id);
+        unreadableFirmKey = true;
+        yield* engine.reconcile();
+        const unreadable = yield* lanes(({ lanes }) =>
+          lanes.some(
+            ({ id, state }) =>
+              id === firm.id && state.is === "needs" && state.why === "firm-key-unreadable",
+          ),
+        );
+        expect(
+          unreadable.lanes
+            .filter(({ engine, pays }) => engine === "codex" && pays === "firm-key")
+            .map(({ id }) => id),
+        ).toEqual([firm.id]);
+        expect(
+          settings(yield* rpc.settings.getSettings()).providerInstances[firm.id],
+        ).toBeDefined();
+        const fs = yield* FileSystem.FileSystem;
+        expect(yield* fs.exists(firmPrivateState)).toBe(true);
+        unreadableFirmKey = false;
+        yield* door.act({ kind: "check-again", instanceId: firm.id });
+        yield* lanes(({ lanes }) => lanes.some((lane) => lane.id === firm.id && ready(lane)));
         const personal = initial.lanes.find(
           (lane) => lane.engine === "codex" && lane.pays === "personal-key",
         )!;
@@ -1592,8 +1617,8 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
   );
   const provider = yield* Effect.tryPromise(() => fixtureProvider(root));
   const binary = vi
-    .spyOn(CodexSetup, "resolveCodexBinary")
-    .mockReturnValue(Effect.succeed({ path: provider.binaryPath, source: "path" as const }));
+    .spyOn(CodexSetup, "codexCandidates")
+    .mockReturnValue(Effect.succeed([{ path: provider.binaryPath, source: "path" as const }]));
   const ready = yield* Deferred.make<{
     engine: SessionEngine;
     sidecar: Effect.Success<ReturnType<typeof startSidecar>>;
@@ -2392,7 +2417,7 @@ effectTest(
 );
 
 effectTest(
-  "host engine starts with no Codex on PATH and no scoped child processes",
+  "host engine starts without either engine in its private discovery roots",
   () =>
     TestClock.withLive(
       Effect.gen(function* () {
@@ -2401,6 +2426,8 @@ effectTest(
         const machine = vi.spyOn(Ownership, "hostState").mockReturnValue(stateTree(root));
         const firm = vi.spyOn(ProductPaths, "firmHome").mockReturnValue({ root: null, looked: [] });
         vi.stubEnv("PATH", root);
+        vi.stubEnv("USERPROFILE", root);
+        vi.stubEnv("HOME", root);
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             vi.unstubAllEnvs();
@@ -2419,6 +2446,7 @@ effectTest(
         );
         expect(engine.providers.lanes().map(({ lane }) => lane.engine)).toContain("codex");
         expect(engine.providers.program?.("codex").state).toBe("missing");
+        expect(engine.providers.program?.("claude").state).toBe("missing");
         yield* engine.providers.list();
         expect(spawn).not.toHaveBeenCalled();
       }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
@@ -2467,8 +2495,8 @@ effectTest(
             .spyOn(ProductPaths, "firmHome")
             .mockReturnValue({ root: null, looked: [] });
           const binary = vi
-            .spyOn(CodexSetup, "resolveCodexBinary")
-            .mockReturnValue(Effect.succeed({ path: binaryPath, source: "path" as const }));
+            .spyOn(CodexSetup, "codexCandidates")
+            .mockReturnValue(Effect.succeed([{ path: binaryPath, source: "path" as const }]));
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
               binary.mockRestore();

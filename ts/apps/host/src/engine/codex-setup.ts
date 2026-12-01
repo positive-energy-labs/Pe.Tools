@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { ProviderInstallation } from "@pe/agent-contracts/agent-settings";
-import { Cause, Effect, Fiber, FileSystem, Option, Schema, Stream, type Semaphore } from "effect";
+import { Cause, Effect, Fiber, FileSystem, Option, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { ProviderRuntime } from "./provider-wire.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
-import { programOnPath, type EngineProgram, type ProgramPath } from "./programs.ts";
+import { programsOnPath, type EngineProgram, type ProgramPath } from "./programs.ts";
 
 const version = /^\d+\.\d+\.\d+$/;
 const activeVersion = Schema.fromJsonString(
@@ -16,7 +16,7 @@ const activeVersion = Schema.fromJsonString(
 const peExecutable = (root: string, release: string) => join(root, release, "bin", "codex.exe");
 const supportsInstall = process.platform === "win32" && process.arch === "x64";
 
-export const resolveCodexBinary = Effect.fn("CodexSetup.resolveBinary")(function* (
+export const codexCandidates = Effect.fn("CodexSetup.candidates")(function* (
   t3Tools: string,
   peReleases: string,
   searchPath: string | undefined,
@@ -25,26 +25,35 @@ export const resolveCodexBinary = Effect.fn("CodexSetup.resolveBinary")(function
   const active = yield* fs
     .readFileString(join(t3Tools, "active.json"))
     .pipe(Effect.flatMap(Schema.decodeUnknownEffect(activeVersion)), Effect.option);
-  if (Option.isSome(active)) {
-    const path = join(
-      t3Tools,
-      active.value.version,
-      "bin",
-      process.platform === "win32" ? "codex.exe" : "codex",
-    );
-    if (yield* fs.exists(path)) return { source: "t3", path } satisfies ProgramPath;
-  }
-  // A stalled network share on PATH must leave time for the Pe-managed release.
-  const onPath = yield* programOnPath("codex", searchPath).pipe(Effect.timeoutOption("2 seconds"));
-  if (Option.isSome(onPath) && onPath.value) return onPath.value;
-  if (!(yield* fs.exists(peReleases))) return;
-  const releases = (yield* fs.readDirectory(peReleases))
+  const t3 = Option.isSome(active)
+    ? [
+        {
+          source: "t3",
+          path: join(
+            t3Tools,
+            active.value.version,
+            "bin",
+            process.platform === "win32" ? "codex.exe" : "codex",
+          ),
+        } satisfies ProgramPath,
+      ]
+    : [];
+  const releases = (yield* fs.readDirectory(peReleases).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed([]),
+    ),
+  ))
     .filter((name) => version.test(name))
     .sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
-  for (const release of releases) {
-    const path = peExecutable(peReleases, release);
-    if (yield* fs.exists(path)) return { source: "pe", path } satisfies ProgramPath;
-  }
+  // Install, restart and recheck all select the first verified candidate in this order.
+  return [
+    ...t3,
+    ...programsOnPath("codex", searchPath),
+    ...releases.map(
+      (release): ProgramPath => ({ source: "pe", path: peExecutable(peReleases, release) }),
+    ),
+  ];
 });
 
 // Stage the complete standalone package on the same volume as the physical release directories.
@@ -84,10 +93,8 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
   runtime: ProviderRuntime,
   instanceId: string,
   peReleases: string,
-  providerWrites: Semaphore.Semaphore,
   program: () => EngineProgram,
-  activate: (path: ProgramPath) => Effect.Effect<EngineProgram, unknown>,
-  reconcile: () => Effect.Effect<unknown, unknown>,
+  verifyInstalled: () => Effect.Effect<EngineProgram, unknown>,
 ) {
   const scope = yield* Effect.scope;
   const fs = yield* FileSystem.FileSystem;
@@ -143,24 +150,34 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
       return yield* new CodexSetupFailed({ problem: status === 2 ? "checksum" : "installer" });
     const installedVersion = release;
     const path = peExecutable(peReleases, installedVersion);
-    yield* providerWrites.withPermit(
-      Effect.gen(function* () {
-        // Publish only a complete package. Running turns can keep using the previous release.
-        if (!(yield* fs.exists(path)))
-          yield* fs.rename(join(stage, "package"), join(peReleases, installedVersion));
-        const verified = yield* activate({ source: "pe", path });
-        if (verified.state !== "installed" || verified.version !== installedVersion)
-          return yield* new CodexSetupFailed({ problem: "installer" });
-        yield* reconcile();
-        installation = {
-          ...state,
-          phase: "succeeded",
-          version: installedVersion,
-          installedVersion,
-          message: `Codex ${installedVersion} installed.`,
-        };
-      }).pipe(Effect.uninterruptible),
-    );
+    // Publish only a complete package. Running turns can keep using the previous release.
+    const active = program();
+    if (active.state !== "installed" || active.path !== path) {
+      const destination = join(peReleases, installedVersion);
+      yield* Effect.gen(function* () {
+        const backup = join(peReleases, `.previous-${randomUUID()}`);
+        const exists = yield* fs.exists(destination);
+        if (exists) yield* fs.rename(destination, backup);
+        yield* fs
+          .rename(join(stage, "package"), destination)
+          .pipe(
+            Effect.onError(() =>
+              exists ? fs.rename(backup, destination).pipe(Effect.ignore) : Effect.void,
+            ),
+          );
+        if (exists) yield* fs.remove(backup, { recursive: true }).pipe(Effect.ignore);
+      }).pipe(Effect.uninterruptible);
+    }
+    const verified = yield* verifyInstalled();
+    if (verified.state !== "installed")
+      return yield* new CodexSetupFailed({ problem: "installer" });
+    installation = {
+      ...state,
+      phase: "succeeded",
+      version: installedVersion,
+      installedVersion: verified.version,
+      message: `Codex ${installedVersion} installed.`,
+    };
   });
 
   return {

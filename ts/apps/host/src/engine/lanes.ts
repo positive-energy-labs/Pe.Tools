@@ -33,8 +33,22 @@ export type LaneRoute = {
   gatewayRoute?: GatewayModelRoute;
   reading?: GatewayReading;
   missingKey: boolean;
+  firmKeyUnreadable?: true;
+  subscriptionHome?: string;
 };
 export type AppliedLanes = readonly LaneRoute[];
+
+export function subscriptionSource(entry: LaneRoute, routes: AppliedLanes) {
+  if (entry.lane.pays !== "subscription") return undefined;
+  if (entry.subscriptionHome === undefined) return entry.setupInstanceId;
+  return routes.find(
+    (route) =>
+      route.lane.pays === "subscription" &&
+      route.lane.engine === entry.lane.engine &&
+      route.subscriptionHome === entry.subscriptionHome &&
+      route.lane.via.kind === "direct",
+  )?.instanceId;
+}
 
 const instanceIdFor = (engine: Lane["engine"], route: InferenceRoute, revision?: string) =>
   LaneId.make(
@@ -108,7 +122,7 @@ function modelTrait(
 }
 
 export function laneState(
-  { lane, gatewayRoute, reading, missingKey }: LaneRoute,
+  { lane, gatewayRoute, reading, missingKey, firmKeyUnreadable }: LaneRoute,
   provider: ProviderReport | undefined,
   result: LaneResult | undefined,
   subscription: ProviderReport | undefined,
@@ -116,14 +130,16 @@ export function laneState(
   program?: EngineProgram,
   subscriptionPending = false,
 ): Lane["state"] {
+  if (firmKeyUnreadable) return need("firm-key-unreadable");
   if (missingKey) return need("key-missing");
   if (provider?.enabled === false) return { is: "off" };
   if (program?.state === "missing") return need("not-installed");
+  if (program?.state === "broken") return need("program-broken");
   if (program?.state === "checking") return { is: "checking" };
-  if (program?.state === "broken" || probe === "failed") return need("did-not-start");
+  if (program?.state === "failed" || probe === "failed") return need("did-not-start");
   if (probe === "pending" || !provider || awaitingProviderProbe(provider))
     return { is: "checking" };
-  if (provider.installed === false) return program ? need("unavailable") : need("not-installed");
+  if (!program && provider.installed === false) return need("not-installed");
   const account = (gatewayRoute ? subscription : provider)?.auth;
   if (lane.pays === "subscription" && accountNeedsSignIn(account)) return need("not-signed-in");
   if (lane.pays === "subscription" && gatewayRoute && account?.status !== "authenticated")
