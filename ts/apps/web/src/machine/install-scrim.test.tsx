@@ -61,7 +61,7 @@ test("a gone host keeps the scrim, polls, and reloads once a different build ans
   );
   await settle();
   expect(screen.getByRole("dialog").textContent).toContain("Waiting for Tools to restart");
-  expect(probe).toHaveBeenCalledWith("0.7.0");
+  expect(probe).toHaveBeenCalledWith("0.7.0", 18422);
   expect(reload).not.toHaveBeenCalled();
   await tick(SUCCESSOR_POLL_MS);
   expect(reload).not.toHaveBeenCalled();
@@ -137,7 +137,7 @@ test.each(["done", "failed"] as const)(
   },
 );
 
-test("probeSuccessor reads a refusal by the old service or a new version as the successor", async () => {
+test("probeSuccessor recognizes a new process even when the version stays the same", async () => {
   const { probeSuccessor } = await import("#/host/install");
   const answer = (response: Response | Error) =>
     vi.stubGlobal(
@@ -150,15 +150,17 @@ test("probeSuccessor reads a refusal by the old service or a new version as the 
       { status: 403 },
     ),
   );
-  expect(await probeSuccessor("0.7.0")).toBe("successor");
+  expect(await probeSuccessor("0.7.0", 18422)).toBe("successor");
   answer(
     Response.json({ error: { code: "identity.host", message: "Invalid host" } }, { status: 403 }),
   );
-  expect(await probeSuccessor("0.7.0")).toBe("down");
-  answer(Response.json({ version: "0.7.1", features: { peApi: 1, nativeAdapter: 2 } }));
-  expect(await probeSuccessor("0.7.0")).toBe("successor");
-  answer(Response.json({ version: "0.7.0", features: { peApi: 1, nativeAdapter: 2 } }));
-  expect(await probeSuccessor("0.7.0")).toBe("same");
+  expect(await probeSuccessor("0.7.0", 18422)).toBe("down");
+  answer(Response.json({ version: "0.7.1", processId: 18422 }));
+  expect(await probeSuccessor("0.7.0", 18422)).toBe("successor");
+  answer(Response.json({ version: "0.7.0", processId: 49313 }));
+  expect(await probeSuccessor("0.7.0", 18422)).toBe("successor");
+  answer(Response.json({ version: "0.7.0", processId: 18422 }));
+  expect(await probeSuccessor("0.7.0", 18422)).toBe("same");
   answer(new TypeError("fetch failed"));
-  expect(await probeSuccessor("0.7.0")).toBe("down");
+  expect(await probeSuccessor("0.7.0", 18422)).toBe("down");
 });

@@ -3,9 +3,8 @@
  * leg said over it, so nobody wonders whether the page can be used. It is a modal Dialog nobody can
  * dismiss, driven by the Machine stream. Its last observation stays visible during a restart.
  *
- * The successor host is a different build. This page's JS names the old runtime service and the new
- * host refuses it, so re-subscribing can never recover: once the host is gone the page polls
- * (`probeSuccessor`) and does a full reload when a different build answers. The wait is bounded; past
+ * Once the host is gone the page polls (`probeSuccessor`) and reloads when a new process answers,
+ * including when a failed install brings back the same build. The wait is bounded; past
  * the bound the scrim says so and offers Reload and Dismiss instead of trapping the page.
  */
 import { useEffect, useState } from "react";
@@ -36,7 +35,7 @@ export function InstallGate({
 }: {
   reading: Reading<Machine>;
   fixture: boolean;
-  probe?: (version: string | null) => Promise<SuccessorProbe>;
+  probe?: typeof probeSuccessor;
   reload?: () => void;
 }) {
   const machine = fixture ? null : machineOf(reading);
@@ -54,12 +53,13 @@ export function InstallGate({
     return () => clearTimeout(timer);
   }, [gone, requestId]);
   const version = machine?.host?.version ?? null;
+  const processId = machine?.host?.process.pid ?? null;
   useEffect(() => {
     if (!gone) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
-      const answer = await probe(version).catch((): SuccessorProbe => "down");
+      const answer = await probe(version, processId).catch((): SuccessorProbe => "down");
       if (!live) return;
       if (answer === "successor") reload();
       else timer = setTimeout(() => void tick(), SUCCESSOR_POLL_MS);
@@ -71,7 +71,7 @@ export function InstallGate({
     };
     // probe and reload are call-site constants; a new identity must not restart the wait.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gone, version]);
+  }, [gone, version, processId]);
   if (lifecycle?.state === "done" || lifecycle?.state === "failed")
     return <UpdateResult key={lifecycle.requestId} update={lifecycle} />;
   return (

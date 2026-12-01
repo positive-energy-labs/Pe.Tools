@@ -1,7 +1,7 @@
 import { hostFetch } from "@pe/web-kernel/host/runtime";
-import { peClient } from "./pe-client";
+import { Schema } from "effect";
 import { readPeError } from "@pe/host-contracts/pe-api";
-import { hostDescriptorSchema } from "@pe/host-contracts/host-descriptor";
+import { hostProbeDataSchema } from "@pe/host-contracts/operation-types";
 import type { AppSurface } from "@pe/agent-contracts";
 /** Update mutation only. Machine owns checks and durable receipt recovery. */
 export async function acknowledgeUpdate(planId: string, surface: AppSurface): Promise<void> {
@@ -29,24 +29,34 @@ export async function recheckUpdate(): Promise<void> {
 }
 
 export type SuccessorProbe = "down" | "same" | "successor";
+const decodeHostProcess = Schema.decodeUnknownSync(
+  Schema.Struct({
+    processId: hostProbeDataSchema.fields.processId,
+    version: hostProbeDataSchema.fields.version,
+  }),
+);
 
 /**
- * One cheap read of the host while an install has it gone. This page's JS names the old runtime
- * service, so a successor host refuses it (403 `runtime.owner-mismatch`) - which is itself the proof
- * a different build is up. A host that answers 200 is the successor only if its version differs.
+ * Read process identity after a disconnect. The installer can bring back the previous version,
+ * and a new host can answer before this page's subscription recovers.
  */
-export async function probeSuccessor(version: string | null): Promise<SuccessorProbe> {
+export async function probeSuccessor(
+  version: string | null,
+  processId: number | null,
+): Promise<SuccessorProbe> {
   try {
-    const response = await peClient.response(
-      "features.get",
-      {},
-      { signal: AbortSignal.timeout(3_000) },
-    );
+    const response = await hostFetch("/host/status", {
+      signal: AbortSignal.timeout(3_000),
+      cache: "no-store",
+    });
     if (response.status === 403)
       return (await readPeError(response)).code === "runtime.owner-mismatch" ? "successor" : "down";
     if (!response.ok) return "down";
-    const next = hostDescriptorSchema.parse(await response.json());
-    return version !== null && next.version !== version ? "successor" : "same";
+    const next = decodeHostProcess(await response.json());
+    return (processId !== null && next.processId !== undefined && next.processId !== processId) ||
+      (version !== null && next.version !== version)
+      ? "successor"
+      : "same";
   } catch {
     return "down";
   }
