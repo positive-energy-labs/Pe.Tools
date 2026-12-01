@@ -101,6 +101,17 @@ async function peDo(thread, { id: turn }, args) {
   return result.content.find(({ type }) => type === "text")?.text ?? JSON.stringify(result);
 }
 
+async function peFindAfterInterrupt(thread, turn) {
+  const client = await (peaClient ??= connectPea());
+  const result = await client.callTool({
+    name: "pe_find",
+    arguments: {},
+    _meta: { "x-codex-turn-metadata": { thread_id: thread, turn_id: turn } },
+  });
+  if (result.isError) throw Error(JSON.stringify(result));
+  return "PEA_TOOL_OK";
+}
+
 async function writeWork(thread, { id: turn }, { expectedDocument, ...input }) {
   const client = await (peaClient ??= connectPea());
   const _meta = { "x-codex-turn-metadata": { thread_id: thread, turn_id: turn } };
@@ -373,6 +384,7 @@ for await (const line of createInterface({ input: process.stdin })) {
           );
           const hasCommand = (command) =>
             params.input?.some(({ text }) => text?.split("\n\nViewer at Send (", 1)[0] === command);
+          const afterInterrupt = hasCommand("fixture-pea-after-interrupt");
           const text = delegationProbe
             ? await delegateFixture(threadId, delegationProbe.text.split(" ")[1]).catch(
                 (error) => `Delegation fixture failed: ${error.message}`,
@@ -405,17 +417,21 @@ for await (const line of createInterface({ input: process.stdin })) {
                     )
                   : params.input?.some(({ type, url }) => type === "image" && url === fixtureImage)
                     ? `PEA_FIXTURE_IMAGE shell=${process.env.PE_AGENT_SHELL}`
-                    : hasCommand("route-cutover-open")
-                      ? await openRoute(threadId, turn.id).catch(
-                          (error) => `Fixture route command failed: ${error.message}`,
+                    : afterInterrupt
+                      ? await peFindAfterInterrupt(threadId, turn.id).catch(
+                          (error) => `Fixture Pea call failed: ${error.message}`,
                         )
-                      : params.input?.some(({ text }) => text === "Inspect the retained elements")
-                        ? "Review 11001 and 11002. Example `11003`; [11004](https://example.invalid/element)."
-                        : hasCommand("pid")
-                          ? `PID=${process.pid}`
-                          : hasCommand("route-cutover-pages")
-                            ? "[See the readiness breakdown](/pages/chadds-duct-readiness/)\n\n[See the detail](/pages/chadds-duct-detail/?scope=all#airflow)\n\n[External reference](https://example.invalid/reference)"
-                            : "PEA_FIXTURE";
+                      : hasCommand("route-cutover-open")
+                        ? await openRoute(threadId, turn.id).catch(
+                            (error) => `Fixture route command failed: ${error.message}`,
+                          )
+                        : params.input?.some(({ text }) => text === "Inspect the retained elements")
+                          ? "Review 11001 and 11002. Example `11003`; [11004](https://example.invalid/element)."
+                          : hasCommand("pid")
+                            ? `PID=${process.pid}`
+                            : hasCommand("route-cutover-pages")
+                              ? "[See the readiness breakdown](/pages/chadds-duct-readiness/)\n\n[See the detail](/pages/chadds-duct-detail/?scope=all#airflow)\n\n[External reference](https://example.invalid/reference)"
+                              : "PEA_FIXTURE";
           if (activeTurns.get(threadId)?.id !== turn.id) return;
           const itemId = randomUUID();
           const item = { id: itemId, type: "agentMessage", text: "", phase: null };
@@ -429,6 +445,19 @@ for await (const line of createInterface({ input: process.stdin })) {
             turnId: turn.id,
             item: { ...item, text },
           });
+          if (afterInterrupt) {
+            const release = join(process.env.PE_TEST_CODEX_ROOT, "interrupt-fixture-release");
+            while (activeTurns.get(threadId)?.id === turn.id) {
+              if (
+                await access(release).then(
+                  () => true,
+                  () => false,
+                )
+              )
+                break;
+              await wait(100);
+            }
+          }
           finish(threadId, turn.id, "completed");
         }, 2_000);
       break;

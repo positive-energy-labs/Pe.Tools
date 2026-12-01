@@ -23,6 +23,7 @@ import { mentionWord } from "#/workbench/mention-kind";
 import type { ChatMessage } from "#/workbench/transcript";
 import type { ChatDraft } from "#/workbench/prompt";
 import type { useComposer } from "#/workbench/use-composer";
+import { organizeSession } from "#/workbench/session-ports";
 import { assetCount, CaptureStrip, referModel, threadAssets } from "./capture-strip";
 import { useComposerCommands, type ComposerCommand } from "./composer-commands";
 import { ContextGauge, contextReading, SubagentGauge, subagentWord } from "./composer-gauges";
@@ -238,8 +239,14 @@ export function ComposerDrawing({
       },
     });
   };
-  const submitNow = () =>
+  const submitNow = () => {
+    if (view.stopRun && view.primary !== "interrupt") {
+      if (!view.disabled)
+        setSaid("Pea can’t interrupt this turn right now. Queue your message or wait.");
+      return;
+    }
     submit(view.stopRun ? { kind: "interrupt", run: view.stopRun } : { kind: "send" });
+  };
   const queue: ActionDefinition = {
     id: "chat.queue-message",
     label: "Queue message",
@@ -309,6 +316,24 @@ export function ComposerDrawing({
           }
           work={
             <>
+              {view.unconfirmed ? (
+                <div className="flex items-center gap-2">
+                  <span role="status">
+                    Previous{" "}
+                    {view.unconfirmed.kind === "interrupt"
+                      ? "interrupt and send"
+                      : view.unconfirmed.kind}{" "}
+                    unconfirmed.
+                  </span>
+                  <Button
+                    kind="quiet"
+                    label="Retry previous send"
+                    onClick={() => view.unconfirmed && submit(view.unconfirmed)}
+                  >
+                    Retry
+                  </Button>
+                </div>
+              ) : null}
               {view.queued.length > 0 ? (
                 <ul className="hairline-t max-h-32 overflow-y-auto" aria-label="Queued messages">
                   {view.queued.map(({ run, text, attachments, context, held }) => {
@@ -335,6 +360,21 @@ export function ComposerDrawing({
                     );
                   })}
                 </ul>
+              ) : null}
+              {session && remote && view.queued.some(({ held }) => held) ? (
+                <Button
+                  kind="quiet"
+                  label="Resume queue"
+                  onPress={async () => {
+                    const result = await organizeSession({
+                      session: session.ref,
+                      act: { kind: "resumeQueue" },
+                    });
+                    if (!result.ok) throw Error(result.detail);
+                  }}
+                >
+                  Resume queue
+                </Button>
               ) : null}
               <DocumentProposalHead
                 documentKey={viewerKey ?? null}
@@ -403,15 +443,17 @@ export function ComposerDrawing({
             </>
           }
           actions={
-            remote && primary === "interrupt" ? (
+            remote && view.stopRun ? (
               <>
-                <Button
-                  kind="quiet"
-                  label="Stop"
-                  icon={Square}
-                  refusal={view.stopRun ? undefined : view.refusal}
-                  onClick={stop}
-                />
+                {primary === "interrupt" ? (
+                  <Button
+                    kind="quiet"
+                    label="Stop"
+                    icon={Square}
+                    refusal={view.stopRun ? undefined : view.refusal}
+                    onClick={stop}
+                  />
+                ) : null}
                 <Button
                   kind="quiet"
                   label={queue.label}

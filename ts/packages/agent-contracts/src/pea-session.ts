@@ -68,7 +68,6 @@ export const SessionRow = Schema.Struct({
   snoozedUntil: optional(DateTime),
   autoSettle: Schema.Boolean,
   archiveBlocked: optional(Schema.Boolean),
-  regeneratingTitle: optional(Schema.Boolean),
 });
 export type SessionRow = typeof SessionRow.Type;
 
@@ -395,7 +394,7 @@ export const RosterAct = Schema.Union([
     kind: Schema.Literal("rename"),
     title: Schema.Trimmed.check(Schema.isMinLength(1)),
   }),
-  Schema.Struct({ kind: Schema.Literal("regenerateTitle") }),
+  Schema.Struct({ kind: Schema.Literal("resumeQueue") }),
   Schema.Struct({ kind: Schema.Literal("autoSettle"), enabled: Schema.Boolean }),
   Schema.Struct({ kind: Schema.Literal("archive") }),
   Schema.Struct({ kind: Schema.Literal("restore") }),

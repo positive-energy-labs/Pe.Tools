@@ -2,11 +2,10 @@ import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
 import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { promisify, stripVTControlCharacters } from "node:util";
-import { NodeStream } from "@effect/platform-node";
+import { promisify } from "node:util";
 import { productInstallLayout } from "@pe/host-contracts/contracts";
 import { PE_AGENT_SHELL_VARIABLE } from "@pe/runtime/context";
-import { Effect, Schema, Stream } from "effect";
+import { Effect, Schema } from "effect";
 import { t3Payload } from "@pe/host-contracts/product-paths";
 import { hostOwnership } from "../host-ownership.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
@@ -90,6 +89,9 @@ function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
       );
     }
   });
+  // Drain output without copying pairing material into Pe logs.
+  child.stdout?.resume();
+  child.stderr?.resume();
   const finished = new Promise<Error>((resolve) => {
     child.on("error", resolve);
     child.once("exit", (code, signal) => resolve(Error(`T3 exited (${code ?? signal})`)));
@@ -192,27 +194,6 @@ export const startSidecar = Effect.fn("T3Sidecar.start")(
           catch: (cause) => new SidecarFailure({ operation: "stop", cause }),
         }).pipe(Effect.ensuring(reportExit(process.child)), Effect.orDie),
     );
-    // The pinned engine reports initial title failures only through its logger.
-    // Drain both pipes and forward the failure marker without the provider output.
-    for (const output of [process.child.stdout, process.child.stderr]) {
-      if (!output) continue;
-      yield* Effect.forkScoped(
-        NodeStream.fromReadable({ evaluate: () => output, closeOnDone: false }).pipe(
-          Stream.decodeText(),
-          Stream.splitLines,
-          Stream.filter((line) =>
-            /\bWARN\b.*Thread title generation failed/.test(stripVTControlCharacters(line)),
-          ),
-          Stream.runForEach(() =>
-            engineDiagnostics.event("title-generation-failed", {
-              pid: process.child.pid,
-              version: t3Version,
-            }),
-          ),
-          Effect.ignore,
-        ),
-      );
-    }
     yield* Effect.forkScoped(
       Effect.promise(() => process.finished).pipe(Effect.andThen(reportExit(process.child))),
     );

@@ -84,11 +84,11 @@ Outcome<A> = { ok: true; value: A } | { ok: false; refusal: "stale" | "missing" 
 
 ### Composer
 
-The host publishes the observed active run and projects queued human messages from T3. The composer submits a required send, queue, or interrupt intent. Interrupt names the observed run, shares Stop's Pe write-authority closure, and dispatches one T3 restart command. Cancel a queued message by its own run reference. Drafts stay editable, and a retry of an accepted submission returns its original receipt.
+The host publishes the observed active run and projects queued human messages from T3. The composer submits a required send, queue, or interrupt intent. Interrupt names the observed running turn, closes its Pe write authority through Stop, waits for that run to yield, and submits the draft as a new run. T3's restart command reuses the closed run's identity. Cancel and Resume act on T3's queue. An unconfirmed submission exposes its original delivery choice and exact retry, while a different delivery choice gets a new revision.
 
 One headless controller in `ts/apps/web/src/workbench/composer-controller.ts` with a thin React binding (`use-composer.ts`). The controller reads `SessionView` and calls `AgentHandle`. It owns per-session drafts with revisions in `sessionStorage`, compare-and-clear on the acknowledged revision, and the primary action.
 
-New chats request a T3-generated title and use the first 100 trimmed characters while it is pending or if generation fails. The pinned engine uses its project text-generation setup and fallback selection. The host records the engine's failure warning without copying provider output.
+New chats use the first 100 trimmed characters as the title. Rename edits it directly. Generated titles require the chat's exact provider and model with fallback disabled, a constraint the pinned title commands cannot express.
 
 The new-thread composer shows the project default from `agent-models`, saves picker changes through `setModel` and waits for acknowledgement. The first Send carries the displayed choice. When a saved model is unavailable, the composer asks for a choice. An existing thread's picker opens at Model and names the engine in its header. The picker footer opens Settings at Pea.
 

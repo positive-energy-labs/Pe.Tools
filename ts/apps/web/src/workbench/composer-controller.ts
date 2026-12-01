@@ -123,8 +123,17 @@ export function createComposer(deps: {
     const session = deps.readSession(key);
     const { normal } = slot.draft;
     const activeRun = session?.delivery.busy ? session.delivery.run : undefined;
+    const interruptible = session?.runs.some(
+      ({ ref, phase }) => ref.turn === activeRun?.turn && phase === "running",
+    );
     const content = hasContent(normal);
-    const primary = slot.stopping ? "stop" : activeRun ? (content ? "interrupt" : "stop") : "send";
+    const primary = slot.stopping
+      ? "stop"
+      : activeRun
+        ? content && interruptible
+          ? "interrupt"
+          : "stop"
+        : "send";
     const refusal = slot.stopping
       ? "Waiting for Pea to stop"
       : "session" in key && !session
@@ -141,6 +150,7 @@ export function createComposer(deps: {
       primary,
       stopRun: !slot.stopping && !slot.pending ? activeRun : undefined,
       queued: session?.queued ?? [],
+      unconfirmed: slot.pending ? undefined : slot.draft.submission?.delivery,
       disabled: refusal !== undefined,
       refusal,
       error: slot.error,
@@ -269,30 +279,39 @@ export function createComposer(deps: {
         return;
       case "submit": {
         if (view(key).disabled) return;
-        const { text, attachments, context, revision: draftRevision } = normal;
+        const previous = slot.draft.submission;
+        const { delivery } = intent;
+        const retry =
+          previous?.delivery.kind === delivery.kind &&
+          (delivery.kind !== "interrupt" ||
+            (previous.delivery.kind === "interrupt" &&
+              previous.delivery.run.thread === delivery.run.thread &&
+              previous.delivery.run.turn === delivery.run.turn));
+        const captured = previous && !retry ? editor(normal) : normal;
+        const { text, attachments, context, revision: draftRevision } = captured;
         const input = { text: text.trim(), attachments, context, draftRevision };
         return run(slot, "pending", async () => {
           const fields = { ...input, context: { ...context, ...intent.context } };
           const submission: typeof SendInput.Type | undefined =
-            slot.draft.submission ??
+            (retry ? previous : undefined) ??
             ("session" in key
               ? { ...fields, session: key.session, delivery: intent.delivery }
               : intent.model && intent.delivery.kind === "send"
                 ? { ...fields, model: intent.model, delivery: intent.delivery }
                 : undefined);
           if (!submission) throw Error("Choose a model before starting a thread.");
-          if (!slot.draft.submission) write(key, slot, { ...slot.draft, submission });
+          if (!retry) write(key, slot, { normal: captured, submission });
           const response = await deps.agent.send(submission);
           if (
             !response.ok &&
             response.refusal !== "unavailable" &&
-            stillCurrent(key, slot, normal)
+            stillCurrent(key, slot, captured)
           ) {
             const { submission: _declined, ...draft } = slot.draft;
             write(key, slot, draft);
           }
           const outcome = requireAccepted(response);
-          if (stillCurrent(key, slot, normal)) write(key, slot, { normal: editor() });
+          if (stillCurrent(key, slot, captured)) write(key, slot, { normal: editor() });
           deps.onSent?.(outcome.run);
           if ("local" in key) {
             const destinationKey = { session: outcome.session };

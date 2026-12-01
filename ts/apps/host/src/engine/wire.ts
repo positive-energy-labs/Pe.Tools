@@ -177,7 +177,6 @@ export const ShellThread = Schema.Struct({
   snoozedAt: optional(Schema.NullOr(date)),
   pinnedAt: optional(Schema.NullOr(date)),
   autoSettleDisabledAt: optional(Schema.NullOr(date)),
-  titleRegeneration: optional(Schema.NullOr(Schema.Struct({ requestId: id }))),
 });
 export const Project = Schema.Struct({
   id,

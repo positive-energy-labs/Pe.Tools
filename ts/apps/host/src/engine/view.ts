@@ -130,7 +130,6 @@ const sessionRow = (thread: ShellThread, snoozedUntil: DateTime.Utc | undefined)
     ...(snoozedUntil ? { snoozedUntil } : {}),
     autoSettle: thread.autoSettleDisabledAt == null,
     ...(archiveBlocked ? { archiveBlocked: true } : {}),
-    ...(thread.titleRegeneration ? { regeneratingTitle: true } : {}),
   };
 };
 

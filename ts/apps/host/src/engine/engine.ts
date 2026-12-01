@@ -9,6 +9,7 @@ import {
   Fiber,
   FiberSet,
   Result,
+  Schedule,
   Schema,
   Semaphore,
   Scope,
@@ -120,15 +121,18 @@ const readFailure = (error: unknown) => {
       result.value.cause?.cause?.name === "ProjectionStoreThreadNotFoundError")
   )
     return new ActUnavailable({ refusal: "missing", detail: "The session does not exist" });
-  return new ActUnavailable({ refusal: "unavailable", detail: "T3 could not read the session" });
+  return new ActUnavailable({ refusal: "unavailable", detail: "Pea could not read this chat." });
 };
 const commandFailure = (error: unknown) => {
   const result = Schema.decodeUnknownOption(errorChain)(error);
   if (result._tag === "Some" && result.value._tag === "OrchestrationV2DispatchCommandError")
-    return new ActUnavailable({ refusal: "refused", detail: "T3 refused the session act" });
+    return new ActUnavailable({
+      refusal: "refused",
+      detail: "Pea could not apply that change. Check the chat and try again.",
+    });
   return new ActUnavailable({
     refusal: "unavailable",
-    detail: "T3 did not acknowledge the session act",
+    detail: "Pea did not confirm that change. Check the chat before trying again.",
   });
 };
 
@@ -329,6 +333,13 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     session,
     act,
   }: Parameters<AgentHandle["organize"]>[0]) {
+    if (act.kind === "resumeQueue") {
+      if (sends.has(session) || stops.has(session))
+        return refuse("refused", "Wait for the current change to finish before resuming.");
+      const state = yield* view(session);
+      if (!state.snapshot().queued.some(({ held }) => held))
+        return refuse("stale", "The queue is no longer paused.");
+    }
     const base = { threadId: session, commandId: randomUUID() };
     const command = (() => {
       switch (act.kind) {
@@ -346,8 +357,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           return { type: "thread.unsnooze", reason: "user" };
         case "rename":
           return { type: "thread.metadata.update", title: act.title };
-        case "regenerateTitle":
-          return { type: "thread.metadata.update", regenerateTitle: true };
+        case "resumeQueue":
+          return { type: "queue.resume" };
         case "autoSettle":
           return { type: "thread.auto-settle.set", enabled: act.enabled };
         case "archive":
@@ -1311,7 +1322,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         creationSource: "web",
         projectId: project.id,
         title: input.text.trim().slice(0, 100) || "Pea",
-        generateTitle: true,
         modelSelection: selection,
         runtimeMode: "full-access",
         interactionMode: "default",
@@ -1323,11 +1333,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       return sent(session, messageId, new ThreadView(launched.projection, diagnostics));
     }
     const dispatchMode =
-      delivery.kind === "interrupt"
-        ? { type: "restart_active", targetRunId: delivery.run.turn }
-        : delivery.kind === "queue"
-          ? { type: "queue_after_active" }
-          : { type: "start_immediately" };
+      delivery.kind === "queue" ? { type: "queue_after_active" } : { type: "start_immediately" };
     const command = yield* wireJson({
       type: "message.dispatch",
       threadId: session,
@@ -1352,11 +1358,37 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     if (delivery.kind === "interrupt") {
       const closed = yield* closeStopTree(session, before, [delivery.run.turn], checkDelivery);
       if (!closed.ok) return closed;
+      // The engine's restart reuses a run ID. Stop and start a separate run so the replacement
+      // cannot inherit the old run's closed Pe authority or match a stale interrupt.
+      yield* stopRun(session, delivery.run.turn);
+      const stopped = yield* view(session).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("100 millis"),
+          until: (state) => state.activeRun?.id !== delivery.run.turn,
+        }),
+        Effect.timeout("12 seconds"),
+      );
+      if (stopped.activeRun)
+        return decline(
+          "stale",
+          "Another turn started. Your draft stayed in the box.",
+          "run-changed",
+        );
     }
     yield* dispatch(command);
     yield* watchSend(session, messageId, entry, life, model, order);
     return sent(session, messageId, yield* view(session));
   });
+
+  const stopRun = (session: SessionRef, turn: string) =>
+    dispatch({
+      type: "run.interrupt",
+      commandId: stableId("stop", session, turn),
+      threadId: session,
+      runId: turn,
+      // The engine requires this flag to interrupt the run's children and pause its queue.
+      holdQueue: true,
+    });
 
   const closeStopTree = Effect.fn("T3Engine.closeStopTree")(function* (
     session: SessionRef,
@@ -1430,15 +1462,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     if (!targets.length) return refuse("closed", "There is no work to stop");
     const closed = yield* closeStopTree(session, before, targets);
     if (!closed.ok) return closed;
-    for (const target of targets)
-      yield* dispatch({
-        type: "run.interrupt",
-        commandId: stableId("stop", input.session, target),
-        threadId: input.session,
-        runId: target,
-        // T3 v0.1.13 requires this flag to interrupt the run's children.
-        holdQueue: true,
-      });
+    for (const target of targets) yield* stopRun(session, target);
     return closed;
   });
 
@@ -1468,11 +1492,19 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         Effect.succeed(
           error instanceof ActUnavailable
             ? refuse(error.refusal, error.detail)
-            : refuse("unavailable", "T3 could not complete the act"),
+            : refuse(
+                "unavailable",
+                "Pea did not confirm that change. Check the chat before trying again.",
+              ),
         ),
       ),
       Effect.catchDefect(() =>
-        Effect.succeed(refuse("unavailable", "T3 returned an invalid act response")),
+        Effect.succeed(
+          refuse(
+            "unavailable",
+            "Pea received an unreadable reply. Check the chat before trying again.",
+          ),
+        ),
       ),
     );
   const handle: AgentHandle = {

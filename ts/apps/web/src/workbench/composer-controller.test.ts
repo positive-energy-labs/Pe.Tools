@@ -75,6 +75,48 @@ describe("composer controller", () => {
   const carry = (f: ReturnType<typeof fixture>) =>
     f.dispatch({ kind: "carry", to: fresh, revision: f.view().editor.revision, model: pick });
 
+  it("opens an old saved submission as an empty, usable editor", async () => {
+    const f = fixture();
+    const draft = { text: "Old draft", attachments: [], context: {} };
+    f.deps.storage!.setItem(
+      "pe.composer:session:root",
+      JSON.stringify({
+        normal: { ...draft, revision: "old" },
+        submission: { ...draft, draftRevision: "old", session: ref },
+      }),
+    );
+    expect(f.view()).toMatchObject({
+      editor: { text: "" },
+      pending: false,
+      error: undefined,
+      unconfirmed: undefined,
+    });
+    await f.patch("Fresh message");
+    await f.dispatch(submit);
+    expect(f.agent.send).toHaveBeenCalledWith(expect.objectContaining({ text: "Fresh message" }));
+  });
+
+  it("shows an unconfirmed interrupt and gives Queue a fresh request identity", async () => {
+    const send = vi
+      .fn<Deps["agent"]["send"]>()
+      .mockResolvedValueOnce({ ok: false, refusal: "unavailable", detail: "Reply lost" })
+      .mockResolvedValueOnce(accepted);
+    const f = fixture({ delivery: { busy: true, run } }, { send });
+    const interrupt = { kind: "interrupt", run } as const;
+    await f.patch("Next message");
+    await f.dispatch({ kind: "submit", delivery: interrupt });
+    expect(f.view().unconfirmed).toEqual(interrupt);
+    const remounted = createComposer(f.deps);
+    expect(remounted.view(key).unconfirmed).toEqual(interrupt);
+    await remounted.dispatch({ key, intent: { kind: "submit", delivery: { kind: "queue" } } });
+    expect(send.mock.calls[1]?.[0]).toMatchObject({
+      delivery: { kind: "queue" },
+      text: "Next message",
+    });
+    expect(send.mock.calls[1]?.[0].draftRevision).not.toBe(send.mock.calls[0]?.[0].draftRevision);
+    expect(remounted.view(key).editor.text).toBe("");
+  });
+
   it("a new chat takes the draft only once it is kept; refused storage leaves it here", async () => {
     const f = fixture();
     await f.patch("Only copy");

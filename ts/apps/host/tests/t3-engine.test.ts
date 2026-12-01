@@ -1112,9 +1112,6 @@ effectTest(
       isolatedEngine((engine, binaryPath, sidecar) =>
         Effect.gen(function* () {
           yield* activateFixture(engine, binaryPath);
-          yield* engine.settings.updateSettings({
-            patch: { textGenerationModelSelection: fixtureModel },
-          });
           const sent = yield* act(engine, "agent-session.send", {
             draftRevision: "roster",
             delivery: { kind: "send" as const },
@@ -1187,12 +1184,6 @@ effectTest(
             { kind: "rename", title: "Duct review" },
             (row) => row.title === "Duct review",
           );
-          yield* roundTrip({ kind: "regenerateTitle" }, (row) => row.regeneratingTitle === true);
-          const finished = yield* waitForRow(
-            rows.findLastIndex((row) => row.regeneratingTitle) + 1,
-            (row) => !row.regeneratingTitle,
-          );
-          expect(finished?.title).toBe("Duct sizing summary");
           yield* roundTrip({ kind: "autoSettle", enabled: false }, (row) => !row.autoSettle);
           yield* roundTrip({ kind: "autoSettle", enabled: true }, (row) => row.autoSettle);
           yield* roundTrip({ kind: "archive" }, (row) => row.archived);
@@ -2030,14 +2021,6 @@ effectTest(
               lane: laneRoute("codex", { gateway, credential: "gateway-key" }).lane.id,
               model: fixtureModel.model,
             };
-            yield* engine.settings.updateSettings({
-              patch: {
-                textGenerationModelSelection: {
-                  instanceId: gatewayChoice.lane,
-                  model: gatewayChoice.model,
-                },
-              },
-            });
             const firstDraft = {
               model: gatewayChoice,
               draftRevision: crypto.randomUUID(),

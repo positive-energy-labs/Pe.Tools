@@ -7,6 +7,7 @@ import { expect, test } from "vite-plus/test";
 import { receiptBuildStamp } from "../../apps/host/src/build-stamp.ts";
 import { connect, CTRL, type Page } from "./cdp.ts";
 import { savedPlace } from "./saved-place.ts";
+import type { SendInput } from "../../packages/agent-contracts/src/pea-session.ts";
 import {
   workEvidence,
   CONVERSATION_THREADS,
@@ -40,7 +41,7 @@ type Network = {
   at: number;
 };
 
-test("chat delivery queues, cancels, interrupts and titles a new chat", async () => {
+test("chat delivery queues, resumes and interrupts with fresh Pea authority", async () => {
   const {
     CONVERSATION_WORK_ARTIFACT_DIR: dir,
     WEB_BASE_URL: base,
@@ -61,6 +62,17 @@ test("chat delivery queues, cancels, interrupts and titles a new chat", async ()
     await p.clickAt(message);
     await p.type(prompt);
   };
+  let interrupt: typeof SendInput.Type | undefined;
+  p.onEvent(({ method, params }) => {
+    if (
+      method !== "Network.requestWillBeSent" ||
+      !params.request.url.endsWith("/pe/agent-sessions/send") ||
+      !params.request.postData
+    )
+      return;
+    const input: typeof SendInput.Type = JSON.parse(params.request.postData);
+    if (input.delivery.kind === "interrupt") interrupt = input;
+  });
   try {
     await p.open(new URL(seed.workUrl, base).href);
     await p.until(
@@ -76,24 +88,16 @@ test("chat delivery queues, cancels, interrupts and titles a new chat", async ()
       async () => (await transcript()).includes("Keep running until released") && p.has(/^Stop$/),
       "the first turn starts and stays active",
     );
-    const title = p.until(
-      async () => (await subject()).includes("Duct sizing summary"),
-      "the generated title replaces the first message",
-      12_000,
-    );
     await type("Send this after the first turn");
     await p.press("Enter", CTRL);
-    const queued = p.until(
+    await p.until(
       async () => (await p.textOf(queue)).includes("Send this after the first turn"),
       "Ctrl+Enter puts the message in the visible queue",
       8_000,
     );
-    const results = await Promise.allSettled([title, queued]);
-    expect(
-      results.map((result) => (result.status === "fulfilled" ? "ok" : String(result.reason))),
-    ).toEqual(["ok", "ok"]);
+    expect(await subject()).toBe("Keep running until released");
     expect(await transcript()).not.toContain("Send this after the first turn");
-    await p.dump(dir, "chat-generated-title-and-queue");
+    await p.dump(dir, "chat-typed-title-and-queue");
 
     await type("Cancel this queued message");
     await p.press("Enter", CTRL);
@@ -121,41 +125,63 @@ test("chat delivery queues, cancels, interrupts and titles a new chat", async ()
     expect(delivered).not.toContain("Cancel this queued message");
     await p.dump(dir, "chat-queue-delivered");
 
+    await type("Keep running until stopped");
+    await p.press("Enter");
+    await p.until(running, "the turn to stop is running");
+    await type("Send this after resume");
+    await p.press("Enter", CTRL);
+    await p.until(
+      async () => (await p.textOf(queue)).includes("Send this after resume"),
+      "the follow-up queues",
+    );
+    await p.click(/^Stop$/);
+    await p.until(
+      async () => (await p.textOf(queue)).includes("Paused") && !(await running()),
+      "Stop pauses the queue",
+    );
+    await p.dump(dir, "chat-queue-paused");
+    await p.click(/^Resume queue$/);
+    await p.until(async () => {
+      const text = await transcript();
+      return (
+        text.includes("Send this after resume") && (text.match(/PEA_FIXTURE/g)?.length ?? 0) === 3
+      );
+    }, "Resume delivers the paused message");
+
     await type("Keep running until interrupted");
     await p.press("Enter");
     await p.until(
       async () => (await transcript()).includes("Keep running until interrupted") && running(),
       "another turn starts and stays active",
     );
-    await type("Send this now instead");
+    await type("fixture-pea-after-interrupt");
     await p.until(() => p.has(/^Interrupt and send$/), "the composer shows interrupt and send");
     await p.press("Enter");
     await p.until(async () => {
       const text = await transcript();
       return (
-        text.includes("Send this now instead") && (text.match(/PEA_FIXTURE/g)?.length ?? 0) === 3
+        text.includes("fixture-pea-after-interrupt") &&
+        text.includes("PEA_TOOL_OK") &&
+        (await running())
       );
-    }, "Enter interrupts the long turn and its replacement answers");
-    expect((await transcript()).match(/Send this now instead/g)).toHaveLength(1);
+    }, "the replacement calls a Pea tool and stays active");
+    expect(interrupt?.delivery.kind).toBe("interrupt");
+    const stale = { ...interrupt, text: "Stale window", draftRevision: crypto.randomUUID() };
+    const staleOutcome = await p.read<{ ok: boolean; refusal?: string }>(`(async () => {
+      const { hostFetch } = await import(${JSON.stringify(hostRuntimeUrl)});
+      const response = await hostFetch("/pe/agent-sessions/send", ${JSON.stringify({
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(stale),
+      })});
+      return await response.json();
+    })()`);
+    expect(staleOutcome).toMatchObject({ ok: false, refusal: "stale" });
+    expect(await running()).toBe(true);
+    expect(await transcript()).not.toContain("Stale window");
+    expect(await subject()).toBe("Keep running until released");
     await p.dump(dir, "chat-interrupt-and-send");
-
-    await writeFile(join(seed.productHome, "title-fixture-failure"), "");
-    await p.open(new URL(seed.workUrl, base).href);
-    await p.until(async () => (await p.count(message)) > 0, "another new composer opens");
-    const fallback = "Use my words as the title if generation fails";
-    await type(fallback);
-    await p.click(/^Send$/);
-    await p.until(
-      async () =>
-        (await readFile(join(dir, "host.log"), "utf8")).includes(
-          '"event":"title-generation-failed"',
-        ),
-      "the provider's failed title generation reaches the host log",
-      30_000,
-    );
-    expect(await subject()).toBe(fallback);
-    expect(await transcript()).toContain("PEA_FIXTURE");
-    await p.dump(dir, "chat-title-fallback");
+    await writeFile(join(seed.productHome, "interrupt-fixture-release"), "");
   } catch (error) {
     await p.dump(dir, "chat-delivery-failure");
     throw error;
