@@ -647,22 +647,31 @@ function useNavigationInput() {
   );
   const needsDocument =
     shownRow?.route !== "page" || (pageNeed !== undefined && pageNeed !== "none");
-  const followPair =
-    paneDocument && shownRow?.document && shownRow.document !== paneDocument && needsDocument
-      ? `${shownRow.id}:${paneDocument}`
+  const followTuple =
+    paneDocument && shownRow?.document
+      ? JSON.stringify([shownRow.id, shownRow.document, paneDocument])
       : null;
-  const latestFollowPair = useRef(followPair);
-  latestFollowPair.current = followPair;
-  const following = useRef(new Set<string>());
+  const eligible = needsDocument && shownRow?.document !== paneDocument;
+  const latestFollowTuple = useRef<string | null>(null);
+  latestFollowTuple.current = eligible ? followTuple : null;
+  const follow = useRef({ tuple: null as string | null, attempted: false });
   useEffect(() => {
-    if (!followPair || !paneDocument || !shownRow || following.current.has(followPair)) return;
-    const { id } = shownRow;
+    if (follow.current.tuple !== followTuple)
+      follow.current = { tuple: followTuple, attempted: false };
+    const visit = follow.current;
+    if (!eligible || !followTuple || !paneDocument || !shownRow || visit.attempted) return;
+    const { id, document } = shownRow;
     const current = () =>
-      latestFollowPair.current === followPair && placeOf(router.state.location.searchStr) === id;
-    following.current.add(followPair);
+      follow.current === visit &&
+      latestFollowTuple.current === followTuple &&
+      placeOf(router.state.location.searchStr) === id;
+    visit.attempted = true;
     void serial(async () => {
       const row = rowOf(id);
-      if (!row?.document || row.document === paneDocument || !current()) return;
+      if (!row || row.document !== document || !current()) {
+        visit.attempted = false;
+        return;
+      }
       const owned = documentFields(row.route);
       const fields = Object.fromEntries(
         Object.entries(row.fields).filter(([name]) => !owned.includes(name)),
@@ -675,9 +684,8 @@ function useNavigationInput() {
       })
       .catch((error) => {
         if (current()) fail(error);
-      })
-      .finally(() => following.current.delete(followPair));
-  }, [followPair, paneDocument, shownRow, pageOpening.roster]);
+      });
+  }, [eligible, followTuple, paneDocument, shownRow, pageOpening.roster]);
 
   // Pea's open, made in the host; the window showing its conversation follows it to the Place.
   const realThread = Boolean(thread) && knowsThread(snapshot, thread);

@@ -1260,3 +1260,50 @@ test.each(["document", "none"] as const)(
     expect(places().find((row) => row.id === source.id)).toEqual(source);
   },
 );
+
+test.each(["place-limit", "ambiguous", "closed"] as const)(
+  "a %s pane follow refuses once per active-document visit",
+  async (reason) => {
+    surfaceHost.surface = "revit-pane";
+    surfaceHost.paneSession = "S";
+    inventory.sessions = paneRoster(tabA.document!);
+    const full = Array.from({ length: 11 }, (_, i) => ({
+      ...tabA,
+      id: `cccccccc-0000-4000-8000-${String(i).padStart(12, "0")}`,
+    }));
+    await seedPlaces(reason === "place-limit" ? [tabA, ...full] : [tabA]);
+    host.seedDocuments(
+      reason === "ambiguous"
+        ? [tabA.document!, tabB.document!, tabB.document!]
+        : reason === "closed"
+          ? [tabA.document!]
+          : [tabA.document!, tabB.document!],
+    );
+    const acts = vi.spyOn(shellTestPorts, "sendPlace");
+    try {
+      const router = await mount(`/duct-systems?place=${tabA.id}`);
+      inventory.sessions = paneRoster(tabB.document!);
+      await act(async () => host.seedThreads(["T", "U", "switch"]));
+      await expect(acts.mock.results[0]!.value).resolves.toMatchObject({ kind: "refused", reason });
+      expect(acts).toHaveBeenCalledTimes(1);
+      for (const thread of ["one", "two", "three"]) {
+        await act(async () => host.seedThreads(["T", "U", thread]));
+      }
+
+      expect(search(router).place).toBe(tabA.id);
+      expect(acts).toHaveBeenCalledTimes(1);
+
+      inventory.sessions = paneRoster(tabA.document!);
+      await act(async () => host.seedThreads(["T", "U", "switched away"]));
+      expect(acts).toHaveBeenCalledTimes(1);
+      inventory.sessions = paneRoster(tabB.document!);
+      await act(async () => host.seedThreads(["T", "U", "switched back"]));
+      expect(acts).toHaveBeenCalledTimes(2);
+      await expect(acts.mock.results[1]!.value).resolves.toMatchObject({ kind: "refused", reason });
+      expect(search(router).place).toBe(tabA.id);
+    } finally {
+      acts.mockRestore();
+      host.seedThreads(["T", "U"]);
+    }
+  },
+);
