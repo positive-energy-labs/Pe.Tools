@@ -22,49 +22,8 @@ export type ProviderStateBadge = {
 
 const EXAMPLE_GATEWAY_PLACEHOLDER = "https://aperture.example.ts.net";
 
-export function gatewayHost(url: string): string {
+function gatewayHost(url: string): string {
   return URL.parse(url)?.hostname ?? url;
-}
-
-/**
- * Canonical gateway URL matching host `production.ts` normalization: lowercased host,
- * default port removed, trailing slashes stripped, no credentials/query/hash.
- */
-export function canonicalGatewayUrl(raw: string): string | null {
-  const url = URL.parse(raw.trim());
-  if (
-    !url ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    (url.protocol !== "https:" &&
-      !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
-  ) {
-    return null;
-  }
-  return url.href.replace(/\/+$/, "");
-}
-
-/**
- * Strict gateway address validation for Pea setup input: requires a full `https://` address
- * with a multi-label hostname, rejecting `"direct"`, `http://`, and half-typed hostnames.
- */
-export function parseSetupGatewayUrl(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.toLowerCase() === "direct") return null;
-  const canonical = canonicalGatewayUrl(trimmed);
-  if (!canonical) return null;
-  const url = URL.parse(canonical);
-  if (!url || url.protocol !== "https:") return null;
-  const labels = url.hostname.split(".");
-  if (
-    labels.length < 2 ||
-    labels.some((label) => !label || label.startsWith("-") || label.endsWith("-"))
-  ) {
-    return null;
-  }
-  return canonical;
 }
 
 export function readGatewayState(snapshot: AgentSettingsSnapshot): GatewayState {
@@ -102,12 +61,8 @@ export function isProviderSigningIn(provider: ProviderReading): boolean {
   );
 }
 
-export function isProviderUpdating(provider: ProviderReading): boolean {
+function isProviderUpdating(provider: ProviderReading): boolean {
   return provider.updateStatus === "queued" || provider.updateStatus === "running";
-}
-
-export function laneForProvider(provider: ProviderReading | undefined, lanes?: readonly Lane[]) {
-  return lanes?.find(({ id }) => id === provider?.id);
 }
 
 export function laneBadge(lane: Lane | undefined): ProviderStateBadge {

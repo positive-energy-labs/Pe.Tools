@@ -14,14 +14,13 @@ interface AgentSettingsState {
   readonly snapshot: AgentSettingsSnapshot | null | undefined;
   readonly error: boolean;
   readonly stale: boolean;
-  readonly hostWorkNotice: string | null;
 }
 
 const POLL_MS = 1500;
 const decodeSetModel = Schema.decodeUnknownSync(SetModelOutcome);
 
 /** Saves where new chats start: the set-model act with no chat. Settings is its only caller. */
-export async function setNewChatModel(choice: LaneChoice) {
+async function setNewChatModel(choice: LaneChoice) {
   const outcome = decodeSetModel(await peClient.call("agent-session.set-model", { body: choice }));
   if (!outcome.ok) throw new Error(outcome.detail);
 }
@@ -30,7 +29,6 @@ let current: AgentSettingsState = {
   snapshot: undefined,
   error: false,
   stale: false,
-  hostWorkNotice: null,
 };
 let revision = 0;
 let inFlightSaves = 0;
@@ -53,12 +51,6 @@ function linkAbortSignals(local: AbortController, external?: AbortSignal): () =>
   const onAbort = () => local.abort(external.reason);
   external.addEventListener("abort", onAbort, { once: true });
   return () => external.removeEventListener("abort", onAbort);
-}
-
-export function setHostSetupWorkNotice(notice: string | null) {
-  if (current.hostWorkNotice === notice) return;
-  current = { ...current, hostWorkNotice: notice };
-  emit();
 }
 
 function emit() {
@@ -227,7 +219,7 @@ const getStoreSnapshot = () => current;
 /** Reset shared state between isolated jsdom tests. */
 export function resetAgentSettingsStoreForTests() {
   detachSharedTransport();
-  current = { snapshot: undefined, error: false, stale: false, hostWorkNotice: null };
+  current = { snapshot: undefined, error: false, stale: false };
   revision = 0;
   inFlightSaves = 0;
   hadConcurrentSaves = false;
@@ -235,7 +227,7 @@ export function resetAgentSettingsStoreForTests() {
 }
 
 /**
- * Shared agent-settings reading across Settings header, Settings body, and Chat setup.
+ * Shared agent-settings reading for the Settings page.
  * Event-driven via the `agent-lanes` SSE stream plus window focus; polls at 1.5 s only while an
  * install, sign-in, update, or status check is in flight.
  */
@@ -263,7 +255,6 @@ export function useAgentSettings(remote: boolean) {
     snapshot: remote ? state.snapshot : undefined,
     error: remote ? state.error : false,
     stale: remote ? state.stale : false,
-    hostWorkNotice: remote ? state.hostWorkNotice : null,
     apply,
     refresh,
   };
