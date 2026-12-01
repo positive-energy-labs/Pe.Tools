@@ -10,6 +10,8 @@ import {
   oneName,
   routeAddress,
   openerOf,
+  jsonValue,
+  type JsonValue,
   documentKeySchema,
   parseContributionKey,
   parseRouteKey,
@@ -123,7 +125,7 @@ export type CapabilityActPorts = {
   ): Promise<ScriptSource | { problem: string } | undefined>;
   tool(route: string): { address: string } | undefined;
   open(
-    destination: { route: string; document: DocumentKey | null; fields: Record<string, string> },
+    destination: { route: string; document: DocumentKey | null; fields: Record<string, JsonValue> },
     request: CapabilityActRequest,
     caller: Caller,
   ): Promise<CapabilityActOutcome>;
@@ -170,17 +172,20 @@ export async function actCapability(
           )
         )
           return actRefusal("capability.unavailable", `Page '${key}' is unavailable.`);
-        const fields = openerOf(
+        const read = openerOf(
+          "page",
           new URL(routeAddress("page").link({ page: oneName(page) }), ports.hostBaseUrl)
             .searchParams,
-        ).fields;
+        );
+        if (!read.ok) return actRefusal("capability.unavailable", read.error);
+        const { fields } = read.opener;
         return await ports.open({ route: "page", document, fields }, request, caller);
       }
       const route = parseRouteKey(key)?.route;
       if (!route || !ports.tool(route))
         return actRefusal("capability.unavailable", `Tool '${route ?? key}' is unavailable.`);
       const { facing: _, ...initial } = input;
-      const fields = z.record(z.string(), z.string()).parse(initial);
+      const fields = z.record(z.string(), jsonValue).parse(initial);
       return await ports.open({ route, document, fields }, request, caller);
     }
     let payload: Record<string, unknown> = input;

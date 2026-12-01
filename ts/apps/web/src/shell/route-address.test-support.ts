@@ -2,6 +2,15 @@ import type { AdmittedAddressPort, PlaceInput } from "./typed-address";
 import { patched, withView } from "./typed-address";
 import type { AdmissionPort } from "./admission-port";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
+import { openerOf } from "@pe/agent-contracts";
+import { registeredPlace } from "./places";
+
+/** The opener a link names on `route`, its fields read by their declared codecs; throws if refused. */
+export function openerAt(route: string, search: URLSearchParams) {
+  const read = openerOf(route, search, registeredPlace(route));
+  if (!read.ok) throw Error(read.error);
+  return read.opener;
+}
 export function withTestHistory(
   port: AdmittedAddressPort = {
     read: () => new URLSearchParams(),

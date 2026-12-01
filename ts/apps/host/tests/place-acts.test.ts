@@ -4,9 +4,12 @@ import {
   PLACE_FIELDS_MAX,
   placesFileSchema,
   shellActSchema,
+  placeField,
   type DocumentKey,
+  type JsonValue,
   type PlaceAct,
 } from "@pe/agent-contracts";
+import { z } from "zod";
 import { DOCUMENT_KEY_MAX } from "../../../packages/agent-contracts/src/document-key.ts";
 import { describe, expect, test } from "vite-plus/test";
 import { createShellState, type ShellState } from "../src/shell-state.ts";
@@ -23,7 +26,14 @@ const P = "94605661-b0f5-4b6c-9169-ade6c9a4e928";
 const Q = "0b6e7a40-9f0e-4b55-8b1f-1f0b8a3f5e11";
 const at = "2026-11-30T12:00:00.000Z";
 // Space: `hidden` belongs to the document, `mode` to the window's Place.
-const system = (id: string) => id;
+const system = (id: string) => [id];
+
+// A registered Pod: `pick` is its document's, `zoom` its own.
+const plans = {
+  pick: placeField({ schema: z.string().default(""), document: true }),
+  zoom: placeField({ schema: z.number().default(1) }),
+  face: placeField({ schema: z.enum(["plan", "section"]).default("plan") }),
+};
 
 function host() {
   let persisted = 0;
@@ -31,7 +41,7 @@ function host() {
     incarnation: 1,
     initial: { places: { places: [] }, lineage: {}, selected: null, delivered: {}, seen: {} },
     persist: () => void persisted++,
-    admittedRoutes: () => [{ key: "plans", address: "/plans" }],
+    admittedRoutes: () => [{ key: "plans", address: "/plans", place: plans }],
   });
   return { shell, persisted: () => persisted };
 }
@@ -57,13 +67,13 @@ const rows = (shell: ShellState) => {
   const frame = shell.read().Places;
   return placesFileSchema.parse(frame.outcome.kind === "success" && frame.outcome.value).places;
 };
-const open = (shell: ShellState, fields?: Record<string, string>, id = P, document = A) =>
+const open = (shell: ShellState, fields?: Record<string, JsonValue>, id = P, document = A) =>
   act(shell, { kind: "open-place", id, route: "space", document, work: null, fields, at });
 const patch = (
   shell: ShellState,
   on: DocumentKey | null,
   basis: number,
-  fields: Record<string, string | null>,
+  fields: Record<string, JsonValue>,
 ) => act(shell, { kind: "patch-place", id: P, on, basis, patch: fields, at });
 
 test("an opener stores fields by name, never a link, and finds its Place again", async () => {
@@ -107,24 +117,68 @@ test("review 5 finding 3: an opener names only a document the roster holds", asy
   expect(rows(shell)).toEqual([]);
 });
 
-test("a Place on no document keeps its fields until a move gives it one", async () => {
+test("a Place on no document holds nothing a document owns", async () => {
   const { shell } = host();
   await shell.ingest(roster([A]));
-  // A fixture's Place has no host document; its document-owned fields are still its own.
+  const onNone = (fields: Record<string, JsonValue>) =>
+    act(shell, {
+      kind: "open-place",
+      id: P,
+      route: "space",
+      document: null,
+      work: null,
+      fields,
+      at,
+    });
+  expect(onNone({ hidden: system("S1"), mode: "top" })).toMatchObject({
+    kind: "refused",
+    reason: "invalid-place-link",
+    error: "a space Place on no document holds no 'hidden'",
+  });
+  expect(onNone({ mode: "top" })).toMatchObject({ kind: "place-saved" });
+  expect(patch(shell, null, 0, { hidden: system("S2") })).toMatchObject({
+    reason: "invalid-place-link",
+  });
+  // Once on a document, the Place holds what that document owns.
+  act(shell, { kind: "retarget-place", id: P, document: A, at });
+  expect(patch(shell, A, 0, { hidden: system("S2") })).toMatchObject({ kind: "place-saved" });
+  expect(rows(shell)[0]).toMatchObject({ document: A, fields: { mode: "top", hidden: ["S2"] } });
+});
+
+test("a values-only row: a number is stored as a number, an enum as its bare text", async () => {
+  const { shell } = host();
+  await shell.ingest(roster([A]));
   act(shell, {
     kind: "open-place",
     id: P,
-    route: "space",
-    document: null,
+    route: "plans",
+    document: A,
     work: null,
-    fields: { hidden: system("S1"), mode: "top" },
+    fields: { zoom: 15, face: "section" },
     at,
   });
-  expect(rows(shell)[0]!.fields).toEqual({ hidden: system("S1"), mode: "top" });
-  expect(patch(shell, null, 0, { hidden: system("S2") })).toMatchObject({ kind: "place-saved" });
-  // The move onto A resets what a document owns.
-  act(shell, { kind: "retarget-place", id: P, document: A, at });
-  expect(rows(shell)[0]).toMatchObject({ document: A, fields: { mode: "top" } });
+  expect(rows(shell)[0]!.fields).toEqual({ zoom: 15, face: "section" });
+  // Link text is no value: a quoted number is refused where it is stored.
+  expect(patch(shell, A, 0, { zoom: "15" })).toMatchObject({
+    reason: "invalid-place-link",
+  });
+});
+
+test("item 4: a Pod's document-owned fields reset on a move, as a builtin's do", async () => {
+  const { shell } = host();
+  await shell.ingest(roster([A, B]));
+  act(shell, {
+    kind: "open-place",
+    id: P,
+    route: "plans",
+    document: A,
+    work: null,
+    fields: { pick: "door-7", zoom: 3 },
+    at,
+  });
+  expect(rows(shell)[0]!.fields).toEqual({ pick: "door-7", zoom: 3 });
+  act(shell, { kind: "retarget-place", id: P, document: B, at });
+  expect(rows(shell)[0]).toMatchObject({ document: B, fields: { zoom: 3 } });
 });
 
 test("a patch changes only the named fields, on the document the person saw", async () => {

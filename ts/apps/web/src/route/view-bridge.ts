@@ -13,10 +13,6 @@ import { reportFault } from "#/host/diagnostics";
 import { followBeat } from "#/host/resource-stream";
 import { useRouteCurrent, useRouteSearchSlice } from "@pe/web-kernel/route/activity";
 
-type ReadyViewCodec = ViewCodec & {
-  subjectReady?: (patch: Record<string, string>) => Promise<void>;
-};
-
 /**
  * Whether the host leases this typed route's view (`ViewDeliveryBroker.leasesView`), decided the host's
  * way: a route at a builtin's path is that builtin and leases only if its address declares `agent`
@@ -41,9 +37,9 @@ export function useRouteViewBridge({
   facts,
   codec,
 }: (
-  | { route: RouteViewRoute; codec?: ReadyViewCodec }
+  | { route: RouteViewRoute; codec?: ViewCodec }
   /** A registered route leases with its owner codec; the host checks it is registered and opted in. */
-  | { route: string; codec: ReadyViewCodec }
+  | { route: string; codec: ViewCodec }
 ) & {
   thread?: string;
   surface: "chat" | "route";
@@ -72,7 +68,7 @@ export function useRouteViewBridge({
     return () => document.removeEventListener("visibilitychange", changed);
   }, []);
   // No codec means the builtin branch: only a `RouteViewRoute` may omit one.
-  const lease: ReadyViewCodec = codec ?? routeAddress(route as RouteViewRoute).agent;
+  const lease: ViewCodec = codec ?? routeAddress(route as RouteViewRoute).agent;
   const addressed = lease.write(page);
   const raw: RouteViewMount | null =
     thread && visible && pageVisible && routeCurrent()

@@ -32,7 +32,7 @@ export function renderAddressTable(rows: readonly AddressRow[]): string {
     ...(uses("sceneViewSchema") ? [`import { sceneViewSchema } from "../scene-view.ts";`] : []),
     ...(uses("Immutable<") ? [`import type { Immutable } from "../route-kernel-data.ts";`] : []),
     `import { ${uses("subjectSchema(") ? "subjectSchema, " : ""}focusSelectionSchema } from "../route-kernel-codecs.ts";`,
-    `import { jsonCodec, ${uses("textCodec") ? "textCodec, " : ""}type RouteDeclaration } from "../route-field.ts";`,
+    `import { codecOf, ${uses("textCodec") ? "textCodec, " : ""}type RouteDeclaration } from "../route-field.ts";`,
     ...sorted.flatMap((row) => {
       const hand = !row.body && HAND_ADDRESSES[row.key];
       if (!row.body && !hand)
@@ -40,11 +40,12 @@ export function renderAddressTable(rows: readonly AddressRow[]): string {
       return hand ? [`import { ${hand[0]} } from "${hand[1]}";`] : [];
     }),
   ];
+  // Each field's link codec is its type's (`codecOf`), the same as a hand-declared route's.
   const helpers = [
-    `const field = <S extends z.ZodType>(schema: S) => ({ schema, agent: "set" as const, codec: jsonCodec(schema) });`,
+    `const field = <S extends z.ZodType>(schema: S) => ({ schema, agent: "set" as const, codec: codecOf(schema) });`,
     ...(uses("personField(")
       ? [
-          `const personField = <S extends z.ZodType>(schema: S) => ({ schema, codec: jsonCodec(schema) });`,
+          `const personField = <S extends z.ZodType>(schema: S) => ({ schema, codec: codecOf(schema) });`,
         ]
       : []),
   ];

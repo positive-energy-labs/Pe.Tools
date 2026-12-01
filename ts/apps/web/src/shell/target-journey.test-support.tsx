@@ -1,4 +1,4 @@
-import { openerOf } from "@pe/agent-contracts";
+import { openerAt } from "./route-address.test-support";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -195,7 +195,7 @@ export async function targetJourney(
         id: "00000000-0000-4000-8000-000000000001",
         route,
         at: "2026-11-23T00:00:00Z",
-        ...openerOf(start.remembered),
+        ...openerAt(route, start.remembered),
       },
     ]);
   const path = `/${route}`;

@@ -13,8 +13,6 @@ import {
   addressSchema,
   bindWork,
   documentKeySchema,
-  routeAddress,
-  routeOf,
   type DocumentKey,
   workKey,
   workKeySchema,
@@ -71,8 +69,6 @@ export function rememberPlace(
   place: Pick<Place, "document" | "work" | "fields">,
   titleOf?: (key: DocumentKey) => string | undefined,
 ): ThreadWorkContext {
-  const builtin = routeOf(route);
-  const page = builtin ? routeAddress(builtin).read(place.fields).page : {};
   let document: ThreadWorkContext["documents"][number] | null = null;
   if (place.document) {
     ({ context, document } = rememberDocument(context, {
@@ -81,9 +77,8 @@ export function rememberPlace(
       name: titleOf?.(place.document),
     }));
   }
-  const workspace =
-    place.work ??
-    ("workspaceId" in page && typeof page.workspaceId === "string" ? page.workspaceId : undefined);
+  const held = place.fields.workspaceId;
+  const workspace = place.work ?? (typeof held === "string" ? held : undefined);
   const key = bindWork(route, document?.key ?? null, workspace);
   const id = workKey(key);
   const documentId = document?.id ?? null;
@@ -124,11 +119,16 @@ export function openThreadWork(root: StateRoot | StateDirectory, admittedRoutes:
           routeAt(place.pathname) ??
           admittedRoutes().find(({ address }) => address === place.pathname)?.key;
         if (!route) continue;
-        const opener = openerOf(place.searchParams);
-        const registered = admittedRoutes().find(({ key }) => key === route)?.address;
-        const canonical = canonicalPlace(route, opener, registered);
-        if (canonical.ok)
-          context = rememberPlace(context, route, { ...opener, fields: canonical.fields }, titleOf);
+        const registered = admittedRoutes().find(({ key }) => key === route);
+        const read = openerOf(route, place.searchParams, registered);
+        const canonical = read.ok && canonicalPlace(route, read.opener, registered);
+        if (read.ok && canonical && canonical.ok)
+          context = rememberPlace(
+            context,
+            route,
+            { ...read.opener, fields: canonical.fields },
+            titleOf,
+          );
       }
       if (JSON.stringify(prior) === JSON.stringify(context)) return;
       if (saved.kind === "kept")

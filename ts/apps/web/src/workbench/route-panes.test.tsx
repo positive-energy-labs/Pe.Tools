@@ -1,6 +1,6 @@
 import { useSessionAddress } from "#/chat/session-address";
 import { SessionRef } from "@pe/agent-contracts/pea-session";
-import { withTestHistory } from "#/shell/route-address.test-support";
+import { openerAt, withTestHistory } from "#/shell/route-address.test-support";
 import { createMemoryEntryHistory } from "#/shell/router-entry-history";
 import {
   fixtureDocumentKey,
@@ -9,7 +9,6 @@ import {
 import { host, seedPlaces, shellTestPorts } from "#/shell/kernel-places.test-support";
 import { OpenOwnerContext } from "#/machine/context";
 import { inertOpenOwner } from "#/machine/open-owner.test-support";
-import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { route as declareRoute, scrollBody } from "@pe/web-kernel/route/typed-route";
 import { module as familiesDeclaration } from "../families/route";
 import { workFingerprintSchema } from "@pe/agent-contracts";
@@ -33,7 +32,6 @@ import {
   type ShellBasis,
   type Place,
   type DocumentKey,
-  openerOf,
   placeSearch,
   placeLink,
   type WorkKey,
@@ -58,13 +56,16 @@ import {
 } from "#/shell/kernel-root";
 
 const ductFields = (page: Parameters<ReturnType<typeof routeAddress<"duct-systems">>["link"]>[0]) =>
-  openerOf(new URL(routeAddress("duct-systems").link(page), "http://place.invalid").searchParams)
-    .fields;
+  openerAt(
+    "duct-systems",
+    new URL(routeAddress("duct-systems").link(page), "http://place.invalid").searchParams,
+  ).fields;
 
+// A Place holding a document's fields is on a document (ADR 0063 rule 5).
 const ducts: Place = {
   id: "aaaaaaaa-0000-4000-8000-000000000001",
   route: "duct-systems",
-  document: null,
+  document: fixtureDocumentKey(address("C:/Jobs/Level D.rvt")),
   work: null,
   fields: ductFields({ system: { kind: "ids", ids: [systemCode("S1")] } }),
   at: "2026-10-24T00:00:00.000Z",
@@ -490,11 +491,9 @@ test("an actual admitted standalone Fans Place enrolls without a chat or native 
   sessionStorage.clear();
   vi.stubGlobal("localStorage", window.localStorage);
   await seedPlaces([]);
-  // JSON string codec text (plain, empty, numeric-looking) survives the history tag's state write.
-  const strings = {
-    inputSort: JSON.stringify("name"),
-    calcPath: JSON.stringify("8081605"),
-  };
+  // A string field's link spelling is its plain text, a numeric-looking one too; it survives the
+  // history tag's state write and is stored as that string.
+  const strings = { inputSort: "name", calcPath: "8081605" };
   const router = await mount(
     `/fans?fixture=layout&contextRadiusFt=15&${new URLSearchParams(strings)}`,
     true,
@@ -520,7 +519,7 @@ test("an actual admitted standalone Fans Place enrolls without a chat or native 
   pressPlace("Fans");
   await waitFor(() => expect(router.state.location.pathname).toBe("/fans"));
   expect(search(router)).toMatchObject({ thread: "T", place: placeId });
-  expect(places()[0]!.fields).toMatchObject({ ...strings, contextRadiusFt: "15" });
+  expect(places()[0]!.fields).toMatchObject({ ...strings, contextRadiusFt: 15 });
 });
 
 test("a bare entry after this window enrolled a Place is restored from it, never retargets it", async () => {
@@ -528,42 +527,32 @@ test("a bare entry after this window enrolled a Place is restored from it, never
   const router = await mount("/fans?fixture=layout&contextRadiusFt=15");
   await waitFor(() => expect(shown(router).tab).not.toBeNull());
   const [enrolled] = places();
-  expect(enrolled!.fields.contextRadiusFt).toBe("15");
+  expect(enrolled!.fields.contextRadiusFt).toBe(15);
   await act(() => router.history.push("/fans?fixture=layout"));
   await waitFor(() => expect(shown(router).tab).toBe(enrolled!.id));
   expect(places()).toEqual([enrolled]);
   expect(search(router)).toEqual({ fixture: "layout", place: enrolled!.id });
 });
 
-test("an admitted Place keeps its codec bytes through open, switch, bare URL restore, Back and reload", async () => {
-  // Object, list, numeric, numeric-looking string, empty string, plain string and literal-percent
-  // values: each one the legacy codec or TanStack's parse/stringify re-encoded (`%257B`, `"{..}"`)
-  // or unquoted (`"glass"` -> `glass`) before the admitted owner could read it.
-  const fan = JSON.stringify({
-    kind: "ids",
-    ids: [
-      stableFanKey({ uniqueId: "MUAS-1 50%", portIndex: 2 }),
-      stableFanKey({ uniqueId: "8081605-uid", portIndex: 0 }),
-    ],
-  });
-  const rosterSearch = JSON.stringify({ keywords: "100%25 off", pills: [], v: 1 });
-  const page = {
-    fan,
-    rosterSearch,
-    contextRadiusFt: "15",
-    stage: JSON.stringify("calc"),
-    context: JSON.stringify("glass"),
-    inputSort: JSON.stringify(""),
-    calcPath: JSON.stringify("8081605"),
-  };
+test("an admitted Place keeps its values through open, switch, bare URL restore, Back and reload", async () => {
+  // Object, list, numeric, numeric-looking string, plain string and literal-percent values: each one
+  // the legacy codec or TanStack's parse/stringify once re-encoded (`%257B`, `"{..}"`) or unquoted
+  // before the admitted owner could read it. The row holds values; the page reads their link text.
   const fans: Place = {
     id: "aaaaaaaa-0000-4000-8000-0000000000f0",
     route: "fans",
+    // On no document: it holds none of a document's fields (its `fan`).
     document: null,
     work: null,
-    fields: page,
+    fields: {
+      rosterSearch: { keywords: "100%25 off", pills: [], v: 1 },
+      contextRadiusFt: 15,
+      stage: "calc",
+      calcPath: "8081605",
+    },
     at: ducts.at,
   };
+  const page = Object.fromEntries(placeSearch(fans));
   await seedPlaces([ducts, fans]);
   let router = await mount("/fans?fixture=layout");
   const held = async () => {
@@ -756,7 +745,9 @@ test("a saved DocumentKey Place keeps its id under StrictMode, /pea and a cross-
     },
   );
   // New enrollment is exercised above through actual Fans admission. This tests saved-Place rebinding.
-  await seedPlaces([{ ...ducts, ...openerOf(new URL(link, "http://x").searchParams) }]);
+  await seedPlaces([
+    { ...ducts, ...openerAt("duct-systems", new URL(link, "http://x").searchParams) },
+  ]);
   const router = await mount(link, true);
   await waitFor(() => expect(shown(router).tab).not.toBeNull());
   await settle();
@@ -818,10 +809,10 @@ test("a Pea open keeps its first lease when a host field patch redraws the Place
       kind: "patch-place",
       reads: {},
       id: row.id,
-      on: null,
+      on: row.document,
       basis: 0,
       at: row.at,
-      patch: routeAddress("families").agent.write({ focus }),
+      patch: { focus },
     });
     expect(receipt.kind).toBe("place-saved");
   });
@@ -1168,7 +1159,7 @@ test.each(["revit-pane", "web"])(
   async (surface) => {
     surfaceHost.surface = surface;
     surfaceHost.paneSession = "S";
-    const source = { ...tabA, fields: { ...tabA.fields, contextRadiusFt: "15" } };
+    const source = { ...tabA, fields: { ...tabA.fields, contextRadiusFt: 15 } };
     inventory.sessions = paneRoster(tabA.document!);
     await seedPlaces([source]);
     const router = await mount(`/duct-systems?place=${tabA.id}`);
@@ -1179,7 +1170,7 @@ test.each(["revit-pane", "web"])(
       expect(places().find((row) => row.id === search(router).place)).toMatchObject({
         route: source.route,
         document: tabB.document,
-        fields: { contextRadiusFt: "15" },
+        fields: { contextRadiusFt: 15 },
       });
       expect(places().find((row) => row.id === search(router).place)?.fields).not.toHaveProperty(
         "system",
@@ -1229,7 +1220,8 @@ test.each(["document", "none"] as const)(
     const source: Place = {
       ...tabA,
       route: "page",
-      fields: openerOf(
+      fields: openerAt(
+        "page",
         new URL(routeAddress("page").link({ page: oneName("report") }), "http://place.invalid")
           .searchParams,
       ).fields,
@@ -1316,7 +1308,8 @@ test("the pane declines a retargeted reopen and follows when the Place returns t
   const source: Place = {
     ...tabA,
     route: "page",
-    fields: openerOf(
+    fields: openerAt(
+      "page",
       new URL(routeAddress("page").link({ page: oneName("report") }), "http://place.invalid")
         .searchParams,
     ).fields,

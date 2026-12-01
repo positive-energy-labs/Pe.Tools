@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useRouterState } from "@tanstack/react-router";
 import { GraduationCap } from "lucide-react";
-import { openerOf, type MachineSession } from "@pe/agent-contracts";
+import { linkDocument, type MachineSession } from "@pe/agent-contracts";
 import { Button } from "@pe/kit/lang/button";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
@@ -144,7 +144,7 @@ function LooseWork() {
   // Work is open when it can resume: on no document, or on one that is open.
   const open = (item: (typeof work)[number]) => {
     if (!item.url) return false;
-    const target = openerOf(new URL(item.url, "http://place.invalid").searchParams).document;
+    const target = linkDocument(new URL(item.url, "http://place.invalid").searchParams);
     return !target || line.allDocuments.some((doc) => doc.key === target);
   };
   const groups = [

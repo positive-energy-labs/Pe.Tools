@@ -41,7 +41,8 @@ import {
   type InvocationToken,
 } from "@pe/agent-contracts";
 import { commands, hostActions, commandTarget } from "@pe/mcps/product-actions";
-import { ANY_ROUTE, writeSettingTier } from "@pe/agent-contracts";
+import { ANY_ROUTE, jsonValue, writeSettingTier } from "@pe/agent-contracts";
+import { encodeField, fieldCodec } from "@pe/web-kernel/route/field-codec";
 import { createRouteScopeGate } from "@pe/runtime/route-scope-gate";
 import {
   applicationWorkRegistry,
@@ -1146,8 +1147,10 @@ export function mountTypedRoute(
           };
         }
         const field = subjectSpec.field;
-        const subject = spec.fields[field]!.schema.parse(
-          search[field] === undefined ? page[field] : JSON.parse(String(search[field])),
+        const declared = spec.fields[field]!;
+        const text = search[field];
+        const subject = declared.schema.parse(
+          text === undefined ? page[field] : fieldCodec(declared).decode(String(text)),
         ) as { kind: string; ids?: string[]; active?: string };
         const core = reads.get(subjectSpec.read ?? spec.core!)?.snapshot;
         if (core?.state !== "ready")
@@ -1163,7 +1166,7 @@ export function mountTypedRoute(
         if (canonicalRouteInput(subject) !== canonicalRouteInput(page[field])) return null;
         const link = withoutWindowKeys(input.address.read());
         link.delete("thread");
-        if (!link.has(field)) link.set(field, JSON.stringify(page[field]));
+        if (!link.has(field)) link.set(field, encodeField(declared, page[field]));
         return {
           ready: true,
           refusal: null,
@@ -1533,93 +1536,16 @@ export function mountTypedRoute(
         return cancelAction(id);
       },
       attention: {
-        // Stay below the host's 8 s ack deadline; only the subject's reading gates attention.
-        subjectReady: async (patch: Record<string, string>) => {
-          const subject = spec.subject;
-          if (!subject || !Object.hasOwn(patch, subject.field)) return;
-          await new Promise<void>((resolve, reject) => {
-            const finish = (reason?: string) => {
-              clearTimeout(timer);
-              listeners.delete(inspect);
-              if (reason) reject(Error(reason));
-              else resolve();
-            };
-            const inspect = () => {
-              if (disposed || released || !input.custody.current())
-                return finish("Place is inactive or retired");
-              const roster = reads.get(subject.read ?? spec.core!)?.snapshot;
-              if (roster?.state === "ready") {
-                if (typeof actionable() !== "string") finish();
-              } else if (roster && !inFlight(roster))
-                finish(`Subject roster unavailable: ${reasonOf(roster)}`);
-            };
-            const timer = setTimeout(
-              () => finish("Subject roster did not become ready within 4000 ms"),
-              4_000,
-            );
-            listeners.add(inspect);
-            inspect();
-          });
-        },
+        // Pea's view of the page: each agent key's value, fitted as the Page admits it.
         write: (page: object) => {
-          // Pea's rendered receipt compares the same bounded patch that the Page admits.
           const fitted = fitPage({ ...page }, limitRoster);
           return Object.fromEntries(
-            Object.keys(spec.fields).map((key) => [key, JSON.stringify(fitted[key])]),
+            Object.keys(spec.fields).flatMap((key) => {
+              const value = jsonValue.safeParse(fitted[key]);
+              return value.success ? [[key, value.data]] : [];
+            }),
           );
         },
-        read: (patch: Record<string, string>) =>
-          Object.fromEntries(
-            Object.entries(patch).map(([key, text]) => {
-              const field = spec.fields[key];
-              if (!field) throw Error(`${key} is not an attention field`);
-              const subject = spec.subject;
-              let value: unknown;
-              try {
-                value = JSON.parse(text);
-              } catch (cause) {
-                if (subject?.field !== key) throw cause;
-                value = text;
-              }
-              if (subject?.field === key) {
-                const roster = reads.get(subject.read ?? spec.core!)?.snapshot;
-                if (typeof actionable() === "string" || roster?.state !== "ready")
-                  throw Error("Read the subject roster before choosing a subject");
-                const options = subject.options(roster.value);
-                if (field.schema.safeParse(value).success) {
-                  const choice = value as { kind: string; ids?: string[]; active?: string };
-                  const missing = missingSubjects(options, [
-                    ...(choice.ids ?? []),
-                    ...(choice.active === undefined ? [] : [choice.active]),
-                  ]);
-                  if (missing.length)
-                    throw Error(
-                      `Unknown ${subject.noun}: ${missing.join(", ")}; choose an exact roster identity`,
-                    );
-                  return [key, field.schema.parse(value)];
-                }
-                const resolve = (name: unknown) => {
-                  if (typeof name !== "string") throw Error("A subject name must be text");
-                  const exact = options.filter(
-                    (option) => option.id === name || option.label === name,
-                  );
-                  const matches = exact.length
-                    ? exact
-                    : options.filter((option) => option.label.toLowerCase() === name.toLowerCase());
-                  if (matches.length !== 1)
-                    throw Error(
-                      `${matches.length ? "Ambiguous" : "Unknown"} ${subject.noun}: ${name}; choose an exact roster identity`,
-                    );
-                  return matches[0]!.id;
-                };
-                value =
-                  value === "all" && !options.some((option) => option.label === "all")
-                    ? { kind: "all" }
-                    : { kind: "ids", ids: (Array.isArray(value) ? value : [value]).map(resolve) };
-              }
-              return [key, field.schema.parse(value)];
-            }),
-          ),
       },
       current: invocationCurrent,
       // ponytail: a read the route never declared has not run; no caller draws this state (a pane with no read always draws).

@@ -215,11 +215,11 @@ test.each(
       product.message,
     );
     const value = { kind: "ids", ids };
-    const intent = mount.attention.read({ [product.field]: JSON.stringify(value) });
+    const intent = { [product.field]: value };
     act(() => {
       mount.move(intent);
     });
-    expect(mount.attention.write(intent)[product.field]).toBe(JSON.stringify(expected));
+    expect(mount.attention.write(intent)[product.field]).toEqual(expected);
     expect(mount.page.read()[product.field]).toEqual(expected);
     expect(acquire).toHaveBeenCalledTimes(readSelections.length);
   },

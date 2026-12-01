@@ -9,6 +9,7 @@ import type {
   EntryContract,
   Many,
 } from "@pe/agent-contracts";
+import { spellingOf } from "@pe/agent-contracts";
 import { subjectOf, type SubjectRefCode } from "@pe/agent-contracts/subject-ref";
 export { oneName, nameOf } from "@pe/agent-contracts/subject-ref";
 import { picturePose, type HostRead } from "@pe/agent-contracts/route";
@@ -424,6 +425,9 @@ export function route<
       ...(field.initial === undefined ? {} : { initial: field.initial }),
       share: field.share !== false,
       agent: spec.agent === false ? "none" : "set",
+      // The same declaration the builtin address table reads (`document: true`).
+      ...(field.target ? { document: true as const } : {}),
+      ...(field.codec ? {} : { link: spellingOf(field.schema) }),
     };
   }
   const readIds = new Map<HostRead, string>();

@@ -287,7 +287,6 @@ export type ProductRoute<R extends string = string> = {
   readonly reads?: Readonly<Record<string, Named<R>>>;
   readonly panes: readonly string[];
   readonly captureSubject?: string;
-  readonly demoPlace?: { readonly id: string; readonly link: string };
 };
 type Readings = Readonly<Record<string, Reading<PropertyKey, PropertyKey>>>;
 type DataOf<R extends Readings, N> = z.output<
@@ -372,7 +371,7 @@ export type ProductDeclaration = {
     readonly writes: ProductCommand["writes"];
   };
   readonly routes: Readonly<
-    Record<string, { readonly key: string } & Pick<ProductRoute, "captureSubject" | "demoPlace">>
+    Record<string, { readonly key: string } & Pick<ProductRoute, "captureSubject">>
   >;
   readonly guide?: Guide;
   readonly preflights: readonly Preflight[];

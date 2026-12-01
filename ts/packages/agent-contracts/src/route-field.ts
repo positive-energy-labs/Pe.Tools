@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { INVALID, type Codec } from "./page-keys.ts";
+import type { JsonValue } from "./places.ts";
 
 /**
  * A route's address: one set of field definitions, each typed with its default and its string
@@ -56,19 +57,46 @@ export const bare = (schema: z.ZodType): z.ZodType =>
     : schema;
 
 export const textCodec: Codec<string> = { encode: (value) => value, decode: (text) => text };
-const CODECS: Record<string, Codec<unknown>> = {
-  string: textCodec as Codec<unknown>,
-  enum: textCodec as Codec<unknown>,
+/**
+ * A link spells a value by its type, and only at the link edge (an opener, Ctrl+L, a Page's link):
+ * text for a string or an enum, digits for a number, `true`/`false` for a boolean, and JSON for
+ * anything structured. A Place stores the value itself (`places.ts`), never this text.
+ */
+export type LinkSpelling = "text" | "number" | "boolean" | "json";
+const SPELLINGS = {
+  text: textCodec,
   number: {
-    encode: (value) => String(value),
-    decode: (text) => (text.trim() && Number.isFinite(Number(text)) ? Number(text) : INVALID),
+    encode: (value: number) => String(value),
+    decode: (text: string) =>
+      text.trim() && Number.isFinite(Number(text)) ? Number(text) : INVALID,
   },
   boolean: {
-    encode: (value) => (value ? "1" : "0"),
-    decode: (text) =>
-      text === "1" || text === "true" ? true : text === "0" || text === "false" ? false : INVALID,
+    encode: (value: boolean) => String(value),
+    decode: (text: string) => (text === "true" ? true : text === "false" ? false : INVALID),
   },
 };
+
+/** The spelling a value of `schema` has in a link: its type's. */
+export function spellingOf(schema: z.ZodType): LinkSpelling {
+  const inner = bare(schema);
+  const type = inner.def.type;
+  if (type === "string" || type === "enum") return "text";
+  if (type === "number" || type === "boolean") return type;
+  const values = type === "literal" ? (inner.def as unknown as { values: unknown[] }).values : [];
+  return values.length && values.every((v) => typeof v === "string") ? "text" : "json";
+}
+
+/** The codec that writes `spelling`, checking JSON against `schema`. */
+export function spellingCodec<S extends z.ZodType>(
+  spelling: LinkSpelling,
+  schema: S,
+): Codec<z.output<S>> {
+  return (spelling === "json" ? jsonCodec(schema) : SPELLINGS[spelling]) as Codec<z.output<S>>;
+}
+
+/** The one link codec a field of `schema` has unless its declaration names its own. */
+export const codecOf = <S extends z.ZodType>(schema: S) =>
+  spellingCodec(spellingOf(schema), schema);
 
 /** Top-level collection values require a collection constructor. Objects may contain arrays. */
 export type ScalarSchema<S extends z.ZodType> =
@@ -81,7 +109,7 @@ export function field<S extends z.ZodType<Primitive>, const A extends Access>(
   access: A,
   codec?: Codec<z.output<S>>,
 ): RouteField<S> & A;
-/** Structured scalar values bring a codec; top-level collections use their own constructors. */
+/** Structured scalar values take JSON unless they bring a codec; top-level collections use their own constructors. */
 export function field<S extends z.ZodType, const A extends Access>(
   schema: ScalarSchema<S>,
   access: A,
@@ -92,19 +120,13 @@ export function field<S extends z.ZodType, const A extends Access>(
   access: A,
   codec?: Codec<z.output<S>>,
 ): RouteField<S> & A {
-  const found = codec ?? (CODECS[bare(schema).def.type] as Codec<z.output<S>> | undefined);
-  if (!found) throw Error(`a ${bare(schema).def.type} field needs a codec`);
-  return {
-    schema,
-    codec: found,
-    ...access,
-  };
+  return { schema, codec: codec ?? codecOf(schema), ...access };
 }
 
 export type Resolve = (
   input: Record<string, unknown>,
   facts: Record<string, unknown>,
-) => { ok: true; patch: Record<string, string> } | { ok: false; error: string };
+) => { ok: true; patch: Record<string, JsonValue> } | { ok: false; error: string };
 
 export type Fields = Record<string, RouteField>;
 
@@ -199,7 +221,7 @@ export function manyField<
     keyKind,
   };
 }
-/** Structured scalar Page values have one JSON spelling. */
+/** Structured Page values have one JSON spelling. */
 export const jsonCodec = <S extends z.ZodType>(schema: S): Codec<z.output<S>> => ({
   encode: JSON.stringify,
   decode: (text) => {

@@ -198,10 +198,6 @@ export const product = define({
     [DUCT_SYSTEMS_ROUTE]: {
       name: "Ducts",
       captureSubject: "system",
-      demoPlace: {
-        id: "demo-tab-ducts",
-        link: "/duct-systems?fixture=scene&system=Office%20retained%20page",
-      },
       directory: {
         group: "Calculate loads & airflow",
         summary: "Review duct systems, stage inputs and rulings, and plan writes to Revit",
