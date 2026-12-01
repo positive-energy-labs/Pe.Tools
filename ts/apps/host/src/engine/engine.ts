@@ -15,6 +15,7 @@ import {
   Stream,
 } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { canonicalRouteInput } from "@pe/agent-contracts";
 import {
   SessionRef,
   resolveLaneChoice,
@@ -25,12 +26,14 @@ import {
   type Lanes,
   type Model,
   type AssetPort,
-  type AssetRef,
+  AssetRef,
   type ComposerCommands,
   type MessageDraft,
   type LaneChoice,
   type Outcome,
   type RunRef,
+  type RunningAttempt,
+  type SendOutcome,
   type SessionRow,
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
@@ -333,16 +336,23 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     act,
   }: Parameters<AgentHandle["organize"]>[0]) {
     if (act.kind === "resumeQueue") {
-      if (sends.has(session) || stops.has(session))
-        return refuse("refused", "Wait for the current change to finish before resuming.");
       const state = yield* view(session);
       if (!state.snapshot().resumeQueue) return refuse("stale", "The queue is no longer paused.");
+      const entry = byInstance(state.modelSelection.instanceId);
+      if (
+        !entry ||
+        (yield* readLanes()).lanes.find(({ id }) => id === entry.lane.id)?.state.is === "off"
+      )
+        return refuse(
+          "refused",
+          "This chat’s setup is unavailable. Your messages are still queued.",
+        );
       if (state.queueContinuation) {
         const messageId = stableId("resume-queue", session, state.queueContinuation);
         yield* dispatch({
           type: "message.dispatch",
           threadId: session,
-          commandId: messageId,
+          commandId: randomUUID(),
           messageId,
           ...creation,
           text: "",
@@ -473,8 +483,33 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     );
   const view = (ref: SessionRef) =>
     projection(ref).pipe(Effect.map((state) => new ThreadView(state, diagnostics)));
-  const stops = new Set<SessionRef>();
-  const sends = new Set<SessionRef>();
+  const chatActs = new Set<SessionRef>();
+  // The pin cannot condition Stop or restart on an attempt. Only one Pea act may
+  // cross from a chat's current reading into engine dispatch at a time.
+  const withChatAct = <A, E>(session: SessionRef, work: Effect.Effect<A, E>) =>
+    Effect.suspend<A | ReturnType<typeof refuse>, E, never>(() => {
+      if (chatActs.has(session))
+        return Effect.succeed(
+          refuse("refused", "Another chat action is still finishing. Try again."),
+        );
+      chatActs.add(session);
+      return work.pipe(Effect.ensuring(Effect.sync(() => chatActs.delete(session))));
+    });
+  const checkAttempt = (
+    session: SessionRef,
+    state: ThreadView | undefined,
+    target: RunningAttempt | undefined,
+  ) => {
+    const run = state?.activeRun;
+    if (
+      target
+        ? target.run.thread !== session ||
+          target.run.turn !== run?.id ||
+          target.attempt !== run.activeAttemptId
+        : run !== undefined
+    )
+      return refuse("stale", "Pea’s turn changed. Try again from the current chat.");
+  };
   const stagedAssets = new Map<
     typeof AssetRef.Type,
     { attachment: typeof Wire.Attachment.Type; expiresAt: number }
@@ -537,19 +572,16 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const now = yield* Clock.currentTimeMillis;
     const available = input.attachments.length ? state?.attachmentIndex() : undefined;
     const attachments: (typeof Wire.Attachment.Type)[] = [];
+    const missing: (typeof AssetRef.Type)[] = [];
     for (const ref of input.attachments) {
       const staged = stagedAssets.get(ref);
       if (staged && staged.expiresAt <= now) stagedAssets.delete(ref);
       const attachment =
         available?.get(ref) ?? (staged && staged.expiresAt > now ? staged.attachment : undefined);
-      if (!attachment)
-        return yield* new ActUnavailable({
-          refusal: "missing",
-          detail:
-            "An attachment is no longer available. Remove it to send the draft, or add the file again.",
-        });
-      attachments.push(attachment);
+      if (attachment) attachments.push(attachment);
+      else missing.push(ref);
     }
+    if (missing.length) return { missingAttachments: missing };
     const { skill, viewer, ...context } = input.context;
     const invokedSkill = skill && /^\/(\S+)/.exec(input.text.trimStart())?.[1] === skill;
     const hasMentions = Boolean(context.mentions?.length);
@@ -1160,15 +1192,25 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   };
 
   const send = Effect.fn("T3Engine.send")(function* (input: Parameters<AgentHandle["send"]>[0]) {
-    const commandId = stableId("send", input.session ?? "", input.draftRevision);
-    const messageId = stableId("message", commandId);
-    const session = input.session ?? SessionRef.make(stableId("session", commandId));
+    const commandId = randomUUID();
+    const session = input.session ?? SessionRef.make(stableId("session", input.draftRevision));
+    const { text, attachments, context } = input;
+    const messageId = stableId(
+      "message",
+      session,
+      input.draftRevision,
+      canonicalRouteInput({
+        text,
+        attachments,
+        context,
+      }),
+    );
     const facts: {
       setupId?: string;
       model?: string;
       cause?: string;
     } = { setupId: input.model?.lane, model: input.model?.model };
-    const report = (outcome: Outcome<{ session: SessionRef; run?: RunRef }>) =>
+    const report = (outcome: SendOutcome) =>
       diagnostics.event("send", {
         sessionId: session,
         messageId,
@@ -1185,9 +1227,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       yield* report(outcome);
       return outcome;
     }
-    const admitted = !sends.has(session);
-    if (admitted) sends.add(session);
-    return yield* act(sendTurn(input, commandId, messageId, session, admitted, facts)).pipe(
+    const work = sendTurn(input, commandId, messageId, session, facts).pipe(
+      Effect.ensuring(Effect.sync(() => sendingOn.delete(session))),
+    );
+    return yield* act(withChatAct(session, work)).pipe(
       Effect.onExit((exit) =>
         exit._tag === "Success"
           ? report(exit.value)
@@ -1199,14 +1242,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
               outcome: "interrupted",
             }),
       ),
-      Effect.ensuring(
-        Effect.sync(() => {
-          if (admitted) {
-            sendingOn.delete(session);
-            sends.delete(session);
-          }
-        }),
-      ),
     );
   });
 
@@ -1215,7 +1250,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     commandId: string,
     messageId: string,
     session: SessionRef,
-    admitted: boolean,
     facts: { setupId?: string; model?: string; cause?: string },
   ) {
     const { delivery } = input;
@@ -1243,29 +1277,19 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     }
     if (current?.archived) return decline("closed", "The session is archived", "archived");
     const checkDelivery = (state: ThreadView | undefined) => {
-      if (stops.has(session))
-        return decline("refused", "Pea is still stopping. Wait before sending.", "stopping");
       if (delivery.kind === "send" && state?.delivery.busy)
         return decline("refused", "Pea is still running. Interrupt or queue your message.", "busy");
       if (delivery.kind === "interrupt") {
+        const stale = checkAttempt(session, state, delivery);
+        if (stale) {
+          facts.cause = "run-changed";
+          return stale;
+        }
         const run = state?.activeRun;
         if (
-          !state ||
-          !run ||
-          delivery.run.thread !== session ||
-          delivery.run.turn !== run.id ||
-          delivery.attempt !== run.activeAttemptId
-        )
-          return decline(
-            "stale",
-            "Pea’s turn changed. Your message is still in the box.",
-            "run-changed",
-          );
-        if (
-          run.status !== "running" ||
-          !run.activeAttemptId ||
-          ![...state.providerTurns.values()].some(
-            (turn) => turn.runAttemptId === run.activeAttemptId && turn.status === "running",
+          run?.status !== "running" ||
+          ![...(state?.providerTurns.values() ?? [])].some(
+            (turn) => turn.runAttemptId === delivery.attempt && turn.status === "running",
           )
         )
           return decline(
@@ -1277,12 +1301,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     };
     const blocked = checkDelivery(current);
     if (blocked) return blocked;
-    if (!admitted)
-      return decline(
-        "unavailable",
-        "A send is already settling. Try again shortly.",
-        "send-pending",
-      );
     const entry = current
       ? byInstance(current.modelSelection.instanceId)
       : byLane(input.model?.lane);
@@ -1311,7 +1329,16 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     if (!checked.model) return decline("refused", checked.problem, checked.cause);
     const { model } = checked;
     const order = ++sendOrder;
-    const message = { messageId, ...(yield* prepareMessage(input, messageId, current)) };
+    const prepared = yield* prepareMessage(input, messageId, current);
+    if (prepared.missingAttachments) {
+      return {
+        ok: false,
+        refusal: "missing",
+        detail: "Remove the unavailable files or add them again.",
+        missingAttachments: prepared.missingAttachments,
+      } as const;
+    }
+    const message = { messageId, ...prepared };
     // Preparation awaits. The lane is read again as the last step before the engine call.
     const stillReady = readLanes().pipe(
       Effect.map((lanes) =>
@@ -1323,7 +1350,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             },
       ),
     );
-    if (input.session === undefined) {
+    if (!current) {
       // T3 treats the first bare maintenance prompt as an untitled chat. A later user
       // message can opt it into generation implicitly, even though Pe never opted in.
       if (
@@ -1394,7 +1421,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   const stopRun = (session: SessionRef, turn: string) =>
     dispatch({
       type: "run.interrupt",
-      commandId: stableId("stop", session, turn),
+      commandId: randomUUID(),
       threadId: session,
       runId: turn,
       // The engine requires this flag to interrupt the run's children and pause its queue.
@@ -1405,8 +1432,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     session: SessionRef,
     before: ThreadView,
     targets: readonly string[],
+    expected: RunningAttempt | undefined,
   ) {
-    const run = before.activeRun;
     const stopped: RunRef[] = targets.map((turn) => ({ thread: session, turn }));
     const fences = stopped.flatMap((ref) => {
       const attempt = before.runs.get(ref.turn)?.activeAttemptId;
@@ -1416,18 +1443,12 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const collect = Effect.fn("T3Engine.collectStopTree")(function* collectStopTree(
       state: ThreadView,
       parentRunId: string,
-    ): Effect.fn.Return<boolean, Effect.Error<ReturnType<typeof view>>> {
+    ): Effect.fn.Return<void, Effect.Error<ReturnType<typeof view>>> {
       for (const child of state.subagents.values()) {
         if (!child.childThreadId || child.runId !== parentRunId || visited.has(child.childThreadId))
           continue;
         const ref = child.childThreadId;
         const childState = yield* view(ref);
-        const current = yield* view(session);
-        if (
-          current.activeRun?.id !== run?.id ||
-          current.activeRun?.activeAttemptId !== run?.activeAttemptId
-        )
-          return false;
         const childRun = childState.activeRun;
         if (
           !childRun ||
@@ -1438,19 +1459,15 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         stopped.push({ thread: ref, turn: childRun.id });
         if (childRun.activeAttemptId)
           fences.push({ thread: ref, turn: childRun.id, attempt: childRun.activeAttemptId });
-        if (!(yield* collect(childState, childRun.id))) return false;
+        yield* collect(childState, childRun.id);
       }
-      return true;
+      return;
     });
-    for (const target of targets)
-      if (!(yield* collect(before, target)))
-        return refuse("stale", "The active run changed while locating its children");
+    for (const target of targets) yield* collect(before, target);
     const current = yield* view(session);
-    if (
-      current.activeRun?.id !== run?.id ||
-      current.activeRun?.activeAttemptId !== run?.activeAttemptId ||
-      (!run && targets.some((target) => !current.idleStopTargets.includes(target)))
-    )
+    const stale = checkAttempt(session, current, expected);
+    if (stale) return stale;
+    if (!expected && targets.some((target) => !current.idleStopTargets.includes(target)))
       return refuse("stale", "The active turn changed before it could be stopped");
     // Close Pe write authority only after all stale checks and before any provider interrupt.
     if (authority) for (const ref of fences) yield* authority.closePeRunAuthority(ref);
@@ -1461,8 +1478,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     input: Parameters<AgentHandle["cancel"]>[0],
   ) {
     const { session } = input;
-    const target = input.queued ?? input.run;
-    if (target && target.thread !== session)
+    if (input.queued && input.queued.thread !== session)
       return refuse("stale", "The turn belongs to another chat");
     const before = yield* view(session);
     if (input.queued) {
@@ -1475,11 +1491,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         runId: input.queued.turn,
       }).pipe(Effect.as(ok({ stopped: [input.queued] })));
     }
-    const run = before.activeRun;
-    if (input.run?.turn !== run?.id) return refuse("stale", "The run is no longer active");
-    const targets = run ? [run.id] : before.idleStopTargets;
+    const stale = checkAttempt(session, before, input.target);
+    if (stale) return stale;
+    const targets = input.target ? [input.target.run.turn] : before.idleStopTargets;
     if (!targets.length) return refuse("closed", "There is no work to stop");
-    const closed = yield* closeStopTree(session, before, targets);
+    const closed = yield* closeStopTree(session, before, targets, input.target);
     if (!closed.ok) return closed;
     for (const target of targets) yield* stopRun(session, target);
     return closed;
@@ -1505,7 +1521,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     return ok({ session: target });
   });
 
-  const act = <A>(effect: Effect.Effect<Outcome<A>, unknown>) =>
+  const act = <A extends Outcome<unknown>>(effect: Effect.Effect<A, unknown>) =>
     effect.pipe(
       Effect.catch((error) =>
         Effect.succeed(
@@ -1529,25 +1545,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   const handle: AgentHandle = {
     send,
     cancel: (input) =>
-      act(
-        Effect.suspend(() => {
-          if (input.queued) return cancel(input);
-          if (sends.has(input.session))
-            return Effect.succeed(
-              refuse("refused", "A message is still being sent. Try Stop again shortly."),
-            );
-          if (stops.has(input.session))
-            return Effect.succeed(refuse("stale", "Stop is already settling"));
-          stops.add(input.session);
-          return cancel(input).pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                stops.delete(input.session);
-              }),
-            ),
-          );
-        }),
-      ),
+      act(input.queued ? cancel(input) : withChatAct(input.session, cancel(input))),
     fork: (input) => act(forkSession(input)),
     setModel: (input) => {
       const work = act(setModel(input));
@@ -1564,7 +1562,12 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         ),
       );
     },
-    organize: (input) => act(organize(input)),
+    organize: (input) =>
+      act(
+        input.act.kind === "resumeQueue"
+          ? withChatAct(input.session, organize(input))
+          : organize(input),
+      ),
   };
   const assets: AssetPort = {
     stage: (input) => act(stage(input)),

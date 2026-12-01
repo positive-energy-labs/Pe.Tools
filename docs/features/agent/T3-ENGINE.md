@@ -51,7 +51,8 @@ AgentHandle {  // host acts; each returns one typed outcome, never throws across
   send(input: ({ session: SessionRef; model?: never } | { model: ModelChoice; session?: never })
               & { draftRevision: string; text: string; attachments: ReadonlyArray<AssetRef>;
                   context: PeContext }): Outcome<{ session: SessionRef; run?: RunRef }>
-  cancel(input: { session: SessionRef; run?: RunRef }): Outcome<{ stopped: ReadonlyArray<RunRef> }>  // stops the run and its subtree
+  cancel(input: { session: SessionRef; target?: { run: RunRef; attempt: string } }
+                | { session: SessionRef; queued: RunRef }): Outcome<{ stopped: ReadonlyArray<RunRef> }>
   fork(input: { session: SessionRef; at?: MessageRef }): Outcome<{ session: SessionRef }>
   setModel(input: { session: SessionRef; model: string; options?: ModelChoice["options"] }
                 | ModelChoice): Outcome<ModelChoice>
@@ -78,17 +79,17 @@ Outcome<A> = { ok: true; value: A } | { ok: false; refusal: "stale" | "missing" 
 - `autoSettle` on a row says whether the session follows T3's settings. T3's server runs auto-settlement even with Pea as the only client. The settings form exposes the age threshold and merge toggle. A blank age threshold turns off age-based auto-settlement.
 - Export uses `GET /pe/threads/:id/export` to download the session and its Pe receipts as JSON.
 - `PeContext` carries mentions, Work links, the selected skill, and the viewer location captured when the person presses Send. The engine appends a read-only viewer note to the provider message and strips it from the displayed transcript. Chat has no pinned document. Each Revit document call requires an explicit `documentKey`.
-- `cancel` requires the observed run while delivery is busy. A request without a run can stop background or child work while delivery is idle. The host checks the observed state before closing Pe write authority and interrupting T3 (F5).
+- `cancel` requires the observed attempt while delivery is busy. A request without a target can stop background or child work while delivery is idle. The host checks the observed state before closing Pe write authority and interrupting T3 (F5).
 - There is no `answer`. The question tool is deleted on every harness (shell ledger, 2026-11-22). A T3 runtime request that asks the person something is refused by the adapter, with a reply telling the model to stop and say what blocks it.
 - `ItemRef`, `MessageRef`, `CallRef` and `AssetRef` are opaque branded strings.
 
 ### Composer
 
-The host publishes the observed active run and attempt and projects queued human messages from T3. Interrupt dispatches the draft in one engine command. The engine's attempt events retire the old Pe tool authority and give the replacement its own. Cancel and Resume act on T3's queue. An unconfirmed submission exposes its last delivery choice and retry. All delivery choices for the same draft revision share a message ID.
+The host publishes the observed active run and attempt and projects queued human messages from T3. Interrupt dispatches the draft in one engine command. The engine's attempt events retire the old Pe tool authority and give the replacement its own. Cancel and Resume act on T3's queue. An unconfirmed submission exposes its last delivery choice and retry. The draft revision and content digest identify a message across delivery choices. Each dispatch has a fresh command ID.
 
 One headless controller in `ts/apps/web/src/workbench/composer-controller.ts` with a thin React binding (`use-composer.ts`). The controller reads `SessionView` and calls `AgentHandle`. It owns per-session drafts with revisions in `sessionStorage`, compare-and-clear on the acknowledged revision, and the primary action.
 
-New chats use the first 100 trimmed characters as the title. Rename edits it directly. Generated titles require the chat's exact provider and model with fallback disabled, a constraint the pinned title commands cannot express.
+New chats use the first 100 trimmed characters as the title. Rename edits it directly. Pe does not request generated titles. The pinned engine can still generate one after maintenance-only history or at an agent's request, and may charge a different setup. Pe would need the engine to enforce the chat's exact provider and model with both fallbacks disabled before it could request generated titles.
 
 The new-thread composer shows the project default from `agent-models`, saves picker changes through `setModel` and waits for acknowledgement. The first Send carries the displayed choice. When a saved model is unavailable, the composer asks for a choice. An existing thread's picker opens at Model and names the engine in its header. The picker footer opens Settings at Pea.
 

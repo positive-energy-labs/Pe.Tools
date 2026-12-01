@@ -1,10 +1,12 @@
 import {
   type AgentHandle,
   type AssetPort,
+  AssetRef,
   MessageDraft,
   LaneChoice,
   SendInput,
   type RunRef,
+  type RunningAttempt,
   type SendDelivery,
   type SessionRef,
   type SessionView,
@@ -13,10 +15,12 @@ import { Schema, type Effect } from "effect";
 
 const Editor = Schema.Struct({
   ...MessageDraft.fields,
+  attachments: Schema.Array(Schema.Struct({ ref: AssetRef, name: Schema.NonEmptyString })),
   revision: Schema.String,
   model: Schema.optionalKey(LaneChoice),
 });
 const Draft = Schema.Struct({
+  version: Schema.Literal(1),
   normal: Editor,
   submission: Schema.optionalKey(SendInput),
 });
@@ -44,7 +48,7 @@ type Intent =
       model?: LaneChoice;
     }
   | { kind: "cancelQueued"; run: RunRef }
-  | { kind: "stop"; run: RunRef };
+  | { kind: "stop"; target: RunningAttempt };
 
 const editor = (
   value: Omit<Editor, "revision"> = { text: "", attachments: [], context: {} },
@@ -77,6 +81,7 @@ export function createComposer(deps: {
     stopping?: boolean;
     staging?: boolean;
     error?: string;
+    missingAttachments?: readonly (typeof AssetRef.Type)[];
   };
   const slots = new Map<string, Slot>();
   const listeners = new Set<() => void>();
@@ -97,7 +102,7 @@ export function createComposer(deps: {
     const id = keyOf(key);
     const current = slots.get(id);
     if (current) return current;
-    const next: Slot = { draft: stored(key) ?? { normal: editor() } };
+    const next: Slot = { draft: stored(key) ?? { version: 1, normal: editor() } };
     slots.set(id, next);
     return next;
   };
@@ -138,7 +143,7 @@ export function createComposer(deps: {
     const refusal = slot.stopping
       ? "Waiting for Pea to stop"
       : "session" in key && !session
-        ? "Waiting for the session reading"
+        ? "Loading this chat"
         : slot.pending
           ? "Waiting for the host"
           : slot.staging
@@ -149,10 +154,14 @@ export function createComposer(deps: {
     return {
       editor: normal,
       primary,
-      stopRun: !slot.stopping && !slot.pending ? activeRun : undefined,
+      stopRun:
+        !slot.stopping && !slot.pending && activeRun && attempt
+          ? { run: activeRun, attempt }
+          : undefined,
+      busy: Boolean(activeRun),
       queued: session?.queued ?? [],
       resumeQueue: session?.resumeQueue,
-      attempt,
+      missingAttachments: slot.missingAttachments ?? [],
       unconfirmed: slot.pending ? undefined : slot.draft.submission?.delivery,
       disabled: refusal !== undefined,
       refusal,
@@ -265,13 +274,17 @@ export function createComposer(deps: {
               }),
             );
             if (!stillCurrent(key, slot, slot.draft.normal)) return;
-            patch(key, slot, { attachments: [...slot.draft.normal.attachments, asset] });
+            patch(key, slot, {
+              attachments: [...slot.draft.normal.attachments, { ref: asset, name: file.name }],
+            });
           }
         });
       case "stop":
         if ("session" in key && !slot.stopping && !slot.pending)
           await run(slot, "stopping", async () => {
-            requireAccepted(await deps.agent.cancel({ session: key.session, run: intent.run }));
+            requireAccepted(
+              await deps.agent.cancel({ session: key.session, target: intent.target }),
+            );
           });
         return;
       case "cancelQueued":
@@ -293,18 +306,27 @@ export function createComposer(deps: {
               previous.delivery.attempt === delivery.attempt));
         const captured = normal;
         const { text, attachments, context, revision: draftRevision } = captured;
-        const input = { text: text.trim(), attachments, context, draftRevision };
+        const input = {
+          text: text.trim(),
+          attachments: attachments.map(({ ref }) => ref),
+          context,
+          draftRevision,
+        };
         return run(slot, "pending", async () => {
           const fields = { ...input, context: { ...context, ...intent.context } };
           const submission: typeof SendInput.Type | undefined =
-            (retry ? previous : undefined) ??
+            (retry
+              ? previous
+              : previous && "session" in key
+                ? { ...previous, session: key.session, model: undefined, delivery }
+                : undefined) ??
             ("session" in key
               ? { ...fields, session: key.session, delivery: intent.delivery }
               : intent.model && intent.delivery.kind === "send"
                 ? { ...fields, model: intent.model, delivery: intent.delivery }
                 : undefined);
           if (!submission) throw Error("Choose a model before starting a thread.");
-          if (!retry) write(key, slot, { normal: captured, submission });
+          if (!retry) write(key, slot, { version: 1, normal: captured, submission });
           const response = await deps.agent.send(submission);
           if (
             !response.ok &&
@@ -314,8 +336,20 @@ export function createComposer(deps: {
             const { submission: _declined, ...draft } = slot.draft;
             write(key, slot, draft);
           }
+          if (
+            !response.ok &&
+            "missingAttachments" in response &&
+            stillCurrent(key, slot, captured)
+          ) {
+            slot.missingAttachments = response.missingAttachments;
+            const names = attachments
+              .filter(({ ref }) => response.missingAttachments.includes(ref))
+              .map(({ name }) => name);
+            throw Error(`Add again or remove to send: ${names.join(", ")}.`);
+          }
           const outcome = requireAccepted(response);
-          if (stillCurrent(key, slot, captured)) write(key, slot, { normal: editor() });
+          slot.missingAttachments = undefined;
+          if (stillCurrent(key, slot, captured)) write(key, slot, { version: 1, normal: editor() });
           deps.onSent?.(outcome.run);
           if ("local" in key) {
             const destinationKey = { session: outcome.session };

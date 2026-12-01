@@ -269,9 +269,13 @@ function Reply({
     phase !== "cancelled" &&
     phase !== "interrupted" &&
     phase !== "failed";
-  const stopRun = observed?.delivery.busy ? observed.delivery.run : active ? run : undefined;
+  const delivery = observed?.delivery;
+  const stopRun =
+    delivery?.busy && delivery.attempt
+      ? { run: delivery.run, attempt: delivery.attempt }
+      : undefined;
   const send = () => {
-    if (fixture || stopRun || view.disabled || !text.trim()) return;
+    if (fixture || delivery?.busy || active || view.disabled || !text.trim()) return;
     void controller
       .dispatch({ key, intent: { kind: "submit", delivery: { kind: "send" } } })
       .then(() => {
@@ -282,7 +286,7 @@ function Reply({
   const stop = useAction(
     async () => {
       if (!stopRun || fixture) return;
-      const outcome = await sessionPorts.agent.cancel({ session, run: stopRun });
+      const outcome = await sessionPorts.agent.cancel({ session, target: stopRun });
       if (!outcome.ok) throw new Error(outcome.detail);
     },
     () => {
@@ -334,7 +338,13 @@ function Reply({
               label="Send"
               busy={view.pending}
               refusal={
-                fixture ? FIXTURE : text.trim() ? (view.refusal ?? null) : "Write a reply first."
+                fixture
+                  ? FIXTURE
+                  : delivery?.busy || active
+                    ? "Pea is working on this reply"
+                    : text.trim()
+                      ? (view.refusal ?? null)
+                      : "Write a reply first."
               }
               onClick={send}
             />

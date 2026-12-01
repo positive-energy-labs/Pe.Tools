@@ -144,7 +144,7 @@ export function ComposerDrawing({
   const stop = () => {
     if (view.stopRun) {
       setSaid(undefined);
-      dispatch({ kind: "stop", run: view.stopRun });
+      dispatch({ kind: "stop", target: view.stopRun });
     }
   };
   const run = (name: ComposerCommand, query?: string) => {
@@ -240,16 +240,12 @@ export function ComposerDrawing({
     });
   };
   const submitNow = () => {
-    if (view.stopRun && view.primary !== "interrupt") {
+    if (view.busy && (!view.stopRun || view.primary !== "interrupt")) {
       if (!view.disabled)
         setSaid("Pea can’t interrupt this turn right now. Queue your message or wait.");
       return;
     }
-    submit(
-      view.stopRun && view.attempt
-        ? { kind: "interrupt", run: view.stopRun, attempt: view.attempt }
-        : { kind: "send" },
-    );
+    submit(view.stopRun ? { kind: "interrupt", ...view.stopRun } : { kind: "send" });
   };
   const queue: ActionDefinition = {
     id: "chat.queue-message",
@@ -380,7 +376,11 @@ export function ComposerDrawing({
                       session: session.ref,
                       act: { kind: "resumeQueue" },
                     });
-                    if (!result.ok) throw Error(result.detail);
+                    if (!result.ok) {
+                      setSaid(result.detail);
+                      return;
+                    }
+                    setSaid(undefined);
                     area?.focus();
                   }}
                 >
@@ -407,9 +407,14 @@ export function ComposerDrawing({
                   ))}
                   {editor.attachments.map((asset, index) => (
                     <FileChip
-                      key={`${asset}:${index}`}
-                      name={`Attachment ${index + 1}`}
-                      title="Staged attachment"
+                      key={`${asset.ref}:${index}`}
+                      name={asset.name}
+                      meta={view.missingAttachments.includes(asset.ref) ? "Add again" : undefined}
+                      title={
+                        view.missingAttachments.includes(asset.ref)
+                          ? "File unavailable"
+                          : "Staged attachment"
+                      }
                       onRemove={() =>
                         dispatch({
                           kind: "patch",
@@ -454,7 +459,7 @@ export function ComposerDrawing({
             </>
           }
           actions={
-            remote && view.stopRun ? (
+            remote && view.busy ? (
               <>
                 {primary === "interrupt" ? (
                   <Button
@@ -468,6 +473,7 @@ export function ComposerDrawing({
                 <Button
                   kind="quiet"
                   label={queue.label}
+                  aria-keyshortcuts="Control+Enter Meta+Enter"
                   icon={ListEnd}
                   reason={`${queue.label} (${chordLabel(queueKey)})`}
                   refusal={queue.refusal}
@@ -486,7 +492,7 @@ export function ComposerDrawing({
                   ? primary === "stop"
                     ? view.stopRun
                       ? undefined
-                      : view.refusal
+                      : (view.refusal ?? "Pea is starting this turn")
                     : (laneRefusal ?? view.refusal)
                   : "Fixture: nothing here reaches a host"
               }
@@ -506,7 +512,7 @@ export function ComposerDrawing({
             if (event.key !== "Enter" || event.shiftKey || !(event.metaKey || event.ctrlKey))
               return false;
             event.preventDefault();
-            if (remote && view.stopRun) invokeAction(queue);
+            if (remote && view.busy) invokeAction(queue);
             else submitNow();
             return true;
           }}

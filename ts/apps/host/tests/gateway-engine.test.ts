@@ -264,24 +264,41 @@ for (const finishes of [true, false]) {
           );
         }
         dispatch.mockReturnValue(Effect.fail({ _tag: "OrchestrationV2DispatchCommandError" }));
-        const outcome = yield* engine.handle.send({
+        const draft = {
           session,
           draftRevision: "replacement",
           text: "Follow up",
           attachments: [],
           context: {},
+        };
+        const outcome = yield* engine.handle.send({
+          ...draft,
           delivery: { kind: "interrupt", run, attempt },
         });
         expect(outcome).toMatchObject({ ok: false, refusal: finishes ? "stale" : "refused" });
         expect(fence).not.toHaveBeenCalled();
         if (finishes) expect(dispatch).not.toHaveBeenCalled();
-        else
+        else {
           expect(dispatch).toHaveBeenCalledExactlyOnceWith(
             expect.objectContaining({
               type: "message.dispatch",
               dispatchMode: { type: "restart_active", targetRunId: run.turn },
             }),
           );
+          dispatch.mockReturnValueOnce(Effect.succeed({ sequence: 2 }));
+          expect(
+            yield* engine.handle.send({ ...draft, delivery: { kind: "queue" } }),
+          ).toMatchObject({
+            ok: true,
+          });
+          expect(dispatch).toHaveBeenCalledTimes(2);
+          const [restart, queue] = dispatch.mock.calls.map(([command]) => command);
+          expect(queue).toMatchObject({
+            dispatchMode: { type: "queue_after_active" },
+            messageId: restart.messageId,
+          });
+          expect(queue.commandId).not.toBe(restart.commandId);
+        }
       }),
   );
 }
@@ -621,7 +638,7 @@ effectTest("recovers an accepted first send after a lost reply and a failed gate
     expect(yield* engine.handle.send(draft)).toMatchObject({ ok: false, refusal: "unavailable" });
     const hash = (...parts: string[]) =>
       createHash("sha256").update(JSON.stringify(parts)).digest("hex");
-    const thread = hash("session", hash("send", "", draft.draftRevision));
+    const thread = hash("session", draft.draftRevision);
     reading = undefined;
     engine.replaceLanes([gatewayCodex, directClaude]);
     read.mockClear();
@@ -633,7 +650,7 @@ effectTest("recovers an accepted first send after a lost reply and a failed gate
     expect(launch).toHaveBeenCalledTimes(1);
     expect(yield* engine.handle.send({ ...draft, text: "Other prompt" })).toMatchObject({
       ok: false,
-      refusal: "stale",
+      refusal: "refused",
     });
   }),
 );

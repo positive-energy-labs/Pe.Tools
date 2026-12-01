@@ -75,26 +75,29 @@ describe("composer controller", () => {
   const carry = (f: ReturnType<typeof fixture>) =>
     f.dispatch({ kind: "carry", to: fresh, revision: f.view().editor.revision, model: pick });
 
-  it("opens an old saved submission as an empty, usable editor", async () => {
-    const f = fixture();
-    const draft = { text: "Old draft", attachments: [], context: {} };
-    f.deps.storage!.setItem(
-      "pe.composer:session:root",
-      JSON.stringify({
-        normal: { ...draft, revision: "old" },
-        submission: { ...draft, draftRevision: "old", session: ref },
-      }),
-    );
-    expect(f.view()).toMatchObject({
-      editor: { text: "" },
-      pending: false,
-      error: undefined,
-      unconfirmed: undefined,
-    });
-    await f.patch("Fresh message");
-    await f.dispatch(submit);
-    expect(f.agent.send).toHaveBeenCalledWith(expect.objectContaining({ text: "Fresh message" }));
-  });
+  it.each([false, true])(
+    "discards a previous-version draft (with submission: %s)",
+    async (submitted) => {
+      const f = fixture();
+      const draft = { text: "Old draft", attachments: [], context: {} };
+      f.deps.storage!.setItem(
+        "pe.composer:session:root",
+        JSON.stringify({
+          normal: { ...draft, revision: "old" },
+          ...(submitted && { submission: { ...draft, draftRevision: "old", session: ref } }),
+        }),
+      );
+      expect(f.view()).toMatchObject({
+        editor: { text: "" },
+        pending: false,
+        error: undefined,
+        unconfirmed: undefined,
+      });
+      await f.patch("Fresh message");
+      await f.dispatch(submit);
+      expect(f.agent.send).toHaveBeenCalledWith(expect.objectContaining({ text: "Fresh message" }));
+    },
+  );
 
   it("shows an unconfirmed interrupt and keeps the same message identity for Queue", async () => {
     const send = vi
@@ -208,13 +211,13 @@ describe("composer controller", () => {
     expect(agent.send).not.toHaveBeenCalled();
     expect(cancel).not.toHaveBeenCalled();
 
-    const stopping = dispatch({ kind: "stop", run });
-    expect(cancel).toHaveBeenCalledWith({ session: ref, run });
+    const stopping = dispatch({ kind: "stop", target: { run, attempt: "attempt" } });
+    expect(cancel).toHaveBeenCalledWith({ session: ref, target: { run, attempt: "attempt" } });
     read({ delivery: { busy: false } });
     expect(view()).toMatchObject({ primary: "stop", disabled: true });
     await dispatch(submit);
     expect(agent.send).not.toHaveBeenCalled();
-    expect(view().editor).toMatchObject({ text: "next", attachments: [attachment] });
+    expect(view().editor).toMatchObject({ text: "next", attachments: [{ ref: attachment }] });
 
     stop.resolve({ ok: true, value: { stopped: [run] } });
     await stopping;
@@ -230,9 +233,12 @@ describe("composer controller", () => {
       delivery: { busy: true, run, attempt: "attempt" },
     });
     const observed = view().stopRun!;
-    read({ delivery: { busy: true, run: { ...run, turn: "successor" } } });
-    await dispatch({ kind: "stop", run: observed });
-    expect(agent.cancel).toHaveBeenCalledWith({ session: ref, run });
+    read({ delivery: { busy: true, run, attempt: "successor" } });
+    await dispatch({ kind: "stop", target: observed });
+    expect(agent.cancel).toHaveBeenCalledWith({
+      session: ref,
+      target: { run, attempt: "attempt" },
+    });
   });
 
   it("keeps text and attachments when a send races a busy reading", async () => {
@@ -246,9 +252,59 @@ describe("composer controller", () => {
     await dispatch({ kind: "stage", files: [new File(["bytes"], "test.txt")] });
     await dispatch(submit);
     expect(view()).toMatchObject({
-      editor: { text: "keep this reply", attachments: [attachment] },
+      editor: { text: "keep this reply", attachments: [{ ref: attachment, name: "test.txt" }] },
       error: "Pea is still running",
     });
+  });
+
+  it("keeps file names across reload and marks the specific unavailable attachment", async () => {
+    const other = AssetRef.make("other");
+    const send = vi
+      .fn<Deps["agent"]["send"]>()
+      .mockResolvedValueOnce({
+        ok: false,
+        refusal: "missing",
+        detail: "Remove the unavailable files or add them again.",
+        missingAttachments: [other],
+      })
+      .mockResolvedValueOnce(accepted);
+    const f = fixture({}, { send });
+    f.deps.assets.stage = async ({ name }) => ({
+      ok: true,
+      value: name === "available.txt" ? attachment : other,
+    });
+    await f.patch("Keep this draft");
+    await f.dispatch({
+      kind: "stage",
+      files: [new File(["A"], "available.txt"), new File(["B"], "lost.txt")],
+    });
+    const reopened = createComposer(f.deps);
+    const dispatch = (intent: Parameters<typeof reopened.dispatch>[0]["intent"]) =>
+      reopened.dispatch({ key, intent });
+    await dispatch(submit);
+    const state = reopened.view(key);
+    expect(state).toMatchObject({
+      editor: {
+        text: "Keep this draft",
+        attachments: [
+          { ref: attachment, name: "available.txt" },
+          { ref: other, name: "lost.txt" },
+        ],
+      },
+      missingAttachments: [other],
+      error: "Add again or remove to send: lost.txt.",
+    });
+    await dispatch({
+      kind: "patch",
+      revision: state.editor.revision,
+      value: { attachments: state.editor.attachments.filter(({ ref }) => ref !== other) },
+    });
+    await dispatch(submit);
+    expect(send.mock.calls[1]?.[0]).toMatchObject({
+      text: "Keep this draft",
+      attachments: [attachment],
+    });
+    expect(reopened.view(key).editor.text).toBe("");
   });
 
   it("keeps text typed while the host acknowledges an older revision", async () => {

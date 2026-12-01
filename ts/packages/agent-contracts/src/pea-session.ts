@@ -343,10 +343,15 @@ const sendFields = {
   context: PeContext,
 };
 const StartDelivery = Schema.Struct({ kind: Schema.Literal("send") });
+export const RunningAttempt = Schema.Struct({
+  run: RunRef,
+  attempt: Schema.NonEmptyString,
+});
+export type RunningAttempt = typeof RunningAttempt.Type;
 export const SendDelivery = Schema.Union([
   StartDelivery,
   Schema.Struct({ kind: Schema.Literal("queue") }),
-  Schema.Struct({ kind: Schema.Literal("interrupt"), run: RunRef, attempt: Schema.NonEmptyString }),
+  Schema.Struct({ kind: Schema.Literal("interrupt"), ...RunningAttempt.fields }),
 ]);
 export type SendDelivery = typeof SendDelivery.Type;
 export const SendInput = Schema.Union([
@@ -364,8 +369,12 @@ export const SendInput = Schema.Union([
   }),
 ]);
 export const CancelInput = Schema.Union([
-  Schema.Struct({ session: SessionRef, run: optional(RunRef), queued: optional(Schema.Never) }),
-  Schema.Struct({ session: SessionRef, run: optional(Schema.Never), queued: RunRef }),
+  Schema.Struct({
+    session: SessionRef,
+    target: optional(RunningAttempt),
+    queued: optional(Schema.Never),
+  }),
+  Schema.Struct({ session: SessionRef, target: optional(Schema.Never), queued: RunRef }),
 ]);
 export const ForkInput = Schema.Struct({ session: SessionRef, at: optional(MessageRef) });
 export const SetModelInput = Schema.Union([
@@ -378,12 +387,16 @@ export const SetModelInput = Schema.Union([
   Schema.Struct({ ...LaneChoice.fields, session: optional(Schema.Never) }),
 ]);
 export const SetModelOutcome = Outcome(LaneChoice);
-export const SendOutcome = Outcome(
+export const SendOutcome = Schema.Union([
   Schema.Struct({
-    session: SessionRef,
-    run: optional(RunRef),
+    ok: Schema.Literal(false),
+    refusal: Schema.Literal("missing"),
+    detail: Schema.String,
+    missingAttachments: Schema.Array(AssetRef),
   }),
-);
+  ...Outcome(Schema.Struct({ session: SessionRef, run: optional(RunRef) })).members,
+]);
+export type SendOutcome = typeof SendOutcome.Type;
 export const RosterAct = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("pin") }),
   Schema.Struct({ kind: Schema.Literal("unpin") }),

@@ -7,7 +7,7 @@ import * as Ownership from "../src/host-ownership.ts";
 import * as CodexSetup from "../src/engine/codex-setup.ts";
 import { openHostEngine } from "../src/engine/production.ts";
 import { execFile } from "node:child_process";
-import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -157,7 +157,7 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
     const { projection } = snapshot;
     const source = projection.runs[0];
     if (!source) return yield* Effect.die("Missing T3 run");
-    const run = { ...source, status: "running" as const };
+    const run = { ...source, status: "running" as const, activeAttemptId: "observed-attempt" };
     const session = projection.thread.id;
     const child = SessionRef.make("child-session");
     const delegated = {
@@ -169,7 +169,7 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
       status: "running" as const,
     };
     const before = { ...projection, runs: [run], subagents: [delegated] };
-    const childRun = { ...run, id: "child-run" };
+    const childRun = { ...run, id: "child-run", activeAttemptId: "child-attempt" };
     const childView = {
       ...projection,
       thread: { ...projection.thread, id: child },
@@ -180,7 +180,6 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
       .fn()
       .mockReturnValueOnce(Effect.succeed(before))
       .mockReturnValueOnce(Effect.succeed(childView))
-      .mockReturnValueOnce(Effect.succeed(before))
       .mockReturnValueOnce(Effect.succeed({ ...projection, runs: [], subagents: [] }));
     const dispatch = vi.fn(() => Effect.succeed({ sequence: 1 }));
     const fence = vi.fn(() => Effect.void);
@@ -237,9 +236,12 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
       { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined },
     );
     expect(
-      yield* engine.handle.cancel({ session, run: { thread: session, turn: run.id } }),
+      yield* engine.handle.cancel({
+        session,
+        target: { run: { thread: session, turn: run.id }, attempt: run.activeAttemptId },
+      }),
     ).toMatchObject({ ok: false, refusal: "stale" });
-    expect(get).toHaveBeenCalledTimes(4);
+    expect(get).toHaveBeenCalledTimes(3);
     expect(fence).not.toHaveBeenCalled();
     expect(dispatch).not.toHaveBeenCalled();
 
@@ -247,14 +249,16 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
     get
       .mockReturnValueOnce(Effect.succeed(idle))
       .mockReturnValueOnce(Effect.succeed(childView))
-      .mockReturnValueOnce(Effect.succeed(idle))
       .mockReturnValueOnce(Effect.succeed(idle));
     const stopped = [
       { thread: session, turn: run.id },
       { thread: child, turn: childRun.id },
     ];
     expect(yield* engine.handle.cancel({ session })).toEqual({ ok: true, value: { stopped } });
-    expect(fence.mock.calls).toEqual(stopped.map((ref) => [ref]));
+    expect(fence.mock.calls).toEqual([
+      [{ ...stopped[0], attempt: run.activeAttemptId }],
+      [{ ...stopped[1], attempt: childRun.activeAttemptId }],
+    ]);
     expect(dispatch).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ threadId: session, runId: run.id, type: "run.interrupt" }),
     );
@@ -685,6 +689,163 @@ const waitView = (
       return yield* Deferred.await(ready).pipe(Effect.timeout("60 seconds"));
     }),
   );
+const activeAttempt = (engine: SessionEngine, run: RunRef) =>
+  waitView(
+    engine,
+    run.thread,
+    ({ delivery }) =>
+      delivery.busy && delivery.run.turn === run.turn && delivery.attempt !== undefined,
+  ).pipe(
+    Effect.map(({ delivery }) => {
+      if (!delivery.busy || !delivery.attempt) throw Error("No observed attempt");
+      return { run: delivery.run, attempt: delivery.attempt };
+    }),
+  );
+
+effectTest(
+  "the pinned engine delivers an interrupt that reaches it after completion as a new turn",
+  () =>
+    TestClock.withLive(
+      isolatedEngine((engine, binaryPath, sidecar) =>
+        Effect.gen(function* () {
+          yield* activateFixture(engine, binaryPath);
+          const root = yield* sendFixture(engine, "Keep running until released");
+          const target = yield* activeAttempt(engine, root);
+          const rpc = yield* connectT3(sidecar);
+          const release = join(dirname(binaryPath), "send-fixture-release");
+          let reached = yield* Deferred.make<void>();
+          let continueAct = yield* Deferred.make<void>();
+          const dispatch = rpc["orchestration.dispatchCommand"];
+          const wrapped = vi.spyOn(Rpc, "connectT3").mockReturnValueOnce(
+            Effect.succeed({
+              ...rpc,
+              "orchestration.dispatchCommand": (command) =>
+                Effect.gen(function* () {
+                  yield* Deferred.succeed(reached, undefined);
+                  yield* Deferred.await(continueAct);
+                  return yield* dispatch(command);
+                }),
+            }),
+          );
+          const peer = yield* openEngineOnSidecar(
+            {
+              baseDir: dirname(binaryPath),
+              workspaceRoot: join(dirname(binaryPath), "world"),
+              lanes: fixtureLanes,
+            },
+            sidecar,
+          ).pipe(Effect.ensuring(Effect.sync(() => wrapped.mockRestore())));
+          yield* waitForFixtureLane(peer, fixtureChoice.lane);
+          const replacement = {
+            session: root.thread,
+            draftRevision: "late-restart",
+            text: "Send after natural completion",
+            attachments: [],
+            context: {},
+            delivery: { kind: "interrupt" as const, ...target },
+          };
+          const pending = yield* peer.handle.send(replacement).pipe(Effect.forkScoped);
+          yield* Deferred.await(reached).pipe(Effect.timeout("15 seconds"));
+          expect(
+            yield* peer.handle.send({ ...replacement, draftRevision: "competing" }),
+          ).toMatchObject({
+            ok: false,
+            refusal: "refused",
+          });
+          expect(yield* peer.handle.cancel({ session: root.thread, target })).toMatchObject({
+            ok: false,
+            refusal: "refused",
+          });
+          yield* Effect.tryPromise(() => writeFile(release, ""));
+          yield* waitView(engine, root.thread, (v) => !v.delivery.busy);
+          yield* Deferred.succeed(continueAct, undefined);
+          const result = yield* Fiber.join(pending);
+          expect(result).toMatchObject({ ok: true, value: { run: { turn: expect.any(String) } } });
+          if (!result.ok || !result.value.run) return yield* Effect.fail(result);
+          expect(result.value.run.turn).not.toBe(root.turn);
+          const settled = yield* settledFixture(engine, result.value.run);
+          expect(settled.runs.map(({ phase }) => phase)).toEqual(["completed", "completed"]);
+          expect(settled.items.filter(({ kind }) => kind === "user")).toHaveLength(2);
+
+          // A second host process would also lose its in-memory table of staged uploads.
+          const files = yield* Effect.forEach(["first.txt", "second.txt"], (name) =>
+            engine.assets.stage({ name, mimeType: "text/plain", bytes: new Uint8Array([1]) }),
+          );
+          const attachments = files.flatMap((file) => (file.ok ? [file.value] : []));
+          expect(attachments).toHaveLength(2);
+          const draft = {
+            ...replacement,
+            text: "Keep the draft",
+            draftRevision: "lost-assets",
+            delivery: { kind: "send" as const },
+            attachments,
+          };
+          expect(
+            yield* act(peer, "agent-session.send", draft).pipe(
+              Effect.flatMap(Schema.decodeUnknownEffect(SendOutcome)),
+            ),
+          ).toMatchObject({ ok: false, refusal: "missing", missingAttachments: attachments });
+          const withoutFiles = yield* peer.handle.send({ ...draft, attachments: [] });
+          if (!withoutFiles.ok || !withoutFiles.value.run) return yield* Effect.fail(withoutFiles);
+          yield* settledFixture(engine, withoutFiles.value.run);
+          const changedText = yield* peer.handle.send({
+            ...draft,
+            text: "Edited under the same revision",
+            attachments: [],
+          });
+          if (!changedText.ok || !changedText.value.run) return yield* Effect.fail(changedText);
+          expect(changedText.value.run.turn).not.toBe(withoutFiles.value.run.turn);
+          expect((yield* settledFixture(engine, changedText.value.run)).items).toContainEqual(
+            expect.objectContaining({ kind: "user", text: "Edited under the same revision" }),
+          );
+
+          reached = yield* Deferred.make<void>();
+          continueAct = yield* Deferred.make<void>();
+          yield* Effect.tryPromise(() => unlink(release));
+          const stopping = yield* sendFixture(
+            engine,
+            "Keep running until released for Stop",
+            root.thread,
+          );
+          const stopTarget = yield* activeAttempt(engine, stopping);
+          const stop = yield* peer.handle
+            .cancel({ session: root.thread, target: stopTarget })
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(reached).pipe(Effect.timeout("15 seconds"));
+          yield* Effect.tryPromise(() => writeFile(release, ""));
+          yield* settledFixture(engine, stopping);
+          yield* Deferred.succeed(continueAct, undefined);
+          expect(yield* Fiber.join(stop)).toMatchObject({ ok: false, refusal: "refused" });
+          expect((yield* engine.readSession(root.thread)).runs.at(-1)?.phase).toBe("completed");
+
+          const project = yield* rpc["projects.mutate"]({
+            type: "project.create",
+            projectId: "maintenance-only-project",
+            commandId: crypto.randomUUID(),
+            title: "Maintenance fixture",
+            workspaceRoot: join(dirname(binaryPath), "maintenance"),
+            createWorkspaceRootIfMissing: true,
+          });
+          const compact = yield* rpc["orchestration.launchThread"]({
+            commandId: crypto.randomUUID(),
+            projectId: project.id,
+            title: "/compact",
+            generateTitle: false,
+            modelSelection: fixtureModel,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: { text: "/compact", attachments: [] },
+          });
+          yield* waitView(engine, compact.threadId, (v) => v.runs.length > 0 && !v.delivery.busy);
+          expect((yield* engine.readSession(compact.threadId)).title).toBe("/compact");
+          yield* sendFixture(engine, "Ordinary follow-up", compact.threadId);
+          yield* waitView(engine, compact.threadId, (v) => v.title === "Duct sizing summary");
+        }),
+      ),
+    ),
+  120_000,
+);
 effectTest(
   "production repairs partial gateway writes, fences delegation, and drains private state",
   () =>
@@ -890,9 +1051,10 @@ effectTest(
         expect(withGateway.default).toEqual(fixtureChoice);
         expect(engine.pid).toBe(pid);
         expect(running(pid)).toBe(true);
+        const subscriptionTarget = yield* activeAttempt(engine, keep.value.run);
         expect((yield* engine.readSession(subscription.session)).delivery).toEqual({
           busy: true,
-          run: keep.value.run,
+          ...subscriptionTarget,
         });
         const routed = withGateway.lanes.find((lane) => lane.pays === "gateway-key")!;
         const gatewayChoice = { lane: routed.id, model: fixtureModel.model };
@@ -909,6 +1071,7 @@ effectTest(
         const activeGateway = yield* start("Keep running gateway", gatewayChoice);
         if (!activeGateway.run) throw Error("Gateway turn did not start");
         yield* waitView(engine, activeGateway.session, (v) => v.runs.at(-1)?.phase === "running");
+        const gatewayTarget = yield* activeAttempt(engine, activeGateway.run);
 
         yield* door.act({ kind: "field", path: ["inferenceGateway"], value: "" });
         expect(
@@ -917,11 +1080,11 @@ effectTest(
         ).toEqual(fixtureChoice);
         expect((yield* engine.readSession(subscription.session)).delivery).toEqual({
           busy: true,
-          run: keep.value.run,
+          ...subscriptionTarget,
         });
         expect((yield* engine.readSession(activeGateway.session)).delivery).toEqual({
           busy: true,
-          run: activeGateway.run,
+          ...gatewayTarget,
         });
         expect(settings(yield* rpc.settings.getSettings()).providerInstances).toHaveProperty(
           routed.id,
@@ -952,7 +1115,10 @@ effectTest(
             ),
           );
         expect(yield* exists(routeEvidence.sqlite)).toBe(true);
-        yield* engine.handle.cancel({ session: activeGateway.session, run: activeGateway.run });
+        yield* engine.handle.cancel({
+          session: activeGateway.session,
+          target: gatewayTarget,
+        });
         yield* waitView(engine, activeGateway.session, (v) => !v.delivery.busy);
         yield* engine.reconcile();
         expect(settings(yield* rpc.settings.getSettings()).providerInstances).not.toHaveProperty(
@@ -961,7 +1127,10 @@ effectTest(
         expect.soft(yield* exists(routeEvidence.sqlite)).toBe(false);
         expect(yield* exists(subEvidence.home)).toBe(true);
 
-        yield* engine.handle.cancel({ session: subscription.session, run: keep.value.run });
+        yield* engine.handle.cancel({
+          session: subscription.session,
+          target: subscriptionTarget,
+        });
         yield* waitView(engine, subscription.session, (v) => !v.delivery.busy);
         expect(yield* engine.handle.setModel(firmChoice)).toMatchObject({ ok: true });
         expect((yield* lanes((catalog) => catalog.default?.lane === firm.id)).default).toEqual(
@@ -1715,6 +1884,10 @@ const toolReply = (view: SessionView, run: RunRef) => {
   );
   return item?.kind === "assistant" ? item.text : undefined;
 };
+const firstAttemptOf = (ref: RunRef) => ({
+  ...ref,
+  attempt: `run-attempt:run:${encodeURIComponent(ref.turn)}:attempt:1`,
+});
 const workReceipt = (run: RunRef, root = run) =>
   expect.objectContaining({
     body: {
@@ -1722,7 +1895,12 @@ const workReceipt = (run: RunRef, root = run) =>
       value: expect.objectContaining({
         key: "work.start",
         state: "succeeded",
-        caller: expect.objectContaining({ kind: "pea", thread: run.thread, run, root }),
+        caller: expect.objectContaining({
+          kind: "pea",
+          thread: run.thread,
+          run: firstAttemptOf(run),
+          root: firstAttemptOf(root),
+        }),
       }),
     },
   });
@@ -1791,7 +1969,9 @@ effectTest(
           }),
         );
 
-        expect(yield* engine.handle.cancel({ session, run })).toMatchObject({ ok: true });
+        expect(
+          yield* engine.handle.cancel({ session, target: yield* activeAttempt(engine, run) }),
+        ).toMatchObject({ ok: true });
         yield* waitView(engine, session, (view) => !view.delivery.busy);
         const evidence = yield* engine.handle.send({
           draftRevision: "viewer-evidence",
@@ -2084,7 +2264,7 @@ effectTest(
             }).pipe(Effect.timeout("10 seconds"));
             const lateStop = yield* engine.handle.cancel({
               session,
-              run: settled.runs.at(-1)!.ref,
+              target: { run: settled.runs.at(-1)!.ref, attempt: "settled-attempt" },
             });
             expect(lateStop).toMatchObject({ ok: false, refusal: "stale" });
             expect(yield* engine.handle.cancel({ session })).toMatchObject({
@@ -2134,9 +2314,10 @@ effectTest(
               run,
               attempt: expect.any(String),
             });
-            const cancelled = yield* act(engine, "agent-session.cancel", { session, run }).pipe(
-              Effect.flatMap(Schema.decodeUnknownEffect(CancelOutcome)),
-            );
+            const cancelled = yield* act(engine, "agent-session.cancel", {
+              session,
+              target: yield* activeAttempt(engine, run),
+            }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(CancelOutcome)));
             expect(cancelled).toMatchObject({ ok: true, value: { stopped: [run] } });
             expect(closed).toEqual([{ ...run, attempt: expect.any(String) }]);
             const stopped = yield* waitView(engine, session, (view) => {
@@ -2275,7 +2456,7 @@ effectTest(
                 callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: context });
               expect(admit(rootContext.context)).toHaveProperty("caller");
               const stop = yield* engine.handle
-                .cancel({ session: root.thread, run: root })
+                .cancel({ session: root.thread, target: yield* activeAttempt(engine, root) })
                 .pipe(Effect.forkScoped);
               yield* Deferred.await(fenced).pipe(Effect.timeout("15 seconds"));
               expect(closed).toEqual(

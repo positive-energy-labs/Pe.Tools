@@ -7,7 +7,7 @@ import { expect, test } from "vite-plus/test";
 import { receiptBuildStamp } from "../../apps/host/src/build-stamp.ts";
 import { connect, CTRL, type Page } from "./cdp.ts";
 import { savedPlace } from "./saved-place.ts";
-import type { SendInput } from "../../packages/agent-contracts/src/pea-session.ts";
+import type { CancelInput, SendInput } from "../../packages/agent-contracts/src/pea-session.ts";
 import {
   workEvidence,
   CONVERSATION_THREADS,
@@ -67,10 +67,13 @@ test("chat delivery queues, resumes and interrupts with fresh Pea authority", as
     await p.clickAt(message);
     await p.type(prompt);
   };
-  const retrySend = (input: typeof SendInput.Type) =>
+  const sessionAct = (
+    act: "send" | "cancel",
+    input: typeof SendInput.Type | typeof CancelInput.Type,
+  ) =>
     p.read<{ ok: boolean; refusal?: string }>(`(async () => {
       const { hostFetch } = await import(${JSON.stringify(hostRuntimeUrl)});
-      const response = await hostFetch("/pe/agent-sessions/send", ${JSON.stringify({
+      const response = await hostFetch("/pe/agent-sessions/${act}", ${JSON.stringify({
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(input),
@@ -183,17 +186,24 @@ test("chat delivery queues, resumes and interrupts with fresh Pea authority", as
       );
     }, "the replacement calls a Pea tool and stays active");
     if (!interrupt || !interrupt.session) throw Error("The interrupt request was not captured");
-    expect(await retrySend({ ...interrupt, delivery: { kind: "queue" } })).toMatchObject({
+    expect(await sessionAct("send", { ...interrupt, delivery: { kind: "queue" } })).toMatchObject({
       ok: true,
     });
     expect((await transcript()).match(/fixture-pea-after-interrupt/g)).toHaveLength(1);
     expect(await p.textOf(queue)).not.toContain("fixture-pea-after-interrupt");
-    const staleOutcome = await retrySend({
+    const staleOutcome = await sessionAct("send", {
       ...interrupt,
       text: "Stale window",
       draftRevision: crypto.randomUUID(),
     });
     expect(staleOutcome).toMatchObject({ ok: false, refusal: "stale" });
+    if (interrupt.delivery.kind !== "interrupt") throw Error("No observed attempt");
+    expect(
+      await sessionAct("cancel", {
+        session: interrupt.session,
+        target: { run: interrupt.delivery.run, attempt: interrupt.delivery.attempt },
+      }),
+    ).toMatchObject({ ok: false, refusal: "stale" });
     expect(await running()).toBe(true);
     expect(await transcript()).not.toContain("Stale window");
     expect(await subject()).toBe("Keep running until released");
