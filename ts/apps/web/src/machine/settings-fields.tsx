@@ -10,7 +10,6 @@ import { Input, Label, Textarea } from "@pe/kit/lang/input";
 import { ListPopup } from "@pe/kit/lang/list-popup";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
-import { engineDetail } from "#/host/agent-lanes";
 
 export type ApplySetting = (act: AgentSettingsAct) => Promise<boolean>;
 export function AgentSettingsForm({
@@ -104,7 +103,7 @@ function SettingsField({
   save: (value: AgentSettingsValue) => Promise<boolean>;
 }) {
   const id = useId();
-  const description = field.description ? engineDetail(field.description) : undefined;
+  const description = field.description ?? undefined;
   const label = (
     <TooltipHint content={description}>
       <Label htmlFor={id}>{field.title}</Label>

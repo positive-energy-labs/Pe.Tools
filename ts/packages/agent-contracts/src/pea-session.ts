@@ -176,7 +176,9 @@ export const LaneAct = Schema.Literals([
 ]);
 export type LaneAct = typeof LaneAct.Type;
 export const LaneEngine = Schema.Literals(["codex", "claude"]);
-export const Lane = Schema.Struct({
+export const EngineSentence = Schema.NonEmptyString.pipe(Schema.brand("EngineSentence"));
+export type EngineSentence = typeof EngineSentence.Type;
+export const LaneIdentity = Schema.Struct({
   id: LaneId,
   engine: LaneEngine,
   pays: Schema.Literals(["subscription", "personal-key", "gateway-key", "firm-key"]),
@@ -185,9 +187,13 @@ export const Lane = Schema.Struct({
     Schema.Struct({ kind: Schema.Literal("gateway"), name: Schema.NonEmptyString }),
   ]),
   label: Schema.String,
+});
+export type LaneIdentity = typeof LaneIdentity.Type;
+export const Lane = Schema.Struct({
+  ...LaneIdentity.fields,
   state: Schema.Union([
     Schema.Struct({ is: Schema.Literal("ready"), models: Schema.NonEmptyArray(Model) }),
-    Schema.Struct({ is: Schema.Literal("needs"), what: Schema.NonEmptyString, act: LaneAct }),
+    Schema.Struct({ is: Schema.Literal("needs"), what: EngineSentence, act: LaneAct }),
     Schema.Struct({ is: Schema.Literal("checking") }),
     Schema.Struct({ is: Schema.Literal("off") }),
   ]),
@@ -198,6 +204,25 @@ export const Lanes = Schema.Struct({
   lanes: Schema.Array(Lane),
 });
 export type Lanes = typeof Lanes.Type;
+
+export const SessionLane = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("live"), ...LaneIdentity.fields }),
+  Schema.Struct({ kind: Schema.Literal("retired"), ...LaneIdentity.fields }),
+  Schema.Struct({ kind: Schema.Literal("legacy"), id: LaneId, engine: LaneEngine }),
+  Schema.Struct({ kind: Schema.Literal("unknown"), id: LaneId }),
+]);
+export type SessionLane = typeof SessionLane.Type;
+
+export const sessionLaneEngine = (lane: SessionLane) =>
+  lane.kind === "unknown" ? undefined : lane.engine;
+
+export function retiredChatSentence(lane: SessionLane) {
+  if (lane.kind === "live" || lane.kind === "retired")
+    return `This chat started on ${lane.label}, which is no longer set up. Start a new chat to continue.`;
+  if (lane.kind === "legacy")
+    return `This chat used an earlier ${lane.engine === "codex" ? "Codex" : "Claude"} setup. Start a new chat to continue.`;
+  return "This chat can no longer continue. Start a new chat.";
+}
 
 export const ComposerCommands = Schema.Array(
   Schema.Struct({
@@ -224,9 +249,8 @@ export const SessionView = Schema.Struct({
     forkedFrom: optional(Schema.Struct({ session: SessionRef, message: MessageRef })),
   }),
   model: Schema.Struct({
-    provider: optional(LaneEngine),
     model: Schema.String,
-    lane: optional(LaneId),
+    lane: SessionLane,
     options: LaneChoice.fields.options,
   }),
   runs: Schema.Array(

@@ -13,6 +13,7 @@ import {
   type GatewayModelRoute,
 } from "./gateway-models.ts";
 import type { ProviderModel, Providers, TurnItem } from "./wire.ts";
+import { engineDiagnostics } from "./diagnostic.ts";
 
 type Needs = Extract<Lane["state"], { is: "needs" }>;
 export type LaneResult = { model: Model } | Needs;
@@ -100,14 +101,16 @@ export function laneState(
   provider: (typeof Providers.Type)[number] | undefined,
   result: LaneResult | undefined,
   subscription: (typeof Providers.Type)[number] | undefined,
+  sentence = engineDiagnostics.sentence,
+  subscriptionPending = false,
 ): Lane["state"] {
   if (missingKey)
     return lane.pays === "personal-key"
-      ? { is: "needs", act: "add-key", what: "Add your API key to use this lane." }
+      ? { is: "needs", act: "add-key", what: sentence("Add your API key.") }
       : {
           is: "needs",
           act: "check-again",
-          what: "Your firm must add its API key to use this lane.",
+          what: sentence("Your firm must add its API key."),
         };
   if (provider?.enabled === false) return { is: "off" };
   if (result && "is" in result) return result;
@@ -135,24 +138,18 @@ export function laneState(
       ],
     };
   }
-  // The pinned T3 drivers use a placeholder with installed=false before their first probe.
-  if (
-    !provider ||
-    provider.message?.endsWith("provider status has not been checked in this session yet.")
-  )
-    return { is: "checking" };
+  if (!provider || awaitingProviderProbe(provider))
+    return { is: "needs", act: "check-again", what: sentence(`${lane.label} did not start.`) };
   if (provider.installed === false)
     return {
       is: "needs",
       act: "install",
-      what:
-        provider.message?.trim() ||
-        `${lane.engine === "codex" ? "Codex" : "Claude"} is not installed.`,
+      what: sentence(`${lane.engine === "codex" ? "Codex" : "Claude"} is not installed.`),
     };
   const checkAgain = (fallback: string): Needs => ({
     is: "needs",
     act: "check-again",
-    what: provider.message?.trim() || fallback,
+    what: sentence(fallback, provider.message),
   });
   const account = (gatewayRoute ? subscription : provider)?.auth;
   if (
@@ -161,15 +158,15 @@ export function laneState(
       (account?.type &&
         ["apiKey", "bedrock", "amazonBedrock", "customEndpoint"].includes(account.type)))
   )
-    return { is: "needs", act: "sign-in", what: "Sign in to use your subscription on this lane." };
+    return { is: "needs", act: "sign-in", what: sentence("Sign in to use your subscription.") };
   if (gatewayRoute) {
     if (lane.pays === "subscription" && account?.status !== "authenticated") {
-      if (
-        !subscription ||
-        subscription.message?.endsWith("provider status has not been checked in this session yet.")
-      )
-        return { is: "checking" };
-      return checkAgain("Pea could not confirm your subscription.");
+      if (subscriptionPending) return { is: "checking" };
+      return {
+        is: "needs",
+        act: "check-again",
+        what: sentence(`Pea could not confirm the subscription for ${lane.label}.`),
+      };
     }
     const match = gatewayModelMatch(
       gatewayRoute,
@@ -177,7 +174,7 @@ export function laneState(
       new Set(models.map(({ model }) => model)),
     );
     if (typeof match === "string")
-      return { is: "needs", act: reading ? "fix-gateway" : "check-again", what: match };
+      return { is: "needs", act: reading ? "fix-gateway" : "check-again", what: sentence(match) };
     return (
       ready(models.filter(({ model }) => match.has(model))) ??
       checkAgain("The engine has no models that match the gateway.")
@@ -192,7 +189,7 @@ export function laneState(
           : lane.pays === "personal-key"
             ? "add-key"
             : "check-again",
-      what: provider.message?.trim() || "Sign in or add an API key to use this engine.",
+      what: sentence("Sign in or add an API key to use this engine."),
     };
   if (
     provider.availability === "unavailable" ||
@@ -202,9 +199,13 @@ export function laneState(
   return ready(models) ?? checkAgain("The engine did not report any models.");
 }
 
+export const awaitingProviderProbe = (provider: (typeof Providers.Type)[number]) =>
+  provider.message?.endsWith("provider status has not been checked in this session yet.") === true;
+
 export function refusedLane(
   lane: LaneRoute,
   detail: NonNullable<typeof TurnItem.Type.failure>,
+  sentence = engineDiagnostics.sentence,
 ): Needs | undefined {
   const what = detail.message.trim();
   if (!what) return;
@@ -230,7 +231,7 @@ export function refusedLane(
     "i",
   );
   if ((generic || code === "queued_start_failed" || code === "enoent") && missing.test(what))
-    return { is: "needs", what, act: "install" };
+    return { is: "needs", what: sentence(`${lane.lane.label} could not start.`), act: "install" };
 
   const status =
     /^api_error_(\d{3})$/.exec(code ?? "")?.[1] ??
@@ -261,7 +262,13 @@ export function refusedLane(
   if (credit)
     return {
       is: "needs",
-      what: lane.lane.pays === "firm-key" ? `${what} Your firm must top up its key.` : what,
+      what: sentence(
+        lane.lane.pays === "firm-key"
+          ? "Credit balance is too low. Your firm must top up its key."
+          : exhaustedQuota
+            ? "Quota exceeded. Check your plan and billing details."
+            : "Credit balance is too low. Check your plan and billing details.",
+      ),
       act: "check-again",
     };
   if (!auth) return;
@@ -275,7 +282,11 @@ export function refusedLane(
   )[lane.lane.pays];
   return {
     is: "needs",
-    what: lane.lane.pays === "firm-key" ? `${what} Your firm must check its key.` : what,
+    what: sentence(
+      lane.lane.pays === "firm-key"
+        ? "The engine could not authenticate. Your firm must check its key."
+        : `The engine could not authenticate with ${lane.lane.label}.`,
+    ),
     act,
   };
 }

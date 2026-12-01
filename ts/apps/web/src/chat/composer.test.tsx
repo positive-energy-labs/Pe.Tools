@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { EngineSentence } from "@pe/agent-contracts/pea-session";
 // The composer drawn alone over the real draft controller: a seeded draft, a session that may be
 // running, and a catalog. Each test is one review finding (2026-11-29) held shut.
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -19,6 +20,7 @@ import {
   type ComposerCommands,
   type MessageDraft,
   type SessionView,
+  type SessionLane,
 } from "@pe/agent-contracts/pea-session";
 import { peReadings } from "../host/resource-stream";
 import { createComposer } from "#/workbench/composer-controller";
@@ -68,6 +70,8 @@ function mount({
   isNew = false,
   localKeys = ["new"],
   model = instance,
+  startedOn,
+  onNewChat,
 }: {
   draft?: MessageDraft;
   busy?: boolean;
@@ -77,6 +81,8 @@ function mount({
   isNew?: boolean;
   localKeys?: string[];
   model?: LaneChoice;
+  startedOn?: SessionLane;
+  onNewChat?: () => void;
 } = {}) {
   vi.stubGlobal(
     "ResizeObserver",
@@ -103,11 +109,12 @@ function mount({
     if (id === "agent-settings.get") return { providers };
     throw Error(`Unexpected door ${id}`);
   });
+  const { state: _status, ...identity } = firstLane([firstModel]);
   const session: SessionView = {
     ref,
     title: "Thread",
     lineage: { root: ref },
-    model: { provider: "codex", ...model },
+    model: { ...model, lane: startedOn ?? { kind: "live", ...identity, id: model.lane } },
     runs: busy ? [{ ref: run, phase: "running", startedAt: DateTime.makeUnsafe(0) }] : [],
     delivery: busy ? { busy: true, run } : { busy: false },
     items: [],
@@ -138,6 +145,7 @@ function mount({
         remote
         draft={isNew}
         openSession={() => {}}
+        {...(onNewChat ? { onNewChat } : {})}
       />
     );
   }
@@ -264,7 +272,11 @@ test("picker offers models only from the ready lane", async () => {
     pays: "firm-key",
     via: { kind: "direct" },
     label: "Claude · Firm key",
-    state: { is: "needs", what: "Credit balance is too low", act: "check-again" },
+    state: {
+      is: "needs",
+      what: EngineSentence.make("Credit balance is too low"),
+      act: "check-again",
+    },
   };
   const { agent, editor } = mount({
     isNew: true,
@@ -474,4 +486,25 @@ test.each([
   fireEvent.keyDown(message, { key: "Enter" });
   expect(agent.send).not.toHaveBeenCalled();
   expect(message.value).toBe("Keep this text");
+});
+
+test("a retired chat names its previous engine choice and opens a new draft", async () => {
+  const open = vi.fn();
+  mount({
+    onNewChat: open,
+    startedOn: {
+      kind: "retired",
+      id: instance.lane,
+      engine: "codex",
+      pays: "gateway-key",
+      via: { kind: "gateway", name: "gateway.test" },
+      label: "Codex with the gateway key via gateway.test",
+    },
+    catalog: { lanes: [] },
+  });
+  expect(
+    await screen.findByText(/This chat started on Codex with the gateway key via gateway.test/),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+  expect(open).toHaveBeenCalledOnce();
 });

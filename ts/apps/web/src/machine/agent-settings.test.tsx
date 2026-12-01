@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { EngineSentence } from "@pe/agent-contracts/pea-session";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
@@ -332,7 +333,11 @@ test("Settings renders the lane refusal and its fixing action", async () => {
     label: "Claude · Gateway key",
     pays: "gateway-key",
     via: { kind: "gateway", name: "gateway.test" },
-    state: { is: "needs", what: "The gateway did not answer.", act: "check-again" },
+    state: {
+      is: "needs",
+      what: EngineSentence.make("The gateway did not answer."),
+      act: "check-again",
+    },
   };
   const apply = vi.fn(async () => {});
   const view = render(

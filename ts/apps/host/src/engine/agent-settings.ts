@@ -11,6 +11,7 @@ import { laneKeyName } from "../t3-provider-homes.ts";
 import generated from "./agent-settings.generated.json" with { type: "json" };
 import { makeGatewayModelReader, type GatewayModelReader } from "./gateway-models.ts";
 import type { ProviderRuntime } from "./provider-wire.ts";
+import { engineDiagnostics } from "./diagnostic.ts";
 
 const instance = Schema.StructWithRest(
   Schema.Struct({
@@ -57,14 +58,16 @@ export class AgentSettingsRefusal extends Schema.TaggedError<AgentSettingsRefusa
   "AgentSettingsRefusal",
   {
     problem: Schema.Literals(["invalid-act", "invalid-field", "missing-instance", "busy"]),
-    cause: Schema.optionalKey(Schema.Unknown),
   },
 ) {}
 
 class AgentSettingsUnavailable extends Schema.TaggedError<AgentSettingsUnavailable>()(
   "AgentSettingsUnavailable",
-  { operation: Schema.Literals(["read", "update"]), cause: Schema.Unknown },
+  { operation: Schema.Literals(["read", "update"]), offline: Schema.Boolean },
 ) {}
+const offline = Schema.is(Schema.Struct({ _tag: Schema.Literal("EngineUnavailable") }));
+const settingsFailure = (operation: "read" | "update") => (cause: unknown) =>
+  new AgentSettingsUnavailable({ operation, offline: offline(cause) });
 
 const objectValue = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null && Object.hasOwn(value, key)
@@ -118,7 +121,7 @@ const gatewayField: AgentSettingsField = {
   type: "string",
   title: "Inference gateway URL",
   description:
-    "Adds gateway choices for new chats. Leave blank to use the firm gateway as the initial preference, or enter direct to prefer a direct lane.",
+    "Adds gateway choices for new chats. Leave blank to use the firm gateway, or enter direct to prefer a direct connection.",
   choices: [],
   default: "",
   secret: false,
@@ -144,7 +147,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
   const decodeSettings = Schema.decodeUnknownEffect(serverSettings);
   const settings = Effect.suspend(() => client.getSettings()).pipe(
     Effect.flatMap(decodeSettings),
-    Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "read", cause })),
+    Effect.mapError(settingsFailure("read")),
   );
   const project = (current: typeof serverSettings.Type): AgentSettingsSnapshot => ({
     spec,
@@ -170,22 +173,16 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
     const snapshot = project(current);
     const port = runtime?.();
     if (!port) return snapshot;
+    const { sentence, redact } = port.diagnostics ?? engineDiagnostics;
     const gateway = yield* (
-      port.inference
-        ?.gateway()
-        .pipe(
-          Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "read", cause })),
-        ) ?? Effect.succeed(undefined)
+      port.inference?.gateway().pipe(Effect.mapError(settingsFailure("read"))) ??
+        Effect.succeed(undefined)
     );
     const configuredGateway =
       gateway?.override === "direct" ? "" : gateway?.override || gateway?.firm;
     const [providers, gatewayReading] = yield* Effect.all(
       [
-        port
-          .list()
-          .pipe(
-            Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "read", cause })),
-          ),
+        port.list().pipe(Effect.mapError(settingsFailure("read"))),
         configuredGateway ? gatewayModels(configuredGateway) : Effect.succeed(undefined),
       ],
       { concurrency: 2 },
@@ -260,8 +257,10 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
             values: projectValues(definition?.fields ?? [], saved?.config),
             ...(installed !== undefined ? { installed } : {}),
             ...(version ? { version } : {}),
-            ...(actual?.message ? { detail: actual.message } : {}),
-            ...(actual?.auth.label ? { account: actual.auth.label } : {}),
+            ...(actual?.message
+              ? { detail: sentence("Pea could not read the engine status.", actual.message) }
+              : {}),
+            ...(actual?.auth.label ? { account: sentence("Signed in", actual.auth.label) } : {}),
             signedIn: accountSignedIn,
             ...(port.inference ? { inference: route } : {}),
             ...(actual?.runtimePaths ? { home: actual.runtimePaths.homePath } : {}),
@@ -275,10 +274,38 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
               ? { latestVersion: advisory.latestVersion }
               : {}),
             ...(update && codexSetup?.source !== "pe"
-              ? { updateStatus: update.status, updateDetail: update.message }
+              ? {
+                  updateStatus: update.status,
+                  updateDetail:
+                    update.message && sentence("Pea could not update the engine.", update.message),
+                }
               : {}),
-            ...(installation ? { installation } : {}),
-            ...(signIn ? { signIn } : {}),
+            ...(installation
+              ? {
+                  installation: {
+                    ...installation,
+                    message:
+                      installation.message &&
+                      sentence("Pea could not install the engine.", installation.message),
+                  },
+                }
+              : {}),
+            ...(signIn
+              ? {
+                  signIn: {
+                    ...signIn,
+                    message: signIn.message && sentence("Pea could not sign in.", signIn.message),
+                    ...(signIn.interaction?.type === "terminal"
+                      ? {
+                          interaction: {
+                            ...signIn.interaction,
+                            output: redact(signIn.interaction.output),
+                          },
+                        }
+                      : {}),
+                  },
+                }
+              : {}),
             environment: (missingKey
               ? []
               : port.inference
@@ -324,11 +351,13 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
   const update = Effect.fn("AgentSettingsDoor.update")(function* (
     input: Parameters<T3SettingsClient["updateSettings"]>[0],
   ) {
-    return yield* client.updateSettings(input).pipe(
-      Effect.flatMap(decodeSettings),
-      Effect.map(project),
-      Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "update", cause })),
-    );
+    return yield* client
+      .updateSettings(input)
+      .pipe(
+        Effect.flatMap(decodeSettings),
+        Effect.map(project),
+        Effect.mapError(settingsFailure("update")),
+      );
   });
 
   const mutate = Effect.fn("AgentSettingsDoor.mutate")(function* (act: AgentSettingsAct) {
@@ -342,9 +371,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           { kind: "refresh-provider", instanceId },
           lane.engine === "codex" ? "codex" : "claudeAgent",
         )
-        .pipe(
-          Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "update", cause })),
-        );
+        .pipe(Effect.mapError(settingsFailure("update")));
       return project(yield* settings);
     }
     if (port.inference && (act.kind === "set-environment" || act.kind === "remove-environment")) {
@@ -354,9 +381,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
         .setKey(entry, act.kind === "set-environment" ? act.value : undefined)
         .pipe(
           Effect.mapError((cause) =>
-            cause instanceof AgentSettingsRefusal
-              ? cause
-              : new AgentSettingsUnavailable({ operation: "update", cause }),
+            cause instanceof AgentSettingsRefusal ? cause : settingsFailure("update")(cause),
           ),
         );
       return project(yield* settings);
@@ -371,11 +396,9 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
     const current = providerInstances[instanceId] ?? {
       driver: lane.engine === "codex" ? "codex" : "claudeAgent",
       enabled:
-        (yield* port
-          .list()
-          .pipe(
-            Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "read", cause })),
-          )).find((provider) => provider.instanceId === instanceId)?.enabled ?? false,
+        (yield* port.list().pipe(Effect.mapError(settingsFailure("read")))).find(
+          (provider) => provider.instanceId === instanceId,
+        )?.enabled ?? false,
     };
     const save = (instance: Instance) =>
       update({
@@ -407,9 +430,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           },
           current.driver,
         )
-        .pipe(
-          Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "update", cause })),
-        );
+        .pipe(Effect.mapError(settingsFailure("update")));
       return project(yield* settings);
     }
     const driver = spec.drivers.find((driver) => driver.driver === current.driver);
@@ -417,9 +438,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
     const [key] = field.path;
     const siblings = yield* Schema.decodeUnknownEffect(Schema.JsonObject)(
       current.config ?? {},
-    ).pipe(
-      Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "update", cause })),
-    );
+    ).pipe(Effect.mapError(settingsFailure("update")));
     const config = { ...siblings, [key]: act.value };
     if (!field.secret && field.omitWhenEmpty && act.value === "") delete config[key];
     return yield* save({ ...current, config });
@@ -444,9 +463,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
             .setGateway(act.value)
             .pipe(
               Effect.mapError((cause) =>
-                cause instanceof AgentSettingsRefusal
-                  ? cause
-                  : new AgentSettingsUnavailable({ operation: "update", cause }),
+                cause instanceof AgentSettingsRefusal ? cause : settingsFailure("update")(cause),
               ),
             );
           forgetSends();

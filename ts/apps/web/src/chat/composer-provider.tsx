@@ -40,7 +40,12 @@ export function useComposerModels(
     (value) => value?.lanes ?? [],
   );
   const choice = status === "ready" ? (draftModel ?? catalog?.default) : undefined;
-  const current = isNew ? choice : session?.model;
+  const started = session?.model;
+  const current = isNew
+    ? choice
+    : started?.lane.kind === "live"
+      ? { ...started, lane: started.lane.id }
+      : undefined;
   const lane = lanes.find(({ id }) => id === current?.lane);
   const selected =
     lane?.state.is === "ready"

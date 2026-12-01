@@ -1,9 +1,36 @@
 import { expect, test } from "vite-plus/test";
 import { laneRoute, laneState, refusedLane } from "../src/engine/lanes.ts";
+import { makeEngineDiagnostics } from "../src/engine/diagnostic.ts";
 import { fixtureLanes } from "./fixtures/t3-engine/provider.ts";
 
 const [codex, claude] = fixtureLanes;
 const personal = laneRoute("codex", { gateway: "", credential: "personal-key" }, "key-one");
+
+test("provider sentences remove exact credentials and token shapes before bounding the text", () => {
+  const secrets = ["redaction canary one", "redaction canary two"];
+  const unlabelled = ["sk", "local", "z".repeat(24)].join("-");
+  const bearer = ["fixture", "bearer", "marker"].join(".");
+  const diagnostics = makeEngineDiagnostics(() => secrets);
+  const report = {
+    instanceId: personal.instanceId,
+    enabled: true,
+    installed: true,
+    models: [],
+    message: `Unavailable ${secrets.join(" ")}, ${unlabelled}, Bearer ${bearer}. ${"details ".repeat(100)}`,
+  };
+  const state = laneState(personal, report, undefined, undefined, diagnostics.sentence);
+  expect(state.is).toBe("needs");
+  if (state.is !== "needs") return;
+  expect([unlabelled, bearer, ...secrets].some((value) => state.what.includes(value))).toBe(false);
+  expect(state.what.length).toBe(300);
+  expect(state.what.includes("[redacted]")).toBe(true);
+  const refusal = refusedLane(
+    personal,
+    { code: "api_error_401", message: report.message },
+    diagnostics.sentence,
+  );
+  expect(refusal?.what).toBe(`The engine could not authenticate with ${personal.lane.label}.`);
+});
 
 test("a completed Codex probe on a direct key does not need a signed-in account", () => {
   const lane = laneRoute("codex", { gateway: "", credential: "firm-key" }, "firm-key");
@@ -109,11 +136,19 @@ test.each([
     },
     "check-again",
   ],
-] as const)("%s keeps the provider's reason and offers a repair", (name, failure, act) => {
+] as const)("%s has a host-authored reason and a repair", (name, failure, act) => {
   const lane = name.startsWith("Claude")
     ? laneRoute("claude", { gateway: "", credential: "personal-key" }, "claude-key")
     : name === "sign-in" || name === "engine missing"
       ? claude
       : personal;
-  expect(refusedLane(lane, failure)).toEqual({ is: "needs", what: failure.message, act });
+  const what =
+    name === "engine missing"
+      ? `${lane.lane.label} could not start.`
+      : name === "Codex quota exhaustion"
+        ? "Quota exceeded. Check your plan and billing details."
+        : name === "Claude credit refusal with its reason"
+          ? "Credit balance is too low. Check your plan and billing details."
+          : `The engine could not authenticate with ${lane.lane.label}.`;
+  expect(refusedLane(lane, failure)).toEqual({ is: "needs", what, act });
 });

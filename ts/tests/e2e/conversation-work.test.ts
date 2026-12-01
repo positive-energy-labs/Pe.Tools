@@ -192,7 +192,7 @@ async function pickerJourney() {
       oldChat.searchParams.set("thread", "cac00000-0000-4000-8000-000000000004");
       await p.open(oldChat.href);
       await reveal();
-      await p.waitText("This chat can no longer continue. Start a new chat.");
+      await p.waitText("This chat used an earlier Codex setup. Start a new chat to continue.");
       await p.dump(shots, "4-old-chat");
       await p.click(/^New chat$/);
       await p.until(

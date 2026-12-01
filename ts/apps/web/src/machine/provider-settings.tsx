@@ -9,7 +9,6 @@ import { Accordion, type AccordionGroup } from "@pe/kit/lang/accordion";
 import { FactChip } from "@pe/kit/lang/chip";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { Row } from "@pe/kit/lang/row";
-import { engineDetail } from "#/host/agent-lanes";
 import { Section } from "@pe/kit/lang/section";
 import { Switch } from "@pe/kit/lang/switch";
 import { ProviderMark } from "#/components/lang/provider-mark";
@@ -57,9 +56,7 @@ export function ProviderSettings({
       return true;
     } catch (caught) {
       setError(
-        caught instanceof Error
-          ? engineDetail(caught.message)
-          : "The provider request could not be completed.",
+        caught instanceof Error ? caught.message : "The provider request could not be completed.",
       );
       return false;
     } finally {

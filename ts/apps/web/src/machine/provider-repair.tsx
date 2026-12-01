@@ -1,7 +1,6 @@
 import { useState } from "react";
 import type { Lane } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
-import { engineDetail } from "#/host/agent-lanes";
 import { useDestination } from "#/navigation/state";
 import { applyAgentSettingsAct } from "./agent-settings";
 import { providerSettingsDestination } from "./model";
@@ -39,11 +38,7 @@ export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () =
         go(providerSettingsDestination(lane.id));
       }
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? engineDetail(cause.message)
-          : "Could not complete the engine action.",
-      );
+      setError(cause instanceof Error ? cause.message : "Could not complete the engine action.");
     } finally {
       setBusy(false);
     }

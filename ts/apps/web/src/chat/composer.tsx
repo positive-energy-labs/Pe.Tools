@@ -8,7 +8,11 @@ import { useShellNavigation } from "#/shell/kernel-root";
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { ArrowUp, Paperclip, Square } from "lucide-react";
 import { documentKeySchema, type Machine } from "@pe/agent-contracts";
-import type { SessionRef, SessionView } from "@pe/agent-contracts/pea-session";
+import {
+  retiredChatSentence,
+  type SessionRef,
+  type SessionView,
+} from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
 import { ShedWords } from "@pe/kit/lang/shed-words";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
@@ -29,7 +33,7 @@ import {
   useComposerModels,
 } from "./composer-provider";
 import { LaneRepair } from "#/machine/provider-repair";
-import { laneRefusal as engineRefusal, retiredEngineDetail } from "#/host/agent-lanes";
+import { laneRefusal as engineRefusal } from "#/host/agent-lanes";
 import { DocumentProposalHead } from "./proposal-head";
 import { useComposerMentions } from "./composer-mentions";
 import { chatReading, type ChatReadingHandle } from "./owner-ports";
@@ -113,11 +117,14 @@ export function ComposerDrawing({
     });
   };
   const models = useComposerModels(session, isNew, editor.model);
-  const retired = !isNew && session && models.status === "ready" && !models.lane;
+  const retired =
+    !isNew &&
+    session &&
+    (session.model.lane.kind !== "live" || (models.status === "ready" && !models.lane));
   const laneRefusal =
     (models.lane && engineRefusal(models.lane)) ??
     (retired
-      ? retiredEngineDetail
+      ? retiredChatSentence(session.model.lane)
       : isNew
         ? models.defaultModel
           ? undefined

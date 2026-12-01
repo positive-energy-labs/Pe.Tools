@@ -4,6 +4,7 @@ import {
   AssetRef,
   CallRef,
   ItemRef,
+  LaneId,
   SessionRef,
   type Item,
   type SessionView,
@@ -60,7 +61,17 @@ const tool = (
 const view = (items: Item[], running = false): SessionView => ({
   ref,
   title: "Level 2 coordination review",
-  model: { provider: "claude", model: "claude-sonnet" },
+  model: {
+    lane: {
+      kind: "live",
+      id: LaneId.make("example-claude"),
+      engine: "claude",
+      pays: "subscription",
+      via: { kind: "direct" },
+      label: "Claude · Subscription, direct",
+    },
+    model: "claude-sonnet",
+  },
   lineage: { root: ref },
   runs: [
     { ref: run, phase: running ? "running" : "completed", startedAt: DateTime.makeUnsafe(at(30)) },

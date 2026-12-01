@@ -1,6 +1,6 @@
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
 import { sessionDoor } from "./engine/host.ts";
-import { EngineUnavailable, type SessionEnginePort } from "./engine/background.ts";
+import type { SessionEnginePort } from "./engine/background.ts";
 import {
   contentRootsReady,
   ContentHomeUnavailable,
@@ -1132,7 +1132,7 @@ const settingsResponse = Effect.fn("AgentSettingsDoor.respond")(function* (
         Effect.flatMap(
           Schema.decodeUnknownEffect(agentSettingsActSchema, { onExcessProperty: "error" }),
         ),
-        Effect.mapError((cause) => new AgentSettingsRefusal({ problem: "invalid-act", cause })),
+        Effect.mapError(() => new AgentSettingsRefusal({ problem: "invalid-act" })),
         Effect.flatMap(door.act),
       );
   return yield* result.pipe(
@@ -1143,13 +1143,13 @@ const settingsResponse = Effect.fn("AgentSettingsDoor.respond")(function* (
         return Effect.succeed(HttpServerResponse.jsonUnsafe({ error }, { status }));
       },
       // Sidecar errors can include config or credential values. Keep the HTTP response fixed.
-      AgentSettingsUnavailable: ({ cause }) =>
+      AgentSettingsUnavailable: ({ offline }) =>
         Effect.succeed(
           HttpServerResponse.jsonUnsafe(
-            cause instanceof EngineUnavailable
+            offline
               ? { error: "Agent settings are unavailable." }
               : { error: "The engine could not complete the settings request." },
-            { status: cause instanceof EngineUnavailable ? 503 : 502 },
+            { status: offline ? 503 : 502 },
           ),
         ),
     }),

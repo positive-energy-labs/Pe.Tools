@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { EngineSentence } from "@pe/agent-contracts/pea-session";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { Schema } from "effect";
@@ -27,7 +28,7 @@ const readyLane: Lane = {
 };
 const needsGateway = (what: string, act: "fix-gateway" | "check-again" = "fix-gateway"): Lane => ({
   ...readyLane,
-  state: { is: "needs", what, act },
+  state: { is: "needs", what: EngineSentence.make(what), act },
 });
 
 function makeProvider(overrides: Partial<ProviderReading> = {}): ProviderReading {
@@ -1347,7 +1348,11 @@ describe("naming, honest cancel, and gateway tools wording (Item 8)", () => {
 test("setup draws the host's missing-engine sentence and install action", () => {
   const need: Lane = {
     ...readyLane,
-    state: { is: "needs", what: "Codex is missing from this machine.", act: "install" },
+    state: {
+      is: "needs",
+      what: EngineSentence.make("Codex is missing from this machine."),
+      act: "install",
+    },
   };
   const snapshot = makeSnapshot([makeProvider()]);
   const view = render(
@@ -1369,12 +1374,12 @@ test("setup shows both repair actions with the armed engine first", () => {
     id: LaneId.make("other"),
     engine: "claude",
     label: "Claude with your key",
-    state: { is: "needs", act: "add-key", what: "Add your Claude API key." },
+    state: { is: "needs", act: "add-key", what: EngineSentence.make("Add your Claude API key.") },
   };
   const first: Lane = {
     ...readyLane,
     label: "Codex subscription",
-    state: { is: "needs", act: "sign-in", what: "Sign in to Codex." },
+    state: { is: "needs", act: "sign-in", what: EngineSentence.make("Sign in to Codex.") },
   };
   const snapshot = makeSnapshot([makeProvider({ installed: true })]);
   const view = render(

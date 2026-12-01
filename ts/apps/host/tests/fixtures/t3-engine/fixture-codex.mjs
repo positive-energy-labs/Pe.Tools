@@ -1,5 +1,6 @@
-import { randomUUID } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { access, readdir, readFile } from "node:fs/promises";
+import { setTimeout as wait } from "node:timers/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -9,7 +10,8 @@ const send = (message) => console.log(JSON.stringify(message));
 const cwd = process.cwd();
 const activeTurns = new Map();
 const orchestration = new Map();
-async function delegateFixture(threadId) {
+const fingerprint = (value) => (value ? createHash("sha256").update(value).digest("hex") : null);
+async function delegateFixture(threadId, retiredId) {
   const server = orchestration.get(threadId);
   if (!server) return "T3 did not configure its delegation server";
   const client = new Client({ name: "fixture-codex-delegation", version: "1" });
@@ -18,9 +20,24 @@ async function delegateFixture(threadId) {
   });
   try {
     await client.connect(transport);
+    if (retiredId) {
+      const release = join(process.env.PE_TEST_CODEX_ROOT, "delegate-fixture-release");
+      let released = false;
+      for (let i = 0; i < 120 && !released; i++) {
+        released = await access(release).then(
+          () => true,
+          () => false,
+        );
+        if (!released) await wait(100);
+      }
+      if (!released) throw Error("Fixture delegation was never released");
+    }
     const refused = await client.callTool({
       name: "delegate_task",
-      arguments: { task: "Must never start", target: { providerInstanceId: "unmanaged-codex" } },
+      arguments: {
+        task: "Must never start",
+        target: { providerInstanceId: retiredId ?? "unmanaged-codex" },
+      },
     });
     const accepted = await client.callTool({
       name: "delegate_task",
@@ -338,11 +355,11 @@ for await (const line of createInterface({ input: process.stdin })) {
             text?.includes("composer-evidence"),
           );
           const laneEvidence = params.input?.some(({ text }) => text?.includes("lane-evidence"));
-          const delegationProbe = params.input?.some(({ text }) =>
-            text?.includes("delegate-evidence"),
+          const delegationProbe = params.input?.find(({ text }) =>
+            text?.startsWith("delegate-evidence"),
           );
           const text = delegationProbe
-            ? await delegateFixture(threadId).catch(
+            ? await delegateFixture(threadId, delegationProbe.text.split(" ")[1]).catch(
                 (error) => `Delegation fixture failed: ${error.message}`,
               )
             : laneEvidence
@@ -351,9 +368,9 @@ for await (const line of createInterface({ input: process.stdin })) {
                   args: process.env.PE_TEST_CODEX_ARGV,
                   sqlite: process.env.CODEX_SQLITE_HOME,
                   home: process.env.CODEX_HOME,
-                  key: process.env.OPENAI_API_KEY ?? null,
-                  anthropicKey: process.env.ANTHROPIC_API_KEY ?? null,
-                  anthropicToken: process.env.ANTHROPIC_AUTH_TOKEN ?? null,
+                  key: fingerprint(process.env.OPENAI_API_KEY),
+                  anthropicKey: fingerprint(process.env.ANTHROPIC_API_KEY),
+                  anthropicToken: fingerprint(process.env.ANTHROPIC_AUTH_TOKEN),
                 })
               : composerProbe
                 ? JSON.stringify({

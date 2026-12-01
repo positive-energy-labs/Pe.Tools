@@ -2,6 +2,7 @@ import { DateTime, Effect, Schema } from "effect";
 import {
   CallRef,
   ItemRef,
+  LaneId,
   isActiveRun,
   MessageRef,
   type Delivery,
@@ -11,8 +12,9 @@ import {
   type SessionRef,
   type SessionRow,
   type SessionView,
-  type Lane,
+  type SessionLane,
 } from "@pe/agent-contracts/pea-session";
+import { engineDiagnostics } from "./diagnostic.ts";
 import * as Wire from "./wire.ts";
 
 type Thread = typeof Wire.Thread.Type;
@@ -25,6 +27,18 @@ type Message = typeof Wire.Message.Type;
 export const phase = (status: Run["status"]) => (status === "preparing" ? "starting" : status);
 const active = (status: Run["status"]) => status === "preparing" || isActiveRun(status);
 const runRef = (thread: SessionRef, turn: string): RunRef => ({ thread, turn });
+export function historicalLane(instanceId: string): SessionLane {
+  const id = LaneId.make(instanceId);
+  switch (instanceId) {
+    case "codex":
+      return { kind: "legacy", id, engine: "codex" };
+    case "pea-claude":
+    case "claudeAgent":
+      return { kind: "legacy", id, engine: "claude" };
+    default:
+      return { kind: "unknown", id };
+  }
+}
 const childKind = (origin: typeof Wire.Subagent.Type.origin) =>
   origin === "app_owned" ? ("delegated" as const) : ("subagent" as const);
 
@@ -163,7 +177,7 @@ const tools = new Set([
   "subagent",
 ]);
 
-function transcriptItem(item: TurnItem): Item | undefined {
+function transcriptItem(item: TurnItem, diagnostics: typeof engineDiagnostics): Item | undefined {
   const ref = ItemRef.make(item.id);
   const run = item.runId ? runRef(item.threadId, item.runId) : undefined;
   const boundRun = run ? { run } : {};
@@ -183,7 +197,10 @@ function transcriptItem(item: TurnItem): Item | undefined {
       kind: "notice",
       ref,
       ...boundRun,
-      text: item.failure?.message ?? item.message ?? item.title ?? item.type,
+      text: diagnostics.sentence(
+        "The engine reported a problem.",
+        item.failure?.message ?? item.message ?? item.title ?? item.type,
+      ),
     };
   if (!run) return;
   if (item.type === "assistant_message" || item.type === "reasoning")
@@ -191,7 +208,7 @@ function transcriptItem(item: TurnItem): Item | undefined {
       kind: item.type === "reasoning" ? "reasoning" : "assistant",
       ref,
       run,
-      text: item.text ?? "",
+      text: diagnostics.redact(item.text ?? ""),
       streaming: item.streaming ?? inProgress(item.status),
     };
   if (item.type === "proposed_plan" || item.type === "todo_list")
@@ -242,7 +259,10 @@ export class ThreadView {
   private readonly local = new Map<string, number>();
   private readonly localOffset: number;
 
-  constructor(projection: Projection) {
+  constructor(
+    projection: Projection,
+    private readonly diagnostics = engineDiagnostics,
+  ) {
     this.thread = projection.thread;
     this.runs = byId(projection.runs);
     this.messages = byId(projection.messages);
@@ -347,7 +367,7 @@ export class ThreadView {
 
   private putItem(item: TurnItem, order: number): ViewChange {
     const failure = item.type === "error" && item.runId ? this.failureOf(item.runId) : undefined;
-    const projected = transcriptItem(failure ? { ...item, failure } : item);
+    const projected = transcriptItem(failure ? { ...item, failure } : item, this.diagnostics);
     if (!projected) return unchanged;
     this.items.set(item.id, { order, item: projected });
     return { kind: "item", ordinal: order, item: projected };
@@ -443,7 +463,7 @@ export class ThreadView {
     return this.thread.modelSelection;
   }
 
-  snapshot(parentTitle?: string, lane?: Pick<Lane, "id" | "engine">): SessionView {
+  snapshot(parentTitle?: string, lane?: SessionLane): SessionView {
     const { id: ref, title, lineage, modelSelection, forkedFrom } = this.thread;
     const runs = [...this.runs.values()].sort((left, right) => left.ordinal - right.ordinal);
     const items = [...this.items.values()]
@@ -483,8 +503,7 @@ export class ThreadView {
           : {}),
       },
       model: {
-        ...(lane ? { lane: lane.id } : {}),
-        ...(lane ? { provider: lane.engine } : {}),
+        lane: lane ?? historicalLane(modelSelection.instanceId),
         model: modelSelection.model,
         ...(modelSelection.options ? { options: modelSelection.options } : {}),
       },

@@ -1,4 +1,5 @@
 import type { LaneId } from "@pe/agent-contracts/pea-session";
+import type { engineDiagnostics } from "./diagnostic.ts";
 import type { AppliedLanes, LaneRoute } from "./lanes.ts";
 import { randomUUID } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
@@ -121,6 +122,7 @@ type SetupAct = PublicSetupAct extends infer Act
   : never;
 export interface ProviderRuntime {
   readonly lanes?: () => AppliedLanes;
+  readonly diagnostics?: typeof engineDiagnostics;
   readonly forgetSend?: (lane: LaneId) => void;
   readonly providerWrites?: Semaphore.Semaphore;
   readonly nativeClaude?: string;

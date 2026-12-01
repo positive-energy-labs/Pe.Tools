@@ -1,4 +1,3 @@
-import { engineDetail } from "#/host/agent-lanes";
 import type { Lane, LaneId } from "@pe/agent-contracts/pea-session";
 import {
   type AgentSettingsAct,
@@ -302,7 +301,7 @@ function errorMessage(caught: unknown, fallback: string, redactSecret?: string):
     if (redactSecret && caught.message.includes(redactSecret)) {
       return fallback;
     }
-    return engineDetail(caught.message);
+    return caught.message;
   }
   return fallback;
 }

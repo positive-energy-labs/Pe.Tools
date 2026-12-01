@@ -1,6 +1,6 @@
-import { LaneChoice, type Lane, type LaneId } from "@pe/agent-contracts/pea-session";
+import { LaneChoice, LaneIdentity, type Lane, type LaneId } from "@pe/agent-contracts/pea-session";
 import { randomBytes, randomUUID } from "node:crypto";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { Effect, FileSystem, Option, Schema, Semaphore } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { z } from "zod";
@@ -63,13 +63,13 @@ const firmGatewayKind = homeKind({
 });
 export const defaultLaneKind = stateKind({
   schema: z.custom<LaneChoice>(Schema.is(LaneChoice)),
-  place: () => "Default inference lane",
+  place: () => "Default for new chats",
   segments: () => ["agent-default-lane.json"],
 });
 
 class InferencePolicyFailure extends Schema.TaggedError<InferencePolicyFailure>()(
   "InferencePolicyFailure",
-  { operation: Schema.Literals(["read", "write"]), cause: Schema.Unknown },
+  { operation: Schema.Literals(["read", "write"]) },
 ) {}
 
 const inferencePolicy = (machine: ReturnType<typeof hostState>) => ({
@@ -92,7 +92,7 @@ const inferencePolicy = (machine: ReturnType<typeof hostState>) => ({
           firm: firm?.kind === "ok" ? normalizeGateway(firm.value.gateway)! : "",
         };
       },
-      catch: (cause) => new InferencePolicyFailure({ operation: "read", cause }),
+      catch: () => new InferencePolicyFailure({ operation: "read" }),
     }),
   setGateway: Effect.fn("InferencePolicy.setGateway")(function* (input: string) {
     const value = input.trim();
@@ -100,7 +100,7 @@ const inferencePolicy = (machine: ReturnType<typeof hostState>) => ({
     if (gateway === undefined) return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
     yield* Effect.try({
       try: () => writeState(gatewayOverrideKind.in(machine), JSON.stringify({ gateway })),
-      catch: (cause) => new InferencePolicyFailure({ operation: "write", cause }),
+      catch: () => new InferencePolicyFailure({ operation: "write" }),
     });
   }),
 });
@@ -115,6 +115,13 @@ const decodeObject = Schema.decodeUnknownOption(Schema.JsonObject);
 const asObject = (value: unknown) => Option.getOrUndefined(decodeObject(value)) ?? {};
 const engines = ["codex", "claude"] as const;
 const driverFor = { codex: "codex", claude: "claudeAgent" } as const;
+const managedInstance = (id: string) => /^pea-[a-f0-9]{60}$/.test(id);
+const decodeIdentity = Schema.decodeUnknownEffect(Schema.fromJsonString(LaneIdentity));
+const identityKind = stateKind<LaneIdentity, [string]>({
+  schema: z.custom<LaneIdentity>(Schema.is(LaneIdentity)),
+  place: () => "Chat engine history",
+  segments: (id: string) => ["t3", "provider-identities", id],
+});
 const instanceEnvironment = Schema.decodeUnknownOption(
   Schema.Array(
     Schema.Struct({
@@ -137,7 +144,16 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const providerWrites = yield* Semaphore.make(1);
   const policy = inferencePolicy(machine);
   const baseDir = join(machine.state, "t3");
+  const sqliteRoot = resolve(baseDir, "lane-state");
+  const identityRoot = join(baseDir, "provider-identities");
   const exchangeSecret = randomBytes(32).toString("base64url");
+  // Keep retired credentials in the filter while their old engine processes may still report.
+  const diagnosticSecrets = new Set([exchangeSecret]);
+  yield* fs.makeDirectory(identityRoot, { recursive: true });
+  const descriptions = yield* Effect.forEach(
+    (yield* fs.readDirectory(identityRoot)).filter(managedInstance),
+    (id) => fs.readFileString(join(identityRoot, id)).pipe(Effect.flatMap(decodeIdentity)),
+  );
   const codexHome = join(machine.state, "t3-provider-homes", "codex");
   const claudeHome = join(machine.state, "t3-provider-homes", "claude");
   const peReleases = join(machine.state, "provider-tools", "codex", "releases");
@@ -163,17 +179,21 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   if (savedPersonal.kind !== "ok" && savedPersonal.kind !== "missing")
     return yield* new InferencePolicyFailure({
       operation: "read",
-      cause: "Personal inference key references could not be read.",
     });
   let personal = savedPersonal.kind === "ok" ? savedPersonal.value : {};
   const engine = yield* openEngine({
     baseDir,
     lanes: [],
+    retiredLanes: descriptions,
+    diagnosticSecrets: () => diagnosticSecrets,
+    // Personal credentials already in T3's vault are opaque to Pea after a restart.
+    includeEngineDiagnostics: () =>
+      savedPersonal.kind !== "ok" || Object.values(savedPersonal.value).length === 0,
     ...(savedDefault.kind === "ok" ? { defaultChoice: savedDefault.value } : {}),
     saveDefault: (choice) =>
       Effect.try({
         try: () => writeState(defaultLane, JSON.stringify(choice)),
-        catch: (cause) => new InferencePolicyFailure({ operation: "write", cause }),
+        catch: () => new InferencePolicyFailure({ operation: "write" }),
       }),
     workspaceRoot: machine.agent,
     env: {
@@ -225,6 +245,13 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     key?: string,
   ) {
     const { lane, route, instanceId } = entry;
+    const identity = identityKind.in(machine, instanceId);
+    if (!(yield* fs.exists(identity.path)))
+      yield* Effect.try({
+        try: () => writeState(identity, JSON.stringify(lane)),
+        catch: () => new InferencePolicyFailure({ operation: "write" }),
+      });
+    if (key) diagnosticSecrets.add(key);
     const isCodex = lane.engine === "codex";
     const config = gatewayModelConfig(
       {
@@ -243,7 +270,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     );
     if (saved && JSON.stringify(config) === JSON.stringify(saved.config) && key === undefined)
       return false;
-    const sqliteHome = join(baseDir, "lane-state", instanceId);
+    const sqliteHome = join(sqliteRoot, instanceId);
     if (isCodex) yield* fs.makeDirectory(sqliteHome, { recursive: true });
     const env = {
       ...(isCodex ? { CODEX_SQLITE_HOME: sqliteHome } : {}),
@@ -316,11 +343,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   });
 
   const lastCatalog = new Map<string, GatewayReading>();
-  const retiring = new Set<string>();
-  const reconcileLanes = Effect.fn("InferencePolicy.reconcile")(function* (
-    startup = false,
-    refreshNew?: LaneId,
-  ) {
+  const reconcileLanes = Effect.fn("InferencePolicy.reconcile")(function* (refreshNew?: LaneId) {
     const { providerInstances, projectSettingsOverrides } = yield* readSettings();
     const { override, firm } = yield* policy.gateway();
     const preferred = override === "direct" ? "" : override || firm;
@@ -379,21 +402,37 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
           { gateway: "", credential: "firm-key" },
           value ? sha256Hex(JSON.stringify([firmHome().root, value])) : undefined,
         );
-        if (value !== undefined) firmKeys.set(entry.instanceId, value);
+        if (value) {
+          firmKeys.set(entry.instanceId, value);
+          diagnosticSecrets.add(value);
+        }
         return entry;
       }),
       ...gatewayLanes.filter(({ route }) => route.gateway !== preferred),
     ];
     const prior = engine.providers.lanes();
     const accepted = new Set<string>(wanted.map(({ instanceId }) => instanceId));
-    for (const { instanceId } of prior) {
-      if (!accepted.has(instanceId)) retiring.add(instanceId);
-    }
-    if (startup) {
-      // Recover old lane instances after a host shutdown. Their turns may still be settling.
-      for (const id of Object.keys(providerInstances)) {
-        if (/^pea-[a-f0-9]{60}$/.test(id) && !accepted.has(id)) retiring.add(id);
-      }
+    const kept = prior.filter(({ instanceId }) => accepted.has(instanceId));
+    if (kept.length !== prior.length) engine.replaceLanes(kept);
+
+    const privateHomes = (yield* fs.exists(sqliteRoot)) ? yield* fs.readDirectory(sqliteRoot) : [];
+    const retiring = [...new Set([...Object.keys(providerInstances), ...privateHomes])].filter(
+      (id) => managedInstance(id) && !accepted.has(id),
+    );
+    const active = retiring.length ? yield* engine.activeInstances() : undefined;
+    // An instance carrying admitted work belongs to the wanted set until that work drains.
+    const draining = retiring.filter((id) => !active || active.has(id));
+    yield* disableUnmanaged(
+      providerInstances,
+      projectSettingsOverrides,
+      new Set([...accepted, ...draining]),
+    );
+    for (const id of retiring) {
+      if (draining.includes(id)) continue;
+      if (Object.hasOwn(providerInstances, id)) yield* removeInstance(id);
+      const privateHome = resolve(sqliteRoot, id);
+      if (dirname(privateHome) === sqliteRoot)
+        yield* fs.remove(privateHome, { recursive: true, force: true });
     }
     const added: LaneRoute[] = [];
     for (const entry of wanted) {
@@ -404,18 +443,14 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         saved ? undefined : firmKeys.get(entry.instanceId),
       );
       if (
-        (changed || entry.instanceId === refreshNew) &&
+        (changed ||
+          entry.instanceId === refreshNew ||
+          !prior.some(({ instanceId }) => instanceId === entry.instanceId)) &&
         !entry.missingKey &&
         saved?.enabled !== false
       )
         added.push(entry);
     }
-    if (startup)
-      yield* disableUnmanaged(
-        providerInstances,
-        projectSettingsOverrides,
-        new Set([...accepted, ...retiring]),
-      );
     if (added.length || JSON.stringify(wanted) !== JSON.stringify(prior))
       engine.replaceLanes(
         wanted,
@@ -425,19 +460,8 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       yield* Effect.forEach(added, (lane) => refresh(lane).pipe(Effect.ignore), {
         concurrency: 3,
       }).pipe(Effect.forkIn(scope));
-    for (const id of accepted) retiring.delete(id);
-    if (retiring.size) {
-      const active = yield* engine.activeInstances();
-      if (active) {
-        for (const id of retiring) {
-          if (active.has(id)) continue;
-          yield* removeInstance(id);
-          retiring.delete(id);
-        }
-      }
-    }
   });
-  yield* reconcileLanes(true);
+  yield* reconcileLanes();
   const claudeProviders = yield* withClaudeSetup(
     engine.providers,
     direct("claude").instanceId,
@@ -473,16 +497,15 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       ? laneRoute(kind, { gateway: "", credential: "personal-key" }, revision)
       : undefined;
     if (replacement && value) {
-      retiring.add(replacement.instanceId);
       yield* configure(replacement, undefined, value);
     }
     const next = { ...personal, [kind]: revision };
     yield* Effect.try({
       try: () => writeState(personalLanes, JSON.stringify(next)),
-      catch: (cause) => new InferencePolicyFailure({ operation: "write", cause }),
+      catch: () => new InferencePolicyFailure({ operation: "write" }),
     });
     personal = next;
-    yield* reconcileLanes(false, replacement?.instanceId);
+    yield* reconcileLanes(replacement?.instanceId);
   });
 
   return {
@@ -492,6 +515,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       ...providers,
       lanes: engine.providers.lanes,
       forgetSend: engine.providers.forgetSend,
+      diagnostics: engine.providers.diagnostics,
       providerWrites,
       inference: {
         gateway: policy.gateway,

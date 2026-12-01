@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { EngineSentence } from "@pe/agent-contracts/pea-session";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { RegistryContext } from "@effect/atom-react";
@@ -105,6 +106,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
     readyLane(original, "codex", "First instance", [models[0], models[1]]),
     readyLane(alternate, "claude", "Other instance", [models[2]]),
   ];
+  const { state: _status, ...identity } = lanes[0]!;
   let defaultModel = original;
   const children = [
     { ref: child, title: "Duct study", phase: "running", kind: "subagent" },
@@ -114,7 +116,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
     ref,
     title: "Project conversation",
     lineage: { root: parent },
-    model: { provider: "codex", ...original },
+    model: { ...original, lane: { kind: "live", ...identity } },
     runs: [],
     items: [],
     children: [],
@@ -234,7 +236,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
       if (session) {
         expect(session).toBe(parent);
         expect(selection).not.toHaveProperty("instanceId");
-        publish({ model: { provider: "codex", ...choice } });
+        publish({ model: { ...choice, lane: { kind: "live", ...identity } } });
       } else {
         defaultModel = choice;
         const catalogKey = readingKey({ kind: "agent-lanes" });
@@ -453,17 +455,18 @@ test("running thread and pending/failed first send keep composer and Stop when n
       ...offered[0]!,
       state: {
         is: "needs",
-        what: "The gateway did not answer the model-list request.",
+        what: EngineSentence.make("The gateway did not answer the model-list request."),
         act: "check-again",
       },
     },
   ];
+  const { state: _status, ...identity } = offered[0]!;
   const encode = Schema.encodeSync(SessionView);
   const session: SessionView = {
     ref: runningThread,
     title: "Running thread",
     lineage: { root: runningThread },
-    model: { provider: "codex", ...initialModel },
+    model: { ...initialModel, lane: { kind: "live", ...identity } },
     delivery: { busy: true, run },
     runs: [{ ref: run, phase: "running" }],
     items: [],

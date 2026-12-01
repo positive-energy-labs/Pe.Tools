@@ -6,44 +6,9 @@ import { mapReading } from "./resource-state";
 export const LANES_REQUEST = { kind: "agent-lanes" } as const;
 const decode = Schema.decodeUnknownOption(Lanes, { onExcessProperty: "error" });
 
-export const retiredEngineDetail = "This chat can no longer continue. Start a new chat.";
-
-export function engineDetail(detail: string, label?: string) {
-  switch (detail.replaceAll("’", "'").replace(/\.$/, "")) {
-    case "This chat's lane is no longer available. Start a new chat to continue":
-      return retiredEngineDetail;
-    case "The engine did not report this lane":
-      return label ? `${label} did not start.` : "The engine did not start.";
-    case "This lane is no longer offered":
-      return "This engine choice is no longer available.";
-    case "Could not save the default lane":
-      return "Could not save the default for new chats.";
-    case "The lane reading is unavailable":
-      return "Engine choices are unavailable.";
-    case "Add your API key to use this lane":
-      return "Add your API key.";
-    case "Your firm must add its API key to use this lane":
-      return "Your firm must add its API key.";
-    case "Sign in to use your subscription on this lane":
-      return "Sign in to use your subscription.";
-    case "Adds gateway choices for new chats. Leave blank to use the firm gateway as the initial preference, or enter direct to prefer a direct lane":
-      return "Adds gateway choices for new chats. Leave blank to start with the firm gateway, or enter direct to prefer a direct connection.";
-    default:
-      return detail;
-  }
-}
-
 export function decodeLaneReading(value: unknown): Lanes | undefined {
   const decoded = decode(value);
-  if (decoded._tag !== "Some") return undefined;
-  return {
-    ...decoded.value,
-    lanes: decoded.value.lanes.map((lane) =>
-      lane.state.is === "needs"
-        ? { ...lane, state: { ...lane.state, what: engineDetail(lane.state.what, lane.label) } }
-        : lane,
-    ),
-  };
+  return decoded._tag === "Some" ? decoded.value : undefined;
 }
 
 export function laneRefusal(lane: Lane) {
@@ -54,7 +19,7 @@ export function laneRefusal(lane: Lane) {
     case "off":
       return `${engine} is switched off. Turn it on in Settings.`;
     case "needs":
-      return engineDetail(lane.state.what, lane.label);
+      return lane.state.what;
     case "ready":
       return undefined;
   }

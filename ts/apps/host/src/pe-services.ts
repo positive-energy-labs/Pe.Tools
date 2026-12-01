@@ -59,6 +59,7 @@ import { callerThread, currentCaller } from "./control.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import {
   isActiveRun,
+  sessionLaneEngine,
   SessionRef,
   SendInput,
   type SessionRow,
@@ -549,12 +550,13 @@ function* hostPeRoutes(
     telemetry,
     reportContext: (thread) => {
       const view = sessionViews.get(decodeSession(thread));
-      return view?.model.provider
+      const provider = view ? sessionLaneEngine(view.model.lane) : undefined;
+      return view && provider
         ? {
             turnId:
               view.runs.findLast(({ phase }) => ["starting", "running", "waiting"].includes(phase))
                 ?.ref.turn ?? null,
-            provider: view.model.provider,
+            provider,
             model: view.model.model,
           }
         : null;

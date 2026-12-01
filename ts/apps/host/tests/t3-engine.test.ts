@@ -7,7 +7,8 @@ import * as Ownership from "../src/host-ownership.ts";
 import * as CodexSetup from "../src/engine/codex-setup.ts";
 import { openHostEngine } from "../src/engine/production.ts";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -61,7 +62,7 @@ import { laneRoute } from "../src/engine/lanes.ts";
 import { codexLaneArgs } from "../src/t3-provider-homes.ts";
 import * as Engine from "../src/engine/engine.ts";
 import { observeEngine, sessionDoor } from "../src/engine/host.ts";
-import { connectT3 } from "../src/engine/rpc.ts";
+import { connectT3, T3SettingsFailure } from "../src/engine/rpc.ts";
 import * as Rpc from "../src/engine/rpc.ts";
 import { startSidecar } from "../src/engine/sidecar.ts";
 import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
@@ -256,11 +257,18 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
         },
       });
       get.mockReturnValueOnce(retired).mockReturnValueOnce(retired).mockReturnValueOnce(retired);
-      expect((yield* engine.readSession(session)).model).toEqual({ model: "previous-model" });
+      expect((yield* engine.readSession(session)).model).toEqual({
+        model: "previous-model",
+        lane: {
+          kind: "legacy",
+          id: instanceId,
+          engine: instanceId === "codex" ? "codex" : "claude",
+        },
+      });
       const refusal = {
         ok: false,
         refusal: "refused",
-        detail: "This chat’s lane is no longer available. Start a new chat to continue.",
+        detail: `This chat used an earlier ${instanceId === "codex" ? "Codex" : "Claude"} setup. Start a new chat to continue.`,
       };
       expect(
         yield* engine.handle.send({
@@ -586,13 +594,21 @@ const waitView = (
     }),
   );
 effectTest(
-  "production keeps overlapping Codex lanes isolated and drains removed gateway instances",
+  "production repairs partial gateway writes, fences delegation, and drains private state",
   () =>
     TestClock.withLive(
       Effect.gen(function* () {
         const root = yield* Effect.tryPromise(() => mkdtemp(join(tmpdir(), "pe-lanes-")));
         const { binaryPath, env } = yield* Effect.tryPromise(() => fixtureProvider(root));
         const machine = stateTree(stateRoot("dev", root, root));
+        const fingerprint = (value: string) => createHash("sha256").update(value).digest("hex");
+        const firmCredential = crypto.randomUUID();
+        const firstCredential = crypto.randomUUID();
+        const secondCredential = crypto.randomUUID();
+        const partial = "https://half-applied.test";
+        const orphan = laneRoute("codex", { gateway: partial, credential: "subscription" });
+        const secondPartial = laneRoute("codex", { gateway: partial, credential: "gateway-key" });
+        let failSecondWrite = true;
         const machineState = vi.spyOn(Ownership, "hostState").mockReturnValue(machine);
         const firmHome = vi
           .spyOn(ProductPaths, "firmHome")
@@ -604,7 +620,7 @@ effectTest(
           .spyOn(SharedKeys, "resolveKey")
           .mockImplementation((_key, role) =>
             role === "openai.api-key"
-              ? { value: "fixture-firm-key", from: "shared" }
+              ? { value: firmCredential, from: "shared" }
               : { refused: "no-shared-key" },
           );
         let sidecar: Effect.Success<ReturnType<typeof startSidecar>> | undefined;
@@ -627,7 +643,21 @@ effectTest(
                 },
               })
               .pipe(Effect.orDie);
-            return yield* openEngineOnSidecar(options, started);
+            const engine = yield* openEngineOnSidecar(options, started);
+            return {
+              ...engine,
+              settings: {
+                ...engine.settings,
+                updateSettings: (input) => {
+                  const mutation = input.providerInstanceMutation;
+                  if (failSecondWrite && mutation?.instanceId === secondPartial.instanceId) {
+                    failSecondWrite = false;
+                    return new T3SettingsFailure({ operation: "update" });
+                  }
+                  return engine.settings.updateSettings(input);
+                },
+              },
+            };
           }),
         );
         yield* Effect.addFinalizer(() =>
@@ -655,6 +685,26 @@ effectTest(
         const pid = engine.pid;
         const rpc = yield* connectT3(sidecar);
         const door = yield* makeAgentSettingsDoor(engine.settings, () => engine.providers);
+        const settings = Schema.decodeUnknownSync(
+          Schema.Struct({ providerInstances: Schema.Record(Schema.String, Schema.JsonObject) }),
+        );
+        const partialWrite = yield* door
+          .act({ kind: "field", path: ["inferenceGateway"], value: partial })
+          .pipe(Effect.exit);
+        expect(partialWrite._tag).toBe("Failure");
+        expect(
+          settings(yield* rpc.settings.getSettings()).providerInstances[orphan.instanceId]?.enabled,
+        ).toBe(true);
+        yield* door.act({ kind: "field", path: ["inferenceGateway"], value: "" });
+        yield* engine.reconcile();
+        expect
+          .soft(
+            Object.hasOwn(
+              settings(yield* rpc.settings.getSettings()).providerInstances,
+              orphan.instanceId,
+            ),
+          )
+          .toBe(false);
         const lanes = (check: (catalog: Lanes) => boolean) =>
           Effect.scoped(
             Effect.gen(function* () {
@@ -715,7 +765,10 @@ effectTest(
         const firmEvidence = readEvidence(firmView);
         expect(subEvidence).toMatchObject({ key: null, anthropicKey: null, anthropicToken: null });
         expect(subEvidence.args).not.toContain("model_providers.pea");
-        expect(firmEvidence).toMatchObject({ key: "fixture-firm-key", anthropicToken: null });
+        expect(firmEvidence).toMatchObject({
+          key: fingerprint(firmCredential),
+          anthropicToken: null,
+        });
         expect(firmEvidence.args).toContain("features.apps=false");
         expect(firmEvidence.args).toContain("https://api.openai.com/v1");
         expect(subEvidence.home).toBe(firmEvidence.home);
@@ -777,26 +830,43 @@ effectTest(
           busy: true,
           run: activeGateway.run,
         });
-        const settings = Schema.decodeUnknownSync(
-          Schema.Struct({ providerInstances: Schema.Record(Schema.String, Schema.JsonObject) }),
-        );
         expect(settings(yield* rpc.settings.getSettings()).providerInstances).toHaveProperty(
           routed.id,
         );
-        expect(
-          yield* engine.handle.send({ ...draft("Try again"), session: gatewayAnswer.session }),
-        ).toEqual({
-          ok: false,
-          refusal: "refused",
-          detail: "This chat’s lane is no longer available. Start a new chat to continue.",
+        expect
+          .soft(
+            yield* engine.handle.send({ ...draft("Try again"), session: gatewayAnswer.session }),
+          )
+          .toEqual({
+            ok: false,
+            refusal: "refused",
+            detail: `This chat started on ${routed.label}, which is no longer set up. Start a new chat to continue.`,
+          });
+        const retired = yield* engine.readSession(gatewayAnswer.session);
+        expect(retired.items.length).toBeGreaterThan(0);
+        expect.soft(retired.model.lane).toMatchObject({
+          kind: "retired",
+          id: routed.id,
+          engine: "codex",
+          pays: "gateway-key",
+          via: routed.via,
         });
-        expect((yield* engine.readSession(gatewayAnswer.session)).items.length).toBeGreaterThan(0);
+        const exists = (path: string) =>
+          Effect.promise(() =>
+            access(path).then(
+              () => true,
+              () => false,
+            ),
+          );
+        expect(yield* exists(routeEvidence.sqlite)).toBe(true);
         yield* engine.handle.cancel({ session: activeGateway.session, run: activeGateway.run });
         yield* waitView(engine, activeGateway.session, (v) => !v.delivery.busy);
         yield* engine.reconcile();
         expect(settings(yield* rpc.settings.getSettings()).providerInstances).not.toHaveProperty(
           routed.id,
         );
+        expect.soft(yield* exists(routeEvidence.sqlite)).toBe(false);
+        expect(yield* exists(subEvidence.home)).toBe(true);
 
         yield* engine.handle.cancel({ session: subscription.session, run: keep.value.run });
         yield* waitView(engine, subscription.session, (v) => !v.delivery.busy);
@@ -804,9 +874,9 @@ effectTest(
         expect((yield* lanes((catalog) => catalog.default?.lane === firm.id)).default).toEqual(
           firmChoice,
         );
-        expect((yield* engine.readSession(subscription.session)).model.lane).toBe(
-          fixtureChoice.lane,
-        );
+        expect
+          .soft((yield* engine.readSession(subscription.session)).model.lane)
+          .toMatchObject({ kind: "live", id: fixtureChoice.lane });
         expect(
           yield* engine.handle.setModel({
             session: subscription.session,
@@ -841,6 +911,36 @@ effectTest(
         expect(
           settings(yield* rpc.settings.getSettings()).providerInstances["unmanaged-codex"]?.enabled,
         ).toBe(false);
+        const fallback = yield* start(`delegate-evidence ${orphan.instanceId}`, fixtureChoice);
+        yield* waitView(engine, fallback.session, (v) => v.runs.at(-1)?.phase === "running");
+        const shell = yield* rpc["orchestration.subscribeShell"]({}).pipe(Stream.runHead);
+        if (shell._tag !== "Some" || shell.value.kind !== "snapshot")
+          throw Error("Fixture project was not reported");
+        const projectId = shell.value.snapshot.projects[0]?.id;
+        if (!projectId) throw Error("Fixture project was not found");
+        const setParentEnabled = (enabled: boolean) =>
+          rpc.settings.updateSettings({
+            patch: {
+              projectSettingsOverrides: {
+                [projectId]: {
+                  providerInstances: {
+                    [fixtureChoice.lane]: { enabled },
+                  },
+                },
+              },
+            },
+          });
+        yield* setParentEnabled(false);
+        yield* Effect.tryPromise(() => writeFile(join(root, "delegate-fixture-release"), ""));
+        const fallbackEvidence = readEvidence(yield* completed(fallback.session));
+        expect(fallbackEvidence.refused.isError).toBe(true);
+        expect(fallbackEvidence.accepted.isError).not.toBe(true);
+        const fallbackChild = fallbackEvidence.accepted.structuredContent.childThreadId;
+        expect(
+          (yield* rpc["orchestration.getThreadProjection"]({ threadId: fallbackChild })).thread
+            .modelSelection.instanceId,
+        ).toBe(firm.id);
+        yield* setParentEnabled(true);
 
         const replaceKey = (instanceId: LaneId, value: string) =>
           door.act({
@@ -865,16 +965,16 @@ effectTest(
                 lanes.find((lane) => lane.engine === "codex" && lane.pays === "personal-key")!,
             ),
           );
-        yield* replaceKey(personal.id, "fixture-personal-first");
+        yield* replaceKey(personal.id, firstCredential);
         const firstKey = yield* readyPersonal(personal.id);
         const personalChat = yield* start("lane-evidence", {
           lane: firstKey.id,
           model: fixtureModel.model,
         });
         expect(readEvidence(yield* completed(personalChat.session))).toMatchObject({
-          key: "fixture-personal-first",
+          key: fingerprint(firstCredential),
         });
-        yield* replaceKey(firstKey.id, "fixture-personal-second");
+        yield* replaceKey(firstKey.id, secondCredential);
         const secondKey = yield* readyPersonal(firstKey.id);
         expect(
           yield* engine.handle.send({ ...draft("Try again"), session: personalChat.session }),
@@ -888,7 +988,7 @@ effectTest(
           model: fixtureModel.model,
         });
         expect(readEvidence(yield* completed(replacement.session))).toMatchObject({
-          key: "fixture-personal-second",
+          key: fingerprint(secondCredential),
         });
       }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
     ),
@@ -1155,7 +1255,10 @@ effectTest(
               session,
               (view) => runForPrompt(view, text)?.phase === "completed",
             );
-            expect(completed.model).toMatchObject(choice);
+            expect(completed.model).toMatchObject({
+              ...choice,
+              lane: { kind: "live", id: choice.lane },
+            });
             expect(completed.items).toContainEqual(
               expect.objectContaining({ kind: "user", text, context }),
             );
@@ -1227,7 +1330,10 @@ effectTest(
               }),
             );
             expect(engineChange).toMatchObject({ status: 400 });
-            expect((yield* engine.readSession(session)).model).toMatchObject(choice);
+            expect((yield* engine.readSession(session)).model).toMatchObject({
+              ...choice,
+              lane: { kind: "live", id: choice.lane },
+            });
             expect(
               decodeOutcome(
                 yield* act(engine, "agent-session.set-model", {
@@ -1259,9 +1365,10 @@ effectTest(
             });
             const next = Schema.decodeUnknownSync(SendOutcome)(first);
             if (!next.ok) throw Error(JSON.stringify(next));
-            expect((yield* engine.readSession(next.value.session)).model).toMatchObject(
-              fixtureChoice,
-            );
+            expect((yield* engine.readSession(next.value.session)).model).toMatchObject({
+              ...fixtureChoice,
+              lane: { kind: "live", id: fixtureChoice.lane },
+            });
           }),
         { defaultChoice: undefined },
       ),

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { EngineSentence } from "@pe/agent-contracts/pea-session";
 import { useState, type ComponentProps } from "react";
 import type { Machine, Reading } from "@pe/agent-contracts";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -294,7 +295,7 @@ test("the folded Pea providers header surfaces the host's current lane state", a
       pays: "subscription",
       via: { kind: "direct" },
       label: "Codex",
-      state: { is: "needs", act: "install", what: "Codex is not installed." },
+      state: { is: "needs", act: "install", what: EngineSentence.make("Codex is not installed.") },
     },
   ]);
   try {

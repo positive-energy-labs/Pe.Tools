@@ -121,11 +121,14 @@ ${instrumented}`,
             if (!prompt)
               return new ThreadView(launched.projection).snapshot(
                 undefined,
-                retired ? undefined : fixtureLanes[0].lane,
+                retired ? undefined : { kind: "live", ...fixtureLanes[0].lane },
               );
             return yield* rpc["orchestration.getThreadProjection"]({ threadId: id }).pipe(
               Effect.map((projection) =>
-                new ThreadView(projection).snapshot(undefined, fixtureLanes[0].lane),
+                new ThreadView(projection).snapshot(undefined, {
+                  kind: "live",
+                  ...fixtureLanes[0].lane,
+                }),
               ),
               Effect.repeat({
                 schedule: Schedule.spaced("250 millis"),

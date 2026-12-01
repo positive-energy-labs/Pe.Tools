@@ -193,7 +193,7 @@ const engineFixture = (
             ? { defaultChoice: choice(saved, Boolean(gatewayCatalog)) }
             : {}),
       },
-      { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined },
+      { origin: "http://127.0.0.1", bearer: "fixture-sidecar-access", pid: undefined },
     );
     return { engine, dispatch, get, launch, projection, thread };
   });
@@ -229,7 +229,7 @@ effectTest("publishes and sends the first gateway model and refuses a stale stor
     const read = yield* makeGatewayModelReader();
     const applied = { read: read(gateway) };
     const stale = yield* engineFixture(applied);
-    expect((yield* firstCatalog(stale.engine)).default).toBeUndefined();
+    expect((yield* firstCatalog(stale.engine)).default).toEqual(choice(replacement));
     const { engine, dispatch, launch } = yield* engineFixture(applied, null);
     const first = yield* firstCatalog(engine);
     expect(first.default).toEqual(choice(replacement));
@@ -240,7 +240,7 @@ effectTest("publishes and sends the first gateway model and refuses a stale stor
       undefined,
       choice(original, false),
     );
-    expect((yield* firstCatalog(retiredDefault.engine)).default).toBeUndefined();
+    expect((yield* firstCatalog(retiredDefault.engine)).default).toEqual(choice(replacement));
     expect(modelsOf(codex(first))).toEqual([
       { model: replacement.model, label: replacement.model },
     ]);
@@ -824,7 +824,7 @@ effectTest("a late refresh reply cannot bring back a provider the engine removed
     expect(yield* Queue.take(observed)).toEqual({
       is: "needs",
       act: "check-again",
-      what: "The engine did not report this lane.",
+      what: `${directCodex.lane.label} did not start.`,
     });
   }),
 );
@@ -852,7 +852,7 @@ effectTest("a newly applied lane the engine never lists offers Check again", () 
     expect(states.at(-1)).toEqual({
       is: "needs",
       act: "check-again",
-      what: "The engine did not report this lane.",
+      what: `${directCodex.lane.label} did not start.`,
     });
   }),
 );
@@ -876,7 +876,7 @@ effectTest("a fresh reply that omits a previously listed lane offers Check again
     expect(codex(yield* firstCatalog(engine)).state).toEqual({
       is: "needs",
       act: "check-again",
-      what: "The engine did not report this lane.",
+      what: `${directCodex.lane.label} did not start.`,
     });
   }),
 );
@@ -935,5 +935,156 @@ effectTest("a send still creating its project is refused when its lane is disabl
     yield* Deferred.succeed(finish, undefined);
     expect(yield* Fiber.join(pending)).toMatchObject({ ok: false, detail: "Codex is disabled." });
     expect(launch).not.toHaveBeenCalled();
+  }),
+);
+
+effectTest("a withdrawn saved default falls back to a ready lane", () =>
+  Effect.gen(function* () {
+    const alternateGateway = laneRoute("codex", {
+      gateway: "https://alternate.test",
+      credential: "gateway-key",
+    });
+    const report = {
+      instanceId: directCodex.instanceId,
+      enabled: true,
+      installed: true,
+      models: [{ slug: original.model, name: "Fixture" }],
+    };
+    const { engine } = yield* engineFixture(
+      {
+        read: Effect.succeed({
+          gateway: "https://alternate.test",
+          models: [
+            {
+              id: original.model,
+              endpoints: ["/v1/responses"],
+              requiresClientAuth: false,
+            },
+          ],
+        }),
+      },
+      original,
+      [report, { ...report, instanceId: alternateGateway.instanceId }],
+      [directCodex, alternateGateway, gatewayCodex],
+      { lane: gatewayCodex.lane.id, model: original.model },
+    );
+    const offered = engine.providers
+      .lanes()
+      .find(({ instanceId }) => instanceId === alternateGateway.instanceId)!;
+    engine.replaceLanes([directCodex, offered]);
+    expect((yield* firstCatalog(engine)).default).toEqual({
+      lane: offered.instanceId,
+      model: original.model,
+    });
+    const direct = choice(original, false);
+    expect(yield* engine.handle.setModel(direct)).toMatchObject({ ok: true });
+    expect((yield* firstCatalog(engine)).default).toEqual(direct);
+  }),
+);
+
+effectTest("a provider diagnostic does not publish credential bytes", () =>
+  Effect.gen(function* () {
+    const canary = ["fixture", "credential", "marker"].join("-");
+    const report = {
+      instanceId: directCodex.instanceId,
+      enabled: true,
+      installed: true,
+      models: [],
+      message: "Provider rejected credential " + canary,
+    };
+    const { engine } = yield* engineFixture(undefined, original, [report]);
+    const reading = yield* firstCatalog(engine);
+    expect(JSON.stringify(reading).includes(canary)).toBe(false);
+  }),
+);
+
+effectTest("retiring an engine choice interrupts its pending refresh", () =>
+  Effect.gen(function* () {
+    const report = {
+      instanceId: directCodex.instanceId,
+      enabled: true,
+      installed: true,
+      models: [{ slug: original.model, name: "Fixture" }],
+    };
+    const requested = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    const interrupted = yield* Deferred.make<void>();
+    const refresh = () =>
+      Deferred.succeed(requested, undefined).pipe(
+        Effect.andThen(Deferred.await(finish)),
+        Effect.as({ providers: [] }),
+        Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+      );
+    const { engine } = yield* engineFixture(
+      undefined,
+      original,
+      [report],
+      [directCodex],
+      undefined,
+      undefined,
+      refresh,
+    );
+    expect(codex(yield* firstCatalog(engine)).state.is).toBe("ready");
+    const oldRefresh = yield* Effect.forkScoped(
+      engine.providers.act(
+        { kind: "refresh-provider", instanceId: directCodex.instanceId },
+        "codex",
+      ),
+    );
+    yield* Deferred.await(requested);
+    engine.replaceLanes([]);
+    engine.replaceLanes([directCodex]);
+    expect(codex(yield* firstCatalog(engine)).state.is).toBe("ready");
+    yield* Deferred.await(interrupted);
+    yield* Fiber.join(oldRefresh);
+    expect(codex(yield* firstCatalog(engine)).state.is).toBe("ready");
+  }),
+);
+effectTest("unreported direct status does not strand a gateway lane in checking", () =>
+  Effect.gen(function* () {
+    const gatewaySubscription = laneRoute("codex", { gateway, credential: "subscription" });
+    const direct = yield* Deferred.make<Lanes>();
+    const report = {
+      instanceId: gatewaySubscription.instanceId,
+      enabled: true,
+      installed: true,
+      models: [{ slug: original.model, name: "Fixture" }],
+    };
+    const { engine } = yield* engineFixture(
+      {
+        read: Effect.succeed({
+          gateway,
+          models: [
+            {
+              id: original.model,
+              endpoints: ["/v1/responses"],
+              requiresClientAuth: true,
+            },
+          ],
+        }),
+      },
+      original,
+      [report],
+      [gatewaySubscription, directCodex],
+      undefined,
+      undefined,
+      () => Effect.succeed({ providers: [report] }),
+    );
+    yield* engine.providers.act(
+      { kind: "refresh-provider", instanceId: directCodex.instanceId },
+      "codex",
+    );
+    const release = engine.observeLanes((reading) => {
+      if (
+        !("error" in reading) &&
+        reading.lanes.some((lane) => lane.id === directCodex.lane.id && lane.state.is === "needs")
+      )
+        Deferred.doneUnsafe(direct, Effect.succeed(reading));
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(release));
+    const reading = yield* Deferred.await(direct);
+    expect(reading.lanes.find((lane) => lane.id === gatewaySubscription.lane.id)?.state.is).toBe(
+      "needs",
+    );
   }),
 );
