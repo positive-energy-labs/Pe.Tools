@@ -47,6 +47,8 @@ import { prepareAgentDirectory } from "./agent-directory.ts";
 import { getHostStatus } from "./local-ops.ts";
 import { currentMachine } from "./machine.ts";
 import { mcpRoute } from "./mcp-route.ts";
+import { ChatBrowser } from "./chat-browser.ts";
+import { chatBrowserRoutes } from "./chat-browser-route.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
 import { pagesRoute } from "./pages-route.ts";
 import { peApiErrorsLayer } from "./pe-routes.ts";
@@ -419,6 +421,7 @@ function liveHttpLive(options: HttpLiveOptions) {
         shareRoute(share),
         deviceRoutes(devices),
         mcpRoute(() => `http://127.0.0.1:${port()}`),
+        chatBrowserRoutes,
         capturesRoute,
         pagesRoute(undefined, undefined, frontendOrigin),
         historyRoutes(reads.history),
@@ -461,6 +464,7 @@ function liveHttpLive(options: HttpLiveOptions) {
     Layer.provide(composition.provider),
     Layer.provide(Layer.succeed(HostLifecycle, options.lifecycle)),
     Layer.provide(UpdateLive),
+    Layer.provide(ChatBrowser.layer),
     Layer.provide(RunRegistry.layer),
     Layer.provide(CaptureStore.layer()),
     Layer.provide(builtinFileLayer()),

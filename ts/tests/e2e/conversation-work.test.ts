@@ -1,11 +1,18 @@
 import { fixtureDocumentKey } from "../../packages/agent-contracts/tests/document-fixture.ts";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vite-plus/test";
 import { receiptBuildStamp } from "../../apps/host/src/build-stamp.ts";
 import { connect, CTRL, type Page } from "./cdp.ts";
+import { connectBrowser, gestures, listBrowsers, openBrowser, type SessionInfo } from "@pe/browser";
+import {
+  processIdentities,
+  sameProcess,
+} from "../../packages/browser/tests/fixtures/process-custody.ts";
 import { savedPlace } from "./saved-place.ts";
 import {
   workEvidence,
@@ -1615,3 +1622,175 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
 });
 
 test("picker keeps the saved default and locks the started chat's lane", pickerJourney);
+
+test("Pea gives a visible browser to the person and resumes the same signed-in tab", async () => {
+  const dir = process.env.CONVERSATION_WORK_ARTIFACT_DIR!;
+  const base = process.env.WEB_BASE_URL!;
+  const custody = JSON.parse(await readFile(join(dir, "custody.json"), "utf8"));
+  const seed = JSON.parse(await readFile(join(dir, "seed.json"), "utf8"));
+  const home = join(custody.home, ".local-state", "state", "browser");
+  const loginCode = randomUUID();
+  const marker = "PEA FIXTURE SIGNED IN";
+  const server = createServer(async (request, response) => {
+    if (request.method === "POST" && request.url === "/login") {
+      let body = "";
+      for await (const chunk of request) body += chunk;
+      if (new URLSearchParams(body).get("code") !== loginCode) {
+        response.writeHead(403).end("The fixture code did not match");
+        return;
+      }
+      response
+        .writeHead(303, {
+          location: "/login",
+          "set-cookie": "fixture-signed-in=yes; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600",
+        })
+        .end();
+      return;
+    }
+    const content =
+      request.url === "/unrelated"
+        ? "<h1>Unrelated browser window</h1>"
+        : request.headers.cookie?.includes("fixture-signed-in=yes")
+          ? `<h1>${marker}</h1>`
+          : `<h1>Sign in to the local fixture</h1>
+          <form action="/login" method="post">
+            <label>Fixture code <input id="code" type="password" name="code" autocomplete="one-time-code"></label>
+            <button>Sign in</button>
+          </form>`;
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(
+      `<!doctype html><title>Pea local browser proof</title><style>
+      body{font:24px system-ui;margin:5rem;background:#f5f7f8;color:#142631}
+      input,button{font:inherit} form{display:grid;gap:1rem;max-width:35rem}
+      </style>${content}`,
+    );
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const site = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const login = site + "/login";
+  const chat = await connect();
+  const browserPids = (info: SessionInfo) =>
+    [info.pid, info.keeperPid, info.guardianPid].filter((pid): pid is number => !!pid);
+  const current = async () => (await listBrowsers({ home }))[0];
+  const evidence: Record<string, unknown> = {};
+  const snapshots = async (filename: string, tab: import("@pe/browser").BrowserPage) => {
+    const { data } = await tab.send("Page.captureScreenshot", { format: "png" });
+    await writeFile(join(dir, filename), Buffer.from(data, "base64"));
+  };
+  const field = 'textarea[aria-label="Message"],input[aria-label="Message"]';
+  const send = async (prompt: string) => {
+    await chat.clickAt(field);
+    await chat.type(prompt);
+    await chat.click(/^send$/i);
+  };
+  try {
+    const unrelated = await openBrowser({ mode: "visible", home: join(dir, "unrelated-browser") });
+    try {
+      const keep = await unrelated.page({ url: site + "/unrelated" });
+      const original = (await processIdentities(browserPids(unrelated.info))).find(
+        ({ pid }) => pid === unrelated.info.pid,
+      )!;
+      expect(original).toBeDefined();
+      await chat.open(new URL(seed.workUrl, base).href);
+      await chat.until(
+        async () =>
+          (await chat.count(field)) > 0 ||
+          (await chat.has(/^Expand chat$/i)) ||
+          (await chat.has(/^Expand pea$/i)),
+        "the composer is available",
+        60_000,
+      );
+      if (!(await chat.count(field)) && (await chat.has(/^Expand pea$/i)))
+        await chat.click(/^Expand pea$/i);
+      if (!(await chat.count(field))) await chat.click(/^Expand chat$/i);
+      await send(`fixture-browser handoff ${login}`);
+      await chat.waitText("Sign in in the browser window");
+      await chat.waitText('"refused":true');
+      const appBefore = await chat.text();
+      expect(appBefore).toContain('"reason":"credential"');
+      expect(appBefore).toContain("The person has control");
+      expect(appBefore).not.toContain(marker);
+      const first = await current();
+      expect(first.mode).toBe("visible");
+      expect(first.custody).toBe("owned");
+      const controlled = await connectBrowser(first.id, { home });
+      const targets = await controlled.targets();
+      const target = targets.find(({ url }) => url === login)!;
+      expect(target).toBeDefined();
+      try {
+        const person = await controlled.page({ targetId: target.id });
+        try {
+          await person.send("Page.bringToFront");
+          expect(await person.evaluate(() => document.visibilityState)).toBe("visible");
+          const frame = await controlled.sendRaw("Browser.getWindowForTarget", {
+            targetId: target.id,
+          });
+          expect(frame).toMatchObject({ windowId: expect.any(Number) });
+          evidence.window = frame;
+          const input = gestures(person);
+          await snapshots("01-visible-sign-in.png", person);
+          expect((await input.type("#code", loginCode)).outcome).toBe("done");
+          expect((await input.click({ name: "Sign in" })).outcome).toBe("done");
+          await chat.until(
+            async () => (await person.evaluate(() => document.body.innerText)).includes(marker),
+            "the fixture signs in on the original tab",
+          );
+          await snapshots("02-signed-in.png", person);
+        } finally {
+          await person.release();
+        }
+      } finally {
+        await controlled.disconnect();
+      }
+      await chat.dump(dir, "03-chat-handoff");
+      await chat.click(/^Hand back to Pea$/);
+      await chat.waitText(marker);
+      const appAfter = await chat.text();
+      expect(appAfter).toContain(target.id);
+      expect(appAfter).toContain('"state":"handed back"');
+      expect(appAfter).not.toContain(loginCode);
+      await chat.dump(dir, "04-pea-readback");
+      await chat.until(async () => !(await current()), "the first window is closed");
+      evidence.originalTarget = target.id;
+      evidence.browserSession = first.id;
+      evidence.handoffVerified = true;
+
+      // A distinct tab and chat receive the retained profile's HttpOnly cookie.
+      await chat.open(new URL(seed.workUrl, base).href);
+      if (!(await chat.count(field)) && (await chat.has(/^Expand pea$/i)))
+        await chat.click(/^Expand pea$/i);
+      if (!(await chat.count(field))) await chat.click(/^Expand chat$/i);
+      await send(`fixture-browser reopen ${login}`);
+      await chat.waitText(marker);
+      expect(await chat.text()).not.toContain(loginCode);
+      await chat.until(async () => !(await current()), "the second window is closed");
+      evidence.retainedSignIn = true;
+
+      await send(`fixture-browser stop ${login}`);
+      await chat.waitText("Sign in in the browser window");
+      await chat.waitText('"refused":true');
+      const stopping = await current();
+      const ownedProcesses = await processIdentities(browserPids(stopping));
+      expect(ownedProcesses.map(({ pid }) => pid)).toEqual(expect.arrayContaining([stopping.pid]));
+      await chat.click(/^Stop$/i);
+      await chat.waitText("Browser handoff closed.");
+      await chat.until(async () => {
+        const after = await processIdentities(ownedProcesses.map(({ pid }) => pid));
+        return !after.some((row) => ownedProcesses.some((before) => sameProcess(before, row)));
+      }, "the owned browser, keeper and guardian exit");
+      const unrelatedAfter = (await processIdentities([original.pid]))[0]!;
+      expect(sameProcess(original, unrelatedAfter)).toBe(true);
+      expect(await keep.evaluate(() => document.body.innerText)).toContain(
+        "Unrelated browser window",
+      );
+      evidence.stoppedPids = ownedProcesses.map(({ pid }) => pid);
+      evidence.unrelatedPid = original.pid;
+      await chat.dump(dir, "05-stop");
+    } finally {
+      await unrelated.close();
+    }
+  } finally {
+    await writeFile(join(dir, "browser-handoff.json"), JSON.stringify(evidence, null, 2));
+    await chat.close();
+    await new Promise<void>((done) => server.close(() => done()));
+  }
+});

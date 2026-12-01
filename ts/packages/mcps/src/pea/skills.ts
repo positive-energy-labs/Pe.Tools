@@ -1,5 +1,4 @@
 import path from "node:path";
-import { browserSkillName, renderBrowserGuide } from "@pe/browser/guide";
 import { userRoot } from "@pe/host-contracts/product-paths";
 import { productGuides } from "./guides.generated.ts";
 import { corePeaSkills } from "./core-skills.generated.ts";
@@ -13,8 +12,19 @@ export interface BundledPeaSkill {
 export const bundledPeaSkills: readonly BundledPeaSkill[] = [
   ...corePeaSkills,
   {
-    name: browserSkillName,
-    content: renderBrowserGuide("pea browser"),
+    name: "use-browser",
+    content: `---
+name: use-browser
+description: Open, read or act on a website in Pea's visible browser, and hand control to the person for sign-in.
+---
+
+# Use the browser
+
+1. Call browser_open with the website URL, then browser_snapshot. Use browser_act to navigate, click a control by accessible name or CSS selector, or type ordinary text. Read the page again after a change.
+2. For sign-in, private values, or another step only the person can finish, call browser_takeover. Tell the person to finish in the browser window and press Hand back to Pea in chat, then end your turn. Keep passwords and verification codes out of chat and tool inputs.
+3. On the next turn after handback, call browser_resume with the handoff ID. Read the same tab with browser_snapshot and verify the result before continuing.
+4. Call browser_close when you finish with the tab.
+`,
   },
   {
     name: "make-page",

@@ -6,6 +6,7 @@ import { stateRoot, stateTree } from "@pe/host-contracts/service-identity";
 import * as Ownership from "../src/host-ownership.ts";
 import * as CodexSetup from "../src/engine/codex-setup.ts";
 import { openHostEngine } from "../src/engine/production.ts";
+import { disableEngineBrowser } from "../src/engine/browser-policy.ts";
 import { execFile } from "node:child_process";
 import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -1718,6 +1719,50 @@ const toolReply = (view: SessionView, run: RunRef) => {
   );
   return item?.kind === "assistant" ? item.text : undefined;
 };
+
+effectTest(
+  "the pinned engine refuses exact browser calls on fresh and resumed Pea turns",
+  () =>
+    TestClock.withLive(
+      isolatedEngine((engine, binaryPath, sidecar) =>
+        Effect.gen(function* () {
+          yield* activateFixture(engine, binaryPath);
+          const rpc = yield* connectT3(sidecar);
+          const first = yield* sendFixture(engine, "browser-policy-evidence enabled");
+          const baseline = toolReply(yield* settledFixture(engine, first), first);
+          expect(JSON.parse(baseline!).results).toContainEqual(
+            expect.objectContaining({ name: "t3_preview_list", refused: false }),
+          );
+          const shell = yield* rpc["orchestration.subscribeShell"]({}).pipe(Stream.runHead);
+          if (shell._tag !== "Some" || shell.value.kind !== "snapshot")
+            throw Error("Fixture project was not reported");
+          const project = shell.value.snapshot.projects[0]?.id;
+          if (!project) throw Error("Fixture project was not found");
+          yield* engine.settings.updateSettings({
+            patch: {
+              enableAgentBrowserAccess: true,
+              projectSettingsOverrides: { [project]: { enableAgentBrowserAccess: true } },
+            },
+          });
+          yield* disableEngineBrowser(engine.settings);
+          const warm = yield* sendFixture(engine, "browser-policy-evidence resumed", first.thread);
+          const fresh = yield* sendFixture(engine, "browser-policy-evidence fresh");
+          for (const run of [warm, fresh]) {
+            const reply = toolReply(yield* settledFixture(engine, run), run);
+            const evidence = JSON.parse(reply!);
+            expect(evidence.results).toMatchObject([
+              { name: "preview_open", refused: true },
+              { name: "t3_preview_list", refused: true },
+            ]);
+            for (const result of evidence.results)
+              expect(JSON.stringify(result.content)).toContain("browser preview tools are off");
+          }
+        }),
+      ),
+    ),
+  150_000,
+);
+
 const workReceipt = (run: RunRef, root = run) =>
   expect.objectContaining({
     body: {

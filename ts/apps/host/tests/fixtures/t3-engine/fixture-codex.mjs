@@ -10,6 +10,40 @@ const send = (message) => console.log(JSON.stringify(message));
 const cwd = process.cwd();
 const activeTurns = new Map();
 const orchestration = new Map();
+async function browserPolicyFixture(threadId) {
+  const server = orchestration.get(threadId);
+  if (!server) throw Error("T3 did not configure its direct MCP server");
+  const client = new Client({ name: "fixture-codex-browser-policy", version: "1" });
+  try {
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(server.url), {
+        requestInit: { headers: server.http_headers },
+      }),
+    );
+    const { tools } = await client.listTools();
+    const called = [
+      { name: "preview_open", arguments: { url: "http://127.0.0.1:1/" } },
+      { name: "t3_preview_list", arguments: {} },
+    ];
+    const results = [];
+    for (const call of called) {
+      try {
+        const reply = await client.callTool(call);
+        results.push({ name: call.name, refused: reply.isError === true, content: reply.content });
+      } catch (error) {
+        results.push({ name: call.name, refused: true, content: error.message });
+      }
+    }
+    return JSON.stringify({
+      results,
+      discoverable: tools
+        .filter(({ name }) => /^(?:t3_)?preview_/.test(name))
+        .map(({ name }) => name),
+    });
+  } finally {
+    await client.close();
+  }
+}
 const fingerprint = (value) => (value ? createHash("sha256").update(value).digest("hex") : null);
 async function delegateFixture(threadId, retiredId) {
   const server = orchestration.get(threadId);
@@ -76,7 +110,8 @@ async function connectPea() {
           }),
       ),
       PE_CONTEXT: "",
-      PE_TOOLS_PRODUCT_HOME: process.env.PE_TEST_CODEX_PRODUCT_HOME,
+      PE_TOOLS_PRODUCT_HOME:
+        process.env.PE_TEST_CODEX_PRODUCT_HOME ?? process.env.PE_TOOLS_PRODUCT_HOME,
     },
     stderr: "pipe",
   });
@@ -91,6 +126,58 @@ async function connectPea() {
     throw Error(stderr.trim() || error.message);
   }
   return client;
+}
+
+async function browserFixture(threadId, turn, mode, argument) {
+  const client = await (peaClient ??= connectPea());
+  const { tools } = await client.listTools();
+  const browser = tools.filter(({ name }) => name.startsWith("browser_")).map(({ name }) => name);
+  const step = async (tool, args = {}) => {
+    const item = {
+      id: randomUUID(),
+      type: "mcpToolCall",
+      server: "pea",
+      tool,
+      status: "inProgress",
+      arguments: args,
+    };
+    notify(threadId, "item/started", { turnId: turn.id, item });
+    const result = await client.callTool({
+      name: tool,
+      arguments: args,
+      _meta: { "x-codex-turn-metadata": { thread_id: threadId, turn_id: turn.id } },
+    });
+    notify(threadId, "item/completed", {
+      turnId: turn.id,
+      item: { ...item, status: result.isError ? "failed" : "completed", result },
+    });
+    const text = result.content.find(({ type }) => type === "text")?.text;
+    if (result.isError) return { refused: true, text };
+    return JSON.parse(text);
+  };
+  if (mode === "resume") {
+    const resumed = await step("browser_resume", { handoff: argument });
+    const snapshot = await step("browser_snapshot");
+    await step("browser_close");
+    return JSON.stringify({ resumed, snapshot });
+  }
+  const opened = await step("browser_open", { url: argument });
+  let snapshot = await step("browser_snapshot");
+  for (let n = 0; n < 10 && !snapshot.nodes?.length; n++) {
+    await wait(100);
+    snapshot = await step("browser_snapshot");
+  }
+  const protectedField =
+    mode === "handoff"
+      ? await step("browser_act", { action: "type", target: "#code", text: "fixture-invalid" })
+      : undefined;
+  if (mode === "reopen") {
+    await step("browser_close");
+    return JSON.stringify({ opened, snapshot });
+  }
+  const takeover = await step("browser_takeover", { reason: "sign-in" });
+  const refused = await step("browser_act", { action: "navigate", url: argument });
+  return JSON.stringify({ browser, opened, snapshot, protectedField, takeover, refused });
 }
 
 // One Pea tool call through the real Pea MCP stdio, as the live run (no window needed).
@@ -355,51 +442,82 @@ for await (const line of createInterface({ input: process.stdin })) {
           const delegationProbe = params.input?.find(({ text }) =>
             text?.startsWith("delegate-evidence"),
           );
+          const browserPrompt = params.input?.find(({ text }) =>
+            text?.startsWith("fixture-browser "),
+          );
+          const browserHandback = params.input
+            ?.map(({ text }) =>
+              /^I handed the browser back to you\. Call browser_resume with handoff ([a-f0-9-]+)/.exec(
+                text,
+              ),
+            )
+            .find(Boolean);
           const hasCommand = (command) =>
             params.input?.some(({ text }) => text?.split("\n\nViewer at Send (", 1)[0] === command);
-          const text = delegationProbe
-            ? await delegateFixture(threadId, delegationProbe.text.split(" ")[1]).catch(
-                (error) => `Delegation fixture failed: ${error.message}`,
-              )
-            : laneEvidence
-              ? JSON.stringify({
-                  pid: process.pid,
-                  args: process.env.PE_TEST_CODEX_ARGV,
-                  sqlite: process.env.CODEX_SQLITE_HOME,
-                  home: process.env.CODEX_HOME,
-                  key: fingerprint(process.env.OPENAI_API_KEY),
-                  anthropicKey: fingerprint(process.env.ANTHROPIC_API_KEY),
-                  anthropicToken: fingerprint(process.env.ANTHROPIC_AUTH_TOKEN),
-                })
-              : composerProbe
-                ? JSON.stringify({
-                    effort: params.effort,
-                    tier: params.serviceTier,
-                    input: params.input,
-                  })
-                : write
-                  ? await (
-                      write.startsWith("fixture-pe-do ")
-                        ? peDo
-                        : write.startsWith("fixture-native-write ")
-                          ? nativeWrite
-                          : writeWork
-                    )(threadId, turn, JSON.parse(write.slice(write.indexOf(" ") + 1))).catch(
-                      (error) => `Fixture MCP failed: ${error.message}`,
-                    )
-                  : params.input?.some(({ type, url }) => type === "image" && url === fixtureImage)
-                    ? `PEA_FIXTURE_IMAGE shell=${process.env.PE_AGENT_SHELL}`
-                    : hasCommand("route-cutover-open")
-                      ? await openRoute(threadId, turn.id).catch(
-                          (error) => `Fixture route command failed: ${error.message}`,
+          let browserResult;
+          if (browserPrompt || browserHandback) {
+            const [, mode, argument] = browserPrompt?.text.split(/\s+/) ?? [
+              "fixture-browser",
+              "resume",
+              browserHandback[1],
+            ];
+            browserResult = await browserFixture(threadId, turn, mode, argument).catch(
+              (error) => `Browser fixture failed: ${error.message}`,
+            );
+          }
+          const text =
+            browserResult ??
+            (params.input?.some(({ text }) => text?.startsWith("browser-policy-evidence"))
+              ? await browserPolicyFixture(threadId).catch(
+                  (error) => `Browser policy fixture failed: ${error.message}`,
+                )
+              : delegationProbe
+                ? await delegateFixture(threadId, delegationProbe.text.split(" ")[1]).catch(
+                    (error) => `Delegation fixture failed: ${error.message}`,
+                  )
+                : laneEvidence
+                  ? JSON.stringify({
+                      pid: process.pid,
+                      args: process.env.PE_TEST_CODEX_ARGV,
+                      sqlite: process.env.CODEX_SQLITE_HOME,
+                      home: process.env.CODEX_HOME,
+                      key: fingerprint(process.env.OPENAI_API_KEY),
+                      anthropicKey: fingerprint(process.env.ANTHROPIC_API_KEY),
+                      anthropicToken: fingerprint(process.env.ANTHROPIC_AUTH_TOKEN),
+                    })
+                  : composerProbe
+                    ? JSON.stringify({
+                        effort: params.effort,
+                        tier: params.serviceTier,
+                        input: params.input,
+                      })
+                    : write
+                      ? await (
+                          write.startsWith("fixture-pe-do ")
+                            ? peDo
+                            : write.startsWith("fixture-native-write ")
+                              ? nativeWrite
+                              : writeWork
+                        )(threadId, turn, JSON.parse(write.slice(write.indexOf(" ") + 1))).catch(
+                          (error) => `Fixture MCP failed: ${error.message}`,
                         )
-                      : params.input?.some(({ text }) => text === "Inspect the retained elements")
-                        ? "Review 11001 and 11002. Example `11003`; [11004](https://example.invalid/element)."
-                        : hasCommand("pid")
-                          ? `PID=${process.pid}`
-                          : hasCommand("route-cutover-pages")
-                            ? "[See the readiness breakdown](/pages/chadds-duct-readiness/)\n\n[See the detail](/pages/chadds-duct-detail/?scope=all#airflow)\n\n[External reference](https://example.invalid/reference)"
-                            : "PEA_FIXTURE";
+                      : params.input?.some(
+                            ({ type, url }) => type === "image" && url === fixtureImage,
+                          )
+                        ? `PEA_FIXTURE_IMAGE shell=${process.env.PE_AGENT_SHELL}`
+                        : hasCommand("route-cutover-open")
+                          ? await openRoute(threadId, turn.id).catch(
+                              (error) => `Fixture route command failed: ${error.message}`,
+                            )
+                          : params.input?.some(
+                                ({ text }) => text === "Inspect the retained elements",
+                              )
+                            ? "Review 11001 and 11002. Example `11003`; [11004](https://example.invalid/element)."
+                            : hasCommand("pid")
+                              ? `PID=${process.pid}`
+                              : hasCommand("route-cutover-pages")
+                                ? "[See the readiness breakdown](/pages/chadds-duct-readiness/)\n\n[See the detail](/pages/chadds-duct-detail/?scope=all#airflow)\n\n[External reference](https://example.invalid/reference)"
+                                : "PEA_FIXTURE");
           if (activeTurns.get(threadId)?.id !== turn.id) return;
           const itemId = randomUUID();
           const item = { id: itemId, type: "agentMessage", text: "", phase: null };
@@ -413,7 +531,8 @@ for await (const line of createInterface({ input: process.stdin })) {
             turnId: turn.id,
             item: { ...item, text },
           });
-          finish(threadId, turn.id, "completed");
+          if (!browserPrompt?.text.startsWith("fixture-browser stop "))
+            finish(threadId, turn.id, "completed");
         }, 2_000);
       break;
     }

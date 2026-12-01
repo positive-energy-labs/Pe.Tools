@@ -2,6 +2,7 @@
 
 ## Decided
 
+- 2026-12-01: Pea uses the owned, visible browser through its six browser tools. A chat turn leases one tab, releases automation while a person works, and a new turn reclaims that same tab after handback. The local Windows account retains the dedicated profile. Waiting handoffs expire after 15 minutes.
 - 2026-11-09: Trusted gestures live in `@pe/browser` ([gestures.ts](../../../ts/packages/browser/src/gestures.ts); CLI `SESSION click|type|press|shot`, `launch --unthrottled`). They moved out of `ts/tests/e2e/cdp.ts`, which now delegates to them. Every call re-locates the target, refuses a disabled or covered control as `blocked`, and checks typed text as `mismatch` (the value must be the prior value plus the typed text exactly; "DDuct" ends with "Duct"). Agents had never used the package: `execute` pointed them at the harness preview and chrome-agent, `pe-browser` is not on PATH (`pea browser` is), and the package had no click.
 - 2026-10-27: Page capture is confined (`capturePage` in `ts/apps/host/src/page-publication.ts`): a fresh Edge reaches the network only through a deny proxy with `--proxy-bypass-list=<-loopback>`, page `Fetch` serves authored HTML and allowlisted public libraries only, `Page.windowOpen` is a capture failure, and only self-contained workers may start (`worker-src blob: data:`). Caller auth never reaches the capture browser. Kept from `t3/browser-cutover-surface`; `a7142e50` implements it.
 - 2026-10-27: One URL adapter per contract route (`routeUrlPages` in `ts/apps/web/src/route/url.ts`). Family refreshes its manifest when a capture lands; a new adapter then re-subscribed `useUrlPage` and restored the old address over the pending landing. Regression: `address-page.test.tsx` "a capture landing survives a refreshed Family manifest and still restores Back and Forward".
@@ -38,6 +39,7 @@
 
 ## Owed
 
+- 2026-12-01: The pinned engine still advertises its browser despite refusing its calls for Pea. Upstream must make discovery and provider instructions follow the same browser policy.
 - `pea browser launch --help` ignores `--help` and launches a browser. Found by the journey trial on 2026-11-10.
 
 - Under Git Bash a `/regex/` argument to `pea browser` or a journey is rewritten into a Windows path unless `MSYS_NO_PATHCONV=1` is set. Found by the journey trial on 2026-11-10; the CLI could take the pattern from a flag that Git Bash leaves alone.

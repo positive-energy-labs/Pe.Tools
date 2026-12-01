@@ -10,6 +10,8 @@ import { productPathNames } from "@pe/host-contracts/contracts";
 import { T3_CONTEXT_SECRET_VARIABLE } from "@pe/runtime/context";
 import { hostOwnership, hostState } from "../host-ownership.ts";
 import { RunRegistry } from "../run-registry.ts";
+import { ChatBrowser } from "../chat-browser.ts";
+import { disableEngineBrowser } from "./browser-policy.ts";
 import { codexLaneArgs, laneKeyName, registerT3ProviderHomes } from "../t3-provider-homes.ts";
 import { openEngine } from "./engine.ts";
 import { laneRoute, type LaneRoute } from "./lanes.ts";
@@ -138,6 +140,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
 ) {
   const machine = hostState();
   const runs = yield* RunRegistry;
+  const browser = Option.getOrUndefined(yield* Effect.serviceOption(ChatBrowser));
   const fs = yield* FileSystem.FileSystem;
   const scope = yield* Effect.scope;
   const providerWrites = yield* Semaphore.make(1);
@@ -192,6 +195,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         catch: () => new InferencePolicyFailure({ operation: "write" }),
       }),
     workspaceRoot: machine.agent,
+    closeBrowser: browser && ((thread) => Effect.tryPromise(() => browser.closeThread(thread))),
     env: {
       PATH: [process.env.PATH, nativeClaudeBin()].filter(Boolean).join(delimiter),
       [T3_CONTEXT_SECRET_VARIABLE]: exchangeSecret,
@@ -353,7 +357,9 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const lastCatalog = new Map<string, GatewayReading>();
   const pendingRetirements = new Set<string>();
   const reconcileLanes = Effect.fn("InferencePolicy.reconcile")(function* (refreshNew?: LaneId) {
-    const { providerInstances, projectSettingsOverrides } = yield* readSettings();
+    const { providerInstances, projectSettingsOverrides } = yield* disableEngineBrowser(
+      engine.settings,
+    ).pipe(Effect.flatMap(Schema.decodeUnknownEffect(providerSettings)));
     const { override, firm } = yield* policy.gateway();
     const preferred = override === "direct" ? "" : override || firm;
     const gateways = [...new Set([preferred, firm].filter(Boolean))];

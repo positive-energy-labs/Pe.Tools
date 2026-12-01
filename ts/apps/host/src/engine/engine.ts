@@ -62,6 +62,7 @@ export interface EngineOptions {
   readonly retiredLanes?: readonly LaneIdentity[];
   readonly diagnosticSecrets?: () => Iterable<string>;
   readonly recordFrame?: (frame: string) => void;
+  readonly closeBrowser?: (thread: string) => Effect.Effect<boolean, unknown>;
   readonly bindRuns?: (feed: RunBindingFeed) => Effect.Effect<
     {
       closePeRunAuthority(ref: RunRef): Effect.Effect<void>;
@@ -357,6 +358,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       }
     })();
     yield* dispatch(yield* wireJson({ ...base, ...command }));
+    if (act.kind === "archive" && options.closeBrowser) yield* options.closeBrowser(session);
     return ok(null);
   });
   const refusedRequests = new Map<SessionRef, string>();
@@ -1324,7 +1326,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const run = before.activeRun;
     if (input.run?.turn !== run?.id) return refuse("stale", "The run is no longer active");
     const targets = run ? [run.id] : before.idleStopTargets;
-    if (!targets.length) return refuse("closed", "There is no work to stop");
+    if (!targets.length) {
+      if (options.closeBrowser && (yield* options.closeBrowser(input.session)))
+        return ok({ stopped: [] });
+      return refuse("closed", "There is no work to stop");
+    }
     const stopped: RunRef[] = targets.map((turn) => ({ thread: input.session, turn }));
     const visited = new Set([input.session]);
     const collect = Effect.fn("T3Engine.collectStopTree")(function* collectStopTree(
@@ -1370,6 +1376,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         // T3 v0.1.13 requires this flag to interrupt the run's children.
         holdQueue: true,
       });
+    if (options.closeBrowser) yield* options.closeBrowser(input.session);
     return ok({ stopped });
   });
 
