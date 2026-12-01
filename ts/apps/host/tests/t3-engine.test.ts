@@ -1264,7 +1264,9 @@ effectTest(
         expect(view.children).toContainEqual(expect.objectContaining({ kind: "subagent" }));
         expect(toolReply(view, run)).toMatch(/"ok"\s*:\s*true/);
         const response = yield* exportSession(run.thread);
-        const archive = threadExportSchema.parse(yield* Effect.tryPromise(() => response.json()));
+        const body = yield* Effect.tryPromise(() => response.json());
+        expect(response.status, JSON.stringify(body)).toBe(200);
+        const archive = threadExportSchema.parse(body);
         expect(archive.runs.find(({ ref }) => ref.turn === run.turn)?.receipts).toContainEqual(
           workReceipt(run),
         );

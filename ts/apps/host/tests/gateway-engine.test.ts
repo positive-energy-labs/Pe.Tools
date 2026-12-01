@@ -12,6 +12,7 @@ import {
 } from "../src/engine/engine.ts";
 import { makeGatewayModelReader, type GatewayModelRoute } from "../src/engine/gateway-models.ts";
 import * as Rpc from "../src/engine/rpc.ts";
+import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
 import { laneRoutes, type LaneRoutes } from "../src/engine/lanes.ts";
 import type { ModelSelection, Projection, Providers } from "../src/engine/wire.ts";
 import * as Engine from "../src/engine/engine.ts";
@@ -293,7 +294,7 @@ effectTest("no applied gateway publishes the saved choice and launches the reque
 );
 
 effectTest(
-  "a changed install or sign-in report clears a refusal and supersedes a successful send",
+  "replacing the lane, editing Settings, and a changed engine report clear prior send outcomes",
   () =>
     Effect.gen(function* () {
       const provider = {
@@ -377,8 +378,30 @@ effectTest(
           expect(outcome.ok).toBe(true);
         });
 
+      const waitCredit = waitState((state) => state.is === "needs" && state.act === "check-again");
       yield* send("refused", true);
-      yield* waitState((state) => state.is === "needs" && state.act === "check-again");
+      yield* waitCredit;
+      const nextRoute = yield* engineFixture(undefined, null, [provider], {
+        ...fixtureRoutes(false),
+        codex: { gateway: "", credential: "personal-key" },
+      });
+      const replacementLane = codex(yield* firstCatalog(nextRoute.engine));
+      expect(replacementLane.id).not.toBe(choice(original, false).lane);
+      expect(replacementLane.state.is).toBe("ready");
+      const saved = { providerInstances: { codex: { driver: "codex", enabled: true } } };
+      const settings = yield* makeAgentSettingsDoor(
+        { getSettings: () => Effect.succeed(saved), updateSettings: () => Effect.succeed(saved) },
+        () => ({ ...engine.providers, list: () => Effect.succeed([]) }),
+      );
+      yield* settings.act({
+        kind: "name-provider",
+        instanceId: choice(original, false).lane,
+        name: "Office Codex",
+      });
+      yield* waitState((state) => state.is === "ready");
+
+      yield* send("refused-again", true);
+      yield* waitCredit;
       yield* Queue.offer(updates, [{ ...provider, auth: { status: "unauthenticated" } }]);
       yield* waitState((state) => state.is === "needs" && state.act === "sign-in");
       yield* Queue.offer(updates, [provider]);
