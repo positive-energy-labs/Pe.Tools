@@ -327,7 +327,11 @@ export function route<
   // inferred beside it broke pane inference. A typed key needs the pane keys as their own generic.
   for (const pane of Object.values(spec.panes))
     for (const item of [...(pane.slots?.head ?? []), ...(pane.slots?.foot ?? [])])
-      if (typeof item !== "string" && item.reveals && !Object.hasOwn(spec.panes, item.reveals))
+      if (
+        typeof item !== "string" &&
+        item.reveals !== undefined &&
+        !Object.hasOwn(spec.panes, item.reveals)
+      )
         throw Error(
           `Route ${spec.key}: link "${item.label}" reveals "${item.reveals}", no pane of this route`,
         );

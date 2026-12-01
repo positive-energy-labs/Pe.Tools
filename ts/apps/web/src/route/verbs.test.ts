@@ -127,6 +127,7 @@ test("a link reveals one of its route's own panes, or route() throws", () => {
     });
   expect(linking("main")).not.toThrow();
   expect(linking("chat")).toThrow('link "Go" reveals "chat", no pane of this route');
+  expect(linking("")).toThrow('link "Go" reveals "", no pane of this route');
 });
 
 test("a verb's handle is a catalog key, and a planned handle says how its review reads", () => {
