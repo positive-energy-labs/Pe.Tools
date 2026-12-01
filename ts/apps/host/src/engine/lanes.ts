@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import {
   LaneId,
   type Lane,
-  type LaneAct,
+  type LaneNeed,
   type Model,
   type ModelTrait,
 } from "@pe/agent-contracts/pea-session";
@@ -13,9 +13,9 @@ import {
   type GatewayModelRoute,
 } from "./gateway-models.ts";
 import type { ProviderModel, Providers, TurnItem } from "./wire.ts";
-import { engineDiagnostics } from "./diagnostic.ts";
 
 type Needs = Extract<Lane["state"], { is: "needs" }>;
+const need = (why: LaneNeed): Needs => ({ is: "needs", why });
 export type LaneResult = { model: Model } | Needs;
 export type LaneRoute = {
   instanceId: LaneId;
@@ -101,17 +101,9 @@ export function laneState(
   provider: (typeof Providers.Type)[number] | undefined,
   result: LaneResult | undefined,
   subscription: (typeof Providers.Type)[number] | undefined,
-  sentence = engineDiagnostics.sentence,
   subscriptionPending = false,
 ): Lane["state"] {
-  if (missingKey)
-    return lane.pays === "personal-key"
-      ? { is: "needs", act: "add-key", what: sentence("Add your API key.") }
-      : {
-          is: "needs",
-          act: "check-again",
-          what: sentence("Your firm must add its API key."),
-        };
+  if (missingKey) return need("key-missing");
   if (provider?.enabled === false) return { is: "off" };
   if (result && "is" in result) return result;
 
@@ -138,19 +130,8 @@ export function laneState(
       ],
     };
   }
-  if (!provider || awaitingProviderProbe(provider))
-    return { is: "needs", act: "check-again", what: sentence(`${lane.label} did not start.`) };
-  if (provider.installed === false)
-    return {
-      is: "needs",
-      act: "install",
-      what: sentence(`${lane.engine === "codex" ? "Codex" : "Claude"} is not installed.`),
-    };
-  const checkAgain = (fallback: string): Needs => ({
-    is: "needs",
-    act: "check-again",
-    what: sentence(fallback, provider.message),
-  });
+  if (!provider || awaitingProviderProbe(provider)) return need("did-not-start");
+  if (provider.installed === false) return need("not-installed");
   const account = (gatewayRoute ? subscription : provider)?.auth;
   if (
     lane.pays === "subscription" &&
@@ -158,45 +139,28 @@ export function laneState(
       (account?.type &&
         ["apiKey", "bedrock", "amazonBedrock", "customEndpoint"].includes(account.type)))
   )
-    return { is: "needs", act: "sign-in", what: sentence("Sign in to use your subscription.") };
+    return need("not-signed-in");
   if (gatewayRoute) {
     if (lane.pays === "subscription" && account?.status !== "authenticated") {
       if (subscriptionPending) return { is: "checking" };
-      return {
-        is: "needs",
-        act: "check-again",
-        what: sentence(`Pea could not confirm the subscription for ${lane.label}.`),
-      };
+      return need("subscription-unconfirmed");
     }
     const match = gatewayModelMatch(
       gatewayRoute,
       reading,
       new Set(models.map(({ model }) => model)),
     );
-    if (typeof match === "string")
-      return { is: "needs", act: reading ? "fix-gateway" : "check-again", what: sentence(match) };
-    return (
-      ready(models.filter(({ model }) => match.has(model))) ??
-      checkAgain("The engine has no models that match the gateway.")
-    );
+    if (typeof match === "string") return need(match);
+    return ready(models.filter(({ model }) => match.has(model))) ?? need("gateway-no-model");
   }
-  if (provider.auth?.status === "unauthenticated")
-    return {
-      is: "needs",
-      act:
-        lane.pays === "subscription"
-          ? "sign-in"
-          : lane.pays === "personal-key"
-            ? "add-key"
-            : "check-again",
-      what: sentence("Sign in or add an API key to use this engine."),
-    };
+  if (provider.auth?.status === "unauthenticated") return need("key-refused");
+
   if (
     provider.availability === "unavailable" ||
     (lane.pays === "subscription" && provider.auth?.status === "unknown")
   )
-    return checkAgain("The engine could not confirm that it is available.");
-  return ready(models) ?? checkAgain("The engine did not report any models.");
+    return need("unavailable");
+  return ready(models) ?? need("unavailable");
 }
 
 export const awaitingProviderProbe = (provider: (typeof Providers.Type)[number]) =>
@@ -205,7 +169,6 @@ export const awaitingProviderProbe = (provider: (typeof Providers.Type)[number])
 export function refusedLane(
   lane: LaneRoute,
   detail: NonNullable<typeof TurnItem.Type.failure>,
-  sentence = engineDiagnostics.sentence,
 ): Needs | undefined {
   const what = detail.message.trim();
   if (!what) return;
@@ -231,7 +194,7 @@ export function refusedLane(
     "i",
   );
   if ((generic || code === "queued_start_failed" || code === "enoent") && missing.test(what))
-    return { is: "needs", what: sentence(`${lane.lane.label} could not start.`), act: "install" };
+    return need("not-installed");
 
   const status =
     /^api_error_(\d{3})$/.exec(code ?? "")?.[1] ??
@@ -259,34 +222,7 @@ export function refusedLane(
       /^(?:API Error:\s*)?(?:Not logged in|Signed out|Sign[ -]in required|Authentication failed|(?:Invalid|Incorrect) (?:API[ -]?)?key|Invalid bearer)\b/i.test(
         what,
       ));
-  if (credit)
-    return {
-      is: "needs",
-      what: sentence(
-        lane.lane.pays === "firm-key"
-          ? "Credit balance is too low. Your firm must top up its key."
-          : exhaustedQuota
-            ? "Quota exceeded. Check your plan and billing details."
-            : "Credit balance is too low. Check your plan and billing details.",
-      ),
-      act: "check-again",
-    };
-  if (!auth) return;
-  const act = (
-    {
-      subscription: "sign-in",
-      "personal-key": "add-key",
-      "firm-key": "check-again",
-      "gateway-key": "fix-gateway",
-    } satisfies Record<Lane["pays"], LaneAct>
-  )[lane.lane.pays];
-  return {
-    is: "needs",
-    what: sentence(
-      lane.lane.pays === "firm-key"
-        ? "The engine could not authenticate. Your firm must check its key."
-        : `The engine could not authenticate with ${lane.lane.label}.`,
-    ),
-    act,
-  };
+  if (exhaustedQuota) return need("quota-exhausted");
+  if (credit) return need("out-of-credit");
+  if (auth) return need(lane.lane.pays === "subscription" ? "sign-in-refused" : "key-refused");
 }

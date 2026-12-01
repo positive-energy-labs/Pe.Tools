@@ -174,7 +174,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
       const snapshot = project(current);
       const port = runtime?.();
       if (!port) return snapshot;
-      const { sentence, redact } = port.diagnostics ?? engineDiagnostics;
+      const { redact, log } = port.diagnostics ?? engineDiagnostics;
       const gateway = yield* (
         port.inference?.gateway().pipe(Effect.mapError(settingsFailure("read"))) ??
           Effect.succeed(undefined)
@@ -244,6 +244,8 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
             const version = actual?.installedVersion ?? actual?.version;
             const advisory = actual?.versionAdvisory;
             const update = actual?.updateState;
+            for (const detail of [update?.message, installation?.message, signIn?.message])
+              if (detail) yield* log(detail);
             return {
               id: lane.id,
               driver,
@@ -258,10 +260,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
               values: projectValues(definition?.fields ?? [], saved?.config),
               ...(installed !== undefined ? { installed } : {}),
               ...(version ? { version } : {}),
-              ...(actual?.message
-                ? { detail: sentence("Pea could not read the engine status.", actual.message) }
-                : {}),
-              ...(actual?.auth.label ? { account: sentence("Signed in", actual.auth.label) } : {}),
+              ...(actual?.auth.label ? { account: redact(actual.auth.label) } : {}),
               signedIn: accountSignedIn,
               ...(port.inference ? { inference: route } : {}),
               ...(actual?.runtimePaths ? { home: actual.runtimePaths.homePath } : {}),
@@ -274,21 +273,15 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
               ...(advisory && codexSetup?.source !== "pe"
                 ? { latestVersion: advisory.latestVersion }
                 : {}),
-              ...(update && codexSetup?.source !== "pe"
-                ? {
-                    updateStatus: update.status,
-                    updateDetail:
-                      update.message &&
-                      sentence("Pea could not update the engine.", update.message),
-                  }
-                : {}),
+              ...(update && codexSetup?.source !== "pe" ? { updateStatus: update.status } : {}),
               ...(installation
                 ? {
                     installation: {
                       ...installation,
                       message:
-                        installation.message &&
-                        sentence("Pea could not install the engine.", installation.message),
+                        installation.phase === "failed"
+                          ? "Pea could not install the engine."
+                          : null,
                     },
                   }
                 : {}),
@@ -296,7 +289,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
                 ? {
                     signIn: {
                       ...signIn,
-                      message: signIn.message && sentence("Pea could not sign in.", signIn.message),
+                      message: signIn.phase === "failed" ? "Pea could not sign in." : null,
                       ...(signIn.interaction?.type === "terminal"
                         ? {
                             interaction: {

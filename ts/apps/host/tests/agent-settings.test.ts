@@ -185,12 +185,19 @@ effectTest(
       canRemove: false,
       message: "Downloading Codex.",
     };
-    expect(yield* codex).toMatchObject({ installation });
+    expect(yield* codex).toMatchObject({ installation: { ...installation, message: null } });
     installation = { ...installation, phase: "failed", message: "The checksum did not match." };
-    expect(yield* codex).toMatchObject({ canInstall: true, installation });
+    expect(yield* codex).toMatchObject({
+      canInstall: true,
+      installation: { ...installation, message: "Pea could not install the engine." },
+    });
     source = "pe";
     installation = { ...installation, phase: "succeeded", message: "Codex installed." };
-    expect(yield* codex).toMatchObject({ canInstall: false, canUpdate: true, installation });
+    expect(yield* codex).toMatchObject({
+      canInstall: false,
+      canUpdate: true,
+      installation: { ...installation, message: null },
+    });
     installation = undefined;
     expect(yield* codex).toMatchObject({ canInstall: false, canUpdate: true });
     source = "path";

@@ -18,6 +18,8 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import {
   SessionRef,
   retiredChatSentence,
+  resolveLaneChoice,
+  laneNeedAct,
   type AgentHandle,
   type LaneId,
   type LaneIdentity,
@@ -60,7 +62,6 @@ export interface EngineOptions {
   readonly lanes: AppliedLanes;
   readonly retiredLanes?: readonly LaneIdentity[];
   readonly diagnosticSecrets?: () => Iterable<string>;
-  readonly includeEngineDiagnostics?: () => boolean;
   readonly recordFrame?: (frame: string) => void;
   readonly bindRuns?: (feed: RunBindingFeed) => Effect.Effect<
     {
@@ -138,10 +139,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   options: EngineOptions,
   sidecar: Effect.Success<ReturnType<typeof startSidecar>>,
 ) {
-  const diagnostics = makeEngineDiagnostics(
-    () => [sidecar.bearer, ...(options.diagnosticSecrets?.() ?? [])],
-    options.includeEngineDiagnostics,
-  );
+  const diagnostics = makeEngineDiagnostics(() => [
+    sidecar.bearer,
+    ...(options.diagnosticSecrets?.() ?? []),
+  ]);
   const rpc = yield* connectT3(
     sidecar,
     options.recordFrame && ((frame) => options.recordFrame!(diagnostics.redact(frame))),
@@ -646,7 +647,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   const snapshotOf = (view: ThreadView, title?: string) =>
     view.snapshot(title, sessionLane(view.modelSelection.instanceId));
   const retiredDetail = (view: ThreadView) =>
-    diagnostics.sentence(retiredChatSentence(sessionLane(view.modelSelection.instanceId)));
+    retiredChatSentence(sessionLane(view.modelSelection.instanceId));
   const byLane = (id: LaneId | undefined) => routes.find(({ lane }) => lane.id === id);
   function byInstance(id: string) {
     return routes.find(({ instanceId }) => instanceId === id);
@@ -728,7 +729,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
                 memberships.get(entry.setupInstanceId)?.probe !== "unreported"
                 ? rows.get(entry.setupInstanceId)
                 : undefined,
-              diagnostics.sentence,
               pending(entry.setupInstanceId) === true,
             );
       if (state.is === "ready" && !includeHiddenOptions) {
@@ -748,11 +748,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       lanes.find(({ state, via }) => state.is === "ready" && via.kind === "gateway") ??
       lanes.find(({ state }) => state.is === "ready");
     const choice =
-      defaultChoice && offeredModel({ lanes }, defaultChoice)
-        ? defaultChoice
-        : first?.state.is === "ready"
-          ? { lane: first.id, model: first.state.models[0].model }
-          : undefined;
+      (defaultChoice && resolveLaneChoice(lanes, defaultChoice)?.choice) ??
+      (first?.state.is === "ready"
+        ? { lane: first.id, model: first.state.models[0].model }
+        : undefined);
     return { lanes, ...(choice ? { default: choice } : {}) };
   };
 
@@ -789,16 +788,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           if (memberships.get(entry.instanceId) !== life) return;
           invalidate(life);
           const row = providers.find((provider) => provider.instanceId === instanceId);
-          // The stream owns provider membership. A late refresh can only update an existing row.
-          if (!row || awaitingProviderProbe(row)) {
-            life.probe = "unreported";
-            return;
-          }
-          evidence = evidence?.map((provider) =>
-            provider.instanceId === instanceId ? row : provider,
-          );
+          // The config stream owns every row. Only probe completion comes from the reply.
+          if (!row || awaitingProviderProbe(row)) life.probe = "unreported";
         }),
       ),
+      Effect.asVoid,
       Effect.ensuring(
         Effect.sync(() => {
           if (memberships.get(entry.instanceId) !== life) return;
@@ -817,7 +811,14 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     rawCatalog().pipe(
       Stream.concat(Stream.fail(new ModelCatalogEnded())),
       Stream.runForEach((next) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
+          for (const row of next) {
+            if (
+              row.message &&
+              evidence?.find((old) => old.instanceId === row.instanceId)?.message !== row.message
+            )
+              yield* diagnostics.log(row.message);
+          }
           for (const [instanceId, life] of memberships) {
             if (
               life.probe === "unreported" &&
@@ -865,33 +866,33 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       });
     return projectLanes(evidence, true);
   });
-  function offeredModel({ lanes }: Lanes, choice: LaneChoice) {
-    const state = lanes.find(({ id }) => id === choice.lane)?.state;
-    return state?.is === "ready"
-      ? state.models.find(({ model }) => model === choice.model)
-      : undefined;
-  }
   const checkModel = (catalog: Lanes, choice: LaneChoice) => {
     const lane = catalog.lanes.find(({ id }) => id === choice.lane);
-    if (lane?.state.is === "needs") return { problem: lane.state.what };
+    if (lane?.state.is === "needs") {
+      const { why } = lane.state;
+      if (why === "quota-exhausted")
+        return { problem: "Quota exceeded. Check your plan and billing details." };
+      if (why === "out-of-credit") return { problem: "Credit balance is too low." };
+      return {
+        problem: {
+          install: "Install the engine in Settings before sending.",
+          "sign-in": "Sign in from Settings before sending.",
+          "add-key": "Add your API key in Settings before sending.",
+          "fix-gateway": "Check the gateway in Settings before sending.",
+          "check-again": "This engine choice is unavailable. Check its status in Settings.",
+        }[laneNeedAct(why, lane.pays)],
+      };
+    }
     if (lane?.state.is === "checking")
       return {
         problem: `Pea is still checking ${lane.engine === "codex" ? "Codex" : "Claude"}. Try again in a moment.`,
       };
     if (lane?.state.is === "off")
       return { problem: `${lane.engine === "codex" ? "Codex" : "Claude"} is disabled.` };
-    const model = lane?.state.models.find(({ model }) => model === choice.model);
-    if (
-      !model ||
-      choice.options?.every(({ id, value }) => {
-        const trait = model.traits?.find((option) => option.id === id);
-        return trait?.kind === "boolean"
-          ? typeof value === "boolean"
-          : trait?.choices.some((option) => option.id === value);
-      }) === false
-    )
-      return { problem: "This model or its options are no longer offered." };
-    return { model };
+    const resolved = resolveLaneChoice(catalog.lanes, choice);
+    return resolved?.valid
+      ? { model: resolved.model }
+      : { problem: "This model or its options are no longer offered." };
   };
 
   const observeCommands = (id: LaneId, emit: Observed<ComposerCommands>) => {
@@ -1038,7 +1039,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             if (run?.status === "completed") return { result: { model } };
             if (run?.status === "failed") {
               const refusal = projection?.failureOf(run.id);
-              if (refusal) return { result: refusedLane(entry, refusal, diagnostics.sentence) };
+              if (refusal) {
+                yield* diagnostics.log(refusal.message);
+                return { result: refusedLane(entry, refusal) };
+              }
             }
             if (run && ["cancelled", "interrupted", "rolled_back"].includes(run.status)) return {};
           }),

@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { EngineSentence } from "@pe/agent-contracts/pea-session";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { Schema } from "effect";
@@ -26,9 +25,9 @@ const readyLane: Lane = {
   via: { kind: "gateway", name: "gateway.test" },
   state: { is: "ready", models: [{ model: "gpt-5.4", label: "GPT-5.4" }] },
 };
-const needsGateway = (what: string, act: "fix-gateway" | "check-again" = "fix-gateway"): Lane => ({
+const needsGateway = (why: "gateway-no-model" | "gateway-unreachable"): Lane => ({
   ...readyLane,
-  state: { is: "needs", what: EngineSentence.make(what), act },
+  state: { is: "needs", why },
 });
 
 function makeProvider(overrides: Partial<ProviderReading> = {}): ProviderReading {
@@ -222,7 +221,7 @@ describe("runSetupSteps", () => {
           return initial;
         },
         read: async () => initial,
-        readLanes: () => [needsGateway("The gateway has locked the model.")],
+        readLanes: () => [needsGateway("gateway-no-model")],
         onSteps: (steps) => {
           latestSteps = steps;
         },
@@ -236,13 +235,13 @@ describe("runSetupSteps", () => {
     expect(outcome).toEqual({
       ok: false,
       failedStep: "check",
-      reason: "The gateway has locked the model.",
+      reason: "gateway.test offers no usable model.",
     });
     expect(latestSteps.map((s) => [s.id, s.state, s.fact])).toEqual([
       ["route", "receipt", "aperture.firm.ts.net"],
       ["install", "receipt", "v0.165.0"],
       ["tools", "receipt", "configured"],
-      ["check", "error", "The gateway has locked the model."],
+      ["check", "error", "gateway.test offers no usable model."],
     ]);
   });
 
@@ -1141,9 +1140,7 @@ describe("final check transient vs settled modelUnavailableReason (Item 7)", () 
     const gateway = "https://aperture.firm.ts.net";
     const gatewayProbe = { gateway, hasModels: true };
     let poll = 0;
-    let models: Lane[] = [
-      needsGateway("The gateway did not answer the model-list request.", "check-again"),
-    ];
+    let models: Lane[] = [needsGateway("gateway-unreachable")];
     const transient = makeSnapshot(
       [
         makeProvider({
@@ -1220,7 +1217,7 @@ describe("final check transient vs settled modelUnavailableReason (Item 7)", () 
           reads += 1;
           return locked;
         },
-        readLanes: () => [needsGateway("The gateway has locked the model.")],
+        readLanes: () => [needsGateway("gateway-no-model")],
         onSteps: () => {},
         signal: new AbortController().signal,
         sleep: instantSleep,
@@ -1232,7 +1229,7 @@ describe("final check transient vs settled modelUnavailableReason (Item 7)", () 
     expect(outcome).toEqual({
       ok: false,
       failedStep: "check",
-      reason: "The gateway has locked the model.",
+      reason: "gateway.test offers no usable model.",
     });
   });
 });
@@ -1350,8 +1347,7 @@ test("setup draws the host's missing-engine sentence and install action", () => 
     ...readyLane,
     state: {
       is: "needs",
-      what: EngineSentence.make("Codex is missing from this machine."),
-      act: "install",
+      why: "not-installed",
     },
   };
   const snapshot = makeSnapshot([makeProvider()]);
@@ -1364,7 +1360,7 @@ test("setup draws the host's missing-engine sentence and install action", () => 
       refresh={async () => snapshot}
     />,
   );
-  expect(view.getByText("Codex is missing from this machine.")).toBeTruthy();
+  expect(view.getByText("Codex is not installed.")).toBeTruthy();
   expect(view.getByRole("button", { name: "Install engine" })).toBeTruthy();
 });
 
@@ -1373,13 +1369,14 @@ test("setup shows both repair actions with the armed engine first", () => {
     ...readyLane,
     id: LaneId.make("other"),
     engine: "claude",
+    pays: "personal-key",
     label: "Claude with your key",
-    state: { is: "needs", act: "add-key", what: EngineSentence.make("Add your Claude API key.") },
+    state: { is: "needs", why: "key-missing" },
   };
   const first: Lane = {
     ...readyLane,
     label: "Codex subscription",
-    state: { is: "needs", act: "sign-in", what: EngineSentence.make("Sign in to Codex.") },
+    state: { is: "needs", why: "not-signed-in" },
   };
   const snapshot = makeSnapshot([makeProvider({ installed: true })]);
   const view = render(
@@ -1392,7 +1389,7 @@ test("setup shows both repair actions with the armed engine first", () => {
     />,
   );
   const rows = view.getByRole("group", { name: "Engines that need attention" });
-  expect(rows.textContent).toMatch(/Sign in to Codex.*Add your Claude API key/);
+  expect(rows.textContent).toMatch(/Sign in to use your subscription.*Add your API key/);
   expect(view.getByRole("button", { name: "Sign in" })).toBeTruthy();
   expect(view.getByRole("button", { name: "Add API key" })).toBeTruthy();
 });

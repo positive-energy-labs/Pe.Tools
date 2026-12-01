@@ -1,4 +1,3 @@
-import { EngineSentence } from "@pe/agent-contracts/pea-session";
 import { LaneId, type Lane } from "@pe/agent-contracts/pea-session";
 import { describe, expect, test } from "vite-plus/test";
 import { Schema } from "effect";
@@ -165,7 +164,7 @@ test("the Settings badge and summary render the lane statement", () => {
     pays: "subscription",
     via: { kind: "direct" },
     label: "Codex",
-    state: { is: "needs", what: EngineSentence.make("Codex is not installed."), act: "install" },
+    state: { is: "needs", why: "not-installed" },
   };
   expect(laneBadge(lane)).toEqual({ text: "not installed", tone: "caution" });
   expect(providersHeaderState([lane], { remote: true, error: false })).toEqual(laneBadge(lane));

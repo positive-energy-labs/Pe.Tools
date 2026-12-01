@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { EngineSentence } from "@pe/agent-contracts/pea-session";
 // The composer drawn alone over the real draft controller: a seeded draft, a session that may be
 // running, and a catalog. Each test is one review finding (2026-11-29) held shut.
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -274,8 +273,7 @@ test("picker offers models only from the ready lane", async () => {
     label: "Claude · Firm key",
     state: {
       is: "needs",
-      what: EngineSentence.make("Credit balance is too low"),
-      act: "check-again",
+      why: "out-of-credit",
     },
   };
   const { agent, editor } = mount({
@@ -285,7 +283,7 @@ test("picker offers models only from the ready lane", async () => {
   fireEvent.click(await screen.findByRole("button", { name: /^Choose a model/ }));
   const unavailable = screen.getByRole("option", { name: new RegExp(blocked.label) });
   expect(unavailable.getAttribute("aria-disabled")).toBe("true");
-  expect(screen.getByText("Credit balance is too low")).toBeTruthy();
+  expect(screen.getByText("Your firm must top up its API key.")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
   fireEvent.click(unavailable);
   expect(agent.setModel).not.toHaveBeenCalled();

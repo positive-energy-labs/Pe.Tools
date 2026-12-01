@@ -1,5 +1,5 @@
 import type { AgentSettingsSnapshot, ProviderReading } from "@pe/agent-contracts/agent-settings";
-import type { Lane, LaneAct } from "@pe/agent-contracts/pea-session";
+import { laneNeedAct, type Lane, type LaneAct } from "@pe/agent-contracts/pea-session";
 
 export type GatewayState = {
   /** Machine-level override in `agent-inference.json` (`""` inherits firm, `"direct"` bypasses). */
@@ -117,7 +117,7 @@ export function laneBadge(lane: Lane | undefined): ProviderStateBadge {
     case "off":
       return { text: "disabled" };
     case "needs":
-      return { text: needsBadge[lane.state.act], tone: "caution" };
+      return { text: needsBadge[laneNeedAct(lane.state.why, lane.pays)], tone: "caution" };
     default:
       return { text: "checking" };
   }

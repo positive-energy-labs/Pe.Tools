@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { EngineSentence } from "@pe/agent-contracts/pea-session";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
@@ -335,8 +334,7 @@ test("Settings renders the lane refusal and its fixing action", async () => {
     via: { kind: "gateway", name: "gateway.test" },
     state: {
       is: "needs",
-      what: EngineSentence.make("The gateway did not answer."),
-      act: "check-again",
+      why: "gateway-unreachable",
     },
   };
   const apply = vi.fn(async () => {});
@@ -374,7 +372,7 @@ test("Settings renders the lane refusal and its fixing action", async () => {
       apply={apply}
     />,
   );
-  expect(view.getByText("The gateway did not answer.")).toBeTruthy();
+  expect(view.getByText("gateway.test did not answer.")).toBeTruthy();
   expect(view.getByText("check needed")).toBeTruthy();
   fireEvent.click(view.getByRole("button", { name: "Check again" }));
   await waitFor(() =>

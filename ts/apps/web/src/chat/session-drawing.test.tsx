@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { EngineSentence } from "@pe/agent-contracts/pea-session";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { RegistryContext } from "@effect/atom-react";
@@ -455,8 +454,7 @@ test("running thread and pending/failed first send keep composer and Stop when n
       ...offered[0]!,
       state: {
         is: "needs",
-        what: EngineSentence.make("The gateway did not answer the model-list request."),
-        act: "check-again",
+        why: "gateway-unreachable",
       },
     },
   ];

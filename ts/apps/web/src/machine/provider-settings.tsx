@@ -1,3 +1,4 @@
+import { laneNeed } from "#/host/agent-lanes";
 import type { Lane, LaneChoice } from "@pe/agent-contracts/pea-session";
 import { useState } from "react";
 import type {
@@ -35,7 +36,7 @@ export function ProviderSettings({
   defaultChoice?: LaneChoice;
 }) {
   const initialLane = lanes?.find(({ id }) => id === initialProviderId);
-  const fixGateway = initialLane?.state.is === "needs" && initialLane.state.act === "fix-gateway";
+  const fixGateway = laneNeed(initialLane)?.act === "fix-gateway";
   const [selected, setSelected] = useState<ProviderReading["id"] | undefined>(() =>
     fixGateway ? undefined : snapshot.providers?.find(({ id }) => id === initialProviderId)?.id,
   );
@@ -77,6 +78,7 @@ export function ProviderSettings({
   const renderEngineRow = (row: ProviderReading) => {
     const lane = laneForProvider(row, lanes);
     const badge = laneBadge(lane);
+    const need = laneNeed(lane);
     const facts = [row.version, row.enabled && row.account ? row.account : null].filter(Boolean);
     const openDetail = () => {
       setSelected(row.id);
@@ -94,9 +96,7 @@ export function ProviderSettings({
           meta={<span data-tone={badge.tone}>{badge.text}</span>}
           sub={
             <span className="flex min-w-0 items-center justify-between gap-2">
-              <span className="min-w-0 truncate text-ink-2">
-                {lane?.state.is === "needs" ? lane.state.what : lane?.label}
-              </span>
+              <span className="min-w-0 truncate text-ink-2">{need?.detail ?? lane?.label}</span>
               <span
                 className="shrink-0"
                 onClick={(event) => event.stopPropagation()}
@@ -106,7 +106,7 @@ export function ProviderSettings({
                   size="sm"
                   aria-label={`Enable ${row.displayName}`}
                   checked={row.enabled}
-                  disabled={locked || (lane?.state.is === "needs" && lane.state.act === "add-key")}
+                  disabled={locked || need?.act === "add-key"}
                   onCheckedChange={(checked) =>
                     void save({
                       kind: "enable-provider",
@@ -175,9 +175,7 @@ export function ProviderSettings({
             fields={fields}
             lane={laneForProvider(provider, lanes)}
             startKeyEntry={
-              provider.id === initialProviderId &&
-              initialLane?.state.is === "needs" &&
-              initialLane.state.act === "add-key"
+              provider.id === initialProviderId && laneNeed(initialLane)?.act === "add-key"
             }
             save={save}
             locked={locked}

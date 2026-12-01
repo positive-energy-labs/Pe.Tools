@@ -177,6 +177,11 @@ const tools = new Set([
   "subagent",
 ]);
 
+const providerDiagnostic = (text: string) =>
+  /^(?:API Error:|(?:Credit balance is too low|Insufficient credits|Out of credits)\b)/i.test(
+    text.trimStart(),
+  );
+
 function transcriptItem(item: TurnItem, diagnostics: typeof engineDiagnostics): Item | undefined {
   const ref = ItemRef.make(item.id);
   const run = item.runId ? runRef(item.threadId, item.runId) : undefined;
@@ -197,10 +202,10 @@ function transcriptItem(item: TurnItem, diagnostics: typeof engineDiagnostics): 
       kind: "notice",
       ref,
       ...boundRun,
-      text: diagnostics.sentence(
-        "The engine reported a problem.",
-        item.failure?.message ?? item.message ?? item.title ?? item.type,
-      ),
+      text:
+        item.type === "error"
+          ? "The engine reported a problem."
+          : "The engine reported a status change.",
     };
   if (!run) return;
   if (item.type === "assistant_message" || item.type === "reasoning")
@@ -208,7 +213,10 @@ function transcriptItem(item: TurnItem, diagnostics: typeof engineDiagnostics): 
       kind: item.type === "reasoning" ? "reasoning" : "assistant",
       ref,
       run,
-      text: diagnostics.redact(item.text ?? ""),
+      text:
+        item.type === "assistant_message" && providerDiagnostic(item.text ?? "")
+          ? "The engine reported a problem."
+          : diagnostics.redact(item.text ?? ""),
       streaming: item.streaming ?? inProgress(item.status),
     };
   if (item.type === "proposed_plan" || item.type === "todo_list")
@@ -366,8 +374,7 @@ export class ThreadView {
   }
 
   private putItem(item: TurnItem, order: number): ViewChange {
-    const failure = item.type === "error" && item.runId ? this.failureOf(item.runId) : undefined;
-    const projected = transcriptItem(failure ? { ...item, failure } : item, this.diagnostics);
+    const projected = transcriptItem(item, this.diagnostics);
     if (!projected) return unchanged;
     this.items.set(item.id, { order, item: projected });
     return { kind: "item", ordinal: order, item: projected };

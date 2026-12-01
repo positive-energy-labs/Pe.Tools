@@ -1,4 +1,4 @@
-import { laneRefusal, useLaneReading } from "#/host/agent-lanes";
+import { laneNeed, laneRefusal, useLaneReading } from "#/host/agent-lanes";
 import type { Lane } from "@pe/agent-contracts/pea-session";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, RefreshCw } from "lucide-react";
@@ -140,8 +140,8 @@ export function PeaSetupFrame({
 
   const [engine, setEngine] = useState<Lane["engine"]>(() => defaultSetupEngine(snapshot));
   const [path, setPath] = useState<SetupPath>(() => {
-    const initial = laneForProvider(findProvider(snapshot, engine), lanes)?.state;
-    if (initial?.is === "needs" && initial.act === "add-key") return "personal-key";
+    const initial = laneNeed(laneForProvider(findProvider(snapshot, engine), lanes));
+    if (initial?.act === "add-key") return "personal-key";
     return gateway.configured ? "gateway" : "subscription";
   });
   const [gatewayDraft, setGatewayDraft] = useState<string>(
@@ -182,8 +182,7 @@ export function PeaSetupFrame({
     path,
     parseSetupGatewayUrl(effectiveGateway) ?? "",
   );
-  const state = laneForProvider(activeProvider, lanes)?.state;
-  const need = state?.is === "needs" ? state : undefined;
+  const need = laneNeed(laneForProvider(activeProvider, lanes));
   const needs = (lanes ?? []).filter(({ state }) => state.is === "needs");
   const orderedNeeds = [
     ...needs.filter(({ id }) => id === activeProvider?.id),

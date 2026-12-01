@@ -176,8 +176,21 @@ export const LaneAct = Schema.Literals([
 ]);
 export type LaneAct = typeof LaneAct.Type;
 export const LaneEngine = Schema.Literals(["codex", "claude"]);
-export const EngineSentence = Schema.NonEmptyString.pipe(Schema.brand("EngineSentence"));
-export type EngineSentence = typeof EngineSentence.Type;
+export const LaneNeed = Schema.Literals([
+  "not-installed",
+  "not-signed-in",
+  "sign-in-refused",
+  "subscription-unconfirmed",
+  "key-missing",
+  "key-refused",
+  "out-of-credit",
+  "quota-exhausted",
+  "gateway-unreachable",
+  "gateway-no-model",
+  "did-not-start",
+  "unavailable",
+]);
+export type LaneNeed = typeof LaneNeed.Type;
 export const LaneIdentity = Schema.Struct({
   id: LaneId,
   engine: LaneEngine,
@@ -193,17 +206,65 @@ export const Lane = Schema.Struct({
   ...LaneIdentity.fields,
   state: Schema.Union([
     Schema.Struct({ is: Schema.Literal("ready"), models: Schema.NonEmptyArray(Model) }),
-    Schema.Struct({ is: Schema.Literal("needs"), what: EngineSentence, act: LaneAct }),
+    Schema.Struct({ is: Schema.Literal("needs"), why: LaneNeed }),
     Schema.Struct({ is: Schema.Literal("checking") }),
     Schema.Struct({ is: Schema.Literal("off") }),
   ]),
 });
 export type Lane = typeof Lane.Type;
+
+export function laneNeedAct(why: LaneNeed, pays: Lane["pays"]): LaneAct {
+  switch (why) {
+    case "not-installed":
+      return "install";
+    case "not-signed-in":
+    case "sign-in-refused":
+      return "sign-in";
+    case "key-missing":
+      return pays === "personal-key" ? "add-key" : "check-again";
+    case "key-refused":
+      return pays === "gateway-key"
+        ? "fix-gateway"
+        : pays === "personal-key"
+          ? "add-key"
+          : "check-again";
+    case "gateway-no-model":
+      return "fix-gateway";
+    case "subscription-unconfirmed":
+    case "out-of-credit":
+    case "quota-exhausted":
+    case "gateway-unreachable":
+    case "did-not-start":
+    case "unavailable":
+      return "check-again";
+  }
+}
 export const Lanes = Schema.Struct({
   default: optional(LaneChoice),
   lanes: Schema.Array(Lane),
 });
 export type Lanes = typeof Lanes.Type;
+
+/** The ready model and the part of the selection it still offers. */
+export function resolveLaneChoice(lanes: readonly Lane[], choice: LaneChoice) {
+  const lane = lanes.find(({ id }) => id === choice.lane);
+  const model =
+    lane?.state.is === "ready"
+      ? lane.state.models.find((row) => row.model === choice.model)
+      : undefined;
+  if (!model) return undefined;
+  const options = choice.options?.filter(({ id, value }) => {
+    const trait = model.traits?.find((option) => option.id === id);
+    return trait?.kind === "boolean"
+      ? typeof value === "boolean"
+      : trait?.choices.some((option) => option.id === value);
+  });
+  return {
+    model,
+    valid: options?.length === choice.options?.length,
+    choice: { lane: choice.lane, model: choice.model, ...(options?.length ? { options } : {}) },
+  };
+}
 
 export const SessionLane = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("live"), ...LaneIdentity.fields }),

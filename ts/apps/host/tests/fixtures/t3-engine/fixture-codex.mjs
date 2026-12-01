@@ -244,11 +244,15 @@ for await (const line of createInterface({ input: process.stdin })) {
       break;
     case "account/read":
       reply({
-        account: process.env.PE_TEST_CODEX_NO_ACCOUNT
-          ? null
-          : process.env.OPENAI_API_KEY
-            ? { type: "apiKey" }
-            : { type: "chatgpt", email: "fixture@example.test", planType: "plus" },
+        account:
+          (await access(join(process.env.PE_TEST_CODEX_ROOT, "fixture-signed-out")).then(
+            () => true,
+            () => false,
+          )) || process.env.PE_TEST_CODEX_NO_ACCOUNT
+            ? null
+            : process.env.OPENAI_API_KEY
+              ? { type: "apiKey" }
+              : { type: "chatgpt", email: "fixture@example.test", planType: "plus" },
         requiresOpenaiAuth: false,
       });
       break;

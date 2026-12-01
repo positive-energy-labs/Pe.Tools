@@ -10,7 +10,7 @@ import { execFile } from "node:child_process";
 import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { Clock, DateTime, Deferred, Effect, Fiber, Layer, Schedule, Schema, Stream } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -732,7 +732,7 @@ effectTest(
         const personal = initial.lanes.find(
           (lane) => lane.engine === "codex" && lane.pays === "personal-key",
         )!;
-        expect(personal.state).toMatchObject({ is: "needs", act: "add-key" });
+        expect(personal.state).toEqual({ is: "needs", why: "key-missing" });
 
         const draft = (text: string) => ({
           draftRevision: crypto.randomUUID(),
@@ -1395,6 +1395,67 @@ const activateFixture = Effect.fn("T3Engine.activateFixture")(function* (
   });
   yield* waitForFixtureLane(engine, entry.instanceId);
 });
+
+effectTest(
+  "pinned fresh refresh reports changed status on the config stream",
+  () =>
+    TestClock.withLive(
+      isolatedEngine((engine, binaryPath, sidecar) =>
+        Effect.gen(function* () {
+          yield* activateFixture(engine, binaryPath);
+          const rpc = yield* connectT3(sidecar);
+          const initial = yield* Deferred.make<void>();
+          const changed = yield* Deferred.make<void>();
+          let frames = 0;
+          const instanceId = fixtureModel.instanceId;
+          yield* rpc.subscribeServerConfig({ workspaceSnapshotsOnDemand: true }).pipe(
+            Stream.runForEach((frame) =>
+              Effect.sync(() => {
+                if (frame.type === "snapshot") Deferred.doneUnsafe(initial, Effect.void);
+                if (frame.type !== "providerStatuses") return;
+                frames++;
+                const auth = frame.payload.providers.find(
+                  (provider) => provider.instanceId === instanceId,
+                )?.auth;
+                if (auth?.status === "unknown") Deferred.doneUnsafe(changed, Effect.void);
+              }),
+            ),
+            Effect.forkScoped,
+          );
+          yield* Deferred.await(initial).pipe(Effect.timeout("10 seconds"));
+          const refresh = () =>
+            rpc["server.refreshProviders"]({
+              instanceId,
+              fresh: true,
+              workspaceSnapshotsOnDemand: true,
+            });
+          const before = frames;
+          const unchanged = yield* refresh();
+          expect(
+            unchanged.providers.find((provider) => provider.instanceId === instanceId)?.auth
+              ?.status,
+          ).toBe("authenticated");
+          yield* Effect.sleep("1 second");
+          const unchangedFrames = frames - before;
+          yield* Effect.tryPromise(() =>
+            writeFile(join(dirname(binaryPath), "fixture-signed-out"), ""),
+          );
+          const response = yield* refresh();
+          const auth = response.providers.find(
+            (provider) => provider.instanceId === instanceId,
+          )?.auth;
+          expect(auth?.status).toBe("unknown");
+          const streamed = yield* Deferred.await(changed).pipe(Effect.timeoutOption("6 seconds"));
+          console.info("Pinned refresh stream", {
+            unchangedFrames,
+            changedFrame: streamed._tag === "Some",
+          });
+          expect(streamed._tag).toBe("Some");
+        }),
+      ),
+    ),
+  60_000,
+);
 
 // Settings persist before the provider registry finishes probing the fixture.
 const waitForFixtureLane = Effect.fn("T3Engine.waitForFixtureLane")(function* (
@@ -2179,7 +2240,7 @@ effectTest(
           const release = engine.observeLanes((reading) => {
             if ("error" in reading) return;
             const state = reading.lanes.find(({ id }) => id === fixtureChoice.lane)?.state;
-            if (state?.is === "needs" && state.act === "check-again")
+            if (state?.is === "needs" && state.why === "quota-exhausted")
               Deferred.doneUnsafe(blocked, Effect.succeed(state));
           });
           yield* Effect.addFinalizer(() => Effect.sync(release));
@@ -2203,7 +2264,7 @@ effectTest(
             }),
           );
           const state = yield* Deferred.await(blocked).pipe(Effect.timeout("15 seconds"));
-          expect(state.what).toContain("Quota exceeded");
+          expect(state.why).toBe("quota-exhausted");
           expect(
             yield* engine.handle.send({
               session: first.value.session,
@@ -2212,7 +2273,11 @@ effectTest(
               context: {},
               attachments: [],
             }),
-          ).toEqual({ ok: false, refusal: "refused", detail: state.what });
+          ).toEqual({
+            ok: false,
+            refusal: "refused",
+            detail: "Quota exceeded. Check your plan and billing details.",
+          });
           expect((yield* engine.readSession(first.value.session)).runs).toHaveLength(1);
           const settings = yield* makeAgentSettingsDoor(engine.settings, () => engine.providers);
           yield* settings.act({ kind: "check-again", instanceId: fixtureChoice.lane });

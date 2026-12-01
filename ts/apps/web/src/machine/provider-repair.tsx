@@ -1,3 +1,4 @@
+import { laneNeed } from "#/host/agent-lanes";
 import { useState } from "react";
 import type { Lane } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
@@ -25,8 +26,9 @@ export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () =
         </Button>
       </span>
     );
-  if (lane.state.is !== "needs") return null;
-  const { act } = lane.state;
+  const need = laneNeed(lane);
+  if (!need) return null;
+  const { act } = need;
   const repair = async () => {
     setBusy(true);
     setError(undefined);

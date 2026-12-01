@@ -1,6 +1,15 @@
 import { Schema } from "effect";
 import { expect, test } from "vite-plus/test";
-import { SessionView } from "../src/pea-session.ts";
+import { Lane, SessionView } from "../src/pea-session.ts";
+
+test("a blocked engine choice accepts a cause and rejects arbitrary diagnostic text", () => {
+  const decode = Schema.decodeUnknownOption(Lane.fields.state, { onExcessProperty: "error" });
+  expect(decode({ is: "needs", why: "unavailable" })._tag).toBe("Some");
+  expect(decode({ is: "needs", why: "unknown text" })._tag).toBe("None");
+  expect(decode({ is: "needs", why: "unavailable", what: "arbitrary engine text" })._tag).toBe(
+    "None",
+  );
+});
 
 test("a chat requires the identity from its stored engine selection", () => {
   const decode = Schema.decodeUnknownOption(SessionView.fields.model);

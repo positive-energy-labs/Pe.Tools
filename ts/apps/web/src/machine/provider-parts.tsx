@@ -1,3 +1,4 @@
+import { laneNeed } from "#/host/agent-lanes";
 import type { Lane } from "@pe/agent-contracts/pea-session";
 import { useState, type FormEvent } from "react";
 import type {
@@ -478,7 +479,7 @@ export function ProviderDetailView({
   onFixGateway: () => void;
 }) {
   const badge = provider.inference ? laneBadge(lane) : { text: "Outside Pea" };
-  const need = lane?.state.is === "needs" ? lane.state : undefined;
+  const need = laneNeed(lane);
   const keyName = lane?.engine === "codex" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
   const [keyEntry, setKeyEntry] = useState(startKeyEntry ?? false);
   return (
@@ -501,7 +502,7 @@ export function ProviderDetailView({
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <FactChip title={need?.what ?? badge.text} tone={badge.tone}>
+          <FactChip title={need?.detail ?? badge.text} tone={badge.tone}>
             {badge.text}
           </FactChip>
           <Switch
@@ -536,7 +537,7 @@ export function ProviderDetailView({
       >
         <div className="flex min-w-0 flex-col gap-1 pt-1">
           {lane ? <p className="m-0 t-small text-ink-2">{lane.label}</p> : null}
-          {need ? <p className="m-0 t-small">{need.what}</p> : null}
+          {need ? <p className="m-0 t-small">{need.detail}</p> : null}
           {need ? (
             <Button
               label={laneActLabel[need.act]}

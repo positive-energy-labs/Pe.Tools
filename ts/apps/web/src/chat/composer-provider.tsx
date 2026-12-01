@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  resolveLaneChoice,
   type Lane,
   type LaneChoice,
   type LaneId,
@@ -41,19 +42,18 @@ export function useComposerModels(
   );
   const choice = status === "ready" ? (draftModel ?? catalog?.default) : undefined;
   const started = session?.model;
-  const current = isNew
+  const stored = isNew
     ? choice
     : started?.lane.kind === "live"
       ? { ...started, lane: started.lane.id }
       : undefined;
-  const lane = lanes.find(({ id }) => id === current?.lane);
-  const selected =
-    lane?.state.is === "ready"
-      ? lane.state.models.find(({ model }) => model === current?.model)
-      : undefined;
+  const lane = lanes.find(({ id }) => id === stored?.lane);
+  const resolved = stored && resolveLaneChoice(lanes, stored);
+  const current = resolved?.choice ?? stored;
+  const selected = resolved?.model;
   return {
     current,
-    defaultModel: isNew && selected ? choice : undefined,
+    defaultModel: isNew ? resolved?.choice : undefined,
     lane,
     selected,
     lanes,
@@ -281,7 +281,7 @@ export function ProviderControl({
         lane || !isNew ? (
           <p className="m-0 px-1 t-small text-ink-2">
             {lane?.label ?? "Engine unavailable"}
-            {lane?.state.is === "needs" ? ` · ${lane.state.what}` : null}
+            {lane?.state.is === "needs" ? ` · ${laneRefusal(lane)}` : null}
           </p>
         ) : null
       }

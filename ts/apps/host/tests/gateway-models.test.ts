@@ -62,18 +62,18 @@ effectTest("offers exact gateway models on the applied endpoint and credential",
       gatewayModelConfig(local, { ...claudeRoute, credential: "subscription" }, reading)
         .customModels,
     ).toEqual([...local.customModels, "claude-opus-5-5", "claude-sonnet-5-5"]);
-    for (const [model, reason] of [
-      ["gpt-5.6-sol", "does not list"],
-      ["locked", "locked"],
-      ["unknown-auth", "sign-in requirement is unknown"],
-      ["unknown-endpoint", "endpoints are unknown"],
-      ["malformed-lock", "lock flag is malformed"],
-      ["wrong-endpoint", "does not list the model for /v1/responses"],
+    for (const model of [
+      "gpt-5.6-sol",
+      "locked",
+      "unknown-auth",
+      "unknown-endpoint",
+      "malformed-lock",
+      "wrong-endpoint",
     ]) {
-      expect(gatewayModelMatch(codexRoute, reading, new Set([model]))).toContain(reason);
+      expect(gatewayModelMatch(codexRoute, reading, new Set([model]))).toBe("gateway-no-model");
     }
-    expect(gatewayModelMatch(codexRoute, undefined, new Set(["gpt-6.2-sol"]))).toContain(
-      "did not answer",
+    expect(gatewayModelMatch(codexRoute, undefined, new Set(["gpt-6.2-sol"]))).toBe(
+      "gateway-unreachable",
     );
   }),
 );

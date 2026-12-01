@@ -186,9 +186,6 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     lanes: [],
     retiredLanes: descriptions,
     diagnosticSecrets: () => diagnosticSecrets,
-    // Personal credentials already in T3's vault are opaque to Pea after a restart.
-    includeEngineDiagnostics: () =>
-      savedPersonal.kind !== "ok" || Object.values(savedPersonal.value).length === 0,
     ...(savedDefault.kind === "ok" ? { defaultChoice: savedDefault.value } : {}),
     saveDefault: (choice) =>
       Effect.try({

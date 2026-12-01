@@ -133,32 +133,18 @@ export function gatewayModelMatch(
   route: GatewayModelRoute,
   reading: GatewayReading | undefined,
   models?: ReadonlySet<string>,
-): ReadonlySet<string> | string {
-  if (!reading) return "The gateway did not answer the model-list request.";
+): ReadonlySet<string> | "gateway-unreachable" | "gateway-no-model" {
+  if (!reading) return "gateway-unreachable";
   const { endpoint, credential } = route;
   const requiresClientAuth = credential !== "gateway-key";
-  const listed = models ? reading.models.filter(({ id }) => models.has(id)) : reading.models;
-  if (!listed.length) return "The gateway does not list the model.";
-  const supported = listed.filter((row) => row.endpoints?.includes(endpoint));
-  if (!supported.length)
-    return listed.some((row) => row.endpoints === undefined)
-      ? "The gateway model's supported endpoints are unknown."
-      : `The gateway does not list the model for ${endpoint}.`;
-  const matching = supported.filter((row) => row.requiresClientAuth === requiresClientAuth);
-  if (!matching.length)
-    return supported.some((row) => row.requiresClientAuth === undefined)
-      ? "The gateway model's sign-in requirement is unknown."
-      : requiresClientAuth
-        ? "The gateway lists no matching model that uses your credentials."
-        : "The gateway lists no matching model that works without signing in.";
-
-  // The observed gateway emits the flag only for locks (202 true, 0 false, 7 omitted
-  // on 2026-11-29). An omitted lock is eligible. Sign-in still requires an explicit value.
-  const unlocked = matching.filter((row) => row.locked === undefined || row.locked === false);
-  if (unlocked.length) return new Set(unlocked.map(({ id }) => id));
-  return matching.some((row) => row.locked === "malformed")
-    ? "The gateway model's lock flag is malformed."
-    : "The gateway has locked the model.";
+  const matching = reading.models.filter(
+    (row) =>
+      (!models || models.has(row.id)) &&
+      row.endpoints?.includes(endpoint) &&
+      row.requiresClientAuth === requiresClientAuth &&
+      (row.locked === undefined || row.locked === false),
+  );
+  return matching.length ? new Set(matching.map(({ id }) => id)) : "gateway-no-model";
 }
 
 // These prefixes identify the engines' own model families. A namespaced gateway id such
