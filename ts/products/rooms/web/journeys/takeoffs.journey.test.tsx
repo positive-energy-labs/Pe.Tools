@@ -189,7 +189,8 @@ test.each([GONE, "Old saved plan name", "123"])(
       expect(
         await screen.findByRole("checkbox", { name: "Select Office zone in L2" }),
       ).toBeTruthy();
-      expect(JSON.parse(j.search().get("views")!)).toEqual([FLOOR]);
+      expect(j.mount.page.read().views).toEqual([FLOOR]);
+      expect(JSON.parse(j.search().get("views")!)).toEqual([gone, FLOOR]);
       expect(screen.queryByText(/Missing plan:/)).toBeNull();
       expect(j.nativeCalls.some(({ input }) => JSON.stringify(input).includes(gone))).toBe(false);
       expect(screen.getByRole("checkbox", { name: "Select Office zone in L2" })).toHaveProperty(
@@ -202,7 +203,7 @@ test.each([GONE, "Old saved plan name", "123"])(
   },
 );
 
-test("Takeoffs: a malformed views field is removed from the address", async () => {
+test("Takeoffs: a malformed views field is excluded from the Page", async () => {
   const { native } = model();
   const j = await journey(
     "takeoffs",
@@ -210,8 +211,8 @@ test("Takeoffs: a malformed views field is removed from the address", async () =
     new URLSearchParams({ views: JSON.stringify("not-a-list") }),
   );
   try {
-    await waitFor(() => expect(j.search().has("views")).toBe(false));
-    expect(j.mount.page.read().views).toEqual([]);
+    await waitFor(() => expect(j.mount.page.read().views).toEqual([]));
+    expect(j.search().get("views")).toBe(JSON.stringify("not-a-list"));
   } finally {
     await j.close();
   }

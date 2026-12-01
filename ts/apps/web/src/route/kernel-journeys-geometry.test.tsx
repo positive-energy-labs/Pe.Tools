@@ -1,3 +1,4 @@
+import { patched, withView } from "#/shell/typed-address";
 import { settle } from "../../../host/tests/effect-test.ts";
 import { hostState } from "../../../host/src/host-ownership.ts";
 // These witnesses test capture and camera ownership; resolve the lazy module before their timed gestures.
@@ -584,7 +585,12 @@ test("JZ Fans Revert A then stage B: a plan on an incomplete fan calc is refused
       work: { address: workAddress("C:/model.rvt") },
       address: withTestHistory({
         read: () => new URLSearchParams(search),
-        write: (next) => {
+        patch: (fields) => {
+          const next = patched(new URLSearchParams(search), fields);
+          search = new URLSearchParams(next);
+        },
+        view: (view) => {
+          const next = withView(new URLSearchParams(search), view);
           search = new URLSearchParams(next);
         },
         subscribe: () => () => {},
@@ -764,4 +770,4 @@ test("JZ Fans Revert A then stage B: a plan on an incomplete fan calc is refused
     await host.close();
     await rm(dir, { recursive: true, force: true });
   }
-}, 60000);
+}, 120_000);

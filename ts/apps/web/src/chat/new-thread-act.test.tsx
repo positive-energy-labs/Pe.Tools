@@ -1,3 +1,4 @@
+import { patched, withView } from "#/shell/typed-address";
 // @vitest-environment jsdom
 /**
  * New thread, a link in Threads' head slot that reveals Chat, through the route chrome that turns
@@ -88,7 +89,12 @@ async function mount() {
   const address = dockChatAddress(
     withTestHistory({
       read: () => search,
-      write: (next) => {
+      patch: (fields) => {
+        const next = patched(search, fields);
+        search = next;
+      },
+      view: (view) => {
+        const next = withView(search, view);
         search = next;
       },
       subscribe: () => () => {},

@@ -174,10 +174,12 @@ test.each(products)(
     );
     expect(extra().getAttribute("aria-description")).toBe(product.message);
     expect(screen.getByText(new RegExp(`/ ${product.limit} open`))).toBeTruthy();
-    const over = address.read();
-    over.set(product.field, JSON.stringify({ kind: "ids", ids }));
-    act(() => address.write(over, "push"));
-    await waitFor(() => expect(address.read().toString()).toBe(search));
+    const over = JSON.stringify({ kind: "ids", ids });
+    act(() => address.patch({ [product.field]: over }));
+    await waitFor(() =>
+      expect(mount.page.read()[product.field]).toEqual({ kind: "ids", ids: batch }),
+    );
+    expect(address.read().get(product.field)).toBe(over);
     expect(mount.value()).toBe(ready);
     expect(acquire).not.toHaveBeenCalled();
     expect(walk?.mock.calls.length ?? 0).toBe(0);
@@ -197,8 +199,10 @@ test.each(
   async ({ product, choice }) => {
     const { mount, address, acquire, ids } = await arrive(product, product.limit + 1, choice);
     const expected = { kind: "ids", ids: ids.slice(0, product.limit) };
-    await waitFor(() => expect(address.read().get(product.field)).toBe(JSON.stringify(expected)));
-    expect(mount.page.read()[product.field]).toEqual(expected);
+    await waitFor(() => expect(mount.page.read()[product.field]).toEqual(expected));
+    expect(address.read().get(product.field)).toBe(
+      JSON.stringify({ kind: "ids", ids, active: ids.at(-1) }),
+    );
     const readSelections = acquire.mock.calls.map(
       ([, args]) => z.record(z.string(), z.unknown()).parse(args)[product.field],
     );
@@ -213,7 +217,7 @@ test.each(
     const value = { kind: "ids", ids };
     const intent = mount.attention.read({ [product.field]: JSON.stringify(value) });
     act(() => {
-      mount.move(intent, "push");
+      mount.move(intent);
     });
     expect(mount.attention.write(intent)[product.field]).toBe(JSON.stringify(expected));
     expect(mount.page.read()[product.field]).toEqual(expected);

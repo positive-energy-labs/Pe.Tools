@@ -1,3 +1,4 @@
+import { patched, withView } from "#/shell/typed-address";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -545,7 +546,12 @@ async function journey(recorded: Parameters<typeof fixture>[1] = {}) {
     work: { address: path },
     address: withTestHistory({
       read: () => new URLSearchParams(search),
-      write: (next: URLSearchParams) => {
+      patch: (fields) => {
+        const next = patched(new URLSearchParams(search), fields);
+        search = new URLSearchParams(next);
+      },
+      view: (view) => {
+        const next = withView(new URLSearchParams(search), view);
         search = new URLSearchParams(next);
       },
       subscribe: () => () => {},

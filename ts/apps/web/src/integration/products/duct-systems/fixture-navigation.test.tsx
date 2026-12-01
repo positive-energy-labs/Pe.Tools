@@ -1,3 +1,4 @@
+import { patched, withView } from "#/shell/typed-address";
 // @vitest-environment jsdom
 import { fixtureDocumentKey } from "../../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
@@ -55,8 +56,13 @@ async function arrive(href: string) {
       work: { address: null },
       address: withTestHistory({
         read: () => url.searchParams,
-        write: (search) => {
-          url.search = search.toString();
+        patch: (fields) => {
+          const next = patched(url.searchParams, fields);
+          url.search = next.toString();
+        },
+        view: (view) => {
+          const next = withView(url.searchParams, view);
+          url.search = next.toString();
         },
         subscribe: () => () => {},
       }),

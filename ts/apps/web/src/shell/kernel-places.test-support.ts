@@ -1,4 +1,4 @@
-import type { PlaceAct, ThreadTab } from "@pe/agent-contracts";
+import type { PlaceAct, Place } from "@pe/agent-contracts";
 import type { peClient } from "#/host/pe-client";
 import { shellReadings, type Readings } from "#/host/resource-stream";
 import { createShellKernel } from "#/shell/kernel";
@@ -10,7 +10,8 @@ import {
 } from "../../../../packages/agent-contracts/src/shell-state.ts";
 
 export function hostList() {
-  let tabs: ThreadTab[] = [];
+  let documents: readonly string[] = [];
+  let tabs: readonly Place[] = [];
   let sequence = 0;
   let threadRevision = 0;
   let threadIds = ["T", "U"];
@@ -35,7 +36,7 @@ export function hostList() {
           kind: "success",
           value:
             domain === "Places"
-              ? { places: tabs, fields: {} }
+              ? { places: tabs }
               : domain === "Threads"
                 ? { directory: threadIds.map((id) => ({ id })) }
                 : null,
@@ -49,9 +50,9 @@ export function hostList() {
   const client = {
     call: async (door: string, input: any) => {
       if (door !== "places.put") throw Error(door);
-      const result = applyPlaceIntent(tabs, input.body);
+      const result = applyPlaceIntent(tabs, input.body, [], documents);
       if (result.kind === "refused") return result;
-      const { tabs: next, ...receipt } = result;
+      const { places: next, ...receipt } = result;
       if (next !== tabs) {
         tabs = next;
         sequence++;
@@ -76,10 +77,13 @@ export function hostList() {
     readings: shellReadings(stream),
     sendPlace: (body: PlaceAct) => client.call("places.put", { body }),
     read: () => tabs,
-    seed: (next: ThreadTab[]) => {
+    seed: (next: Place[]) => {
       tabs = next;
       sequence++;
       emit();
+    },
+    seedDocuments(keys: readonly string[]) {
+      documents = keys;
     },
     seedThreads(ids: string[]) {
       threadIds = ids;
@@ -90,7 +94,7 @@ export function hostList() {
 }
 export const host = hostList();
 export const shellTestPorts = { readings: host.readings, sendPlace: host.sendPlace };
-export async function seedPlaces(tabs: ThreadTab[]) {
+export async function seedPlaces(tabs: Place[]) {
   host.seed(tabs);
   await Promise.resolve();
 }

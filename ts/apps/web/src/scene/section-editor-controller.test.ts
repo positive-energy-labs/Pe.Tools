@@ -30,7 +30,7 @@ test("P3-C 100 motion samples write no Page; release makes exactly one named com
   expect(commit).not.toHaveBeenCalled();
   controller.release();
   controller.release();
-  expect(commit.mock.calls).toEqual([[plane(101), "named"]]);
+  expect(commit.mock.calls).toEqual([[plane(101)]]);
 });
 test("P3-C cancel, lost pointer, unchanged and invalid release make no Page entry", () => {
   const { controller, commit } = fixture();

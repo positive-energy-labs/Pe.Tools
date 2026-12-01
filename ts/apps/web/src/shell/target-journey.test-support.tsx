@@ -1,3 +1,4 @@
+import { openerOf } from "@pe/agent-contracts";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -24,7 +25,6 @@ import { registerBuiltinContributions } from "./builtin-contributions";
 
 registerBuiltinContributions();
 import {
-  RestoreShellPage,
   RetainedRoutes,
   ShellKernelRoot,
   ShellNavigation,
@@ -161,6 +161,7 @@ export async function targetJourney(
   peReadings.subscribe = () => () => {};
   world.atoms.set(readingAtom({ kind: "inventory" }, peReadings), "inventory");
   world.atoms.set(readingAtom({ kind: "machine" }, peReadings), "machine");
+  const placeHost = hostList();
   /** The census: which documents the one Revit holds open now. */
   const open = (docs: JourneyDoc[], updateMachine = true) => {
     const rows = docs.map((doc, index) => ({
@@ -172,6 +173,7 @@ export async function targetJourney(
       isActive: index === 0,
       isFamilyDocument: false,
     }));
+    placeHost.seedDocuments(rows.map(({ key }) => key));
     world.inventory = {
       state: "ready",
       observation: {
@@ -187,25 +189,35 @@ export async function targetJourney(
   };
   open(start.open);
   if (start.machinePending) world.machine = { state: "absent" };
-  const placeHost = hostList();
   if (start.remembered)
     placeHost.seed([
       {
         id: "00000000-0000-4000-8000-000000000001",
         route,
         at: "2026-11-23T00:00:00Z",
-        link: `/${route}?${start.remembered}`,
+        ...openerOf(start.remembered),
       },
     ]);
   const path = `/${route}`;
+  const managed = Boolean(start.navigation || start.browserHistory || start.sentence);
   const Tool = () => <TypedShell module={module} fingerprint={routeRegistry[route]!.fingerprint} />;
   let navigation: ReturnType<typeof useShellNavigation> = null;
   const Probe = () => {
     navigation = useShellNavigation();
-    return null;
+    if (!managed) return null;
+    return (
+      <RetainedRoutes
+        route={navigation?.route ?? null}
+        active={navigation?.active ?? null}
+        opening={navigation?.opening ?? false}
+        tabs={navigation?.tabs ?? []}
+        ready={navigation?.ready ?? false}
+        renderRoute={(body) => body}
+      />
+    );
   };
   const Navigation = ({ children }: { children: ReactNode }) =>
-    start.navigation || start.sentence ? (
+    managed || start.sentence ? (
       <ShellNavigation>
         <Probe />
         {children}
@@ -216,25 +228,16 @@ export async function targetJourney(
   const root = createRootRoute({
     component: () => (
       <ShellKernelRoot readings={placeHost.readings} sendPlace={placeHost.sendPlace}>
-        <RestoreShellPage />
         <Navigation>
-          {start.browserHistory ? (
-            <RetainedRoutes
-              route={route}
-              active={null}
-              tabs={[]}
-              ready
-              renderRoute={(body) => body}
-            />
-          ) : start.sentence ? (
+          {start.sentence ? (
             <TooltipProvider>
               <ShellLineScope compact={false}>
                 <SentenceLine />
-                <Tool />
+                {!managed && <Tool />}
               </ShellLineScope>
             </TooltipProvider>
           ) : (
-            <Tool />
+            !managed && <Tool />
           )}
         </Navigation>
       </ShellKernelRoot>
@@ -249,10 +252,10 @@ export async function targetJourney(
         initialEntries: [...(start.before ?? []), start.search, ...(start.after ?? [])].map(href),
       });
   for (const _ of start.after ?? []) history.back();
-  const routeTree = start.browserHistory
+  const routeTree = managed
     ? root.addChildren([createRoute({ getParentRoute: () => root, path, component: Tool })])
     : root;
-  const router = createRouter({ routeTree, history, ...(start.browserHistory ? searchCodec : {}) });
+  const router = createRouter({ routeTree, history, ...searchCodec });
   if (!start.browserHistory) await router.load();
   const renderShell = () =>
     render(
@@ -262,14 +265,22 @@ export async function targetJourney(
       { wrapper: StandaloneBand },
     );
   let shell = renderShell();
-  const mount = () => world.mounts.at(-1) as TypedMount | undefined;
+  const mount = () =>
+    (world.mounts as TypedMount[]).findLast((entry) => entry.available()) ??
+    (world.mounts.at(-1) as TypedMount | undefined);
   let started = false;
   return {
     hosts,
     /** Whether the last `bound` had to start Work: false means saved Work was already there. */
     started: () => started,
     mount,
-    search: () => new URLSearchParams(history.location.search),
+    search: () => {
+      const id = navigation?.active?.id;
+      return id && managed
+        ? navigation!.address(id).read()
+        : new URLSearchParams(history.location.search);
+    },
+    routerSearch: () => new URLSearchParams(history.location.search),
     async mounted(doc: JourneyDoc) {
       await waitFor(
         () =>
@@ -384,7 +395,6 @@ const paths: Record<
   string,
   {
     open: JourneyDoc[];
-    pinned?: false;
     navigation?: true;
     /** `to` is named by its Address while no Revit holds it open: nothing binds, and nothing is kept. */
     closed?: true;
@@ -423,10 +433,14 @@ const paths: Record<
   },
   "a new sole document": {
     open: ["chadds"],
-    pinned: false,
     from: "chadds",
     to: "snowdon",
-    change: (j) => j.open(["snowdon"]),
+    async change(j) {
+      await j.open(["snowdon"]);
+      expect(j.search().get("target")).toBe(pin("chadds"));
+      await j.retarget("snowdon");
+    },
+    navigation: true,
   },
   "a closed document's Address": {
     open: ["chadds"],
@@ -441,7 +455,7 @@ const paths: Record<
 
 /** One mounted journey per path: the new target holds nothing of the old one, and can be used. */
 export async function targetChange(product: TargetProduct, path: keyof typeof paths) {
-  const { open, pinned, navigation, closed, from, to, change } = paths[path]!;
+  const { open, navigation, closed, from, to, change } = paths[path]!;
   const fields = [
     ...Object.entries(product.module.spec.fields)
       .filter(([, field]) => field.target)
@@ -452,7 +466,7 @@ export async function targetChange(product: TargetProduct, path: keyof typeof pa
     open,
     navigation,
     sentence: path === "the picker",
-    search: new URLSearchParams(pinned === false ? {} : { target: pin(from) }),
+    search: new URLSearchParams({ target: pin(from) }),
   });
   try {
     await j.bound(from);
@@ -531,7 +545,7 @@ export async function backRestores(product: TargetProduct) {
     await j.bound("chadds");
     await product.use("chadds", j);
     const chadds = j.search().toString();
-    await j.pick("snowdon");
+    await j.go(new URLSearchParams({ target: pin("snowdon") }));
     await j.bound("snowdon");
     await product.use("snowdon", j);
     const snowdon = j.search().toString();

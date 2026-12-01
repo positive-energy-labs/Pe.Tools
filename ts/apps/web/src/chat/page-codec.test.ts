@@ -1,3 +1,4 @@
+import { patched, withView } from "#/shell/typed-address";
 // @vitest-environment jsdom
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { expect, test } from "vite-plus/test";
@@ -12,7 +13,12 @@ function mounted(search = new URLSearchParams()) {
       admission: testAdmission,
       address: withTestHistory({
         read: () => new URLSearchParams(search),
-        write: (next) => {
+        patch: (fields) => {
+          const next = patched(new URLSearchParams(search), fields);
+          search = new URLSearchParams(next);
+        },
+        view: (view) => {
+          const next = withView(new URLSearchParams(search), view);
           search = new URLSearchParams(next);
         },
         subscribe: () => () => {},

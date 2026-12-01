@@ -811,7 +811,15 @@ export function mountTypedRoute(
       const next = addressPage.fit(requested);
       const { corrections } = next;
       if (fitted !== patch && subjectSpec?.limit) subjectNotice = subjectSpec.limit.message;
-      if (canonicalRouteInput(requested) === canonicalRouteInput(page) && !corrections.size) {
+      const stored = addressPage.read();
+      // A roster can display a corrected value while the Place still holds the original choice.
+      if (
+        canonicalRouteInput(requested) === canonicalRouteInput(page) &&
+        !corrections.size &&
+        Object.entries(fitted).every(
+          ([key, value]) => canonicalRouteInput(stored[key]) === canonicalRouteInput(value),
+        )
+      ) {
         if (fitted !== patch) notify();
         return { kind: "accepted", changed: false } as const;
       }
@@ -1656,12 +1664,16 @@ export function mountTypedRoute(
       },
       available: () => !disposed && input.custody.current(),
       targetFieldsPending: () => projection.pending,
-      /** The URL write is flushed: the address alone, without Place memory, decodes to this Page
-       *  (slice 6.1, `data-url-settled`); a reload reads only the address. */
-      urlCurrent: () =>
-        typeof actionable() !== "string" &&
-        !addressPage.malformed(input.address.read()).length &&
-        canonicalRouteInput(addressPage.read()) === canonicalRouteInput(page),
+      /** The held fields project to this Page once its roster and pending write settle. */
+      urlCurrent: () => {
+        if (typeof actionable() === "string" || addressPage.malformed(input.address.read()).length)
+          return false;
+        const stored = addressPage.fit(addressPage.read());
+        return (
+          !stored.pending &&
+          canonicalRouteInput(fitPage(stored.requested, limitRoster)) === canonicalRouteInput(page)
+        );
+      },
       target: () => input.target,
       revision: () => revision,
       work: () => gate.read()?.work ?? null,

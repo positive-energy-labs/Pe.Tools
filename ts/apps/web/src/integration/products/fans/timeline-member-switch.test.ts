@@ -86,7 +86,8 @@ test.each(["answer", "refuse"] as const)(
             new URLSearchParams({
               member: JSON.stringify({ kind: "ids", ids: [podMemberCode(a)] }),
             }),
-          write() {},
+          patch() {},
+          view() {},
           subscribe: () => () => {},
         }),
         fixture: null,

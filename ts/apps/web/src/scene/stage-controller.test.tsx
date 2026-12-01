@@ -111,7 +111,7 @@ it("sibling send preserves picture and focus; projection controls and history re
   fireEvent.click(parallel);
   const next = { ...pose, projection: "parallel" as const };
   expect(orbit.read()).toEqual(next);
-  expect(publish).toHaveBeenCalledExactlyOnceWith({ viewport: next }, { history: "push" });
+  expect(publish).toHaveBeenCalledExactlyOnceWith({ viewport: next });
   expect(parallel.getAttribute("aria-pressed")).toBe("true");
   act(() => orbit.restore(viewportCodec.decode(viewportCodec.encode(pose)) as typeof pose));
   expect(parallel.getAttribute("aria-pressed")).toBe("false");

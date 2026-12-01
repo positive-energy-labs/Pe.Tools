@@ -11,7 +11,7 @@ import { module as chat } from "../chat/route";
 import { module as pods } from "../pods/route";
 import { module as settings } from "../settings/route";
 
-const fields = { stage: field(z.enum(["closed", "open"]), "closed", "stage", "push") };
+const fields = { stage: field(z.enum(["closed", "open"]), "closed", "stage") };
 function typeWitness() {
   // @ts-expect-error the value must belong to this field's enum
   when(fields, "stage", "nope");
