@@ -27,9 +27,12 @@ const SettingsUpdate = Schema.Struct({
   patch: Schema.Record(Schema.String, Schema.Json),
   providerInstanceMutation: Schema.optionalKey(Schema.Json),
 });
-class T3SettingsFailure extends Schema.TaggedError<T3SettingsFailure>()("T3SettingsFailure", {
-  operation: Schema.Literals(["get", "update"]),
-}) {}
+export class T3SettingsFailure extends Schema.TaggedError<T3SettingsFailure>()(
+  "T3SettingsFailure",
+  {
+    operation: Schema.Literals(["get", "update"]),
+  },
+) {}
 const rpcs = RpcGroup.make(
   ...providerRpcs,
   Rpc.make("orchestration.subscribeShell", {

@@ -1,41 +1,60 @@
 import { createHash } from "node:crypto";
-import { join } from "node:path";
-import { NodeServices } from "@effect/platform-node";
-import { DateTime, Deferred, Effect, Schema, Stream } from "effect";
-import { TestClock } from "effect/testing";
-import { expect, vi } from "vite-plus/test";
-import { SessionRef, type AgentModels } from "@pe/agent-contracts/pea-session";
-import {
-  openEngineOnSidecar,
-  type EngineOptions,
-  type SessionEngine,
-} from "../src/engine/engine.ts";
-import { makeGatewayModelReader, type GatewayModelRoute } from "../src/engine/gateway-models.ts";
+import { DateTime, Deferred, Effect, Fiber, Queue, Schema, Stream } from "effect";
+import { expect, vi, type Mock } from "vite-plus/test";
+import { SessionRef, type Lane, type Lanes } from "@pe/agent-contracts/pea-session";
+import { openEngineOnSidecar, type SessionEngine } from "../src/engine/engine.ts";
+import { makeGatewayModelReader, type GatewayReading } from "../src/engine/gateway-models.ts";
 import * as Rpc from "../src/engine/rpc.ts";
-import type { ModelSelection, Projection } from "../src/engine/wire.ts";
-import * as Engine from "../src/engine/engine.ts";
-import * as GatewayModels from "../src/engine/gateway-models.ts";
-import * as Production from "../src/engine/production.ts";
-import * as ProviderHomes from "../src/t3-provider-homes.ts";
-import { startHostEngine } from "../src/engine/background.ts";
-import { hostState } from "../src/host-ownership.ts";
-import { RunRegistry } from "../src/run-registry.ts";
+import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
+import { laneRoute, type AppliedLanes } from "../src/engine/lanes.ts";
+import type { ModelSelection, Projection, Providers } from "../src/engine/wire.ts";
 import { effectTest } from "./effect-test.ts";
+
+const gateway = "https://gateway.test";
+const directCodex = laneRoute("codex", { gateway: "", credential: "subscription" });
+const gatewayCodex = laneRoute("codex", { gateway, credential: "gateway-key" });
+const directClaude = laneRoute("claude", { gateway: "", credential: "subscription" });
+const choice = (
+  { instanceId: _id, ...selection }: typeof ModelSelection.Type,
+  throughGateway = true,
+) => ({ ...selection, lane: (throughGateway ? gatewayCodex : directCodex).lane.id });
+const codex = (value: Lanes) => value.lanes.find(({ engine }) => engine === "codex")!;
+const modelsOf = ({ state }: Lane) => (state.is === "ready" ? state.models : []);
 
 const workspaceRoot = "fixture-world";
 const session = SessionRef.make("saved-thread");
-const original = { instanceId: "codex", model: "gpt-5.6-sol" };
-const replacement = { instanceId: "codex", model: "gpt-6.2-sol" };
+const original = { instanceId: directCodex.instanceId, model: "gpt-5.6-sol" };
+const replacement = { instanceId: directCodex.instanceId, model: "gpt-6.2-sol" };
 const updatedAt = DateTime.makeUnsafe(0);
 const threadMissing = Effect.fail({
   cause: { name: "ProjectionStoreThreadNotFoundError" },
 });
 
 const engineFixture = (
-  gatewayCatalog?: EngineOptions["gatewayCatalog"],
+  gatewayCatalog?: { read: Effect.Effect<GatewayReading | undefined> },
   saved: typeof ModelSelection.Type | null = original,
+  fixtureProviders?: readonly (typeof import("../src/engine/wire.ts").Providers.Type)[number][],
+  selectedRoutes?: AppliedLanes,
+  defaultChoice?: Lanes["default"],
+  readReports?: Stream.Stream<typeof Providers.Type>,
+  refresh?: {
+    (
+      input: Parameters<
+        Effect.Success<ReturnType<typeof Rpc.connectT3>>["server.refreshProviders"]
+      >[0],
+    ): Effect.Effect<{ providers: typeof Providers.Type }>;
+  },
+  createProject?: Mock,
 ) =>
   Effect.gen(function* () {
+    const reading = gatewayCatalog ? yield* gatewayCatalog.read : undefined;
+    const configured = selectedRoutes ?? [
+      gatewayCatalog ? gatewayCodex : directCodex,
+      directClaude,
+    ];
+    const lanes = configured.map((lane) => (lane.gatewayRoute ? { ...lane, reading } : lane));
+    const codexId =
+      lanes.find(({ lane }) => lane.engine === "codex")?.instanceId ?? directCodex.instanceId;
     const project = {
       id: "fixture-project",
       workspaceRoot,
@@ -46,7 +65,7 @@ const engineFixture = (
       thread: {
         id: session,
         title: "Saved thread",
-        modelSelection: original,
+        modelSelection: { ...original, instanceId: codexId },
         updatedAt,
         archivedAt: null,
         lineage: { rootThreadId: session, parentThreadId: null, relationshipToParent: null },
@@ -68,7 +87,7 @@ const engineFixture = (
     const unusedStream = () => {
       throw new Error("Unexpected T3 stream");
     };
-    const dispatch = vi.fn(unused);
+    const dispatch = vi.fn().mockImplementation(unused);
     const get = vi.fn();
     get.mockImplementation(({ threadId }: { threadId: string }) =>
       threadId === session ? Effect.succeed(projection) : threadMissing,
@@ -79,9 +98,9 @@ const engineFixture = (
       return Effect.succeed({ threadId, projection });
     });
     const config = {
-      providers: [
+      providers: fixtureProviders ?? [
         {
-          instanceId: "codex",
+          instanceId: codexId,
           enabled: true,
           models: [original, replacement].map(({ model }) => ({
             slug: model,
@@ -104,25 +123,48 @@ const engineFixture = (
         },
       ],
     };
+    const thread = vi.fn(
+      (): ReturnType<
+        Effect.Success<ReturnType<typeof Rpc.connectT3>>["orchestration.subscribeThread"]
+      > => Stream.never,
+    );
     const fake: Effect.Success<ReturnType<typeof Rpc.connectT3>> = {
       "orchestration.subscribeShell": () =>
         Stream.make({
           kind: "snapshot" as const,
-          snapshot: { snapshotSequence: 1, threads: [], archivedThreads: [], projects: [project] },
+          snapshot: {
+            snapshotSequence: 1,
+            threads: [],
+            archivedThreads: [],
+            projects: createProject ? [] : [project],
+          },
         }).pipe(Stream.concat(Stream.never)),
-      "orchestration.subscribeThread": unusedStream,
+      "orchestration.subscribeThread": thread,
       "orchestration.getArchivedShellSnapshot": () =>
         Effect.succeed({ snapshotSequence: 1, threads: [] }),
       "orchestration.getThreadProjection": get,
       "orchestration.dispatchCommand": dispatch,
       "orchestration.launchThread": launch,
-      "projects.mutate": unused,
+      "projects.mutate": createProject ?? unused,
       "attachments.createUploadUrl": unused,
       "attachments.delete": unused,
       "server.getSettings": unused,
-      "server.refreshProviders": unused,
+      "server.refreshProviders": (refresh ?? unused) as Effect.Success<
+        ReturnType<typeof Rpc.connectT3>
+      >["server.refreshProviders"],
       subscribeServerConfig: () =>
-        Stream.make({ type: "snapshot" as const, config }).pipe(Stream.concat(Stream.never)),
+        Stream.make({ type: "snapshot" as const, config }).pipe(
+          Stream.concat(
+            readReports
+              ? readReports.pipe(
+                  Stream.map((providers) => ({
+                    type: "providerStatuses" as const,
+                    payload: { providers },
+                  })),
+                )
+              : Stream.never,
+          ),
+        ),
       "server.updateSettings": unused,
       "server.getConfig": unused,
       "server.updateProvider": unused,
@@ -141,16 +183,21 @@ const engineFixture = (
     const connection = vi.spyOn(Rpc, "connectT3").mockReturnValueOnce(Effect.succeed(fake));
     yield* Effect.addFinalizer(() => Effect.sync(() => connection.mockRestore()));
     const engine = yield* openEngineOnSidecar(
-      { baseDir: "", workspaceRoot, ...(gatewayCatalog ? { gatewayCatalog } : {}) },
-      { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined },
+      {
+        baseDir: "",
+        workspaceRoot,
+        lanes,
+        ...(defaultChoice
+          ? { defaultChoice }
+          : saved
+            ? { defaultChoice: choice(saved, Boolean(gatewayCatalog)) }
+            : {}),
+      },
+      { origin: "http://127.0.0.1", bearer: "fixture-sidecar-access", pid: undefined },
     );
-    return { engine, dispatch, get, launch, projection };
+    return { engine, dispatch, get, launch, projection, thread };
   });
 
-const gateway = "https://gateway.test";
-const routes = new Map<string, GatewayModelRoute>([
-  ["codex", { endpoint: "/v1/responses", credential: "gateway-key" }],
-]);
 const storeRows = (models: readonly string[]) =>
   Response.json({
     data: models.map((id) => ({
@@ -163,9 +210,10 @@ const storeRows = (models: readonly string[]) =>
 const firstCatalog = (engine: SessionEngine) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const catalog = yield* Deferred.make<AgentModels>();
-      const release = engine.observeModels((next) => {
-        if (!("error" in next)) Deferred.doneUnsafe(catalog, Effect.succeed(next));
+      const catalog = yield* Deferred.make<Lanes>();
+      const release = engine.observeLanes((next) => {
+        if (!("error" in next) && codex(next).state.is !== "checking")
+          Deferred.doneUnsafe(catalog, Effect.succeed(next));
       });
       yield* Effect.addFinalizer(() => Effect.sync(release));
       return yield* Deferred.await(catalog);
@@ -179,14 +227,23 @@ effectTest("publishes and sends the first gateway model and refuses a stale stor
       .mockImplementation(async () => storeRows([replacement.model]));
     yield* Effect.addFinalizer(() => Effect.sync(() => fetch.mockRestore()));
     const read = yield* makeGatewayModelReader();
-    const applied = { routes, read: read(gateway) };
+    const applied = { read: read(gateway) };
     const stale = yield* engineFixture(applied);
-    expect((yield* firstCatalog(stale.engine)).defaultModel).toBeUndefined();
+    expect((yield* firstCatalog(stale.engine)).default).toEqual(choice(replacement));
     const { engine, dispatch, launch } = yield* engineFixture(applied, null);
-    expect(yield* firstCatalog(engine)).toEqual({
-      defaultModel: replacement,
-      models: [{ ...replacement, provider: "Codex", label: replacement.model, enabled: true }],
-    });
+    const first = yield* firstCatalog(engine);
+    expect(first.default).toEqual(choice(replacement));
+    const retiredDefault = yield* engineFixture(
+      applied,
+      null,
+      undefined,
+      undefined,
+      choice(original, false),
+    );
+    expect((yield* firstCatalog(retiredDefault.engine)).default).toEqual(choice(replacement));
+    expect(modelsOf(codex(first))).toEqual([
+      { model: replacement.model, label: replacement.model },
+    ]);
     const draft = {
       draftRevision: "first",
       text: "Hello",
@@ -196,14 +253,18 @@ effectTest("publishes and sends the first gateway model and refuses a stale stor
     expect(yield* engine.handle.send({ ...draft, session })).toEqual({
       ok: false,
       refusal: "refused",
-      detail: "gpt-5.6-sol is unavailable. The gateway does not list the model.",
+      detail: "This model or its options are no longer offered.",
     });
     expect(dispatch).not.toHaveBeenCalled();
     expect(launch).not.toHaveBeenCalled();
 
-    expect(yield* engine.handle.send({ ...draft, model: replacement })).toMatchObject({ ok: true });
+    expect(yield* engine.handle.send({ ...draft, model: choice(replacement) })).toMatchObject({
+      ok: true,
+    });
     expect(launch).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ modelSelection: replacement }),
+      expect.objectContaining({
+        modelSelection: { ...replacement, instanceId: gatewayCodex.instanceId },
+      }),
     );
   }),
 );
@@ -215,23 +276,16 @@ effectTest("no applied gateway publishes the saved choice and launches the reque
     });
     yield* Effect.addFinalizer(() => Effect.sync(() => fetch.mockRestore()));
     const { engine, launch } = yield* engineFixture();
-    expect(JSON.stringify(yield* firstCatalog(engine))).toBe(
-      JSON.stringify({
-        models: [original, replacement].map((model) => ({
-          instanceId: model.instanceId,
-          provider: "Codex",
-          model: model.model,
-          label: model.model,
-          enabled: true,
-        })),
-        defaultModel: original,
-      }),
+    const first = yield* firstCatalog(engine);
+    expect(first.default).toEqual(choice(original, false));
+    expect(modelsOf(codex(first))).toEqual(
+      [original, replacement].map(({ model }) => ({ model, label: model })),
     );
     expect(
       yield* engine.handle.send({
         text: "Hello",
         draftRevision: "direct",
-        model: original,
+        model: choice(original, false),
         attachments: [],
         context: {},
       }),
@@ -243,44 +297,184 @@ effectTest("no applied gateway publishes the saved choice and launches the reque
   }),
 );
 
-effectTest("an active model observer sees gateway changes without a T3 catalog frame", () =>
-  Effect.gen(function* () {
-    let rows = [replacement.model];
-    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => storeRows(rows));
-    yield* Effect.addFinalizer(() => Effect.sync(() => fetch.mockRestore()));
-    const read = yield* makeGatewayModelReader();
-    const { engine } = yield* engineFixture({ routes, read: read(gateway) }, null);
-    const first = yield* Deferred.make<AgentModels>();
-    const updated = yield* Deferred.make<AgentModels>();
-    const unavailable = yield* Deferred.make<AgentModels>();
-    const release = engine.observeModels((next) => {
-      if ("error" in next) return;
-      if (next.defaultModel?.model === replacement.model)
-        Deferred.doneUnsafe(first, Effect.succeed(next));
-      if (next.defaultModel?.model === original.model)
-        Deferred.doneUnsafe(updated, Effect.succeed(next));
-      if (!next.models.length) Deferred.doneUnsafe(unavailable, Effect.succeed(next));
-    });
-    yield* Effect.addFinalizer(() => Effect.sync(release));
-    expect((yield* Deferred.await(first)).models.map(({ model }) => model)).toEqual([
-      replacement.model,
-    ]);
-    rows = [original.model];
-    yield* TestClock.adjust("55 seconds");
-    expect(fetch).toHaveBeenCalledTimes(1);
-    yield* TestClock.adjust("10 seconds");
-    expect((yield* Deferred.await(updated)).models.map(({ model }) => model)).toEqual([
-      original.model,
-    ]);
-    expect(fetch).toHaveBeenCalledTimes(2);
+effectTest(
+  "replacing the lane, editing Settings, and a changed engine report clear prior send outcomes",
+  () =>
+    Effect.gen(function* () {
+      const provider = {
+        instanceId: directCodex.instanceId,
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [{ slug: original.model, name: "Fixture" }],
+      };
+      const updates = yield* Queue.unbounded<typeof Providers.Type>();
+      const { engine, launch, projection, thread } = yield* engineFixture(
+        undefined,
+        original,
+        [provider],
+        undefined,
+        undefined,
+        Stream.fromQueue(updates),
+      );
+      const waitState = (check: (state: Lane["state"]) => boolean) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const done = yield* Deferred.make<void>();
+            const stop = engine.observeLanes((reading) => {
+              if (!("error" in reading) && check(codex(reading).state))
+                Deferred.doneUnsafe(done, Effect.void);
+            });
+            yield* Effect.addFinalizer(() => Effect.sync(stop));
+            yield* Deferred.await(done);
+          }),
+        );
 
-    fetch.mockImplementation(async () => new Response(null, { status: 503 }));
-    yield* TestClock.adjust("1 minute");
-    expect(yield* Deferred.isDone(unavailable)).toBe(false);
-    yield* TestClock.adjust("20 seconds");
-    expect(yield* Deferred.await(unavailable)).toEqual({ models: [] });
-    const reasons = yield* engine.gatewayModelReasons?.() ?? Effect.succeed(undefined);
-    expect(reasons?.get("codex")).toBe("The gateway did not answer the model-list request.");
+      // `hidden` is the shape recorded in the 0.7.34 field export: the Claude program states the
+      // reason in an assistant frame, then T3's terminal error replaces it with a generic one.
+      const send = (revision: string, failed: boolean, hidden = false) =>
+        Effect.gen(function* () {
+          thread.mockImplementation(() => {
+            const [{ initialMessage }] = launch.mock.lastCall as [
+              { initialMessage: { messageId: string } },
+            ];
+            return Stream.make({
+              kind: "snapshot",
+              snapshotSequence: 2,
+              projection: {
+                ...projection,
+                runs: [
+                  {
+                    id: revision,
+                    ordinal: 1,
+                    userMessageId: initialMessage.messageId,
+                    status: failed ? "failed" : "completed",
+                    startedAt: updatedAt,
+                    completedAt: updatedAt,
+                    providerThreadId: null,
+                    activeAttemptId: null,
+                    rootNodeId: null,
+                  },
+                ],
+                turnItems: failed
+                  ? [
+                      ...(hidden
+                        ? [
+                            {
+                              id: "reason",
+                              ordinal: 1,
+                              threadId: session,
+                              runId: revision,
+                              type: "assistant_message",
+                              status: "completed" as const,
+                              title: null,
+                              nativeItemRef: null,
+                              text: "Credit balance is too low",
+                            },
+                          ]
+                        : []),
+                      {
+                        id: "fail",
+                        ordinal: 2,
+                        threadId: session,
+                        runId: revision,
+                        type: "error",
+                        status: "failed" as const,
+                        title: null,
+                        nativeItemRef: null,
+                        failure: hidden
+                          ? {
+                              class: "provider_error",
+                              code: "api_error_400",
+                              message: "Claude gave up after repeated API errors.",
+                              retryable: null,
+                            }
+                          : { code: "api_error_402", message: "Credit balance is too low" },
+                      },
+                    ]
+                  : [],
+              },
+            }).pipe(Stream.concat(Stream.never));
+          });
+          const outcome = yield* engine.handle.send({
+            model: choice(original, false),
+            draftRevision: revision,
+            text: revision,
+            context: {},
+            attachments: [],
+          });
+          expect(outcome.ok).toBe(true);
+        });
+
+      const waitCredit = waitState(
+        (state) => state.is === "needs" && state.why === "out-of-credit",
+      );
+      yield* send("refused", true);
+      yield* waitCredit;
+      const personal = laneRoute(
+        "codex",
+        { gateway: "", credential: "personal-key" },
+        "fixture-key",
+      );
+      const nextRoute = yield* engineFixture(
+        undefined,
+        null,
+        [{ ...provider, instanceId: personal.instanceId }],
+        [personal, directClaude],
+      );
+      const replacementLane = codex(yield* firstCatalog(nextRoute.engine));
+      expect(replacementLane.id).not.toBe(choice(original, false).lane);
+      expect(replacementLane.state.is).toBe("ready");
+      const saved = {
+        providerInstances: { [directCodex.instanceId]: { driver: "codex", enabled: true } },
+      };
+      const settings = yield* makeAgentSettingsDoor(
+        { getSettings: () => Effect.succeed(saved), updateSettings: () => Effect.succeed(saved) },
+        () => ({ ...engine.providers, list: () => Effect.succeed([]) }),
+      );
+      yield* settings.act({
+        kind: "name-provider",
+        instanceId: choice(original, false).lane,
+        name: "Office Codex",
+      });
+      yield* waitState((state) => state.is === "ready");
+
+      yield* send("refused-again", true, true);
+      yield* waitState((state) => state.is === "needs" && state.why === "out-of-credit");
+      yield* Queue.offer(updates, [{ ...provider, auth: { status: "unauthenticated" } }]);
+      yield* waitState((state) => state.is === "needs" && state.why === "not-signed-in");
+      yield* Queue.offer(updates, [provider]);
+      yield* waitState((state) => state.is === "ready");
+
+      yield* send("succeeded", false);
+      yield* Queue.offer(updates, [{ ...provider, models: [] }]);
+      // The confirmed model can still be sent after it disappears from the catalog.
+      yield* waitState((state) => state.is === "checking" || state.is === "ready");
+      yield* Queue.offer(updates, [{ ...provider, models: [], installed: false }]);
+      yield* waitState((state) => state.is === "needs" && state.why === "not-installed");
+      yield* Queue.offer(updates, [provider]);
+      yield* waitState((state) => state.is === "ready");
+    }),
+);
+
+effectTest("an active observer sees replacement gateway evidence without a T3 status frame", () =>
+  Effect.gen(function* () {
+    const reading = (id: string) => ({
+      gateway,
+      models: [{ id, endpoints: ["/v1/responses"], requiresClientAuth: false }],
+    });
+    const { engine } = yield* engineFixture(
+      { read: Effect.succeed(reading(replacement.model)) },
+      null,
+    );
+    expect((yield* firstCatalog(engine)).default).toEqual(choice(replacement));
+    engine.replaceLanes([{ ...gatewayCodex, reading: reading(original.model) }, directClaude]);
+    expect((yield* firstCatalog(engine)).default).toEqual(choice(original));
+    engine.replaceLanes([gatewayCodex, directClaude]);
+    expect(codex(yield* firstCatalog(engine)).state).toMatchObject({
+      is: "needs",
+      why: "gateway-unreachable",
+    });
   }),
 );
 
@@ -297,13 +491,12 @@ effectTest("recovers an accepted first send after a lost reply and a failed gate
       | undefined;
     const read = vi.fn(() => reading);
     const { engine, get, launch, projection } = yield* engineFixture({
-      routes,
       read: Effect.sync(read),
     });
     const draft = {
       text: "First prompt",
       draftRevision: "retry",
-      model: replacement,
+      model: choice(replacement),
       attachments: [],
       context: {},
     } as const;
@@ -338,6 +531,7 @@ effectTest("recovers an accepted first send after a lost reply and a failed gate
       createHash("sha256").update(JSON.stringify(parts)).digest("hex");
     const thread = hash("session", hash("send", "", draft.draftRevision));
     reading = undefined;
+    engine.replaceLanes([gatewayCodex, directClaude]);
     read.mockClear();
     expect(yield* engine.handle.send(draft)).toEqual({
       ok: true,
@@ -365,105 +559,687 @@ effectTest(
           requiresClientAuth: false,
         })),
       });
-      const { engine, launch } = yield* engineFixture({ routes, read }, saved);
+      const { engine, launch } = yield* engineFixture({ read }, saved);
       const catalog = yield* firstCatalog(engine);
-      expect(catalog.models[0]?.model).toBe(original.model);
-      expect(catalog.defaultModel).toEqual(saved);
+      expect(modelsOf(codex(catalog))[0]?.model).toBe(original.model);
+      expect(catalog.default).toEqual(choice(saved));
       expect(
         yield* engine.handle.send({
           text: "Hello",
           draftRevision: "saved",
-          model: saved,
+          model: choice(saved),
           attachments: [],
           context: {},
         }),
       ).toMatchObject({ ok: true });
-      expect(launch).toHaveBeenCalledWith(expect.objectContaining({ modelSelection: saved }));
+      expect(launch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          modelSelection: { ...saved, instanceId: gatewayCodex.instanceId },
+        }),
+      );
     }),
 );
 
-effectTest("direct startup creates no gateway cache and writes only to remove managed ids", () =>
+effectTest("a missing program blocks launch and unmanaged engines never offer models", () =>
   Effect.gen(function* () {
-    const { engine } = yield* engineFixture();
-    const state = hostState().state;
-    const codexConfig = {
-      setupMode: "managed",
-      homePath: join(state, "t3-provider-homes", "codex"),
-      customModels: ["personal-model"],
-    };
-    let config: Record<string, Schema.Json> = codexConfig;
-    const settings = () => ({
-      providerInstances: {
-        codex: { driver: "codex", config },
-        claudeAgent: { driver: "claudeAgent", enabled: false },
-        "pea-claude": {
-          driver: "claudeAgent",
-          displayName: "Claude",
-          config: { homePath: join(state, "t3-provider-homes", "claude"), launchArgs: "fixture" },
-        },
-      },
+    const model = { slug: original.model, name: original.model };
+    const { engine, launch } = yield* engineFixture(undefined, null, [
+      { instanceId: directCodex.instanceId, enabled: true, installed: false, models: [model] },
+      { instanceId: "other-codex", enabled: true, installed: true, models: [model] },
+      { instanceId: "other-claude", enabled: true, installed: true, models: [model] },
+    ]);
+    const reading = yield* firstCatalog(engine);
+    expect(reading.lanes.map(({ engine }) => engine)).toEqual(["codex", "claude"]);
+    const state = codex(reading).state;
+    expect(state).toEqual({ is: "needs", why: "not-installed" });
+    const draft = { draftRevision: "missing", text: "Hello", attachments: [], context: {} };
+    expect(yield* engine.handle.send({ ...draft, model: choice(original, false) })).toEqual({
+      ok: false,
+      refusal: "refused",
+      detail: "Install the engine in Settings before sending.",
     });
-    const writes = vi.fn((_input: Parameters<typeof engine.settings.updateSettings>[0]) =>
-      Effect.succeed(settings()),
-    );
-    const open = vi.spyOn(Engine, "openEngine").mockReturnValue(
-      Effect.succeed({
-        ...engine,
-        settings: { getSettings: () => Effect.sync(settings), updateSettings: writes },
-      }),
-    );
-    const homes = vi
-      .spyOn(ProviderHomes, "registerT3ProviderHomes")
-      .mockReturnValue(Effect.succeed({ claudeLaunchArgs: "fixture" }));
-    const reader = vi.spyOn(GatewayModels, "makeGatewayModelReader");
-    const production = Production.openHostEngine;
-    const applied = {
-      codex: { gateway: "", credential: "none" },
-      claude: { gateway: "", credential: "none" },
-      codexMode: "managed",
-    } as const;
-    const ready = yield* Deferred.make<void>();
-    const start = vi
-      .spyOn(Production, "openHostEngine")
-      .mockImplementation((base, read) =>
-        production(base, read, applied).pipe(Effect.tap(() => Deferred.succeed(ready, undefined))),
-      );
-    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => storeRows([]));
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        fetch.mockRestore();
-        start.mockRestore();
-        reader.mockRestore();
-        homes.mockRestore();
-        open.mockRestore();
-      }),
-    );
+    expect(launch).not.toHaveBeenCalled();
+  }),
+);
 
-    const running = yield* startHostEngine("http://127.0.0.1");
-    yield* Deferred.await(ready);
-    expect(writes).not.toHaveBeenCalled();
-    expect(fetch).not.toHaveBeenCalled();
-    expect(reader).not.toHaveBeenCalled();
+effectTest("an existing chat explains why it cannot send during the first check", () =>
+  Effect.gen(function* () {
+    const { engine, dispatch } = yield* engineFixture(undefined, original, [
+      {
+        instanceId: directCodex.instanceId,
+        enabled: true,
+        installed: false,
+        message: "Codex provider status has not been checked in this session yet.",
+        models: [],
+      },
+    ]);
+    const outcome = yield* engine.handle.send({
+      session,
+      draftRevision: "first-check",
+      text: "Hello",
+      attachments: [],
+      context: {},
+    });
+    expect(outcome).toEqual({
+      ok: false,
+      refusal: "refused",
+      detail: "Pea is still checking Codex. Try again in a moment.",
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+  }),
+);
 
-    config = {
-      ...codexConfig,
-      customModels: ["personal-model", "gpt-6.2-sol"],
-      peaGatewayModelIds: ["gpt-6.2-sol"],
+effectTest("Check again asks T3 for a fresh report and reads checking while it waits", () =>
+  Effect.gen(function* () {
+    const requested = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    const reports = yield* Queue.unbounded<typeof Providers.Type>();
+    const published = yield* Deferred.make<void>();
+    const report = {
+      instanceId: directCodex.instanceId,
+      enabled: true,
+      installed: false,
+      models: [],
     };
-    yield* production("http://127.0.0.1", running.gatewayModels, applied);
-    expect(writes).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        providerInstanceMutation: expect.objectContaining({
-          instanceId: "codex",
-          instance: { driver: "codex", config: codexConfig },
+    const ready = { ...report, installed: true, models: [{ slug: original.model, name: "Codex" }] };
+    const refresh = vi.fn(() =>
+      Deferred.succeed(requested, undefined).pipe(
+        Effect.andThen(Deferred.await(finish)),
+        Effect.as({ providers: [ready] }),
+      ),
+    );
+    const { engine } = yield* engineFixture(
+      undefined,
+      original,
+      [report],
+      undefined,
+      undefined,
+      Stream.fromQueue(reports),
+      refresh,
+    );
+    const catalog = yield* firstCatalog(engine);
+    const settings = yield* makeAgentSettingsDoor(
+      {
+        getSettings: () =>
+          Effect.succeed({ providerInstances: { [directCodex.instanceId]: { driver: "codex" } } }),
+        updateSettings: () => Effect.die("Unexpected settings write"),
+      },
+      () => ({ ...engine.providers, list: () => Effect.succeed([]) }),
+    );
+    const states: string[] = [];
+    const release = engine.observeLanes((reading) => {
+      if (!("error" in reading)) {
+        const state = codex(reading).state.is;
+        states.push(state);
+        if (state === "ready") Deferred.doneUnsafe(published, Effect.void);
+      }
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(release));
+    const retry = yield* Effect.forkScoped(
+      settings.act({ kind: "check-again", instanceId: codex(catalog).id }),
+    );
+    // Finish on either the refresh request or a completed act, so a no-op fails without a timeout.
+    yield* Effect.raceFirst(Deferred.await(requested), Fiber.join(retry));
+    expect(refresh).toHaveBeenCalledWith({
+      instanceId: directCodex.instanceId,
+      fresh: true,
+      workspaceSnapshotsOnDemand: true,
+    });
+    expect(states).toEqual(["needs", "checking"]);
+    yield* Deferred.succeed(finish, undefined);
+    yield* Fiber.join(retry);
+    expect(states.at(-1)).toBe("needs");
+    yield* Queue.offer(reports, [ready]);
+    yield* Deferred.await(published);
+    expect(states.at(-1)).toBe("ready");
+  }),
+);
+
+effectTest("keyless Claude uses gateway model evidence ahead of its signed-out report", () =>
+  Effect.gen(function* () {
+    const model = "claude-fixture";
+    const claude = laneRoute("claude", { gateway, credential: "gateway-key" });
+    const lane = claude.lane.id;
+    const selectedRoutes = [directCodex, claude];
+    const { engine, get, launch, projection } = yield* engineFixture(
+      {
+        read: Effect.succeed({
+          gateway,
+          models: [{ id: model, endpoints: ["/v1/messages"], requiresClientAuth: false }],
         }),
+      },
+      null,
+      [
+        {
+          instanceId: lane,
+          enabled: true,
+          installed: true,
+          availability: "unavailable",
+          auth: { status: "unauthenticated" },
+          models: [{ slug: model, name: "Fixture Claude" }],
+        },
+      ],
+      selectedRoutes,
+    );
+
+    const catalog = yield* Deferred.make<Lanes>();
+    const release = engine.observeLanes((next) => {
+      if (
+        !("error" in next) &&
+        next.lanes.some((row) => row.id === lane && row.state.is === "ready")
+      )
+        Deferred.doneUnsafe(catalog, Effect.succeed(next));
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(release));
+    expect((yield* Deferred.await(catalog)).default).toEqual({ lane, model });
+    launch.mockImplementationOnce(({ threadId, initialMessage }) => {
+      const answer = {
+        id: "claude-answer",
+        ordinal: 1,
+        threadId,
+        runId: "claude-fixture-run",
+        type: "assistant_message",
+        status: "completed",
+        title: null,
+        nativeItemRef: null,
+        text: "Claude fixture answered through the gateway",
+      } as const;
+      const replied = {
+        ...projection,
+        thread: {
+          ...projection.thread,
+          id: threadId,
+          modelSelection: { instanceId: lane, model },
+        },
+        messages: [
+          {
+            id: initialMessage.messageId,
+            role: "user" as const,
+            text: "Hello",
+            runId: "claude-fixture-run",
+            attachments: [],
+          },
+        ],
+        turnItems: [answer],
+        visibleTurnItems: [{ position: 1, visibility: "local" as const, item: answer }],
+      };
+      get.mockReturnValue(Effect.succeed(replied));
+      return Effect.succeed({ threadId, projection: replied });
+    });
+    const result = yield* engine.handle.send({
+      draftRevision: "claude-gateway",
+      text: "Hello",
+      attachments: [],
+      context: {},
+      model: { lane, model },
+    });
+    expect(result).toMatchObject({ ok: true, value: { run: { turn: "claude-fixture-run" } } });
+    if (!result.ok) throw new Error(result.detail);
+    expect((yield* engine.readSession(result.value.session)).items).toContainEqual(
+      expect.objectContaining({
+        kind: "assistant",
+        text: "Claude fixture answered through the gateway",
       }),
     );
-    expect(reader).not.toHaveBeenCalled();
+    expect(launch).toHaveBeenCalledWith(
+      expect.objectContaining({ modelSelection: { instanceId: lane, model } }),
+    );
+  }),
+);
 
-    yield* running.gatewayModels(gateway);
-    yield* running.gatewayModels("https://other-gateway.test");
-    expect(reader).toHaveBeenCalledTimes(1);
-    expect(fetch).toHaveBeenCalledTimes(2);
-  }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
+effectTest("a late refresh reply cannot bring back a provider the engine removed", () =>
+  Effect.gen(function* () {
+    const installed = {
+      instanceId: directCodex.instanceId,
+      enabled: true,
+      installed: true,
+      models: [{ slug: original.model, name: "Codex" }],
+    };
+    const started = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    const observed = yield* Queue.unbounded<Lane["state"]>();
+    const reports = yield* Queue.unbounded<typeof Providers.Type>();
+    const { engine } = yield* engineFixture(
+      undefined,
+      original,
+      [installed],
+      undefined,
+      undefined,
+      Stream.fromQueue(reports),
+      () =>
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(finish)),
+          Effect.as({ providers: [installed] }),
+        ),
+    );
+    yield* firstCatalog(engine);
+    const stop = engine.observeLanes((reading) => {
+      if (!("error" in reading)) Queue.offerUnsafe(observed, codex(reading).state);
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(stop));
+    yield* Queue.take(observed);
+    const refresh = yield* Effect.forkScoped(
+      engine.providers.act(
+        { kind: "refresh-provider", instanceId: directCodex.instanceId },
+        "codex",
+      ),
+    );
+    yield* Deferred.await(started);
+    expect((yield* Queue.take(observed)).is).toBe("checking");
+    yield* Queue.offer(reports, []);
+    expect((yield* Queue.take(observed)).is).toBe("checking");
+    yield* Deferred.succeed(finish, undefined);
+    yield* Fiber.join(refresh);
+    expect(yield* Queue.take(observed)).toEqual({
+      is: "needs",
+      why: "did-not-start",
+    });
+  }),
+);
+
+effectTest("a newly applied lane the engine never lists offers Check again", () =>
+  Effect.gen(function* () {
+    const refresh = vi.fn(() => Effect.succeed({ providers: [] }));
+    const { engine } = yield* engineFixture(undefined, null, [], [], undefined, undefined, refresh);
+    const states: Lane["state"][] = [];
+    const stop = engine.observeLanes((reading) => {
+      if (!("error" in reading) && reading.lanes.length) states.push(codex(reading).state);
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(stop));
+    engine.replaceLanes([directCodex], [directCodex.instanceId]);
+    expect(states.at(-1)).toEqual({ is: "checking" });
+    yield* engine.providers.act(
+      { kind: "refresh-provider", instanceId: directCodex.instanceId },
+      "codex",
+    );
+    expect(refresh).toHaveBeenCalledExactlyOnceWith({
+      instanceId: directCodex.instanceId,
+      fresh: true,
+      workspaceSnapshotsOnDemand: true,
+    });
+    expect(states.at(-1)).toEqual({
+      is: "needs",
+      why: "did-not-start",
+    });
+  }),
+);
+
+effectTest("a fresh reply that omits a previously listed lane offers Check again", () =>
+  Effect.gen(function* () {
+    const { engine } = yield* engineFixture(
+      undefined,
+      original,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      () => Effect.succeed({ providers: [] }),
+    );
+    expect(codex(yield* firstCatalog(engine)).state.is).toBe("ready");
+    yield* engine.providers.act(
+      { kind: "refresh-provider", instanceId: directCodex.instanceId },
+      "codex",
+    );
+    expect(codex(yield* firstCatalog(engine)).state).toEqual({
+      is: "needs",
+      why: "did-not-start",
+    });
+  }),
+);
+
+effectTest("a send still creating its project is refused when its lane is disabled meanwhile", () =>
+  Effect.gen(function* () {
+    const report = {
+      instanceId: directCodex.instanceId,
+      enabled: true,
+      installed: true,
+      models: [{ slug: original.model, name: "Fixture" }],
+    };
+    const reports = yield* Queue.unbounded<typeof Providers.Type>();
+    const off = yield* Deferred.make<void>();
+    const creating = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    const createProject = vi.fn().mockImplementation(() =>
+      Deferred.succeed(creating, undefined).pipe(
+        Effect.andThen(Deferred.await(finish)),
+        Effect.as({
+          id: "fixture-project",
+          workspaceRoot,
+          updatedAt,
+          defaultModelSelection: original,
+        }),
+      ),
+    );
+    const { engine, launch } = yield* engineFixture(
+      undefined,
+      original,
+      [report],
+      undefined,
+      undefined,
+      Stream.fromQueue(reports),
+      undefined,
+      createProject,
+    );
+    yield* firstCatalog(engine);
+    const stop = engine.observeLanes((reading) => {
+      if (!("error" in reading) && codex(reading).state.is === "off")
+        Deferred.doneUnsafe(off, Effect.void);
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(stop));
+    const pending = yield* Effect.forkScoped(
+      engine.handle.send({
+        model: choice(original, false),
+        draftRevision: "project",
+        text: "Hello",
+        context: {},
+        attachments: [],
+      }),
+    );
+    yield* Deferred.await(creating);
+    yield* Queue.offer(reports, [{ ...report, enabled: false }]);
+    yield* Deferred.await(off);
+    yield* Deferred.succeed(finish, undefined);
+    expect(yield* Fiber.join(pending)).toMatchObject({ ok: false, detail: "Codex is disabled." });
+    expect(launch).not.toHaveBeenCalled();
+  }),
+);
+
+effectTest("a withdrawn saved default falls back to a ready lane", () =>
+  Effect.gen(function* () {
+    const alternateGateway = laneRoute("codex", {
+      gateway: "https://alternate.test",
+      credential: "gateway-key",
+    });
+    const report = {
+      instanceId: directCodex.instanceId,
+      enabled: true,
+      installed: true,
+      models: [{ slug: original.model, name: "Fixture" }],
+    };
+    const { engine } = yield* engineFixture(
+      {
+        read: Effect.succeed({
+          gateway: "https://alternate.test",
+          models: [
+            {
+              id: original.model,
+              endpoints: ["/v1/responses"],
+              requiresClientAuth: false,
+            },
+          ],
+        }),
+      },
+      original,
+      [report, { ...report, instanceId: alternateGateway.instanceId }],
+      [directCodex, alternateGateway, gatewayCodex],
+      { lane: gatewayCodex.lane.id, model: original.model },
+    );
+    const offered = engine.providers
+      .lanes()
+      .find(({ instanceId }) => instanceId === alternateGateway.instanceId)!;
+    engine.replaceLanes([directCodex, offered]);
+    expect((yield* firstCatalog(engine)).default).toEqual({
+      lane: offered.instanceId,
+      model: original.model,
+    });
+    const direct = choice(original, false);
+    expect(yield* engine.handle.setModel(direct)).toMatchObject({ ok: true });
+    expect((yield* firstCatalog(engine)).default).toEqual(direct);
+  }),
+);
+
+effectTest("a provider diagnostic does not publish credential bytes", () =>
+  Effect.gen(function* () {
+    const canary = ["fixture", "credential", "marker"].join("-");
+    const report = {
+      instanceId: directCodex.instanceId,
+      enabled: true,
+      installed: true,
+      models: [],
+      message: "Provider rejected credential " + canary,
+    };
+    const { engine } = yield* engineFixture(undefined, original, [report]);
+    const reading = yield* firstCatalog(engine);
+    expect(JSON.stringify(reading).includes(canary)).toBe(false);
+  }),
+);
+
+effectTest("retiring an engine choice interrupts its pending refresh", () =>
+  Effect.gen(function* () {
+    const report = {
+      instanceId: directCodex.instanceId,
+      enabled: true,
+      installed: true,
+      models: [{ slug: original.model, name: "Fixture" }],
+    };
+    const requested = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    const interrupted = yield* Deferred.make<void>();
+    const refresh = () =>
+      Deferred.succeed(requested, undefined).pipe(
+        Effect.andThen(Deferred.await(finish)),
+        Effect.as({ providers: [] }),
+        Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+      );
+    const { engine } = yield* engineFixture(
+      undefined,
+      original,
+      [report],
+      [directCodex],
+      undefined,
+      undefined,
+      refresh,
+    );
+    expect(codex(yield* firstCatalog(engine)).state.is).toBe("ready");
+    const oldRefresh = yield* Effect.forkScoped(
+      engine.providers.act(
+        { kind: "refresh-provider", instanceId: directCodex.instanceId },
+        "codex",
+      ),
+    );
+    yield* Deferred.await(requested);
+    engine.replaceLanes([]);
+    engine.replaceLanes([directCodex]);
+    expect(codex(yield* firstCatalog(engine)).state.is).toBe("ready");
+    yield* Deferred.await(interrupted);
+    yield* Fiber.join(oldRefresh);
+    expect(codex(yield* firstCatalog(engine)).state.is).toBe("ready");
+  }),
+);
+effectTest("unreported direct status does not strand a gateway lane in checking", () =>
+  Effect.gen(function* () {
+    const gatewaySubscription = laneRoute("codex", { gateway, credential: "subscription" });
+    const direct = yield* Deferred.make<Lanes>();
+    const report = {
+      instanceId: gatewaySubscription.instanceId,
+      enabled: true,
+      installed: true,
+      models: [{ slug: original.model, name: "Fixture" }],
+    };
+    const { engine } = yield* engineFixture(
+      {
+        read: Effect.succeed({
+          gateway,
+          models: [
+            {
+              id: original.model,
+              endpoints: ["/v1/responses"],
+              requiresClientAuth: true,
+            },
+          ],
+        }),
+      },
+      original,
+      [report],
+      [gatewaySubscription, directCodex],
+      undefined,
+      undefined,
+      () => Effect.succeed({ providers: [report] }),
+    );
+    yield* engine.providers.act(
+      { kind: "refresh-provider", instanceId: directCodex.instanceId },
+      "codex",
+    );
+    const release = engine.observeLanes((reading) => {
+      if (
+        !("error" in reading) &&
+        reading.lanes.some((lane) => lane.id === directCodex.lane.id && lane.state.is === "needs")
+      )
+        Deferred.doneUnsafe(direct, Effect.succeed(reading));
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(release));
+    const reading = yield* Deferred.await(direct);
+    expect(reading.lanes.find((lane) => lane.id === gatewaySubscription.lane.id)?.state.is).toBe(
+      "needs",
+    );
+  }),
+);
+
+effectTest("a saved model drops stale options and can send", () =>
+  Effect.gen(function* () {
+    const saved = { ...original, options: [{ id: "reasoningEffort", value: "high" }] };
+    const { engine, launch } = yield* engineFixture(undefined, saved, [
+      {
+        instanceId: directCodex.instanceId,
+        enabled: true,
+        installed: true,
+        models: [{ slug: original.model, name: "Fixture" }],
+      },
+      {
+        instanceId: directClaude.instanceId,
+        enabled: true,
+        installed: true,
+        models: [{ slug: "fixture-claude", name: "Fixture Claude" }],
+      },
+    ]);
+    const catalog = yield* firstCatalog(engine);
+    expect(catalog.default).toEqual(choice(original, false));
+    expect(catalog.lanes.filter(({ state }) => state.is === "ready")).toHaveLength(2);
+    if (!catalog.default) throw Error("The fixture did not publish a default");
+    const result = yield* engine.handle.send({
+      model: catalog.default,
+      text: "fixture",
+      draftRevision: "review2-stale-default",
+      attachments: [],
+      context: {},
+    });
+    expect(result).toMatchObject({ ok: true });
+    expect(launch).toHaveBeenCalledOnce();
+  }),
+);
+
+effectTest("provider diagnostics cannot enter the reading, transcript or refusal", () =>
+  Effect.gen(function* () {
+    const plain = ["fixture canary", "+", '"with quotes"'].join("");
+    const encoded = encodeURIComponent(plain);
+    const foreign = ["unknown", "fixture", "credential"].join("-");
+    const raw = `API Error: 401 ${plain} https://test.invalid/${encoded} ${JSON.stringify({ api_key: foreign })}`;
+    const report = {
+      instanceId: directCodex.instanceId,
+      enabled: true,
+      installed: true,
+      availability: "unavailable" as const,
+      models: [],
+      message: raw,
+    };
+    const { engine, get, projection } = yield* engineFixture(undefined, original, [report]);
+    const failure = { code: "api_error_401", message: raw };
+    const item = {
+      id: "failure",
+      ordinal: 1,
+      threadId: session,
+      runId: "failed-run",
+      type: "error",
+      status: "failed" as const,
+      title: null,
+      nativeItemRef: null,
+      failure,
+    };
+    const assistant = { ...item, id: "diagnostic", type: "assistant_message", text: raw };
+    get.mockReturnValue(
+      Effect.succeed({
+        ...projection,
+        turnItems: [assistant, item],
+        visibleTurnItems: [assistant, item].map((item, position) => ({
+          position,
+          visibility: "local",
+          item,
+        })),
+      }),
+    );
+    const reading = yield* firstCatalog(engine);
+    expect(codex(reading).state).toEqual({ is: "needs", why: "unavailable" });
+    const chat = yield* engine.readSession(session);
+    expect(chat.items.map(({ kind }) => kind)).toEqual(["assistant", "notice"]);
+    const refused = yield* engine.handle.send({
+      session,
+      draftRevision: "blocked",
+      text: "Hello",
+      attachments: [],
+      context: {},
+    });
+    expect(refused).toMatchObject({ ok: false, refusal: "refused" });
+    const published = JSON.stringify({ reading, chat, refused });
+    expect(
+      [plain, JSON.stringify(plain).slice(1, -1), encoded, foreign].some((value) =>
+        published.includes(value),
+      ),
+    ).toBe(false);
+  }),
+);
+
+effectTest("a refresh reply cannot replace a provider row from the config stream", () =>
+  Effect.gen(function* () {
+    const installed = {
+      instanceId: directCodex.instanceId,
+      enabled: true,
+      installed: true,
+      models: [{ slug: original.model, name: "Fixture" }],
+    };
+    const { engine } = yield* engineFixture(
+      undefined,
+      original,
+      [installed],
+      [directCodex],
+      undefined,
+      undefined,
+      () => Effect.succeed({ providers: [{ ...installed, installed: false }] }),
+    );
+    expect(codex(yield* firstCatalog(engine)).state.is).toBe("ready");
+    yield* engine.providers.act(
+      { kind: "refresh-provider", instanceId: directCodex.instanceId },
+      "codex",
+    );
+    expect(codex(yield* firstCatalog(engine)).state.is).toBe("ready");
+  }),
+);
+
+effectTest("a started chat drops options its model stopped offering before it sends", () =>
+  Effect.gen(function* () {
+    const { engine, get, dispatch, projection } = yield* engineFixture();
+    get.mockReturnValue(
+      Effect.succeed({
+        ...projection,
+        thread: {
+          ...projection.thread,
+          modelSelection: { ...original, options: [{ id: "retired-setting", value: "removed" }] },
+        },
+      }),
+    );
+    dispatch.mockReturnValue(Effect.void);
+    yield* firstCatalog(engine);
+    const sent = yield* engine.handle.send({
+      session,
+      draftRevision: "stale-option",
+      text: "fixture",
+      attachments: [],
+      context: {},
+    });
+    expect(sent).toMatchObject({ ok: true });
+    expect(dispatch.mock.calls.map(([command]) => command.type)).toEqual([
+      "thread.model-selection.set",
+      "message.dispatch",
+    ]);
+    expect(dispatch.mock.calls[0]?.[0].modelSelection).toEqual(original);
+  }),
 );

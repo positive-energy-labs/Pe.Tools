@@ -83,12 +83,21 @@ const Skill = Schema.Struct({
   userInvocable: optional(Schema.Boolean),
   userInvocationOnly: optional(Schema.Boolean),
 });
-const Providers = Schema.Array(
+export const Providers = Schema.Array(
   Schema.Struct({
     instanceId: id,
     displayName: optional(id),
     enabled: Schema.Boolean,
     availability: optional(Schema.Literals(["available", "unavailable"])),
+    installed: optional(Schema.Boolean),
+    message: optional(Schema.String),
+    auth: optional(
+      Schema.Struct({
+        status: Schema.String,
+        type: optional(Schema.String),
+        label: optional(Schema.String),
+      }),
+    ),
     models: Schema.Array(ProviderModel),
   }),
 );
@@ -96,7 +105,7 @@ const ProviderCatalog = Schema.Struct({ providers: Providers });
 export const WorkspaceProviderCatalog = Schema.Struct({
   providers: Schema.Array(
     Schema.Struct({
-      instanceId: id,
+      ...Providers.value.fields,
       workspaceSnapshots: optional(
         Schema.Array(
           Schema.Struct({
@@ -172,7 +181,6 @@ export const Project = Schema.Struct({
   id,
   workspaceRoot: Schema.String,
   updatedAt: date,
-  defaultModelSelection: optional(Schema.NullOr(ModelSelection)),
 });
 const shellSnapshot = Schema.Struct({
   snapshotSequence: ordinal,
@@ -248,7 +256,14 @@ export const TurnItem = Schema.Struct({
   result: optional(Schema.Json),
   fileName: optional(Schema.String),
   diffStr: optional(Schema.String),
-  failure: optional(Schema.Struct({ message: Schema.String })),
+  failure: optional(
+    Schema.Struct({
+      message: Schema.String,
+      code: optional(Schema.NullOr(Schema.String)),
+      class: optional(Schema.String),
+      retryable: optional(Schema.NullOr(Schema.Boolean)),
+    }),
+  ),
 });
 export const Subagent = Schema.Struct({
   id,

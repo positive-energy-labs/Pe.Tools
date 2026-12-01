@@ -28,6 +28,7 @@ class FixtureCodex {
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
+        info.EnvironmentVariables["PE_TEST_CODEX_ARGV"] = String.Join(" ", args);
         using (var process = Process.Start(info)) {
             Task.Run(() => {
                 string line;

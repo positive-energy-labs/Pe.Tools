@@ -11,10 +11,15 @@ import { readingKey } from "@pe/agent-contracts";
 import {
   AssetRef,
   SessionRef,
-  type AgentModels,
+  LaneId,
+  type Lane,
+  type LaneChoice,
+  type Lanes,
+  type Model,
   type ComposerCommands,
   type MessageDraft,
   type SessionView,
+  type SessionLane,
 } from "@pe/agent-contracts/pea-session";
 import { peReadings } from "../host/resource-stream";
 import { createComposer } from "#/workbench/composer-controller";
@@ -43,11 +48,17 @@ const doc = {
   facts: {},
   takenAt: "2026-11-29T00:00:00Z",
 };
-const instance = { instanceId: "instance-one", model: "first-model" };
-const CATALOG: AgentModels = {
-  defaultModel: instance,
-  models: [{ ...instance, provider: "First", label: "First model", enabled: true }],
-};
+const instance = { lane: LaneId.make("instance-one"), model: "first-model" };
+const firstModel = { model: instance.model, label: "First model" };
+const firstLane = (models: readonly [Model, ...Model[]]): Lane => ({
+  id: instance.lane,
+  engine: "codex",
+  pays: "subscription",
+  via: { kind: "direct" },
+  label: "Codex, direct",
+  state: { is: "ready", models },
+});
+const CATALOG: Lanes = { default: instance, lanes: [firstLane([firstModel])] };
 
 function mount({
   draft = { text: "", attachments: [], context: {} },
@@ -57,20 +68,20 @@ function mount({
   providers = [],
   isNew = false,
   localKeys = ["new"],
-  model = instance as {
-    instanceId: string;
-    model: string;
-    options?: { id: string; value: string }[];
-  },
+  model = instance,
+  startedOn,
+  onNewChat,
 }: {
   draft?: MessageDraft;
   busy?: boolean;
-  catalog?: AgentModels;
+  catalog?: Lanes;
   engine?: ComposerCommands;
   providers?: unknown[];
   isNew?: boolean;
   localKeys?: string[];
-  model?: { instanceId: string; model: string; options?: { id: string; value: string }[] };
+  model?: LaneChoice;
+  startedOn?: SessionLane;
+  onNewChat?: () => void;
 } = {}) {
   vi.stubGlobal(
     "ResizeObserver",
@@ -85,7 +96,7 @@ function mount({
   >();
   vi.spyOn(peReadings, "subscribe").mockImplementation((request, accept) => {
     const at = readingKey(request);
-    if (request.kind === "agent-models") {
+    if (request.kind === "agent-lanes") {
       accept({ key: at, kind: "snapshot", value: catalog });
       catalogs.add(accept);
     }
@@ -97,11 +108,12 @@ function mount({
     if (id === "agent-settings.get") return { providers };
     throw Error(`Unexpected door ${id}`);
   });
+  const { state: _status, ...identity } = firstLane([firstModel]);
   const session: SessionView = {
     ref,
     title: "Thread",
     lineage: { root: ref },
-    model: { provider: "fixture", ...model },
+    model: { ...model, lane: startedOn ?? { kind: "live", ...identity, id: model.lane } },
     runs: busy ? [{ ref: run, phase: "running", startedAt: DateTime.makeUnsafe(0) }] : [],
     delivery: busy ? { busy: true, run } : { busy: false },
     items: [],
@@ -132,6 +144,7 @@ function mount({
         remote
         draft={isNew}
         openSession={() => {}}
+        {...(onNewChat ? { onNewChat } : {})}
       />
     );
   }
@@ -146,16 +159,16 @@ function mount({
   const messages = screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
   const message = messages[0]!;
   const staleCatalog = () => {
-    const at = readingKey({ kind: "agent-models" });
+    const at = readingKey({ kind: "agent-lanes" });
     act(() => catalogs.forEach((accept) => accept({ kind: "stale", key: at })));
   };
-  const publishDefault = (defaultModel: AgentModels["defaultModel"]) =>
+  const publishDefault = (defaultModel: Lanes["default"]) =>
     act(() =>
       catalogs.forEach((accept) =>
         accept({
           kind: "snapshot",
-          key: readingKey({ kind: "agent-models" }),
-          value: { ...catalog, defaultModel },
+          key: readingKey({ kind: "agent-lanes" }),
+          value: { ...catalog, ...(defaultModel ? { default: defaultModel } : {}) },
         }),
       ),
     );
@@ -165,7 +178,7 @@ function mount({
     messages,
     publishDefault,
     staleCatalog,
-    editor: () => controller.view(key).editor,
+    editor: () => controller.view(isNew ? { local: localKeys[0]! } : key).editor,
   };
 }
 
@@ -176,10 +189,7 @@ test("two open unsent drafts show and send the same newly saved default", async 
     localKeys: ["one", "two"],
     catalog: {
       ...CATALOG,
-      models: [
-        ...CATALOG.models,
-        { ...saved, provider: "First", label: "Second model", enabled: true },
-      ],
+      lanes: [firstLane([firstModel, { model: saved.model, label: "Second model" }])],
     },
   });
   expect(await screen.findAllByRole("button", { name: /current First model/ })).toHaveLength(2);
@@ -199,6 +209,37 @@ test("two open unsent drafts show and send the same newly saved default", async 
     expect.objectContaining({ text: "Draft 1", model: saved }),
   );
   for (const [input] of agent.send.mock.calls) expect(input).not.toHaveProperty("session");
+});
+
+test("a draft saves its exact route and model as the new chat default", async () => {
+  const firm = {
+    ...firstLane([{ model: "firm-model", label: "Firm model" }]),
+    id: LaneId.make("codex-firm"),
+    pays: "firm-key" as const,
+    label: "Codex firm key",
+  };
+  const { agent, messages, publishDefault } = mount({
+    isNew: true,
+    localKeys: ["one", "two"],
+    catalog: { ...CATALOG, lanes: [firstLane([firstModel]), firm] },
+  });
+  const pickers = await screen.findAllByRole("button", { name: /^Choose a model/ });
+  fireEvent.click(pickers[0]!);
+  fireEvent.click(await screen.findByRole("option", { name: "Codex firm key" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Firm model" }));
+  const choice = { lane: firm.id, model: "firm-model" };
+  await waitFor(() => expect(agent.setModel).toHaveBeenCalledWith(choice));
+  publishDefault(choice);
+  expect(await screen.findAllByRole("button", { name: /current Firm model/ })).toHaveLength(2);
+  publishDefault(instance);
+  expect(await screen.findAllByRole("button", { name: /current Firm model/ })).toHaveLength(1);
+  for (const [i, message] of messages.entries()) {
+    fireEvent.change(message, { target: { value: `Draft ${i}` } });
+    fireEvent.keyDown(message, { key: "Enter" });
+  }
+  await waitFor(() => expect(agent.send).toHaveBeenCalledTimes(2));
+  expect(agent.send).toHaveBeenNthCalledWith(1, expect.objectContaining({ model: choice }));
+  expect(agent.send).toHaveBeenNthCalledWith(2, expect.objectContaining({ model: instance }));
 });
 
 test("a status prefill never costs the draft: only composer commands are offered over it", async () => {
@@ -223,39 +264,33 @@ test("a status prefill never costs the draft: only composer commands are offered
   expect(editor()).toMatchObject(draft);
 });
 
-test("two instances that share a name stay two engines, told apart, each with its own mark", async () => {
-  const sonnet = { provider: "Claude", model: "sonnet", label: "Claude Sonnet" };
-  const lane = (credential: string) => ({ credential, gateway: "", pending: false });
-  const { agent } = mount({
-    isNew: true,
-    catalog: {
-      defaultModel: { instanceId: "claude-a", model: "sonnet" },
-      models: [
-        { ...sonnet, instanceId: "claude-a", enabled: false },
-        { ...sonnet, instanceId: "claude-b", enabled: true },
-      ],
+test("picker offers models only from the ready lane", async () => {
+  const blocked: Lane = {
+    id: LaneId.make("claude"),
+    engine: "claude",
+    pays: "firm-key",
+    via: { kind: "direct" },
+    label: "Claude · Firm key",
+    state: {
+      is: "needs",
+      why: "out-of-credit",
     },
-    model: { instanceId: "claude-a", model: "sonnet" },
-    providers: [
-      { id: "claude-a", mark: "claude", displayName: "Claude", inference: lane("firm-key") },
-      // A mark resolves by instance id: this one's differs from its namesake's.
-      { id: "claude-b", mark: "codex", displayName: "Claude", inference: lane("personal-key") },
-    ],
+  };
+  const { agent, editor } = mount({
+    isNew: true,
+    catalog: { lanes: [blocked, firstLane([firstModel])] },
   });
   fireEvent.click(await screen.findByRole("button", { name: /^Choose a model/ }));
-  // The saved unavailable model is not shown as chosen.
-  expect(screen.getByRole("button", { name: "Choose a model" })).toBeTruthy();
-  const other = await screen.findByRole("option", { name: "Claude, your key, direct" });
-  expect(other.querySelector("[data-provider]")?.getAttribute("data-provider")).toBe("codex");
-  fireEvent.click(other);
-  const model = await screen.findByRole("option", { name: /Claude Sonnet/ });
-  expect(model.getAttribute("aria-disabled")).not.toBe("true");
-  fireEvent.click(model);
-  await waitFor(() =>
-    expect(agent.setModel).toHaveBeenCalledWith(
-      expect.objectContaining({ instanceId: "claude-b", model: "sonnet" }),
-    ),
-  );
+  const unavailable = screen.getByRole("option", { name: new RegExp(blocked.label) });
+  expect(unavailable.getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByText("Your firm must top up its API key.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+  fireEvent.click(unavailable);
+  expect(agent.setModel).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("option", { name: "Codex, direct" }));
+  fireEvent.click(await screen.findByRole("option", { name: "First model" }));
+  await waitFor(() => expect(editor().model).toEqual(instance));
+  expect(agent.setModel).toHaveBeenCalledWith(instance);
 });
 
 test("modified Enter sends what is typed; a command given words it takes none of says so", async () => {
@@ -323,10 +358,8 @@ test("a trait is picked on a ready catalog only, drops options the model no long
   };
   const { agent, message, staleCatalog } = mount({
     catalog: {
-      defaultModel: instance,
-      models: [
-        { ...instance, provider: "First", label: "First model", enabled: true, traits: [effort] },
-      ],
+      default: instance,
+      lanes: [firstLane([{ ...firstModel, traits: [effort] }])],
     },
     model: {
       ...instance,
@@ -366,17 +399,8 @@ test("a trait is picked on a ready catalog only, drops options the model no long
 test("/model sonnet opens the model rung searching sonnet; a row is offered as its control is", async () => {
   const { message } = mount({
     catalog: {
-      defaultModel: instance,
-      models: [
-        { ...instance, provider: "First", label: "First model", enabled: true },
-        {
-          instanceId: "instance-one",
-          model: "sonnet",
-          provider: "First",
-          label: "Sonnet",
-          enabled: true,
-        },
-      ],
+      default: instance,
+      lanes: [firstLane([firstModel, { model: "sonnet", label: "Sonnet" }])],
     },
   });
   fireEvent.change(message, { target: { value: "/model sonnet" } });
@@ -445,4 +469,40 @@ test("the strip's list filters by kind, and a model mention's source turn is its
   await act(() => Promise.resolve());
   expect(screen.getByRole("button", { name: "Go to turn 1" })).toBeTruthy();
   moment.remove();
+});
+
+test.each([
+  ["checking", "Pea is still checking Codex. Try again in a moment."],
+  ["off", "Codex is switched off. Turn it on in Settings."],
+] as const)("a started chat shows the %s status and keeps its text", async (is, messageText) => {
+  const { message, agent } = mount({
+    draft: { text: "Keep this text", attachments: [], context: {} },
+    catalog: { lanes: [{ ...firstLane([firstModel]), state: { is } }] },
+  });
+  expect(await screen.findByText(messageText)).toBeTruthy();
+  if (is === "off") expect(screen.getByRole("button", { name: "Open Settings" })).toBeTruthy();
+  fireEvent.keyDown(message, { key: "Enter" });
+  expect(agent.send).not.toHaveBeenCalled();
+  expect(message.value).toBe("Keep this text");
+});
+
+test("a retired chat names its previous engine choice and opens a new draft", async () => {
+  const open = vi.fn();
+  mount({
+    onNewChat: open,
+    startedOn: {
+      kind: "retired",
+      id: instance.lane,
+      engine: "codex",
+      pays: "gateway-key",
+      via: { kind: "gateway", name: "gateway.test" },
+      label: "Codex with the gateway key via gateway.test",
+    },
+    catalog: { lanes: [] },
+  });
+  expect(
+    await screen.findByText(/This chat started on Codex with the gateway key via gateway.test/),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+  expect(open).toHaveBeenCalledOnce();
 });

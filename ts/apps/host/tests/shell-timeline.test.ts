@@ -1,3 +1,4 @@
+import { LaneId } from "@pe/agent-contracts/pea-session";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { fixture } from "./host-read-graph.test-support.ts";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -285,7 +286,10 @@ describe("the Pea lane", () => {
     ref: thread,
     title: "Balance the ducts",
     lineage: { root: thread },
-    model: { provider: "codex", model: "fixture" },
+    model: {
+      lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" },
+      model: "fixture",
+    },
     delivery: { busy: true, run: { thread, turn: "open" } },
     items: [],
     children: [],

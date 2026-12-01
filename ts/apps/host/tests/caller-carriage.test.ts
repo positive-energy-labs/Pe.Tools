@@ -132,7 +132,7 @@ test("administration doors refuse every principal except a human", async () => {
   const host = await bootHost();
   try {
     const doors: [string, string, unknown][] = [
-      ["POST", "/pe/agent-settings", { kind: "remove-instance", instanceId: "nobody" }],
+      ["POST", "/pe/agent-settings", { kind: "check-again", instanceId: "nobody" }],
       ["POST", "/host/update/automatic", { enabled: "not-a-boolean" }],
       ["POST", "/host/update", { planId: "not-a-plan" }],
       ["PUT", "/pe/share", {}],
@@ -162,7 +162,7 @@ test("administration doors refuse every principal except a human", async () => {
       {
         draftRevision: "fixture",
         text: "hello",
-        model: { instanceId: "codex", model: "fixture" },
+        model: { lane: "fixture-lane", model: "fixture" },
         attachments: [],
         context: {},
       },

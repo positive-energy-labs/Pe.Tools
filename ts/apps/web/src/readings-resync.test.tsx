@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { LaneId } from "@pe/agent-contracts/pea-session";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 /**
  * The one Readings owner's liveness rule: a faulted, silent or woken stream marks its Readings
@@ -712,7 +713,10 @@ test("a tab releases its stream while hidden and refreshes the addressed session
         ref,
         title,
         lineage: { root: ref },
-        model: { provider: "codex", model: "test" },
+        model: {
+          lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" },
+          model: "test",
+        },
         delivery: { busy: false },
         runs: [],
         items: [],

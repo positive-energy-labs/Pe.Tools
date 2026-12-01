@@ -104,51 +104,31 @@ const codexConfigKind = generatedKind(["config.toml"]);
 const claudeConfigKind = generatedKind(["pea-mcp.json"]);
 const claudeSettingsKind = generatedKind(["pea-settings.json"]);
 const claudePostureKind = generatedKind(["pea-posture.txt"]);
-export type InferenceCredential =
-  | "subscription"
-  | "personal-key"
-  | "gateway-key"
-  | "firm-key"
-  | "none";
-export type InferenceRoute = {
-  gateway: string;
-  credential: InferenceCredential;
-};
+export const laneKeyName = { codex: "OPENAI_API_KEY", claude: "ANTHROPIC_API_KEY" } as const;
 
-export function inferenceCredential(input: {
-  subscription: boolean;
-  personalKey: boolean;
-  firmKey: boolean;
-  gateway: string;
-}): InferenceCredential {
-  if (input.subscription) return "subscription";
-  if (input.personalKey) return "personal-key";
-  if (input.gateway) return "gateway-key";
-  if (input.firmKey) return "firm-key";
-  return "none";
-}
+export type InferenceRoute =
+  | { gateway: ""; credential: "subscription" | "personal-key" | "firm-key" }
+  | { gateway: string; credential: "subscription" | "gateway-key" };
 
-function codexProvider({ gateway, credential }: InferenceRoute) {
-  if (!gateway && (credential === "none" || credential === "subscription")) return [];
+export function codexLaneArgs({ gateway, credential }: InferenceRoute) {
   const subscription = credential === "subscription";
-  const key = credential === "personal-key" || credential === "firm-key";
-  const id = subscription ? "aperture-chatgpt" : gateway ? "aperture" : "openai-key";
+  const direct = !gateway && subscription;
+  if (direct) return "";
   const base = gateway
     ? `${gateway}/${subscription ? "codex" : "v1"}`
     : "https://api.openai.com/v1";
-  return [
-    `model_provider = "${id}"`,
-    "",
-    `[model_providers.${id}]`,
-    `name = "${gateway ? "Aperture" : "OpenAI"}"`,
-    `base_url = ${JSON.stringify(base)}`,
-    ...(key ? ['env_key = "OPENAI_API_KEY"'] : []),
-    `requires_openai_auth = ${subscription}`,
-    'wire_api = "responses"',
+  const values = [
+    'model_provider="pea"',
+    `model_providers.pea.name="${gateway ? "Gateway" : "OpenAI"}"`,
+    `model_providers.pea.base_url=${JSON.stringify(base)}`,
+    'model_providers.pea.wire_api="responses"',
+    `model_providers.pea.requires_openai_auth=${subscription}`,
+    ...(!gateway ? ['model_providers.pea.env_key="OPENAI_API_KEY"'] : []),
+    ...(!subscription ? ["features.apps=false"] : []),
+    ...(gateway ? [`mcp_servers.gateway.url=${JSON.stringify(`${gateway}/v1/mcp`)}`] : []),
   ];
+  return values.map((value) => `-c ${JSON.stringify(value)}`).join(" ");
 }
-
-const gatewayMcpUrl = (gateway: string) => (gateway ? `${gateway}/v1/mcp` : undefined);
 
 class ProviderHomeOccupied extends Schema.TaggedError<ProviderHomeOccupied>()(
   "ProviderHomeOccupied",
@@ -160,27 +140,13 @@ class ProviderHomeWriteFailed extends Schema.TaggedError<ProviderHomeWriteFailed
   "ProviderHomeWriteFailed",
   { message: Schema.String, cause: Schema.Defect() },
 ) {}
-class ProviderRouteRefused extends Schema.TaggedError<ProviderRouteRefused>()(
-  "ProviderRouteRefused",
-  {
-    driver: Schema.Literals(["codex", "claude"]),
-    credential: Schema.Literals(["firm-key", "gateway-key"]),
-  },
-) {}
-/** Configure isolated provider homes before T3 launches either provider. Credentials ride spawn env. */
+/** Both engines share a native sign-in home across all of their lanes. */
 export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(function* (input: {
   codexHome: string;
   claudeHome: string;
-  codex: InferenceRoute;
-  claude: InferenceRoute;
   sourceRoot: string | null;
   hostBaseUrl: string;
 }) {
-  for (const driver of ["codex", "claude"] as const) {
-    const { gateway, credential } = input[driver];
-    if ((credential === "firm-key" && gateway) || (credential === "gateway-key" && !gateway))
-      return yield* new ProviderRouteRefused({ driver, credential });
-  }
   const fs = yield* FileSystem.FileSystem;
   const pea = peaMcpServer(input.sourceRoot, input.hostBaseUrl);
   const env = Object.fromEntries(pea.env.map(({ name, value }) => [name, value]));
@@ -196,16 +162,13 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
       message: "T3's Pea registration requires a dedicated Codex config.",
     });
 
-  const codexGatewayMcp = gatewayMcpUrl(input.codex.gateway);
-  const claudeGatewayMcp = gatewayMcpUrl(input.claude.gateway);
   const toml = [
     header,
     `developer_instructions = ${JSON.stringify(peaAgentInstructions)}`,
     'cli_auth_credentials_store = "file"',
-    ...codexProvider(input.codex),
     "",
     "[shell_environment_policy]",
-    'exclude = ["PE_T3_*", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"]',
+    'exclude = ["PE_T3_*", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]',
     "",
     "[mcp_servers.pea]",
     `command = ${JSON.stringify(pea.command)}`,
@@ -219,9 +182,6 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
       ([name, value]) => `${name} = ${JSON.stringify(value)}`,
     ),
     "",
-    ...(codexGatewayMcp
-      ? ["[mcp_servers.gateway]", `url = ${JSON.stringify(codexGatewayMcp)}`, ""]
-      : []),
   ].join("\n");
   const claudeMcp = {
     mcpServers: {
@@ -231,19 +191,9 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
         args: pea.args,
         env: { ...env, [T3_PROVIDER_VARIABLE]: "claude" },
       },
-      ...(claudeGatewayMcp ? { gateway: { type: "http", url: claudeGatewayMcp } } : {}),
     },
   };
-  const claudePolicy = {
-    ...claudeProviderPolicy.settings,
-    env: {
-      ...claudeProviderPolicy.env,
-      ...(input.claude.gateway ? { ANTHROPIC_BASE_URL: input.claude.gateway } : {}),
-      // Claude's explicit settings override its inherited API key, preserving the saved
-      // instance secret for the next time the user signs out.
-      ...(input.claude.credential === "subscription" ? { ANTHROPIC_API_KEY: "" } : {}),
-    },
-  };
+  const claudePolicy = { ...claudeProviderPolicy.settings, env: claudeProviderPolicy.env };
   yield* Effect.try({
     try: () => {
       writeGenerated(codexConfig, toml);
@@ -261,19 +211,29 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
   return {
     // The pin passes these launch flags to the SDK. Explicit config uses the home under strict MCP
     // even when the SDK omits the user source for a custom Claude config directory.
-    claudeLaunchArgs: [
-      "--strict-mcp-config",
-      "--mcp-config",
-      JSON.stringify(claudeConfig.path),
-      "--settings",
-      JSON.stringify(claudeSettings.path),
-      "--setting-sources",
-      "project,local",
-      // T3 folds the file into the SDK's system prompt append. Only the path goes in launch args.
-      "--append-system-prompt-file",
-      JSON.stringify(claudePosture.path),
-      "--tools",
-      claudeProviderPolicy.tools.join(","),
-    ].join(" "),
+    claudeLaunchArgs: (gateway: string) =>
+      [
+        "--strict-mcp-config",
+        "--mcp-config",
+        JSON.stringify(
+          gateway
+            ? JSON.stringify({
+                mcpServers: {
+                  ...claudeMcp.mcpServers,
+                  gateway: { type: "http", url: `${gateway}/v1/mcp` },
+                },
+              })
+            : claudeConfig.path,
+        ),
+        "--settings",
+        JSON.stringify(claudeSettings.path),
+        "--setting-sources",
+        "project,local",
+        // T3 folds the file into the SDK's system prompt append. Only the path goes in launch args.
+        "--append-system-prompt-file",
+        JSON.stringify(claudePosture.path),
+        "--tools",
+        claudeProviderPolicy.tools.join(","),
+      ].join(" "),
   };
 });

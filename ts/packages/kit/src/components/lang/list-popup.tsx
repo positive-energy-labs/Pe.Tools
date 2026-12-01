@@ -43,6 +43,7 @@ type RowParts = Omit<RowState, "cursor" | "selected"> & {
   lines?: 1 | 2;
   meta?: ReactNode;
   actions?: ReactNode;
+  persistentActions?: boolean;
   /** A native tooltip: a measured fact too long for the meta slot. */
   title?: string;
   /** Hover lights what the row stands for elsewhere (the one-focus law: anatomy parts). */

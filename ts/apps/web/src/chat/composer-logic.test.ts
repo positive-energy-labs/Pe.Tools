@@ -1,24 +1,8 @@
 import { expect, test } from "vite-plus/test";
-import { SessionRef, type AgentModels } from "@pe/agent-contracts/pea-session";
+import { SessionRef } from "@pe/agent-contracts/pea-session";
 import { commandRows, parseCommand } from "./composer-commands";
-import {
-  choicesOf,
-  engineLabels,
-  enginesOf,
-  laneWords,
-  modelWord,
-  traitRungs,
-} from "./composer-provider";
+import { choicesOf, modelWord, traitRungs } from "./composer-provider";
 import { contextReading, subagentWord } from "./composer-gauges";
-
-type Row = AgentModels["models"][number];
-const row = (instanceId: string, provider: string, model: string, enabled = true): Row => ({
-  instanceId,
-  provider,
-  model,
-  label: model,
-  enabled,
-});
 
 test("one / list: composer commands first, then the engine's; a composer word shadows an engine command", () => {
   const rows = commandRows({ subagents: "No subagents in this thread" }, [
@@ -54,33 +38,6 @@ test("a typed composer command carries its query; anything else is text for Pea"
   expect(parseCommand("model")).toBeUndefined();
 });
 
-test("engines are instances: a shared name never merges two, and the reader can tell them apart", () => {
-  const engines = enginesOf([
-    row("claude-a", "Claude", "sonnet", false),
-    row("codex", "Codex", "gpt-5.5"),
-    row("claude-b", "Claude", "sonnet"),
-    row("claude-b", "Claude", "opus"),
-    row("claude-b", "Claude", "opus"),
-  ]);
-  expect(engines.map(({ instanceId }) => instanceId)).toEqual(["claude-a", "codex", "claude-b"]);
-  expect(engines[2]!.rows.map(({ model }) => model)).toEqual(["sonnet", "opus"]);
-  const lanes: Record<string, string> = {
-    "claude-a": "firm key, gateway",
-    "claude-b": "your key, direct",
-  };
-  expect([...engineLabels(engines, (id) => lanes[id]).values()]).toEqual([
-    "Claude, firm key, gateway",
-    "Codex",
-    "Claude, your key, direct",
-  ]);
-  // The same lane on both: their place among the engines of that name.
-  expect([...engineLabels(engines, () => "own environment").values()]).toEqual([
-    "Claude 1",
-    "Codex",
-    "Claude 2",
-  ]);
-});
-
 test("the provider label drops the engine word the mark already says, and never cuts a word", () => {
   expect(modelWord("Claude Sonnet 5.5", "Claude")).toBe("Sonnet 5.5");
   expect(modelWord("GPT-5.5", "Codex")).toBe("GPT-5.5");
@@ -114,19 +71,6 @@ test("trait rungs: reasoning, then fast, then the rest; fast pairs read fast and
   ]);
   expect(choicesOf(tier).map(({ label }) => label)).toEqual(["not fast", "fast"]);
   expect(traitRungs([]).map(({ trait }) => trait)).toEqual([undefined, undefined]);
-});
-
-test("the lane reads credential and route from the engine's inference, read-only", () => {
-  expect(
-    laneWords(
-      { credential: "firm-key", gateway: "https://gw.firm.example/v1", pending: false },
-      "claude",
-    ),
-  ).toEqual({ short: "firm key, gateway", long: "firm key, via gw.firm.example" });
-  expect(laneWords({ credential: "subscription", gateway: "", pending: true }, "codex")).toEqual({
-    short: "ChatGPT subscription, direct",
-    long: "ChatGPT subscription, direct; a change applies when runs finish",
-  });
 });
 
 test("context and subagents say what was measured, never a guessed share", () => {

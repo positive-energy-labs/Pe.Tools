@@ -114,6 +114,7 @@ selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
 }, agent: { policy: "Choose room through room, using the module's local identities." }, module: "../../../products/rooms/web/routes/rooms" },
 "session-admin": sessionAdminAddress,
 "settings": { path: "/settings" as const, title: "Settings", fields: {
+"lane": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string"}) as z.ZodType<Immutable<string>>).optional(), "push"),
 "section": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","enum":["none","revit","update","share","pea","host","notices","appearance"]}) as z.ZodType<Immutable<"none" | "revit" | "update" | "share" | "pea" | "host" | "notices" | "appearance">>).optional(), "push"),
 "session": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string"}) as z.ZodType<Immutable<string>>).default(""), "replace"),
 selected: {...field(focusSelectionSchema,"replace"),agent:undefined}

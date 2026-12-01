@@ -58,7 +58,7 @@ export function SettingsFields({
   fields: readonly AgentSettingsField[];
   values: AgentSettingsSnapshot["values"];
   disabled: boolean;
-  instanceId?: string;
+  instanceId?: NonNullable<Extract<AgentSettingsAct, { kind: "field" }>["instanceId"]>;
   save: ApplySetting;
 }) {
   return fields.map((field) => {
@@ -103,8 +103,9 @@ function SettingsField({
   save: (value: AgentSettingsValue) => Promise<boolean>;
 }) {
   const id = useId();
+  const description = field.description ?? undefined;
   const label = (
-    <TooltipHint content={field.description ?? undefined}>
+    <TooltipHint content={description}>
       <Label htmlFor={id}>{field.title}</Label>
     </TooltipHint>
   );
@@ -125,7 +126,7 @@ function SettingsField({
     const chosen = field.choices.find((choice) => choice.value === value);
     return (
       <div className="hairline-b flex items-center justify-between gap-2 py-1">
-        <TooltipHint content={field.description ?? undefined}>
+        <TooltipHint content={description}>
           <span>{field.title}</span>
         </TooltipHint>
         <ListPopup

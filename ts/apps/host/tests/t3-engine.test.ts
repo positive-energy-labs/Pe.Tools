@@ -1,8 +1,16 @@
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { NodeServices } from "@effect/platform-node";
+import * as SharedKeys from "@pe/host-contracts/shared-keys";
+import * as ProductPaths from "@pe/host-contracts/product-paths";
+import { stateRoot, stateTree } from "@pe/host-contracts/service-identity";
+import * as Ownership from "../src/host-ownership.ts";
+import * as CodexSetup from "../src/engine/codex-setup.ts";
+import { openHostEngine } from "../src/engine/production.ts";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { Clock, DateTime, Deferred, Effect, Fiber, Layer, Schedule, Schema, Stream } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -13,11 +21,16 @@ import { bindWork, documentKeySchema, readingKey, threadExportSchema } from "@pe
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { T3_CONTEXT_SECRET_VARIABLE } from "@pe/runtime/context";
-import { fixtureModel, fixtureProvider } from "./fixtures/t3-engine/provider.ts";
+import {
+  fixtureChoice,
+  fixtureModel,
+  fixtureProvider,
+  fixtureLanes,
+} from "./fixtures/t3-engine/provider.ts";
 import { detachedBridge, effectTest, sessionView } from "./effect-test.ts";
 import { bootHost } from "./real-server.ts";
 import {
-  AgentModels,
+  Lanes,
   CancelOutcome,
   ComposerCommands,
   OrganizeInput,
@@ -30,6 +43,9 @@ import {
   type SessionView,
   type RosterAct,
   type RunRef,
+  type Lane,
+  type LaneId,
+  type LaneChoice,
 } from "@pe/agent-contracts/pea-session";
 import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
 import { ReadOwner } from "../src/builtin-inputs.ts";
@@ -42,68 +58,16 @@ import {
   type EngineOptions,
   type SessionEngine,
 } from "../src/engine/engine.ts";
+import { laneRoute } from "../src/engine/lanes.ts";
+import { codexLaneArgs } from "../src/t3-provider-homes.ts";
 import * as Engine from "../src/engine/engine.ts";
 import { observeEngine, sessionDoor } from "../src/engine/host.ts";
-import { connectT3 } from "../src/engine/rpc.ts";
+import { connectT3, T3SettingsFailure } from "../src/engine/rpc.ts";
 import * as Rpc from "../src/engine/rpc.ts";
 import { startSidecar } from "../src/engine/sidecar.ts";
 import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { sessionRows, ThreadView } from "../src/engine/view.ts";
 import { ShellFrame, ThreadFrame } from "../src/engine/wire.ts";
-
-effectTest("the model catalog omits ultracode and keeps other traits", () =>
-  Effect.sync(() => {
-    const frame = {
-      instanceId: "fixture",
-      displayName: "Fixture",
-      enabled: true,
-      models: [
-        {
-          slug: "fixture-model",
-          name: "Fixture model",
-          capabilities: {
-            optionDescriptors: [
-              { id: "UltraCode", label: "Ultracode", type: "boolean", currentValue: true },
-              { id: "fast", label: "Fast", type: "boolean", currentValue: true },
-            ],
-          },
-        },
-      ],
-    } as const;
-    expect(Engine.catalogModels([frame])).toEqual([
-      {
-        instanceId: "fixture",
-        provider: "Fixture",
-        model: "fixture-model",
-        label: "Fixture model",
-        enabled: true,
-        traits: [{ id: "fast", label: "Fast", kind: "boolean", defaultValue: true }],
-      },
-    ]);
-    expect(Engine.catalogModels([frame], true)[0]?.traits?.[0]).toMatchObject({
-      id: "UltraCode",
-      defaultValue: true,
-    });
-  }),
-);
-
-effectTest("the catalog publishes managed Claude and keeps unrelated drivers", () =>
-  Effect.sync(() => {
-    const models = [{ slug: "test-model", name: "Test model" }];
-    expect(
-      Engine.catalogModels([
-        { instanceId: "claudeAgent", enabled: true, models },
-        { instanceId: "pea-claude", displayName: "Pea Claude", enabled: true, models },
-        { instanceId: "codex", enabled: true, models },
-        { instanceId: "gemini", displayName: "Gemini", enabled: true, models },
-      ]).map(({ instanceId, provider }) => [instanceId, provider]),
-    ).toEqual([
-      ["pea-claude", "Claude"],
-      ["codex", "Codex"],
-      ["gemini", "Gemini"],
-    ]);
-  }),
-);
 
 // The published binary emitted these frames. The fixture model name is normalized.
 const chunk = Schema.Struct({
@@ -255,6 +219,7 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
       {
         baseDir: "",
         workspaceRoot: "",
+        lanes: fixtureLanes,
         bindRuns: () => Effect.succeed({ closePeRunAuthority: fence }),
       },
       { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined },
@@ -283,32 +248,39 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
     );
 
     dispatch.mockClear();
-    const retired = Effect.succeed({
-      ...idle,
-      thread: {
-        ...idle.thread,
-        modelSelection: { instanceId: "claudeAgent", model: "sonnet" },
-      },
-    });
-    get.mockReturnValueOnce(retired).mockReturnValueOnce(retired);
-    expect(
-      yield* engine.handle.send({
-        session,
-        draftRevision: "after-claude-retirement",
-        text: "Continue here",
-        attachments: [],
-        context: {},
-      }),
-    ).toEqual({
-      ok: false,
-      refusal: "refused",
-      detail: "This session uses the retired Claude instance. Start a new thread to use Claude.",
-    });
-    expect(yield* engine.handle.setModel({ session, model: "opus" })).toEqual({
-      ok: false,
-      refusal: "refused",
-      detail: "This session uses the retired Claude instance. Start a new thread to use Claude.",
-    });
+    for (const instanceId of ["claudeAgent", "codex", "pea-claude"]) {
+      const retired = Effect.succeed({
+        ...idle,
+        thread: {
+          ...idle.thread,
+          modelSelection: { instanceId, model: "previous-model" },
+        },
+      });
+      get.mockReturnValueOnce(retired).mockReturnValueOnce(retired).mockReturnValueOnce(retired);
+      expect((yield* engine.readSession(session)).model).toEqual({
+        model: "previous-model",
+        lane: {
+          kind: "legacy",
+          id: instanceId,
+          engine: instanceId === "codex" ? "codex" : "claude",
+        },
+      });
+      const refusal = {
+        ok: false,
+        refusal: "refused",
+        detail: `This chat used an earlier ${instanceId === "codex" ? "Codex" : "Claude"} setup. Start a new chat to continue.`,
+      };
+      expect(
+        yield* engine.handle.send({
+          session,
+          draftRevision: `after-retirement-${instanceId}`,
+          text: "Continue here",
+          attachments: [],
+          context: {},
+        }),
+      ).toEqual(refusal);
+      expect(yield* engine.handle.setModel({ session, model: "new-model" })).toEqual(refusal);
+    }
     expect(dispatch).not.toHaveBeenCalled();
   }),
 );
@@ -344,11 +316,13 @@ effectTest("the host refuses a pending question once with zero or two transcript
     type T3 = Effect.Success<ReturnType<typeof connectT3>>;
     const rpc: Pick<
       T3,
+      | "subscribeServerConfig"
       | "orchestration.subscribeShell"
       | "orchestration.getArchivedShellSnapshot"
       | "orchestration.subscribeThread"
       | "orchestration.dispatchCommand"
     > = {
+      subscribeServerConfig: () => Stream.never,
       "orchestration.subscribeShell": ({ afterSequence }: { afterSequence?: number }) =>
         afterSequence === undefined
           ? Stream.make({
@@ -385,7 +359,7 @@ effectTest("the host refuses a pending question once with zero or two transcript
     const stub = vi.spyOn(Rpc, "connectT3").mockReturnValueOnce(Effect.succeed(rpc as T3));
     yield* Effect.addFinalizer(() => Effect.sync(() => void stub.mockRestore()));
     const engine = yield* openEngineOnSidecar(
-      { baseDir: "", workspaceRoot: "" },
+      { baseDir: "", workspaceRoot: "", lanes: fixtureLanes },
       { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined },
     );
     const refusalFor = (requestId: string) =>
@@ -424,6 +398,7 @@ effectTest("a missing chat publishes absence once without opening a transcript s
     const get = vi.fn(() => Effect.fail(error));
     type T3 = Effect.Success<ReturnType<typeof connectT3>>;
     const rpc: Partial<T3> = {
+      subscribeServerConfig: () => Stream.never,
       "orchestration.subscribeShell": () => Stream.make(roster).pipe(Stream.concat(Stream.never)),
       "orchestration.getArchivedShellSnapshot": () =>
         Effect.succeed({ snapshotSequence: 0, threads: [] }),
@@ -433,7 +408,7 @@ effectTest("a missing chat publishes absence once without opening a transcript s
     const stub = vi.spyOn(Rpc, "connectT3").mockReturnValueOnce(Effect.succeed(rpc as T3));
     yield* Effect.addFinalizer(() => Effect.sync(() => void stub.mockRestore()));
     const engine = yield* openEngineOnSidecar(
-      { baseDir: "", workspaceRoot: "" },
+      { baseDir: "", workspaceRoot: "", lanes: fixtureLanes },
       { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined },
     );
     const request = { kind: "agent-session", session: SessionRef.make("retired-chat") } as const;
@@ -512,7 +487,10 @@ effectTest("v0.1.13 shell, thread and turn frames decode and reduce to Pe sessio
 
 const exec = promisify(execFile);
 async function processTree(root: number) {
-  let pairs: { pid: number; parent: number }[];
+  // FOOTGUN: Windows reuses process ids, and ParentProcessId keeps naming a parent that exited.
+  // A process known to be older than its recorded parent is a stranger whose dead parent's id was
+  // reused, never part of this tree. An unknown birth time still counts.
+  let pairs: { pid: number; parent: number; born?: number }[];
   if (process.platform === "win32") {
     const { stdout } = await exec(
       "powershell.exe",
@@ -520,7 +498,7 @@ async function processTree(root: number) {
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId | ConvertTo-Json -Compress",
+        "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,@{n='Born';e={$_.CreationDate.ToFileTimeUtc()}} | ConvertTo-Json -Compress",
       ],
       { timeout: 8_000, windowsHide: true },
     );
@@ -529,10 +507,15 @@ async function processTree(root: number) {
         Schema.Struct({
           ProcessId: Schema.Number,
           ParentProcessId: Schema.Number,
+          Born: Schema.NullOr(Schema.Number),
         }),
       ),
     )(JSON.parse(stdout));
-    pairs = rows.map((row) => ({ pid: row.ProcessId, parent: row.ParentProcessId }));
+    pairs = rows.map((row) => ({
+      pid: row.ProcessId,
+      parent: row.ParentProcessId,
+      ...(row.Born === null ? {} : { born: row.Born }),
+    }));
   } else {
     const { stdout } = await exec("ps", ["-A", "-o", "pid=,ppid="], { timeout: 8_000 });
     pairs = stdout
@@ -544,7 +527,12 @@ async function processTree(root: number) {
       });
   }
   const pids = new Set([root]);
-  for (const pid of pids) for (const pair of pairs) if (pair.parent === pid) pids.add(pair.pid);
+  const born = new Map(pairs.map((pair) => [pair.pid, pair.born]));
+  const older = (child?: number, parent?: number) =>
+    child !== undefined && parent !== undefined && child < parent;
+  for (const pid of pids)
+    for (const pair of pairs)
+      if (pair.parent === pid && !older(pair.born, born.get(pid))) pids.add(pair.pid);
   return [...pids];
 }
 
@@ -576,6 +564,7 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
         baseDir: join(root, "t3"),
         workspaceRoot: join(root, "world"),
         ...provider,
+        lanes: fixtureLanes,
         ...options,
       };
       const sidecar = yield* startSidecar(engineOptions.baseDir, engineOptions.env);
@@ -625,13 +614,13 @@ effectTest(
           patch: {},
           providerInstanceMutation: {
             operation: "upsert",
-            instanceId: "codex",
+            instanceId: fixtureModel.instanceId,
             instance: { driver: "codex", config: { setupMode: "managed", homePath: root } },
           },
         });
         const door = yield* makeAgentSettingsDoor(engine.settings, () => engine.providers);
         const codex = yield* door.read().pipe(
-          Effect.map((snapshot) => snapshot.providers?.find(({ id }) => id === "codex")),
+          Effect.map((snapshot) => snapshot.providers?.find(({ id }) => id === fixtureChoice.lane)),
           Effect.repeat({
             until: (row) => row?.home === root,
             schedule: Schedule.spaced("250 millis"),
@@ -644,28 +633,24 @@ effectTest(
         const token = "isolated-fixture-secret-value";
         const write = yield* door.act({
           kind: "set-environment",
-          instanceId: "codex",
+          instanceId: fixtureChoice.lane,
           name: "PE_TEST_TOKEN",
           value: token,
           secret: true,
         });
         expect(JSON.stringify(write)).not.toContain(token);
-        yield* door.act({ kind: "name-provider", instanceId: "codex", name: "Isolated Codex" });
+        yield* door.act({
+          kind: "name-provider",
+          instanceId: fixtureChoice.lane,
+          name: "Isolated Codex",
+        });
         const after = yield* door.read();
-        expect(after.providers?.find(({ id }) => id === "codex")).toMatchObject({
+        expect(after.providers?.find(({ id }) => id === fixtureChoice.lane)).toMatchObject({
           displayName: "Isolated Codex",
           environment: [{ name: "PE_TEST_TOKEN", secret: true }],
         });
         expect(JSON.stringify(after)).not.toContain(token);
-        expect(after.providers?.map(({ driver }) => driver)).toEqual(
-          expect.arrayContaining(after.spec.drivers.map(({ driver }) => driver)),
-        );
-        const registry = (yield* door.act({
-          kind: "name-provider",
-          instanceId: "acpRegistry",
-          name: "Test registry",
-        })).providers?.find(({ id }) => id === "acpRegistry");
-        expect(registry).toMatchObject({ enabled: false, displayName: "Test registry" });
+        expect(after.providers?.map(({ driver }) => driver)).toEqual(["codex", "claudeAgent"]);
       }),
     ),
   120_000,
@@ -687,6 +672,408 @@ const waitView = (
       return yield* Deferred.await(ready).pipe(Effect.timeout("60 seconds"));
     }),
   );
+effectTest(
+  "production repairs partial gateway writes, fences delegation, and drains private state",
+  () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const root = yield* Effect.tryPromise(() => mkdtemp(join(tmpdir(), "pe-lanes-")));
+        const { binaryPath, env } = yield* Effect.tryPromise(() => fixtureProvider(root));
+        const machine = stateTree(stateRoot("dev", root, root));
+        const fingerprint = (value: string) => createHash("sha256").update(value).digest("hex");
+        const firmCredential = crypto.randomUUID();
+        const firstCredential = crypto.randomUUID();
+        const secondCredential = crypto.randomUUID();
+        const partial = "https://half-applied.test";
+        const orphan = laneRoute("codex", { gateway: partial, credential: "subscription" });
+        const secondPartial = laneRoute("codex", { gateway: partial, credential: "gateway-key" });
+        let failSecondWrite = true;
+        const machineState = vi.spyOn(Ownership, "hostState").mockReturnValue(machine);
+        const firmHome = vi
+          .spyOn(ProductPaths, "firmHome")
+          .mockReturnValue({ root: null, looked: [] });
+        const binary = vi
+          .spyOn(CodexSetup, "resolveCodexBinary")
+          .mockReturnValue(Effect.succeed({ path: binaryPath, source: "path" as const }));
+        const firmKey = vi
+          .spyOn(SharedKeys, "resolveKey")
+          .mockImplementation((_key, role) =>
+            role === "openai.api-key"
+              ? { value: firmCredential, from: "shared" }
+              : { refused: "no-shared-key" },
+          );
+        let sidecar: Effect.Success<ReturnType<typeof startSidecar>> | undefined;
+        const open = vi.spyOn(Engine, "openEngine").mockImplementation((options) =>
+          Effect.gen(function* () {
+            const started = yield* startSidecar(options.baseDir, { ...options.env, ...env });
+            sidecar = started;
+            const rpc = yield* connectT3(started);
+            yield* rpc.settings
+              .updateSettings({
+                patch: {},
+                providerInstanceMutation: {
+                  operation: "upsert",
+                  instanceId: "unmanaged-codex",
+                  instance: {
+                    driver: "codex",
+                    enabled: true,
+                    config: { binaryPath, setupMode: "existing" },
+                  },
+                },
+              })
+              .pipe(Effect.orDie);
+            const engine = yield* openEngineOnSidecar(options, started);
+            return {
+              ...engine,
+              settings: {
+                ...engine.settings,
+                updateSettings: (input) => {
+                  const mutation = input.providerInstanceMutation;
+                  if (failSecondWrite && mutation?.instanceId === secondPartial.instanceId) {
+                    failSecondWrite = false;
+                    return new T3SettingsFailure({ operation: "update" });
+                  }
+                  return engine.settings.updateSettings(input);
+                },
+              },
+            };
+          }),
+        );
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            open.mockRestore();
+            firmKey.mockRestore();
+            firmHome.mockRestore();
+            binary.mockRestore();
+            machineState.mockRestore();
+          }),
+        );
+        const gateway = "https://lane-fixture.test";
+        const readGateway = vi.fn((address: string) =>
+          Effect.succeed({
+            gateway: address,
+            models: [
+              { id: fixtureModel.model, endpoints: ["/v1/responses"], requiresClientAuth: false },
+              { id: "fixture-alternate", endpoints: ["/v1/responses"], requiresClientAuth: true },
+            ],
+          }),
+        );
+        const engine = yield* openHostEngine("http://127.0.0.1", readGateway);
+        expect(readGateway).not.toHaveBeenCalled();
+        if (!sidecar || !engine.pid) throw Error("Missing fixture sidecar");
+        const pid = engine.pid;
+        const rpc = yield* connectT3(sidecar);
+        const door = yield* makeAgentSettingsDoor(engine.settings, () => engine.providers);
+        const settings = Schema.decodeUnknownSync(
+          Schema.Struct({ providerInstances: Schema.Record(Schema.String, Schema.JsonObject) }),
+        );
+        const partialWrite = yield* door
+          .act({ kind: "field", path: ["inferenceGateway"], value: partial })
+          .pipe(Effect.exit);
+        expect(partialWrite._tag).toBe("Failure");
+        expect(
+          settings(yield* rpc.settings.getSettings()).providerInstances[orphan.instanceId]?.enabled,
+        ).toBe(true);
+        yield* door.act({ kind: "field", path: ["inferenceGateway"], value: "" });
+        yield* engine.reconcile();
+        expect
+          .soft(
+            Object.hasOwn(
+              settings(yield* rpc.settings.getSettings()).providerInstances,
+              orphan.instanceId,
+            ),
+          )
+          .toBe(false);
+        const lanes = (check: (catalog: Lanes) => boolean) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const ready = yield* Deferred.make<Lanes>();
+              const stop = engine.observeLanes((catalog) => {
+                if (!("error" in catalog) && check(catalog))
+                  Deferred.doneUnsafe(ready, Effect.succeed(catalog));
+              });
+              yield* Effect.addFinalizer(() => Effect.sync(stop));
+              return yield* Deferred.await(ready).pipe(Effect.timeout("35 seconds"));
+            }),
+          );
+        const ready = (lane: Lane) => lane.state.is === "ready";
+        const initial = yield* lanes(
+          (catalog) =>
+            catalog.lanes.some((lane) => lane.id === fixtureChoice.lane && ready(lane)) &&
+            catalog.lanes.some(
+              (lane) => lane.engine === "codex" && lane.pays === "firm-key" && ready(lane),
+            ),
+        );
+        const firm = initial.lanes.find(
+          (lane) => lane.engine === "codex" && lane.pays === "firm-key",
+        )!;
+        const firmChoice = { lane: firm.id, model: fixtureModel.model };
+        const personal = initial.lanes.find(
+          (lane) => lane.engine === "codex" && lane.pays === "personal-key",
+        )!;
+        expect(personal.state).toEqual({ is: "needs", why: "key-missing" });
+
+        const draft = (text: string) => ({
+          draftRevision: crypto.randomUUID(),
+          text,
+          attachments: [],
+          context: {},
+        });
+        const start = (text: string, model: LaneChoice) =>
+          engine.handle
+            .send({ ...draft(text), model })
+            .pipe(
+              Effect.flatMap((sent) => (sent.ok ? Effect.succeed(sent.value) : Effect.fail(sent))),
+            );
+        const completed = (session: SessionRef) =>
+          waitView(engine, session, (view) => view.runs.at(-1)?.phase === "completed");
+        const readEvidence = (view: SessionView) => {
+          const answer = view.items.findLast((item) => item.kind === "assistant");
+          if (answer?.kind !== "assistant") throw Error("Fixture did not answer");
+          return JSON.parse(answer.text);
+        };
+        const [subscription, firmChat] = yield* Effect.all(
+          [start("lane-evidence", fixtureChoice), start("lane-evidence", firmChoice)],
+          { concurrency: 2 },
+        );
+        const [subView, firmView] = yield* Effect.all(
+          [completed(subscription.session), completed(firmChat.session)],
+          { concurrency: 2 },
+        );
+        const subEvidence = readEvidence(subView);
+        const firmEvidence = readEvidence(firmView);
+        expect(subEvidence).toMatchObject({ key: null, anthropicKey: null, anthropicToken: null });
+        expect(subEvidence.args).not.toContain("model_providers.pea");
+        expect(firmEvidence).toMatchObject({
+          key: fingerprint(firmCredential),
+          anthropicToken: null,
+        });
+        expect(firmEvidence.args).toContain("features.apps=false");
+        expect(firmEvidence.args).toContain("https://api.openai.com/v1");
+        expect(subEvidence.home).toBe(firmEvidence.home);
+        expect(subEvidence.sqlite).toBeTypeOf("string");
+        expect(firmEvidence.sqlite).toBeTypeOf("string");
+        expect(subEvidence.sqlite).not.toBe(firmEvidence.sqlite);
+        expect(DateTime.isLessThan(subView.runs[0]!.startedAt!, firmView.runs[0]!.endedAt!)).toBe(
+          true,
+        );
+        expect(DateTime.isLessThan(firmView.runs[0]!.startedAt!, subView.runs[0]!.endedAt!)).toBe(
+          true,
+        );
+
+        expect(yield* engine.handle.setModel(fixtureChoice)).toMatchObject({ ok: true });
+        const keep = yield* engine.handle.send({
+          ...draft("Keep running subscription"),
+          session: subscription.session,
+        });
+        if (!keep.ok || !keep.value.run) throw Error("Subscription turn did not start");
+        yield* waitView(engine, subscription.session, (v) => v.runs.at(-1)?.phase === "running");
+        yield* door.act({ kind: "field", path: ["inferenceGateway"], value: gateway });
+        const withGateway = yield* lanes(
+          (catalog) =>
+            catalog.lanes.filter((lane) => lane.via.kind === "gateway" && ready(lane)).length === 2,
+        );
+        expect(withGateway.default).toEqual(fixtureChoice);
+        expect(engine.pid).toBe(pid);
+        expect(running(pid)).toBe(true);
+        expect((yield* engine.readSession(subscription.session)).delivery).toEqual({
+          busy: true,
+          run: keep.value.run,
+        });
+        const routed = withGateway.lanes.find((lane) => lane.pays === "gateway-key")!;
+        const gatewayChoice = { lane: routed.id, model: fixtureModel.model };
+        const gatewayAnswer = yield* start("lane-evidence", gatewayChoice);
+        const routeEvidence = readEvidence(yield* completed(gatewayAnswer.session));
+        expect(routeEvidence).toMatchObject({
+          key: null,
+          anthropicToken: null,
+          home: subEvidence.home,
+        });
+        expect(routeEvidence.args).toContain(`${gateway}/v1`);
+        expect(routeEvidence.sqlite).not.toBe(subEvidence.sqlite);
+        expect(routeEvidence.sqlite).not.toBe(firmEvidence.sqlite);
+        const activeGateway = yield* start("Keep running gateway", gatewayChoice);
+        if (!activeGateway.run) throw Error("Gateway turn did not start");
+        yield* waitView(engine, activeGateway.session, (v) => v.runs.at(-1)?.phase === "running");
+
+        yield* door.act({ kind: "field", path: ["inferenceGateway"], value: "" });
+        expect(
+          (yield* lanes((catalog) => catalog.lanes.every((lane) => lane.via.kind === "direct")))
+            .default,
+        ).toEqual(fixtureChoice);
+        expect((yield* engine.readSession(subscription.session)).delivery).toEqual({
+          busy: true,
+          run: keep.value.run,
+        });
+        expect((yield* engine.readSession(activeGateway.session)).delivery).toEqual({
+          busy: true,
+          run: activeGateway.run,
+        });
+        expect(settings(yield* rpc.settings.getSettings()).providerInstances).toHaveProperty(
+          routed.id,
+        );
+        expect
+          .soft(
+            yield* engine.handle.send({ ...draft("Try again"), session: gatewayAnswer.session }),
+          )
+          .toEqual({
+            ok: false,
+            refusal: "refused",
+            detail: `This chat started on ${routed.label}, which is no longer set up. Start a new chat to continue.`,
+          });
+        const retired = yield* engine.readSession(gatewayAnswer.session);
+        expect(retired.items.length).toBeGreaterThan(0);
+        expect.soft(retired.model.lane).toMatchObject({
+          kind: "retired",
+          id: routed.id,
+          engine: "codex",
+          pays: "gateway-key",
+          via: routed.via,
+        });
+        const exists = (path: string) =>
+          Effect.promise(() =>
+            access(path).then(
+              () => true,
+              () => false,
+            ),
+          );
+        expect(yield* exists(routeEvidence.sqlite)).toBe(true);
+        yield* engine.handle.cancel({ session: activeGateway.session, run: activeGateway.run });
+        yield* waitView(engine, activeGateway.session, (v) => !v.delivery.busy);
+        yield* engine.reconcile();
+        expect(settings(yield* rpc.settings.getSettings()).providerInstances).not.toHaveProperty(
+          routed.id,
+        );
+        expect.soft(yield* exists(routeEvidence.sqlite)).toBe(false);
+        expect(yield* exists(subEvidence.home)).toBe(true);
+
+        yield* engine.handle.cancel({ session: subscription.session, run: keep.value.run });
+        yield* waitView(engine, subscription.session, (v) => !v.delivery.busy);
+        expect(yield* engine.handle.setModel(firmChoice)).toMatchObject({ ok: true });
+        expect((yield* lanes((catalog) => catalog.default?.lane === firm.id)).default).toEqual(
+          firmChoice,
+        );
+        expect
+          .soft((yield* engine.readSession(subscription.session)).model.lane)
+          .toMatchObject({ kind: "live", id: fixtureChoice.lane });
+        expect(
+          yield* engine.handle.setModel({
+            session: subscription.session,
+            model: "fixture-alternate",
+          }),
+        ).toMatchObject({ ok: true, value: { lane: fixtureChoice.lane } });
+        expect(
+          yield* Effect.flip(
+            act(engine, "agent-session.set-model", {
+              session: subscription.session,
+              ...firmChoice,
+            }),
+          ),
+        ).toMatchObject({ status: 400 });
+        expect(
+          yield* engine.handle.send({ ...draft("lane-evidence"), session: subscription.session }),
+        ).toMatchObject({ ok: true });
+        expect(readEvidence(yield* completed(subscription.session))).toMatchObject({ key: null });
+
+        const delegate = yield* start("delegate-evidence", fixtureChoice);
+        const parent = yield* waitView(engine, delegate.session, (v) =>
+          v.items.some((item) => item.kind === "assistant"),
+        );
+        const delegation = readEvidence(parent);
+        expect(delegation.refused.isError).toBe(true);
+        expect(delegation.accepted.isError).not.toBe(true);
+        const child = delegation.accepted.structuredContent.childThreadId;
+        expect(
+          (yield* rpc["orchestration.getThreadProjection"]({ threadId: child })).thread
+            .modelSelection.instanceId,
+        ).toBe(fixtureChoice.lane);
+        expect(
+          settings(yield* rpc.settings.getSettings()).providerInstances["unmanaged-codex"]?.enabled,
+        ).toBe(false);
+        const fallback = yield* start(`delegate-evidence ${orphan.instanceId}`, fixtureChoice);
+        yield* waitView(engine, fallback.session, (v) => v.runs.at(-1)?.phase === "running");
+        const shell = yield* rpc["orchestration.subscribeShell"]({}).pipe(Stream.runHead);
+        if (shell._tag !== "Some" || shell.value.kind !== "snapshot")
+          throw Error("Fixture project was not reported");
+        const projectId = shell.value.snapshot.projects[0]?.id;
+        if (!projectId) throw Error("Fixture project was not found");
+        const setParentEnabled = (enabled: boolean) =>
+          rpc.settings.updateSettings({
+            patch: {
+              projectSettingsOverrides: {
+                [projectId]: {
+                  providerInstances: {
+                    [fixtureChoice.lane]: { enabled },
+                  },
+                },
+              },
+            },
+          });
+        yield* setParentEnabled(false);
+        yield* Effect.tryPromise(() => writeFile(join(root, "delegate-fixture-release"), ""));
+        const fallbackEvidence = readEvidence(yield* completed(fallback.session));
+        expect(fallbackEvidence.refused.isError).toBe(true);
+        expect(fallbackEvidence.accepted.isError).not.toBe(true);
+        const fallbackChild = fallbackEvidence.accepted.structuredContent.childThreadId;
+        expect(
+          (yield* rpc["orchestration.getThreadProjection"]({ threadId: fallbackChild })).thread
+            .modelSelection.instanceId,
+        ).toBe(firm.id);
+        yield* setParentEnabled(true);
+
+        const replaceKey = (instanceId: LaneId, value: string) =>
+          door.act({
+            kind: "set-environment",
+            instanceId,
+            name: "OPENAI_API_KEY",
+            value,
+            secret: true,
+          });
+        const readyPersonal = (previous: LaneId) =>
+          lanes((catalog) =>
+            catalog.lanes.some(
+              (lane) =>
+                lane.engine === "codex" &&
+                lane.pays === "personal-key" &&
+                lane.id !== previous &&
+                ready(lane),
+            ),
+          ).pipe(
+            Effect.map(
+              ({ lanes }) =>
+                lanes.find((lane) => lane.engine === "codex" && lane.pays === "personal-key")!,
+            ),
+          );
+        yield* replaceKey(personal.id, firstCredential);
+        const firstKey = yield* readyPersonal(personal.id);
+        const personalChat = yield* start("lane-evidence", {
+          lane: firstKey.id,
+          model: fixtureModel.model,
+        });
+        expect(readEvidence(yield* completed(personalChat.session))).toMatchObject({
+          key: fingerprint(firstCredential),
+        });
+        yield* replaceKey(firstKey.id, secondCredential);
+        const secondKey = yield* readyPersonal(firstKey.id);
+        expect(
+          yield* engine.handle.send({ ...draft("Try again"), session: personalChat.session }),
+        ).toMatchObject({
+          ok: false,
+          refusal: "refused",
+          detail: expect.stringContaining("Start a new chat"),
+        });
+        const replacement = yield* start("lane-evidence", {
+          lane: secondKey.id,
+          model: fixtureModel.model,
+        });
+        expect(readEvidence(yield* completed(replacement.session))).toMatchObject({
+          key: fingerprint(secondCredential),
+        });
+      }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
+    ),
+  150_000,
+);
+
 const request = (body: unknown) =>
   new Request("http://127.0.0.1", { method: "POST", body: JSON.stringify(body) });
 const runForPrompt = (view: SessionView, text: string) => {
@@ -716,7 +1103,7 @@ effectTest(
           });
           const sent = yield* act(engine, "agent-session.send", {
             draftRevision: "roster",
-            model: fixtureModel,
+            model: fixtureChoice,
             text: "Summarize the duct sizing work",
             context: {},
             attachments: [],
@@ -797,7 +1184,7 @@ effectTest(
           yield* Effect.scoped(
             Effect.gen(function* () {
               const reconnected = yield* openEngineOnSidecar(
-                { baseDir: "", workspaceRoot: "" },
+                { baseDir: "", workspaceRoot: "", lanes: fixtureLanes },
                 sidecar,
               );
               const archive = Deferred.makeUnsafe<readonly SessionRow[]>();
@@ -835,29 +1222,29 @@ effectTest(
             });
             yield* activateFixture(engine, binaryPath);
 
-            const ready = yield* Deferred.make<AgentModels>();
-            const saved = yield* Deferred.make<AgentModels>();
-            const decode = Schema.decodeUnknownSync(AgentModels);
-            const release = observeEngine(engine, { kind: "agent-models" }, (frame) => {
+            const ready = yield* Deferred.make<Lanes>();
+            const saved = yield* Deferred.make<Lanes>();
+            const decode = Schema.decodeUnknownSync(Lanes);
+            const release = observeEngine(engine, { kind: "agent-lanes" }, (frame) => {
               if (frame.kind !== "snapshot") return;
               const catalog = decode(frame.value);
               if (
-                catalog.models.some(
-                  (row) => row.instanceId === fixtureModel.instanceId && row.enabled,
+                catalog.lanes.some(
+                  ({ engine, state }) => engine === "codex" && state.is === "ready",
                 )
               )
                 Deferred.doneUnsafe(ready, Effect.succeed(catalog));
-              if (catalog.defaultModel) Deferred.doneUnsafe(saved, Effect.succeed(catalog));
+              if (catalog.default) Deferred.doneUnsafe(saved, Effect.succeed(catalog));
             });
             yield* Effect.addFinalizer(() => Effect.sync(() => release?.()));
             const catalog = yield* Deferred.await(ready).pipe(Effect.timeout("30 seconds"));
-            expect(catalog.defaultModel).toBeUndefined();
-            expect(catalog.models).toContainEqual(
+            expect(catalog.default).toEqual(fixtureChoice);
+            const state = catalog.lanes.find(({ engine }) => engine === "codex")?.state;
+            if (state?.is !== "ready") throw Error("Missing ready Codex fixture lane");
+            expect(state.models).toContainEqual(
               expect.objectContaining({
-                ...fixtureModel,
-                provider: "Pea test provider",
+                model: fixtureModel.model,
                 label: "Fixture Mini",
-                enabled: true,
                 traits: [
                   expect.objectContaining({
                     id: "reasoningEffort",
@@ -871,27 +1258,25 @@ effectTest(
                 ],
               }),
             );
-            const alternate = { instanceId: fixtureModel.instanceId, model: "fixture-alternate" };
-            expect(catalog.models).toContainEqual({
-              ...alternate,
-              provider: "Pea test provider",
+            const alternate = { lane: fixtureChoice.lane, model: "fixture-alternate" };
+            expect(state.models).toContainEqual({
+              model: alternate.model,
               label: "Fixture Alternate",
-              enabled: true,
             });
             const decodeOutcome = Schema.decodeUnknownSync(SetModelOutcome);
             expect(
-              decodeOutcome(yield* act(engine, "agent-session.set-model", fixtureModel)),
-            ).toEqual({ ok: true, value: fixtureModel });
+              decodeOutcome(yield* act(engine, "agent-session.set-model", fixtureChoice)),
+            ).toEqual({ ok: true, value: fixtureChoice });
             expect(
-              (yield* Deferred.await(saved).pipe(Effect.timeout("10 seconds"))).defaultModel,
-            ).toEqual(fixtureModel);
+              (yield* Deferred.await(saved).pipe(Effect.timeout("10 seconds"))).default,
+            ).toEqual(fixtureChoice);
 
             const commandsReady = yield* Deferred.make<ComposerCommands>();
             const releaseCommands = observeEngine(
               engine,
               {
                 kind: "agent-composer-commands",
-                instanceId: fixtureModel.instanceId,
+                lane: fixtureChoice.lane,
               },
               (frame) => {
                 if (frame.kind !== "snapshot") return;
@@ -915,7 +1300,7 @@ effectTest(
             expect(commands.map(({ name }) => name)).not.toContain("disabled-review");
 
             const choice = {
-              ...fixtureModel,
+              ...fixtureChoice,
               options: [
                 { id: "reasoningEffort", value: "high" },
                 { id: "serviceTier", value: "fast" },
@@ -949,7 +1334,10 @@ effectTest(
               session,
               (view) => runForPrompt(view, text)?.phase === "completed",
             );
-            expect(completed.model).toMatchObject(choice);
+            expect(completed.model).toMatchObject({
+              ...choice,
+              lane: { kind: "live", id: choice.lane },
+            });
             expect(completed.items).toContainEqual(
               expect.objectContaining({ kind: "user", text, context }),
             );
@@ -1021,7 +1409,10 @@ effectTest(
               }),
             );
             expect(engineChange).toMatchObject({ status: 400 });
-            expect((yield* engine.readSession(session)).model).toMatchObject(choice);
+            expect((yield* engine.readSession(session)).model).toMatchObject({
+              ...choice,
+              lane: { kind: "live", id: choice.lane },
+            });
             expect(
               decodeOutcome(
                 yield* act(engine, "agent-session.set-model", {
@@ -1049,15 +1440,16 @@ effectTest(
             const first = yield* act(engine, "agent-session.send", {
               ...message,
               draftRevision: "another-draft",
-              model: fixtureModel,
+              model: fixtureChoice,
             });
             const next = Schema.decodeUnknownSync(SendOutcome)(first);
             if (!next.ok) throw Error(JSON.stringify(next));
-            expect((yield* engine.readSession(next.value.session)).model).toMatchObject(
-              fixtureModel,
-            );
+            expect((yield* engine.readSession(next.value.session)).model).toMatchObject({
+              ...fixtureChoice,
+              lane: { kind: "live", id: fixtureChoice.lane },
+            });
           }),
-        { model: undefined },
+        { defaultChoice: undefined },
       ),
     ),
   150_000,
@@ -1067,20 +1459,114 @@ const activateFixture = Effect.fn("T3Engine.activateFixture")(function* (
   engine: SessionEngine,
   binaryPath: string,
 ) {
+  const entry = engine.providers.lanes().find(({ lane }) => lane.engine === "codex")!;
   yield* engine.settings.updateSettings({
     patch: {},
     providerInstanceMutation: {
       operation: "upsert",
-      instanceId: fixtureModel.instanceId,
+      instanceId: entry.instanceId,
       instance: {
         driver: "codex",
         displayName: "Pea test provider",
-        config: { binaryPath },
+        config: { binaryPath, setupMode: "existing", launchArgs: codexLaneArgs(entry.route) },
       },
     },
   });
-  // updateSettings persists before the provider registry finishes activating the driver.
-  yield* Effect.sleep("2 seconds");
+  yield* waitForFixtureLane(engine, entry.instanceId);
+});
+
+effectTest(
+  "pinned fresh refresh reports changed status on the config stream",
+  () =>
+    TestClock.withLive(
+      isolatedEngine((engine, binaryPath, sidecar) =>
+        Effect.gen(function* () {
+          yield* activateFixture(engine, binaryPath);
+          const rpc = yield* connectT3(sidecar);
+          const initial = yield* Deferred.make<void>();
+          const changed = yield* Deferred.make<"before reply" | "after reply">();
+          let frames = 0;
+          let replied = false;
+          const instanceId = fixtureModel.instanceId;
+          yield* rpc.subscribeServerConfig({ workspaceSnapshotsOnDemand: true }).pipe(
+            Stream.runForEach((frame) =>
+              Effect.sync(() => {
+                if (frame.type === "snapshot") Deferred.doneUnsafe(initial, Effect.void);
+                if (frame.type !== "providerStatuses") return;
+                frames++;
+                const auth = frame.payload.providers.find(
+                  (provider) => provider.instanceId === instanceId,
+                )?.auth;
+                if (auth?.status === "unknown")
+                  Deferred.doneUnsafe(
+                    changed,
+                    Effect.succeed(replied ? "after reply" : "before reply"),
+                  );
+              }),
+            ),
+            Effect.forkScoped,
+          );
+          yield* Deferred.await(initial).pipe(Effect.timeout("10 seconds"));
+          const refresh = () =>
+            rpc["server.refreshProviders"]({
+              instanceId,
+              fresh: true,
+              workspaceSnapshotsOnDemand: true,
+            });
+          const before = frames;
+          const unchanged = yield* refresh();
+          expect(
+            unchanged.providers.find((provider) => provider.instanceId === instanceId)?.auth
+              ?.status,
+          ).toBe("authenticated");
+          const unchangedAtReply = frames;
+          yield* Effect.sleep("1 second");
+          const unchangedFrames = frames - before;
+          const unchangedAfterReply = frames - unchangedAtReply;
+          yield* Effect.tryPromise(() =>
+            writeFile(join(dirname(binaryPath), "fixture-signed-out"), ""),
+          );
+          const response = yield* refresh();
+          replied = true;
+          const auth = response.providers.find(
+            (provider) => provider.instanceId === instanceId,
+          )?.auth;
+          expect(auth?.status).toBe("unknown");
+          const streamed = yield* Deferred.await(changed).pipe(Effect.timeoutOption("6 seconds"));
+          console.info("Pinned refresh stream", {
+            unchangedFrames,
+            unchangedAfterReply,
+            changedFrame: streamed._tag === "Some" ? streamed.value : "absent",
+          });
+          expect(streamed._tag).toBe("Some");
+        }),
+      ),
+    ),
+  60_000,
+);
+
+// Settings persist before the provider registry finishes probing the fixture.
+const waitForFixtureLane = Effect.fn("T3Engine.waitForFixtureLane")(function* (
+  engine: SessionEngine,
+  id: LaneId,
+) {
+  const ready = yield* Deferred.make<void>();
+  const stop = engine.observeLanes((reading) => {
+    if (
+      !("error" in reading) &&
+      reading.lanes.some(
+        ({ id: lane, state }) =>
+          lane === id &&
+          state.is === "ready" &&
+          state.models.some(({ model }) => model === fixtureModel.model),
+      )
+    )
+      Deferred.doneUnsafe(ready, Effect.void);
+  });
+  yield* Deferred.await(ready).pipe(
+    Effect.timeout("35 seconds"),
+    Effect.ensuring(Effect.sync(stop)),
+  );
 });
 
 const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
@@ -1093,6 +1579,9 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
     mkdtemp(join(process.env.PE_TEST_HOME_ROOT!, "t3-host-")),
   );
   const provider = yield* Effect.tryPromise(() => fixtureProvider(root));
+  const binary = vi
+    .spyOn(CodexSetup, "resolveCodexBinary")
+    .mockReturnValue(Effect.succeed({ path: provider.binaryPath, source: "path" as const }));
   const ready = yield* Deferred.make<{
     engine: SessionEngine;
     sidecar: Effect.Success<ReturnType<typeof startSidecar>>;
@@ -1103,7 +1592,7 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
       const configured = {
         ...options,
         baseDir: join(root, "t3"),
-        model: provider.model,
+        defaultChoice: fixtureChoice,
         env: {
           ...options.env,
           ...provider.env,
@@ -1112,7 +1601,6 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
       };
       const sidecar = yield* startSidecar(configured.baseDir, configured.env);
       const engine = yield* openEngineOnSidecar(configured, sidecar);
-      yield* activateFixture(engine, provider.binaryPath).pipe(Effect.orDie);
       yield* Deferred.succeed(ready, {
         engine,
         sidecar,
@@ -1129,7 +1617,12 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
         : engine;
     }),
   );
-  yield* Effect.addFinalizer(() => Effect.sync(() => restore.mockRestore()));
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      restore.mockRestore();
+      binary.mockRestore();
+    }),
+  );
   const host = yield* Effect.acquireRelease(
     Effect.tryPromise(() =>
       bootHost({
@@ -1169,6 +1662,7 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
   const { engine, sidecar, secret } = yield* Deferred.await(ready).pipe(
     Effect.timeout("90 seconds"),
   );
+  yield* waitForFixtureLane(engine, fixtureChoice.lane);
   const exportSession = (session: SessionRef) =>
     Effect.tryPromise(() =>
       fetch(`${host.base}/pe/threads/${encodeURIComponent(session)}/export`, {
@@ -1191,7 +1685,7 @@ const sendFixture = Effect.fn("T3Engine.sendFixture")(function* (
   session?: SessionRef,
 ) {
   const sent = yield* engine.handle.send({
-    ...(session ? { session } : { model: fixtureModel }),
+    ...(session ? { session } : { model: fixtureChoice }),
     draftRevision: text,
     text,
     attachments: [],
@@ -1263,7 +1757,7 @@ effectTest(
               body: JSON.stringify({
                 draftRevision: crypto.randomUUID(),
                 text: `Keep running in ${key}`,
-                ...(session ? { session } : { model: fixtureModel }),
+                ...(session ? { session } : { model: fixtureChoice }),
                 attachments: [],
                 context: { viewer: { path: "/fans", documentKey: key } },
               }),
@@ -1336,7 +1830,9 @@ effectTest(
         expect(view.children).toContainEqual(expect.objectContaining({ kind: "subagent" }));
         expect(toolReply(view, run)).toMatch(/"ok"\s*:\s*true/);
         const response = yield* exportSession(run.thread);
-        const archive = threadExportSchema.parse(yield* Effect.tryPromise(() => response.json()));
+        const body = yield* Effect.tryPromise(() => response.json());
+        expect(response.status, JSON.stringify(body)).toBe(200);
+        const archive = threadExportSchema.parse(body);
         expect(archive.runs.find(({ ref }) => ref.turn === run.turn)?.receipts).toContainEqual(
           workReceipt(run),
         );
@@ -1447,7 +1943,6 @@ effectTest(
         },
       ],
     };
-    let reading: typeof available | undefined = available;
     return TestClock.withLive(
       isolatedEngine(
         (engine, binaryPath) =>
@@ -1510,8 +2005,12 @@ effectTest(
               ],
               workLinks: ["fixture-work"],
             };
+            const gatewayChoice = {
+              lane: laneRoute("codex", { gateway, credential: "gateway-key" }).lane.id,
+              model: fixtureModel.model,
+            };
             const firstDraft = {
-              model: fixtureModel,
+              model: gatewayChoice,
               draftRevision: crypto.randomUUID(),
               text: "Say PEA_FIXTURE",
               attachments: [staged.value],
@@ -1527,7 +2026,9 @@ effectTest(
               session,
               (view) => view.runs.at(-1)?.phase === "completed",
             );
-            reading = undefined;
+            engine.replaceLanes(
+              engine.providers.lanes().map(({ reading: _reading, ...lane }) => lane),
+            );
             const replay = yield* act(engine, "agent-session.send", firstDraft).pipe(
               Effect.flatMap(Schema.decodeUnknownEffect(SendOutcome)),
             );
@@ -1535,7 +2036,9 @@ effectTest(
               ok: true,
               value: { session, run: { thread: session, turn: settled.runs.at(-1)?.ref.turn } },
             });
-            reading = available;
+            engine.replaceLanes(
+              engine.providers.lanes().map((lane) => ({ ...lane, reading: available })),
+            );
             expect(settled.items).toEqual(
               expect.arrayContaining([
                 expect.objectContaining({ kind: "user", attachments: [staged.value], context }),
@@ -1617,12 +2120,9 @@ effectTest(
             );
           }),
         {
-          gatewayCatalog: {
-            routes: new Map([
-              [fixtureModel.instanceId, { endpoint: "/v1/responses", credential: "gateway-key" }],
-            ]),
-            read: Effect.sync(() => reading),
-          },
+          lanes: [
+            { ...laneRoute("codex", { gateway, credential: "gateway-key" }), reading: available },
+          ],
           bindRuns: (feed) =>
             Effect.acquireRelease(
               Effect.sync(() =>
@@ -1686,7 +2186,7 @@ effectTest(
                 );
               const rootSend = yield* engine.handle.send({
                 draftRevision: "root",
-                model: fixtureModel,
+                model: fixtureChoice,
                 text: "Keep running root",
                 attachments: [],
                 context: {},
@@ -1812,4 +2312,145 @@ effectTest(
       }).pipe(Effect.provide(RunRegistry.layer)),
     ),
   240_000,
+);
+
+effectTest(
+  "Codex credit refusal changes the host lane and blocks another turn",
+  () =>
+    TestClock.withLive(
+      isolatedEngine((engine, binaryPath) =>
+        Effect.gen(function* () {
+          yield* activateFixture(engine, binaryPath);
+          const blocked =
+            yield* Deferred.make<
+              Extract<import("@pe/agent-contracts/pea-session").Lane["state"], { is: "needs" }>
+            >();
+          const release = engine.observeLanes((reading) => {
+            if ("error" in reading) return;
+            const state = reading.lanes.find(({ id }) => id === fixtureChoice.lane)?.state;
+            if (state?.is === "needs" && state.why === "quota-exhausted")
+              Deferred.doneUnsafe(blocked, Effect.succeed(state));
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(release));
+          const first = yield* engine.handle.send({
+            draftRevision: "credit-refusal",
+            text: "fixture-refuse-credit",
+            model: fixtureChoice,
+            context: {},
+            attachments: [],
+          });
+          if (!first.ok) throw new Error(first.detail);
+          const view = yield* waitView(
+            engine,
+            first.value.session,
+            (state) => state.runs.at(-1)?.phase === "failed",
+          );
+          expect(view.items).toContainEqual(
+            expect.objectContaining({
+              kind: "notice",
+              text: "The engine reported a problem.",
+            }),
+          );
+          const state = yield* Deferred.await(blocked).pipe(Effect.timeout("15 seconds"));
+          expect(state.why).toBe("quota-exhausted");
+          expect(
+            yield* engine.handle.send({
+              session: first.value.session,
+              draftRevision: "blocked-credit",
+              text: "Try again",
+              context: {},
+              attachments: [],
+            }),
+          ).toEqual({
+            ok: false,
+            refusal: "refused",
+            detail: "Quota exceeded. Check your plan and billing details.",
+          });
+          expect((yield* engine.readSession(first.value.session)).runs).toHaveLength(1);
+          const settings = yield* makeAgentSettingsDoor(engine.settings, () => engine.providers);
+          yield* settings.act({ kind: "check-again", instanceId: fixtureChoice.lane });
+          const next = yield* sendFixture(engine, "After check again", first.value.session);
+          const recovered = yield* settledFixture(engine, next);
+          expect(recovered.runs.at(-1)?.phase).toBe("completed");
+          expect(toolReply(recovered, next)).toBeTruthy();
+        }),
+      ),
+    ),
+  90_000,
+);
+
+effectTest(
+  "pinned T3 preserves project settings when Pe disables unmanaged providers at startup",
+  () =>
+    TestClock.withLive(
+      isolatedEngine((engine, binaryPath) =>
+        Effect.gen(function* () {
+          yield* engine.settings.updateSettings({
+            patch: {
+              projectSettingsOverrides: {
+                affected: {
+                  defaultAutoPull: true,
+                  providerInstances: { office: { enabled: true }, codex: { enabled: true } },
+                },
+                untouched: {
+                  defaultAutoPull: false,
+                  providerInstances: { codex: { enabled: false } },
+                },
+              },
+            },
+            providerInstanceMutation: {
+              operation: "upsert",
+              instanceId: "office",
+              instance: { driver: "cursor", enabled: true },
+            },
+          });
+          const updateSettings = vi.fn(engine.settings.updateSettings);
+          const open = vi
+            .spyOn(Engine, "openEngine")
+            .mockReturnValue(
+              Effect.succeed({ ...engine, settings: { ...engine.settings, updateSettings } }),
+            );
+          const root = yield* Effect.tryPromise(() =>
+            mkdtemp(join(tmpdir(), "pe-lane-overrides-")),
+          );
+          const machine = vi
+            .spyOn(Ownership, "hostState")
+            .mockReturnValue(stateTree(stateRoot("dev", root, root)));
+          const firmHome = vi
+            .spyOn(ProductPaths, "firmHome")
+            .mockReturnValue({ root: null, looked: [] });
+          const binary = vi
+            .spyOn(CodexSetup, "resolveCodexBinary")
+            .mockReturnValue(Effect.succeed({ path: binaryPath, source: "path" as const }));
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              binary.mockRestore();
+              firmHome.mockRestore();
+              machine.mockRestore();
+              open.mockRestore();
+            }),
+          );
+          const start = () =>
+            openHostEngine("http://127.0.0.1", () => Effect.die("Unexpected gateway read"));
+          yield* start();
+          expect(yield* engine.settings.getSettings()).toMatchObject({
+            providerInstances: { office: { enabled: false } },
+            projectSettingsOverrides: {
+              affected: {
+                defaultAutoPull: true,
+                providerInstances: { office: { enabled: false }, codex: { enabled: false } },
+              },
+              untouched: {
+                defaultAutoPull: false,
+                providerInstances: { codex: { enabled: false } },
+              },
+            },
+          });
+          updateSettings.mockClear();
+          yield* start();
+          expect(updateSettings).not.toHaveBeenCalled();
+        }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
+      ),
+    ),
+  90_000,
 );

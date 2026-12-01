@@ -16,7 +16,8 @@ import {
 import { RevitGroup } from "./revit";
 import { OpenControlScope } from "./context";
 import { HomesSettings, HostGroup } from "./host";
-import { MachineAgentSettings, useAgentSettings, useOfferedModels } from "./agent-settings";
+import { useLanes } from "#/host/agent-lanes";
+import { MachineAgentSettings, useAgentSettings } from "./agent-settings";
 import { providersHeaderState } from "./provider-model";
 import { SettingsProjection } from "../navigation/options";
 import { SettingsActions } from "../navigation/options-actions";
@@ -56,6 +57,7 @@ export function SettingsBody({
   shell,
   group,
   session,
+  providerLane,
   onGroup,
   appearance = true,
 }: {
@@ -65,18 +67,15 @@ export function SettingsBody({
   /** The addressed group; `null` is every group folded, absent is no address (the tray). */
   group?: GroupKey | null;
   session?: string;
+  providerLane?: string;
   appearance?: boolean;
   onGroup?: (group: GroupKey | null) => void;
 }) {
   const machine = machineOf(reading);
   const remote = !fixture;
-  const { snapshot: agentSnapshot, error: agentError } = useAgentSettings(remote);
-  const offeredModels = useOfferedModels(remote);
-  const peaHeader = providersHeaderState(agentSnapshot, {
-    remote,
-    error: agentError,
-    models: offeredModels,
-  });
+  const { error: agentError } = useAgentSettings(remote);
+  const lanes = useLanes(remote);
+  const peaHeader = providersHeaderState(lanes, { remote, error: agentError });
   const gap = reading.state !== "ready";
   const waits = machine ? attention(machine) : [];
   const refusal = fixture
@@ -131,7 +130,15 @@ export function SettingsBody({
           label: "Pea providers",
           state: peaHeader.text,
           tone: peaHeader.tone,
-          body: <MachineAgentSettings remote={remote} stale={gap} models={offeredModels} />,
+          body: (
+            <MachineAgentSettings
+              key={providerLane}
+              remote={remote}
+              stale={gap}
+              lanes={lanes}
+              initialProviderId={providerLane}
+            />
+          ),
         },
         {
           key: "host",

@@ -1,3 +1,4 @@
+import { laneRoute } from "../../../src/engine/lanes.ts";
 import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,10 +7,16 @@ import { promisify } from "node:util";
 
 const exec = promisify(execFile);
 const fixture = (name: string) => fileURLToPath(new URL(`./${name}`, import.meta.url));
-export const fixtureModel = { instanceId: "pe-fixture", model: "o4-mini" };
-export async function fixtureProvider(root: string) {
+export const fixtureLanes = [
+  laneRoute("codex", { gateway: "", credential: "subscription" }),
+  laneRoute("claude", { gateway: "", credential: "subscription" }),
+] as const;
+export const fixtureModel = { instanceId: fixtureLanes[0].instanceId, model: "o4-mini" };
+export const fixtureChoice = { lane: fixtureModel.instanceId, model: fixtureModel.model };
+
+export async function fixtureProvider(root: string, binary = "fixture-codex") {
   const windows = process.platform === "win32";
-  const binaryPath = join(root, windows ? "fixture-codex.exe" : "fixture-codex");
+  const binaryPath = join(root, windows ? `${binary}.exe` : binary);
   if (windows) {
     const compiler = join(
       process.env.SystemRoot ?? "C:\\Windows",
@@ -28,7 +35,7 @@ export async function fixtureProvider(root: string) {
       [
         "#!/bin/sh",
         'if [ "$1" = --version ]; then echo "codex-cli 0.159.0"; exit 0; fi',
-        'if [ "$1" = app-server ]; then exec "$PE_TEST_CODEX_NODE" "$PE_TEST_CODEX_SCRIPT"; fi',
+        'if [ "$1" = app-server ]; then PE_TEST_CODEX_ARGV="$*" exec "$PE_TEST_CODEX_NODE" "$PE_TEST_CODEX_SCRIPT"; fi',
         'case " $* " in *" mcp list --json "*) echo "[]"; exit 0;; esac',
         'if [ "$1" = exec ]; then',
         "  cat >/dev/null",
@@ -47,6 +54,5 @@ export async function fixtureProvider(root: string) {
       PE_TEST_CODEX_SCRIPT: fileURLToPath(new URL("./fixture-codex.mjs", import.meta.url)),
       PE_TEST_CODEX_ROOT: root,
     },
-    model: fixtureModel,
   };
 }

@@ -8,7 +8,11 @@ import { useShellNavigation } from "#/shell/kernel-root";
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { ArrowUp, Paperclip, Square } from "lucide-react";
 import { documentKeySchema, type Machine } from "@pe/agent-contracts";
-import type { SessionRef, SessionView } from "@pe/agent-contracts/pea-session";
+import {
+  retiredChatSentence,
+  type SessionRef,
+  type SessionView,
+} from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
 import { ShedWords } from "@pe/kit/lang/shed-words";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
@@ -22,14 +26,14 @@ import { assetCount, CaptureStrip, referModel, threadAssets } from "./capture-st
 import { useComposerCommands, type ComposerCommand } from "./composer-commands";
 import { ContextGauge, contextReading, SubagentGauge, subagentWord } from "./composer-gauges";
 import {
-  laneOf,
   PICKER_RUNG,
   ProviderControl,
   traitRungs,
   traitWord,
   useComposerModels,
-  useProviders,
 } from "./composer-provider";
+import { LaneRepair } from "#/machine/provider-repair";
+import { laneRefusal as engineRefusal } from "#/host/agent-lanes";
 import { DocumentProposalHead } from "./proposal-head";
 import { useComposerMentions } from "./composer-mentions";
 import { chatReading, type ChatReadingHandle } from "./owner-ports";
@@ -54,8 +58,7 @@ export function ComposerDrawing({
   messages,
   remote,
   draft: isNew,
-  noEngine = false,
-  onOpenSetup,
+  onNewChat,
   prompt,
   openSession,
 }: {
@@ -65,8 +68,7 @@ export function ComposerDrawing({
   messages?: ChatMessage[];
   remote: boolean;
   draft: boolean;
-  noEngine?: boolean;
-  onOpenSetup?: () => void;
+  onNewChat?: () => void;
   prompt?: string;
   openSession: (ref: SessionRef) => void;
 }) {
@@ -114,8 +116,22 @@ export function ComposerDrawing({
       },
     });
   };
-  const models = useComposerModels(session, isNew);
-  const providers = useProviders(remote, openOf("picker"));
+  const models = useComposerModels(session, isNew, editor.model);
+  const retired =
+    !isNew &&
+    session &&
+    (session.model.lane.kind !== "live" || (models.status === "ready" && !models.lane));
+  const laneRefusal =
+    (models.lane && engineRefusal(models.lane)) ??
+    (retired
+      ? retiredChatSentence(session.model.lane)
+      : isNew
+        ? models.defaultModel
+          ? undefined
+          : "Choose a model before starting a chat."
+        : models.status === "ready" && !models.selected
+          ? "This model is no longer offered."
+          : undefined);
   const children = session?.children ?? [];
   const attachRefusal = !remote
     ? "Fixture: nothing here reaches a host"
@@ -159,7 +175,7 @@ export function ComposerDrawing({
         ? undefined
         : `${models.selected.label} has no ${word} choice`);
   const slash = useComposerCommands({
-    instanceId: remote ? models.current?.instanceId : undefined,
+    lane: remote ? models.current?.lane : undefined,
     text: command ?? draft.text,
     prefilled: command !== undefined,
     area,
@@ -203,7 +219,7 @@ export function ComposerDrawing({
   const submit = () => {
     if (command !== undefined)
       return setSaid("A status word's command is never sent; Escape returns your draft");
-    if (!remote || view.primary !== "send" || view.disabled || noEngine) return;
+    if (!remote || view.primary !== "send" || view.disabled || laneRefusal) return;
     setSaid(undefined);
     const { pathname, search } = window.location;
     const documentKey = documentKeySchema.safeParse(new URLSearchParams(search).get("target")).data;
@@ -231,8 +247,7 @@ export function ComposerDrawing({
     });
   };
 
-  const provider = providers?.find(({ id }) => id === models.current?.instanceId);
-  const lane = laneOf(provider);
+  const lane = models.lane;
   const words: { name: ComposerCommand; word: string; what: string }[] = [
     { name: "context", word: contextReading(session?.usage).word, what: "Context window" },
     { name: "subagents", word: subagentWord(children), what: "Subagents" },
@@ -241,8 +256,8 @@ export function ComposerDrawing({
       ? [
           {
             name: "engine" as const,
-            word: lane.short,
-            what: `${models.selected?.provider ?? "Engine"} lane`,
+            word: lane.label,
+            what: "Engine for your next message",
           },
         ]
       : []),
@@ -287,13 +302,17 @@ export function ComposerDrawing({
                 documentKey={viewerKey ?? null}
                 subject={viewerTitle ?? "document"}
               />
-              {remote && noEngine ? (
+              {remote && laneRefusal && !isNew ? (
                 <div className="flex items-center justify-between gap-2" role="status">
-                  <span className="t-small text-ink-2">No engine can answer right now.</span>
-                  {onOpenSetup ? (
-                    <Button kind="quiet" label="Open setup" onClick={onOpenSetup}>
-                      Open setup
-                    </Button>
+                  <span className="t-small text-ink-2">{laneRefusal}</span>
+                  {lane ? (
+                    <LaneRepair lane={lane} />
+                  ) : retired && onNewChat ? (
+                    <span className="shrink-0">
+                      <Button kind="quiet" label="New chat" onClick={onNewChat}>
+                        New chat
+                      </Button>
+                    </span>
                   ) : null}
                 </div>
               ) : null}
@@ -349,7 +368,6 @@ export function ComposerDrawing({
                 <ProviderControl
                   catalog={models}
                   isNew={isNew}
-                  providers={providers}
                   disabled={!view.canChooseModel}
                   open={openOf("picker")}
                   onOpenChange={toggle("picker")}
@@ -368,9 +386,7 @@ export function ComposerDrawing({
               refusal={
                 remote
                   ? (view.refusal ??
-                    (view.primary === "send" && noEngine
-                      ? "No engine can answer right now. Open setup."
-                      : undefined))
+                    (view.primary === "send" && laneRefusal ? laneRefusal : undefined))
                   : "Fixture: nothing here reaches a host"
               }
               // Stop stops whatever the box holds, a status word's command included.

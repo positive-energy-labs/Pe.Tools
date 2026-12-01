@@ -1,3 +1,4 @@
+import { LaneId } from "@pe/agent-contracts/pea-session";
 import { DateTime } from "effect";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { AssetRef, SessionRef, type SessionView } from "@pe/agent-contracts/pea-session";
@@ -15,7 +16,7 @@ function fixture(session: Partial<SessionView> = {}, overrides: Partial<Deps["ag
     ref,
     title: "Root",
     lineage: { root: ref },
-    model: { provider: "codex", model: "test" },
+    model: { lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" }, model: "test" },
     runs: [{ ref: run, phase: "running", startedAt: DateTime.makeUnsafe(0) }],
     delivery: { busy: false },
     items: [],

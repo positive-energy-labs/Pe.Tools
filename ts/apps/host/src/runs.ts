@@ -10,7 +10,12 @@ import {
   type RegisterRow,
 } from "@pe/agent-contracts";
 import { DateTime } from "effect";
-import type { SessionRef, SessionRow, SessionView } from "@pe/agent-contracts/pea-session";
+import {
+  sessionLaneEngine,
+  type SessionRef,
+  type SessionRow,
+  type SessionView,
+} from "@pe/agent-contracts/pea-session";
 import { summarizeFailure } from "@pe/host-contracts/failure-summary";
 import type { StoredNotice } from "@pe/host-contracts/kinds";
 import { EARLIER_WORK_PLACE, FIRM_HOME_PLACE, SETTING_WRITE_PLACE } from "./stored-notice-facts.ts";
@@ -53,7 +58,7 @@ function threadRow(
     revision,
     verb,
     what: session.title,
-    where: view?.model.provider ?? "",
+    where: view ? (sessionLaneEngine(view.model.lane) ?? "") : "",
     says,
     at,
     url: routeAddress("chat").link({}, { thread: session.ref }),

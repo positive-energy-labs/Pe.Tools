@@ -10,17 +10,29 @@ import {
 } from "@pe/agent-contracts/agent-settings";
 import generated from "../../../host/src/engine/agent-settings.generated.json";
 import { PeaSetupFrame } from "./pea-setup";
-import type { OfferedModel } from "./provider-model";
+import { LaneId, type Lane } from "@pe/agent-contracts/pea-session";
 import { runSetupSteps, type SetupStepStatus } from "./setup-runner";
 
 afterEach(cleanup);
 
 const baseSpec = Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated);
 const instantSleep = async () => {};
+const readyLane: Lane = {
+  id: LaneId.make("codex"),
+  engine: "codex",
+  label: "Codex",
+  pays: "gateway-key",
+  via: { kind: "gateway", name: "gateway.test" },
+  state: { is: "ready", models: [{ model: "gpt-5.4", label: "GPT-5.4" }] },
+};
+const needsGateway = (why: "gateway-no-model" | "gateway-unreachable"): Lane => ({
+  ...readyLane,
+  state: { is: "needs", why },
+});
 
 function makeProvider(overrides: Partial<ProviderReading> = {}): ProviderReading {
   return {
-    id: "codex",
+    id: readyLane.id,
     driver: "codex",
     label: "Codex",
     displayName: "Codex",
@@ -36,9 +48,8 @@ function makeProvider(overrides: Partial<ProviderReading> = {}): ProviderReading
     values: {},
     environment: [],
     inference: {
-      credential: "none",
+      credential: "subscription",
       gateway: "",
-      pending: false,
     },
     ...overrides,
   };
@@ -60,7 +71,7 @@ function makeSnapshot(
 describe("runSetupSteps", () => {
   test("firm gateway path runs route, install, tools, check in order and succeeds", async () => {
     const calls: AgentSettingsAct[] = [];
-    let models: OfferedModel[] = [];
+    let models: Lane[] = [];
     let state = makeSnapshot([makeProvider()]);
     let readCount = 0;
 
@@ -73,13 +84,12 @@ describe("runSetupSteps", () => {
               inference: {
                 credential: "gateway-key",
                 gateway: String(action.value),
-                pending: false,
               },
             }),
           ],
           {
             values: { inferenceGateway: action.value },
-            gatewayModels: { gateway: String(action.value), models: [{ id: "gpt-5.4" }] },
+            gatewayProbe: { gateway: String(action.value), hasModels: true },
           },
         );
       } else if (action.kind === "install") {
@@ -100,25 +110,16 @@ describe("runSetupSteps", () => {
               inference: {
                 credential: "gateway-key",
                 gateway: "https://aperture.firm.ts.net",
-                pending: false,
               },
             }),
           ],
           {
             values: { inferenceGateway: "https://aperture.firm.ts.net" },
-            gatewayModels: { gateway: "https://aperture.firm.ts.net", models: [{ id: "gpt-5.4" }] },
+            gatewayProbe: { gateway: "https://aperture.firm.ts.net", hasModels: true },
           },
         );
       } else if (action.kind === "refresh-provider") {
-        models = [
-          {
-            instanceId: "codex",
-            provider: "Codex",
-            model: "gpt-5.4",
-            label: "GPT-5.4",
-            enabled: true,
-          },
-        ];
+        models = [readyLane];
       }
       return state;
     };
@@ -146,13 +147,12 @@ describe("runSetupSteps", () => {
               inference: {
                 credential: "gateway-key",
                 gateway: "https://aperture.firm.ts.net",
-                pending: false,
               },
             }),
           ],
           {
             values: { inferenceGateway: "https://aperture.firm.ts.net" },
-            gatewayModels: { gateway: "https://aperture.firm.ts.net", models: [{ id: "gpt-5.4" }] },
+            gatewayProbe: { gateway: "https://aperture.firm.ts.net", hasModels: true },
           },
         );
       }
@@ -164,14 +164,14 @@ describe("runSetupSteps", () => {
       state,
       {
         path: "gateway",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "https://aperture.firm.ts.net",
         apiKey: "",
       },
       {
         act,
         read,
-        readModels: () => models,
+        readLanes: () => models,
         onSteps: (steps) => {
           latestSteps = steps;
         },
@@ -202,28 +202,26 @@ describe("runSetupSteps", () => {
           inference: {
             credential: "gateway-key",
             gateway,
-            pending: false,
-            modelUnavailableReason: "The gateway has locked the model.",
           },
         }),
       ],
       {
         values: { inferenceGateway: gateway },
-        gatewayModels: { gateway, models: [{ id: "gpt-5.4", locked: true }] },
+        gatewayProbe: { gateway, hasModels: true },
       },
     );
 
     let latestSteps: readonly SetupStepStatus[] = [];
     const outcome = await runSetupSteps(
       initial,
-      { path: "gateway", instanceId: "codex", gatewayUrl: gateway, apiKey: "" },
+      { path: "gateway", engine: "codex", gatewayUrl: gateway, apiKey: "" },
       {
         act: async (action) => {
           calls.push(action);
           return initial;
         },
         read: async () => initial,
-        readModels: () => [],
+        readLanes: () => [needsGateway("gateway-no-model")],
         onSteps: (steps) => {
           latestSteps = steps;
         },
@@ -237,31 +235,31 @@ describe("runSetupSteps", () => {
     expect(outcome).toEqual({
       ok: false,
       failedStep: "check",
-      reason: "The gateway has locked the model.",
+      reason: "gateway.test offers no usable model.",
     });
     expect(latestSteps.map((s) => [s.id, s.state, s.fact])).toEqual([
       ["route", "receipt", "aperture.firm.ts.net"],
       ["install", "receipt", "v0.165.0"],
       ["tools", "receipt", "configured"],
-      ["check", "error", "The gateway has locked the model."],
+      ["check", "error", "gateway.test offers no usable model."],
     ]);
   });
 
   test("stops at failed install and retries only from the failed step", async () => {
     const calls: AgentSettingsAct[] = [];
     const gateway = "https://aperture.firm.ts.net";
-    const gatewayModels = { gateway, models: [{ id: "gpt-5.4" }] };
+    const gatewayProbe = { gateway, hasModels: true };
     let failOnce = true;
     let state = makeSnapshot(
       [
         makeProvider({
           installed: false,
-          inference: { credential: "gateway-key", gateway, pending: false },
+          inference: { credential: "gateway-key", gateway },
         }),
       ],
-      { values: { inferenceGateway: gateway }, gatewayModels },
+      { values: { inferenceGateway: gateway }, gatewayProbe },
     );
-    let models: OfferedModel[] = [];
+    let models: Lane[] = [];
 
     const act = async (action: AgentSettingsAct) => {
       calls.push(action);
@@ -282,10 +280,10 @@ describe("runSetupSteps", () => {
                   canRemove: false,
                   message: "Checksum mismatch.",
                 },
-                inference: { credential: "gateway-key", gateway, pending: false },
+                inference: { credential: "gateway-key", gateway },
               }),
             ],
-            { values: { inferenceGateway: gateway }, gatewayModels },
+            { values: { inferenceGateway: gateway }, gatewayProbe },
           );
         } else {
           state = makeSnapshot(
@@ -294,20 +292,12 @@ describe("runSetupSteps", () => {
                 installed: true,
                 version: "0.165.0",
                 status: "Ready",
-                inference: { credential: "gateway-key", gateway, pending: false },
+                inference: { credential: "gateway-key", gateway },
               }),
             ],
-            { values: { inferenceGateway: gateway }, gatewayModels },
+            { values: { inferenceGateway: gateway }, gatewayProbe },
           );
-          models = [
-            {
-              instanceId: "codex",
-              provider: "Codex",
-              model: "gpt-5.4",
-              label: "GPT-5.4",
-              enabled: true,
-            },
-          ];
+          models = [readyLane];
         }
       }
       return state;
@@ -315,11 +305,11 @@ describe("runSetupSteps", () => {
 
     const first = await runSetupSteps(
       state,
-      { path: "gateway", instanceId: "codex", gatewayUrl: gateway, apiKey: "" },
+      { path: "gateway", engine: "codex", gatewayUrl: gateway, apiKey: "" },
       {
         act,
         read: async () => state,
-        readModels: () => models,
+        readLanes: () => models,
         onSteps: () => {},
         signal: new AbortController().signal,
         sleep: instantSleep,
@@ -336,11 +326,11 @@ describe("runSetupSteps", () => {
     calls.length = 0;
     const second = await runSetupSteps(
       state,
-      { path: "gateway", instanceId: "codex", gatewayUrl: gateway, apiKey: "" },
+      { path: "gateway", engine: "codex", gatewayUrl: gateway, apiKey: "" },
       {
         act,
         read: async () => state,
-        readModels: () => models,
+        readLanes: () => models,
         onSteps: () => {},
         signal: new AbortController().signal,
         sleep: instantSleep,
@@ -356,10 +346,10 @@ describe("runSetupSteps", () => {
       makeProvider({
         installed: true,
         status: "Sign-in required",
-        inference: { credential: "none", gateway: "", pending: false },
+        inference: { credential: "subscription", gateway: "" },
       }),
     ]);
-    let models: OfferedModel[] = [];
+    let models: Lane[] = [];
 
     const act = async (action: AgentSettingsAct) => {
       calls.push(action);
@@ -368,29 +358,22 @@ describe("runSetupSteps", () => {
           makeProvider({
             installed: true,
             status: "Ready",
-            inference: { credential: "personal-key", gateway: "", pending: false },
+            inference: { credential: "personal-key", gateway: "" },
+            environment: [{ name: "OPENAI_API_KEY", secret: true }],
           }),
         ]);
-        models = [
-          {
-            instanceId: "codex",
-            provider: "Codex",
-            model: "gpt-5.4",
-            label: "GPT-5.4",
-            enabled: true,
-          },
-        ];
+        models = [readyLane];
       }
       return state;
     };
 
     const outcome = await runSetupSteps(
       state,
-      { path: "personal-key", instanceId: "codex", gatewayUrl: "", apiKey: "sk-test-value" },
+      { path: "personal-key", engine: "codex", gatewayUrl: "", apiKey: "sk-test-value" },
       {
         act,
         read: async () => state,
-        readModels: () => models,
+        readLanes: () => models,
         onSteps: () => {},
         signal: new AbortController().signal,
         sleep: instantSleep,
@@ -413,9 +396,9 @@ describe("runSetupSteps", () => {
 describe("PeaSetupFrame", () => {
   test("defaults to subscription path when no gateway is set and lets user enter a gateway URL", async () => {
     const snapshot = makeSnapshot([
-      makeProvider({ id: "codex", displayName: "Codex" }),
+      makeProvider({ id: readyLane.id, displayName: "Codex" }),
       makeProvider({
-        id: "pea-claude",
+        id: LaneId.make("pea-claude"),
         driver: "claudeAgent",
         displayName: "Claude",
         mark: "claude",
@@ -425,7 +408,7 @@ describe("PeaSetupFrame", () => {
     const view = render(
       <PeaSetupFrame
         snapshot={snapshot}
-        models={[]}
+        lanes={[]}
         disabled={false}
         apply={apply}
         refresh={async () => snapshot}
@@ -447,11 +430,11 @@ describe("PeaSetupFrame", () => {
   });
 
   test("refuses direct, non-https, and half-typed gateway addresses in the frame", async () => {
-    const snapshot = makeSnapshot([makeProvider({ id: "codex", displayName: "Codex" })]);
+    const snapshot = makeSnapshot([makeProvider({ id: readyLane.id, displayName: "Codex" })]);
     const view = render(
       <PeaSetupFrame
         snapshot={snapshot}
-        models={[]}
+        lanes={[]}
         disabled={false}
         apply={async () => snapshot}
         refresh={async () => snapshot}
@@ -482,31 +465,23 @@ describe("PeaSetupFrame", () => {
 });
 
 describe("gateway route safety (Item 1)", () => {
-  test("compares canonical gateway URLs (lowercase host, default port stripped) and requires gatewayModels rows", async () => {
+  test("compares canonical gateway URLs (lowercase host, default port stripped) and requires gatewayProbe rows", async () => {
     const canonical = "https://aperture.firm.ts.net";
     const calls: AgentSettingsAct[] = [];
     let state = makeSnapshot([
       makeProvider({
         installed: true,
         status: "Ready",
-        inference: { credential: "none", gateway: "", pending: false },
+        inference: { credential: "subscription", gateway: "" },
       }),
     ]);
-    const models: OfferedModel[] = [
-      {
-        instanceId: "codex",
-        provider: "Codex",
-        model: "gpt-5.4",
-        label: "GPT-5.4",
-        enabled: true,
-      },
-    ];
+    const models: Lane[] = [readyLane];
 
     const outcome = await runSetupSteps(
       state,
       {
         path: "gateway",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "https://APERTURE.FIRM.TS.NET:443/",
         apiKey: "",
       },
@@ -519,19 +494,19 @@ describe("gateway route safety (Item 1)", () => {
                 makeProvider({
                   installed: true,
                   status: "Ready",
-                  inference: { credential: "gateway-key", gateway: canonical, pending: false },
+                  inference: { credential: "gateway-key", gateway: canonical },
                 }),
               ],
               {
                 values: { inferenceGateway: canonical },
-                gatewayModels: { gateway: canonical, models: [{ id: "gpt-5.4" }] },
+                gatewayProbe: { gateway: canonical, hasModels: true },
               },
             );
           }
           return state;
         },
         read: async () => state,
-        readModels: () => models,
+        readLanes: () => models,
         onSteps: () => {},
         signal: new AbortController().signal,
         sleep: instantSleep,
@@ -548,7 +523,7 @@ describe("gateway route safety (Item 1)", () => {
     });
   });
 
-  test("fails at set route when gatewayModels has no rows and restores previous override only if unchanged", async () => {
+  test("fails at set route when gatewayProbe has no rows and restores previous override only if unchanged", async () => {
     const calls: AgentSettingsAct[] = [];
     const previous = "https://previous.firm.ts.net";
     let state = makeSnapshot([makeProvider({ installed: true, status: "Ready" })], {
@@ -559,7 +534,7 @@ describe("gateway route safety (Item 1)", () => {
       state,
       {
         path: "gateway",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "https://unreachable.invalid",
         apiKey: "",
       },
@@ -575,7 +550,6 @@ describe("gateway route safety (Item 1)", () => {
                   inference: {
                     credential: "gateway-key",
                     gateway: String(action.value),
-                    pending: false,
                   },
                 }),
               ],
@@ -585,7 +559,7 @@ describe("gateway route safety (Item 1)", () => {
           return state;
         },
         read: async () => state,
-        readModels: () => [],
+        readLanes: () => [],
         onSteps: () => {},
         signal: new AbortController().signal,
         sleep: instantSleep,
@@ -616,7 +590,7 @@ describe("gateway route safety (Item 1)", () => {
       raced,
       {
         path: "gateway",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "https://unreachable.invalid",
         apiKey: "",
       },
@@ -633,7 +607,6 @@ describe("gateway route safety (Item 1)", () => {
                   inference: {
                     credential: "gateway-key",
                     gateway: String(action.value),
-                    pending: false,
                   },
                 }),
               ],
@@ -646,7 +619,7 @@ describe("gateway route safety (Item 1)", () => {
           if (!wroteOnce) return raced;
           return raced;
         },
-        readModels: () => [],
+        readLanes: () => [],
         onSteps: () => {},
         signal: new AbortController().signal,
         sleep: instantSleep,
@@ -671,7 +644,7 @@ describe("gateway route safety (Item 1)", () => {
       state,
       {
         path: "gateway",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "https://slow.invalid",
         apiKey: "",
       },
@@ -687,7 +660,6 @@ describe("gateway route safety (Item 1)", () => {
                   inference: {
                     credential: "gateway-key",
                     gateway: String(action.value),
-                    pending: true,
                   },
                 }),
               ],
@@ -702,7 +674,7 @@ describe("gateway route safety (Item 1)", () => {
           }
           return state;
         },
-        readModels: () => [],
+        readLanes: () => [],
         onSteps: () => {},
         signal: controller.signal,
         sleep: instantSleep,
@@ -730,7 +702,7 @@ describe("gateway route safety (Item 1)", () => {
       drawn,
       {
         path: "gateway",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "https://stale.firm.ts.net",
         apiKey: "",
       },
@@ -740,7 +712,7 @@ describe("gateway route safety (Item 1)", () => {
           return newer;
         },
         read: async () => newer,
-        readModels: () => [],
+        readLanes: () => [],
         onSteps: () => {},
         signal: new AbortController().signal,
         sleep: instantSleep,
@@ -765,13 +737,13 @@ describe("typed API key safety (Item 2)", () => {
     const synthetic = "synthetic-test-secret-001";
     const snapshot = makeSnapshot([
       makeProvider({
-        id: "codex",
+        id: readyLane.id,
         displayName: "Codex",
         installed: true,
         status: "Sign-in required",
       }),
       makeProvider({
-        id: "pea-claude",
+        id: LaneId.make("pea-claude"),
         driver: "claudeAgent",
         displayName: "Claude",
         mark: "claude",
@@ -785,7 +757,7 @@ describe("typed API key safety (Item 2)", () => {
     const view = render(
       <PeaSetupFrame
         snapshot={snapshot}
-        models={[]}
+        lanes={[]}
         disabled={false}
         apply={apply}
         refresh={async () => snapshot}
@@ -829,13 +801,13 @@ describe("typed API key safety (Item 2)", () => {
         installed: true,
         status: "Ready",
         environment: [{ name: "OPENAI_API_KEY", secret: true }],
-        inference: { credential: "personal-key", gateway: "", pending: false },
+        inference: { credential: "personal-key", gateway: "" },
       }),
     ]);
     const view = render(
       <PeaSetupFrame
         snapshot={snapshot}
-        models={[]}
+        lanes={[]}
         disabled={false}
         apply={async () => snapshot}
         refresh={async () => snapshot}
@@ -857,7 +829,7 @@ describe("typed API key safety (Item 2)", () => {
       snapshot,
       {
         path: "personal-key",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "",
         apiKey: "synthetic-test-secret-002",
       },
@@ -867,7 +839,7 @@ describe("typed API key safety (Item 2)", () => {
           return snapshot;
         },
         read: async () => snapshot,
-        readModels: () => [],
+        readLanes: () => [],
         onSteps: () => {},
         signal: new AbortController().signal,
         sleep: instantSleep,
@@ -882,30 +854,32 @@ describe("typed API key safety (Item 2)", () => {
     }
   });
 
-  test("tracks saved key apart from active subscription and retry never re-writes saved key", async () => {
+  test("saves a separate personal key lane and retry never re-writes its key", async () => {
     const calls: AgentSettingsAct[] = [];
     let settled = false;
-    let state = makeSnapshot([
-      makeProvider({
-        installed: true,
-        status: "Authenticated",
-        signedIn: true,
-        inference: { credential: "subscription", gateway: "", pending: false },
-      }),
-    ]);
+    const subscription = makeProvider({
+      installed: true,
+      status: "Authenticated",
+      signedIn: true,
+      inference: { credential: "subscription", gateway: "" },
+    });
+    const personal = makeProvider({
+      id: LaneId.make("codex-personal"),
+      installed: true,
+      inference: { credential: "personal-key", gateway: "" },
+    });
+    let state = makeSnapshot([subscription, personal]);
 
     const act = async (action: AgentSettingsAct) => {
       calls.push(action);
       if (action.kind === "set-environment") {
         state = makeSnapshot([
-          makeProvider({
-            installed: true,
-            status: "Authenticated",
-            signedIn: true,
+          subscription,
+          {
+            ...personal,
+            status: "Ready",
             environment: [{ name: "OPENAI_API_KEY", secret: true }],
-            // Subscription still takes precedence over personal key!
-            inference: { credential: "subscription", gateway: "", pending: false },
-          }),
+          },
         ]);
       }
       return state;
@@ -916,14 +890,14 @@ describe("typed API key safety (Item 2)", () => {
       state,
       {
         path: "personal-key",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "",
         apiKey: "synthetic-test-secret-003",
       },
       {
         act,
         read: async () => state,
-        readModels: () => [],
+        readLanes: () => [],
         onSteps: (steps) => {
           latestSteps = steps;
         },
@@ -938,14 +912,14 @@ describe("typed API key safety (Item 2)", () => {
     );
 
     expect(settled).toBe(true);
-    // Credential step succeeded even though subscription took precedence; only check failed (no models).
+    // Only the model check failed. The key write already succeeded.
     expect(first.ok).toBe(false);
     if (!first.ok && "failedStep" in first) {
       expect(first.failedStep).toBe("check");
     }
     const credStep = latestSteps.find((s) => s.id === "credential");
     expect(credStep?.state).toBe("receipt");
-    expect(credStep?.fact?.toLowerCase()).toContain("subscription");
+    expect(credStep?.fact).toBe("saved");
 
     // Retry with cleared apiKey never writes set-environment again.
     calls.length = 0;
@@ -953,22 +927,14 @@ describe("typed API key safety (Item 2)", () => {
       state,
       {
         path: "personal-key",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "",
         apiKey: "",
       },
       {
         act,
         read: async () => state,
-        readModels: () => [
-          {
-            instanceId: "codex",
-            provider: "Codex",
-            model: "gpt-5.4",
-            label: "GPT-5.4",
-            enabled: true,
-          },
-        ],
+        readLanes: () => [{ ...readyLane, id: personal.id, pays: "personal-key" }],
         onSteps: () => {},
         signal: new AbortController().signal,
         sleep: instantSleep,
@@ -988,7 +954,7 @@ describe("bounded waits and host-work notices (Item 4)", () => {
       makeProvider({
         installed: true,
         status: "Ready",
-        inference: { credential: "none", gateway: "", pending: false },
+        inference: { credential: "subscription", gateway: "" },
       }),
     ]);
 
@@ -997,7 +963,7 @@ describe("bounded waits and host-work notices (Item 4)", () => {
       state,
       {
         path: "gateway",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "https://aperture.firm.ts.net",
         apiKey: "",
       },
@@ -1008,7 +974,7 @@ describe("bounded waits and host-work notices (Item 4)", () => {
           // Hang forever unless bounded by timeout/abort.
           return await new Promise<AgentSettingsSnapshot>(() => {});
         },
-        readModels: () => [],
+        readLanes: () => [],
         onSteps: () => {},
         signal: new AbortController().signal,
         sleep: instantSleep,
@@ -1030,7 +996,7 @@ describe("bounded waits and host-work notices (Item 4)", () => {
     const state = makeSnapshot([
       makeProvider({
         installed: false,
-        inference: { credential: "none", gateway: "", pending: false },
+        inference: { credential: "subscription", gateway: "" },
       }),
     ]);
 
@@ -1038,7 +1004,7 @@ describe("bounded waits and host-work notices (Item 4)", () => {
       state,
       {
         path: "subscription",
-        instanceId: "codex",
+        engine: "codex",
         gatewayUrl: "",
         apiKey: "",
       },
@@ -1048,7 +1014,7 @@ describe("bounded waits and host-work notices (Item 4)", () => {
           return await new Promise<AgentSettingsSnapshot>(() => {});
         },
         read: async () => state,
-        readModels: () => [],
+        readLanes: () => [],
         onSteps: () => {},
         signal: controller.signal,
         sleep: instantSleep,
@@ -1085,7 +1051,7 @@ describe("bounded waits and host-work notices (Item 4)", () => {
     const view = render(
       <PeaSetupFrame
         snapshot={initial}
-        models={[]}
+        lanes={[]}
         disabled={false}
         apply={async () => installingSnapshot}
         refresh={async () => installingSnapshot}
@@ -1118,7 +1084,7 @@ describe("bounded waits and host-work notices (Item 4)", () => {
     view.rerender(
       <PeaSetupFrame
         snapshot={makeSnapshot([makeProvider({ installed: true, status: "Sign-in required" })])}
-        models={[]}
+        lanes={[]}
         disabled={false}
         apply={async () => signInSnapshot}
         refresh={async () => signInSnapshot}
@@ -1151,7 +1117,7 @@ describe("concurrent run and save guards (Item 6)", () => {
     const view = render(
       <PeaSetupFrame
         snapshot={initial}
-        models={[]}
+        lanes={[]}
         disabled={false}
         apply={apply}
         refresh={async () => initial}
@@ -1172,9 +1138,9 @@ describe("concurrent run and save guards (Item 6)", () => {
 describe("final check transient vs settled modelUnavailableReason (Item 7)", () => {
   test("keeps checking through transient model-list read failure and succeeds once recovered", async () => {
     const gateway = "https://aperture.firm.ts.net";
-    const gatewayModels = { gateway, models: [{ id: "gpt-5.4" }] };
+    const gatewayProbe = { gateway, hasModels: true };
     let poll = 0;
-    let models: OfferedModel[] = [];
+    let models: Lane[] = [needsGateway("gateway-unreachable")];
     const transient = makeSnapshot(
       [
         makeProvider({
@@ -1183,46 +1149,36 @@ describe("final check transient vs settled modelUnavailableReason (Item 7)", () 
           inference: {
             credential: "gateway-key",
             gateway,
-            pending: false,
-            modelUnavailableReason: "The gateway did not answer the model-list request.",
           },
         }),
       ],
-      { values: { inferenceGateway: gateway }, gatewayModels },
+      { values: { inferenceGateway: gateway }, gatewayProbe },
     );
     const recovered = makeSnapshot(
       [
         makeProvider({
           installed: true,
           status: "Ready",
-          inference: { credential: "gateway-key", gateway, pending: false },
+          inference: { credential: "gateway-key", gateway },
         }),
       ],
-      { values: { inferenceGateway: gateway }, gatewayModels },
+      { values: { inferenceGateway: gateway }, gatewayProbe },
     );
 
     const outcome = await runSetupSteps(
       transient,
-      { path: "gateway", instanceId: "codex", gatewayUrl: gateway, apiKey: "" },
+      { path: "gateway", engine: "codex", gatewayUrl: gateway, apiKey: "" },
       {
         act: async () => transient,
         read: async () => {
           poll += 1;
           if (poll >= 2) {
-            models = [
-              {
-                instanceId: "codex",
-                provider: "Codex",
-                model: "gpt-5.4",
-                label: "GPT-5.4",
-                enabled: true,
-              },
-            ];
+            models = [readyLane];
             return recovered;
           }
           return transient;
         },
-        readModels: () => models,
+        readLanes: () => models,
         onSteps: () => {},
         signal: new AbortController().signal,
         sleep: instantSleep,
@@ -1236,7 +1192,7 @@ describe("final check transient vs settled modelUnavailableReason (Item 7)", () 
 
   test("fails immediately on a settled refusal like locked model", async () => {
     const gateway = "https://aperture.firm.ts.net";
-    const gatewayModels = { gateway, models: [{ id: "gpt-5.4", locked: true }] };
+    const gatewayProbe = { gateway, hasModels: true };
     let reads = 0;
     const locked = makeSnapshot(
       [
@@ -1246,24 +1202,22 @@ describe("final check transient vs settled modelUnavailableReason (Item 7)", () 
           inference: {
             credential: "gateway-key",
             gateway,
-            pending: false,
-            modelUnavailableReason: "The gateway has locked the model.",
           },
         }),
       ],
-      { values: { inferenceGateway: gateway }, gatewayModels },
+      { values: { inferenceGateway: gateway }, gatewayProbe },
     );
 
     const outcome = await runSetupSteps(
       locked,
-      { path: "gateway", instanceId: "codex", gatewayUrl: gateway, apiKey: "" },
+      { path: "gateway", engine: "codex", gatewayUrl: gateway, apiKey: "" },
       {
         act: async () => locked,
         read: async () => {
           reads += 1;
           return locked;
         },
-        readModels: () => [],
+        readLanes: () => [needsGateway("gateway-no-model")],
         onSteps: () => {},
         signal: new AbortController().signal,
         sleep: instantSleep,
@@ -1275,7 +1229,7 @@ describe("final check transient vs settled modelUnavailableReason (Item 7)", () 
     expect(outcome).toEqual({
       ok: false,
       failedStep: "check",
-      reason: "The gateway has locked the model.",
+      reason: "gateway.test offers no usable model.",
     });
   });
 });
@@ -1290,7 +1244,7 @@ describe("naming, honest cancel, and gateway tools wording (Item 8)", () => {
     const view = render(
       <PeaSetupFrame
         snapshot={disabledNotInstalled}
-        models={[]}
+        lanes={[]}
         disabled={false}
         apply={async () => disabledNotInstalled}
         refresh={async () => disabledNotInstalled}
@@ -1322,7 +1276,7 @@ describe("naming, honest cancel, and gateway tools wording (Item 8)", () => {
     const otherView = render(
       <PeaSetupFrame
         snapshot={alreadyInstalling}
-        models={[]}
+        lanes={[]}
         disabled={false}
         apply={async () => alreadyInstalling}
         refresh={async () => alreadyInstalling}
@@ -1363,7 +1317,7 @@ describe("naming, honest cancel, and gateway tools wording (Item 8)", () => {
     const ownView = render(
       <PeaSetupFrame
         snapshot={initial}
-        models={[]}
+        lanes={[]}
         disabled={false}
         apply={apply}
         refresh={async () => startedInstalling}
@@ -1386,4 +1340,56 @@ describe("naming, honest cancel, and gateway tools wording (Item 8)", () => {
     );
     ownView.unmount();
   });
+});
+
+test("setup draws the host's missing-engine sentence and install action", () => {
+  const need: Lane = {
+    ...readyLane,
+    state: {
+      is: "needs",
+      why: "not-installed",
+    },
+  };
+  const snapshot = makeSnapshot([makeProvider()]);
+  const view = render(
+    <PeaSetupFrame
+      snapshot={snapshot}
+      lanes={[need]}
+      disabled={false}
+      apply={async () => snapshot}
+      refresh={async () => snapshot}
+    />,
+  );
+  expect(view.getByText("Codex is not installed.")).toBeTruthy();
+  expect(view.getByRole("button", { name: "Install engine" })).toBeTruthy();
+});
+
+test("setup shows both repair actions with the armed engine first", () => {
+  const other: Lane = {
+    ...readyLane,
+    id: LaneId.make("other"),
+    engine: "claude",
+    pays: "personal-key",
+    label: "Claude with your key",
+    state: { is: "needs", why: "key-missing" },
+  };
+  const first: Lane = {
+    ...readyLane,
+    label: "Codex subscription",
+    state: { is: "needs", why: "not-signed-in" },
+  };
+  const snapshot = makeSnapshot([makeProvider({ installed: true })]);
+  const view = render(
+    <PeaSetupFrame
+      snapshot={snapshot}
+      lanes={[other, first]}
+      disabled={false}
+      apply={async () => snapshot}
+      refresh={async () => snapshot}
+    />,
+  );
+  const rows = view.getByRole("group", { name: "Engines that need attention" });
+  expect(rows.textContent).toMatch(/Sign in to use your subscription.*Add your API key/);
+  expect(view.getByRole("button", { name: "Sign in" })).toBeTruthy();
+  expect(view.getByRole("button", { name: "Add API key" })).toBeTruthy();
 });

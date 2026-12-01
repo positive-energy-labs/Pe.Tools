@@ -77,6 +77,15 @@ async function pickerJourney() {
     const picker = /^Choose a model/;
     const options = '[data-list-popup] [role="listbox"]';
     const selected = /^Choose a model, current Fixture Alternate$/i;
+    const shots = process.env.PE_LANES_REVIEW_SHOTS;
+    const resize = (width: number) =>
+      p.send("Emulation.setDeviceMetricsOverride", {
+        width,
+        height: 900,
+        mobile: false,
+        deviceScaleFactor: 1,
+      });
+    const codexLane = /^Codex · Subscription, direct$/i;
     await p.open(draftUrl);
     await reveal();
     expect(new URL(await p.url()).searchParams.has("thread")).toBe(false);
@@ -84,10 +93,32 @@ async function pickerJourney() {
     await p.until(() => p.has(/^Settings$/i, options), "Settings appears in the tool picker");
     await p.dump(dir, "picker-sticky-tools");
     await p.press("Escape");
+    if (shots) await resize(1366);
     await p.click(picker);
-    await p.click(/^Pea journey fixture$/i, options);
+    if (shots) {
+      await p.until(
+        () => p.has(/Codex · Your API key/, options),
+        "picker offers the key setup action",
+      );
+      await p.dump(shots, "1-draft-picker-1366");
+      await p.press("Escape");
+      await resize(388);
+      await p.until(() => p.read<boolean>("innerWidth === 388"), "388px viewport");
+      await p.open(draftUrl);
+      await reveal();
+      await p.click(picker);
+      await p.until(() => p.has(codexLane, options), "the narrow picker shows engine choices");
+      await p.dump(shots, "1-draft-picker-388");
+      await p.press("Escape");
+      await resize(1366);
+      await p.until(() => p.read<boolean>("innerWidth === 1366"), "1366px viewport");
+      await p.open(draftUrl);
+      await reveal();
+      await p.click(picker);
+    }
+    await p.click(codexLane, options);
     await p.click(/^Fixture Alternate$/i, options);
-    await p.until(() => p.has(selected), "the project publishes the saved choice");
+    await p.until(() => p.has(selected), "the draft shows its chosen model");
     if (await p.has("Open Pea settings")) await p.click(picker);
 
     await p.clickAt(message);
@@ -110,7 +141,7 @@ async function pickerJourney() {
     await p.open(draftUrl);
     await reveal();
     expect(new URL(await p.url()).searchParams.has("thread")).toBe(false);
-    await p.until(() => p.has(selected), "the next draft starts with the saved choice");
+    await p.until(() => p.has(selected), "the next draft starts on the saved default");
     await p.until(
       () =>
         p.evaluate(() =>
@@ -135,8 +166,9 @@ async function pickerJourney() {
         ),
       "the first thread opens directly on its selected model",
     );
-    expect(await p.has(/^Pea journey fixture$/i, options)).toBe(false);
+    expect(await p.has(codexLane, options)).toBe(false);
     await p.dump(dir, "picker-sticky-existing-thread");
+    if (shots) await p.dump(shots, "2-started-chat-picker");
     await p.click("Open Pea settings");
     await p.until(
       () =>
@@ -153,6 +185,58 @@ async function pickerJourney() {
     // Settings writes its typed section as JSON text in the query.
     expect(address.searchParams.get("section")).toBe(JSON.stringify("pea"));
     await p.dump(dir, "picker-sticky-settings");
+    if (shots) {
+      await p.waitText("Codex · Subscription, direct · Fixture Alternate");
+      await p.dump(shots, "3-settings-default");
+      const oldChat = new URL(firstThread);
+      oldChat.searchParams.set("thread", "cac00000-0000-4000-8000-000000000004");
+      await p.open(oldChat.href);
+      await reveal();
+      await p.waitText("This chat used an earlier Codex setup. Start a new chat to continue.");
+      await p.dump(shots, "4-old-chat");
+      await p.click(/^New chat$/);
+      await p.until(
+        async () => !new URL(await p.url()).searchParams.has("thread"),
+        "New chat opens a draft",
+      );
+
+      await p.open(firstThread);
+      await reveal();
+      const { targetId } = await p.send("Target.createTarget", { url: "about:blank" });
+      const settings = await connect(Number(CDP_PORT), targetId);
+      try {
+        await settings.open(address.href);
+        const toggle = /^Enable Pea journey fixture$/;
+        await settings.click(toggle);
+        await p.send("Page.bringToFront");
+        await p.waitText("Codex is switched off. Turn it on in Settings.");
+        await p.dump(shots, "6-refusal-off");
+        await p.open(draftUrl);
+        await p.until(async () => {
+          if (await p.has(/^Expand pea$/i)) await p.click(/^Expand pea$/i);
+          if (await p.has(/^Expand chat$/i)) await p.click(/^Expand chat$/i);
+          return (await p.text()).includes("Your firm must add its API key");
+        }, "setup shows the engines that need attention");
+        await p.dump(shots, "5-setup-nothing-ready");
+
+        await settings.send("Page.bringToFront");
+        await settings.click(toggle);
+        await p.send("Page.bringToFront");
+        await p.open(firstThread);
+        await reveal();
+        await p.until(() => p.has(selected), "Codex is ready after being enabled");
+        await settings.send("Page.bringToFront");
+        await settings.click(/^Pea journey fixture\b/);
+        await writeFile(join(seed.productHome, "slow-provider-probe"), "");
+        await settings.click(/^Refresh status$/);
+        await p.send("Page.bringToFront");
+        await p.waitText("Pea is still checking Codex. Try again in a moment.");
+        await p.dump(shots, "6-refusal-checking");
+      } finally {
+        await settings.close();
+        await p.send("Target.closeTarget", { targetId });
+      }
+    }
   } catch (error) {
     await p.dump(dir, "picker-sticky-failure").catch(() => {});
     throw error;
@@ -1529,4 +1613,4 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
   }
 });
 
-test("picker remembers the new-thread choice and locks the existing engine", pickerJourney);
+test("picker keeps the saved default and locks the started chat's lane", pickerJourney);

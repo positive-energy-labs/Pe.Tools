@@ -1,3 +1,6 @@
+import type { LaneId } from "@pe/agent-contracts/pea-session";
+import type { engineDiagnostics } from "./diagnostic.ts";
+import type { AppliedLanes, LaneRoute } from "./lanes.ts";
 import { randomUUID } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
 import {
@@ -11,7 +14,6 @@ import { Effect, Fiber, Schema, Stream, type Semaphore } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { Rpc } from "effect/rpc";
 import type { connectT3 } from "./rpc.ts";
-import type { InferenceRoute } from "../t3-provider-homes.ts";
 
 const optional = Schema.optionalKey;
 const wireError = Schema.Struct({ message: Schema.optionalKey(Schema.String) });
@@ -109,11 +111,19 @@ export const providerRpcs = [
 ] as const;
 
 export type RuntimeProvider = typeof provider.Type;
-type SetupAct = Exclude<
+type PublicSetupAct = Exclude<
   ProviderAct,
   { kind: "enable-provider" | "name-provider" | "set-environment" | "remove-environment" }
 >;
+type SetupAct = PublicSetupAct extends infer Act
+  ? Act extends PublicSetupAct
+    ? Omit<Act, "instanceId"> & { instanceId: string }
+    : never
+  : never;
 export interface ProviderRuntime {
+  readonly lanes?: () => AppliedLanes;
+  readonly diagnostics?: typeof engineDiagnostics;
+  readonly forgetSend?: (lane: LaneId) => void;
   readonly providerWrites?: Semaphore.Semaphore;
   readonly nativeClaude?: string;
   readonly nativeCodex?: string;
@@ -121,13 +131,10 @@ export interface ProviderRuntime {
     source: "t3" | "path" | "pe" | undefined;
     installation: ProviderInstallation | undefined;
   };
-  readonly codexHome?: string;
   readonly inference?: {
     readonly gateway: () => Effect.Effect<{ override: string; firm: string }, unknown>;
     readonly setGateway: (value: string) => Effect.Effect<void, unknown>;
-    readonly applied: (id: string) => InferenceRoute | undefined;
-    readonly pending: () => boolean;
-    readonly modelUnavailableReasons?: () => Effect.Effect<ReadonlyMap<string, string>>;
+    readonly setKey: (lane: LaneRoute, key?: string) => Effect.Effect<void, unknown>;
   };
   list(): Effect.Effect<readonly RuntimeProvider[], unknown>;
   installation(id: string): Effect.Effect<ProviderInstallation | undefined, unknown>;
@@ -142,6 +149,7 @@ class NativeCodexAuthFailed extends Schema.TaggedError<NativeCodexAuthFailed>()(
 
 export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAuth")(function* (
   runtime: ProviderRuntime,
+  instanceId: string,
   home: string,
   binary: () => string,
 ) {
@@ -159,10 +167,10 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
     ChildProcess.make(binary(), args, { env, stdin: "ignore" });
   return {
     ...runtime,
-    nativeCodex: "codex",
-    signIn: (id) => (id === "codex" ? Effect.sync(() => state) : runtime.signIn(id)),
+    nativeCodex: instanceId,
+    signIn: (id) => (id === instanceId ? Effect.sync(() => state) : runtime.signIn(id)),
     act: Effect.fn("NativeCodexAuth.act")(function* (act, driver) {
-      if (act.instanceId !== "codex") return yield* runtime.act(act, driver);
+      if (act.instanceId !== instanceId) return yield* runtime.act(act, driver);
       if (act.kind === "sign-in") {
         if (login) return yield* new NativeCodexAuthFailed();
         const flowId = randomUUID();
@@ -245,10 +253,13 @@ const first = <A, E>(stream: Stream.Stream<A, E>) =>
   );
 type RpcClient = Pick<
   Effect.Success<ReturnType<typeof connectT3>>,
-  (typeof providerRpcs)[number]["_tag"] | "server.refreshProviders"
+  (typeof providerRpcs)[number]["_tag"]
 >;
 
-export function providerRuntime(rpc: RpcClient): ProviderRuntime {
+export function providerRuntime(
+  rpc: RpcClient,
+  refresh: (instanceId: string) => Effect.Effect<unknown, unknown>,
+): ProviderRuntime {
   return {
     list: () =>
       rpc["server.getConfig"]({}).pipe(
@@ -285,11 +296,7 @@ export function providerRuntime(rpc: RpcClient): ProviderRuntime {
         case "update-runtime":
           return yield* rpc["server.updateProvider"]({ instanceId, provider: driver });
         case "refresh-provider":
-          return yield* rpc["server.refreshProviders"]({
-            instanceId,
-            fresh: true,
-            workspaceSnapshotsOnDemand: true,
-          });
+          return yield* refresh(instanceId);
         case "sign-in":
           return yield* rpc["provider.auth.start"]({
             instanceId,

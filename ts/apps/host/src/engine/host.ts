@@ -9,7 +9,7 @@ import { Effect, Schema, type SchemaAST } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import {
-  AgentModels,
+  Lanes,
   CancelInput,
   CancelOutcome,
   ComposerCommands,
@@ -64,7 +64,7 @@ function sessionSnapshot(key: string, snapshot: SessionView) {
   const budget = READING_MAX_FRAME_BYTES - jsonBytes({ kind: "snapshot", key, value }) - 256;
   return { ...value, ...recentItems(snapshot.items, snapshot.items.length, budget) };
 }
-const encodeModels = Schema.encodeSync(AgentModels);
+const encodeLanes = Schema.encodeSync(Lanes);
 const encodeCommands = Schema.encodeSync(ComposerCommands);
 
 export function observeEngine(
@@ -75,7 +75,7 @@ export function observeEngine(
   if (
     request.kind !== "agent-sessions" &&
     request.kind !== "agent-session" &&
-    request.kind !== "agent-models" &&
+    request.kind !== "agent-lanes" &&
     request.kind !== "agent-composer-commands"
   )
     return;
@@ -92,16 +92,16 @@ export function observeEngine(
           : { key, kind: "snapshot", value: encodeRoster(result) },
       ),
     );
-  if (request.kind === "agent-models")
-    return engine.observeModels((result) =>
+  if (request.kind === "agent-lanes")
+    return engine.observeLanes((result) =>
       publish(
         "error" in result
           ? { key, kind: "failure", error: result.error }
-          : { key, kind: "snapshot", value: encodeModels(result) },
+          : { key, kind: "snapshot", value: encodeLanes(result) },
       ),
     );
   if (request.kind === "agent-composer-commands")
-    return engine.observeCommands(request.instanceId, (result) =>
+    return engine.observeCommands(request.lane, (result) =>
       publish(
         "error" in result
           ? { key, kind: "failure", error: result.error }

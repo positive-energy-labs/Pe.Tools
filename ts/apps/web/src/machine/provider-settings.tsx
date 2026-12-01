@@ -1,71 +1,51 @@
-import { useState, type FormEvent } from "react";
+import { laneNeed } from "#/host/agent-lanes";
+import type { Lane, LaneChoice } from "@pe/agent-contracts/pea-session";
+import { useState } from "react";
 import type {
   AgentSettingsAct,
   AgentSettingsSnapshot,
   ProviderReading,
 } from "@pe/agent-contracts/agent-settings";
 import { Accordion, type AccordionGroup } from "@pe/kit/lang/accordion";
-import { Button } from "@pe/kit/lang/button";
 import { FactChip } from "@pe/kit/lang/chip";
-import { Input } from "@pe/kit/lang/input";
-import { ListPopup } from "@pe/kit/lang/list-popup";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { Row } from "@pe/kit/lang/row";
 import { Section } from "@pe/kit/lang/section";
 import { Switch } from "@pe/kit/lang/switch";
-import { Terminal } from "lucide-react";
 import { ProviderMark } from "#/components/lang/provider-mark";
 import { AgentSettingsForm, type ApplySetting } from "./settings-fields";
 import { ProviderDetailView } from "./provider-parts";
-import {
-  credentialAndRouteSummary,
-  isProviderReady,
-  providerStateBadge,
-  readGatewayState,
-  visibleProviders,
-  type OfferedModel,
-} from "./provider-model";
-
-const refusal = (locked: boolean) => (locked ? "Wait for the provider to be ready." : undefined);
-
-const formValue = (event: FormEvent<HTMLFormElement>, name: string) =>
-  String(new FormData(event.currentTarget).get(name) ?? "");
-
-function isPrimaryEngine(row: ProviderReading): boolean {
-  return (
-    row.id === "codex" ||
-    row.id === "pea-claude" ||
-    row.enabled ||
-    row.installed === true ||
-    row.id !== row.driver
-  );
-}
+import { laneForProvider, laneBadge, readGatewayState } from "./provider-model";
 
 export function ProviderSettings({
   snapshot,
   disabled,
   staleError,
   apply,
-  models,
+  lanes,
   initialProviderId,
+  defaultChoice,
 }: {
   snapshot: AgentSettingsSnapshot;
   disabled: boolean;
   staleError?: string;
   apply: (act: AgentSettingsAct) => Promise<void>;
-  models?: readonly OfferedModel[];
+  lanes?: readonly Lane[];
   /** Open a single engine's detail directly instead of the compact picker. */
   initialProviderId?: string;
+  defaultChoice?: LaneChoice;
 }) {
-  const [selectedId, setSelectedId] = useState<string | null>(initialProviderId ?? null);
+  const initialLane = lanes?.find(({ id }) => id === initialProviderId);
+  const fixGateway = laneNeed(initialLane)?.act === "fix-gateway";
+  const [selected, setSelected] = useState<ProviderReading["id"] | undefined>(() =>
+    fixGateway ? undefined : snapshot.providers?.find(({ id }) => id === initialProviderId)?.id,
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [adding, setAdding] = useState<string>();
-  const [openExtra, setOpenExtra] = useState<string | null>(null);
+  const [openExtra, setOpenExtra] = useState<string | null>(fixGateway ? "defaults" : null);
 
-  const rows = visibleProviders(snapshot);
-  const allRows = snapshot.providers ?? [];
-  const provider = selectedId ? allRows.find(({ id }) => id === selectedId) : undefined;
+  const rows = snapshot.providers ?? [];
+  const provider = selected ? rows.find(({ id }) => id === selected) : undefined;
   const locked = busy || disabled;
 
   const save: ApplySetting = async (act) => {
@@ -91,20 +71,17 @@ export function ProviderSettings({
       ?.fields.filter(({ path }) => !provider?.lockedFields?.includes(path[0])) ?? [];
 
   const gateway = readGatewayState(snapshot);
-  const enabledCount = rows.filter((row) => row.enabled).length;
-  const readyCount = rows.filter((row) => isProviderReady(row, models)).length;
+  const enabledCount = lanes?.filter(({ state }) => state.is !== "off").length ?? 0;
+  const readyCount = lanes?.filter(({ state }) => state.is === "ready").length ?? 0;
   const activeGateway = gateway.configured || gateway.applied;
 
-  const primaryRows = rows.filter(isPrimaryEngine);
-  const otherRows = rows.filter((row) => !isPrimaryEngine(row));
-  const displayedPrimary = primaryRows.length > 0 ? primaryRows : rows;
-  const displayedOther = primaryRows.length > 0 ? otherRows : [];
-
   const renderEngineRow = (row: ProviderReading) => {
-    const badge = providerStateBadge(row, models);
+    const lane = laneForProvider(row, lanes);
+    const badge = laneBadge(lane);
+    const need = laneNeed(lane);
     const facts = [row.version, row.enabled && row.account ? row.account : null].filter(Boolean);
     const openDetail = () => {
-      setSelectedId(row.id);
+      setSelected(row.id);
       setError(undefined);
     };
     return (
@@ -113,19 +90,13 @@ export function ProviderSettings({
           lines={2}
           role="button"
           tabIndex={0}
-          lead={
-            row.mark ? (
-              <ProviderMark harness={row.mark} aria-hidden />
-            ) : (
-              <Terminal size="1em" aria-hidden />
-            )
-          }
+          lead={row.mark ? <ProviderMark harness={row.mark} aria-hidden /> : undefined}
           label={row.displayName}
           aside={facts.length ? facts.join(" · ") : undefined}
           meta={<span data-tone={badge.tone}>{badge.text}</span>}
           sub={
             <span className="flex min-w-0 items-center justify-between gap-2">
-              <span className="min-w-0 truncate text-ink-2">{credentialAndRouteSummary(row)}</span>
+              <span className="min-w-0 truncate text-ink-2">{need?.detail ?? lane?.label}</span>
               <span
                 className="shrink-0"
                 onClick={(event) => event.stopPropagation()}
@@ -135,7 +106,7 @@ export function ProviderSettings({
                   size="sm"
                   aria-label={`Enable ${row.displayName}`}
                   checked={row.enabled}
-                  disabled={locked}
+                  disabled={locked || need?.act === "add-key"}
                   onCheckedChange={(checked) =>
                     void save({
                       kind: "enable-provider",
@@ -160,20 +131,6 @@ export function ProviderSettings({
   };
 
   const extraGroups: AccordionGroup[] = [
-    ...(displayedOther.length > 0
-      ? [
-          {
-            key: "other-drivers",
-            label: "Other drivers",
-            state: `${displayedOther.length} disabled`,
-            body: (
-              <div className="hairline-rows pt-1" role="group" aria-label="Other drivers">
-                {displayedOther.map(renderEngineRow)}
-              </div>
-            ),
-          },
-        ]
-      : []),
     {
       key: "defaults",
       label: "Agent defaults",
@@ -194,22 +151,44 @@ export function ProviderSettings({
   ];
 
   const statusError = error ?? staleError;
+  const defaultLane = lanes?.find(({ id }) => id === defaultChoice?.lane);
+  const defaultModel =
+    defaultLane?.state.is === "ready"
+      ? defaultLane.state.models.find(({ model }) => model === defaultChoice?.model)
+      : undefined;
 
   return (
     <section aria-label="Providers" className="flex min-w-0 flex-col gap-2">
+      <OutcomeLine
+        kind="advisory"
+        label="New chats start with"
+        says={
+          defaultModel && defaultLane
+            ? `${defaultLane.label} · ${defaultModel.label}`
+            : "Choose an engine and model when you start a chat."
+        }
+      />
       {provider ? (
-        <ProviderDetailView
-          provider={provider}
-          fields={fields}
-          gatewayModels={snapshot.gatewayModels}
-          models={models}
-          save={save}
-          locked={locked}
-          onBack={() => {
-            setSelectedId(null);
-            setError(undefined);
-          }}
-        />
+        <>
+          <ProviderDetailView
+            provider={provider}
+            fields={fields}
+            lane={laneForProvider(provider, lanes)}
+            startKeyEntry={
+              provider.id === initialProviderId && laneNeed(initialLane)?.act === "add-key"
+            }
+            save={save}
+            locked={locked}
+            onFixGateway={() => {
+              setSelected(undefined);
+              setOpenExtra("defaults");
+            }}
+            onBack={() => {
+              setSelected(undefined);
+              setError(undefined);
+            }}
+          />
+        </>
       ) : (
         <>
           <Section
@@ -224,61 +203,9 @@ export function ProviderSettings({
             }
           >
             <div className="hairline-rows" role="group" aria-label="Engines">
-              {displayedPrimary.map(renderEngineRow)}
+              {rows.map(renderEngineRow)}
             </div>
           </Section>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <ListPopup
-              anchor="trigger"
-              aria-label="Provider drivers"
-              triggerLabel="Add provider instance"
-              trigger="Add instance"
-              items={snapshot.spec.drivers}
-              keyOf={(row) => row.driver}
-              labelOf={(row) => row.label}
-              row={(row) => ({ label: row.label })}
-              empty="No provider drivers"
-              searchAbove={7}
-              disabled={locked}
-              onPick={({ driver }) => setAdding(driver)}
-            />
-            {activeGateway ? (
-              <FactChip title={`Gateway tools configured at ${activeGateway}/v1/mcp`}>
-                gateway tools configured
-              </FactChip>
-            ) : null}
-          </div>
-
-          {adding ? (
-            <form
-              className="flex flex-wrap gap-1"
-              key={adding}
-              onSubmit={async (event) => {
-                event.preventDefault();
-                const id = formValue(event, "id");
-                if (await save({ kind: "create-instance", driver: adding, instanceId: id })) {
-                  setAdding(undefined);
-                  setSelectedId(id);
-                }
-              }}
-            >
-              <Input
-                name="id"
-                aria-label="Provider instance ID"
-                placeholder="Instance ID"
-                required
-                maxLength={64}
-                pattern="[a-zA-Z][a-zA-Z0-9_\-]*"
-              />
-              <Button label="Create provider instance" type="submit" refusal={refusal(locked)}>
-                Create
-              </Button>
-              <Button label="Cancel new provider instance" onClick={() => setAdding(undefined)}>
-                Cancel
-              </Button>
-            </form>
-          ) : null}
 
           <Accordion
             label="More provider settings"
