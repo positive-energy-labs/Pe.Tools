@@ -1679,20 +1679,23 @@ async function linkJourney() {
         ),
       };
     }, transcript);
+  // Inline text can wrap around a line break, so activate it as the Page journey does: focus, Enter.
   const clickCopyable = async (text: string) => {
-    await p.evaluate(
-      ([root, want]) => {
-        for (const e of document.querySelectorAll("[data-e2e-copy]"))
-          e.removeAttribute("data-e2e-copy");
-        const found = [...document.querySelectorAll(`${root} code[role="button"]`)].find(
-          (c) => c.textContent?.trim() === want,
-        );
-        found?.setAttribute("data-e2e-copy", "");
-        return Boolean(found);
-      },
-      [transcript, text] as const,
+    await p.until(
+      () =>
+        p.evaluate(
+          ([root, want]) => {
+            const found = [
+              ...document.querySelectorAll<HTMLElement>(`${root} code[role="button"]`),
+            ].find((c) => c.getClientRects().length && c.textContent?.trim() === want);
+            found?.focus();
+            return found !== undefined && document.activeElement === found;
+          },
+          [transcript, text] as const,
+        ),
+      `focus the copyable text "${text}"`,
     );
-    await p.clickAt("[data-e2e-copy]");
+    await p.press("Enter");
   };
   const file =
     "C:/Users/fixture/AppData/Local/Positive Energy/Pe.Tools/scratch/tool-output/pe_read-fixture.json";
@@ -1751,7 +1754,7 @@ async function linkJourney() {
         );
       }
       const origin = await p.evaluate(() => performance.timeOrigin);
-      // A file path and a malformed target are text: clicking them copies, the window stays.
+      // A file path and a malformed target are text: activating them copies, the window stays.
       const before = await p.url();
       for (const text of [file, "t3-thread://v2/env-only"]) {
         await clickCopyable(text);
