@@ -456,9 +456,9 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       await revealThreads();
       await p.click("Open Fans", threadRow(thread));
     };
-    const toolsCollapsed = async () =>
+    const peaBesideDesk = async () =>
       new URL(await p.url()).pathname === "/pea" &&
-      (await p.has(/^Expand tools$/i)) &&
+      (await p.has(/^Fold tools$/i)) &&
       (await p.read<boolean>(`(() => {
         const root = document.querySelector('section[data-slot="pane"][data-pane-id="end"]');
         return Boolean(root && [...root.querySelectorAll('[data-route-tab]')].every(e => !e.getClientRects().length));
@@ -478,7 +478,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       const current = new URL(await p.url());
       const thread = current.searchParams.get("thread");
       await goInShell(thread ? `/pea?thread=${encodeURIComponent(thread)}` : "/pea");
-      await p.until(toolsCollapsed, what);
+      await p.until(peaBesideDesk, what);
     };
     const toolPicker = /^Tool: .*; choose a Place$/;
     const places = '[role="listbox"][aria-label="Places and tools"]';
@@ -753,12 +753,12 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       expect(await draft()).toBe(message);
       await choosePlace(/^Fans/);
       await p.until(async () => new URL(await p.url()).pathname === "/fans", "Fans Place restored");
-      await openPea("Open Pea explicitly collapses tools");
+      await openPea("Open Pea leaves the Desk open without an active tool");
       expect(await draft()).toBe(message);
       await choosePlace(/^Fans/);
       await p.until(
         async () => new URL(await p.url()).pathname === "/fans",
-        "tools reopened from Place",
+        "Fans reopened from its Place",
       );
       expect(await draft()).toBe(message);
       expect(await composerIdentity()).toBe(officeComposer);
@@ -1186,14 +1186,18 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         expect(new URL(await p.url()).pathname).toBe("/page");
         expect(new URL(await p.url()).searchParams.get("thread")).toBe(thread);
         expect(new URL(await p.url()).searchParams.has("target")).toBe(false);
-        expect(
-          await p.evaluate((pageSlug) => {
-            const frame = document.querySelector<HTMLIFrameElement>(
-              `iframe[title="Page ${pageSlug}"]`,
-            );
-            return frame?.getAttribute("src") ?? null;
-          }, slug),
-        ).toEqual(slug === "chadds-duct-detail" ? `${framePath}?scope=all#airflow` : framePath);
+        const rawFrame = await p.evaluate((pageSlug) => {
+          const frame = document.querySelector<HTMLIFrameElement>(
+            `iframe[title="Page ${pageSlug}"]`,
+          );
+          return frame?.getAttribute("src") ?? null;
+        }, slug);
+        const frame = new URL(rawFrame ?? "", base);
+        expect(frame.searchParams.get("peRuntimeService")).toBeTruthy();
+        frame.searchParams.delete("peRuntimeService");
+        expect(frame.pathname + frame.search + frame.hash).toEqual(
+          slug === "chadds-duct-detail" ? `${framePath}?scope=all#airflow` : framePath,
+        );
         expect(await p.evaluate(() => performance.timeOrigin)).toBe(origin);
         expect(await composerIdentity()).toBe(pageComposer);
         expect(await draft()).toBe(pageDraft);
