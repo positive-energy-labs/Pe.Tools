@@ -52,7 +52,7 @@ export function renderRoutesCs(): string {
         string,
         { url?: string; share?: false }
       >)
-        .filter(([, field]) => field.url && field.share !== false)
+        .filter(([, field]) => field.share !== false)
         .map(([key]) => `            public const string ${pascal(key)} = "${key}";`);
       return [
         `    /// <summary>${spec.title}: <c>${spec.path}</c>.</summary>`,
