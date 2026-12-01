@@ -1,33 +1,28 @@
 import type { z } from "zod";
-import type { Codec } from "@pe/agent-contracts/page-keys";
+import { codecOf } from "@pe/agent-contracts";
+import { INVALID, type Codec } from "@pe/agent-contracts/page-keys";
 
 export type FieldCodec = Codec<unknown>;
 type Field = { schema: z.ZodType; initial: unknown; codec?: FieldCodec };
 
-/** The kernel Page and generated address must write the same declared URL codec. */
-export function encodeField(
-  field: Pick<Field, "schema" | "codec"> | undefined,
-  value: unknown,
-): string {
-  if (field?.codec) return field.codec.encode(field.schema.parse(value));
-  return JSON.stringify(value);
+/** A field's one link codec: its declared one, else its type's (`codecOf`). */
+export const fieldCodec = (field: Pick<Field, "schema" | "codec">) =>
+  field.codec ?? codecOf(field.schema);
+
+/** A value in its field's link spelling. */
+export function encodeField(field: Pick<Field, "schema" | "codec">, value: unknown): string {
+  return fieldCodec(field).encode(field.schema.parse(value));
 }
 
-/** URLs may contain JSON from typed Pages or plain text from shared links. */
-export function decodeField(field: Field, raw: unknown): unknown {
-  if (typeof raw === "string" && field.codec) {
-    const value = field.codec.decode(raw);
-    const decoded = field.schema.safeParse(value);
-    return decoded.success ? decoded.data : field.initial;
-  }
-  if (typeof raw === "string") {
-    try {
-      const json = field.schema.safeParse(JSON.parse(raw));
-      if (json.success) return json.data;
-    } catch {
-      // Plain strings and malformed JSON still get the field's own validation below.
-    }
-  }
-  const text = field.schema.safeParse(raw);
-  return text.success ? text.data : field.initial;
+/** A field's link text read by its codec; text it does not read is the field's default. */
+export function decodeField(field: Field, text: string): unknown {
+  const value = fieldCodec(field).decode(text);
+  const decoded = value === INVALID ? null : field.schema.safeParse(value);
+  return decoded?.success ? decoded.data : field.initial;
+}
+
+/** A stored value (a recorded page's) read by its field's schema; else the field's default. */
+export function valueField(field: Field, value: unknown): unknown {
+  const decoded = field.schema.safeParse(value);
+  return decoded.success ? decoded.data : field.initial;
 }

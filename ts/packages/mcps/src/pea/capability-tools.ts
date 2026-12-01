@@ -14,6 +14,7 @@ import {
 import {
   sdkSessionSelectionSchema,
   routeFacingSchema,
+  type JsonValue,
   type RouteFacing,
   actionControls,
   familiesRouteState,
@@ -91,7 +92,7 @@ async function openToolPlace(
   route: string,
   target: Target,
   facing: RouteFacing | undefined,
-  subject: Record<string, string> | undefined,
+  subject: Record<string, JsonValue> | undefined,
 ): Promise<
   { ok: true; place: { id: string } & Record<string, unknown> } | { ok: false; error: string }
 > {
@@ -720,16 +721,13 @@ async function dispatch(
           if (facing && named !== undefined) throw Error("facing opens the tool: omit place.");
           const builtin = builtinViewRoute(route);
           const spec = builtin && routeAddress(builtin).agent;
-          // A subject already in lease form opens the Place on it (one step); a name the view's
-          // facts must resolve opens the Place, then sets.
-          const subject =
-            named === undefined &&
-            spec &&
-            !spec.resolve &&
-            Object.keys(rest).length &&
-            spec.patch.safeParse(rest).success
-              ? (rest as Record<string, string>)
+          // Values the lease takes open the Place on them (one step); a name the view's facts
+          // must resolve opens the Place, then sets.
+          const lease =
+            named === undefined && spec && !spec.resolve && Object.keys(rest).length
+              ? spec.patch.safeParse(rest)
               : undefined;
+          const subject = lease?.success ? lease.data : undefined;
           let place = typeof named === "string" ? named : undefined;
           let opened: Record<string, unknown> | undefined;
           if (place === undefined) {
@@ -745,7 +743,7 @@ async function dispatch(
             opened = answer;
             place = answer.place.id;
           }
-          let patch = rest as Record<string, string>;
+          let patch: Record<string, unknown> = rest;
           let refused: string | null = null;
           // An open on a face alone, or on its subject, sets nothing: the opened Place is the answer.
           const openedOnly = !Object.keys(rest).length || !!subject;

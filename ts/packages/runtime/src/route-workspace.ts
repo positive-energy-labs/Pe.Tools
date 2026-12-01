@@ -1,4 +1,11 @@
-import { captureAdmittedHostBindings, type AdmittedRoute } from "@pe/agent-contracts";
+import {
+  captureAdmittedHostBindings,
+  focusSelectionSchema,
+  placeField,
+  type AdmittedFields,
+  type AdmittedRoute,
+  type PlaceFieldTable,
+} from "@pe/agent-contracts";
 import type { HostAdmittedRoute, HostWorkRegistration } from "@pe/agent-contracts";
 import {
   bindWork,
@@ -227,6 +234,28 @@ export class SaveAsOccupied extends Error {
 
 type WorkActor = Extract<ShellTimelineActor, { kind: WorkAuthor }>;
 
+/**
+ * An admitted route's Place fields: each declared field's admitted schema, default and owner. The
+ * host holds a field's schema, never its owner's codec, so its link spelling is its type's.
+ */
+// ponytail: a Pod field that declares its own codec links by its type's spelling here; carry the
+// codec through admission if a Pod ever needs one.
+function placeTable(fields: AdmittedFields, schemas: Readonly<Record<string, z.ZodType>>) {
+  return Object.fromEntries(
+    Object.entries(fields).map(([name, field]) => [
+      name,
+      field.role === "selection"
+        ? placeField({ schema: focusSelectionSchema, document: true })
+        : placeField({
+            schema: schemas[field.schema]!,
+            initial: field.initial,
+            share: field.share,
+            document: field.document,
+          }),
+    ]),
+  ) satisfies PlaceFieldTable;
+}
+
 export class RouteWorkspace {
   readonly #registry = new Map<string, RouteWorkspaceRegistration>();
   readonly #admissionListeners = new Map<string, Set<() => void>>();
@@ -238,6 +267,8 @@ export class RouteWorkspace {
       readings: import("@pe/agent-contracts").RouteGraphJson["readings"];
       /** The admitted graph's fields: the host's attention fence reads their agent policy, never a codec. */
       fields: import("@pe/agent-contracts").AdmittedFields;
+      /** Its Place fields, from the same declaration with the admitted schemas (`canonicalPlace`). */
+      place: import("@pe/agent-contracts").PlaceFieldTable;
       /** The admitted sheet slot: `sheet.plan` derives Revit writes from it (ADR 0035 rule 3). */
       sheet: import("@pe/agent-contracts").RouteGraphJson["sheet"];
       title: string;
@@ -374,6 +405,7 @@ export class RouteWorkspace {
       workRoute: work.route,
       readings: route.data.readings,
       fields: route.data.fields,
+      place: placeTable(route.data.fields, bindings.schemas),
       sheet: route.data.sheet,
       title: route.data.name,
       address: route.data.address,
@@ -413,9 +445,9 @@ export class RouteWorkspace {
    * address and agent policy (ADR 0030 rule 10). Withdrawal removes the row; nothing is cached.
    */
   admittedRoutes(): import("@pe/agent-contracts").AdmittedView[] {
-    return [...this.#admissions].map(([key, { title, address, fields, workRoute }]) => {
+    return [...this.#admissions].map(([key, { title, address, fields, place, workRoute }]) => {
       const work = this.#registry.get(workRoute)?.spec;
-      return { key, title, address, fields, ...(work ? { work } : {}) };
+      return { key, title, address, fields, place, ...(work ? { work } : {}) };
     });
   }
 

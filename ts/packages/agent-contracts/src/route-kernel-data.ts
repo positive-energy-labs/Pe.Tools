@@ -21,7 +21,14 @@ const policy = {
   share: z.boolean(),
   agent: z.enum(["read", "set", "none"]),
 };
-const scalar = { schema: ref, codec: ref, initial: initial.optional(), ...policy };
+const scalar = {
+  schema: ref,
+  codec: ref,
+  initial: initial.optional(),
+  ...policy,
+  /** The document a Place is on owns the value: it resets when the Place moves (its `target`). */
+  document: z.literal(true).optional(),
+};
 export const routeFieldJsonSchema = z.discriminatedUnion("role", [
   z.strictObject({
     role: z.literal("subject"),

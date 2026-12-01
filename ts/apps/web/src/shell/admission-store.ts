@@ -1,5 +1,5 @@
 import { canonicalRouteInput, focusSelectionSchema } from "@pe/agent-contracts";
-import { decodeField, encodeField } from "@pe/web-kernel/route/field-codec";
+import { decodeField, encodeField, fieldCodec, valueField } from "@pe/web-kernel/route/field-codec";
 import { focusField, type TypedRoute } from "@pe/web-kernel/route/typed-route";
 import { isOpenSet, openSet } from "@pe/web-kernel/shell/subject-set";
 import type { HostRead } from "@pe/agent-contracts/route";
@@ -121,26 +121,42 @@ export function createPageAdmission<P extends Page>(
     if (focus && focusSelectionSchema.parse(page.selected).some(({ id }) => focus.owns(id)))
       active.add(focus.read);
   }
+  /** Whether a link's search (link text) names the target fields `page` holds. */
   const matches = (search: Page, page: Page) =>
-    targetFields.every(
-      ([name, field]) =>
-        search[name] === undefined ||
-        canonicalRouteInput(decodeField(field, search[name])) === canonicalRouteInput(page[name]),
-    );
+    targetFields.every(([name, field]) => {
+      const text = search[name];
+      return (
+        text === undefined ||
+        (typeof text === "string" &&
+          canonicalRouteInput(decodeField(field, text)) === canonicalRouteInput(page[name]))
+      );
+    });
   const read = (search = address.read()): Page => {
     for (const name of spec.retiredPage?.fields ?? [])
       if (search.has(name) || Object.hasOwn(recordedPage ?? {}, name))
         throw Error(`Saved Page field ${name} is retired. Open a new Place.`);
     for (const [name, values] of Object.entries(spec.retiredPage?.values ?? {})) {
-      const raw = search.get(name) ?? recordedPage?.[name];
-      if (values.some((value) => raw === value || raw === JSON.stringify(value)))
+      // A retired value no longer reads, so it is matched in its link spelling and as a value.
+      const field = spec.fields[name];
+      const text = search.get(name);
+      const recorded = recordedPage?.[name];
+      if (
+        values.some(
+          (value) =>
+            (field && text !== null && text === fieldCodec(field).encode(value)) ||
+            (recorded !== undefined &&
+              canonicalRouteInput(recorded) === canonicalRouteInput(value)),
+        )
+      )
         throw Error(`Saved Page value ${name} is retired. Open a new Place.`);
     }
+    // The address holds link text; a recorded page holds values.
     return Object.fromEntries(
-      [...fields, ["selected", focusField] as const].map(([name, codec]) => [
-        name,
-        decodeField(codec, search.get(name) ?? recordedPage?.[name] ?? codec.initial),
-      ]),
+      [...fields, ["selected", focusField] as const].map(([name, field]) => {
+        const text = search.get(name);
+        if (text !== null) return [name, decodeField(field, text)];
+        return [name, valueField(field, recordedPage?.[name] ?? field.initial)];
+      }),
     );
   };
   const invalid = Symbol();

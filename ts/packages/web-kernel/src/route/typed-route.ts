@@ -424,6 +424,8 @@ export function route<
       ...(field.initial === undefined ? {} : { initial: field.initial }),
       share: field.share !== false,
       agent: spec.agent === false ? "none" : "set",
+      // The same declaration the builtin address table reads (`document: true`).
+      ...(field.target ? { document: true as const } : {}),
     };
   }
   const readIds = new Map<HostRead, string>();
@@ -446,6 +448,7 @@ export function route<
       agent: spec.agent === false ? "none" : "set",
       cardinality: "many",
       picker: { reading: subjectRead!, options: "subject" },
+      document: true,
     };
   fields.selected = { role: "selection", kinds: ["focus"] };
   const readings: Record<string, RouteGraphJson["readings"][string]> = {};

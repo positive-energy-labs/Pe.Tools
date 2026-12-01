@@ -1,7 +1,7 @@
 import { focusSelectionSchema, type Immutable } from "@pe/agent-contracts";
 import type { FieldRole, TargetField, TargetFocus } from "@pe/agent-contracts/route";
 import type { z } from "zod";
-import { decodeField, type FieldCodec } from "./field-codec.ts";
+import { valueField, type FieldCodec } from "./field-codec.ts";
 import type { RoleFields } from "./specification.ts";
 
 type Field = {
@@ -51,7 +51,7 @@ export function localPage(
   const { focus } = spec;
   if (focus && local.selected !== undefined) {
     const selected = focusSelectionSchema
-      .parse(decodeField(focusField, local.selected))
+      .parse(valueField(focusField, local.selected))
       .filter(({ id }) => !focus.owns(id));
     if (selected.length) local.selected = selected;
     else delete local.selected;

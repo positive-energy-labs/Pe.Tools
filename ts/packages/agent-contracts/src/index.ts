@@ -13,6 +13,8 @@ export * from "./value.ts";
 
 export {
   field,
+  codecOf,
+  spellingOf,
   manyField,
   manyCodec,
   resolveMany,

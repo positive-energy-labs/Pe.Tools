@@ -6,12 +6,18 @@ export const THREAD_TABS_MAX = 12;
 /** The most characters a Place's fields hold, as JSON. */
 export const PLACE_FIELDS_MAX = 8192;
 
+/** A stored value: JSON, so a Place reads back exactly as it was saved. */
+export const jsonValue = z.json();
+export type JsonValue = z.infer<typeof jsonValue>;
+
 /**
- * A Place's fields: each declared field under its own name, in the text its codec writes. A field
- * at its default is absent. Never a link: the document and Work are their own columns.
+ * A Place's fields: each declared field under its own name, holding its value (a number is a
+ * number, an enum its bare string, a structured value its object or array). A field at its
+ * default is absent. Never a link: a link's spelling lives only at the link edge
+ * (`openerOf`, `placeLink`), and the document and Work are their own columns.
  */
 export const placeFieldsSchema = z
-  .record(z.string().min(1).max(128), z.string())
+  .record(z.string().min(1).max(128), jsonValue)
   .refine(
     (fields) => JSON.stringify(fields).length <= PLACE_FIELDS_MAX,
     `a Place's fields hold at most ${PLACE_FIELDS_MAX} characters`,

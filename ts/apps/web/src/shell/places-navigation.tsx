@@ -4,6 +4,8 @@ import {
   placeBinding,
   placeLink,
   placeSearch,
+  placeValues,
+  samePlaceValue,
   routeAddress,
   routeAt,
   routeOf,
@@ -51,6 +53,7 @@ import type { createShellKernel, RootHandle, PlacePublication, ShellFrame } from
 import { useKernel, useKernelRouteTarget } from "./kernel-scope";
 import { appAtomRegistry } from "./owner";
 import { withView, type AdmittedAddressPort, type FieldPatch } from "./typed-address";
+import { registeredPlace } from "./places";
 
 const threadIds = z.object({ directory: z.array(z.object({ id: z.string() })) });
 /** The host's Save As journal: a patch names how many of its entries the window had seen. */
@@ -141,7 +144,16 @@ function placePath(route: string) {
 /** A sendable link to Place `row` (Ctrl+L, Send's context): its route and stored fields only. */
 export function linkOf(row: Place) {
   const path = placePath(row.route);
-  return path ? placeLink(path, row) : null;
+  return path ? placeLink(path, row, registeredPlace(row.route)) : null;
+}
+
+/** What an opener names: a document, Work, and field values. */
+type Opener = Pick<Place, "document" | "work" | "fields">;
+/** The opener a link names on `route`, each field read by its declared codec; else refused. */
+function openerAt(route: string, search: URLSearchParams): Opener {
+  const read = openerOf(route, search, registeredPlace(route));
+  if (!read.ok) throw new Refused(read.error);
+  return read.opener;
 }
 
 /** Reuse a Place only when it owns the same Work key. */
@@ -276,16 +288,16 @@ function useNavigationInput() {
   const now = () => new Date().toISOString();
 
   /** A Page's opener with no document names the sole one it needs (ADR 0062 rule 5). */
-  const opening = (route: string, opener: ReturnType<typeof openerOf>) => {
+  const opening = (route: string, opener: Opener) => {
     if (route !== "page" || opener.document) return opener;
-    const page = routeAddress("page").read(opener.fields).page.page;
+    const page = routeAddress("page").pageOf(opener.fields).page;
     const sole = documentKeySchema.safeParse(pageOpening(nameOf(page)));
     return sole.success ? { ...opener, document: sole.data } : opener;
   };
   /** Open the Place `opener` names on `route`: the host finds the one holding it, or enrolls one. */
   const opened = async (
     route: string,
-    opener: ReturnType<typeof openerOf>,
+    opener: Opener,
   ): Promise<{ row: Place | null; places: Basis }> => {
     const { document, work, fields } = opening(route, opener);
     // An opener with fields finds the Place holding exactly them, or seeds one; with none, any
@@ -356,7 +368,10 @@ function useNavigationInput() {
     show({ kind: "opening" });
     void serial(async () => {
       if (id) throw new Refused(CLOSED);
-      const opener = openerOf(new URLSearchParams([...query].filter(([name]) => !kept.has(name))));
+      const opener = openerAt(
+        route,
+        new URLSearchParams([...query].filter(([name]) => !kept.has(name))),
+      );
       // A bare route opens its most recent Place, the focused one first.
       const bare = !opener.document && !opener.work && !Object.keys(opener.fields).length;
       const rows = stream().rows.filter((row) => row.route === route);
@@ -484,13 +499,16 @@ function useNavigationInput() {
   const patch = (id: string, fields: FieldPatch) => {
     const row = rowOf(id);
     if (!row) return Promise.reject(new Refused(`${CLOSED} Your change was not saved.`));
+    // The page writes its link spelling; the row holds the values (`placeValues`).
+    const values = placeValues(row.route, Object.entries(fields), registeredPlace(row.route));
+    if (!values.ok) return Promise.reject(new Refused(values.error));
     const act = {
       kind: "patch-place" as const,
       reads: {},
       id,
       on: row.document,
       basis: journal(),
-      patch: fields,
+      patch: values.fields,
       at: now(),
     };
     return serial(() => commit(act)).catch((error: unknown) => {
@@ -498,7 +516,10 @@ function useNavigationInput() {
       throw error;
     });
   };
-  /** A window-key move (the desk, the face, a recorded point): its own entry, never a save. */
+  /**
+   * A window-key move (the desk, the face, a recorded point): never a save, and never a Back
+   * step. It replaces the entry, so Back and Forward switch Places only.
+   */
   const write = (search: URLSearchParams) => {
     const at = router.history.location;
     const query = withView(new URLSearchParams(at.search), search);
@@ -507,6 +528,7 @@ function useNavigationInput() {
       () =>
         void commitAddress(router, at.pathname, query, {
           state: { ...at.state },
+          replace: true,
           ignoreBlocker: true,
         }),
     );
@@ -521,7 +543,7 @@ function useNavigationInput() {
     /** The row's fields, document and Work, with the window keys while the window shows it. */
     const read = () => {
       const row = frame.read(frame.view())?.places.find((tab) => tab.id === id);
-      const search = row ? placeSearch(row) : new URLSearchParams();
+      const search = row ? placeSearch(row, registeredPlace(row.route)) : new URLSearchParams();
       const here = new URLSearchParams(router.history.location.search);
       const fixture = here.get("fixture");
       if (fixture) search.set("fixture", fixture);
@@ -587,7 +609,7 @@ function useNavigationInput() {
           explicit ?? (targetRoute === "page" ? {} : { target: carry.target, work: carry.work });
         const opener = opening(
           targetRoute,
-          openerOf(new URL(at.link(page, binding), "http://tab.invalid").searchParams),
+          openerAt(targetRoute, new URL(at.link(page, binding), "http://tab.invalid").searchParams),
         );
         const wanted = placeBinding(targetRoute, opener);
         const existing = stream().rows.findLast(
@@ -597,7 +619,9 @@ function useNavigationInput() {
         // `keep` moves that Place to the link's fields: a patch of only those that differ, so a
         // field another window or Pea changed meanwhile is never written back.
         const differs = Object.fromEntries(
-          Object.entries(opener.fields).filter(([name, value]) => existing?.fields[name] !== value),
+          Object.entries(opener.fields).filter(
+            ([name, value]) => !samePlaceValue(existing?.fields[name], value),
+          ),
         );
         if (existing && (keep || !Object.keys(differs).length)) {
           if (!Object.keys(differs).length) return { landing: navigate(existing).landing };
@@ -676,7 +700,10 @@ function useNavigationInput() {
           const saved = stream().rows.findLast((row) =>
             resumed ? holdsWork(row, workRoute, resumed) : !remote && row.route === workRoute,
           );
-          const opener = openerOf(new URL(resumed?.url ?? "/", "http://tab.invalid").searchParams);
+          const opener = openerAt(
+            workRoute,
+            new URL(resumed?.url ?? "/", "http://tab.invalid").searchParams,
+          );
           if (saved) {
             if (!opener.document || opener.document === saved.document)
               return { row: saved, places: undefined };
@@ -712,7 +739,10 @@ function useNavigationInput() {
     // Send supplies the shown Place as session context: its subject reader's link, else its row's.
     workLink: () =>
       shownRow
-        ? (subjectState(shownRow.route, Object.fromEntries(placeSearch(shownRow))).link ??
+        ? (subjectState(
+            shownRow.route,
+            Object.fromEntries(placeSearch(shownRow, registeredPlace(shownRow.route))),
+          ).link ??
           linkOf(shownRow) ??
           undefined)
         : undefined,
