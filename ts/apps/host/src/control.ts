@@ -222,33 +222,6 @@ export function pageLoadOf(token: string | undefined, now = Date.now()): PageLoa
   return load && now - load.issuedAt <= load.lifetimeMs ? load : null;
 }
 
-const pageOpenings = new Map<string, { load: PageLoad; href: string; expiresAt: number }>();
-
-export function admitPageOpen(load: PageLoad, href: string) {
-  const now = Date.now();
-  for (const [ticket, open] of pageOpenings) if (open.expiresAt <= now) pageOpenings.delete(ticket);
-  const ticket = randomBytes(24).toString("base64url");
-  pageOpenings.set(ticket, {
-    load,
-    href,
-    expiresAt: Math.min(now + 30_000, load.issuedAt + load.lifetimeMs),
-  });
-  return ticket;
-}
-
-export function takePageOpen(ticket: string, page: string, target: DocumentKey | null) {
-  const open = pageOpenings.get(ticket);
-  if (
-    !open ||
-    open.expiresAt <= Date.now() ||
-    open.load.page !== page ||
-    open.load.target !== target
-  )
-    return undefined;
-  pageOpenings.delete(ticket);
-  return open.href;
-}
-
 /** The path a page key owns (`page:@pages/<slug>` or `page:@<pod>/pages/<page>`): its doors live under it. */
 export const pageRoot = (page: string) => {
   const ref = parseContributionKey(page);

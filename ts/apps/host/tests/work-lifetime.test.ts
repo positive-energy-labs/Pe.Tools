@@ -266,7 +266,7 @@ test("HTTP unsaved Work survives workspace recreation under its SDK key", async 
     const shell = createShellState({
       incarnation: 1,
       initial: {
-        places: { places: [], fields: {} },
+        places: { places: [] },
         lineage: {},
         selected: null,
         delivered: {},

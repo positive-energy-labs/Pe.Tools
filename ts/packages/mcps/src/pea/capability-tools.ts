@@ -16,6 +16,8 @@ import {
   actionControls,
   familiesRouteState,
   routeAddress,
+  routeFacingSchema,
+  type RouteFacing,
   builtinViewRoute,
   familyCatalogRequest,
   refusalSchema,
@@ -78,6 +80,32 @@ export const peaHostBaseUrl = base;
 
 /** A request carries no evidence of which session answered. */
 const unresolvedTarget = (): ResolvedTarget => ({ session: null });
+
+/**
+ * Open a tool's Place for this conversation: the host runs `open-place` and answers with the
+ * Place (PlaceStore.tla). No window is needed; one showing this conversation draws it.
+ */
+async function openToolPlace(
+  client: ReturnType<typeof createPeClient>,
+  thread: string,
+  route: string,
+  target: DocumentRequest | null,
+  facing: RouteFacing | undefined,
+  subject: Record<string, string> | undefined,
+): Promise<
+  { ok: true; place: { id: string } & Record<string, unknown> } | { ok: false; error: string }
+> {
+  const opened = await client.response("view.open", {
+    params: { route },
+    body: {
+      thread,
+      ...(target ? { target: target.key } : {}),
+      ...(subject ? { subject } : {}),
+      ...(facing ? { facing } : {}),
+    },
+  });
+  return (await opened.json()) as Awaited<ReturnType<typeof openToolPlace>>;
+}
 
 async function routeWorkScope(
   target: DocumentRequest,
@@ -282,10 +310,7 @@ export const peDo = createTool({
       return refuse(key, "Members are read/mention-only and cannot execute.");
     if (!doCapabilityKindOf(key))
       return executeTool(parsed, context, (row) => {
-        if (
-          row.effect === "command" &&
-          (row.kind === "route-doc" || row.key.endsWith(".view.edit"))
-        )
+        if (row.effect === "command" && (row.kind === "route-doc" || row.key.endsWith(".set")))
           return null;
         return "Use pe_read for this key. Do runs operations, scripts, Pages, tools or Revit commands.";
       });
@@ -653,8 +678,7 @@ async function dispatch(
     case "route-command": {
       // One executor for every leasing route's projected row (`viewRoutes`). The host's channel
       // rechecks the live registration, so a withdrawn or unregistered route refuses there.
-      const view =
-        row.source === "browser Page" ? /^route:(.+)\.(view(?:\.edit)?)$/.exec(row.key) : null;
+      const view = row.source === "browser Page" ? /^route:(.+)\.(view|set)$/.exec(row.key) : null;
       const route = view?.[1];
       if (view && route) {
         if (!viewThread) throw Error("This MCP server has no thread (no harness context).");
@@ -670,32 +694,63 @@ async function dispatch(
         let response: Response;
         if (view[2] === "view") response = await read(payload.instance);
         else {
-          const { instance, mountEpoch, revision, ...rest } = payload;
+          const { place: named, facing: face, ...rest } = payload;
+          const facing = face === undefined ? undefined : routeFacingSchema.parse(face);
+          if (facing && named !== undefined) throw Error("facing opens the tool: omit place.");
           const builtin = builtinViewRoute(route);
           const spec = builtin && routeAddress(builtin).agent;
+          // A subject already in lease form opens the Place on it (one step); a name the view's
+          // facts must resolve opens the Place, then sets.
+          const subject =
+            named === undefined &&
+            spec &&
+            !spec.resolve &&
+            Object.keys(rest).length &&
+            spec.patch.safeParse(rest).success
+              ? (rest as Record<string, string>)
+              : undefined;
+          let place = typeof named === "string" ? named : undefined;
+          let opened: Record<string, unknown> | undefined;
+          if (place === undefined) {
+            const answer = await openToolPlace(
+              client,
+              viewThread,
+              route,
+              documentTarget(input.target) ?? null,
+              facing,
+              subject,
+            );
+            if (!answer.ok) return { ok: false, target: { session: null }, result: answer };
+            opened = answer;
+            place = answer.place.id;
+          }
           let patch = rest as Record<string, string>;
           let refused: string | null = null;
-          if (spec && spec.resolve) {
-            // The view's own facts say which ids exist; a name resolves against them or not at all.
-            const lease = (await (await read(instance)).json()) as {
-              facts?: Record<string, unknown>;
-            };
-            const resolved = spec.resolve(rest, lease.facts ?? {});
+          // An open on a face alone, or on its subject, sets nothing: the opened Place is the answer.
+          const openedOnly = !Object.keys(rest).length || !!subject;
+          if (spec && spec.resolve && !openedOnly) {
+            // A name resolves against the ids a mounted view's facts hold, or not at all.
+            const mounted = await read(undefined);
+            const lease = mounted.ok
+              ? ((await mounted.json()) as { facts?: Record<string, unknown> })
+              : null;
+            const resolved = lease
+              ? spec.resolve(rest, lease.facts ?? {})
+              : {
+                  ok: false as const,
+                  error: `No window shows ${route} for this conversation, so a name cannot be resolved; pass the key's own value (route:${route}.view lists them when a window is open).`,
+                };
             if (resolved.ok) patch = resolved.patch;
             else refused = resolved.error;
           }
           response = refused
             ? Response.json({ ok: false, error: refused }, { status: 409 })
-            : await client.response("view.set", {
-                params: { route },
-                body: peRoutes["view.set"].body.parse({
-                  thread: viewThread,
-                  instance,
-                  mountEpoch,
-                  revision,
-                  patch,
-                }),
-              });
+            : openedOnly
+              ? Response.json(opened ?? { ok: true, place: { id: place } })
+              : await client.response("view.set", {
+                  params: { route },
+                  body: peRoutes["view.set"].body.parse({ thread: viewThread, place, patch }),
+                });
         }
         const result = (await response.json()) as Record<string, unknown>;
         const context = (result.context ?? {}) as Record<string, unknown>;

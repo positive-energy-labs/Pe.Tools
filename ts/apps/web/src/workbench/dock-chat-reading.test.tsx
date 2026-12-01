@@ -1,3 +1,4 @@
+import { patched, withView } from "#/shell/typed-address";
 // @vitest-environment jsdom
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { afterEach, expect, test, vi } from "vite-plus/test";
@@ -45,7 +46,12 @@ test.each(["/pumps?fixture=scene", "/pipe-systems?fixture=navigation"])(
     const address = dockChatAddress(
       withTestHistory({
         read: () => search,
-        write: (next) => {
+        patch: (fields) => {
+          const next = patched(search, fields);
+          search = next;
+        },
+        view: (view) => {
+          const next = withView(search, view);
           search = next;
         },
         subscribe: () => () => {},
@@ -98,9 +104,7 @@ test.each(["/pumps?fixture=scene", "/pipe-systems?fixture=navigation"])(
       expect(page.queryByRole("button", { name: "Choose the Revit document" })).toBeNull();
       expect(await page.findByText("Is Branch B2 sized right?")).toBeTruthy();
       expect(page.getByRole("button", { name: "Send" }).getAttribute("aria-disabled")).toBe("true");
-      const next = address.read();
-      next.set("thread", "chosen");
-      address.write(next, "replace");
+      address.patch({ thread: "chosen" });
       expect(search.get("fixture")).toBe(
         new URL(href, "http://pe.local").searchParams.get("fixture"),
       );

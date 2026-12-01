@@ -1,4 +1,5 @@
-import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
+import type { FieldPatch } from "./typed-address";
+import { testAdmission, testAddress } from "#/shell/route-address.test-support";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -257,7 +258,8 @@ export async function mounted(
     native,
     document,
   );
-  const writes: { search: string; history: unknown }[] = [];
+  const address = testAddress(search);
+  const patches: FieldPatch[] = [];
   const mount = mountTypedRoute(
     module as never,
     {
@@ -266,14 +268,13 @@ export async function mounted(
       target: { kind: "document", key: fixtureDocumentKey(path) },
       work: { address: path },
       custody: { current: () => true },
-      address: withTestHistory({
-        read: () => new URLSearchParams(search),
-        write(next: URLSearchParams, history: unknown) {
-          search = new URLSearchParams(next);
-          writes.push({ search: search.toString(), history });
+      address: {
+        ...address,
+        patch(fields: FieldPatch) {
+          patches.push(fields);
+          address.patch(fields);
         },
-        subscribe: () => () => {},
-      }),
+      },
     } as never,
     routeRegistry[route]!.fingerprint,
     ports,
@@ -286,9 +287,9 @@ export async function mounted(
     mount,
     actions,
     nativeCalls,
-    writes,
     key: bindWork(route as never, fixtureDocumentKey(path)),
-    search: () => new URLSearchParams(search),
+    search: address.read,
+    patches,
     reread,
     /** The core reading is delivered and Work is open: the screen can be edited. */
     ready: () =>

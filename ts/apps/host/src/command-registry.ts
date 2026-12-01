@@ -62,7 +62,6 @@ const routeKinds: Readonly<Partial<Record<keyof typeof peRoutes, HostDoorKind>>>
   "view.mount": "Act",
   "view.publish": "Act",
   "view.set": "Act",
-  "view.ack": "Act",
   "view.remove": "Act",
   "notices.presence": "Act",
   "work.list": "Reading",

@@ -25,6 +25,7 @@ import { peDo } from "../../../packages/mcps/src/pea/capability-tools.ts";
 import type { AdmissionContext } from "../../../packages/mcps/src/shared/admission.ts";
 import { fakeRuntimeHost } from "../../../packages/mcps/tests/runtime-host-fixture.ts";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
+import { createShellState } from "../src/shell-state.ts";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import type { CapabilityActPorts } from "../src/capability-act.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
@@ -125,7 +126,18 @@ function host(
       { ...catalogRow("revit"), availability: { state: "unavailable" as const, reason: "Stale" } },
     ],
   }));
+  const shell = createShellState({
+    incarnation: 1,
+    initial: { places: { places: [] }, lineage: {}, selected: null, delivered: {}, seen: {} },
+    persist: () => {},
+  });
+  const ready = shell.ingest({
+    documents: [{ key, fence }],
+    sessions: { sessions: [] },
+    lineage: [],
+  });
   const routes = createPeRoutes({
+    shell,
     registrations: [],
     store: {
       getState: async () => null,
@@ -148,8 +160,13 @@ function host(
     },
   });
   dispatch.mockImplementation(async (operation, input) => ({ operation, input }));
-  const post = (body: unknown, caller: Parameters<typeof actAs>[0] = human, path = "/pe/do") =>
-    actAs(caller, () =>
+  const post = async (
+    body: unknown,
+    caller: Parameters<typeof actAs>[0] = human,
+    path = "/pe/do",
+  ) => {
+    await ready;
+    return actAs(caller, () =>
       routes.fetch(
         new Request(`http://127.0.0.1:9${path}`, {
           method: "POST",
@@ -157,10 +174,11 @@ function host(
         }),
       ),
     );
-  return { routes, post, postRevit, read };
+  };
+  return { routes, post, postRevit, read, shell, ready };
 }
 
-test("the five HTTP keys resolve once and an open with no surface refuses", async () => {
+test("the five HTTP keys resolve once and a tool opens without a surface", async () => {
   const { post } = host();
   const act = async (body: object) => (await post(body)).json();
   expect(await act({ key: keys.op, target })).toMatchObject({
@@ -179,16 +197,17 @@ test("the five HTTP keys resolve once and an open with no surface refuses", asyn
   });
   expect(await act({ key: keys.page, surface: "web" })).toMatchObject({
     kind: "opened",
-    destination: { kind: "page", href: "/pages/todo/" },
+    place: { route: "page" },
+    href: expect.stringMatching(/^\/page\?place=/),
   });
   expect(await act({ key: keys.tool, surface: "revit-palette" })).toMatchObject({
     kind: "opened",
-    destination: { kind: "tool", href: "/settings" },
+    place: { route: "settings" },
+    href: expect.stringMatching(/^\/settings\?place=/),
   });
   expect(await act({ key: keys.revit, target })).toEqual({ kind: "posted", commandId: "ID_LINE" });
   expect(await act({ key: keys.tool })).toMatchObject({
-    kind: "refused",
-    code: "capability.no-surface",
+    kind: "opened",
   });
   expect(dispatch).toHaveBeenCalledTimes(2);
   expect(dispatch.mock.calls[0]?.[2]).toMatchObject({ documentKey: key, documentFence: fence });
@@ -421,33 +440,18 @@ test.each([
   });
 });
 
-test("Pea sends the same five keys and its opens settle only on the matching conversation", async () => {
-  const { routes, post } = host();
+test("Pea sends the same five keys and publishes the Place to its conversation", async () => {
+  const { routes, ready } = host();
+  await ready;
   const caller = pea("wanted");
   fakeRuntimeHost("http://127.0.0.1:9");
-  const opened: string[] = [];
+  const opened: unknown[] = [];
   const stop = routes.observe(
     { kind: "world" },
     (frame) => {
       if (frame.kind !== "event") return;
-      const event = frame.value as {
-        type: string;
-        commandId: string;
-        thread: string;
-        route: string;
-        link: string;
-      };
-      if (event.type !== "route-view-open") return;
-      opened.push(event.link);
-      void (async () => {
-        expect(
-          await (
-            await post({ commandId: event.commandId, thread: "other" }, human, "/pe/do/opened")
-          ).json(),
-        ).toEqual({ ok: false });
-        expect(await (await post(event, human, "/pe/do/opened")).json()).toEqual({ ok: false });
-        await post({ commandId: event.commandId, thread: event.thread }, human, "/pe/do/opened");
-      })();
+      const event = frame.value as { type: string; route: string; place: string; thread: string };
+      if (event.type === "route-view-open") opened.push(event);
     },
     undefined,
   );
@@ -469,33 +473,12 @@ test("Pea sends the same five keys and its opens settle only on the matching con
         ),
       ).toMatchObject({ ok: true, key: actKey });
     }
-    expect(opened).toEqual([
-      "/pages/todo/",
-      `/pages/project-pod--report/@${encodeURIComponent(key)}/`,
-      "/settings",
+    expect(opened).toMatchObject([
+      { route: "page", place: expect.any(String) },
+      { route: "page", place: expect.any(String) },
+      { route: "settings", place: expect.any(String) },
     ]);
   } finally {
-    stop();
-  }
-});
-
-test("Pea refuses an open whose conversation never acknowledges", async () => {
-  const { routes, post } = host();
-  const delivered = Promise.withResolvers<void>();
-  const stop = routes.observe({ kind: "world" }, (frame) => {
-    if (frame.kind === "event") delivered.resolve();
-  });
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  try {
-    const opening = post({ key: keys.page }, pea("absent"));
-    await delivered.promise;
-    await vi.advanceTimersByTimeAsync(8001);
-    expect(await (await opening).json()).toMatchObject({
-      kind: "refused",
-      code: "capability.no-surface",
-    });
-  } finally {
-    vi.useRealTimers();
     stop();
   }
 });
@@ -556,13 +539,18 @@ test("the Page door forwards all five keys with its minted identity and its load
     expect(
       await (await pagePost("/pages/todo/act", "POST", { key: actKey }, loaded(null))).json(),
     ).toMatchObject({ kind: "opened" });
-  for (const [actKey, href] of [
-    [keys.projectPage, `/pages/project-pod--report/@${encodeURIComponent(key)}/`],
-    [keys.tool, `/settings?target=${encodeURIComponent(key)}`],
+  for (const [actKey, path] of [
+    [keys.projectPage, "/page"],
+    [keys.tool, "/settings"],
   ]) {
-    expect(
-      await (await pagePost("/pages/todo/act", "POST", { key: actKey }, loaded(key))).json(),
-    ).toMatchObject({ kind: "opened", destination: { href } });
+    const answer = await (
+      await pagePost("/pages/todo/act", "POST", { key: actKey }, loaded(key))
+    ).json();
+    expect(answer).toMatchObject({
+      kind: "opened",
+      href: `${path}?place=${answer.place.id}`,
+      place: { document: key },
+    });
     expect(sent.at(-1)?.body).toMatchObject({ target: { kind: "document", key, fence } });
   }
   for (const actKey of [keys.op, keys.script, keys.revit])
@@ -578,4 +566,52 @@ test("the Page door forwards all five keys with its minted identity and its load
     ).toMatchObject({ kind: actKey === keys.revit ? "posted" : "executed" });
   expect(sent.map(({ path }) => path)).toEqual(Array(7).fill("/pe/do"));
   expect(sent.at(-1)?.body).toMatchObject({ target });
+});
+
+test("pe_do opens the Page on its load's document and reuses the saved Place", async () => {
+  const { routes, shell, ready } = host();
+  await ready;
+  const caller = { ...page, load: { document: key, expiresAt: Date.now() + 60_000 } };
+  fakeRuntimeHost("http://127.0.0.1:9");
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    actAs(caller, () => routes.fetch(new Request(input, init))),
+  );
+  const run = () => actAs(caller, () => peDo.execute({ key: keys.page }, undefined));
+  const first = await run();
+  expect(first).toMatchObject({
+    ok: true,
+    result: {
+      kind: "opened",
+      place: {
+        route: "page",
+        fields: { page: expect.stringContaining("todo") },
+        document: key,
+      },
+    },
+  });
+  expect(await run()).toEqual(first);
+  const frame = shell.read().Places;
+  expect(frame.outcome).toMatchObject({
+    kind: "success",
+    value: { places: [expect.objectContaining({ document: key })] },
+  });
+});
+
+test("strip-pane-open commits the Page on the strip's document and returns its pane href", async () => {
+  const { post } = host();
+  const caller = {
+    ...page,
+    load: {
+      document: key,
+      expiresAt: Date.now() + 60_000,
+      view: { id: randomUUID(), surface: "revit-strip" as const, session: "S1" },
+    },
+  };
+  const result = capabilityActOutcomeSchema.parse(
+    await (await post({ key: keys.page, surface: "revit-strip" }, caller)).json(),
+  );
+  expect(result.kind).toBe("opened");
+  if (result.kind !== "opened") throw Error("The strip did not open a Place");
+  expect(result.place.document).toBe(key);
+  expect(result.href).toBe(`/page?place=${result.place.id}`);
 });

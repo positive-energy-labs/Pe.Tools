@@ -200,7 +200,9 @@ test.each([
     expect(await gestures(page).click({ role: "button", name: `Expand ${name}` })).toMatchObject({
       outcome: "done",
     });
-    await vi.waitFor(async () => expect(await read()).toMatchObject({ open: true }));
+    await vi.waitFor(async () => expect(await read()).toMatchObject({ open: true }), {
+      timeout: 5000,
+    });
   },
 );
 

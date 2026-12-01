@@ -86,7 +86,7 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
             if (choosingFolder && this._menu is { } menu && menu.PlacementTarget == control.Button)
                 menu.IsOpen = false;
             control.Present(choosingFolder, title, row.Refusal);
-            var page = choosingFolder ? null : CapabilityCatalogClient.SameOrigin(read.Host, row.Href);
+            var page = choosingFolder ? null : ToolbarPageNavigation.SameOrigin(read.Host, row.Href);
             strip.SetContent(page, control);
         }
     }

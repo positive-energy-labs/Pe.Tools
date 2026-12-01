@@ -225,8 +225,10 @@ for (const key of keys) {
       if (field.codec && !codecName)
         throw Error(`${key}: the declared field codec has no address projection`);
       const codec = codecName ? `, codec: ${codecName}` : "";
-      const projected = `${agent ? "field" : "personField"}(${schema}${field.initial === undefined ? ".optional()" : `.default(${JSON.stringify(field.initial)})`}, ${JSON.stringify(field.url)})`;
-      return `${JSON.stringify(key)}: ${field.share === false || codec ? `{ ...${projected}${field.share === false ? ", share: false" : ""}${codec} }` : projected}`;
+      // A target field is the document's: it resets when the Place moves to another document.
+      const owned = field.target ? ", document: true" : "";
+      const projected = `${agent ? "field" : "personField"}(${schema}${field.initial === undefined ? ".optional()" : `.default(${JSON.stringify(field.initial)})`})`;
+      return `${JSON.stringify(key)}: ${field.share === false || codec || owned ? `{ ...${projected}${field.share === false ? ", share: false" : ""}${codec}${owned} }` : projected}`;
     });
     // A hand address keeps its own fields; the declaration whose key it is still marks it builtin.
     const owner = contract === key ? { module: folder } : {};
@@ -237,7 +239,7 @@ for (const key of keys) {
         : {
             key: contract,
             ...owner,
-            body: `{ path: ${JSON.stringify(typed.data.address)} as const, title: ${JSON.stringify(typed.spec.name)}, fields: {\n${fields.length ? fields.join(",\n") + "," : ""}\nselected: {...${agent ? "field" : "personField"}(focusSelectionSchema,"replace"),agent:undefined}\n}${agent ? `, agent: { policy: ${JSON.stringify(typed.spec.subject ? `Choose ${typed.spec.subject.noun} through ${typed.spec.subject.field}, using the module's local identities.` : "Use the route fields as declared.")} }` : ""} }`,
+            body: `{ path: ${JSON.stringify(typed.data.address)} as const, title: ${JSON.stringify(typed.spec.name)}, fields: {\n${fields.length ? fields.join(",\n") + "," : ""}\nselected: {...${agent ? "field" : "personField"}(focusSelectionSchema),agent:undefined,document:true}\n}${agent ? `, agent: { policy: ${JSON.stringify(typed.spec.subject ? `Choose ${typed.spec.subject.noun} through ${typed.spec.subject.field}, using the module's local identities.` : "Use the route fields as declared.")} }` : ""} }`,
           },
     );
     // Preserve the actual imported Work export, including refinements and reconciliation.

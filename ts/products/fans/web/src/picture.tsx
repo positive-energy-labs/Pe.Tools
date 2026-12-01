@@ -82,7 +82,7 @@ function FanWalk({
             encoding: authored.encoding,
             issue,
           },
-          pose: (patch) => void ctx.page.pose(patch, "named"),
+          pose: (patch) => void ctx.page.pose(patch),
           select: (key) => void ctx.selection.set([{ kind: "focus", id: key }]),
           work: { doc: ctx.value.value?.design ?? null },
           source: { version: snapshot.sourceVersion ?? "", current: ctx.value.state === "ready" },

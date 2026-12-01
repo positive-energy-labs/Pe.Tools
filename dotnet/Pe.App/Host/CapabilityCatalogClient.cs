@@ -6,6 +6,7 @@ using Pe.Revit.Global.Services.Host;
 using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.Product;
 using Pe.Shared.RevitData;
+using Pe.App.Toolbar;
 using System.IO;
 using System.Net.Http;
 using System.Text;
@@ -50,15 +51,14 @@ internal sealed record CapabilityCatalogRow(string Key, string Kind, string Titl
     internal Uri Host { get; init; } = null!;
 }
 
-internal sealed record CapabilityDestination(string Kind, string Href, string? Route, string? Key);
 internal sealed record CapabilityActResult(string Kind, JToken? Data, JObject? Receipt);
 internal sealed record CapabilityActOutcome(string Kind, string? Reason, string? Code,
-    CapabilityDestination? Destination, CapabilityActResult? Result, string? CommandId) {
+    string? Href, CapabilityActResult? Result, string? CommandId) {
     internal Uri Host { get; init; } = null!;
 
     internal bool TryOpen() =>
         this.Kind == "opened" &&
-        CapabilityCatalogClient.SameOrigin(this.Host, this.Destination?.Href) is { } destination &&
+        ToolbarPageNavigation.SameOrigin(this.Host, this.Href) is { } destination &&
         PeToolsBrowser.TryLaunchRoute(destination.PathAndQuery + destination.Fragment, this.Host.AbsoluteUri);
 }
 
@@ -109,7 +109,7 @@ internal static class CapabilityCatalogClient {
     internal static async Task<(byte[] Bytes, bool IsSvg)?> ReadIconAsync(
         CapabilityCatalogRow row, CapabilityTarget target, CancellationToken ct) {
         const int maxBytes = 1024 * 1024;
-        if (SameOrigin(row.Host, row.Icon.Image) is not { } uri) return null;
+        if (ToolbarPageNavigation.SameOrigin(row.Host, row.Icon.Image) is not { } uri) return null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         var token = timeout.Token;
@@ -130,13 +130,6 @@ internal static class CapabilityCatalogClient {
 
         return (bytes.ToArray(), string.Equals(mediaType, "image/svg+xml", StringComparison.OrdinalIgnoreCase));
     }
-
-    internal static Uri? SameOrigin(Uri host, string? path) =>
-        path is { Length: > 0 } && path[0] == '/' && !path.StartsWith("//", StringComparison.Ordinal) &&
-        !path.Contains('\\') && !path.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)) &&
-        Uri.TryCreate(host, path, out var uri) && host.GetLeftPart(UriPartial.Authority) == uri.GetLeftPart(UriPartial.Authority)
-            ? uri
-            : null;
 
     internal static async Task<Uri> ResolveHostAsync(CancellationToken ct) =>
         new(await Task.Run(() => HostEndpoint.ResolveHostBaseUrl(), ct).WaitAsync(ct).ConfigureAwait(false));

@@ -237,7 +237,6 @@ export type MoveOrigin =
         | "draft"
         | "device"
         | "transient";
-      readonly history: "push" | "replace";
     }
   | { readonly kind: "pea"; readonly lease: LeaseToken }
   | {
@@ -267,7 +266,6 @@ export interface PagePort<G extends RouteGraphJson, S extends SchemaTable> {
   /** Runtime rejects keys outside the pose role, including wider objects and raw JS. */
   pose<P extends Partial<Pick<PageOf<G, S>, RoleKeys<G, "pose">>>>(
     patch: P & Record<Exclude<keyof P, RoleKeys<G, "pose">>, never>,
-    intent: "gesture" | "named",
   ): MoveResult;
 }
 /** Kernel controls only; panes receive PagePort and declared verbs, not these capabilities. */

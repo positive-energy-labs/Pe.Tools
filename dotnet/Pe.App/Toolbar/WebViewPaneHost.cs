@@ -1,5 +1,4 @@
 using Autodesk.Revit.UI;
-using Pe.App.Host;
 using Grid = System.Windows.Controls.Grid;
 
 namespace Pe.App.Toolbar;
@@ -24,43 +23,16 @@ internal sealed class WebViewPaneHost(ToolbarWebViews owner) : IDockablePaneProv
         if (DockablePane.PaneExists(PaneId)) application.GetDockablePane(PaneId).Hide();
     }
 
-    internal void Follow(CapabilityTarget target) => this._page?.Follow(target);
-
-    internal async Task<bool> Show(UIApplication application, Uri destination) {
+    internal void Show(UIApplication application, Uri destination) {
         this._root.Dispatcher.VerifyAccess();
-        if (this._disposed || !DockablePane.PaneExists(PaneId)) return false;
-        var target = owner.Opening?.Target;
-        if (target is null) return false;
-        var isPage = ToolbarPageNavigation.IsCanonicalPage(destination);
-        destination = ToolbarPageNavigation.WithTarget(destination, target.DocumentKey);
+        if (this._disposed || !DockablePane.PaneExists(PaneId)) return;
         using (var pane = application.GetDockablePane(PaneId))
             if (!pane.IsShown()) pane.Show();
         if (this._page is null) {
             this._page = new ToolbarPageView(owner);
             this._root.Children.Add(this._page);
         }
-        var page = this._page;
-        bool CurrentTarget() => owner.IsContentTarget(target);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var settled = new TaskCompletionSource<ulong?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        void Settled(bool ready) => settled.TrySetResult(ready ? page.NavigationVersion : null);
-        page.NavigationSettled += Settled;
-        try {
-            if (page.IsReadyFor(destination) && (!isPage || page.HasMountedPage))
-                return CurrentTarget();
-            if (this._disposed || !CurrentTarget()) return false;
-            page.Navigate(destination, reloadPage: isPage);
-            if (await settled.Task.WaitAsync(timeout.Token) is not { } version) return false;
-            while (page.NavigationVersion == version && page.IsReadyFor(destination) && CurrentTarget()) {
-                if (!isPage || page.HasMountedPage) return CurrentTarget();
-                await Task.Delay(100, timeout.Token);
-            }
-            return false;
-        } catch (OperationCanceledException) when (timeout.IsCancellationRequested) {
-            return false;
-        } finally {
-            page.NavigationSettled -= Settled;
-        }
+        this._page.Navigate(destination);
     }
 
     public void Dispose() {

@@ -96,7 +96,7 @@ beforeEach(() => {
   shell = createShellState({
     incarnation: 1,
     initial: {
-      places: { places: [], fields: {} },
+      places: { places: [] },
       delivered: {},
       seen: {},
       selected: null,

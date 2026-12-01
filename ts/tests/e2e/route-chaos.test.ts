@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { connect, CTRL, type Page } from "./cdp.ts";
+import { savedPlace } from "./saved-place.ts";
 
 const SYSTEMS = '[data-list-view][aria-label="systems"]';
 const RULINGS = '[data-list-view][aria-label="rulings"]';
@@ -235,20 +236,17 @@ async function subject(page: Page, system: string | readonly string[], allowHeld
   await page.until(
     async () => {
       const current = await state(page);
-      const raw = new URL(current.url).searchParams.get("system");
-      const named = raw ? raw.split(",").filter(Boolean) : [];
       const crumb = await page.read<string[]>(
         `[...document.querySelectorAll('[data-pane-id="e-picture"] [data-slot="pane-title"] [data-crumb-segment]')].filter(${visible}).map(e => e.innerText.trim())`,
       );
       return (
-        JSON.stringify(named) === JSON.stringify(expected) &&
         !current.loading &&
         (allowHeld ||
           JSON.stringify(crumb.slice(0, expected.length ? 2 : 1)) ===
             JSON.stringify(expected.length ? ["Systems", expected.join(" + ")] : ["Systems"]))
       );
     },
-    `URL and rendered picture scope agree on ${expected.join(" + ") || "all systems"}`,
+    `Rendered picture scope shows ${expected.join(" + ") || "all systems"}`,
     30_000,
   );
   await settled(page, allowHeld);
@@ -363,9 +361,6 @@ test("seeded real-user route journey", async () => {
       stream?: boolean;
       requestId?: string;
       requestMethod?: string;
-      leaseThread?: string;
-      leaseInput?: unknown;
-      leaseAccepted?: unknown;
       observedAt?: number;
       error?: string;
       loaderId?: string;
@@ -381,8 +376,6 @@ test("seeded real-user route journey", async () => {
   let workerSession: string | undefined;
   const workers = new Map<string, string>();
   const paused = new Set<string>();
-  const requests = new Map<string, { method: string; leaseThread?: string }>();
-  const finishedRequests = new Set<string>();
   let shifts: number[] = [];
   let shiftEvidence: unknown[] = [];
   let shiftReads: Promise<void>[] = [];
@@ -432,6 +425,8 @@ test("seeded real-user route journey", async () => {
   async function untouched(run: () => Promise<void>, reconnecting = false) {
     const p = checkPage();
     const before = await state(p);
+    const beforeViewport =
+      lane === "host" ? (await savedPlace(new URL(before.url))).fields.viewport : undefined;
     shifts = [];
     shiftEvidence = [];
     shiftReads = [];
@@ -500,9 +495,7 @@ test("seeded real-user route journey", async () => {
           expect(after.visibility, "measured tab stays visible").toBe("visible");
           expect(after.focus, "untouched focus and its scroll parents").toEqual(before.focus);
           expect(after.panes, "untouched pane scroll").toEqual(before.panes);
-          expect(new URL(after.url).searchParams.get("viewport"), "untouched URL pose").toBe(
-            new URL(before.url).searchParams.get("viewport"),
-          );
+          expect(after.url, "untouched Place address").toBe(before.url);
           expect(
             after.armed.filter((action) => !before.armed.includes(action)),
             "no stale action rearming",
@@ -554,6 +547,11 @@ test("seeded real-user route journey", async () => {
       );
     }
     if (failure) throw failure;
+    if (lane === "host")
+      expect(
+        (await savedPlace(new URL(await p.url()))).fields.viewport,
+        "untouched Place pose",
+      ).toBe(beforeViewport);
     expect(
       shifts.filter((value) => value > 0),
       "untouched layout shifts",
@@ -592,25 +590,12 @@ test("seeded real-user route journey", async () => {
               !receipt.observedWebBuilds.includes(String(value))
             )
               receipt.observedWebBuilds.push(String(value));
-          let leaseThread: string | undefined;
-          let leaseInput: unknown;
-          if (new URL(request.url).pathname === "/pe/route-view/duct-systems" && request.postData) {
-            try {
-              leaseInput = JSON.parse(request.postData);
-              leaseThread = (leaseInput as { thread?: string }).thread;
-            } catch {
-              /* Not a lease publication. */
-            }
-          }
-          requests.set(event.params.requestId, { method: request.method, leaseThread });
           receipt.network.push({
             method: event.method,
             url: request.url,
             requestId: event.params.requestId,
             requestMethod: request.method,
             loaderId: event.params.loaderId,
-            leaseThread,
-            leaseInput,
             observedAt: Date.now(),
           });
         }
@@ -621,8 +606,6 @@ test("seeded real-user route journey", async () => {
             error: event.params.errorText,
             observedAt: Date.now(),
           });
-        if (event.method === "Network.loadingFinished")
-          finishedRequests.add(event.params.requestId);
         if (
           event.method === "PerformanceTimeline.timelineEventAdded" &&
           event.params?.event?.type === "layout-shift"
@@ -707,8 +690,6 @@ test("seeded real-user route journey", async () => {
             status: event.params.response.status,
             stream: event.params.response.mimeType === "text/event-stream",
             requestId: event.params.requestId,
-            requestMethod: requests.get(event.params.requestId)?.method,
-            leaseThread: requests.get(event.params.requestId)?.leaseThread,
             loaderId: event.params.loaderId,
             observedAt: Date.now(),
           });
@@ -808,20 +789,25 @@ test("seeded real-user route journey", async () => {
         (await box(p, 'button[aria-label^="Expand systems" i]'))
       )
         await click(p, 'button[aria-label^="Expand systems" i]');
-      const raw = new URL(await p.url()).searchParams.get("system");
-      const current = raw ? raw.split(",").filter(Boolean) : [];
+      const current = await p.read<string[]>(
+        `[...document.querySelectorAll(${literal(SYSTEMS + ' [role=option][aria-selected="true"][data-key]')})].filter(${visible}).map(e => e.dataset.key)`,
+      );
       const expected = current.includes(key)
         ? current.filter((name) => name !== key)
         : [...current, key];
       await click(p, `${SYSTEMS} [role=option][data-key=${literal(key)}]`);
       await subject(p, expected, allowHeld);
     };
-    await step("all → A; Back → all; Forward → A", async () => {
+    await step("select a system without changing Place or browser history", async () => {
+      const address = await p.url();
+      const before = await p.send("Page.getNavigationHistory");
       await pickSystem(a);
-      await history(p, "Back");
-      await subject(p, "");
-      await history(p, "Forward");
-      await subject(p, a);
+      const after = await p.send("Page.getNavigationHistory");
+      expect(await p.url()).toBe(address);
+      expect(after.currentIndex).toBe(before.currentIndex);
+      expect(after.entries.map(({ id }: { id: number }) => id)).toEqual(
+        before.entries.map(({ id }: { id: number }) => id),
+      );
     });
     await step("open Systems pane; A → B; B → all", async () => {
       // The pane rail reveals the same list without changing the named system.
@@ -831,7 +817,7 @@ test("seeded real-user route journey", async () => {
       await allSystems(p);
       await subject(p, "");
     });
-    await step("select a real tree row and retain copied URL through reload", async () => {
+    await step("select a real tree row and reopen its sendable Place link", async () => {
       await pickSystem(a);
       if (lane === "demo") {
         // The navigation fixture has real schematic data, but no native Revit meshes.
@@ -845,35 +831,34 @@ test("seeded real-user route journey", async () => {
       if (!(await box(p, '[data-pane-id="e-sidebar"] [role=treeitem]')))
         await button(p, `Expand ${a}`);
       await click(p, '[data-pane-id="e-sidebar"] [role=treeitem][aria-level="2"][data-key]');
-      await p.until(
-        async () => !!new URL(await p.url()).searchParams.get("selected"),
-        "tree selection published to URL",
-      );
+      await showReadout(p);
       await p.until(async () => !!(await state(p)).selected, "selected subject rendered in crumb");
-      await showReadout(p);
       expect(await visibleText(p, '[data-picture-readout="selection"]')).not.toBe("");
-      const copied = await p.url();
       const before = await state(p);
-      await p.open(copied);
-      await settled(p);
-      await showReadout(p);
-      expect(new URL(await p.url()).searchParams.get("selected")).toBe(
-        new URL(copied).searchParams.get("selected"),
+      await p.press("l", CTRL);
+      const copied = await p.until(
+        () => fieldValue(p, "[data-find-field] input"),
+        "Ctrl+L presents the sendable Place link",
       );
+      const opener = new URL(copied);
+      const fixture = new URL(before.url).searchParams.get("fixture");
+      if (fixture) opener.searchParams.set("fixture", fixture);
+      await p.open(opener.href);
+      await settled(p);
+      await subject(p, a);
       await p.until(
         async () => (await state(p)).crumb === before.crumb,
-        "copied URL renders the same selected readout",
+        "the sendable link renders the same selected readout",
       );
-      expect((await state(p)).crumb).toBe(before.crumb);
-      await p.reload();
-      await settled(p);
-      await showReadout(p);
-      await p.until(
-        async () => (await state(p)).crumb === before.crumb,
-        "reload renders the same selected readout",
-      );
-      expect((await state(p)).crumb).toBe(before.crumb);
-      expect(new URL(await p.url()).searchParams.get("system")).toBe(a);
+      if (!fixture) {
+        const place = new URL(await p.url()).searchParams.get("place");
+        expect(place).toBeTruthy();
+        await p.reload();
+        await settled(p);
+        await subject(p, a);
+        expect(new URL(await p.url()).searchParams.get("place")).toBe(place);
+        expect((await state(p)).crumb).toBe(before.crumb);
+      }
       // The crumb is a label; the subject picker focuses the same selected element through real controls.
       const selectedId: unknown = JSON.parse(
         new URL(copied).searchParams.get("selected") ?? "null",
@@ -905,54 +890,27 @@ test("seeded real-user route journey", async () => {
         return state.expanded === "false" && !state.visible;
       }, "subject picker is closed before selection Escape");
       pickerSamples.push({ phase: "after picker closed", ...(await pickerState()) });
-      expect(
-        new URL(await p.url()).searchParams.get("selected"),
-        "selection is armed before Escape",
-      ).toBe(new URL(copied).searchParams.get("selected"));
-      await sleep(350);
-      const escapePose = new URL(await p.url()).searchParams.get("viewport");
+      expect((await state(p)).selected, "selection is armed before Escape").toBe(before.selected);
+      const address = await p.url();
+      const escapeViewport = fixture
+        ? undefined
+        : (await savedPlace(new URL(address))).fields.viewport;
       pickerSamples.push({ phase: "before original selection Escape", ...(await pickerState()) });
       receipt.coverage.selectionPicker = JSON.stringify(pickerSamples);
       save();
       await p.press("Escape");
-      await p.until(
-        async () => !new URL(await p.url()).searchParams.get("selected"),
-        "Escape clears the selected element",
-      );
-      await sleep(200);
-      expect(new URL(await p.url()).searchParams.get("viewport"), "Escape preserves pose").toBe(
-        escapePose,
-      );
+      await p.until(async () => !(await state(p)).selected, "Escape clears the selected element");
+      expect(await p.url(), "Escape keeps the same Place").toBe(address);
+      if (!fixture)
+        expect(
+          (await savedPlace(new URL(address))).fields.viewport,
+          "Escape preserves the Place pose",
+        ).toBe(escapeViewport);
     });
 
-    await step("quiet 36s watchdog dwell with accepted route lease and world SSE", async () => {
+    await step("quiet 36s watchdog dwell with world SSE", async () => {
       await settled(p);
-      const thread = new URL(await p.url()).searchParams.get("thread");
       const loaderId = (await p.send("Page.getFrameTree")).frameTree.frame.loaderId;
-      if (!thread) throw new Error("PRECONDITION: quiet watchdog needs an addressed URL thread");
-      const lease = await p.until(
-        async () =>
-          [...receipt.network]
-            .reverse()
-            .find(
-              (event) =>
-                event.url &&
-                new URL(event.url).pathname === "/pe/route-view/duct-systems" &&
-                event.leaseThread === thread &&
-                event.loaderId === loaderId &&
-                event.status === 200 &&
-                event.requestId &&
-                finishedRequests.has(event.requestId),
-            ),
-        "accepted Ducts lease response for this thread",
-        15_000,
-      );
-      const body = await p.send("Network.getResponseBody", { requestId: lease.requestId });
-      const accepted = JSON.parse(
-        body.base64Encoded ? Buffer.from(body.body, "base64").toString("utf8") : body.body,
-      );
-      if (typeof accepted.revision !== "number")
-        throw new Error("PRECONDITION: route lease response has no accepted revision");
       const world = await p.until(
         async () =>
           receipt.network.find((event) => {
@@ -968,197 +926,9 @@ test("seeded real-user route journey", async () => {
         "observed world SSE subscription URL",
         15_000,
       );
-      const counts = () => ({
-        sseResponses: receipt.network.filter((e) => e.stream && e.loaderId === loaderId).length,
-        routeRequests: receipt.network.filter(
-          (e) =>
-            e.method === "Network.requestWillBeSent" &&
-            e.loaderId === loaderId &&
-            e.url &&
-            new URL(e.url).pathname === "/pe/route-view/duct-systems",
-        ).length,
-        routePublications: receipt.network.filter(
-          (e) =>
-            e.method === "Network.responseReceived" &&
-            e.loaderId === loaderId &&
-            e.url &&
-            new URL(e.url).pathname === "/pe/route-view/duct-systems" &&
-            e.status === 200 &&
-            e.requestMethod === "PUT",
-        ).length,
-      });
-      // Initial acquisitions settle before the witness. Identical five-second lease PUTs
-      // renew seen-time without changing revision (ViewDeliveryBroker.publish); SSE must stay quiet.
-      let baseline = counts();
-      let stableSince = Date.now();
-      await p.until(
-        async () => {
-          const now = counts();
-          if (JSON.stringify(now) !== JSON.stringify(baseline)) {
-            baseline = now;
-            stableSince = Date.now();
-          }
-          return (
-            Date.now() - stableSince >= 2000 &&
-            receipt.network
-              .filter(
-                (e) =>
-                  e.method === "Network.requestWillBeSent" &&
-                  e.loaderId === loaderId &&
-                  e.url &&
-                  new URL(e.url).pathname === "/pe/route-view/duct-systems",
-              )
-              .every((e) => !!e.requestId && finishedRequests.has(e.requestId))
-          );
-        },
-        "initial world/route acquisition quiescence",
-        15_000,
-      );
-      await p.until(
-        async () =>
-          receipt.network.some(
-            (e) =>
-              e.requestMethod === "PUT" &&
-              e.leaseThread === thread &&
-              e.status === 200 &&
-              e.requestId &&
-              finishedRequests.has(e.requestId),
-          ),
-        "first lease renewal",
-        15_000,
-      );
-      baseline = counts();
-      const latestLease = [...receipt.network]
-        .reverse()
-        .find(
-          (e) =>
-            e.loaderId === loaderId &&
-            e.requestMethod === "PUT" &&
-            e.status === 200 &&
-            e.leaseThread === thread &&
-            e.requestId &&
-            finishedRequests.has(e.requestId) &&
-            e.url &&
-            new URL(e.url).pathname === "/pe/route-view/duct-systems",
-        )!;
-      const baselineRequest = receipt.network.find(
-        (e) => e.method === "Network.requestWillBeSent" && e.requestId === latestLease.requestId,
-      );
-      if (!baselineRequest?.leaseInput)
-        throw new Error("PRECONDITION: accepted lease PUT input is absent from CDP");
-      const acceptedBody = async (requestId: string) => {
-        const response = await p.send("Network.getResponseBody", { requestId });
-        return JSON.parse(
-          response.base64Encoded
-            ? Buffer.from(response.body, "base64").toString("utf8")
-            : response.body,
-        );
-      };
-      const baselineAccepted = await acceptedBody(latestLease.requestId!);
-      latestLease.leaseAccepted = baselineAccepted;
-      const { revision, ...baselineView } = baselineAccepted;
-      expect(baselineView, "accepted lease echoes the actual PUT view").toEqual(
-        baselineRequest.leaseInput,
-      );
-      expect(typeof revision).toBe("number");
-      const startIndex = receipt.network.length;
-      const checked = new Set<string>();
-      const renewals: {
-        requestId: string;
-        observedAt?: number;
-        instance: string;
-        revision: number;
-        identicalView: boolean;
-      }[] = [];
-      let lastAccepted = latestLease.observedAt!;
-      const inspectQuiet = async () => {
-        expect(
-          counts().sseResponses,
-          "quiet watchdog: SSE response identity remains continuous; no reacquisition",
-        ).toBe(baseline.sseResponses);
-        const traffic = receipt.network.slice(startIndex);
-        const puts = traffic.filter(
-          (e) =>
-            e.method === "Network.requestWillBeSent" &&
-            e.loaderId === loaderId &&
-            e.url &&
-            new URL(e.url).pathname.startsWith("/pe/route-view/duct-systems"),
-        );
-        for (const request of puts) {
-          expect(
-            request.requestMethod,
-            "quiet lease identity: only identical PUT renewals, never remove/DELETE or commands",
-          ).toBe("PUT");
-          expect(
-            new URL(request.url!).pathname,
-            "quiet lease identity: same publication endpoint",
-          ).toBe("/pe/route-view/duct-systems");
-          expect(
-            request.leaseInput,
-            "quiet lease identity: same instance and identical complete view input",
-          ).toEqual(baselineRequest.leaseInput);
-          expect(
-            traffic.find(
-              (e) => e.method === "Network.loadingFailed" && e.requestId === request.requestId,
-            ),
-            "quiet lease renewal transport remains acquired",
-          ).toBeUndefined();
-          const response = traffic.find(
-            (e) => e.method === "Network.responseReceived" && e.requestId === request.requestId,
-          );
-          if (response) expect(response.status, "quiet lease renewal accepted").toBe(200);
-          if (
-            !response ||
-            !finishedRequests.has(request.requestId!) ||
-            checked.has(request.requestId!)
-          )
-            continue;
-          const renewed = await acceptedBody(request.requestId!);
-          response.leaseAccepted = renewed;
-          const { revision: nextRevision, ...view } = renewed;
-          expect(view, "quiet lease identity: accepted view remains identical").toEqual(
-            baselineView,
-          );
-          expect(
-            nextRevision,
-            "quiet lease identity: no-op renewal preserves accepted revision",
-          ).toBe(revision);
-          expect(
-            response.observedAt! - lastAccepted,
-            "quiet lease identity: accepted renewals never cross host expiry",
-          ).toBeLessThan(15_000);
-          lastAccepted = response.observedAt!;
-          checked.add(request.requestId!);
-          renewals.push({
-            requestId: request.requestId!,
-            observedAt: response.observedAt,
-            instance: view.instance,
-            revision: nextRevision,
-            identicalView: true,
-          });
-          receipt.coverage.watchdog = JSON.stringify({
-            ...JSON.parse(receipt.coverage.watchdog),
-            renewals,
-          });
-        }
-        expect(
-          Date.now() - lastAccepted,
-          "quiet lease identity: accepted lease never expires/reacquires (host MAX_AGE_MS)",
-        ).toBeLessThan(15_000);
-        return puts.every((e) => checked.has(e.requestId!));
-      };
-      receipt.coverage.watchdog = JSON.stringify({
-        dwellMs: 36_000,
-        leaseUrl: lease.url,
-        revision,
-        instance: baselineView.instance,
-        viewInput: baselineRequest.leaseInput,
-        renewals,
-        worldStreamUrl: world.url,
-        sampledEveryMs: 100,
-        baseline,
-        redControl: process.env.CHAOS_WATCHDOG_RED ?? null,
-      });
+      const countStreams = () =>
+        receipt.network.filter((e) => e.stream && e.loaderId === loaderId).length;
+      const baseline = countStreams();
       await untouched(async () => {
         const red = process.env.CHAOS_WATCHDOG_RED;
         if (red) {
@@ -1181,24 +951,16 @@ test("seeded real-user route journey", async () => {
         const end = Date.now() + 36_000;
         while (Date.now() < end) {
           await sleep(100);
-          await inspectQuiet();
+          expect(countStreams(), "quiet watchdog keeps the original SSE connection").toBe(baseline);
         }
-        await p.until(
-          inspectQuiet,
-          "all observed quiet renewals accepted with unchanged identity/revision",
-          15_000,
-        );
-        if (red)
-          throw new Error(
-            "RED CONTROL INEFFECTIVE: transport disruption did not violate SSE/lease identity",
-          );
+        if (red) throw new Error("RED CONTROL INEFFECTIVE: SSE connection did not change");
         await settled(p);
       });
       receipt.coverage.watchdog = JSON.stringify({
-        ...JSON.parse(receipt.coverage.watchdog),
-        final: counts(),
-        result:
-          "36s sampled DOM continuity, stable SSE, identical-view same-revision lease renewals passed",
+        dwellMs: 36_000,
+        worldStreamUrl: world.url,
+        sampledEveryMs: 100,
+        sseResponses: baseline,
       });
     });
 
@@ -1446,8 +1208,15 @@ test("seeded real-user route journey", async () => {
         await settled(p);
         await subject(p, b);
         const freshReadout = await showReadout(p);
-        const copied = await p.url();
-        await p.open(copied);
+        await p.press("l", CTRL);
+        const copied = await p.until(
+          () => fieldValue(p, "[data-find-field] input"),
+          "Ctrl+L presents the sendable Place link",
+        );
+        const opener = new URL(copied);
+        const fixture = new URL(await p.url()).searchParams.get("fixture");
+        if (fixture) opener.searchParams.set("fixture", fixture);
+        await p.open(opener.href);
         await settled(p);
         await showReadout(p);
         await p.until(
@@ -1467,6 +1236,8 @@ test("seeded real-user route journey", async () => {
       const routeThread = new URL(route).searchParams.get("thread");
       const baselineReadout = await showReadout(p);
       const baseline = await state(p);
+      const baselineViewport =
+        lane === "host" ? (await savedPlace(new URL(route))).fields.viewport : undefined;
       expect(baseline.pictureTitle, "Ducts baseline has a rendered title").not.toBe("");
       expect(baselineReadout, "Ducts baseline has a rendered readout").not.toBe("");
       const main = await hold(p, '[data-proto="E2"]');
@@ -1619,9 +1390,11 @@ test("seeded real-user route journey", async () => {
       expect(restored.crumb, "returned picture identity").toBe(baseline.crumb);
       expect(restoredReadout, "returned picture readout").toBe(baselineReadout);
       expect(restored.selected, "returned selection").toBe(baseline.selected);
-      expect(new URL(restored.url).searchParams.get("viewport"), "returned URL pose").toBe(
-        new URL(route).searchParams.get("viewport"),
-      );
+      if (lane === "host")
+        expect(
+          (await savedPlace(new URL(restored.url))).fields.viewport,
+          "returned Place pose",
+        ).toBe(baselineViewport);
       expect(
         await p.read<boolean>(
           `[...document.querySelectorAll(${literal(DRAWING)})].some(${visible})`,

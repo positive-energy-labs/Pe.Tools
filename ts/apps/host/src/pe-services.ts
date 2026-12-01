@@ -13,7 +13,7 @@ import { CatalogCommand } from "@pe/host-internal/catalog-command-context";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { openShellState } from "./places.ts";
-import type { AdmittedRoutes } from "./shell-place-intent.ts";
+import type { AdmittedRoutes } from "@pe/agent-contracts";
 import type { ShellVector } from "../../../packages/agent-contracts/src/shell-state.ts";
 import { settleOnce } from "@pe/runtime/obligation";
 import type { Receipt } from "@pe/agent-contracts";

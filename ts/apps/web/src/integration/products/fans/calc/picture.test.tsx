@@ -153,7 +153,7 @@ function mount(open: OpenCalc | null = sheet, layers = ["meshes", "findings"], f
       <CalcPicture
         props={{
           page: { layers, context: "glass", encoding: "health", issue: registry.get(page).issue },
-          pose: (patch) => pose(patch, "named"),
+          pose,
           select: (key) => select([{ kind: "focus", id: key }]),
           work: { doc: null },
           source: { version: fans ? "roster-1" : "", current: true },
@@ -331,10 +331,10 @@ it("restores all nine encodings and makes a choice draw its centrelines through 
   ])
     expect((await view.findAllByText(label, { exact: true })).length).toBeGreaterThan(0);
   fireEvent.click(view.getByText("size", { exact: true }));
-  expect(view.pose).toHaveBeenLastCalledWith(
-    { encoding: "size", layers: ["meshes", "centrelines"] },
-    "named",
-  );
+  expect(view.pose).toHaveBeenLastCalledWith({
+    encoding: "size",
+    layers: ["meshes", "centrelines"],
+  });
 });
 
 it("the sheet's blockers draw under `blockers`; `findings` is the kernel's findings Work, never the sheet's marks", () => {

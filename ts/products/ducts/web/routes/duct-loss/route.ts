@@ -7,14 +7,14 @@ import { route } from "@pe/web-kernel/route";
 import { draw } from "@pe/web-kernel/route/draw";
 import { ductLossArgs } from "@pe/ducts-contract/duct-loss-read";
 export const fields = {
-  shape: field(ductLossArgs.shape.shape, "round", "query", "push"),
+  shape: field(ductLossArgs.shape.shape, "round", "query"),
   a: field(z.number(), 12, "query"),
   b: field(z.number(), 8, "query"),
   cfm: field(z.number(), 1000, "query"),
   length: field(z.number(), 100, "query"),
   roughness: field(z.number(), GALVANIZED_STEEL_ROUGHNESS, "query"),
   density: field(z.number(), 0.075, "query"),
-  face: field(z.enum(["commercial", "residential"]), "commercial", "pose", "push"),
+  face: field(z.enum(["commercial", "residential"]), "commercial", "pose"),
 };
 export const loaded = read(
   hostRead(result),

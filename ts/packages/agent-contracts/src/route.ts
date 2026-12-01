@@ -12,14 +12,11 @@ export { subjectSchema } from "./route-kernel-codecs.ts";
 export type * from "./reading-source.ts";
 
 export type FieldRole = "pose" | "query" | "subject" | "stage";
-export type FieldHistory = "push" | "replace";
-
 export const field = <S extends z.ZodType, const R extends FieldRole>(
   schema: S,
   initial: z.input<S>,
   role: R,
-  url: FieldHistory = "replace",
-) => ({ schema, initial, role, url });
+) => ({ schema, initial, role });
 
 declare const localFieldScope: unique symbol;
 type LocalFieldScope = { readonly [localFieldScope]: true };
@@ -29,15 +26,13 @@ export function localField<S extends z.ZodType, const R extends "query" | "subje
   schema: S,
   initial: z.input<S>,
   role: R,
-  url?: FieldHistory,
 ): ReturnType<typeof field<S, R>> & LocalFieldScope;
 export function localField<S extends z.ZodType, const R extends "query" | "subject">(
   schema: S,
   initial: z.input<S>,
   role: R,
-  url?: FieldHistory,
 ) {
-  return field(schema, initial, role, url);
+  return field(schema, initial, role);
 }
 
 export type TargetField =
@@ -62,10 +57,9 @@ export function targetField<S extends z.ZodType, I extends { target: DocumentKey
   initial: z.input<S>,
   roster: ReadHandle<string, I, D> & ({ target: DocumentKey } extends I ? unknown : never),
   members: (roster: NoInfer<D>) => Iterable<Member<z.output<S>>>,
-  url?: FieldHistory,
 ) {
   return {
-    ...field(schema, initial, "query", url),
+    ...field(schema, initial, "query"),
     target: {
       read: { ...hostRead(roster), args: wholeRoster },
       retain(this: void, value: unknown, data: D) {
@@ -78,8 +72,8 @@ export function targetField<S extends z.ZodType, I extends { target: DocumentKey
 }
 
 /** A model subject uses the route's existing subject roster. */
-export const targetSubject = (schema: ReturnType<typeof subjectSchema>, url?: FieldHistory) => ({
-  ...field(schema, { kind: "ids", ids: [] }, "subject", url),
+export const targetSubject = (schema: ReturnType<typeof subjectSchema>) => ({
+  ...field(schema, { kind: "ids", ids: [] }, "subject"),
   target: "subject" as const,
 });
 
@@ -103,13 +97,13 @@ export function targetFocus<D>(
  * that declares `picture`; a route spreads it into `fields` only to read the pose in its own typed context.
  */
 export const poseFields = (s: typeof picturePoseSchemas) => ({
-  contextRadiusFt: field(s.contextRadiusFt, s.contextRadiusFt.parse(undefined), "pose", "replace"),
-  sceneView: field(s.sceneView, s.sceneView.parse(undefined), "pose", "replace"),
-  viewport: field(s.viewport, s.viewport.parse(undefined), "pose", "replace"),
-  context: field(s.context, s.context.parse(undefined), "pose", "push"),
-  layers: field(s.layers, s.layers.parse(undefined), "pose", "push"),
-  encoding: field(s.encoding, s.encoding.parse(undefined), "pose", "push"),
-  picture: field(s.picture, s.picture.parse(undefined), "pose", "push"),
+  contextRadiusFt: field(s.contextRadiusFt, s.contextRadiusFt.parse(undefined), "pose"),
+  sceneView: field(s.sceneView, s.sceneView.parse(undefined), "pose"),
+  viewport: field(s.viewport, s.viewport.parse(undefined), "pose"),
+  context: field(s.context, s.context.parse(undefined), "pose"),
+  layers: field(s.layers, s.layers.parse(undefined), "pose"),
+  encoding: field(s.encoding, s.encoding.parse(undefined), "pose"),
+  picture: field(s.picture, s.picture.parse(undefined), "pose"),
 });
 export const picturePose = poseFields(picturePoseSchemas);
 
@@ -124,7 +118,7 @@ export const listFields = <const P extends string>(prefix: P) =>
 const searchField = () => localField(listSearchSchema, { keywords: "", pills: [], v: 1 }, "query");
 const sortField = () => localField(z.enum(["", "name"]), "", "query");
 export const stageField = <const S extends readonly [string, ...string[]]>(stages: S) =>
-  field(z.enum(stages), stages[0], "stage", "push");
+  field(z.enum(stages), stages[0], "stage");
 export const read = <R extends HostRead, P>(
   handle: R,
   args: (page: P) => unknown = wholeRoster,

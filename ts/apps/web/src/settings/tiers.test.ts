@@ -44,7 +44,7 @@ beforeEach(() => {
   drive = mkdtempSync(join(tmpdir(), "pe-drive-"));
   firm = join(drive, "04 PE Software Files", "Pe.Tools");
   project = join(drive, ...pointer.split("/"), "Pe.Tools");
-  // Each home needs only its folder; the project home is the folder the pointer names (ADR 0063).
+  // Each home needs only its folder; the project home is the folder the pointer names (ADR 0064).
   mkdirSync(firm, { recursive: true });
   mkdirSync(project, { recursive: true });
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", user);

@@ -167,7 +167,6 @@ export type PeApiSchemas = Record<
   | "routeViewSchema"
   | "routeViewOpenSchema"
   | "routeViewSetSchema"
-  | "routeViewAckSchema"
   | "documentKeySchema"
   | "diagnosticBodySchema"
   | "actionAdmissionSchema"
@@ -201,7 +200,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
   );
   const routeViewSchema = schemas.routeViewSchema as S["routeViewSchema"];
   const routeViewSetSchema = schemas.routeViewSetSchema as S["routeViewSetSchema"];
-  const routeViewAckSchema = schemas.routeViewAckSchema as S["routeViewAckSchema"];
   const documentKeySchema = schema("documentKeySchema");
   const feedbackSchema = z.strictObject({
     comment: z.string().trim().min(1).max(8000),
@@ -543,15 +541,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "pe",
       "caller",
     ),
-    "capabilities.opened": route(
-      "POST",
-      "/pe/do/opened",
-      z.strictObject({ commandId: z.uuid(), thread: z.string().min(1) }),
-      ok,
-      "human",
-      "pe",
-      "human",
-    ),
     "contributions.read": route("GET", "/pe/contributions", none, object, "read", "pe", "read"),
     "family.spec": route(
       "GET",
@@ -690,15 +679,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "pe",
       "caller",
     ),
-    "view.ack": route(
-      "POST",
-      "/pe/route-view/:route/ack",
-      routeViewAckSchema,
-      object,
-      "caller",
-      "pe",
-      "caller",
-    ),
     "view.remove": route(
       "DELETE",
       "/pe/route-view/:route/:instance",
@@ -800,19 +780,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "pages",
       "caller",
       "asset",
-    ),
-    "page.open": route(
-      "POST",
-      "/pe/pages/open",
-      z.strictObject({
-        slug: z.string(),
-        target: documentKeySchema.nullable(),
-        ticket: z.string().regex(/^[A-Za-z0-9_-]{32}$/),
-      }),
-      z.strictObject({ href: z.string() }),
-      "human",
-      "pages",
-      "human",
     ),
     "page.publish": route(
       "POST",

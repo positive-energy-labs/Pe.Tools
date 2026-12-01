@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { actionReceiptSchema } from "./action-receipts.ts";
 import { capabilityAssetPathSchema, doCapabilityKeySchema } from "./capability.ts";
-import { pageKeySchema } from "./contribution.ts";
+import { shellBasisSchema } from "./shell-state.ts";
+import { placeSchema } from "./places.ts";
 import { executionTargetSchema } from "./target.ts";
 
 /** A navigation hint. Caller identity, including Pea's thread, comes from admitted transport. */
@@ -25,20 +26,6 @@ export const capabilityActRequestSchema = z.strictObject({
 });
 export type CapabilityActRequest = z.infer<typeof capabilityActRequestSchema>;
 
-export const capabilityDestinationSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("tool"),
-    route: z.string().min(1),
-    href: capabilityAssetPathSchema,
-  }),
-  z.strictObject({
-    kind: z.literal("page"),
-    key: pageKeySchema,
-    href: capabilityAssetPathSchema,
-  }),
-]);
-export type CapabilityDestination = z.infer<typeof capabilityDestinationSchema>;
-
 export const capabilityActOutcomeSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("executed"),
@@ -47,7 +34,12 @@ export const capabilityActOutcomeSchema = z.discriminatedUnion("kind", [
       z.strictObject({ kind: z.literal("receipt"), receipt: actionReceiptSchema }),
     ]),
   }),
-  z.strictObject({ kind: z.literal("opened"), destination: capabilityDestinationSchema }),
+  z.strictObject({
+    kind: z.literal("opened"),
+    place: placeSchema,
+    revision: shellBasisSchema,
+    href: capabilityAssetPathSchema,
+  }),
   z.strictObject({ kind: z.literal("posted"), commandId: z.string().min(1) }),
   z.strictObject({
     kind: z.literal("refused"),

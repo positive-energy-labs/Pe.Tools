@@ -501,8 +501,8 @@ export const product = define({
         summary: "Partition a plan into rooms and state each room's fields",
       },
       fields: {
-        view: targetField(z.string(), "", plans, planIds, "push"),
-        room: targetSubject(room, "push"),
+        view: targetField(z.string(), "", plans, planIds),
+        room: targetSubject(room),
       },
       subject: {
         field: "room",
@@ -526,8 +526,8 @@ export const product = define({
         summary: "Adopt zoning regions from chosen views.",
       },
       fields: {
-        views: targetField(z.array(z.string()), [], plans, planIds, "push"),
-        capture: localField(z.string(), "", "query", "push"),
+        views: targetField(z.array(z.string()), [], plans, planIds),
+        capture: localField(z.string(), "", "query"),
       },
       core: ["adoption", (page: { views: readonly string[] }) => ({ views: [...page.views] })],
       reads: {

@@ -15,8 +15,8 @@ const opRef = (key: string) => oneName(key).ids[0]!;
 test("slice 10 ops: the op is a name SubjectRef subject, actionId is query, and the route draws no op chooser", () => {
   const { data, spec } = module;
   expect(data.subject).toMatchObject({ field: "op", noun: "operation", pane: "main" });
-  expect(data.fields.op).toMatchObject({ role: "subject", url: "push" });
-  expect(data.fields.actionId).toMatchObject({ role: "query", url: "push" });
+  expect(data.fields.op).toMatchObject({ role: "subject" });
+  expect(data.fields.actionId).toMatchObject({ role: "query" });
   expect(Object.keys(data.fields).sort()).toEqual(["actionId", "op", "selected"]);
   const options = spec.subject!.options({
     catalog: { operations: [{ key: "revit.context.summary", displayName: "Context" } as never] },

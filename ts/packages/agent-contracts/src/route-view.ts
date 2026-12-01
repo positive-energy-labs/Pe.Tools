@@ -65,33 +65,21 @@ export const viewRoutes = (admitted: readonly AdmittedView[]): ViewRoute[] => [
   ),
 ];
 /**
- * What an explicit open delivers: the registered address carrying the target and, for a builtin,
- * the subject (its lease patch, as `view.set` takes it), so the Place opens on it in one step. The
- * browser owner decodes. A registered Pod's link is its owner's bytes, so it opens on a target only.
+ * The fields an open puts a Place on: a builtin's subject, as its lease writes it (the `view.set`
+ * patch), which is its codecs' text. A registered Pod's fields are its owner's, so it opens on a
+ * document only and its fields are set once open.
  */
-export function viewOpenLink(
+export function viewOpenFields(
   view: ViewRoute,
-  target?: string,
   subject?: Record<string, string>,
-): { ok: true; link: string } | { ok: false; error: string } {
-  const carry = target ? `?target=${encodeURIComponent(target)}` : "";
-  if (!subject) return { ok: true, link: `${view.address}${carry}` };
+): { ok: true; fields?: Record<string, string> } | { ok: false; error: string } {
+  if (!subject) return { ok: true };
   if (!view.builtin)
-    return { ok: false, error: `${view.key} opens on a target only; set its subject once mounted` };
-  const address = routeAddress(view.builtin);
-  const checked = address.agent.patch.safeParse(subject);
-  if (!checked.success)
-    return { ok: false, error: `${view.key} subject: ${checked.error.message}` };
-  try {
-    const page = address.agent.read(checked.data);
-    return { ok: true, link: address.link(page, target ? { target } : undefined) };
-  } catch (error) {
-    // An agent-only key is not in a link; it is set once the view mounts.
-    return {
-      ok: false,
-      error: `${view.key} subject: ${error instanceof Error ? error.message : String(error)}`,
-    };
-  }
+    return { ok: false, error: `${view.key} opens on a document only; set its fields once open` };
+  const checked = routeAddress(view.builtin).agent.patch.safeParse(subject);
+  return checked.success
+    ? { ok: true, fields: checked.data }
+    : { ok: false, error: `${view.key} subject: ${checked.error.message}` };
 }
 
 /**
@@ -103,11 +91,9 @@ export const routeViewMountSchema = z.strictObject({
   route: z.string().min(1).max(128),
   thread: z.string().min(1),
   instance: z.uuid(),
-  /** The explicit open command this browser rendered; absent for ordinary human navigation. */
-  openCommandId: z.uuid().optional(),
   surface: z.enum(["chat", "route"]),
   page: z.record(z.string(), z.string()),
-  /** Identity of what is shown (reading, document, Work). A command's ack fails if it moves. */
+  /** Identity of what is shown (reading, document, Work). */
   context: z.record(z.string(), z.unknown()),
   /** What the shown page derives (counts, rule help, group ids). Read-only for Pea. */
   facts: z.record(z.string(), z.unknown()),
@@ -126,9 +112,9 @@ export const routeFacingSchema = z.enum(["tutorial", "settings"]);
 export type RouteFacing = z.infer<typeof routeFacingSchema>;
 
 /**
- * An explicit open request. The host builds the link from the route's registered identity
- * (`viewOpenLink`), one path for builtins and Pods; the caller carries the target, a builtin's
- * subject, and the face to open it on.
+ * Pea's open: the host opens the Place (`open-place`: the newest Place on this route and document,
+ * else a new one, on `subject` when given) and answers with it. No window is needed; a window
+ * showing this conversation is then told which Place to show.
  */
 export const routeViewOpenSchema = z.strictObject({
   thread: z.string().min(1).max(256),
@@ -138,30 +124,25 @@ export const routeViewOpenSchema = z.strictObject({
   facing: routeFacingSchema.optional(),
 });
 export type RouteViewOpen = z.infer<typeof routeViewOpenSchema>;
-/** What the host delivers to the browser currently showing this conversation. Never persisted/replayed. */
+/** What the host tells a window showing this conversation: the Place it opened. Never persisted. */
 export const routeViewOpenedSchema = z.strictObject({
   thread: z.string().min(1).max(256),
-  link: z.string().startsWith("/").max(8192),
-  /** The link carries an explicit subject. */
-  subject: z.literal(true).optional(),
+  place: z.uuid(),
   facing: routeFacingSchema.optional(),
 });
 export type RouteViewOpenIntent = z.infer<typeof routeViewOpenedSchema> & {
   type: "route-view-open";
   route: RouteView["route"];
-  commandId: string;
-  acknowledge?: true;
 };
 
+/** Pea's field change on Place `place`: the host saves it (`patch-place`) and answers. */
 export const routeViewSetSchema = z.strictObject({
-  mountEpoch,
   thread: z.string().min(1),
-  instance: z.uuid(),
-  revision: z.number().int().nonnegative(),
+  place: z.uuid(),
   patch: z.record(z.string(), z.string()),
 });
 export type RouteViewSet = z.infer<typeof routeViewSetSchema>;
-/** Why a mounted Page refused Pea's patch: the one list, which the web Page owner's refusals use too. */
+/** Why a Page refused a move: the one list a Page owner's refusals use. */
 export const routeViewRefusalCodes = [
   "not-ready",
   "no-target",
@@ -173,33 +154,3 @@ export const routeViewRefusalCodes = [
   "failed",
 ] as const;
 export type RouteViewRefusalCode = (typeof routeViewRefusalCodes)[number];
-const ackFence = {
-  mountEpoch,
-  instance: z.uuid(),
-  commandId: z.uuid(),
-  revision: z.number().int().nonnegative(),
-};
-/**
- * The browser's answer to one command. `rendered`: the patched Page rendered (the page and facts it
- * shows). `refused`: the Page owner refused the patch whole; `page` is the page it still shows, as
- * its codec writes it, and proves nothing moved. A refusal carries no facts: nothing rendered.
- */
-export const routeViewAckSchema = z.discriminatedUnion("outcome", [
-  z.strictObject({
-    outcome: z.literal("rendered"),
-    ...ackFence,
-    page: z.record(z.string(), z.string()),
-    facts: z.record(z.string(), z.unknown()),
-  }),
-  z.strictObject({
-    outcome: z.literal("refused"),
-    ...ackFence,
-    page: z.record(z.string(), z.string()),
-    refusal: z.strictObject({
-      code: z.enum(routeViewRefusalCodes),
-      message: z.string().min(1).max(2000),
-      detail: z.string().max(4000).optional(),
-    }),
-  }),
-]);
-export type RouteViewAck = z.infer<typeof routeViewAckSchema>;

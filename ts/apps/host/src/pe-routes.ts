@@ -16,8 +16,8 @@ import {
   bindWork,
   documentRows,
   doCapabilityKindOf,
-  routeViewAckSchema,
   routeViewOpenSchema,
+  viewOpenFields,
   routeViewSetSchema,
   routeViewSchema,
   readingKey,
@@ -34,6 +34,8 @@ import {
   type TurnElementNamesRequest,
   type TurnElementNamesObservation,
   type Caller,
+  type ShellActRefusal,
+  type ShellActResult,
 } from "@pe/agent-contracts";
 
 import { httpRoutes as peRoutes } from "@pe/agent-contracts/pe-api";
@@ -60,8 +62,6 @@ import { Context, Effect, Layer, Schema } from "effect";
 import { agentSettingsActSchema } from "@pe/agent-contracts/agent-settings";
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { createHash } from "node:crypto";
-import { randomUUID } from "node:crypto";
-import { settleOnce } from "@pe/runtime/obligation";
 import { scriptSourceRevision } from "@pe/host-contracts/script-revision";
 import { unwatchFile, watchFile } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -86,9 +86,7 @@ import { catalogCommandContext } from "@pe/host-internal/catalog-command-context
 import {
   appRouteByKey,
   appRouteMount,
-  builtinViewRoute,
   isDoToolRoute,
-  routeAddress,
   routeFacingSchema,
 } from "@pe/agent-contracts";
 import { familySpecAsset } from "./family-spec.ts";
@@ -235,6 +233,22 @@ const historicalPeRefusal = (
 };
 
 /** The route-document, Reading, capability and Families-view surface, host-owned. */
+/** A Place act's refusal, in words Pea and a person can act on. */
+function placeRefusal(result: ShellActResult) {
+  if (result.kind !== "refused") return { error: `unexpected ${result.kind}` };
+  const why: Partial<Record<ShellActRefusal["reason"], string>> = {
+    closed: "that document is not open",
+    missing: "that Place was closed",
+    moved: "that Place moved to another document before the change was saved",
+    "place-limit": "this machine keeps 12 Places; close one first",
+  };
+  return {
+    reason: result.reason,
+    error:
+      result.reason === "invalid-place-link" ? result.error : (why[result.reason] ?? result.reason),
+  };
+}
+
 export function createPeRoutes(options: PeRoutesOptions) {
   const shell = options.shell;
   if (!options.workspace && !options.store)
@@ -246,8 +260,27 @@ export function createPeRoutes(options: PeRoutesOptions) {
       store: options.store!,
       publicationActor: () => workActorOf(currentCaller()),
     });
+  async function openPlace(
+    route: string,
+    document: DocumentKey | null,
+    fields?: Record<string, string>,
+  ) {
+    if (!shell) return { ok: false as const, status: 503, error: "Shell state unavailable" };
+    const result = await shell.answer({
+      kind: "open-place",
+      reads: {},
+      id: crypto.randomUUID(),
+      route,
+      document,
+      work: null,
+      ...(fields ? { fields } : {}),
+      at: new Date().toISOString(),
+    });
+    return result.kind === "place-saved"
+      ? { ok: true as const, place: result.place, revision: result.bases.Places }
+      : { ok: false as const, status: 409, ...placeRefusal(result) };
+  }
   const views = new ViewDeliveryBroker(() => work.admittedRoutes());
-  const pendingOpens = new Map<string, { thread: string; acknowledge: () => void }>();
   const workReads = new Demand();
   const resources = observeResources(work, (request, publish, after) => {
     if (request.kind === "shell" && shell)
@@ -411,7 +444,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     }
     if (declared.id === "places.put") {
       if (!shell) return json({ error: "Shell state unavailable" }, 503);
-      return json(shell.act(peRoutes["places.put"].body.parse(await request.json())));
+      return json(await shell.answer(peRoutes["places.put"].body.parse(await request.json())));
     }
     if (declared.id === "homes.get") return json(homesStatus());
     if (declared.id === "homes.put") {
@@ -521,14 +554,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
         );
       }
     }
-    if (declared.id === "capabilities.opened") {
-      const parsed = peRoutes["capabilities.opened"].body.safeParse(await body());
-      if (!parsed.success || caller.kind !== "human") return json({ ok: false }, 403);
-      const pending = pendingOpens.get(parsed.data.commandId);
-      const ok = pending?.thread === parsed.data.thread;
-      if (ok) pending.acknowledge();
-      return json({ ok });
-    }
     if (declared.id === "capabilities.act") {
       const { capabilityAct } = options;
       if (!capabilityAct)
@@ -551,71 +576,28 @@ export function createPeRoutes(options: PeRoutesOptions) {
                 : undefined
               : work.admittedRoutes().find((entry) => entry.key === route);
           },
-          open: async (destination, sent, principal) => {
-            if (sent.surface === "revit-strip" && principal.kind !== "pea") {
-              const builtin =
-                destination.kind === "page"
-                  ? appRouteByKey("page")
-                  : appRouteByKey(destination.route);
-              if (builtin && !appRouteMount(builtin.path, "revit-pane")) return false;
-            }
-            if (principal.kind !== "pea")
-              return (
-                (principal.kind === "human" || principal.kind === "page") &&
-                sent.surface !== undefined
+          open: async ({ route, document, fields }, sent, principal) => {
+            const builtin = appRouteByKey(route);
+            const path =
+              builtin?.path ?? work.admittedRoutes().find((entry) => entry.key === route)?.address;
+            if (!path) return actRefusal("capability.unavailable", "This tool is unavailable.");
+            if (sent.surface === "revit-strip" && builtin && !appRouteMount(path, "revit-pane"))
+              return actRefusal(
+                "capability.no-surface",
+                "This tool is unavailable in the Revit pane.",
               );
-            const { facing: requestedFacing, ...fields } = sent.input ?? {};
-            const facing = routeFacingSchema.optional().parse(requestedFacing);
-            if (
-              Object.keys(fields).length &&
-              (destination.kind !== "tool" || !views.leasesView(destination.route))
-            )
-              throw Error("This destination does not accept initial view fields.");
-            const commandId = randomUUID();
-            const { promise, resolve } = Promise.withResolvers<void>();
-            pendingOpens.set(commandId, { thread: principal.thread, acknowledge: resolve });
-            try {
-              const attempt = settleOnce(() => {
-                views.broadcastOpen({
-                  type: "route-view-open",
-                  thread: principal.thread,
-                  route: destination.kind === "tool" ? destination.route : destination.key,
-                  link: destination.href,
-                  commandId,
-                  facing,
-                  acknowledge: true,
-                });
-                return promise;
-              }, 8000);
-              if ((await attempt.result).kind !== "resolve") return false;
-              if (destination.kind !== "tool" || !Object.keys(fields).length) return true;
-              const route = destination.route;
-              const deadline = Date.now() + 2000;
-              let mount = views.mounts.opened(principal.thread, route, commandId);
-              while (!mount && Date.now() < deadline) {
-                await new Promise((resolve) => setTimeout(resolve, 50));
-                mount = views.mounts.opened(principal.thread, route, commandId);
-              }
-              if (!mount)
-                throw Error("The opened tool did not publish a view for its initial fields.");
-              const builtin = builtinViewRoute(route);
-              const spec = builtin && routeAddress(builtin).agent;
-              const resolved = spec && spec.resolve ? spec.resolve(fields, mount.facts) : undefined;
-              if (resolved && !resolved.ok) throw Error(resolved.error);
-              const patch = resolved?.patch ?? z.record(z.string(), z.string()).parse(fields);
-              const applied = await views.set(route, {
-                instance: mount.instance,
-                mountEpoch: mount.mountEpoch,
-                thread: principal.thread,
-                revision: mount.revision,
-                patch,
-              });
-              if (!applied.ok)
-                throw Error(String(applied.error ?? "The tool refused its initial view fields."));
-              return true;
-            } finally {
-              pendingOpens.delete(commandId);
-            }
+            const facing = routeFacingSchema.optional().parse(sent.input?.facing);
+            const result = await openPlace(route, document, fields);
+            if (!result.ok)
+              return actRefusal(result.reason ?? "capability.open-failed", result.error);
+            if (principal.kind === "pea")
+              views.opened(route, principal.thread, result.place.id, facing);
+            return {
+              kind: "opened",
+              place: result.place,
+              revision: result.revision,
+              href: `${path}?place=${result.place.id}`,
+            };
           },
         }),
       );
@@ -780,8 +762,26 @@ export function createPeRoutes(options: PeRoutesOptions) {
             { ok: false, error: "A Pea context may only open a tool for its own conversation" },
             403,
           );
-        const result = views.open(route, { ...parsed.data, thread });
-        return json(result, result.ok ? 200 : 400);
+        // The host opens the Place itself (open-place) and answers with it: no window is needed.
+        const view = views.admission(route);
+        const fields = view && viewOpenFields(view, parsed.data.subject);
+        if (!fields?.ok)
+          return json(
+            { ok: false, error: fields?.error ?? `${route} is not a registered view` },
+            400,
+          );
+        const document = parsed.data.target
+          ? documentKeySchema.safeParse(parsed.data.target).data
+          : null;
+        if (document === undefined)
+          return json({ ok: false, error: `not a document key: ${parsed.data.target}` }, 400);
+        const result = await openPlace(route, document, fields.fields);
+        if (!result.ok) {
+          const { status, ...refusal } = result;
+          return json(refusal, status);
+        }
+        views.opened(route, thread, result.place.id, parsed.data.facing);
+        return json({ ok: true, place: result.place });
       }
       if (declared.id === "view.mount") {
         const parsed = peRoutes["view.mount"].body.safeParse(await body());
@@ -831,14 +831,27 @@ export function createPeRoutes(options: PeRoutesOptions) {
             { ok: false, error: "A Pea context may only move a view for its own conversation" },
             403,
           );
-        const result = await views.set(route, { ...parsed.data, thread });
-        return json(result, result.ok ? 200 : 409);
-      }
-      if (declared.id === "view.ack") {
-        const parsed = routeViewAckSchema.safeParse(await body());
-        if (!parsed.success) return json({ ok: false, error: `invalid ${route} view ack` }, 400);
-        const result = views.ack(route, parsed.data);
-        return json(result, result.ok ? 200 : 409);
+        if (!shell) return json({ ok: false, error: "Shell state unavailable" }, 503);
+        const keys = views.settable(route) ?? [];
+        const named = Object.keys(parsed.data.patch);
+        if (!named.length || named.some((key) => !keys.includes(key)))
+          return json({ ok: false, error: `patch names keys Pea may not set on ${route}` }, 400);
+        const place = shell.place(parsed.data.place);
+        if (place?.route !== route)
+          return json({ ok: false, error: `no open ${route} Place ${parsed.data.place}` }, 409);
+        // Pea's patch is made now, on the document the Place is on (PlaceStore.tla, YouEdit).
+        const result = await shell.answer({
+          kind: "patch-place",
+          reads: {},
+          id: place.id,
+          on: place.document,
+          basis: shell.journal(),
+          patch: parsed.data.patch,
+          at: new Date().toISOString(),
+        });
+        return result.kind === "place-saved"
+          ? json({ ok: true, place: result.place })
+          : json({ ok: false, ...placeRefusal(result) }, 409);
       }
       if (declared.id === "view.remove" && instance) {
         const ok = views.remove(route, instance, url.searchParams.get("mountEpoch"));

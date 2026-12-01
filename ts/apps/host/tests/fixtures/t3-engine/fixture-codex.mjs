@@ -93,6 +93,14 @@ async function connectPea() {
   return client;
 }
 
+// One Pea tool call through the real Pea MCP stdio, as the live run (no window needed).
+async function peDo(thread, { id: turn }, args) {
+  const client = await (peaClient ??= connectPea());
+  const _meta = { "x-codex-turn-metadata": { thread_id: thread, turn_id: turn } };
+  const result = await client.callTool({ name: "pe_do", arguments: args, _meta });
+  return result.content.find(({ type }) => type === "text")?.text ?? JSON.stringify(result);
+}
+
 async function writeWork(thread, { id: turn }, { expectedDocument, ...input }) {
   const client = await (peaClient ??= connectPea());
   const _meta = { "x-codex-turn-metadata": { thread_id: thread, turn_id: turn } };
@@ -201,32 +209,17 @@ async function openRoute(thread, turn) {
   );
   if (binding.status !== 200) throw Error(`Run exchange returned ${binding.status}`);
   const auth = { "x-pe-context": binding.value.context };
+  // The host opens the Place and sets its field itself; no window acknowledges either (ADR 0063).
   const route = "/pe/route-view/pods";
   const opened = await request(`${route}/open`, { thread: "self" }, auth);
-  if (opened.status !== 200) throw Error(`Open returned ${opened.status}`);
-  const end = Date.now() + 12_000;
-  while (Date.now() < end) {
-    const read = await request(`${route}?thread=self`, undefined, auth);
-    if (read.status === 200 && read.value.openCommandId === opened.value.commandId) {
-      const { instance, mountEpoch, revision } = read.value;
-      const applied = await request(
-        `${route}/set`,
-        {
-          thread: "self",
-          instance,
-          mountEpoch,
-          revision,
-          patch: { runs: JSON.stringify("pod") },
-        },
-        auth,
-      );
-      if (applied.status !== 200 || applied.value.outcome !== "rendered")
-        throw Error(`Render acknowledgement returned ${applied.status}`);
-      return `route-cutover-rendered ${opened.value.commandId}`;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw Error("Open did not acquire its own rendered lease");
+  if (opened.status !== 200 || !opened.value.ok) throw Error(`Open returned ${opened.status}`);
+  const set = await request(
+    `${route}/set`,
+    { thread: "self", place: opened.value.place.id, patch: { runs: JSON.stringify("pod") } },
+    auth,
+  );
+  if (set.status !== 200 || !set.value.ok) throw Error(`Set returned ${set.status}`);
+  return `route-cutover-rendered ${opened.value.place.id}`;
 }
 
 for await (const line of createInterface({ input: process.stdin })) {
@@ -332,7 +325,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       notify(threadId, "turn/started", { turn });
       const write = params.input
         ?.flatMap(({ text }) => text?.split(/\r?\n/) ?? [])
-        .find((line) => /^fixture-(native-)?write /.test(line));
+        .find((line) => /^fixture-((native-)?write|pe-do) /.test(line));
       if (!params.input?.some(({ text }) => text?.includes("Keep running")))
         setTimeout(async () => {
           if (activeTurns.get(threadId)?.id !== turn.id) return;
@@ -385,11 +378,15 @@ for await (const line of createInterface({ input: process.stdin })) {
                     input: params.input,
                   })
                 : write
-                  ? await (write.startsWith("fixture-native-write ") ? nativeWrite : writeWork)(
-                      threadId,
-                      turn,
-                      JSON.parse(write.slice(write.indexOf(" ") + 1)),
-                    ).catch((error) => `Fixture MCP failed: ${error.message}`)
+                  ? await (
+                      write.startsWith("fixture-pe-do ")
+                        ? peDo
+                        : write.startsWith("fixture-native-write ")
+                          ? nativeWrite
+                          : writeWork
+                    )(threadId, turn, JSON.parse(write.slice(write.indexOf(" ") + 1))).catch(
+                      (error) => `Fixture MCP failed: ${error.message}`,
+                    )
                   : params.input?.some(({ type, url }) => type === "image" && url === fixtureImage)
                     ? `PEA_FIXTURE_IMAGE shell=${process.env.PE_AGENT_SHELL}`
                     : hasCommand("route-cutover-open")

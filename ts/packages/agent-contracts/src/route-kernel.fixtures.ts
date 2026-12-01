@@ -59,7 +59,7 @@ const readingPolicy = {
   retain: { evidence: "scope", resource: "visible" },
   refresh: "dependencies",
 } as const;
-const policy = { url: "replace", share: true, agent: "set" } as const;
+const policy = { share: true, agent: "set" } as const;
 const text = { role: "query", schema: "text", codec: "text", initial: "", ...policy } as const;
 export const builtinData = {
   version: 1,
@@ -95,7 +95,6 @@ export const builtinData = {
       schema: "number",
       codec: "number",
       initial: 1,
-      url: false,
       share: false,
       agent: "read",
     },

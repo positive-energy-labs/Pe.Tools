@@ -109,13 +109,10 @@ internal sealed class ToolbarWebViews : IDisposable {
             this._app = app;
             this.Focus.ObserveDrawingWindow(app);
             var target = CapabilityTarget.Capture(app);
-            var changed = !this._content.IsTarget(target);
             var generation = HostRuntime.ConnectionGeneration;
             var renew = generation != this._bridgeGeneration;
             this._bridgeGeneration = generation;
             this._content.Observe(app, target, renew);
-            // The same active-document observation resets the strips and reopens the docked Page.
-            if (changed || renew) this.Pane.Follow(target);
         }
     }
 
@@ -142,11 +139,7 @@ internal sealed class ToolbarPageView : WebView2 {
     private readonly string _surface;
     private readonly string? _tier;
     private Uri? _destination;
-    private Uri? _navigationStart;
     private ulong? _navigationId;
-    private ulong? _frameNavigationId;
-    private Uri? _pendingFrame;
-    private Uri? _loadedFrame;
     private NativeView? _view;
     private Task<NativeView>? _registering;
     private string? _registeringSession;
@@ -154,7 +147,6 @@ internal sealed class ToolbarPageView : WebView2 {
     private bool _configured;
     private bool _ready;
     private bool _navigating;
-    private bool _redirected;
     private bool _disposed;
 
     internal ToolbarPageView(ToolbarWebViews owner, string? tier = null) {
@@ -167,16 +159,14 @@ internal sealed class ToolbarPageView : WebView2 {
     private bool IsStrip => this._tier is not null;
     internal ulong NavigationVersion { get; private set; }
 
-    internal void Navigate(Uri destination, bool reloadPage = false) {
+    internal void Navigate(Uri destination) {
         this.Dispatcher.VerifyAccess();
         if (!destination.IsAbsoluteUri || destination.Scheme is not ("http" or "https"))
             throw new ArgumentException("Expected an absolute HTTP or HTTPS URL.", nameof(destination));
         if (this.IsStrip && !ToolbarPageNavigation.IsCanonicalPage(destination))
             throw new ArgumentException("Expected a canonical hosted Page URL.", nameof(destination));
-        if (this.IsStrip
-            ? ToolbarPageNavigation.ShouldSkipNavigation(destination, this._destination, this._ready, this._navigating)
-            : !reloadPage && (this.IsReadyFor(destination) ||
-              (this._navigating && ToolbarPageNavigation.MatchesPane(this._navigationStart, destination, null)))) return;
+        if (this.IsStrip && ToolbarPageNavigation.ShouldSkipNavigation(
+                destination, this._destination, this._ready, this._navigating)) return;
         this._destination = destination;
         this.NavigateToDestination(destination);
     }
@@ -192,38 +182,12 @@ internal sealed class ToolbarPageView : WebView2 {
     // A navigation to a new document was accepted (a reload included), before that document can use this view.
     internal event Action? NavigationAccepted;
 
-    // Same-document SPA moves change Core.Source without settling another navigation.
     internal bool IsReadyFor(Uri destination) =>
-        this._ready && (this.IsStrip ? ToolbarPageNavigation.MatchesDestination(this.Source, destination) :
-            Uri.TryCreate(this.CoreWebView2?.Source, UriKind.Absolute, out var current) &&
-            ToolbarPageNavigation.MatchesPane(current, destination, this._redirected ? this._navigationStart : null));
-
-    internal bool HasMountedPage =>
-        this._ready && this._loadedFrame is { } frame &&
-        Uri.TryCreate(this.CoreWebView2?.Source, UriKind.Absolute, out var shell) &&
-        ToolbarPageNavigation.MatchesPaneFrame(shell, frame);
-
-    internal void Follow(CapabilityTarget target) {
-        if (this._destination is not { } destination) return;
-        if (Uri.TryCreate(this.CoreWebView2?.Source, UriKind.Absolute, out var current) &&
-            this._view?.Origins.Contains(current.GetLeftPart(UriPartial.Authority)) == true &&
-            !this.IsReadyFor(destination))
-            destination = new(destination, current.PathAndQuery + current.Fragment);
-        if (target.Session is null) {
-            this.NavigationVersion++;
-            this._navigationId = null;
-            this.CoreWebView2?.Stop();
-            this._ready = false;
-            this._navigating = false;
-            this.IsEnabled = false;
-            return;
-        }
-        this.Navigate(ToolbarPageNavigation.WithTarget(destination, target.DocumentKey), reloadPage: true);
-    }
+        this._ready && ToolbarPageNavigation.MatchesDestination(this.Source, destination);
 
     private void OnPaneMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs args) {
         try {
-            if (this.IsVisible && this.IsEnabled && this.HasMountedPage &&
+            if (this.IsVisible && this.IsEnabled &&
                 this.CoreWebView2?.Source == args.Source &&
                 Uri.TryCreate(args.Source, UriKind.Absolute, out var source) &&
                 this._view?.Origins.Contains(source.GetLeftPart(UriPartial.Authority)) == true &&
@@ -239,10 +203,6 @@ internal sealed class ToolbarPageView : WebView2 {
         this.NavigationVersion++;
         var version = this.NavigationVersion;
         this._navigationId = null;
-        this._frameNavigationId = null;
-        this._loadedFrame = null;
-        this._navigationStart = destination;
-        this._redirected = false;
         this._ready = false;
         this._navigating = true;
         this.IsEnabled = false;
@@ -262,11 +222,10 @@ internal sealed class ToolbarPageView : WebView2 {
                 view = await this._registering;
             }
             if (this._disposed || version != this.NavigationVersion ||
-                !this._owner.IsContentTarget(target) || generation != HostRuntime.ConnectionGeneration) return;
+                (this.IsStrip && !this._owner.IsContentTarget(target)) || generation != HostRuntime.ConnectionGeneration) return;
             if (!this.IsStrip && !view.Origins.Contains(destination.GetLeftPart(UriPartial.Authority))) {
                 destination = new(view.Host, destination.PathAndQuery + destination.Fragment);
                 this._destination = destination;
-                this._navigationStart = destination;
             }
             if (!view.Origins.Contains(destination.GetLeftPart(UriPartial.Authority)))
                 throw new InvalidOperationException("The destination is outside this Revit view's Host origins.");
@@ -327,15 +286,11 @@ internal sealed class ToolbarPageView : WebView2 {
             this.FollowRevitTheme();
             if (!this.IsStrip) {
                 core.WebMessageReceived += this.OnPaneMessage;
-                core.FrameNavigationStarting += this.OnFrameStarting;
-                core.FrameNavigationCompleted += this.OnFrameCompleted;
             }
 #if REVIT2026_OR_GREATER
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
                 CoreWebView2WebResourceRequestSourceKinds.Document);
 #else
-            // Revit 2025 stamps the iframe's initial HTML navigation for the load mint.
-            // Requests from the sandboxed document itself carry the minted load.
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
 #endif
             core.WebResourceRequested += this.Stamp;
@@ -357,29 +312,10 @@ internal sealed class ToolbarPageView : WebView2 {
             !view.Origins.Contains(uri.GetLeftPart(UriPartial.Authority))) return;
         var headers = args.Request.Headers;
         if (headers.Contains("Origin") && headers.GetHeader("Origin") == "null") return;
-        var pageDocument = args.ResourceContext == CoreWebView2WebResourceContext.Document &&
-            (this.IsStrip ? this.MatchesCurrentPage(uri) :
-                Uri.TryCreate(this.CoreWebView2?.Source, UriKind.Absolute, out var shell) &&
-                ToolbarPageNavigation.MatchesPaneFrame(shell, uri));
-        if (pageDocument || !this.IsStrip && uri.AbsolutePath == "/pe/native-view")
+        if (this.IsStrip
+            ? args.ResourceContext == CoreWebView2WebResourceContext.Document && this.MatchesCurrentPage(uri)
+            : uri.AbsolutePath == "/pe/native-view")
             headers.SetHeader(NativeViewHeader, view.Credential);
-    }
-
-    private void OnFrameStarting(object? sender, CoreWebView2NavigationStartingEventArgs args) {
-        if (this.CoreWebView2 is not { } core ||
-            !Uri.TryCreate(core.Source, UriKind.Absolute, out var shell) ||
-            !Uri.TryCreate(args.Uri, UriKind.Absolute, out var frame) ||
-            !ToolbarPageNavigation.MatchesPaneFrame(shell, frame)) return;
-        this._frameNavigationId = args.NavigationId;
-        this._pendingFrame = frame;
-        this._loadedFrame = null;
-    }
-
-    private void OnFrameCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args) {
-        if (this._frameNavigationId != args.NavigationId) return;
-        this._frameNavigationId = null;
-        this._loadedFrame = args.IsSuccess && args.HttpStatusCode < 400 ? this._pendingFrame : null;
-        this._pendingFrame = null;
     }
 
     // Each live view sets its own profile's scheme; no profile handle outlives its view.
@@ -401,10 +337,6 @@ internal sealed class ToolbarPageView : WebView2 {
             return;
         }
         this.NavigationVersion++;
-        this._frameNavigationId = null;
-        this._loadedFrame = null;
-        this._redirected = args.IsRedirected && this._navigationId == args.NavigationId;
-        if (!this._redirected) this._navigationStart = args.IsRedirected ? null : source;
         this._navigationId = args.NavigationId;
         this._ready = false;
         this._navigating = true;
@@ -418,8 +350,7 @@ internal sealed class ToolbarPageView : WebView2 {
         this._ready = args.IsSuccess && args.HttpStatusCode < 400 &&
             (!this.IsStrip || this.MatchesCurrentPage(this.Source));
         this.IsEnabled = this._ready;
-        this.NavigationSettled?.Invoke(this.IsStrip ? this._ready :
-            this._destination is { } destination && this.IsReadyFor(destination));
+        this.NavigationSettled?.Invoke(this._ready);
     }
 
     protected override void Dispose(bool disposing) {
@@ -434,8 +365,6 @@ internal sealed class ToolbarPageView : WebView2 {
         this._view = null;
         if (this.CoreWebView2 is { } core) {
             core.WebMessageReceived -= this.OnPaneMessage;
-            core.FrameNavigationStarting -= this.OnFrameStarting;
-            core.FrameNavigationCompleted -= this.OnFrameCompleted;
             core.WebResourceRequested -= this.Stamp;
             core.NavigationStarting -= this.OnNavigationStarting;
             core.NavigationCompleted -= this.OnNavigationCompleted;

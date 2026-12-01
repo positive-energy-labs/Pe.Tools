@@ -13,7 +13,7 @@ vi.mock("#/machine/use-machine", () => ({
     select({ state: "absent" }),
 }));
 const choose = vi.fn();
-vi.mock("#/shell/binding", () => ({ useChooseTarget: () => [null, choose] }));
+vi.mock("#/shell/places-navigation", () => ({ useShellNavigation: () => ({ retarget: choose }) }));
 const call = vi.hoisted(() => vi.fn());
 vi.mock("#/host/pe-client", () => ({ peClient: { call } }));
 const { useDocumentLadder, LadderPicker } = await import("./situation-ladder");
@@ -92,15 +92,12 @@ test("a closed explicit pin is never rebound, even to a sole document with the s
   expect(choose).not.toHaveBeenCalled();
 });
 
-test("a person's pick in a tool with a chat selected writes only that tool's ?target", () => {
+test("a person's pick in a tool with a chat selected retargets the shown Place", () => {
   render(<Probe docs={["a", "b"]} />);
   const session = ladder!.levels[0]!;
   act(() => session.pick(session.options![0]!.id));
   act(() => ladder!.levels[1]!.pick(fixtureDocumentKey("b")));
-  expect(choose).toHaveBeenCalledTimes(1);
-  expect(choose.mock.calls[0]![0]).toBe(fixtureDocumentKey("b"));
-  // Pushed (a named move), and no thread-pointers or target call reaches the host.
-  expect(choose.mock.calls[0]![1]).toBeUndefined();
+  expect(choose).toHaveBeenCalledExactlyOnceWith(null, fixtureDocumentKey("b"));
   expect(call).not.toHaveBeenCalled();
 });
 

@@ -448,7 +448,7 @@ describe("<pe-do>", () => {
 
   it.each([
     { kind: "refused", reason: "Old refusal" },
-    { kind: "opened", destination: { kind: "tool", href: "/tool" } },
+    { kind: "opened", href: "/tool?place=1" },
   ])("a delayed $kind outcome cannot navigate or repaint after its key changes", async (result) => {
     const pending = Promise.withResolvers<void>();
     const { window, document, sent, opened } = page((url) => {
@@ -514,8 +514,9 @@ describe("<pe-do>", () => {
 
 it("a framed Page asks its owner to open the Host-admitted destination", async () => {
   const key = "route:settings.open";
-  const ticket = "open-ticket";
-  const outcome = { kind: "opened", destination: { kind: "tool", href: "/settings" }, ticket };
+  const place = { id: "place-id" };
+  const revision = { incarnation: 1, epoch: 0, rev: 1 };
+  const outcome = { kind: "opened", place, href: "/settings?place=place-id", revision };
   const { document, window, parent } = page(
     (url) => {
       if (url.pathname.endsWith("/find"))
@@ -530,14 +531,11 @@ it("a framed Page asks its owner to open the Host-admitted destination", async (
   button.click();
   await until(() => parent.length === 1);
   expect(parent).toEqual([
-    { message: { pe: "page", kind: "open", ticket }, origin: window.location.origin },
+    {
+      message: { pe: "page", kind: "show-place", place: place.id, revision },
+      origin: window.location.origin,
+    },
   ]);
-  window.dispatchEvent(
-    new window.MessageEvent("message", {
-      source: (Reflect.get(window, "__frame") as Window).parent,
-      data: { pe: "page", kind: "opened", ticket, opened: true },
-    }),
-  );
   await until(() => document.querySelector("pe-do")?.getAttribute("data-state") === "succeeded");
 });
 

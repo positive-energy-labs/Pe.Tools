@@ -59,7 +59,7 @@ def live(j):
             until(lambda: not native.window(j.config["folderDialog"]), "folder dialog closes")
         until(lambda: native.controls(gear) and not native.controls(chooser),
               "chooser collapses to the Project gear")
-        # ADR 0063: the model's pointer alone binds the project home; the act writes no file there.
+        # ADR 0064: the model's pointer alone binds the project home; the act writes no file there.
         expected = j.config["portablePaths"][i]
         pointer = read_pointer(probe)
         assert pointer == expected and folder.as_posix().endswith("/" + expected), pointer

@@ -448,59 +448,13 @@
       throw Object.assign(new Error(outcome.reason), { refusal: outcome });
     if (outcome.kind === "opened") {
       if (canOpen()) {
-        if (nativeSurface === "revit-strip") {
-          const native = window.top === window && window.chrome?.webview;
-          const id = crypto.randomUUID();
-          const opened =
-            native &&
-            (await new Promise((resolve) => {
-              const finish = (ok) => {
-                clearTimeout(timer);
-                native.removeEventListener("message", reply);
-                resolve(ok);
-              };
-              const reply = ({ data }) => {
-                if (data?.kind === "pe.pane-opened" && data.id === id) finish(data.opened === true);
-              };
-              const timer = setTimeout(() => finish(false), 22000);
-              native.addEventListener("message", reply);
-              try {
-                native.postMessage({
-                  kind: "pe.pane-open",
-                  id,
-                  key,
-                  href: outcome.destination.href,
-                });
-              } catch {
-                finish(false);
-              }
-            }));
-          if (!opened) throw Error("The Revit pane could not open this destination.");
-        } else if (window.parent !== window && typeof outcome.ticket === "string") {
-          const ticket = outcome.ticket;
-          const opened = await new Promise((resolve) => {
-            const finish = (ok) => {
-              clearTimeout(timer);
-              window.removeEventListener("message", reply);
-              resolve(ok);
-            };
-            const reply = ({ source, data }) => {
-              if (
-                source === window.parent &&
-                data?.pe === "page" &&
-                data.kind === "opened" &&
-                data.ticket === ticket
-              )
-                finish(data.opened === true);
-            };
-            const timer = setTimeout(() => finish(false), 22000);
-            window.addEventListener("message", reply);
-            window.parent.postMessage({ pe: "page", kind: "open", ticket }, location.origin);
-          });
-          if (!opened) throw Error("The Page viewer could not open this destination.");
-        } else {
-          throw Error("The Page viewer could not open this destination.");
-        }
+        if (nativeSurface === "revit-strip" && window.top === window)
+          window.chrome?.webview?.postMessage({ kind: "pe.pane-open", href: outcome.href });
+        else if (window.parent !== window)
+          window.parent.postMessage(
+            { pe: "page", kind: "show-place", place: outcome.place.id, revision: outcome.revision },
+            location.origin,
+          );
       }
       return { state: "succeeded", result: outcome };
     }

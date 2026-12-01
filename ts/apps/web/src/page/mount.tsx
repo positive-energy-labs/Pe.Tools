@@ -1,10 +1,10 @@
-import { pageAddress } from "@pe/agent-contracts";
+import { pageAddress, shellBasisSchema } from "@pe/agent-contracts";
 import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
 import { useEffect, useRef, useState } from "react";
 import { nameOf } from "@pe/web-kernel/route/typed-route";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import type { PageContext } from "./route";
-import { navigatePage, pageOpenHref } from "./open";
+import { useShellNavigation } from "#/shell/places-navigation";
 
 /**
  * What a framed Page posts to the app (ADR 0062, the Page frame contract). A closed union: a later
@@ -44,7 +44,9 @@ export function PageFrame({
   fragment: string;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const generation = useRef(0);
+  const navigation = useShellNavigation();
+  const showPlace = useRef(navigation?.showPlace);
+  showPlace.current = navigation?.showPlace;
   const [refusal, setRefusal] = useState<PageFrameMessage | null>(null);
   const { surface } = useSurfaceHost();
   const src = runtimeFrameUrl(pageAddress(slug, target, query, fragment));
@@ -58,22 +60,9 @@ export function PageFrame({
     const hear = (event: MessageEvent) => {
       if (!viewer || !source || event.source !== source || !current()) return;
       const { data } = event;
-      if (data?.pe === "page" && data.kind === "open" && typeof data.ticket === "string") {
-        const ticket = data.ticket;
-        const openedFrom = generation.current;
-        const sameDocument = () => current() && generation.current === openedFrom;
-        const reply = (opened: boolean) =>
-          source.postMessage({ pe: "page", kind: "opened", ticket, opened }, "*");
-        void pageOpenHref(slug, target, ticket).then(
-          (href) => {
-            if (!sameDocument()) return;
-            reply(true);
-            navigatePage(href);
-          },
-          () => {
-            if (sameDocument()) reply(false);
-          },
-        );
+      if (data?.pe === "page" && data.kind === "show-place" && typeof data.place === "string") {
+        const revision = shellBasisSchema.safeParse(data.revision);
+        if (revision.success) void showPlace.current?.(data.place, revision.data, current);
       }
       if (isFrameMessage(event.data)) setRefusal(event.data);
       if (
@@ -111,7 +100,6 @@ export function PageFrame({
       <iframe
         key={src}
         ref={frame}
-        onLoad={() => generation.current++}
         className="size-full flex-1 border-0"
         title={`Page ${slug}`}
         // The host serves the Page sandboxed; the frame keeps it so across the Page's own

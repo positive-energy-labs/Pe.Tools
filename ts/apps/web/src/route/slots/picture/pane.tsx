@@ -156,16 +156,13 @@ function KernelPicture({
       ),
     [selected], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const setPage = (
-    next: Partial<PicturePage>,
-    move?: { readonly history?: "push" | "replace" },
-  ) => {
+  const setPage = (next: Partial<PicturePage>) => {
     const { selected: picked, issue, ...pose } = next;
     if (picked !== undefined || issue !== undefined) {
       const id = picked ?? issue ?? "";
       draw.selection.set(id ? [{ kind: "focus", id }] : []);
     }
-    draw.page.pose(pose, move?.history === "replace" ? "gesture" : "named");
+    draw.page.pose(pose);
   };
 
   // The scope's SubjectRefs are the capture's focus. An ElementId exists only through the pane's element

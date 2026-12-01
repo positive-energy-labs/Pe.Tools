@@ -144,7 +144,7 @@ export function RecordedPoints({
     search.delete("at");
     search.delete("atInstance");
     search.delete("compare");
-    address.write(search, "push");
+    address.view(search);
   };
   const rows = listOf(reading ?? { state: "absent" }, (value) =>
     value.points.flatMap((point) => {
@@ -213,7 +213,7 @@ export function RecordedPoints({
               const search = address.read();
               if (compare) search.delete("compare");
               else search.set("compare", "now");
-              address.write(search, "push");
+              address.view(search);
             }}
           >
             Compare to now

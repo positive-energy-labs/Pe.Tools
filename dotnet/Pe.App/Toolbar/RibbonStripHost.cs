@@ -227,41 +227,20 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             return;
         }
         if (message["kind"] is not JValue { Value: "pe.pane-open" } ||
-            message["id"] is not JValue { Value: string id } || !Guid.TryParse(id, out _)) return;
+            message["href"] is not JValue { Value: string href } ||
+            this._destination is not { } source ||
+            ToolbarPageNavigation.SameOrigin(source, href) is not { } destination ||
+            this._owner.Opening is not { } opening) return;
         var version = page.NavigationVersion;
-        bool Current() => this._page == page && page.NavigationVersion == version && page.IsCurrentPage(core.Source);
-        var opened = false;
         try {
-            if (message["key"] is JValue { Value: string key } &&
-                (key.StartsWith("page:", StringComparison.Ordinal) ||
-                 (key.StartsWith("route:", StringComparison.Ordinal) && key.EndsWith(".open", StringComparison.Ordinal))) &&
-                message["href"] is JValue { Value: string href } &&
-                this._destination is { } source && CapabilityCatalogClient.SameOrigin(source, href) is { } destination &&
-                this._owner.Opening is { } opening) {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                // Re-admit only reads that resolve Page/tool destinations. The renderer cannot supply a route or target
-                // outside that exact host answer. An unscoped answer is re-admitted without a document.
-                var scoped = ToolbarPageNavigation.IsCanonicalPage(destination)
-                    ? ToolbarPageNavigation.PageDocument(destination) is not null : destination.Query.Length != 0;
-                var target = scoped ? opening.Target : new CapabilityTarget(opening.Target.Session, null, null);
-                var outcome = await CapabilityCatalogClient.ActAsync(key, target, timeout.Token, surface: "revit-strip");
-                if (outcome is { Kind: "opened", Destination.Href: var admitted } &&
-                    admitted == href && CapabilityCatalogClient.SameOrigin(outcome.Host, href) == destination) {
-                    var mount = await PaletteThreading.RunRevitAsync(() =>
-                        !timeout.IsCancellationRequested && Current() && this._owner.IsContentTarget(opening.Target) &&
-                        CapabilityTarget.Capture(opening.App) == opening.Target
-                            ? this._owner.Pane.Show(opening.App, destination)
-                            : Task.FromResult(false), timeout.Token);
-                    opened = mount is not null && await mount;
-                }
-            }
+            await PaletteThreading.RunRevitAsync(() => {
+                if (this._page != page || page.NavigationVersion != version || !page.IsCurrentPage(core.Source))
+                    return false;
+                this._owner.Pane.Show(opening.App, destination);
+                return true;
+            }, CancellationToken.None);
         } catch (Exception error) {
             Log.Debug(error, "Could not open the Revit pane from the toolbar");
-        }
-        try {
-            if (Current()) core.PostWebMessageAsJson(JsonConvert.SerializeObject(new { kind = "pe.pane-opened", id, opened }));
-        } catch (Exception error) {
-            Log.Debug(error, "Could not confirm the Revit pane open to the toolbar");
         }
     }
 

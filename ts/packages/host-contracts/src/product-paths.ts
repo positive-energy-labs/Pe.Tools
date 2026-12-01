@@ -254,7 +254,7 @@ function projectHomePaths(base: string, segments: readonly string[]): string[] {
 }
 
 /**
- * THE project-home rule (ADR 0063), the one owner every caller goes through: the picker before
+ * THE project-home rule (ADR 0064), the one owner every caller goes through: the picker before
  * the native pointer write, every read resolver, the settings write door and the settings
  * identity. The pointer is the only source of truth, and it is untrusted model data:
  * - it is a relative path of stable segments under the shared drive root (the firm home's grandparent);

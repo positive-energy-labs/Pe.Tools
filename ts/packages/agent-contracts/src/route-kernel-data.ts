@@ -18,7 +18,6 @@ const refs = z.array(ref);
 // recursively expand Zod's JSON union through every generic route field during emit.
 const initial: z.ZodType<unknown> = z.json();
 const policy = {
-  url: z.enum(["push", "replace"]).or(z.literal(false)),
   share: z.boolean(),
   agent: z.enum(["read", "set", "none"]),
 };

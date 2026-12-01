@@ -56,7 +56,12 @@ test.each(["fixture", "unknown", "refused"])("FC-23 coverage reason: %s", async 
       fixture: kind === "fixture" ? "scene" : null,
       target: { kind: "document", key: fixtureDocumentKey("fixture/clinic") },
       work: { address: null },
-      address: withTestHistory({ read: () => params, write() {}, subscribe: () => () => {} }),
+      address: withTestHistory({
+        read: () => params,
+        patch() {},
+        view() {},
+        subscribe: () => () => {},
+      }),
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

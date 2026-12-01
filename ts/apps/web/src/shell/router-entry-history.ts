@@ -1,4 +1,3 @@
-import type { AdmissionEntry } from "./admission";
 import {
   createBrowserHistory,
   createHistory,
@@ -10,12 +9,8 @@ import {
 type EntryToken = Readonly<{
   id: string;
   claimed: true;
-  admission?: AdmissionEntry;
 }>;
 type EntryState = HistoryLocation["state"] & { peRouterEntry?: EntryToken };
-export type EntryHistory = RouterHistory & {
-  recordAdmission?(entry: AdmissionEntry): void;
-};
 type EntryEvent = Readonly<{
   kind: "reach" | "PUSH" | "REPLACE" | "BACK" | "FORWARD" | "GO" | "reject";
   href: string;
@@ -33,7 +28,6 @@ export function reachedRouterEntry(state: EntryState): EntryToken | null {
   return state.peRouterEntry ?? null;
 }
 
-// Field provenance is admission's (`AdmissionEntry.own`); the token carries identity only.
 const mint = (): EntryToken => ({
   id: globalThis.crypto.getRandomValues(new Uint32Array(4)).join("-"),
   claimed: true,
@@ -58,7 +52,7 @@ function claim(location: HistoryLocation): EntryToken {
 export function createRouterEntryHistory(
   win: Window = window,
   trace?: (event: EntryEvent) => void,
-): EntryHistory {
+): RouterHistory {
   const native = win.history;
   const readNativeState = (): EntryState | null => native.state;
   const previousState = readNativeState();
@@ -176,20 +170,7 @@ export function createRouterEntryHistory(
   win.addEventListener("popstate", pop);
   win.addEventListener("beforeunload", beforeUnload);
   emit("reach");
-  return Object.assign(history, {
-    recordAdmission(entry: AdmissionEntry) {
-      const token = routerEntryToken(current.state);
-      if (
-        entry === token.admission ||
-        entry.token !== token.id ||
-        readNativeState()?.peRouterEntry?.id !== entry.token
-      )
-        return;
-      const updated = { ...token, admission: entry };
-      native.replaceState(nativeState(current, updated), "");
-      publish(current, updated);
-    },
-  });
+  return history;
 }
 
 export function createMemoryEntryHistory(

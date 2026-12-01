@@ -28,19 +28,17 @@ const ductLossAddress = {
   path: "/duct-loss",
   title: "Duct Loss",
   fields: {
-    shape: field(z.enum(["round", "rect"]).default("round"), { url: "push", agent: "set" }),
+    shape: field(z.enum(["round", "rect"]).default("round"), { agent: "set" }),
     // Typed inputs: each keystroke tweaks the place, so they replace.
-    a: field(z.number().default(12), { url: "replace", agent: "set" }),
-    b: field(z.number().default(8), { url: "replace", agent: "set" }),
-    cfm: field(z.number().default(1000), { url: "replace", agent: "set" }),
-    length: field(z.number().default(100), { url: "replace", agent: "set" }),
+    a: field(z.number().default(12), { agent: "set" }),
+    b: field(z.number().default(8), { agent: "set" }),
+    cfm: field(z.number().default(1000), { agent: "set" }),
+    length: field(z.number().default(100), { agent: "set" }),
     roughness: field(z.number().default(GALVANIZED_STEEL_ROUGHNESS), {
-      url: "replace",
       agent: "set",
     }),
-    density: field(z.number().default(0.075), { url: "replace", agent: "set" }),
+    density: field(z.number().default(0.075), { agent: "set" }),
     face: field(z.enum(["commercial", "residential"]).default("commercial"), {
-      url: "push",
       agent: "set",
     }),
   },

@@ -11,7 +11,6 @@ import {
   pageLoadOf,
   PAGE_LOAD_HEADER,
   PAGE_LOAD_QUERY,
-  takePageOpen,
 } from "../src/control.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
 import { nativeViewHeader, nativeViews } from "../src/page-native-view.ts";
@@ -172,11 +171,7 @@ test("a stamped Revit iframe mints a view-bound load and its opaque acts need on
     }),
   );
   expect(sent).toEqual([expect.objectContaining({ surface: "revit-pane" })]);
-  const { ticket } = await response.json();
-  expect(takePageOpen(ticket, "page:@pages/other", target)).toBeUndefined();
-  expect(takePageOpen(ticket, "page:@pages/probe", null)).toBeUndefined();
-  expect(takePageOpen(ticket, "page:@pages/probe", target)).toBe("/settings");
-  expect(takePageOpen(ticket, "page:@pages/probe", target)).toBeUndefined();
+  expect((await response.json()).kind).toBe("opened");
 });
 
 test("every Page document is served sandboxed, so the browser gives it an opaque origin", async () => {

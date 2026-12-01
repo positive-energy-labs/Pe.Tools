@@ -13,6 +13,7 @@ import {
   documentRows,
   defaultCapabilityIcon,
   familiesRouteState,
+  placeSchema,
   type CapabilityCatalog,
 } from "@pe/agent-contracts";
 import {
@@ -49,6 +50,10 @@ import {
   retireContext,
 } from "../../src/control.ts";
 import { Refused } from "@pe/host-internal/refused";
+import { memoryLanding } from "@pe/runtime";
+import { servePeRoute } from "@pe/mcps/product-catalog";
+import { createPeRoutes } from "../../src/pe-routes.ts";
+import { createShellState } from "../../src/shell-state.ts";
 
 const ops = hostOpCatalog.filter((op) =>
   [
@@ -1369,10 +1374,69 @@ test("Pea dispatches roster and sheet through the registered read door without a
   });
 });
 
+test("route:duct-systems.set opens and patches a Place without a mounted view", async () => {
+  fakeRuntimeHost("http://127.0.0.1:9");
+  const opens: unknown[] = [];
+  const sets: unknown[] = [];
+  const shell = createShellState({
+    incarnation: 1,
+    initial: { places: { places: [] }, lineage: {}, selected: null, delivered: {}, seen: {} },
+    persist: () => {},
+  });
+  const app = createPeRoutes({
+    shell,
+    registrations: [],
+    store: {
+      ...memoryLanding(),
+      getState: async () => null,
+      moveState: async () => false,
+      setState: async () => {},
+    },
+  });
+  vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const request = new Request(input, init);
+    const { pathname } = new URL(request.url);
+    if (pathname === "/pe/capabilities") return Response.json(catalog());
+    if (pathname === "/pe/route-view/duct-systems/open") opens.push(await request.clone().json());
+    else if (pathname === "/pe/route-view/duct-systems/set")
+      sets.push(await request.clone().json());
+    else throw Error(`unexpected ${request.method} ${pathname}`);
+    return servePeRoute(request, app.fetch);
+  });
+  const setView = (input: object) =>
+    run(peDo, { key: "route:duct-systems.set", input, timeoutSeconds: 30 });
+
+  const subject = { contextRadiusFt: "15" };
+  const opened = await setView(subject);
+  expect(opened).toMatchObject({ ok: true, result: { place: { fields: subject } } });
+  expect(opens).toEqual([{ thread: "t1", subject }]);
+  expect(sets).toEqual([]);
+  const { id } = placeSchema.parse((opened as { result: { place: unknown } }).result.place);
+  expect(shell.place(id)).toMatchObject({ route: "duct-systems", fields: subject });
+
+  const patch = { contextRadiusFt: "40" };
+  expect(await setView({ place: id, ...patch })).toMatchObject({
+    ok: true,
+    result: { place: { id, fields: patch } },
+  });
+  expect(sets).toEqual([{ thread: "t1", place: id, patch }]);
+  expect(opens).toHaveLength(1);
+  expect(shell.place(id)?.fields).toEqual(patch);
+
+  expect(await setView({ facing: "tutorial" })).toMatchObject({
+    ok: true,
+    result: { place: { id, fields: patch } },
+  });
+  expect(opens[1]).toEqual({ thread: "t1", facing: "tutorial" });
+  expect(await setView({ facing: "tutorial", place: id })).toMatchObject({ ok: false });
+  expect(opens).toHaveLength(2);
+  expect(sets).toHaveLength(1);
+});
+
 test("person-only admin routes expose no Page fields in builtin or admitted capability discovery", () => {
   for (const admitted of [
     [],
-    ["ops"].map((key) => ({ key, name: key, address: `/${key}`, fields: {} })),
+    ["bind", "ops"].map((key) => ({ key, name: key, address: `/${key}`, fields: {} })),
   ]) {
     const rows = buildCapabilities({
       ops: [],
@@ -1385,10 +1449,10 @@ test("person-only admin routes expose no Page fields in builtin or admitted capa
           return { key: data.key, title: data.name, address: data.address, fields: data.fields };
         }),
     });
-    for (const key of ["ops"]) {
+    for (const key of ["bind", "ops"]) {
       expect(rows.filter((row) => row.key.startsWith(`route:${key}.`))).toEqual([]);
     }
-    expect(rows.some((row) => row.key === "route:duct-systems.view.edit")).toBe(true);
+    expect(rows.some((row) => row.key === "route:duct-systems.set")).toBe(true);
   }
 });
 
@@ -1407,7 +1471,7 @@ test("an admitted route's view rows project keys from its agent policy, never th
   });
   const view = rows.find((row) => row.key === "route:fans.view")!;
   expect(view.description).toContain("its keys (fan, viewport; settable: fan)");
-  const set = rows.find((row) => row.key === "route:fans.view.edit")!;
+  const set = rows.find((row) => row.key === "route:fans.set")!;
   expect(set.input).toMatchObject({
     properties: { fan: { type: "string", description: "Encoded page field" } },
   });

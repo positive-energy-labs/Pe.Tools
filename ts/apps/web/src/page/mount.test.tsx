@@ -4,16 +4,11 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { PageFrame, type PageFrameMessage } from "./mount";
-import { navigatePage } from "./open";
-import { peClient } from "#/host/pe-client";
 
+const navigation = vi.hoisted(() => ({ showPlace: vi.fn() }));
+vi.mock("#/shell/places-navigation", () => ({ useShellNavigation: () => navigation }));
 const host = vi.hoisted(() => ({ surface: "web" }));
 vi.mock("#/navigation/surface-host", () => ({ useSurfaceHost: () => host }));
-
-vi.mock("./open", async (original) => ({
-  ...(await original<typeof import("./open")>()),
-  navigatePage: vi.fn(),
-}));
 
 afterEach(() => {
   cleanup();
@@ -86,39 +81,23 @@ test("a framed Page's refusal shows as an alert; another window's message does n
   expect(alert.dataset.refusalCode).toBe("stale-fence");
 });
 
-test("only the current frame can open the Host-admitted destination", async () => {
-  const pending = Promise.withResolvers<{ href: string }>();
-  const call = vi.spyOn(peClient, "call").mockReturnValueOnce(pending.promise);
+test("only the current frame can ask the owner to show a Place", () => {
   const props = { slug: "report", query: {}, fragment: "" };
   const { rerender } = render(<PageFrame {...props} target="chadds" />);
   const frame = screen.getByTitle("Page report") as HTMLIFrameElement;
-  const open = { pe: "page", kind: "open", ticket: "ticket", href: "/untrusted" };
-  post(window, open);
-  expect(call).not.toHaveBeenCalled();
-  post(frame.contentWindow, open);
-  expect(call).toHaveBeenCalledWith("page.open", {
-    body: { slug: "report", target: "chadds", ticket: "ticket" },
-  });
-  rerender(<PageFrame {...props} target="snowdon" />);
-  await act(async () => pending.resolve({ href: "/settings" }));
-  expect(navigatePage).not.toHaveBeenCalled();
-  call.mockResolvedValueOnce({ href: "/settings" });
-  await act(async () =>
-    post((screen.getByTitle("Page report") as HTMLIFrameElement).contentWindow, open),
+  const revision = { incarnation: 1, epoch: 0, rev: 1 };
+  const message = { pe: "page", kind: "show-place", place: "place-id", revision };
+  post(window, message);
+  post(frame.contentWindow, { ...message, revision: "invalid" });
+  expect(navigation.showPlace).not.toHaveBeenCalled();
+  post(frame.contentWindow, message);
+  expect(navigation.showPlace).toHaveBeenCalledExactlyOnceWith(
+    "place-id",
+    revision,
+    expect.any(Function),
   );
-  expect(navigatePage).toHaveBeenCalledWith(new URL("/settings", location.href).href);
-});
-
-test("an in-frame load invalidates an outstanding Open reply", async () => {
-  const pending = Promise.withResolvers<{ href: string }>();
-  const call = vi.spyOn(peClient, "call").mockReturnValueOnce(pending.promise);
-  render(<PageFrame slug="report" target="chadds" query={{}} fragment="" />);
-  const frame = screen.getByTitle("Page report") as HTMLIFrameElement;
-  const source = frame.contentWindow;
-  post(source, { pe: "page", kind: "open", ticket: "ticket" });
-  expect(call).toHaveBeenCalledOnce();
-  act(() => frame.dispatchEvent(new Event("load")));
-  expect(frame.contentWindow).toBe(source);
-  await act(async () => pending.resolve({ href: "/settings" }));
-  expect(navigatePage).not.toHaveBeenCalled();
+  const current = navigation.showPlace.mock.calls[0]![2];
+  expect(current()).toBe(true);
+  rerender(<PageFrame {...props} target="snowdon" />);
+  expect(current()).toBe(false);
 });

@@ -87,9 +87,9 @@ test("Rooms: choose one of two plans of one name, stage a field and submit the s
     ).toBe("Choose a plan");
     choose(FLOOR);
     await j.ready();
-    // The plan is in the address by its UniqueId, in one history entry.
+    // The plan is saved by its UniqueId in one field patch.
     expect(j.search().get("view")).toContain(FLOOR);
-    expect(j.writes.filter((write) => write.search.includes(FLOOR.slice(0, 8)))).toHaveLength(1);
+    expect(j.patches.filter(({ view }) => view === JSON.stringify(FLOOR))).toHaveLength(1);
     expect(j.nativeCalls).toContainEqual({ key: "rooms.snapshot", input: { view: FLOOR } });
     // Locked and stale are two facts of one room.
     expect((await screen.findByRole("option", { name: /^Room Office/ })).textContent).toContain(
@@ -161,12 +161,13 @@ test("Rooms: choose one of two plans of one name, stage a field and submit the s
   }
 });
 
-test("Rooms: a link to a plan that left the document drops it and returns to an explicit choice", async () => {
+test("Rooms: a link to a plan that left the document holds its bytes and offers a new choice", async () => {
   const { native } = model();
   const j = await journey("rooms", native, new URLSearchParams({ view: JSON.stringify(GONE) }));
   try {
     render(<Screen mount={j.mount} />);
-    await waitFor(() => expect(j.search().has("view")).toBe(false));
+    await waitFor(() => expect(j.mount.targetFieldsPending()).toBe(false));
+    expect(j.search().get("view")).toBe(JSON.stringify(GONE));
     expect(j.nativeCalls.some(({ key }) => key === "rooms.snapshot")).toBe(false);
     expect(plan()).toHaveProperty("value", "");
     // The same document still lists its plans, and choosing one recovers.

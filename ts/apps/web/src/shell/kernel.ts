@@ -1,6 +1,5 @@
 import {
   documentKeySchema,
-  documentLineageEventSchema,
   placesFileSchema,
   locateInventoryDocument,
   resolveInventoryDocument,
@@ -9,9 +8,8 @@ import {
   type ShellCut,
   type PlaceAct,
   type PlaceCommit,
-  type ThreadTab,
+  type Place,
   type DocumentKey,
-  type ShellAct,
   type ExecutionTarget,
   type TargetInventory,
   type TargetResolution,
@@ -20,10 +18,8 @@ import { applyShellTransfer } from "@pe/runtime/resource-stream";
 import { compareBasis } from "@pe/runtime/basis";
 import { z } from "zod";
 import type { AdmissionPort } from "./admission-port";
-import { createAdmissionPlaceStore } from "./admission-store";
 import { freezePage } from "./freeze-page";
 import type { useRouteViewBridge } from "#/route/view-bridge";
-import { refuse } from "#/route/refusal";
 
 type SlotKind = "pane-body" | "picture" | "sheet" | "overlay";
 export type ShellSlot<T = unknown> = Readonly<{ kind: SlotKind; body: T }>;
@@ -42,7 +38,6 @@ export type PlacePublication = Parameters<typeof useRouteViewBridge>[0] & {
 type NativeBasis = Readonly<{ cut: ShellCut | null; fresh: boolean }>;
 const inventoryKeys = z.object({
   documents: z.array(z.object({ key: documentKeySchema })),
-  saveAs: z.array(documentLineageEventSchema).optional(),
 });
 type TargetInput = Readonly<{
   needs?: "session" | "project" | "family" | "document";
@@ -69,7 +64,7 @@ function resolveTarget({ needs, seed, key, inventory }: TargetInput): TargetReso
 }
 
 export type ShellFrame = Readonly<{
-  places: readonly ThreadTab[];
+  places: readonly Place[];
   ready: boolean;
   error: string | null;
   cut: ShellCut | null;
@@ -96,7 +91,7 @@ export interface RootHandle {
   actPlace(act: PlaceAct): Promise<PlaceCommit | Extract<ShellActResult, { kind: "refused" }>>;
   attach(
     key: string,
-    port: Pick<AdmissionPort, "entry" | "current"> & { localHistory?: object },
+    port: Pick<AdmissionPort, "entry" | "current">,
     place: () => string | null,
   ): RouteHandle;
   retire(route: RouteHandle): void;
@@ -108,7 +103,8 @@ export interface RootHandle {
 
 export function createShellKernel(options: {
   sendPlace(act: PlaceAct): Promise<ShellActResult>;
-  saveFields?(act: Extract<ShellAct, { kind: "write-fields" }>): Promise<ShellActResult>;
+  /** A fixture shell admits Work on the document its route admitted, outside the host roster. */
+  fixtureDocuments?: boolean;
 }) {
   const listeners = new Set<() => void>();
   const views = new WeakMap<VersionedFrameView, ShellFrame>();
@@ -122,7 +118,7 @@ export function createShellKernel(options: {
   };
   let host: NativeBasis = { cut: null, fresh: false };
   let admissionBasis = {};
-  let places: readonly ThreadTab[] = Object.freeze([]);
+  let places: readonly Place[] = Object.freeze([]);
   let documents = new Set<DocumentKey>();
   let focus: string | null = null;
   let ready = false;
@@ -131,17 +127,6 @@ export function createShellKernel(options: {
   let version = 0;
   let entry: Readonly<{ id: string }> = Object.freeze({ id: "" });
 
-  const lineage = () => {
-    const frame = host.cut?.Inventory.outcome;
-    return frame?.kind === "success"
-      ? (inventoryKeys.safeParse(frame.value).data?.saveAs ?? [])
-      : [];
-  };
-  const parkStore = createAdmissionPlaceStore(
-    () => (host.fresh ? host.cut : null),
-    options.saveFields,
-    lineage,
-  );
   function publish() {
     const next = Object.freeze<VersionedFrameView>({ version: ++version, [frameVersion]: true });
     current = next;
@@ -181,7 +166,6 @@ export function createShellKernel(options: {
       publish();
     },
     offer(cut, fresh) {
-      const priorLineage = lineage().length;
       const previous = host;
       if (fresh && cut) {
         const newer =
@@ -233,7 +217,6 @@ export function createShellKernel(options: {
         host.fresh && inventory?.kind === "success"
           ? inventoryKeys.safeParse(inventory.value).data
           : undefined;
-      if (host.fresh) parkStore.rekeyPending(lineage().slice(priorLineage));
       documents = new Set(observed?.documents.map(({ key }) => key));
       const outcome = host.cut?.Places.outcome;
       const parsed = outcome?.kind === "success" ? placesFileSchema.safeParse(outcome.value) : null;
@@ -246,7 +229,6 @@ export function createShellKernel(options: {
             ? "Host Places do not decode."
             : null;
       publish();
-      void parkStore.flushFields();
     },
     focus(id) {
       if (focus === id) return;
@@ -260,7 +242,6 @@ export function createShellKernel(options: {
       return result;
     },
     attach(key, port, place) {
-      const { localHistory } = port;
       const tickets = new WeakMap<
         RouteInvocation,
         { reached: typeof entry; entry: string; basis: object }
@@ -279,17 +260,12 @@ export function createShellKernel(options: {
           const id = place();
           return active() &&
             id &&
-            (documents.has(document) ||
-              (!options.saveFields && parkStore.target(key, localHistory) === document))
+            // A fixture's documents are its own: no host roster names them.
+            (documents.has(document) || options.fixtureDocuments === true)
             ? Object.freeze({ place: id, document })
             : null;
         },
         place,
-        projectPin: (history, raw) =>
-          active() ? parkStore.pin(key, history, raw, localHistory) : null,
-        arrive: (input) => (active() ? parkStore.arrive(key, input, localHistory) : undefined),
-        fit: (read, fitted) =>
-          active() ? parkStore.fit(key, read, fitted, localHistory) : undefined,
         invocation() {
           if (!active()) return null;
           const token: RouteInvocation = Object.freeze({ [invocation]: true });
@@ -308,10 +284,6 @@ export function createShellKernel(options: {
         publish(view) {
           if (!active() || view.route !== key) return;
           const current = route.capture();
-          const apply: PlacePublication["apply"] = (patch) =>
-            current()
-              ? view.apply(patch)
-              : { ok: false, refusal: refuse("not-ready", "The Place or its basis changed") };
           const owned = Object.freeze({
             ...view,
             page: freezePage(view.page),
@@ -323,7 +295,6 @@ export function createShellKernel(options: {
                 if (current()) verb.open();
               },
             })),
-            apply,
           });
           routeViews.set(route, { id, view: owned, current: active });
           publishRoutes();

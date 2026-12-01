@@ -1,26 +1,23 @@
 import {
-  canonicalPlace,
-  placeCarry,
+  documentKeySchema,
+  openerOf,
+  placeBinding,
+  placeLink,
+  placeSearch,
   routeAddress,
   routeAt,
   routeOf,
   routeViewOpenedSchema,
-  pageFilePath,
-  pageFileTarget,
-  pageOpenUrl,
-  pageSlugOf,
-  oneName,
-  type RouteFacing,
   THREAD_TABS_MAX,
-  withoutWindowKeys,
+  windowKeys,
   nameOf,
   type Carry,
   type LinkPage,
+  type Place,
   type PlaceAct,
-  type PlaceCommit,
+  type RouteFacing,
   type RouteKey,
   type RouteViewOpenIntent,
-  type ThreadTab,
 } from "@pe/agent-contracts";
 import { compareBasis, type Basis } from "@pe/runtime/basis";
 import {
@@ -29,6 +26,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
@@ -38,24 +36,25 @@ import { useRouter, useRouterState } from "@tanstack/react-router";
 import { z } from "zod";
 import { focusQuiet } from "@pe/kit/lib/utils";
 import { subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
-import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { useEnvironmentAccess } from "#/host/environment-state";
 import { usePageOpening } from "#/page/opening";
 import { peClient } from "#/host/pe-client";
-import { useHostEvents } from "#/host/resource-stream";
+import { READING_DEADLINE_MS, useHostEvents } from "#/host/resource-stream";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { publicRoutes } from "#/route/route-discovery";
 import { parseTarget } from "#/route/target-codec";
 import { addressHref } from "#/route/address-transport";
-import { commitAddress, rawQuery, restorableTabSearch, restorePageSearch } from "#/route/url";
+import { commitAddress, rawQuery } from "#/route/url";
 import { useRouteViewBridge } from "#/route/view-bridge";
 import type { ClosedWork, Resumed } from "#/workbench/thread-work";
 import type { createShellKernel, RootHandle, PlacePublication, ShellFrame } from "./kernel";
 import { useKernel, useKernelRouteTarget } from "./kernel-scope";
 import { appAtomRegistry } from "./owner";
-import { admittedHref, admittedRouterAddress } from "./typed-address";
+import { withView, type AdmittedAddressPort, type FieldPatch } from "./typed-address";
 
 const threadIds = z.object({ directory: z.array(z.object({ id: z.string() })) });
+/** The host's Save As journal: a patch names how many of its entries the window had seen. */
+const saveAsJournal = z.object({ saveAs: z.array(z.unknown()).default([]) });
 
 function knowsThread(frame: ShellFrame | undefined, thread: string) {
   const threads = frame?.cut?.Threads.outcome;
@@ -65,41 +64,8 @@ function knowsThread(frame: ShellFrame | undefined, thread: string) {
   );
 }
 
-export const saveHostFields: NonNullable<Parameters<typeof createShellKernel>[0]["saveFields"]> = (
-  body,
-) => peClient.call("places.put", { body });
-
 export const sendHostPlace: Parameters<typeof createShellKernel>[0]["sendPlace"] = (body) =>
   peClient.call("places.put", { body });
-
-/** The Place an untagged entry on `pathname` is restored from: the focused one, else the last. */
-function remembered(snapshot: ShellFrame, pathname: string) {
-  const matches = snapshot.places.filter(
-    (tab) => new URL(tab.link, "http://tab.invalid").pathname === pathname,
-  );
-  return matches.find(({ id }) => id === snapshot.focus) ?? matches.at(-1);
-}
-const memoryOf = (tab: ThreadTab | undefined) => (tab ? params(tab.link) : undefined);
-
-/** Restore only an unclaimed entry, before device and tool admission. */
-export function RestoreShellPage() {
-  const { snapshot } = useKernel();
-  const router = useRouter();
-  const at = useRouterState({ select: (state) => state.location });
-  const raw = rawQuery(router);
-  const memory =
-    "__pePageMove" in at.state || "__peRouteTab" in at.state
-      ? undefined
-      : restorableTabSearch(at.pathname, raw, memoryOf(remembered(snapshot, at.pathname)));
-  const missing = Object.entries(memory ?? {}).filter(([key]) => !raw.has(key));
-  useEffect(() => {
-    if (!missing.length) return;
-    const query = rawQuery(router);
-    for (const [key, value] of missing) query.set(key, String(value));
-    void commitAddress(router, at.pathname, query, { replace: true, ignoreBlocker: true });
-  }, [missing.length > 0, at.href]);
-  return null;
-}
 
 const NavigationContext = createContext<ReturnType<typeof useNavigationInput> | null>(null);
 export function ShellNavigation({ children }: { children: ReactNode }) {
@@ -141,6 +107,7 @@ export function restorePlaceFocus(root: RootHandle) {
 }
 
 const PLACE_LIMIT = `This machine keeps ${THREAD_TABS_MAX} Places; close one first.`;
+const CLOSED = "This Place was closed.";
 
 /**
  * What a navigation verb drew. It settles in the microtask checkpoint of the shell commit that
@@ -148,9 +115,13 @@ const PLACE_LIMIT = `This machine keeps ${THREAD_TABS_MAX} Places; close one fir
  */
 export type Landing =
   | { kind: "landed"; href: string; places?: Basis }
-  | { kind: "stayed"; reason: "refused" | "superseded" | "unchanged" | "failed"; message?: string };
+  | {
+      kind: "stayed";
+      reason: "refused" | "superseded" | "unchanged" | "failed" | "closed";
+      message?: string;
+    };
 
-/** A verb's outcome: the address and Place tag it draws, and the host receipt it must draw. */
+/** A verb's outcome: the address and Place it draws, and the commit the stream must cover. */
 type Outcome = { href?: string; tab?: string | null; places?: Basis };
 type Drawn = { href: string; tab: string | null; places: Basis | undefined };
 const reached = (outcome: Outcome, at: Drawn) =>
@@ -161,80 +132,49 @@ const reached = (outcome: Outcome, at: Drawn) =>
 /** The host refused a Places act. */
 class Refused extends Error {}
 
-/** Only registered shareable fields and an explicit target/work survive in a Place. */
-function place(route: RouteKey, search: Record<string, unknown>, local: boolean) {
-  const { page, carry } = routeAddress(route).read(search);
-  const link = routeAddress(route).link(page, { target: carry.target, work: carry.work });
-  // A `?fixture=` seed rides its fixture Place.
-  const seed = fixtureName(search);
-  return local && seed !== null
-    ? `${link}${link.includes("?") ? "&" : "?"}fixture=${encodeURIComponent(seed)}`
-    : link;
-}
-
-const params = (link: string) =>
-  Object.fromEntries(new URL(link, "http://tab.invalid").searchParams);
-
-// Registration is read live; retired Places remain evidence but cannot be selected.
-const canonical = (route: string, link: string) =>
-  canonicalPlace(route, link, publicRoutes.declaration(route)?.address);
-const admitted = (route: string) => publicRoutes.declaration(route) !== null;
-function unowned(route: string, raw: string, search: Record<string, unknown>, local: boolean) {
+/** The path a Place of `route` shows at. */
+function placePath(route: string) {
   const builtin = routeOf(route);
-  if (builtin && !admitted(route)) return place(builtin, search, local);
-  const query = withoutWindowKeys(new URLSearchParams(raw));
-  query.delete("thread");
-  const path = publicRoutes.declaration(route)?.address;
-  return path ? `${path}${query.size ? `?${query}` : ""}` : null;
+  return publicRoutes.declaration(route)?.address ?? (builtin ? routeAddress(builtin).path : null);
 }
 
-/** A matched Place keeps its Page and id and takes the resume's stable binding. */
-function rebased(tab: ThreadTab, url: string | null): string {
-  return url ? withTarget(tab.link, placeCarry(tab.route, url).target) : tab.link;
+/** A sendable link to Place `row` (Ctrl+L, Send's context): its route and stored fields only. */
+export function linkOf(row: Place) {
+  const path = placePath(row.route);
+  return path ? placeLink(path, row) : null;
 }
-
-function pin(query: URLSearchParams, target: string | null | undefined) {
-  if (target) query.set("target", target);
-  else query.delete("target");
-}
-
-function withTarget(link: string, target: string | null | undefined) {
-  const query = new URL(link, "http://tab.invalid");
-  pin(query.searchParams, target);
-  return `${query.pathname}${query.search}`;
-}
-
-/** Reuse only an exact target/work binding; a Page Place is also its Page (ADR 0062). */
-const bindingOf = (route: string, link: string) => {
-  const { target, work } = placeCarry(route, link);
-  const page = route === "page" ? routeAddress("page").read(params(link)).page.page : null;
-  return JSON.stringify([target ?? null, work ?? null, page]);
-};
 
 /** Reuse a Place only when it owns the same Work key. */
-function holdsWork(tab: ThreadTab, route: string, resumed: Resumed): boolean {
+function holdsWork(row: Place, route: string, resumed: Resumed): boolean {
   const key = resumed.key;
-  if (tab.route !== route || !key) return false;
-  const { target, work } = placeCarry(tab.route, tab.link);
-  if (key.binding === "workspace") return work === key.work;
-  return work === undefined && parseTarget(target) === key.target;
+  if (row.route !== route || !key) return false;
+  if (key.binding === "workspace") return row.work === key.work;
+  return row.work === null && parseTarget(row.document ?? undefined) === key.target;
 }
 
-/** The route a tab holds at `pathname`: any but Pea's own page. */
+/** The route a Place shows at `pathname`: any but Pea's own page. */
 const tabRouteAt = (pathname: string) => {
   if (pathname === routeAddress("chat").path) return null;
   const route = publicRoutes.byAddress(pathname)?.manifest.key ?? routeAt(pathname);
   return route === "chat" || route === "home" ? null : route;
 };
 
-const tabHistory = z.object({
-  __peRouteTab: z.object({ id: z.string(), route: z.string() }).optional(),
-  /** The explicit Pea open this Place answers; page-local, never in the URL or a Place link. */
-  __peViewOpenCommandId: z.string().optional(),
-});
-export const historyOf = (state: unknown) => tabHistory.safeParse(state).data ?? {};
+/** The Place an address shows: a window key, never one of a Place's fields. */
+export const placeOf = (search: string) => new URLSearchParams(search).get("place");
 
-/** The host's Places and this window's moves; the selected `?thread` rides along unchanged. */
+/** The keys an address keeps beside `?place=`: the window's, its conversation and its fixture. */
+const kept = new Set<string>([...windowKeys, "thread", "fixture"]);
+
+/** What the window shows on a Place route: the Place, or an opener the host has not answered. */
+type Shown = { kind: "none" } | { kind: "opening" } | { kind: "place"; id: string };
+
+/**
+ * The host's Places and this window's view of them (`PlaceStore.tla`). The host row is the one
+ * store of a Place's fields. The address names the shown Place (`?place=`) with the window's keys;
+ * it is never compared with the row and never saved. An address with fields is an opener: the host
+ * opens or finds the Place, and the entry is replaced by `?place=`. A live `?place=` wins over any
+ * fields. Back and Forward only change which Place is shown; a field change makes no entry.
+ */
 function useNavigationInput() {
   const shell = useKernel();
   const { root, snapshot, frame } = shell;
@@ -242,15 +182,6 @@ function useNavigationInput() {
   const [closedWork, setClosedWork] = useState<
     (ClosedWork & { thread: string; reason: string | null; place: string }) | null
   >(null);
-  const read = () => frame.read(frame.view())?.places ?? [];
-  // ADR 0062 rule 5: a Page opened with no target is recorded on the sole document it needs, or none.
-  const opening = usePageOpening();
-  const pageOpened = (link: string) => {
-    const at = routeAddress("page");
-    const read = at.read(params(link));
-    const target = read.carry.target ? undefined : opening(nameOf(read.page.page));
-    return target ? at.link(read.page, { ...read.carry, target }) : link;
-  };
   const focus = (id: string | null) => {
     root.focus(id);
     try {
@@ -260,41 +191,71 @@ function useNavigationInput() {
       /* The address remains authoritative. */
     }
   };
+  // ADR 0062 rule 5: a Page opened with no document is recorded on the sole one it needs, or none.
+  const pageOpening = usePageOpening();
   useSyncExternalStore(publicRoutes.subscribe, publicRoutes.revision, publicRoutes.revision);
+  useSubjects();
   const router = useRouter();
   const surface = useSurfaceHost().surface;
   const location = useRouterState({ select: (state) => state.location });
   const thread = location.search.thread ?? "";
   const route = tabRouteAt(location.pathname);
-  const carry = placeCarry(route ?? "chat", `${location.pathname}?${rawQuery(router)}`);
-  // The Place address names the document this window works on.
-  const targeted = useKernelRouteTarget(
-    { needs: "document" },
-    appAtomRegistry,
-    undefined,
-    carry.target ?? null,
-  );
-  useSubjects();
-  const memory = remembered(snapshot, location.pathname);
-  const explicit = new Set(new URLSearchParams(location.searchStr).keys());
-  const search =
-    restorePageSearch(
-      "__pePageMove" in location.state || "__peRouteTab" in location.state
-        ? undefined
-        : restorableTabSearch(location.pathname, rawQuery(router), memoryOf(memory)),
-      Object.fromEntries(Object.entries(location.search).filter(([key]) => explicit.has(key))),
-    ) ?? {};
-  // Admitted codecs consume raw history text; router JSON parsing is not their decoder.
-  const subject = subjectState(route ?? "", Object.fromEntries(rawQuery(router)));
-  const link =
-    subject.link ?? (route ? unowned(route, String(rawQuery(router)), search, !remote) : null);
   const { places: tabs, ready, error } = snapshot;
   const [failure, setFailure] = useState<string | null>(null);
-  const receipt = useRef<Extract<PlaceCommit, { kind: "place-saved" }> | null>(null);
-  const adopted = useRef<ThreadTab | null>(null);
-  const lastIntent = useRef(0);
   const fail = (error: unknown) =>
     setFailure(error instanceof Error ? error.message : String(error));
+
+  /** The window reads Places only from the stream; a host answer is "committed at" or "refused". */
+  const stream = () => {
+    const latest = frame.read(frame.view());
+    return { rows: latest?.places ?? [], basis: latest?.cut?.Places.basis };
+  };
+  const rowOf = (id: string) => stream().rows.find((row) => row.id === id) ?? null;
+  /** Settles once the stream's Places basis reaches `basis`. */
+  const streamReaches = (basis: Basis, signal?: AbortSignal) =>
+    new Promise<void>((resolve) => {
+      const covered = () => {
+        const at = stream().basis;
+        return at !== undefined && compareBasis(at, basis) >= 0;
+      };
+      if (covered()) return resolve();
+      const finish = () => {
+        stop();
+        signal?.removeEventListener("abort", finish);
+        resolve();
+      };
+      const stop = frame.subscribe(() => {
+        if (covered()) finish();
+      });
+      signal?.addEventListener("abort", finish, { once: true });
+    });
+  /** The Places basis the stream must reach before the next act: the last commit's. */
+  const floor = useRef<Basis | null>(null);
+  /** One act in flight, each built at its turn from the stream once it covers the last commit. */
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const serial = <T,>(turn: () => Promise<T>): Promise<T> => {
+    const next = queue.current.then(async () => {
+      if (floor.current) await streamReaches(floor.current);
+      return turn();
+    });
+    queue.current = next.catch(() => undefined);
+    return next;
+  };
+  /** How many Save Ases this window has seen: a patch is renamed only through later ones. A
+   *  failed Inventory reading forgets none it saw (else old renames would read as a move). */
+  const seenSaveAs = useRef(0);
+  const journal = () => {
+    const outcome = frame.read(frame.view())?.cut?.Inventory.outcome;
+    const seen =
+      outcome?.kind === "success"
+        ? saveAsJournal.safeParse(outcome.value).data?.saveAs.length
+        : undefined;
+    if (seen !== undefined) seenSaveAs.current = seen;
+    return seenSaveAs.current;
+  };
+  journal(); // every frame this window draws is one it saw
+  const lastIntent = useRef(0);
+  /** Send `act`. The host holds it through a Save As; a commit raises the floor to its bases. */
   const commit = async (act: PlaceAct) => {
     const attempt = ++lastIntent.current;
     const result = await root.actPlace(act);
@@ -304,111 +265,150 @@ function useNavigationInput() {
           ? result.error
           : result.reason === "place-limit"
             ? PLACE_LIMIT
-            : `Places update refused (${result.reason}).`,
+            : result.reason === "missing"
+              ? CLOSED
+              : result.reason === "moved"
+                ? "This Place moved to another document before your change was saved, so it was not saved."
+                : result.reason === "closed"
+                  ? "That document is not open."
+                  : `Places update refused (${result.reason}).`,
       );
+    floor.current = result.bases.Places;
     if (lastIntent.current === attempt) setFailure(null);
     return result;
   };
-  const put = async (
-    tabRoute: string,
-    tabLink: string,
-    prior?: ThreadTab,
-    mode: "reuse" | "duplicate" = "reuse",
-  ) => {
-    const checked = canonical(tabRoute, tabLink);
-    if (!checked.ok) throw Error(checked.error);
-    const at = new Date().toISOString();
-    const place = { id: crypto.randomUUID(), route: tabRoute, link: checked.link, at };
-    const result = await commit(
-      prior
-        ? { kind: "retarget-place", reads: {}, prior, link: checked.link, at }
-        : { kind: "enroll-place", reads: {}, place, mode },
-    );
-    if (result.kind !== "place-saved") throw Error("The host did not return the saved Place.");
-    receipt.current = result;
-    return result;
+  const now = () => new Date().toISOString();
+
+  /** A Page's opener with no document names the sole one it needs (ADR 0062 rule 5). */
+  const opening = (route: string, opener: ReturnType<typeof openerOf>) => {
+    if (route !== "page" || opener.document) return opener;
+    const page = routeAddress("page").read(opener.fields).page.page;
+    const sole = documentKeySchema.safeParse(pageOpening(nameOf(page)));
+    return sole.success ? { ...opener, document: sole.data } : opener;
   };
-  const tagged = historyOf(location.state).__peRouteTab;
-  const streamed = snapshot.cut?.Places.basis;
-  const acknowledged = receipt.current;
-  const unreached =
-    acknowledged && streamed && compareBasis(acknowledged.bases.Places, streamed) > 0
-      ? acknowledged.place
-      : undefined;
-  // A receipt can lead the stream. Use its row for this history tag until the stream catches up.
-  const taggedId = tagged?.route === route ? tagged?.id : undefined;
-  const matchesBinding = (tab: ThreadTab) =>
-    route && link && tab.route === route && bindingOf(route, tab.link) === bindingOf(route, link);
-  const current =
-    route && link
-      ? taggedId
-        ? taggedId === unreached?.id
-          ? unreached
-          : tabs.find((tab) => tab.id === taggedId)
-        : (tabs.find((tab) => tab.route === route && tab.link === link) ??
-          tabs.find((tab) => tab.id === snapshot.focus && matchesBinding(tab)) ??
-          tabs.find(matchesBinding))
-      : undefined;
-  // An untagged entry waits for its page to be restored from the Place remembered on its path,
-  // unless that Place already holds this entry's own link: then there is nothing to restore. The
-  // stream can show a row this window just enrolled before the history tag naming it is written.
-  const restoring =
-    !(current && current.id === memory?.id && current.link === link) &&
-    Object.keys(search).some((key) => !(key in location.search));
-  const priorForCurrent = () =>
-    current && adopted.current?.id === current.id ? adopted.current : current;
-  // The visible tool is a Place: record its current link and tag history with its id.
-  useEffect(() => {
-    if (!route || !link || restoring || !ready || !canonical(route, link).ok) return;
-    if (taggedId && !current) return; // Another window closed this saved Place.
-    let reached = true;
-    void (async () => {
-      const prior = priorForCurrent();
-      const shown = current?.link === link ? current : prior;
-      const row = shown?.link === link ? shown : (await put(route, link, prior)).place;
-      if (!reached || router.state.location.href !== location.href) return;
-      adopted.current = row;
-      const { id } = row;
-      focus(id);
-      if (taggedId !== id)
-        await commitAddress(router, location.pathname, rawQuery(router), {
-          state: { ...location.state, __peRouteTab: { id, route } },
+  /** Open the Place `opener` names on `route`: the host finds the one holding it, or enrolls one. */
+  const opened = async (
+    route: string,
+    opener: ReturnType<typeof openerOf>,
+  ): Promise<{ row: Place | null; places: Basis }> => {
+    const { document, work, fields } = opening(route, opener);
+    // An opener with fields finds the Place holding exactly them, or seeds one; with none, any
+    // Place on its binding (PlaceStore.tla, HostApplies).
+    const result = await commit({
+      kind: "open-place",
+      reads: {},
+      id: crypto.randomUUID(),
+      route,
+      document,
+      work,
+      ...(Object.keys(fields).length ? { fields } : {}),
+      at: now(),
+    });
+    if (result.kind !== "place-saved") throw Error("The host did not return an opened Place.");
+    await streamReaches(result.bases.Places);
+    return { row: rowOf(result.place.id), places: result.bases.Places };
+  };
+
+  // ---- What the window shows. Set at entry so this commit reads it.
+  const shown = useRef<Shown>({ kind: "none" });
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const show = (next: Shown) => {
+    shown.current = next;
+    if (next.kind === "place") focus(next.id);
+    redraw();
+  };
+  const entered = useRef<string | null>(null);
+  const keyOf = (at: { href: string; state: { __TSR_key?: string } }) =>
+    at.state.__TSR_key ?? at.href;
+
+  /** The href the router draws for history text `raw`, normalized as history normalizes a write. */
+  const drawnHref = (raw: string) => {
+    const { pathname, search, hash } = new URL(raw, window.location.href);
+    return router.parseLocation({ ...router.history.location, href: raw, pathname, search, hash })
+      .href;
+  };
+  /** The address Place `row` shows at: `?place=` and the window keys, thread and fixture of `keep`. */
+  const addressOf = (row: Place, keep: URLSearchParams) => {
+    const query = new URLSearchParams([["place", row.id]]);
+    for (const [key, value] of keep) if (kept.has(key) && key !== "place") query.append(key, value);
+    return { pathname: placePath(row.route) ?? "/", query };
+  };
+
+  /**
+   * An entry (a load, a reload, Back or Forward, a paste, a link): a live `?place=` is shown as
+   * its row stands; otherwise the address's fields open a Place and the entry becomes its `?place=`.
+   */
+  const enter = (at: typeof location) => {
+    const key = keyOf(at);
+    entered.current = key;
+    const route = tabRouteAt(at.pathname);
+    if (!route) return show({ kind: "none" });
+    const query = rawQuery(router);
+    const id = query.get("place");
+    const live = id ? rowOf(id) : null;
+    if (live?.route === route) return show({ kind: "place", id: live.id });
+    // A live Place under another route's path is shown at its own route's address.
+    if (live) {
+      show({ kind: "opening" });
+      const { pathname, query: own } = addressOf(live, query);
+      return void commitAddress(router, pathname, own, {
+        state: { ...router.state.location.state },
+        replace: true,
+        ignoreBlocker: true,
+      });
+    }
+    show({ kind: "opening" });
+    void serial(async () => {
+      if (id) throw new Refused(CLOSED);
+      const opener = openerOf(new URLSearchParams([...query].filter(([name]) => !kept.has(name))));
+      // A bare route opens its most recent Place, the focused one first.
+      const bare = !opener.document && !opener.work && !Object.keys(opener.fields).length;
+      const rows = stream().rows.filter((row) => row.route === route);
+      const recent = bare ? (rows.find(({ id }) => id === snapshot.focus) ?? rows.at(-1)) : null;
+      return recent ?? (await opened(route, opener)).row;
+    })
+      .then((row) => {
+        if (entered.current !== key) return;
+        if (!row) throw new Refused(CLOSED);
+        // The opener's entry becomes the Place's: a reload or Back shows it, never reopens.
+        const { pathname, query } = addressOf(row, rawQuery(router));
+        show({ kind: "place", id: row.id });
+        void commitAddress(router, pathname, query, {
+          state: { ...router.state.location.state },
           replace: true,
           ignoreBlocker: true,
         });
-    })().catch((error) => {
-      if (reached) fail(error);
-    });
-    return () => {
-      reached = false;
-    };
-  }, [link, route, taggedId, restoring, ready, location.state.__TSR_key]);
-
-  // The command id names the last explicit open this Place rendered for its conversation; it
-  // survives same-Place Page moves but not a change of the thread association.
-  const lastThread = useRef(thread);
+      })
+      .catch((error: unknown) => {
+        if (entered.current !== key) return;
+        show({ kind: "none" });
+        fail(error);
+      });
+  };
   useEffect(() => {
-    if (lastThread.current === thread) return;
-    lastThread.current = thread;
-    const at = router.state.location;
-    if (!historyOf(at.state).__peViewOpenCommandId) return;
-    void commitAddress(router, at.pathname, rawQuery(router), {
-      state: { ...at.state, __peViewOpenCommandId: undefined },
-      replace: true,
-      ignoreBlocker: true,
-    });
-  }, [thread]);
+    if (!ready || entered.current === keyOf(location)) return;
+    enter(location);
+  }, [location.href, location.state.__TSR_key, ready]);
+
+  // This render's view: an entry not yet taken shows its live `?place=` already.
+  const pending = entered.current !== keyOf(location);
+  const addressed = pending ? placeOf(location.searchStr) : null;
+  const view: Shown = !pending
+    ? shown.current
+    : addressed && tabs.some((tab) => tab.id === addressed && tab.route === route)
+      ? { kind: "place", id: addressed }
+      : route
+        ? { kind: "opening" }
+        : { kind: "none" };
+  const shownRow = view.kind === "place" ? tabs.find(({ id }) => id === view.id) : undefined;
 
   // One waiter list, settled by the layout effect of every shell commit. The desk and every other
   // shell surface read this same location and Places snapshot, so they draw in this commit too.
   const waiters = useRef<(Outcome & { settle: (landing: Landing) => void })[]>([]);
   const drawn = useRef<Drawn | null>(null);
+  const streamed = snapshot.cut?.Places.basis;
   useLayoutEffect(() => {
-    const at: Drawn = {
-      href: location.href,
-      tab: tagged?.id ?? null,
-      places: streamed,
-    };
+    const at: Drawn = { href: location.href, tab: shownRow?.id ?? null, places: streamed };
     drawn.current = at;
     const landed = waiters.current.findLastIndex(
       (waiter) => waiter.href !== undefined && reached(waiter, at),
@@ -432,11 +432,6 @@ function useNavigationInput() {
       else settle({ kind: "stayed", reason: "unchanged" });
       write?.();
     });
-  /** The href the router draws for history text `raw`, normalized as history normalizes a write. */
-  const drawnHref = (raw: string) => {
-    const { pathname, search, hash } = new URL(raw, window.location.href);
-    return router.parseLocation({ href: raw, pathname, search, hash, state: {} } as never).href;
-  };
   const stayed = (error: unknown): Landing => {
     fail(error);
     return {
@@ -445,70 +440,137 @@ function useNavigationInput() {
       message: error instanceof Error ? error.message : String(error),
     };
   };
-  /** The shell's admitted address write: window keys, the stage, the picked document. */
-  const write = (
-    search: URLSearchParams,
-    history: "push" | "replace",
-    picker = false,
-    places?: Basis,
+
+  /** Show Place `row` (or Pea's page, for null): a new entry. Every move keeps the `?thread`. */
+  const navigate = (
+    row: Place | null,
+    {
+      replace = false,
+      places,
+      facing,
+    }: { replace?: boolean; places?: Basis; facing?: RouteFacing } = {},
   ) => {
-    const at = router.history.location;
-    const tab = historyOf(at.state).__peRouteTab?.id ?? null;
-    return land({ href: drawnHref(admittedHref(at, search)), tab, places }, () =>
-      admittedRouterAddress(router.history).write(search, history, picker),
-    );
+    const keep = new URLSearchParams();
+    const at = rawQuery(router);
+    for (const key of ["thread", "fixture"]) {
+      const value = at.get(key);
+      if (value) keep.set(key, value);
+    }
+    if (surface === "tray") keep.set("shell", "tray");
+    // The one window key a navigation may set: Pea's open on a face (route-view `facing`).
+    if (facing) keep.set("facing", facing);
+    const { pathname, query } = row
+      ? addressOf(row, keep)
+      : { pathname: String(routeAddress("chat").path), query: keep };
+    const href = drawnHref(addressHref(pathname, query));
+    let rendered: Promise<unknown> = Promise.resolve();
+    const landing = land({ href, tab: row?.id ?? null, places }, () => {
+      rendered = commitAddress(router, pathname, query, {
+        state: { ...router.state.location.state },
+        replace,
+      });
+    });
+    return { landing, rendered };
+  };
+  const select = async (tab: Place) => {
+    const { landing } = await serial(async () => {
+      const row = rowOf(tab.id);
+      if (!row) throw new Refused(CLOSED);
+      return { landing: navigate(row).landing };
+    });
+    return landing;
   };
 
   /**
-   * Every move keeps the selected `?thread`; an ordinary move clears an explicit open's id.
-   * `landing` is the verb's; `rendered` is the router's, once the route's own matches drew.
+   * A field change on Place `id` (the person's or Pea's): saved while the row is on the document
+   * they saw, as the Save Ases they had not seen renamed it. The page redraws from the row.
    */
-  const navigate = (
-    destination: string,
-    id: string | null,
-    {
-      replace = false,
-      command,
-      places,
-      facing,
-    }: { replace?: boolean; command?: string; places?: Basis; facing?: RouteFacing } = {},
-  ) => {
-    const key =
-      read().find((tab) => tab.id === id)?.route ??
-      tabRouteAt(new URL(destination, "http://tab.invalid").pathname);
-    if (key && !canonical(key, destination).ok) throw Error(`Route ${key} is unavailable`);
-    const url = new URL(destination, "http://tab.invalid");
-    focus(id);
-    // A Place is its own scope: its link's bytes are the Page, with no root carry retention.
-    const query = withoutWindowKeys(url.searchParams);
-    const thread = rawQuery(router).get("thread");
-    query.delete("thread");
-    if (thread) query.set("thread", thread);
-    if (surface === "tray") query.set("shell", "tray");
-    // The one window key a navigation may set: Pea's open on a face (route-view `facing`).
-    if (facing) query.set("facing", facing);
-    const tab = id && key ? { id, route: key } : undefined;
-    let rendered: Promise<unknown> = Promise.resolve();
-    const landing = land(
-      { href: drawnHref(addressHref(url.pathname, query)), tab: tab?.id ?? null, places },
-      () => {
-        rendered = commitAddress(router, url.pathname, query, {
-          state: {
-            ...router.state.location.state,
-            __peRouteTab: tab,
-            __peViewOpenCommandId: command,
-          },
-          replace,
-        });
-      },
+  const patch = (id: string, fields: FieldPatch) => {
+    const row = rowOf(id);
+    if (!row) return Promise.reject(new Refused(`${CLOSED} Your change was not saved.`));
+    const act = {
+      kind: "patch-place" as const,
+      reads: {},
+      id,
+      on: row.document,
+      basis: journal(),
+      patch: fields,
+      at: now(),
+    };
+    return serial(() => commit(act)).catch((error: unknown) => {
+      fail(error);
+      throw error;
+    });
+  };
+  /** A window-key move (the desk, the face, a recorded point): its own entry, never a save. */
+  const write = (search: URLSearchParams) => {
+    const at = router.history.location;
+    const query = withView(new URLSearchParams(at.search), search);
+    return land(
+      { href: drawnHref(addressHref(at.pathname, query)), tab: shownRow?.id ?? null },
+      () =>
+        void commitAddress(router, at.pathname, query, {
+          state: { ...at.state },
+          ignoreBlocker: true,
+        }),
     );
-    return { landing, rendered };
   };
-  const select = async (tab: ThreadTab) => {
-    const checked = canonical(tab.route, tab.link);
-    if (!checked.ok) throw Error(checked.error);
-    return navigate(checked.link, tab.id).landing;
-  };
+  // Each Place's page port: stable per id, so a redraw never remounts the page.
+  const verbs = useRef({ patch, write });
+  verbs.current = { patch, write };
+  const ports = useRef(new Map<string, AdmittedAddressPort>());
+  const addressFor = useCallback((id: string): AdmittedAddressPort => {
+    const known = ports.current.get(id);
+    if (known) return known;
+    /** The row's fields, document and Work, with the window keys while the window shows it. */
+    const read = () => {
+      const row = frame.read(frame.view())?.places.find((tab) => tab.id === id);
+      const search = row ? placeSearch(row) : new URLSearchParams();
+      const here = new URLSearchParams(router.history.location.search);
+      const fixture = here.get("fixture");
+      if (fixture) search.set("fixture", fixture);
+      if (placeOf(router.history.location.search) !== id) return search;
+      const viewed = withView(search, here);
+      viewed.delete("place");
+      const chat = here.get("thread");
+      if (chat) viewed.set("thread", chat);
+      return viewed;
+    };
+    const listeners = new Set<() => void>();
+    const notify = () => listeners.forEach((listener) => listener());
+    const port: AdmittedAddressPort = {
+      read,
+      // A refused patch redraws the page from the row it left as it was.
+      patch: (fields) => void verbs.current.patch(id, fields).catch(notify),
+      view: (search) => void verbs.current.write(search),
+      subscribe(listener) {
+        let last = read().toString();
+        const changed = () => {
+          const next = read().toString();
+          if (next === last) return;
+          last = next;
+          listener();
+        };
+        listeners.add(listener);
+        const stops = [frame.subscribe(changed), router.history.subscribe(changed)];
+        return () => {
+          listeners.delete(listener);
+          stops.forEach((stop) => stop());
+        };
+      },
+    };
+    ports.current.set(id, port);
+    return port;
+  }, []);
+
+  /** The document and Work the window works on: the shown Place's, else the address's. */
+  const carry: Carry = shownRow
+    ? { target: shownRow.document ?? undefined, work: shownRow.work ?? undefined }
+    : {
+        target: typeof location.search.target === "string" ? location.search.target : undefined,
+        work: typeof location.search.work === "string" ? location.search.work : undefined,
+      };
+
   const open = async <R extends RouteKey>(
     targetRoute: R,
     page?: LinkPage<R>,
@@ -522,106 +584,91 @@ function useNavigationInput() {
     }
     try {
       const at = routeAddress(targetRoute);
-      // A Page never borrows this window's document: it opens on the one its link names, else on
-      // its opening (ADR 0062 rules 1 and 5).
-      const binding =
-        targetRoute === "page"
-          ? placeCarry(targetRoute, pageOpened(at.link(page, explicit)))
-          : (explicit ?? { target: carry.target, work: carry.work });
-      const wanted = bindingOf(targetRoute, at.link(page, binding));
-      const existing = read().find(
-        (tab) =>
-          tab.route === targetRoute && (!remote || bindingOf(targetRoute, tab.link) === wanted),
-      );
-      const nextLink =
-        page === undefined && explicit === undefined && existing
-          ? existing.link
-          : at.link(
-              keep && existing ? { ...at.read(params(existing.link)).page, ...page } : page,
-              binding,
-            );
-      const { place: saved, bases } = await put(targetRoute, nextLink, existing);
-      return await navigate(saved.link, saved.id, { places: bases.Places }).landing;
+      const { landing } = await serial(async () => {
+        // A Page never borrows this window's document: it opens on the one its link names, else on
+        // its opening (ADR 0062 rules 1 and 5).
+        const binding =
+          explicit ?? (targetRoute === "page" ? {} : { target: carry.target, work: carry.work });
+        const opener = opening(
+          targetRoute,
+          openerOf(new URL(at.link(page, binding), "http://tab.invalid").searchParams),
+        );
+        const wanted = placeBinding(targetRoute, opener);
+        const existing = stream().rows.findLast(
+          (row) => row.route === targetRoute && placeBinding(row.route, row) === wanted,
+        );
+        // A Place that already holds every field the link names is a select: nothing is written.
+        // `keep` moves that Place to the link's fields: a patch of only those that differ, so a
+        // field another window or Pea changed meanwhile is never written back.
+        const differs = Object.fromEntries(
+          Object.entries(opener.fields).filter(([name, value]) => existing?.fields[name] !== value),
+        );
+        if (existing && (keep || !Object.keys(differs).length)) {
+          if (!Object.keys(differs).length) return { landing: navigate(existing).landing };
+          const result = await commit({
+            kind: "patch-place",
+            reads: {},
+            id: existing.id,
+            on: existing.document,
+            basis: journal(),
+            patch: differs,
+            at: now(),
+          });
+          return { landing: navigate(existing, { places: result.bases.Places }).landing };
+        }
+        const { row, places } = await opened(targetRoute, opener);
+        if (!row) throw new Refused(CLOSED);
+        return { landing: navigate(row, { places }).landing };
+      });
+      return await landing;
     } catch (error) {
       return stayed(error);
     }
   };
 
-  // Pea's explicit open, delivered live to the browser showing its conversation. Held even at /pea.
+  // Pea's open, made in the host; the window showing its conversation follows it to the Place.
   const realThread = Boolean(thread) && knowsThread(snapshot, thread);
+  /** How many of Pea's opens this window has followed: each reveals a folded tools pane. */
+  const [peaOpens, setPeaOpens] = useState(0);
   const onOpen = useCallback(
     (event: RouteViewOpenIntent) => {
       if (
         event.type !== "route-view-open" ||
         !routeViewOpenedSchema.safeParse({
           thread: event.thread,
-          link: event.link,
-          subject: event.subject,
+          place: event.place,
           facing: event.facing,
         }).success ||
-        !z.uuid().safeParse(event.commandId).success
+        event.thread !== router.state.location.search.thread
       )
         return;
-      if (event.thread !== router.state.location.search.thread) return;
-      const acknowledge = async (move: ReturnType<typeof navigate>) => {
-        const landing = await move.landing;
-        if (!event.acknowledge || (landing.kind === "stayed" && landing.reason !== "unchanged"))
-          return;
-        await move.rendered;
-        const at = router.state.location;
-        if (
-          at.search.thread !== event.thread ||
-          historyOf(at.state).__peViewOpenCommandId !== event.commandId
-        )
-          return;
-        await peClient.call("capabilities.opened", {
-          body: { commandId: event.commandId, thread: event.thread },
-        });
-      };
-      // A Page key the Do resolver opens lands on its Place (ADR 0062), the one Page open path: its
-      // address names the Page and the document it opens on, never a session.
-      const pageSlug = pageOpenUrl(event.route) ? pageSlugOf(event.route) : null;
-      const route = pageSlug === null ? event.route : "page";
-      let link = event.link;
-      if (pageSlug !== null) {
-        const sent = new URL(event.link, window.location.origin);
-        const target = pageFileTarget(sent.pathname);
-        if (
-          target === undefined ||
-          sent.pathname !== pageFilePath(pageOpenUrl(event.route)!, target) ||
-          sent.hash ||
-          sent.search
-        )
-          return;
-        link = routeAddress("page").link(
-          { page: oneName(pageSlug), query: {} },
-          target ? { target } : {},
-        );
-      }
-      const checked = canonical(route, route === "page" ? pageOpened(link) : link);
-      if (!checked.ok) return;
-      const wanted = bindingOf(route, checked.link);
-      // An explicit subject replaces the saved link. An open on the binding alone restores it.
-      const existing = read().find(
-        (tab) => tab.route === route && bindingOf(tab.route, tab.link) === wanted,
-      );
-      void (async () => {
-        const saved =
-          existing && !event.subject ? existing : (await put(route, checked.link, existing)).place;
-        await acknowledge(
-          navigate(saved.link, saved.id, { command: event.commandId, facing: event.facing }),
-        );
-      })().catch(fail);
+      void serial(async () => {
+        const row = rowOf(event.place);
+        if (!row) throw new Refused(CLOSED);
+        return navigate(row, { facing: event.facing });
+      })
+        .then(({ landing }) => landing)
+        .then(() => setPeaOpens((n) => n + 1))
+        .catch(fail);
     },
     [router, thread, remote, surface],
   );
   useHostEvents(realThread && remote, onOpen);
 
+  // The shown Place names the document this window works on.
+  const targeted = useKernelRouteTarget(
+    { needs: "document" },
+    appAtomRegistry,
+    undefined,
+    carry.target ?? null,
+  );
+
   return {
     open,
+    peaOpens,
     closedWork,
-    // A Work press opens this window's Place holding that Work (its Page and id kept), else a
-    // new one at the resumed url. The selected `?thread` stays selected.
+    // A Work press shows this window's Place holding that Work, moved onto the resumed document;
+    // else it opens one at the resumed url. The selected `?thread` stays selected.
     work: async (
       owner: string,
       workRoute: string,
@@ -629,24 +676,33 @@ function useNavigationInput() {
       closed?: ClosedWork,
     ): Promise<Landing> => {
       try {
-        const saved = read().find((tab) =>
-          resumed ? holdsWork(tab, workRoute, resumed) : !remote && tab.route === workRoute,
-        );
-        const builtin = routeOf(workRoute);
-        const destination = saved
-          ? rebased(saved, resumed?.url ?? null)
-          : (resumed?.url ??
-            publicRoutes.declaration(workRoute)?.address ??
-            (builtin ? routeAddress(builtin).link() : ""));
-        const { place: admitted, bases } = await put(workRoute, destination, saved);
+        const { row, places } = await serial(async () => {
+          const saved = stream().rows.findLast((row) =>
+            resumed ? holdsWork(row, workRoute, resumed) : !remote && row.route === workRoute,
+          );
+          const opener = openerOf(new URL(resumed?.url ?? "/", "http://tab.invalid").searchParams);
+          if (saved) {
+            if (!opener.document || opener.document === saved.document)
+              return { row: saved, places: undefined };
+            const result = await commit({
+              kind: "retarget-place",
+              reads: {},
+              id: saved.id,
+              document: opener.document,
+              at: now(),
+            });
+            await streamReaches(result.bases.Places);
+            return { row: rowOf(saved.id), places: result.bases.Places };
+          }
+          return await opened(workRoute, opener);
+        });
+        if (!row) throw new Refused(CLOSED);
         setClosedWork(
           closed
-            ? { ...closed, thread: owner, reason: resumed?.reason ?? null, place: admitted.id }
+            ? { ...closed, thread: owner, reason: resumed?.reason ?? null, place: row.id }
             : null,
         );
-        const { landing, rendered } = navigate(admitted.link, admitted.id, {
-          places: bases.Places,
-        });
+        const { landing, rendered } = navigate(row, { places });
         const landed = await landing;
         // The Work's pane is the route's, which draws after the shell's commit.
         void rendered.then(() =>
@@ -657,20 +713,18 @@ function useNavigationInput() {
         return stayed(error);
       }
     },
-    // Send supplies the current Place as session context.
-    workLink: () => {
-      const at = tabRouteAt(router.state.location.pathname);
-      const owned = at && subjectState(at, params(router.state.location.href)).link;
-      const link = !at
-        ? null
-        : owned !== undefined
-          ? owned
-          : unowned(at, String(rawQuery(router)), router.state.location.search, !remote);
-      return link ?? undefined;
-    },
+    // Send supplies the shown Place as session context: its subject reader's link, else its row's.
+    workLink: () =>
+      shownRow
+        ? (subjectState(shownRow.route, Object.fromEntries(placeSearch(shownRow))).link ??
+          linkOf(shownRow) ??
+          undefined)
+        : undefined,
     route,
     tabs,
-    active: current ? { id: current.id } : null,
+    active: shownRow ? { id: shownRow.id } : null,
+    /** A Place route with no Place to draw yet: an opener the host has not answered. */
+    opening: route !== null && view.kind === "opening",
     ready,
     target: carry.target,
     currentWork: carry.work,
@@ -683,74 +737,129 @@ function useNavigationInput() {
       closed: targeted.bindingLost !== null,
       busy: targeted.busy,
     },
-    select: (tab: ThreadTab) => select(tab).catch(stayed),
-    write: (search: URLSearchParams, history: "push" | "replace") =>
-      write(search, history).catch(stayed),
-    // The picker mark lets admission park the fields of the old document.
-    retarget: async (tab: ThreadTab | null, key: string | null): Promise<Landing> => {
+    showPlace: async (id: string, revision: Basis, current: () => boolean) => {
+      const signal = AbortSignal.timeout(READING_DEADLINE_MS);
+      await streamReaches(revision, signal);
+      if (signal.aborted) {
+        console.warn("The Places stream did not reach the opened Place's revision.", id);
+        return;
+      }
+      const row = rowOf(id);
+      if (row && current()) await navigate(row).landing.catch(fail);
+    },
+    select: (tab: Place) => select(tab).catch(stayed),
+    /** Place `id`'s page port: its row's fields, its field changes sent as patches. */
+    address: addressFor,
+    /** A field change on the shown Place (the stage strip). */
+    patch: async (fields: FieldPatch): Promise<Landing> => {
+      if (!shownRow) return { kind: "stayed", reason: "unchanged" };
       try {
-        if (key !== null && parseTarget(key) === null) throw Error(`Not a document key: ${key}`);
-        if ((tab ? placeCarry(tab.route, tab.link).target : carry.target) === (key ?? undefined))
-          return { kind: "stayed", reason: "unchanged" };
-        // The address edit can finish saving after this callback rendered.
-        const picked = tab ?? priorForCurrent();
-        if (tab && current?.id !== tab.id) await select(tab);
-        const at = router.history.location;
-        let places: Basis | undefined;
-        if (picked) {
-          const wanted = withTarget(current?.id === picked.id && link ? link : picked.link, key);
-          const { place: saved, bases } = await put(picked.route, wanted, picked);
-          key = placeCarry(saved.route, saved.link).target ?? null;
-          if (router.history.location !== at) return { kind: "stayed", reason: "superseded" };
-          adopted.current = saved;
-          places = bases.Places;
-        }
-        const search = rawQuery(router);
-        pin(search, key);
-        return await write(search, "push", true, places);
+        const result = await patch(shownRow.id, fields);
+        return await land({ places: result.bases.Places });
+      } catch (error) {
+        return stayed(error);
+      }
+    },
+    write: (search: URLSearchParams) => write(search).catch(stayed),
+    /**
+     * Move a Place onto document `key`: the shown Place, or `tab`. The host resets what the old
+     * document owned. The page redraws from the moved row: a move never navigates.
+     */
+    retarget: async (tab: Place | null, key: string | null): Promise<Landing> => {
+      try {
+        const document = key === null ? null : documentKeySchema.safeParse(key).data;
+        if (document === undefined || (key !== null && parseTarget(key) === null))
+          throw Error(`Not a document key: ${key}`);
+        const { landing } = await serial(async () => {
+          const id = tab?.id ?? shownRow?.id;
+          if (id === undefined) {
+            // No Place is shown: the window's own document pick, on a page that is no Place.
+            const at = router.history.location;
+            const query = new URLSearchParams(at.search);
+            if (key) query.set("target", key);
+            else query.delete("target");
+            return {
+              landing: land(
+                { href: drawnHref(addressHref(at.pathname, query)), tab: null },
+                () => void commitAddress(router, at.pathname, query, { state: { ...at.state } }),
+              ),
+            };
+          }
+          const row = rowOf(id);
+          if (!row) throw new Refused(CLOSED);
+          if (row.document === document)
+            return { landing: Promise.resolve<Landing>({ kind: "stayed", reason: "unchanged" }) };
+          if (document === null) throw new Refused("A Place cannot leave its document.");
+          const result = await commit({
+            kind: "retarget-place",
+            reads: {},
+            id,
+            document,
+            at: now(),
+          });
+          // Drawn once the stream covers the move; a Place closed meanwhile moved nowhere.
+          const drawn = land({ places: result.bases.Places });
+          return {
+            landing: drawn.then(
+              (landed): Landing =>
+                landed.kind === "landed" && !rowOf(id)
+                  ? { kind: "stayed", reason: "closed", message: CLOSED }
+                  : landed,
+            ),
+          };
+        });
+        return await landing;
       } catch (error) {
         return stayed(error);
       }
     },
     chat: async (): Promise<Landing> => {
       try {
-        return await navigate(
-          routeAddress("chat").link({}, { target: carry.target, work: carry.work }),
-          null,
-        ).landing;
+        return await navigate(null).landing;
       } catch (error) {
         return stayed(error);
       }
     },
-    close: async (tab: ThreadTab): Promise<Landing> => {
+    close: async (tab: Place): Promise<Landing> => {
       try {
-        const at = router.history.location;
-        const result = await commit({ kind: "close-place", reads: {}, prior: tab });
-        if (result.kind !== "place-closed") throw Error("The host did not return a closed Place.");
-        if (current?.id === tab.id && router.history.location === at) {
-          const latest = frame.read(frame.view());
-          const basis = latest?.cut?.Places.basis;
-          const index = tabs.findIndex(({ id }) => id === tab.id);
+        const { landing } = await serial(async () => {
+          const rows = stream().rows;
+          const index = rows.findIndex((row) => row.id === tab.id);
+          if (index < 0) throw new Refused(CLOSED);
+          const result = await commit({ kind: "close-place", reads: {}, id: tab.id });
+          if (result.kind !== "place-closed")
+            throw Error("The host did not return a closed Place.");
+          const places = result.bases.Places;
+          // Whether the closed Place is up is what this turn finds, not the press's.
+          const up = () => shown.current.kind === "place" && shown.current.id === tab.id;
+          if (!up()) return { landing: land({ places }) };
+          await streamReaches(places);
+          // A navigation while the close waited for its stream supersedes the close's draw.
+          if (!up())
+            return { landing: Promise.resolve<Landing>({ kind: "stayed", reason: "superseded" }) };
+          const left = stream().rows;
           const next =
-            latest && basis && compareBasis(basis, result.bases.Places) > 0
-              ? (latest.places.find(({ id }) => id === result.next?.id) ??
-                latest.places[Math.min(index, latest.places.length - 1)])
-              : result.next;
-          return await navigate(next?.link ?? routeAddress("chat").link(), next?.id ?? null, {
-            replace: true,
-            places: result.bases.Places,
-          }).landing;
-        }
-        return await land({ places: result.bases.Places });
+            left.find(({ id }) => id === result.next?.id) ?? left[Math.min(index, left.length - 1)];
+          return { landing: navigate(next ?? null, { replace: true, places }).landing };
+        });
+        return await landing;
       } catch (error) {
         return stayed(error);
       }
     },
     duplicate: async (): Promise<Landing> => {
-      if (!route || !link) return { kind: "stayed", reason: "unchanged" };
+      if (!shownRow) return { kind: "stayed", reason: "unchanged" };
+      const id = shownRow.id;
       try {
-        const { place: saved, bases } = await put(route, link, undefined, "duplicate");
-        return await navigate(saved.link, saved.id, { places: bases.Places }).landing;
+        const { row, places } = await serial(async () => {
+          // The host copies the row as it holds it.
+          const copy = crypto.randomUUID();
+          const result = await commit({ kind: "duplicate-place", reads: {}, id, copy, at: now() });
+          await streamReaches(result.bases.Places);
+          return { row: rowOf(copy), places: result.bases.Places };
+        });
+        if (!row) throw new Refused(CLOSED);
+        return await navigate(row, { places }).landing;
       } catch (error) {
         return stayed(error);
       }

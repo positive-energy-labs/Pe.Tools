@@ -1,5 +1,5 @@
 /**
- * Pea's `read_document` names its project through the real host (ADR 0063): Pea's lookup
+ * Pea's `read_document` names its project through the real host (ADR 0064): Pea's lookup
  * (`documentProjectHome`) resolves the open document, then reads its project tier from the host's
  * settings-tiers read, over a real socket. Mutant: return the user tier's home in
  * `documentProjectHome` and the first assertion fails.

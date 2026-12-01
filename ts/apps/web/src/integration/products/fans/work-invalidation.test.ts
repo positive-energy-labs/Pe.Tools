@@ -117,7 +117,8 @@ test.each(["host-key", "mounted-handle", "canonical-handle", "wire-key"] as cons
               new URLSearchParams({
                 fan: JSON.stringify({ kind: "ids", ids: [stableFanKey(fan)] }),
               }),
-            write() {},
+            patch() {},
+            view() {},
             subscribe: () => () => {},
           }),
         },

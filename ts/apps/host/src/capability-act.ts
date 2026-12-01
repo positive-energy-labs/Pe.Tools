@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import {
   actionReceiptSchema,
@@ -5,7 +6,11 @@ import {
   capabilityPrincipals,
   documentActTargetSchema,
   doCapabilityKindOf,
-  pageOpenUrl,
+  pageSlugOf,
+  oneName,
+  routeAddress,
+  openerOf,
+  documentKeySchema,
   parseContributionKey,
   parseRouteKey,
   refusalSchema,
@@ -14,7 +19,7 @@ import {
   type Capability,
   type CapabilityActOutcome,
   type CapabilityActRequest,
-  type CapabilityDestination,
+  type DocumentKey,
   type DocumentExecutionTarget,
 } from "@pe/agent-contracts";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
@@ -27,7 +32,6 @@ import {
 import { recoverAction } from "../../../packages/mcps/src/shared/action-client.ts";
 import { Refused } from "@pe/host-internal/refused";
 import { commandLeafRefusal } from "./bridge.ts";
-import { scopedPageUrl } from "./page-libraries.ts";
 import { PackageDiscoveryExceeded } from "./pod-capture.ts";
 
 export const actRefusal = (
@@ -119,10 +123,10 @@ export type CapabilityActPorts = {
   ): Promise<ScriptSource | { problem: string } | undefined>;
   tool(route: string): { address: string } | undefined;
   open(
-    destination: CapabilityDestination,
+    destination: { route: string; document: DocumentKey | null; fields: Record<string, string> },
     request: CapabilityActRequest,
     caller: Caller,
-  ): Promise<boolean>;
+  ): Promise<CapabilityActOutcome>;
 };
 
 export async function actCapability(
@@ -151,33 +155,33 @@ export async function actCapability(
     );
   try {
     if (kind === "tool" || kind === "page") {
-      const documentQuery =
-        target?.kind === "document" ? `?target=${encodeURIComponent(target.key)}` : "";
-      let destination: CapabilityDestination;
-      if (kind === "tool") {
-        const parsed = parseRouteKey(key);
-        if (!parsed) return actRefusal("capability.not-actionable", `'${key}' is not a Do key.`);
-        const { route } = parsed;
-        const registered = ports.tool(route);
-        if (!registered)
-          return actRefusal("capability.unavailable", `Tool '${route}' is unavailable.`);
-        destination = { kind, route, href: registered.address + documentQuery };
-      } else {
-        const href = pageOpenUrl(key);
+      const document =
+        caller.kind === "page" && caller.load
+          ? caller.load.document
+          : target?.kind === "document"
+            ? documentKeySchema.parse(target.key)
+            : null;
+      if (kind === "page") {
+        const page = pageSlugOf(key);
         if (
-          !href ||
-          !(await ports.pages(scope)).some((row) => row.key === key && row.kind === kind)
+          !page ||
+          !(await ports.pages({ ...scope, documentKey: document ?? undefined })).some(
+            (row) => row.key === key && row.kind === kind,
+          )
         )
           return actRefusal("capability.unavailable", `Page '${key}' is unavailable.`);
-        destination = {
-          kind,
-          key,
-          href: scopedPageUrl(href, scope),
-        };
+        const fields = openerOf(
+          new URL(routeAddress("page").link({ page: oneName(page) }), ports.hostBaseUrl)
+            .searchParams,
+        ).fields;
+        return await ports.open({ route: "page", document, fields }, request, caller);
       }
-      return (await ports.open(destination, request, caller))
-        ? { kind: "opened", destination }
-        : actRefusal("capability.no-surface", "No destination surface acknowledged the open.");
+      const route = parseRouteKey(key)?.route;
+      if (!route || !ports.tool(route))
+        return actRefusal("capability.unavailable", `Tool '${route ?? key}' is unavailable.`);
+      const { facing: _, ...initial } = input;
+      const fields = z.record(z.string(), z.string()).parse(initial);
+      return await ports.open({ route, document, fields }, request, caller);
     }
     let payload: Record<string, unknown> = input;
     const scriptInput = {

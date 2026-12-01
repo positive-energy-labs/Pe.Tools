@@ -1,27 +1,37 @@
 import { z } from "zod";
-/** A canonical Place saved by the window. */
+import { documentKeySchema } from "./document-key.ts";
+
+/** The most Places this machine keeps. */
 export const THREAD_TABS_MAX = 12;
-export const threadTabSchema = z.strictObject({
+/** The most characters a Place's fields hold, as JSON. */
+export const PLACE_FIELDS_MAX = 8192;
+
+/**
+ * A Place's fields: each declared field under its own name, in the text its codec writes. A field
+ * at its default is absent. Never a link: the document and Work are their own columns.
+ */
+export const placeFieldsSchema = z
+  .record(z.string().min(1).max(128), z.string())
+  .refine(
+    (fields) => JSON.stringify(fields).length <= PLACE_FIELDS_MAX,
+    `a Place's fields hold at most ${PLACE_FIELDS_MAX} characters`,
+  );
+export type PlaceFields = z.infer<typeof placeFieldsSchema>;
+
+/** One tool on one document: the host's record, and the only store of its fields. */
+export const placeSchema = z.strictObject({
   id: z.uuid(),
   /** A builtin key or a registered route's key; `canonicalPlace` checks it against live registration. */
   route: z.string().min(1).max(256),
-  link: z.string().min(1).max(8192),
+  document: documentKeySchema.nullable(),
+  work: z.string().min(1).max(1024).nullable(),
+  fields: placeFieldsSchema,
   at: z.iso.datetime(),
 });
-export type ThreadTab = z.infer<typeof threadTabSchema>;
-import { documentKeySchema } from "./document-key.ts";
+export type Place = z.infer<typeof placeSchema>;
 
-/** The machine's shared list. Focus belongs to each window. */
+/** The machine's shared list. Which Place a window shows is that window's (`?place=`). */
 export const placesFileSchema = z.strictObject({
-  places: z.array(threadTabSchema).max(THREAD_TABS_MAX),
-  fields: z
-    .record(
-      documentKeySchema,
-      z.strictObject({
-        revision: z.int().nonnegative(),
-        value: z.record(z.string(), z.json()),
-      }),
-    )
-    .default({}),
+  places: z.array(placeSchema).max(THREAD_TABS_MAX),
 });
 export type PlacesFile = z.infer<typeof placesFileSchema>;

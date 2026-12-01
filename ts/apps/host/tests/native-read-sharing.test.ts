@@ -82,7 +82,7 @@ for (const stale of s3Cases)
       const shell = createShellState({
         incarnation: 1,
         initial: {
-          places: { places: [], fields: {} },
+          places: { places: [] },
           lineage: {},
           selected: null,
           delivered: {},

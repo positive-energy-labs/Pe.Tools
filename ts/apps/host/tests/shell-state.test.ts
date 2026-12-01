@@ -1,4 +1,4 @@
-import { canonicalPlace, readingRequestSchema, shellActSchema } from "@pe/agent-contracts";
+import { readingRequestSchema, shellActSchema } from "@pe/agent-contracts";
 import { memoryLanding } from "@pe/runtime";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
@@ -8,6 +8,8 @@ import {
   documentKeySchema,
   documentLineageEventSchema,
   placesFileSchema,
+  type DocumentKey,
+  type Place,
 } from "@pe/agent-contracts";
 import { applyShellTransfer } from "@pe/runtime/resource-stream";
 import { setRuntimeTraceSink, type RuntimeTraceEvent } from "@pe/runtime/trace-port";
@@ -36,7 +38,7 @@ const owner = (persist = () => {}) =>
   createShellState({
     incarnation: 1,
     initial: {
-      places: { places: [], fields: {} },
+      places: { places: [] },
       lineage: {},
       selected: null,
       delivered: {},
@@ -50,23 +52,26 @@ const roster = (key = fromKey, events = [] as (typeof lineage)[]) => ({
   sessions: { sessions: [] },
   lineage: events,
 });
-const reads = (shell: ShellState) => ({
-  Inventory: shell.read().Inventory.basis,
-  Places: shell.read().Places.basis,
-});
 const native = (shell: ShellState) => ({ Inventory: shell.read().Inventory.basis });
 const tab = {
   id: "94605661-b0f5-4b6c-9169-ade6c9a4e928",
-  route: "plans",
-  link: "/plans",
+  route: "space",
+  document: null,
+  work: null,
+  fields: {},
   at: "2026-11-23T14:16:46.957Z",
 };
-const enroll = (shell: ShellState, place = tab) =>
-  shell.act({ kind: "enroll-place", reads: {}, place, mode: "reuse" });
-const retarget = (shell: ShellState, prior: typeof tab, link: string) =>
-  shell.act({ kind: "retarget-place", reads: {}, prior, link, at: prior.at });
-const closePlace = (shell: ShellState, prior: typeof tab) =>
-  shell.act({ kind: "close-place", reads: {}, prior });
+const open = (shell: ShellState, place: Place = tab) =>
+  shell.act({ kind: "open-place", reads: {}, ...place });
+const patch = (on: DocumentKey | null, value: string) => ({
+  kind: "patch-place" as const,
+  reads: {},
+  id: tab.id,
+  on,
+  basis: 0,
+  patch: { mode: value },
+  at: tab.at,
+});
 const places = (shell: ShellState) => {
   const frame = shell.read().Places;
   return placesFileSchema.parse(frame.outcome.kind === "success" && frame.outcome.value);
@@ -99,36 +104,15 @@ test("Save As publishes the destination and fields in one commit, once", async (
     const shell = owner();
     const frames: ShellTransfer[] = [];
     await shell.ingest(roster());
-    const queued = reads(shell);
+    const queued = native(shell);
     await shell.ingest({ ...roster(), sessions: { sessions: [{ openDocuments: [] }] } });
     shell.subscribe((frame) => frames.push(frame));
-    expect(reads(shell).Inventory).not.toEqual(queued.Inventory);
+    expect(native(shell).Inventory).not.toEqual(queued.Inventory);
+    const original = { ...tab, document: fromKey, fields: { mode: "top" } };
+    expect(open(shell, original)).toMatchObject({ kind: "place-saved", place: original });
+    const pre = native(shell);
     expect(
-      shell.act({
-        kind: "write-fields",
-        key: fromKey,
-        expected: 0,
-        reads: queued,
-        fields: { note: "parked" },
-      }).kind,
-    ).toBe("committed");
-    // A parked write on the not-yet-open destination merges with the moved source (moveFields).
-    expect(
-      shell.act({
-        kind: "write-fields",
-        key: toKey,
-        park: true,
-        expected: 0,
-        reads: reads(shell),
-        fields: { other: "kept" },
-      }).kind,
-    ).toBe("committed");
-    const pre = reads(shell);
-    expect(
-      shell.dispatch(
-        { target: { key: fromKey, fence: fromFence }, reads: { Inventory: pre.Inventory } },
-        () => "sent",
-      ),
+      shell.dispatch({ target: { key: fromKey, fence: fromFence }, reads: queued }, () => "sent"),
     ).toBe("sent");
     const before = frames.length;
     let dispatched = false;
@@ -140,24 +124,20 @@ test("Save As publishes the destination and fields in one commit, once", async (
       }),
     ).rejects.toThrow("store refused");
     expect(frames).toHaveLength(before);
+    let answered: ReturnType<ShellState["answer"]> | undefined;
     await shell.ingest(roster(toKey, [lineage]), (_moves, finish) => {
-      // Inside the window every act and dispatch on a current read is refused.
-      expect(enroll(shell)).toEqual({ kind: "refused", reason: "stale-basis" });
+      expect(shell.act(patch(fromKey, "north"))).toEqual({ kind: "held" });
+      answered = shell.answer(patch(fromKey, "north"));
       expect(
         shell.dispatch({ target: { key: fromKey, fence: fromFence }, reads: native(shell) }, () => {
           dispatched = true;
         }),
       ).toEqual({ kind: "refused", reason: "stale-basis" });
-      expect(
-        shell.act({
-          kind: "write-fields",
-          key: toKey,
-          expected: 0,
-          reads: reads(shell),
-          fields: { note: "early" },
-        }),
-      ).toEqual({ kind: "refused", reason: "closed" });
+      expect(frames).toHaveLength(before);
       finish();
+      expect(frames).toHaveLength(before + 1);
+      expect(frames.at(-1)?.frames.map(({ domain }) => domain)).toEqual(["Inventory", "Places"]);
+      expect(places(shell).places).toEqual([{ ...original, document: toKey }]);
     });
     expect(
       shell.dispatch(
@@ -168,43 +148,13 @@ test("Save As publishes the destination and fields in one commit, once", async (
       ),
     ).toEqual({ kind: "refused", reason: "stale-basis" });
     expect(dispatched).toBe(false);
-    expect(frames).toHaveLength(before + 1);
-    expect(frames.at(-1)?.frames.map((frame) => frame.domain)).toEqual(["Inventory", "Places"]);
-    expect(places(shell).fields).toEqual({
-      [toKey]: { revision: 2, value: { note: "parked", other: "kept" } },
-    });
-    expect(
-      shell.act({
-        kind: "write-fields",
-        key: fromKey,
-        expected: 1,
-        reads: { ...reads(shell), Inventory: pre.Inventory },
-        fields: {},
-      }),
-    ).toEqual({ kind: "refused", reason: "stale-basis" });
-    expect(
-      shell.act({
-        kind: "write-fields",
-        key: toKey,
-        expected: 2,
-        reads: reads(shell),
-        fields: { note: "updated" },
-      }).kind,
-    ).toBe("committed");
+    const edited = { ...original, document: toKey, fields: { mode: "north" } };
+    expect(await answered).toMatchObject({ kind: "place-saved", place: edited });
+    expect(frames).toHaveLength(before + 2);
     await shell.ingest(roster(toKey, [lineage]), () => {
       throw Error("An already applied lineageId must not re-enter the stores");
     });
-    expect(places(shell).fields[toKey]).toEqual({ revision: 3, value: { note: "updated" } });
-    expect(
-      shell.act({
-        kind: "write-fields",
-        key: fromKey,
-        park: true,
-        expected: 0,
-        reads: reads(shell),
-        fields: {},
-      }).kind,
-    ).toBe("committed");
+    expect(places(shell).places).toEqual([edited]);
     const threadReads = { Threads: shell.read().Threads.basis };
     expect(shell.act({ kind: "select-thread", thread: null, reads: threadReads }).kind).toBe(
       "committed",
@@ -213,21 +163,10 @@ test("Save As publishes the destination and fields in one commit, once", async (
       kind: "refused",
       reason: "missing",
     });
-    expect(enroll(shell)).toMatchObject({ kind: "place-saved", place: tab });
-    const otherId = "94605661-b0f5-4b6c-9169-ade6c9a4e929";
-    expect(enroll(shell, { ...tab, id: otherId })).toMatchObject({
-      kind: "place-saved",
-      place: tab,
+    expect(shell.act({ kind: "close-place", reads: {}, id: tab.id })).toMatchObject({
+      kind: "place-closed",
+      next: null,
     });
-    const other = { ...tab, id: otherId, link: "/plans?view=other" };
-    expect(enroll(shell, other)).toMatchObject({ kind: "place-saved", place: other });
-    const edited = { ...tab, link: "/plans?view=edited" };
-    expect(retarget(shell, tab, edited.link)).toMatchObject({ kind: "place-saved", place: edited });
-    expect(retarget(shell, tab, edited.link)).toMatchObject({ kind: "place-saved", place: edited });
-    expect(retarget(shell, tab, other.link)).toEqual({ kind: "refused", reason: "stale-basis" });
-    expect(closePlace(shell, tab)).toEqual({ kind: "refused", reason: "stale-basis" });
-    expect(closePlace(shell, edited)).toMatchObject({ kind: "place-closed", next: other });
-    expect(closePlace(shell, other)).toMatchObject({ kind: "place-closed", next: null });
     expect(places(shell).places).toEqual([]);
     shell.project({
       rows: [
@@ -273,7 +212,7 @@ test("Save As publishes the destination and fields in one commit, once", async (
   }
 });
 
-test("Save As persists its chain and merges parked writes in the same cut across host restarts", async () => {
+test("Save As persists its chain and the Place document across host restarts", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pe-admission-rekey-"));
   try {
     const root = stateTree(dir);
@@ -289,25 +228,9 @@ test("Save As persists its chain and merges parked writes in the same cut across
       toFence: finalFence,
     });
     const past = openShellState(root);
-    await past.ingest({
-      ...roster(),
-      documents: [
-        { key: fromKey, fence: fromFence },
-        { key: toKey, fence: { ...toFence, openId: "past" } },
-      ],
-    });
-    const write = (
-      key: typeof fromKey,
-      expected: number,
-      fields: Record<string, string>,
-      wrote?: string[],
-    ) =>
-      expect(
-        past.act({ kind: "write-fields", reads: reads(past), key, expected, fields, wrote }).kind,
-      ).toBe("committed");
-    write(fromKey, 0, { plan: "same", focus: "old" });
-    write(toKey, 0, { plan: "intermediate", focus: "newest", other: "kept" });
-    write(fromKey, 1, { plan: "same", focus: "old" }, ["plan"]);
+    await past.ingest(roster());
+    const original = { ...tab, document: fromKey, fields: { mode: "top" } };
+    expect(open(past, original).kind).toBe("place-saved");
 
     const shell = openShellState(root);
     const frames: ShellTransfer[] = [];
@@ -320,9 +243,7 @@ test("Save As persists its chain and merges parked writes in the same cut across
     });
     expect(frames.at(-1)?.frames.map(({ domain }) => domain)).toEqual(["Inventory", "Places"]);
     expect(shell.read().Inventory.outcome).toMatchObject({ value: { saveAs: [lineage] } });
-    expect(places(shell).fields).toEqual({
-      [toKey]: { revision: 2, value: { plan: "same", focus: "newest", other: "kept" } },
-    });
+    expect(places(shell).places).toEqual([{ ...original, document: toKey }]);
 
     const snapshot = {
       ...roster(),
@@ -336,15 +257,13 @@ test("Save As persists its chain and merges parked writes in the same cut across
     const cold = openShellState(root);
     await cold.ingest({ ...snapshot, lineage: [] });
     expect(cold.read().Inventory.outcome).toMatchObject({ value: { saveAs: [lineage, second] } });
-    expect(places(cold).fields).toEqual({
-      [finalKey]: { revision: 2, value: { plan: "same", focus: "newest", other: "kept" } },
-    });
+    expect(places(cold).places).toEqual([{ ...original, document: finalKey }]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("a Place edit replaying its old URL cannot undo either Save As hop", async () => {
+test("a patch made before either Save As hop follows the document without undoing the rename", async () => {
   const shell = owner();
   const finalKey = documentKeySchema.parse("project:file:final");
   const finalFence = { ...toFence, keyEpoch: 2 };
@@ -357,49 +276,37 @@ test("a Place edit replaying its old URL cannot undo either Save As hop", async 
     fromFence: toFence,
     toFence: finalFence,
   });
-  const tab = {
-    id: "94605661-b0f5-4b6c-9169-ade6c9a4e928",
-    route: "plans",
-    link: "",
-    at: "2026-11-23T14:16:46.957Z",
-  };
-  const link = (key: string, plan: string) =>
-    `/plans?view=${encodeURIComponent(JSON.stringify(plan))}&target=${encodeURIComponent(key)}`;
-  const write = (key: typeof fromKey, plan: string) =>
-    retarget(shell, places(shell).places[0]!, link(key, plan));
+  const original = { ...tab, document: fromKey, fields: { mode: "top" } };
   const frames: ShellTransfer[] = [];
   shell.subscribe((frame) => frames.push(frame));
   await shell.ingest(roster());
-  expect(enroll(shell, { ...tab, link: link(fromKey, "main") }).kind).toBe("place-saved");
+  expect(open(shell, original).kind).toBe("place-saved");
   const start = frames.length;
 
   await shell.ingest(roster(toKey, [lineage]), (_, finish) => finish());
-  expect(places(shell).places).toEqual([{ ...tab, link: link(toKey, "main") }]);
-  expect(write(fromKey, "level-2").kind).toBe("place-saved");
-  expect(places(shell).places).toEqual([{ ...tab, link: link(toKey, "level-2") }]);
+  expect(shell.act(patch(fromKey, "north")).kind).toBe("place-saved");
 
   await shell.ingest(
     { ...roster(), documents: [{ key: finalKey, fence: finalFence }], lineage: [lineage, second] },
     (_, finish) => finish(),
   );
-  expect(write(fromKey, "level-3").kind).toBe("place-saved");
+  expect(shell.act(patch(fromKey, "east")).kind).toBe("place-saved");
   const published = frames
     .slice(start)
     .flatMap(({ frames }) =>
       frames.flatMap((frame) =>
         frame.domain === "Places" && frame.outcome.kind === "success"
-          ? placesFileSchema.parse(frame.outcome.value).places.map(({ link }) => link)
+          ? placesFileSchema.parse(frame.outcome.value).places
           : [],
       ),
     );
   expect(published).toEqual([
-    link(toKey, "main"),
-    link(toKey, "level-2"),
-    link(finalKey, "level-2"),
-    link(finalKey, "level-3"),
+    { ...original, document: toKey },
+    { ...original, document: toKey, fields: { mode: "north" } },
+    { ...original, document: finalKey, fields: { mode: "north" } },
+    { ...original, document: finalKey, fields: { mode: "east" } },
   ]);
 
-  // A genuinely reopened source can still be picked under its new lifetime.
   await shell.ingest({
     ...roster(),
     documents: [
@@ -407,37 +314,12 @@ test("a Place edit replaying its old URL cannot undo either Save As hop", async 
       { key: fromKey, fence: { ...fromFence, openId: "reopened" } },
     ],
   });
-  expect(write(fromKey, "reopened").kind).toBe("place-saved");
-  expect(places(shell).places).toEqual([{ ...tab, link: link(fromKey, "reopened") }]);
-});
-
-test("exact admission preserves unrelated churn, refuses moved bases and stale field revisions", () => {
-  const shell = owner();
-  shell.ingest(roster());
-  const request = {
-    kind: "write-fields" as const,
-    key: fromKey,
-    expected: 0,
-    fields: { mode: "show" },
-    reads: reads(shell),
-  };
-  shell.update({ Machine: { kind: "success", value: { year: 25 } } });
-  expect(shell.act({ ...request, reads: { Inventory: request.reads.Inventory } })).toEqual({
-    kind: "refused",
-    reason: "read-set",
-  });
   expect(
-    shell.act({ ...request, reads: { ...request.reads, Machine: shell.read().Machine.basis } }),
-  ).toEqual({ kind: "refused", reason: "read-set" });
-  expect(shell.act(request).kind).toBe("committed");
-  expect(shell.act(request)).toEqual({ kind: "refused", reason: "stale-basis" });
-  expect(shell.act({ ...request, reads: reads(shell) })).toEqual({
-    kind: "refused",
-    reason: "stale-revision",
-  });
+    shell.act({ kind: "retarget-place", reads: {}, id: tab.id, document: fromKey, at: tab.at }),
+  ).toMatchObject({ kind: "place-saved", place: { document: fromKey } });
 });
 
-test("a queued act survives Revit samples and refuses a moved key or open lifetime", () => {
+test("a queued dispatch survives Revit samples and refuses a moved key or open lifetime", () => {
   const shell = owner();
   const sample = (
     changeRevision: number,
@@ -449,8 +331,7 @@ test("a queued act survives Revit samples and refuses a moved key or open lifeti
     sessions: { sessions: [{ openDocuments: [{ ...document, changeRevision, isActive }] }] },
   });
   shell.ingest(sample(1, true));
-  const queued = reads(shell);
-  const write = { kind: "write-fields" as const, key: fromKey, fields: { mode: "show" } };
+  const queued = native(shell);
   const target = { key: fromKey, fence: fromFence };
   shell.ingest(sample(2, false));
   expect(shell.read().Inventory.basis).not.toEqual(queued.Inventory);
@@ -462,21 +343,15 @@ test("a queued act survives Revit samples and refuses a moved key or open lifeti
   expect(shell.dispatch({ reads: { Inventory: queued.Inventory }, target }, () => "sent")).toBe(
     "sent",
   );
-  expect(shell.act({ ...write, expected: 0, reads: queued }).kind).toBe("committed");
 
-  const beforeReopen = reads(shell);
   shell.ingest(sample(2, false, { key: fromKey, fence: { ...fromFence, openId: "reopened" } }));
   expect(shell.dispatch({ reads: native(shell), target }, () => "sent")).toEqual({
     kind: "refused",
     reason: "stale-fence",
   });
-  expect(shell.act({ ...write, expected: 1, reads: beforeReopen })).toEqual({
-    kind: "refused",
-    reason: "stale-basis",
-  });
-  const beforeRekey = reads(shell);
+  const beforeRekey = native(shell);
   shell.ingest(sample(3, true, { key: toKey, fence: toFence }));
-  expect(shell.act({ ...write, expected: 1, reads: beforeRekey })).toEqual({
+  expect(shell.dispatch({ reads: beforeRekey, target }, () => "sent")).toEqual({
     kind: "refused",
     reason: "stale-basis",
   });
@@ -486,7 +361,7 @@ test("a lineage watermark without its incarnation cursor is a gap, not a skip", 
   const shell = createShellState({
     incarnation: 1,
     initial: {
-      places: { places: [], fields: {} },
+      places: { places: [] },
       lineage: { [lineage.lineageId]: lineage.seq },
       selected: null,
       delivered: {},
@@ -526,8 +401,8 @@ test("a fresh commit basis cannot authorize the wrong open lifetime", () => {
   ).toEqual({ kind: "refused", reason: "stale-fence" });
   const fence = shell.captureDispatch({ key: fromKey, fence: fromFence });
   expect(fence.reads).toEqual(native(shell));
-  // A native dispatch reads Inventory only, so a tab write between capture and send is unrelated.
-  expect(enroll(shell).kind).toBe("place-saved");
+  // A native dispatch reads Inventory only, so a Place write between capture and send is unrelated.
+  expect(open(shell).kind).toBe("place-saved");
   expect(shell.dispatch(fence, send)).toBe("sent");
 });
 
@@ -676,12 +551,12 @@ function placeEndpoint(shell: ShellState) {
     );
 }
 
-test("the HTTP door rejects old list replacements and returns the enrolled Place", async () => {
+test("the HTTP door rejects old list replacements and returns the opened Place", async () => {
   const shell = owner();
   const put = placeEndpoint(shell);
   expect((await put({ places: [] })).status).toBe(400);
   const before = shell.read().Places.basis;
-  const response = await put({ kind: "enroll-place", reads: {}, place: tab, mode: "reuse" });
+  const response = await put({ kind: "open-place", reads: {}, ...tab });
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ kind: "place-saved", place: tab });
   expect(
@@ -696,47 +571,30 @@ test("the HTTP door rejects old list replacements and returns the enrolled Place
   expect(places(shell).places).toEqual([tab]);
 });
 
-test("the HTTP Place door canonicalizes enrollments and retargets before persisting", async () => {
+test("the HTTP Place door validates fields before persisting opens and patches", async () => {
   const shell = owner();
   const put = placeEndpoint(shell);
-  const link = "/plans?view=%22Level+2%22&target=project%3Afile%3Ato";
-  const windowSearch = "shell=tray&desk=whole&facing=settings";
-  const canonical = { ...tab, link };
-  const enroll = (link: string) =>
-    put({ kind: "enroll-place", reads: {}, place: { ...tab, link }, mode: "reuse" });
+  await shell.ingest(roster());
   const before = shell.read().Places.basis;
 
-  for (const invalid of ["/elsewhere", "/plans?thread=elsewhere", "http://["]) {
-    const expected = canonicalPlace(tab.route, invalid, "/plans");
-    const response = await enroll(invalid);
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
-      kind: "refused",
-      reason: "invalid-place-link",
-      error: expected.ok ? undefined : expected.error,
-    });
-  }
+  const original = { ...tab, document: fromKey, fields: { mode: "top" } };
+  const open = { kind: "open-place", reads: {}, ...original };
+  const invalid = await put({ ...open, fields: { facing: "settings" } });
+  expect(invalid.status).toBe(200);
+  expect(await invalid.json()).toMatchObject({ kind: "refused", reason: "invalid-place-link" });
   expect(shell.read().Places.basis).toEqual(before);
   expect(places(shell).places).toEqual([]);
 
-  const saved = await enroll(`${link}&${windowSearch}`);
+  const saved = await put(open);
   expect(saved.status).toBe(200);
-  expect(await saved.json()).toMatchObject({ kind: "place-saved", place: canonical });
-  expect(places(shell).places).toEqual([canonical]);
-  expect(await (await enroll(link)).json()).toMatchObject({
-    kind: "place-saved",
-    place: canonical,
-  });
+  expect(await saved.json()).toMatchObject({ kind: "place-saved", place: original });
+  expect(places(shell).places).toEqual([original]);
+  expect(await (await put(open)).json()).toMatchObject({ kind: "place-saved", place: original });
 
-  const retarget = (link: string) =>
-    put({ kind: "retarget-place", reads: {}, prior: canonical, link, at: tab.at });
-  const refused = await retarget("/plans?thread=elsewhere");
-  expect(await refused.json()).toEqual({
-    kind: "refused",
-    reason: "invalid-place-link",
-    error: "a plans tab link carries no 'thread'",
-  });
-  const updated = await retarget(`/plans?view=%22Level+3%22&${windowSearch}`);
+  const refused = await put({ ...patch(fromKey, "north"), patch: { thread: "elsewhere" } });
+  expect(await refused.json()).toMatchObject({ kind: "refused", reason: "invalid-place-link" });
+  expect(places(shell).places).toEqual([original]);
+  const updated = await put(patch(fromKey, "north"));
   expect(await updated.json()).toMatchObject({ kind: "place-saved" });
-  expect(places(shell).places).toEqual([{ ...tab, link: "/plans?view=%22Level+3%22" }]);
+  expect(places(shell).places).toEqual([{ ...original, fields: { mode: "north" } }]);
 });

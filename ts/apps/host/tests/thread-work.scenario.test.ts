@@ -10,11 +10,14 @@ import { createRouteRegistrations } from "@pe/mcps";
 import { createPeClient } from "@pe/agent-contracts/pe-api";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
+import { openShellState } from "../src/places.ts";
+import { stateTree } from "@pe/host-contracts/service-identity";
 import { hostResourceObserver } from "../src/resource-adapters.ts";
 
 test("explicit Pea opens travel live through world and cannot address another conversation", async () => {
   const root = await mkdtemp(join(tmpdir(), "pe-view-open-"));
   const app = createPeRoutes({
+    shell: openShellState(stateTree(root)),
     registrations: createRouteRegistrations(),
     store: fileRouteDocumentStore(stateFixture(root)),
     observeHostResource: hostResourceObserver(),
@@ -66,9 +69,7 @@ test("explicit Pea opens travel live through world and cannot address another co
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
               thread: "other-chat",
-              instance: randomUUID(),
-              mountEpoch: randomUUID(),
-              revision: 1,
+              place: randomUUID(),
               patch: { query: "" },
             }),
           }),
@@ -79,23 +80,24 @@ test("explicit Pea opens travel live through world and cannot address another co
     expect((await open("selected-chat", "acme-unregistered")).status).toBe(404);
     const response = await open("self");
     expect(response.status).toBe(200);
-    const receipt = await response.json();
+    // The host opens the Place itself and answers with it; the world names it for a window.
+    const { place } = (await response.json()) as { place: { id: string; route: string } };
+    expect(place.route).toBe("families");
     expect((await next()).value).toEqual({
       type: "route-view-open",
       route: "families",
       thread: "selected-chat",
-      link: "/families",
-      commandId: receipt.commandId,
+      place: place.id,
     });
-    // A face travels beside the link, never in it: the link stays the Place's.
+    // A face travels beside the Place, never in it: a second open finds the same Place.
     const faced = await open("selected-chat", "families", { facing: "tutorial" });
     expect(faced.status).toBe(200);
+    expect((await faced.json()).place.id).toBe(place.id);
     expect((await next()).value).toEqual({
       type: "route-view-open",
       route: "families",
       thread: "selected-chat",
-      link: "/families",
-      commandId: (await faced.json()).commandId,
+      place: place.id,
       facing: "tutorial",
     });
     expect((await open("selected-chat", "families", { facing: "tool" })).status).toBe(400);

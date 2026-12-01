@@ -7,8 +7,8 @@ import {
 } from "@tanstack/react-router";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { useLayoutEffect } from "react";
-import { afterEach, expect, test } from "vite-plus/test";
-import { placesFileSchema, type ThreadTab } from "@pe/agent-contracts";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import { placesFileSchema, type Place } from "@pe/agent-contracts";
 import { compareBasis } from "@pe/runtime/basis";
 import { createShellState } from "../../../host/src/shell-state";
 import { shellReadings } from "#/host/resource-stream";
@@ -17,23 +17,24 @@ import { ShellKernelRoot, ShellNavigation, useShellNavigation } from "./kernel-r
 import { createMemoryEntryHistory } from "./router-entry-history";
 import type { Landing } from "./places-navigation";
 
-const tab: ThreadTab = {
+const tab: Place = {
   id: "00000000-0000-4000-8000-000000000001",
   route: "duct-systems",
-  link: "/duct-systems",
+  document: null,
+  work: null,
+  fields: {},
   at: "2026-11-25T00:00:00Z",
 };
-const other: ThreadTab = {
+const other: Place = {
   ...tab,
   id: "00000000-0000-4000-8000-000000000002",
   route: "fans",
-  link: "/fans",
 };
-const owner = (places: ThreadTab[]) =>
+const owner = (places: Place[]) =>
   createShellState({
     incarnation: 1,
     initial: {
-      places: { places, fields: {} },
+      places: { places },
       selected: null,
       seen: {},
       delivered: {},
@@ -41,6 +42,7 @@ const owner = (places: ThreadTab[]) =>
     },
     persist() {},
   });
+const fansHref = "/fans?place=" + other.id;
 type Host = ReturnType<typeof owner>;
 const saved = (host: Host) => {
   const frame = host.read().Places.outcome;
@@ -76,7 +78,14 @@ function mountWindow(host: Host, entry: string) {
   }
   const routeTree = createRootRoute({
     component: () => (
-      <ShellKernelRoot readings={readings} sendPlace={async (intent) => host.act(intent)}>
+      <ShellKernelRoot
+        readings={readings}
+        sendPlace={async (intent) => {
+          const result = host.act(intent);
+          if (result.kind === "held") throw Error("Unexpected held Place act");
+          return result;
+        }}
+      >
         <ShellNavigation>
           <Sibling />
         </ShellNavigation>
@@ -93,6 +102,7 @@ function mountWindow(host: Host, entry: string) {
     });
   return {
     log,
+    router,
     read: () => nav!,
     settle,
     hold: () => {
@@ -118,12 +128,12 @@ test("a verb settles in the commit whose sibling layout effect first reads its a
   await act(async () => {
     landing = await window.settle(window.read().select(other));
   });
-  expect(landing).toMatchObject({ kind: "landed", href: "/fans" });
-  await waitFor(() => expect(window.log).toContain("painted /fans [1,2]"));
+  expect(landing).toMatchObject({ kind: "landed", href: fansHref });
+  await waitFor(() => expect(window.log).toContain(`painted ${fansHref} [1,2]`));
   // The sibling drew the address, the verb settled, and only then could that commit paint.
   expect(
-    window.log.filter((line) => line.endsWith("/fans [1,2]") || line.startsWith("settled")),
-  ).toEqual(["commit /fans [1,2]", "settled /fans", "painted /fans [1,2]"]);
+    window.log.filter((line) => line.endsWith(`${fansHref} [1,2]`) || line.startsWith("settled")),
+  ).toEqual([`commit ${fansHref} [1,2]`, `settled ${fansHref}`, `painted ${fansHref} [1,2]`]);
 });
 
 test("close settles only once the Places basis it was acknowledged at has committed", async () => {
@@ -149,7 +159,7 @@ test("close settles only once the Places basis it was acknowledged at has commit
   ).toEqual(["commit /pea [2]", "settled /pea", "painted /pea [2]"]);
 });
 
-test("an earlier verb whose address a later one replaced resolves superseded", async () => {
+test("two drawn selections each settle at their own address", async () => {
   const window = mountWindow(owner([tab, other]), "/pea");
   await waitFor(() => expect(window.read().ready).toBe(true));
   let first!: Promise<Landing>;
@@ -158,8 +168,27 @@ test("an earlier verb whose address a later one replaced resolves superseded", a
     first = window.read().select(tab);
     second = window.read().select(other);
   });
-  expect(await first).toEqual({ kind: "stayed", reason: "superseded" });
-  expect(await second).toMatchObject({ kind: "landed", href: "/fans" });
+  expect(await first).toMatchObject({ kind: "landed", href: "/duct-systems?place=" + tab.id });
+  expect(await second).toMatchObject({ kind: "landed", href: fansHref });
+});
+
+test("an earlier selection settles superseded when a later address draws first", async () => {
+  const window = mountWindow(owner([tab, other]), "/pea");
+  await waitFor(() => expect(window.read().ready).toBe(true));
+  // Hold back the first router commit so only the second address can draw.
+  const commit = vi.spyOn(window.router, "commitLocation").mockResolvedValueOnce(undefined);
+  try {
+    let first!: Promise<Landing>;
+    let second!: Promise<Landing>;
+    await act(async () => {
+      first = window.read().select(tab);
+      second = window.read().select(other);
+    });
+    expect(await first).toEqual({ kind: "stayed", reason: "superseded" });
+    expect(await second).toMatchObject({ kind: "landed", href: fansHref });
+  } finally {
+    commit.mockRestore();
+  }
 });
 
 test("an address already drawn resolves unchanged at once", async () => {

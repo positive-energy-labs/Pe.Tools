@@ -409,7 +409,6 @@ function hostRouteAxes(
     "capabilities.act": axes("Document", "One", ["Metadata"], "ModelWrite", "Expensive", [
       "revit.apply.command.execute",
     ]),
-    "capabilities.opened": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "contributions.read": axes("None", "One", ["Metadata"], "SessionWrite", "Expensive", []),
     "blobs.put": axes("None", "One", ["Metadata"], "SessionWrite", "Bounded", []),
     "family.spec": axes("None", "One", ["Metadata"], "Read", "Cheap", []),
@@ -459,7 +458,6 @@ function hostRouteAxes(
     "view.mount": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "view.publish": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "view.set": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
-    "view.ack": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "view.remove": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "share.set": axes("Session", "One", ["Metadata"], "SessionWrite", "Mutation", []),
     "device.list": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
@@ -471,7 +469,6 @@ function hostRouteAxes(
     "page.native-view.read": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
     "page.native-view.retire": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "page.export": axes("Document", "One", ["Metadata"], "Read", "Bounded", []),
-    "page.open": axes("None", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "page.publish": axes("None", "One", ["Metadata"], "SessionWrite", "Mutation", []),
     "page.call": axes(
       "Session",

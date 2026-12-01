@@ -16,7 +16,7 @@ type ProjectFolder = z.infer<typeof projectFolderSchema>;
 
 /**
  * Resolve the actual project directory before sealing its pointer into an action. The pointer
- * alone makes it a project home (ADR 0063); nothing is written into the folder. Admission runs the
+ * alone makes it a project home (ADR 0064); nothing is written into the folder. Admission runs the
  * readers' rule (`acceptProjectHome`), so a refused folder never reaches the native pointer write.
  */
 export async function bindProjectFolder(path: string): Promise<ProjectFolder> {

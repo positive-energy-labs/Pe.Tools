@@ -422,7 +422,6 @@ export function route<
       schema,
       codec: key,
       ...(field.initial === undefined ? {} : { initial: field.initial }),
-      url: field.url,
       share: field.share !== false,
       agent: spec.agent === false ? "none" : "set",
     };
@@ -443,7 +442,6 @@ export function route<
       schema: fieldSchemas[spec.subject.field]!,
       codec: spec.subject.field,
       initial: spec.fields[spec.subject.field]!.initial,
-      url: "push",
       share: true,
       agent: spec.agent === false ? "none" : "set",
       cardinality: "many",

@@ -242,7 +242,7 @@ export function gatewayExecutor(
           expected: true,
         });
         if (key === projectHomeOperation) {
-          // The native fence owns the pointer write, and the pointer alone binds the home (ADR 0063).
+          // The native fence owns the pointer write, and the pointer alone binds the home (ADR 0064).
           ctx.act();
           try {
             projectFolder = await bindProjectFolder(z.string().parse(admission.input.path));

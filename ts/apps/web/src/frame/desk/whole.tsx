@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useRouterState } from "@tanstack/react-router";
 import { GraduationCap } from "lucide-react";
-import { placeCarry, type MachineSession } from "@pe/agent-contracts";
+import { openerOf, type MachineSession } from "@pe/agent-contracts";
 import { Button } from "@pe/kit/lang/button";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
@@ -139,12 +139,12 @@ function Body({
 /** Work no Place holds: on an open document, or kept read-only while its document is closed. */
 function LooseWork() {
   const line = useShellLine();
-  const held = new Set(line.places.map(({ tab }) => placeCarry(tab.route, tab.link).work));
+  const held = new Set(line.places.map(({ tab }) => tab.work ?? undefined));
   const work = line.works.filter((item) => !held.has(item.id));
   // Work is open when it can resume: on no document, or on one that is open.
   const open = (item: (typeof work)[number]) => {
     if (!item.url) return false;
-    const target = placeCarry(item.route, item.url).target;
+    const target = openerOf(new URL(item.url, "http://place.invalid").searchParams).document;
     return !target || line.allDocuments.some((doc) => doc.key === target);
   };
   const groups = [

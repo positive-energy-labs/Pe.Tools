@@ -32,7 +32,7 @@ public sealed record ProductHomes(string User, string? Project, string? Firm, st
 
 /// <summary>
 ///     The product's path rules: the three content homes of ADR 0037 (user, project, firm) and the machine state
-///     root. A project home is the folder the model's pointer names when that project folder exists (ADR 0063:
+///     root. A project home is the folder the model's pointer names when that project folder exists (ADR 0064:
 ///     no marker file); the user home always exists.
 ///     The TS twin is host-contracts product-paths.ts / service-identity.ts; all assert runtime-ownership.fixture.json.
 /// </summary>
@@ -126,7 +126,7 @@ public static class ProductPathing {
     }
 
     /// <summary>
-    ///     The project-home rule (ADR 0063), the twin of TS <c>acceptProjectHome</c> and asserted by the same fixture
+    ///     The project-home rule (ADR 0064), the twin of TS <c>acceptProjectHome</c> and asserted by the same fixture
     ///     rows: the pointer is stable segments under the shared drive root (the firm home's grandparent); every
     ///     folder from there down to the project folder is a directory and no link; <c>Pe.Tools</c> is absent (the
     ///     first write creates it) or a directory, never a file, a link (dangling or not) or unreadable; and it is not

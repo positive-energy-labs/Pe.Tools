@@ -98,7 +98,7 @@ Status, 2026-11-18. Main has K1a (`d00b801f`) and the field root's N1. Everythin
 
 **Standing regardless.** Delete the `humanOnly` call flag. Whoever releases SDK branch `fix/fnd01-document-observation` moves the `op result` decoder in `native-receipts.ts` in the same change.
 
-**Not in this map.** Held by the field root: `view.ack` reports "rendered" for a subject that does not exist; "Invariant failed" on kept routes; the Pod compile DLL leak (CS0433); fans seams R and S; project-home UX; Pea's seven failed attempts on a live project document before the one that wrote; up to 24 s before Pea's first output; token cost per turn, up to 2.9M. No owner yet: `rooms.draw` landing partway, whose long-term answer is one transaction group per command on the native side.
+**Not in this map.** Held by the field root: `view.set` saves a subject id that does not exist (ducts MAP V7); "Invariant failed" on kept routes; the Pod compile DLL leak (CS0433); fans seams R and S; project-home UX; Pea's seven failed attempts on a live project document before the one that wrote; up to 24 s before Pea's first output; token cost per turn, up to 2.9M. No owner yet: `rooms.draw` landing partway, whose long-term answer is one transaction group per command on the native side.
 
 **Not verified.** That an undo bumps `ChangeRevision`. That Revit's queue serializes an op still running across a host restart with a newly admitted one. That a group rollback is clean on a workshared model (ADR 0044 lists it as unproven). What feeds `IObserved.Revision` (`dotnet/Pe.Shared.RevitData/Evidence.cs`). K1c's premise on an installed machine. A second field shape for K1a: `5768f811`, a `failed` launch still holding its slot claim on 0.7.33.
 

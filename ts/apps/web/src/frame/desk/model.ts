@@ -1,9 +1,9 @@
 import { useState } from "react";
 import {
   instancesActions,
-  placeCarry,
   type MachineSession,
-  type ThreadTab,
+  placeSearch,
+  type Place,
 } from "@pe/agent-contracts";
 import { subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
 import type { OutcomeKind } from "@pe/kit/lang/outcome";
@@ -70,7 +70,7 @@ export function useRevitLaunch(sessions: readonly MachineSession[]) {
 /** One open Place as the desk draws it: its tool, what tells it apart, and its document. */
 export type DeskPlace = Readonly<{
   id: string;
-  tab: ThreadTab;
+  tab: Place;
   tool: string;
   page: string | null;
   subject: { noun: string; value: string | null } | null;
@@ -105,7 +105,7 @@ function subjectWord(route: string, query: URLSearchParams, raw: string, noun: s
 
 function placeOf(entry: ShellLine["places"][number]): Omit<DeskPlace, "tell"> {
   const { tab } = entry;
-  const query = new URL(tab.link, "http://place.invalid").searchParams;
+  const query = placeSearch(tab);
   const decl = publicRoutes.declaration(tab.route);
   const raw = decl?.subject ? query.get(decl.subject.field) : null;
   const chosen = raw && !raw.replace(/\s/g, "").endsWith('"ids":[]}') ? raw : null;
@@ -122,7 +122,7 @@ function placeOf(entry: ShellLine["places"][number]): Omit<DeskPlace, "tell"> {
       : null,
     opened: clock(tab.at),
     unwritten: entry.unwritten,
-    target: placeCarry(tab.route, tab.link).target ?? null,
+    target: tab.document,
   };
 }
 

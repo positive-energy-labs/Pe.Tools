@@ -5,7 +5,7 @@ Canonical language for content homes, tiered values, guards and secrets ([ADR 00
 ## Places
 
 **Home**:
-A folder that holds authored content. No home carries a marker file: the project home is the folder the model's pointer names ([ADR 0063](../../adr/0063-the-pointer-alone-binds-a-project-home.md)). The folder name is its display name.
+A folder that holds authored content. No home carries a marker file: the project home is the folder the model's pointer names ([ADR 0064](../../adr/0064-the-pointer-alone-binds-a-project-home.md)). The folder name is its display name.
 _Avoid_: root, drawer, place, shared root; "home" for the T3 home, the product home override or the agent's working directory
 
 **Tier**:

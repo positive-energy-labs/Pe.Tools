@@ -171,7 +171,7 @@ it("P3-C section editing shares the captured renderer and preserves orbit across
   expect(io.scene?.plane).toBeNull();
   fireEvent.click(view.getByRole("button", { name: "Edit cut from Top" }));
   const panned = { kind: "plane" as const, scale: 24, tx: 100, ty: 200 };
-  act(() => io.scene?.onPlane?.(panned, "gesture"));
+  act(() => io.scene?.onPlane?.(panned));
   expect(io.scene?.plane?.viewport).toEqual(panned);
   expect(view.setPage).not.toHaveBeenCalled();
   fireEvent.click(view.getByRole("button", { name: "Edit cut from North" }));
@@ -216,10 +216,7 @@ it("refuses a saved hook against the scene and lets Clear remove it", async () =
 
   view.setPage.mockImplementation((next) => view.replaceSection(next.sceneView.section));
   fireEvent.click(view.getByRole("button", { name: "Clear section" }));
-  expect(view.setPage).toHaveBeenCalledWith(
-    { sceneView: { preset: "all", section: null } },
-    { history: "push" },
-  );
+  expect(view.setPage).toHaveBeenCalledWith({ sceneView: { preset: "all", section: null } });
   expect(view.queryByText(refusal)).toBeNull();
   expect(view.queryByRole("button", { name: "Clear section" })).toBeNull();
   expect(io.scene?.clipVolume).toBeNull();
@@ -356,9 +353,9 @@ it("hosts globe, layers, real selected-group facts and one context box through t
   expect(view.container.querySelectorAll('[aria-label="section and context"]')).toHaveLength(1);
   expect(view.container.querySelector('[aria-label="scene completeness"]')).toBeNull();
   fireEvent.click(view.getByRole("button", { name: "meshes" }));
-  expect(view.setPage).toHaveBeenLastCalledWith({ layers: ["labels"] }, { history: "push" });
+  expect(view.setPage).toHaveBeenLastCalledWith({ layers: ["labels"] });
   fireEvent.click(view.getByRole("button", { name: "off" }));
-  expect(view.setPage).toHaveBeenLastCalledWith({ context: "off" }, { history: "push" });
+  expect(view.setPage).toHaveBeenLastCalledWith({ context: "off" });
   fireEvent.click(view.getByRole("button", { name: "Read detailed" }));
   await waitFor(() =>
     expect(io.call.mock.calls.some((call) => call[1]?.contextRepresentation === "meshes")).toBe(

@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useInsertionEffect,
   useMemo,
@@ -17,7 +18,9 @@ import { historyRequest, publicationPose, type HistorySnapshot } from "./history
 import { ownsDocument } from "@pe/web-kernel/route/typed-route";
 import { PaneActionSlots } from "./contributions";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { AdmissionScope } from "./admission-port";
 import { useRouteAddress } from "./kernel-root";
+import { useShellNavigation } from "./places-navigation";
 import { mountTypedRoute, type TypedMount } from "./typed-mount";
 import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
 import type { RouteFingerprint } from "@pe/agent-contracts";
@@ -37,9 +40,15 @@ export function TypedRouteView({
   address?: AdmittedAddressPort;
 }) {
   const router = useRouter();
+  // A retained pane draws one Place: its page reads that Place's row. Pea's dock supplies its own
+  // port; a page outside the desk keeps its fields in the address.
+  const placeAddress = useShellNavigation()?.address;
+  const place = useContext(AdmissionScope)?.place() ?? null;
   const address = useMemo(
-    () => supplied ?? admittedRouterAddress(router.history),
-    [router, supplied],
+    () =>
+      supplied ??
+      (placeAddress && place ? placeAddress(place) : admittedRouterAddress(router.history)),
+    [router, supplied, placeAddress, place],
   );
   const binding = useRouteAddress(module.spec.key, address);
   return (
@@ -78,8 +87,7 @@ function TypedPlace({
   const pose = poses.length === 1 ? poses[0] : undefined,
     instance = pose?.instance ?? liveInstance;
   const documentOwner = ownsDocument(module.spec);
-  const rawPin = documentOwner ? params.get("target") : null;
-  const pin = admission?.projectPin(address.historyEntry(), rawPin) ?? null;
+  const pin = documentOwner ? params.get("target") : null;
   const needs = module.spec.needs;
   const required =
     needs === "host"
@@ -117,7 +125,7 @@ function TypedPlace({
         : null;
   const ownerKnown = resolved !== null || (!target.busy && target.resolution.kind !== "checking");
   const signature = canonicalRouteInput([
-    rawPin,
+    pin,
     resolved,
     ownerKnown,
     target.documentKey,
@@ -141,7 +149,7 @@ function TypedPlace({
         current: () =>
           address.current() &&
           current.current === signature &&
-          (!documentOwner || address.read().get("target") === rawPin),
+          (!documentOwner || address.read().get("target") === pin),
       },
       recordedPage: history ? pose?.page : undefined,
     }),

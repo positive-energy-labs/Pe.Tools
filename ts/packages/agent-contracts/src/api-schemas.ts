@@ -11,7 +11,6 @@ export {
   spaceElementKey,
 } from "./routes/index.ts";
 export { type PicturePage } from "./routes/picture.ts";
-export type { History } from "./route-field.ts";
 export * from "./page-keys.ts";
 export * from "./route-doc.ts";
 export * from "./reading.ts";
