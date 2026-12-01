@@ -96,7 +96,7 @@ test("saved tabs with a withdrawn route or field are dropped", async () => {
     expect(await p.count(`${chooser} [data-key="${withdrawn}"]`)).toBe(0);
     await p.press("Escape");
     const id = await address(p, "/settings");
-    await p.click(/^Pea providers/i, '[data-route-tab="settings"]');
+    await p.click(/^Pea providers/i, `[data-route-tab="${id}"]`);
     await at(p, id);
     await p.dump(evidence, "saved-tabs");
     await writeFile(
