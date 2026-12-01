@@ -1,90 +1,122 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   canonicalPlace,
+  documentFields,
+  placeBinding,
   THREAD_TABS_MAX,
+  type DocumentKey,
   type DocumentLineageEvent,
+  type Place,
   type PlaceAct,
   type PlaceCommit,
   type ShellActRefusal,
-  type ThreadTab,
 } from "@pe/agent-contracts";
-import { moveTab, placeUrl } from "./shell-lineage.ts";
 
 export type AdmittedRoutes = () => readonly { key: string; address: string }[];
 
-export function canonicalHostPlace(route: string, link: string, admittedRoutes?: AdmittedRoutes) {
-  return canonicalPlace(route, link, admittedRoutes?.().find(({ key }) => key === route)?.address);
+type Saved = Omit<Extract<PlaceCommit, { kind: "place-saved" }>, "bases">;
+type Closed = Omit<Extract<PlaceCommit, { kind: "place-closed" }>, "bases">;
+type Applied = (Saved | Closed) & { places: readonly Place[] };
+
+const refuse = (reason: Exclude<ShellActRefusal["reason"], "invalid-place-link">) =>
+  ({ kind: "refused", reason }) as const satisfies ShellActRefusal;
+
+/** Why `key` is no destination: the published roster holds it never, or more than once. */
+function admit(roster: readonly string[], key: string): ShellActRefusal | undefined {
+  const count = roster.filter((open) => open === key).length;
+  return count === 1 ? undefined : refuse(count ? "ambiguous" : "closed");
 }
 
-function keepSavedTarget(
-  prior: ThreadTab,
-  link: string,
-  journal: readonly DocumentLineageEvent[],
-  openKeys: ReadonlySet<string>,
-) {
-  const kept = placeUrl(prior.link)?.searchParams.get("target");
-  let key = placeUrl(link)?.searchParams.get("target");
-  if (!kept || !key || key === kept || openKeys.has(key)) return link;
-
-  // The address can still name a retired pin after the Place has adopted its Save As successor.
-  let moved = link;
-  for (const move of journal) {
-    if (move.fromKey !== key) continue;
-    moved = moveTab(moved, move.fromKey, move.toKey);
-    key = move.toKey;
-    if (key === kept) return moved;
-  }
-  return link;
+/** Document `on` as the Save Ases after the first `seen` journal entries renamed it. */
+function renamedSince(on: DocumentKey, journal: readonly DocumentLineageEvent[], seen: number) {
+  return journal.slice(seen).reduce((key, move) => (move.fromKey === key ? move.toKey : key), on);
 }
 
+/**
+ * One Place act over the Places (`PlaceStore.tla`, HostApplies). Every act names a Place by id and
+ * carries no row: the host applies it to the row as it stands, and its fields are stored as the
+ * route declares them (`canonicalPlace`).
+ */
 export function applyPlaceIntent(
-  tabs: ThreadTab[],
+  places: readonly Place[],
   act: PlaceAct,
   journal: readonly DocumentLineageEvent[] = [],
-  openKeys: ReadonlySet<string> = new Set(),
+  /** The published roster's document keys, one per open. */
+  roster: readonly string[] = [],
   admittedRoutes?: AdmittedRoutes,
-):
-  | (Omit<Extract<PlaceCommit, { kind: "place-saved" }>, "bases"> & { tabs: ThreadTab[] })
-  | (Omit<Extract<PlaceCommit, { kind: "place-closed" }>, "bases"> & { tabs: ThreadTab[] })
-  | ShellActRefusal {
+): Applied | ShellActRefusal {
+  const registered = (route: string) =>
+    admittedRoutes?.().find(({ key }) => key === route)?.address;
+  const unchanged = (place: Place): Applied => ({ kind: "place-saved", place, places });
+  const saved = (place: Place, rows = places.map((row) => (row.id === place.id ? place : row))) =>
+    ({ kind: "place-saved", place, places: rows }) satisfies Applied;
+  const added = (place: Place): Applied | ShellActRefusal => {
+    if (places.some(({ id }) => id === place.id)) return refuse("stale-basis");
+    if (places.length >= THREAD_TABS_MAX) return refuse("place-limit");
+    return saved(place, [...places, place]);
+  };
+  const canonical = (route: string, place: Pick<Place, "document" | "work" | "fields">) => {
+    const checked = canonicalPlace(route, place, registered(route));
+    return checked.ok
+      ? ({ kind: "canonical", fields: checked.fields } as const)
+      : ({ kind: "refused", reason: "invalid-place-link", error: checked.error } as const);
+  };
+
+  if (act.kind === "open-place") {
+    // An opener names only a document the roster holds: no other key is ever stored.
+    const closed = act.document ? admit(roster, act.document) : undefined;
+    if (closed) return closed;
+    const binding = placeBinding(act.route, { ...act, fields: act.fields ?? {} });
+    const found = places.findLast(
+      (row) => row.route === act.route && placeBinding(row.route, row) === binding,
+    );
+    if (found && act.fields === undefined) return unchanged(found);
+    const checked = canonical(act.route, { ...act, fields: act.fields ?? {} });
+    if (checked.kind === "refused") return checked;
+    const { id, route, document, work } = act;
+    if (!found) return added({ id, route, document, work, fields: checked.fields, at: act.at });
+    if (isDeepStrictEqual(found.fields, checked.fields)) return unchanged(found);
+    return saved({ ...found, fields: checked.fields, at: act.at });
+  }
+
+  const index = places.findIndex(({ id }) => id === act.id);
+  const current = places[index];
   if (act.kind === "close-place") {
-    const index = tabs.findIndex(({ id }) => id === act.prior.id);
-    const current = tabs[index];
-    if (!current) return { kind: "place-closed", next: null, tabs };
-    if (!isDeepStrictEqual(current, act.prior)) return { kind: "refused", reason: "stale-basis" };
-    const rest = tabs.filter(({ id }) => id !== current.id);
+    if (!current) return { kind: "place-closed", next: null, places };
+    const rest = places.filter(({ id }) => id !== current.id);
     return {
       kind: "place-closed",
       next: rest[Math.min(index, rest.length - 1)] ?? null,
-      tabs: rest,
+      places: rest,
     };
   }
-  const canonical =
-    act.kind === "enroll-place"
-      ? canonicalHostPlace(act.place.route, act.place.link, admittedRoutes)
-      : canonicalHostPlace(act.prior.route, act.link, admittedRoutes);
-  if (!canonical.ok)
-    return { kind: "refused", reason: "invalid-place-link", error: canonical.error };
+  if (!current) return refuse("missing");
+  if (act.kind === "duplicate-place") return added({ ...current, id: act.copy, at: act.at });
 
-  if (act.kind === "enroll-place") {
-    const { mode } = act;
-    const place = { ...act.place, link: canonical.link };
-    const exact = (row: ThreadTab) => row.route === place.route && row.link === place.link;
-    const sameId = tabs.find(({ id }) => id === place.id);
-    if (sameId && !exact(sameId)) return { kind: "refused", reason: "stale-basis" };
-    const existing = sameId ?? (mode === "reuse" ? tabs.find(exact) : undefined);
-    if (existing) return { kind: "place-saved", place: existing, tabs };
-    if (tabs.length >= THREAD_TABS_MAX) return { kind: "refused", reason: "place-limit" };
-    return { kind: "place-saved", place, tabs: [...tabs, place] };
+  if (act.kind === "retarget-place") {
+    const closed = admit(roster, act.document);
+    if (closed) return closed;
+    // Already there: the move this act asks for is the row's, whoever made it.
+    if (current.document === act.document) return unchanged(current);
+    // The fields its old document owned reset: nothing is remembered per document (ruling 5).
+    const owned = new Set(documentFields(current.route));
+    const fields = Object.fromEntries(
+      Object.entries(current.fields).filter(([name]) => !owned.has(name)),
+    );
+    return saved({ ...current, document: act.document, fields, at: act.at });
   }
 
-  const current = tabs.find(({ id }) => id === act.prior.id);
-  if (!current || current.route !== act.prior.route)
-    return { kind: "refused", reason: "stale-basis" };
-  if (current.link === canonical.link) return { kind: "place-saved", place: current, tabs };
-  if (!isDeepStrictEqual(current, act.prior)) return { kind: "refused", reason: "stale-basis" };
-  const link = keepSavedTarget(current, canonical.link, journal, openKeys);
-  if (current.link === link) return { kind: "place-saved", place: current, tabs };
-  const place = { ...current, link, at: act.at };
-  return { kind: "place-saved", place, tabs: tabs.map((row) => (row === current ? place : row)) };
+  // A field patch: saved while the row is on the document the person saw, as the Save Ases they
+  // had not seen renamed it. A Place that moved since keeps its row: the patch's values belong to
+  // the old document, so it is refused and never re-applied.
+  const expected = act.on === null ? null : renamedSince(act.on, journal, act.basis);
+  if (current.document !== expected) return refuse("moved");
+  const fields: Record<string, string> = { ...current.fields };
+  for (const [name, value] of Object.entries(act.patch))
+    if (value === null) delete fields[name];
+    else fields[name] = value;
+  const checked = canonical(current.route, { ...current, fields });
+  if (checked.kind === "refused") return checked;
+  if (isDeepStrictEqual(checked.fields, current.fields)) return unchanged(current);
+  return saved({ ...current, fields: checked.fields, at: act.at });
 }

@@ -354,7 +354,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     }
     if (declared.id === "places.put") {
       if (!shell) return json({ error: "Shell state unavailable" }, 503);
-      return json(shell.act(peRoutes["places.put"].body.parse(await request.json())));
+      return json(await shell.answer(peRoutes["places.put"].body.parse(await request.json())));
     }
     if (declared.id === "homes.get") return json(homesStatus());
     if (declared.id === "homes.put") {

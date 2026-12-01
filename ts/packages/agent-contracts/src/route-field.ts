@@ -10,6 +10,8 @@ import { INVALID, type Codec } from "./page-keys.ts";
  *   step `push`es, a tweak `replace`s. A transition may override it (a gesture replaces, a named
  *   move pushes). `share: false` keeps a URL key (a draft) out of every built link.
  * - `agent`: Pea reads the key on a leased view (`read`), or reads and sets it (`set`).
+ * - `document`: the document a Place is on owns the value. When the Place moves to another
+ *   document, the value resets to its default (nothing is remembered per document).
  *
  * A field with neither is Page state the route declares but never projects. Each route declares its
  * fields in its address table row (`routes/table.generated.ts`, or a hand file it imports); every projection (`route-address.ts`) is derived from them; nothing here keeps a second schema of the same key. Contracts are
@@ -22,6 +24,7 @@ interface Access {
   url?: History;
   share?: false;
   agent?: "read" | "set";
+  document?: true;
 }
 
 export interface RouteField<S extends z.ZodType = z.ZodType> extends Access {

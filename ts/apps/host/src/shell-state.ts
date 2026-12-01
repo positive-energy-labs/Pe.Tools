@@ -22,8 +22,8 @@ import {
   type ShellVector,
 } from "../../../packages/agent-contracts/src/shell-state.ts";
 import type { z } from "zod";
+import { placesFileSchema } from "@pe/agent-contracts";
 import { basis, compareBasis, type ReadingOutcome } from "@pe/runtime/basis";
-import { moveFields, moveTab } from "./shell-lineage.ts";
 import { applyPlaceIntent, type AdmittedRoutes } from "./shell-place-intent.ts";
 import { emitRuntimeTrace, type ShellLineageOutcome } from "@pe/runtime/trace-port";
 
@@ -44,7 +44,6 @@ type Shared = {
   lineage: Readonly<Record<string, number>>;
   lineageThrough?: Readonly<Record<string, number>>;
   saveAs?: readonly DocumentLineageEvent[];
-  fieldOrder?: Readonly<Record<string, Readonly<Record<string, number>>>>;
 };
 type Update = Partial<{
   Machine: ReadingOutcome<unknown, string>;
@@ -75,6 +74,8 @@ type MoveLineage = (
 ) => void | Promise<void>;
 
 const ok = <T>(value: T) => ({ kind: "success", value }) as const;
+/** A Save As store move is applying: the act waits for it to end (`answer`), then runs. */
+const HELD = { kind: "held" } as const;
 const refuse = (
   reason: Exclude<ShellActRefusal["reason"], "invalid-place-link">,
 ): ShellActRefusal => ({
@@ -139,6 +140,8 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
   let shared = immutable(initial);
   let sequence = 0;
   let applyingLineage = false;
+  /** Settles when the Save As store move in flight ends, committed or aborted. */
+  let lineageEnds: Promise<void> = Promise.resolve();
   const start = basis(incarnation, 0, 0);
   let bases: ShellVector = immutable(entries(() => start));
   let inventoryFloor = start;
@@ -263,6 +266,13 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
     return committedBases;
   }
 
+  function act(request: ShellAct) {
+    const before = bases;
+    const result = apply(request);
+    if (result.kind !== "held")
+      emitRuntimeTrace(trace, () => ({ kind: "shell-act", act: request, before, result }));
+    return result;
+  }
   function check(kind: keyof typeof shellActReads, reads: Partial<ShellVector>) {
     const required: readonly ShellDomain[] = shellActReads[kind];
     if (Object.keys(reads).length !== required.length || required.some((d) => !reads[d]))
@@ -291,68 +301,36 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
     const published = inventory().find((document) => document.key === key)?.fence;
     return target(key) ?? (isDeepStrictEqual(fence, published) ? undefined : refuse("stale-fence"));
   }
-  function apply(act: ShellAct): ShellActResult {
+  function apply(act: ShellAct): ShellActResult | typeof HELD {
     const stale = check(act.kind, act.reads);
     if (stale) return stale;
-    if (applyingLineage)
-      return (act.kind === "write-fields" ? target(act.key) : undefined) ?? refuse("stale-basis");
+    if (applyingLineage) return HELD;
     switch (act.kind) {
-      case "enroll-place":
+      case "open-place":
+      case "duplicate-place":
       case "retarget-place":
+      case "patch-place":
       case "close-place": {
         const result = applyPlaceIntent(
           shared.places.places,
           act,
           shared.saveAs,
-          new Set(inventory().map(({ key }) => key)),
+          inventory().map(({ key }) => key),
           admittedRoutes,
         );
         if (result.kind === "refused") return result;
-        const { tabs, ...receipt } = result;
-        if (tabs === shared.places.places) return { ...receipt, bases };
-        const places = { ...shared.places, places: tabs };
+        const { places: rows, ...receipt } = result;
+        if (rows === shared.places.places) return { ...receipt, bases };
+        // Validate the whole file before it is stored: a file the reader rejects is set aside.
+        const stored = placesFileSchema.safeParse({ places: rows });
+        if (!stored.success)
+          return {
+            kind: "refused",
+            reason: "invalid-place-link",
+            error: stored.error.issues[0]!.message,
+          };
+        const places = stored.data;
         return { ...receipt, bases: commit({ Places: ok(places) }, { ...shared, places }) };
-      }
-      case "write-fields": {
-        const invalid = act.park ? undefined : target(act.key);
-        if (invalid) return invalid;
-        const fields = shared.places.fields;
-        const current = Object.hasOwn(fields, act.key) ? fields[act.key] : undefined;
-        if ((current?.revision ?? 0) !== act.expected) return refuse("stale-revision");
-        const order = new Map(Object.entries(shared.fieldOrder ?? {}));
-        const prior = new Map(Object.entries(order.get(act.key) ?? {}));
-        let newest = 0;
-        for (const stamps of order.values())
-          for (const stamp of Object.values(stamps)) newest = Math.max(newest, stamp);
-        const wrote = new Set(act.wrote ?? []);
-        const previous = new Map(Object.entries(current?.value ?? {}));
-        order.set(
-          act.key,
-          Object.fromEntries(
-            Object.entries(act.fields).map(([field, value]) => [
-              field,
-              wrote.has(field) ||
-              !previous.has(field) ||
-              !isDeepStrictEqual(previous.get(field), value)
-                ? newest + 1
-                : (prior.get(field) ?? 0),
-            ]),
-          ),
-        );
-        const places = {
-          ...shared.places,
-          fields: {
-            ...fields,
-            [act.key]: { revision: act.expected + 1, value: act.fields },
-          },
-        };
-        return {
-          kind: "committed",
-          bases: commit(
-            { Places: ok(places) },
-            { ...shared, places, fieldOrder: Object.fromEntries(order) },
-          ),
-        };
       }
       case "select-thread": {
         const threads = value(cut.Threads.outcome);
@@ -435,7 +413,6 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
     ) {
       if (applyingLineage) throw Error("A Save As lineage move is already pending");
       let places = shared.places;
-      let fieldOrder = shared.fieldOrder ?? {};
       const watermark = new Map(Object.entries(shared.lineage));
       const through = new Map(Object.entries(shared.lineageThrough ?? {}));
       let advanced = false;
@@ -460,11 +437,11 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
         if (event.kind !== "save-as" || event.fromKey === event.toKey) continue;
         const { fromKey, toKey } = event;
         moves.push(event);
-        const parked = moveFields(places.fields, fieldOrder, fromKey, toKey);
-        fieldOrder = parked.order;
+        // A Place's document is its own column: a Save As renames that one value.
         places = {
-          places: places.places.map((tab) => ({ ...tab, link: moveTab(tab.link, fromKey, toKey) })),
-          fields: parked.fields,
+          places: places.places.map((place) =>
+            place.document === fromKey ? { ...place, document: toKey } : place,
+          ),
         };
       }
       // Persist appends in host commit order, which also orders saves across SDK incarnations.
@@ -495,7 +472,6 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
               lineage: Object.fromEntries(watermark),
               lineageThrough: Object.fromEntries(through),
               saveAs,
-              fieldOrder,
             }
           : shared;
         commit(
@@ -517,6 +493,8 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
       if (!moves.length) return install();
       if (!relocate) throw Error("Save As lineage requires its durable store move");
       applyingLineage = true;
+      let ended!: () => void;
+      lineageEnds = new Promise((resolve) => (ended = resolve));
       emitRuntimeTrace(trace, () => ({ kind: "shell-lineage", applying: true }));
       let installed = false;
       try {
@@ -535,13 +513,22 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
         throw error;
       } finally {
         applyingLineage = false;
+        ended();
       }
     },
-    act(act: ShellAct) {
-      const before = bases;
-      const result = apply(act);
-      emitRuntimeTrace(trace, () => ({ kind: "shell-act", act, before, result }));
-      return result;
+    act,
+    /**
+     * The door's act. One that arrives while a Save As store move applies is held until the move
+     * ends, committed or aborted, then runs on the rows it left (PlaceStore.tla, HostApplies): the
+     * window never retries, and an edit is never dropped by a Save As.
+     */
+    async answer(request: ShellAct): Promise<ShellActResult> {
+      for (;;) {
+        const ends = lineageEnds;
+        const result = act(request);
+        if (result.kind !== "held") return result;
+        await ends;
+      }
     },
     captureDispatch(target: DocumentActTarget): ShellDispatchFence {
       return { target, reads: { Inventory: bases.Inventory } };

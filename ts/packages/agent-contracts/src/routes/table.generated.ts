@@ -16,11 +16,11 @@ export const routeAddresses = {
 "threadSort": { ...personField((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","default":"","type":"string","enum":["","recent","title"]}) as z.ZodType<Immutable<"" | "recent" | "title">>).default(""), "replace"), codec: textCodec },
 "turn": personField((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"integer","exclusiveMinimum":0,"maximum":9007199254740991}) as z.ZodType<Immutable<number>>).optional(), "replace"),
 "prompt": { ...personField((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","maxLength":200}) as z.ZodType<Immutable<string>>).default(""), "replace"), share: false, codec: textCodec },
-selected: {...personField(focusSelectionSchema,"replace"),agent:undefined}
+selected: {...personField(focusSelectionSchema,"replace"),agent:undefined,document:true}
 }, module: "chat" },
 "design-system": { path: "/design-system" as const, title: "Design System", fields: {
 
-selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
+selected: {...field(focusSelectionSchema,"replace"),agent:undefined,document:true}
 }, agent: { policy: "Use the route fields as declared." }, module: "design-system" },
 "duct-loss": { path: "/duct-loss" as const, title: "Duct Loss", fields: {
 "shape": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","enum":["round","rect"]}) as z.ZodType<Immutable<"round" | "rect">>).default("round"), "push"),
@@ -31,7 +31,7 @@ selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
 "roughness": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"number"}) as z.ZodType<Immutable<number>>).default(0.0003), "replace"),
 "density": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"number"}) as z.ZodType<Immutable<number>>).default(0.075), "replace"),
 "face": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","enum":["commercial","residential"]}) as z.ZodType<Immutable<"commercial" | "residential">>).default("commercial"), "push"),
-selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
+selected: {...field(focusSelectionSchema,"replace"),agent:undefined,document:true}
 }, agent: { policy: "Use the route fields as declared." }, module: "../../../products/ducts/web/routes/duct-loss" },
 "duct-systems": { path: "/duct-systems" as const, title: "Ducts", fields: {
 "contextRadiusFt": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","default":10,"type":"number","minimum":0,"maximum":64}) as z.ZodType<Immutable<number>>).default(10), "replace"),
@@ -41,8 +41,8 @@ selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
 "layers": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","default":"default","anyOf":[{"maxItems":64,"type":"array","items":{"type":"string","minLength":1,"maxLength":200}},{"type":"string","const":"default"}]}) as z.ZodType<Immutable<Array<string> | "default">>).default("default"), "push"),
 "encoding": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","default":"","type":"string","maxLength":200}) as z.ZodType<Immutable<string>>).default(""), "push"),
 "picture": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","default":"model","type":"string","minLength":1,"maxLength":200}) as z.ZodType<Immutable<string>>).default("model"), "push"),
-"fan": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","anyOf":[{"type":"object","properties":{"uniqueId":{"type":"string","minLength":1},"portIndex":{"type":"integer","minimum":0,"maximum":9007199254740991}},"required":["uniqueId","portIndex"]},{"type":"null"}]}) as z.ZodType<Immutable<{"uniqueId": string; "portIndex": number} | null>>).default(null), "replace"),
-"system": field(subjectSchema(512).default({"kind":"ids","ids":[]}), "push"),
+"fan": { ...field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","anyOf":[{"type":"object","properties":{"uniqueId":{"type":"string","minLength":1},"portIndex":{"type":"integer","minimum":0,"maximum":9007199254740991}},"required":["uniqueId","portIndex"]},{"type":"null"}]}) as z.ZodType<Immutable<{"uniqueId": string; "portIndex": number} | null>>).default(null), "replace"), document: true },
+"system": { ...field(subjectSchema(512).default({"kind":"ids","ids":[]}), "push"), document: true },
 "stage": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","enum":["network"]}) as z.ZodType<Immutable<"network">>).default("network"), "push"),
 "systemSearch": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"v":{"type":"integer","minimum":-9007199254740991,"maximum":9007199254740991},"keywords":{"type":"string","maxLength":4000},"pills":{"maxItems":32,"type":"array","items":{"type":"object","properties":{"field":{"type":"string"},"op":{"type":"string"},"value":{"type":"string"}},"required":["field","op","value"]}}},"required":["v","keywords","pills"]}) as z.ZodType<Immutable<{"v": number; "keywords": string; "pills": Array<{"field": string; "op": string; "value": string}>}>>).default({"v":1,"keywords":"","pills":[]}), "replace"),
 "systemSort": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","enum":["","name","loss"]}) as z.ZodType<Immutable<"" | "name" | "loss">>).default(""), "replace"),
@@ -50,12 +50,12 @@ selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
 "treeSort": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","enum":["","name"]}) as z.ZodType<Immutable<"" | "name">>).default(""), "replace"),
 "rulingSearch": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"v":{"type":"integer","minimum":-9007199254740991,"maximum":9007199254740991},"keywords":{"type":"string","maxLength":4000},"pills":{"maxItems":32,"type":"array","items":{"type":"object","properties":{"field":{"type":"string"},"op":{"type":"string"},"value":{"type":"string"}},"required":["field","op","value"]}}},"required":["v","keywords","pills"]}) as z.ZodType<Immutable<{"v": number; "keywords": string; "pills": Array<{"field": string; "op": string; "value": string}>}>>).default({"v":1,"keywords":"","pills":[]}), "replace"),
 "rulingSort": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","enum":["","name","status"]}) as z.ZodType<Immutable<"" | "name" | "status">>).default(""), "replace"),
-selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
+selected: {...field(focusSelectionSchema,"replace"),agent:undefined,document:true}
 }, agent: { policy: "Choose system through system, using the module's local identities." }, module: "../../../products/duct-systems/web" },
 "families": { path: "/families" as const, title: "Families", fields: {
 "readId": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string"}) as z.ZodType<Immutable<string>>).default(""), "replace"),
 "focus": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string"}) as z.ZodType<Immutable<string>>).default(""), "replace"),
-selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
+selected: {...field(focusSelectionSchema,"replace"),agent:undefined,document:true}
 }, agent: { policy: "Use the route fields as declared." }, module: "families" },
 "fans": { path: "/fans" as const, title: "Fans", fields: {
 "contextRadiusFt": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","default":10,"type":"number","minimum":0,"maximum":64}) as z.ZodType<Immutable<number>>).default(10), "replace"),
@@ -65,39 +65,39 @@ selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
 "layers": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","default":"default","anyOf":[{"maxItems":64,"type":"array","items":{"type":"string","minLength":1,"maxLength":200}},{"type":"string","const":"default"}]}) as z.ZodType<Immutable<Array<string> | "default">>).default("default"), "push"),
 "encoding": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","default":"","type":"string","maxLength":200}) as z.ZodType<Immutable<string>>).default(""), "push"),
 "picture": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","default":"model","type":"string","minLength":1,"maxLength":200}) as z.ZodType<Immutable<string>>).default("model"), "push"),
-"fan": field(subjectSchema(9007199254740991).default({"kind":"ids","ids":[]}), "push"),
+"fan": { ...field(subjectSchema(9007199254740991).default({"kind":"ids","ids":[]}), "push"), document: true },
 "stage": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","enum":["calc"]}) as z.ZodType<Immutable<"calc">>).default("calc"), "push"),
 "inputSearch": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"v":{"type":"integer","minimum":-9007199254740991,"maximum":9007199254740991},"keywords":{"type":"string","maxLength":4000},"pills":{"maxItems":32,"type":"array","items":{"type":"object","properties":{"field":{"type":"string"},"op":{"type":"string"},"value":{"type":"string"}},"required":["field","op","value"]}}},"required":["v","keywords","pills"]}) as z.ZodType<Immutable<{"v": number; "keywords": string; "pills": Array<{"field": string; "op": string; "value": string}>}>>).default({"keywords":"","pills":[],"v":1}), "replace"),
 "inputSort": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","enum":["","name"]}) as z.ZodType<Immutable<"" | "name">>).default(""), "replace"),
 "rosterSearch": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"v":{"type":"integer","minimum":-9007199254740991,"maximum":9007199254740991},"keywords":{"type":"string","maxLength":4000},"pills":{"maxItems":32,"type":"array","items":{"type":"object","properties":{"field":{"type":"string"},"op":{"type":"string"},"value":{"type":"string"}},"required":["field","op","value"]}}},"required":["v","keywords","pills"]}) as z.ZodType<Immutable<{"v": number; "keywords": string; "pills": Array<{"field": string; "op": string; "value": string}>}>>).default({"keywords":"","pills":[],"v":1}), "replace"),
 "rosterSort": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","enum":["","name"]}) as z.ZodType<Immutable<"" | "name">>).default(""), "replace"),
 "calcPath": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string"}) as z.ZodType<Immutable<string>>).default(""), "replace"),
-selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
+selected: {...field(focusSelectionSchema,"replace"),agent:undefined,document:true}
 }, agent: { policy: "Choose fan through fan, using the module's local identities." }, module: "../../../products/fans/web" },
 "home": { path: "/" as const, title: "Home", fields: {
 
-selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
+selected: {...field(focusSelectionSchema,"replace"),agent:undefined,document:true}
 }, agent: { policy: "Use the route fields as declared." }, module: "home" },
 "machine-controls": { path: "/machine-controls" as const, title: "Machine", fields: {
 "draft": personField((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"doc":{"anyOf":[{"type":"string"},{"type":"null"}]},"target":{"anyOf":[{"type":"string"},{"type":"null"}]},"year":{"anyOf":[{"type":"integer","minimum":-9007199254740991,"maximum":9007199254740991},{"type":"null"}]},"owner":{"type":"string","enum":["you","pea"]},"addins":{"type":"string","enum":["on","off"]},"detach":{"type":"boolean"},"links":{"type":"string","enum":["refuse","allow"]}},"required":["doc","target","year","owner","addins","detach","links"]}) as z.ZodType<Immutable<{"doc": string | null; "target": string | null; "year": number | null; "owner": "you" | "pea"; "addins": "on" | "off"; "detach": boolean; "links": "refuse" | "allow"}>>).default({"doc":null,"target":null,"year":null,"owner":"you","addins":"on","detach":false,"links":"refuse"}), "replace"),
 "table": personField((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"query":{"type":"string"},"sorts":{"type":"array","items":{"type":"object","properties":{"key":{"type":"string"},"dir":{"type":"string","enum":["asc","desc"]}},"required":["key","dir"]}},"hiddenColumns":{"type":"array","items":{"type":"string"}}},"required":["query","sorts"]}) as z.ZodType<Immutable<{"query": string; "sorts": Array<{"key": string; "dir": "asc" | "desc"}>; "hiddenColumns"?: Array<string>}>>).default({"query":"","sorts":[]}), "replace"),
-selected: {...personField(focusSelectionSchema,"replace"),agent:undefined}
+selected: {...personField(focusSelectionSchema,"replace"),agent:undefined,document:true}
 }, module: "machine/routes/controls" },
 "ops": { path: "/ops" as const, title: "Ops", fields: {
 "actionId": personField((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string"}) as z.ZodType<Immutable<string>>).default(""), "push"),
 "op": personField(subjectSchema(1).default({"kind":"ids","ids":[]}), "push"),
-selected: {...personField(focusSelectionSchema,"replace"),agent:undefined}
+selected: {...personField(focusSelectionSchema,"replace"),agent:undefined,document:true}
 }, module: "ops" },
 "page": { path: "/page" as const, title: "Page", fields: {
 "query": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","propertyNames":{"type":"string"},"additionalProperties":{"type":"string"}}) as z.ZodType<Immutable<{} & Record<string, string>>>).default({}), "replace"),
 "fragment": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string"}) as z.ZodType<Immutable<string>>).default(""), "replace"),
 "page": field(subjectSchema(1).default({"kind":"ids","ids":[]}), "push"),
-selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
+selected: {...field(focusSelectionSchema,"replace"),agent:undefined,document:true}
 }, agent: { policy: "Choose Page through page, using the module's local identities." }, module: "page" },
 "pods": { path: "/pods" as const, title: "Pods", fields: {
 "runs": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","enum":["member","pod"]}) as z.ZodType<Immutable<"member" | "pod">>).default("member"), "replace"),
 "member": field(subjectSchema(1).default({"kind":"ids","ids":[]}), "push"),
-selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
+selected: {...field(focusSelectionSchema,"replace"),agent:undefined,document:true}
 }, agent: { policy: "Choose member through member, using the module's local identities." }, module: "pods" },
 "rooms": { path: "/rooms" as const, title: "Rooms", fields: {
 "contextRadiusFt": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","default":10,"type":"number","minimum":0,"maximum":64}) as z.ZodType<Immutable<number>>).default(10), "replace"),
@@ -107,25 +107,25 @@ selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
 "layers": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","default":"default","anyOf":[{"maxItems":64,"type":"array","items":{"type":"string","minLength":1,"maxLength":200}},{"type":"string","const":"default"}]}) as z.ZodType<Immutable<Array<string> | "default">>).default("default"), "push"),
 "encoding": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","default":"","type":"string","maxLength":200}) as z.ZodType<Immutable<string>>).default(""), "push"),
 "picture": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","default":"model","type":"string","minLength":1,"maxLength":200}) as z.ZodType<Immutable<string>>).default("model"), "push"),
-"view": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string"}) as z.ZodType<Immutable<string>>).default(""), "push"),
-"room": field(subjectSchema(9007199254740991).default({"kind":"ids","ids":[]}), "push"),
-selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
+"view": { ...field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string"}) as z.ZodType<Immutable<string>>).default(""), "push"), document: true },
+"room": { ...field(subjectSchema(9007199254740991).default({"kind":"ids","ids":[]}), "push"), document: true },
+selected: {...field(focusSelectionSchema,"replace"),agent:undefined,document:true}
 }, agent: { policy: "Choose room through room, using the module's local identities." }, module: "../../../products/rooms/web/routes/rooms" },
 "session-admin": sessionAdminAddress,
 "settings": { path: "/settings" as const, title: "Settings", fields: {
 "lane": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string"}) as z.ZodType<Immutable<string>>).optional(), "push"),
 "section": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","enum":["none","revit","update","share","pea","host","notices","appearance"]}) as z.ZodType<Immutable<"none" | "revit" | "update" | "share" | "pea" | "host" | "notices" | "appearance">>).optional(), "push"),
 "session": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string"}) as z.ZodType<Immutable<string>>).default(""), "replace"),
-selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
+selected: {...field(focusSelectionSchema,"replace"),agent:undefined,document:true}
 }, agent: { policy: "Use the route fields as declared." }, module: "settings" },
 "space": spaceAddress,
 "takeoffs": { path: "/takeoffs" as const, title: "View adoption", fields: {
-"views": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"array","items":{"type":"string"}}) as z.ZodType<Immutable<Array<string>>>).default([]), "push"),
+"views": { ...field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"array","items":{"type":"string"}}) as z.ZodType<Immutable<Array<string>>>).default([]), "push"), document: true },
 "capture": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string"}) as z.ZodType<Immutable<string>>).default(""), "push"),
-selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
+selected: {...field(focusSelectionSchema,"replace"),agent:undefined,document:true}
 }, agent: { policy: "Use the route fields as declared." }, module: "../../../products/rooms/web/routes/takeoffs" },
 "versions": { path: "/versions" as const, title: "Versions", fields: {
 
-selected: {...personField(focusSelectionSchema,"replace"),agent:undefined}
+selected: {...personField(focusSelectionSchema,"replace"),agent:undefined,document:true}
 }, module: "versions" },
 } satisfies Record<string, RouteDeclaration>;

@@ -1,6 +1,7 @@
 import { routeDirectory } from "./generated/route-directory.ts";
 import { z } from "zod";
 import { documentKeyCodec, encodeDocumentKeyForUrl } from "./document-key.ts";
+import { placeFieldsSchema, type Place, type PlaceFields } from "./places.ts";
 import { INVALID } from "./page-keys.ts";
 import {
   bare,
@@ -62,8 +63,20 @@ export type RouteViewRoute = {
   [R in RouteKey]: Routes[R] extends { agent: object } ? R : never;
 }[RouteKey];
 
-/** Root keys that describe the window and never belong to a Place link. */
-export const windowKeys = ["shell", "desk", "facing"] as const;
+/**
+ * Root keys that describe the window and never belong to a Place: which Place it shows (`place`),
+ * how it frames it, and the recorded point it views (`at`, `atInstance`, `compare`). Stepping
+ * through history or turning the desk never saves a Place.
+ */
+export const windowKeys = [
+  "place",
+  "shell",
+  "desk",
+  "facing",
+  "at",
+  "atInstance",
+  "compare",
+] as const;
 
 export function withoutWindowKeys(search: URLSearchParams): URLSearchParams {
   const query = new URLSearchParams(search);
@@ -72,16 +85,7 @@ export function withoutWindowKeys(search: URLSearchParams): URLSearchParams {
 }
 
 /** Root keys a link carries beside any route's fields; no route declares one. */
-const carryKeys = [
-  "thread",
-  "target",
-  "work",
-  "fixture",
-  "open",
-  "at",
-  "atInstance",
-  "compare",
-] as const;
+const carryKeys = ["thread", "target", "work", "fixture", "open"] as const;
 export type Carry = Partial<Record<(typeof carryKeys)[number], string>>;
 export function serializeRouteQuery(query: URLSearchParams): string {
   const rest = new URLSearchParams(query);
@@ -151,13 +155,6 @@ export interface RouteAddress<R extends RouteKey> {
    * nothing is read from the current location, so no draft or window key leaks.
    */
   link(page?: LinkPage<R> | LinkedPage<R>, carry?: Carry): string;
-  /**
-   * A browser Place's link, canonical: `link(page, { target, work })`. The path must be the route's; a
-   * draft or window key drops; a conversation's `thread`, an unknown key, or a value
-   * its field cannot read is refused, never defaulted. Target and work are kept: dropping them
-   * would retarget the tab.
-   */
-  tab(link: string): { ok: true; link: string } | { ok: false; error: string };
   /**
    * How one move lands in history: null when no URL key changed (an agent-only or Page-only move
    * makes no entry); else the override (a gesture `replace`, a named move or Pea's patch `push`);
@@ -303,43 +300,6 @@ function build(route: RouteKey) {
     return `${spec.path}${search ? `?${search}` : ""}`;
   };
 
-  const tab = (text: string) => {
-    let url: URL;
-    try {
-      url = new URL(text, "http://tab.invalid");
-    } catch {
-      return { ok: false as const, error: "a tab link is a path and search" };
-    }
-    if (url.origin !== "http://tab.invalid" || url.hash)
-      return { ok: false as const, error: "a tab link is a path and search, no origin or hash" };
-    if (url.pathname !== spec.path)
-      return {
-        ok: false as const,
-        error: `a ${route} tab links ${spec.path}, not ${url.pathname}`,
-      };
-    const page: Page = {};
-    const carry: Carry = {};
-    for (const [name, value] of withoutWindowKeys(url.searchParams)) {
-      const field = fields[name];
-      if (name === "target" || name === "work") carry[name] = value;
-      else if (field?.url && field.share === false) continue;
-      else if (!field?.url)
-        return { ok: false as const, error: `a ${route} tab link carries no '${name}'` };
-      else {
-        const decoded = field.codec.decode(value);
-        const parsed = decoded === INVALID ? null : field.schema.safeParse(decoded);
-        if (!parsed?.success)
-          return { ok: false as const, error: `${route} '${name}' does not read: ${value}` };
-        page[name] = parsed.data;
-      }
-    }
-    // The route's rule between fields, as a move from the bare Place: a named key that breaks it is
-    // refused, so a stored Place is never one `read` would silently fit.
-    const moved = transition(read({}).page, page);
-    if (!moved.ok) return { ok: false as const, error: `${route} tab link: ${moved.error}` };
-    return { ok: true as const, link: link(moved.patch, carry) };
-  };
-
   const history = (before: Page, after: Page, override?: History): History | null => {
     const changed = urlKeys.filter((key) => {
       const field = fields[key]!;
@@ -365,7 +325,6 @@ function build(route: RouteKey) {
           .map((key) => [key, writeField(fields[key]!, page[key])]),
       ),
     link,
-    tab,
     history,
     transition,
     agent: spec.agent && lease(fields, agentKeys, spec.agent),
@@ -451,39 +410,123 @@ export function routeAddress<R extends RouteKey>(route: R): RouteAddress<R> {
   return found as unknown as RouteAddress<R>;
 }
 
-/** An admitted Page's owner decodes its values; Places and thread context retain its encoded link. */
-export function canonicalPlace(route: string, link: string, registered?: string) {
+/* ── A Place's fields (the host's record, `places.ts`) ─────────────────────────── */
+
+type PlaceShape = Pick<Place, "document" | "work" | "fields">;
+
+/** Root keys no Place stores as a field: the window's, the shell's, and its own columns. */
+const notFields = new Set<string>([...windowKeys, ...carryKeys]);
+
+/**
+ * An opener read from a link's search (a paste, a bookmark, a Page's link, Pea's open): its
+ * document, its Work and its fields, each in the text its codec writes. Nothing else in the search
+ * belongs to a Place. The fields are checked by `canonicalPlace` where they are stored.
+ */
+export function openerOf(search: URLSearchParams): PlaceShape {
+  const target = search.get("target");
+  return {
+    document: target ? (documentKeyCodec.safeParse(target).data ?? null) : null,
+    work: search.get("work") || null,
+    fields: Object.fromEntries([...search].filter(([name]) => !notFields.has(name))),
+  };
+}
+
+/** A Place's search, as a link carries it: its fields, then its document and Work. */
+export function placeSearch({ document, work, fields }: PlaceShape): URLSearchParams {
+  const search = new URLSearchParams(Object.entries(fields));
+  if (work) search.set("work", work);
+  if (document) search.set("target", document);
+  return new URLSearchParams(serializeRouteQuery(search));
+}
+
+/** A link to send: the route's path and the Place's search (Ctrl+L, Pea's and Pages' links). */
+export function placeLink(path: string, place: PlaceShape): string {
+  const search = placeSearch(place).toString();
+  return `${path}${search ? `?${search}` : ""}`;
+}
+
+/** The field names the document a Place of `route` is on owns: they reset when it moves. */
+export function documentFields(route: string): readonly string[] {
   const builtin = routeOf(route);
-  // A builtin declared in a web folder owns its Page; any other route's tab is its address's.
-  if (builtin && !("module" in routeAddresses[builtin])) return routeAddress(builtin).tab(link);
-  // A Pod's path is its live registration's authenticated address; an unknown name has none.
-  const path = builtin ? routeAddress(builtin).path : registered;
-  if (!path) return { ok: false as const, error: `${route} is not a registered route` };
-  let url: URL;
-  try {
-    url = new URL(link, "http://tab.invalid");
-  } catch {
-    return { ok: false as const, error: "a tab link is a path and search" };
-  }
-  if (url.origin !== "http://tab.invalid" || url.hash || url.pathname !== path)
-    return { ok: false as const, error: `a ${route} tab links ${path}, not ${link}` };
-  if (url.searchParams.has("thread"))
-    return { ok: false as const, error: `a ${route} tab link carries no 'thread'` };
-  url.search = withoutWindowKeys(url.searchParams).toString();
-  return { ok: true as const, link: `${url.pathname}${url.search}` };
+  if (!builtin) return [];
+  const fields: Fields = routeAddresses[builtin].fields;
+  return keysWhere(fields, (field) => field.document === true);
 }
 
 /**
- * A Place's `?target` and `?work`. A builtin reads them through its address; a registered route's
- * link is its owner's bytes, so they are read raw and never re-encoded.
+ * A Place's fields, canonical for its route, or why they are not. A builtin with no web module
+ * decodes each field and holds the route's rule between them; any other route's fields are its
+ * owner's text, kept as written. A field at its default and a draft (`share: false`) are not
+ * stored. A Place whose fields belong to a document names it.
  */
-export function placeCarry(route: string, link: string): Carry {
-  const search = new URL(link, "http://place.invalid").searchParams;
+export function canonicalPlace(
+  route: string,
+  place: PlaceShape,
+  registered?: string,
+): { ok: true; fields: PlaceFields } | { ok: false; error: string } {
   const builtin = routeOf(route);
-  if (builtin) return routeAddress(builtin).read(Object.fromEntries(search)).carry;
-  const target = search.get("target") ?? undefined;
-  const work = search.get("work") ?? undefined;
-  return { ...(target ? { target } : {}), ...(work ? { work } : {}) };
+  if (!builtin && !registered) return { ok: false, error: `${route} is not a registered route` };
+  const named = Object.keys(place.fields).find((name) => notFields.has(name));
+  if (named) return { ok: false, error: `a ${route} Place holds no field '${named}'` };
+  let fields: PlaceFields = place.fields;
+  if (builtin) {
+    const declared: Fields = { ...threadListFields, ...routeAddresses[builtin].fields };
+    const owned = "module" in routeAddresses[builtin];
+    const page: Page = {};
+    const kept: Record<string, string> = {};
+    for (const [name, text] of Object.entries(place.fields)) {
+      const field = declared[name];
+      if (owned && !field) {
+        kept[name] = text;
+        continue;
+      }
+      if (!field) return { ok: false, error: `a ${route} Place holds no field '${name}'` };
+      if (field.share === false) continue;
+      const decoded = field.codec.decode(text);
+      const parsed = decoded === INVALID ? null : field.schema.safeParse(decoded);
+      if (owned) {
+        // The owner's text, unless it reads as the field's default: then the field is absent.
+        if (!parsed?.success || writeField(field, parsed.data) !== undefined) kept[name] = text;
+        continue;
+      }
+      if (!parsed?.success)
+        return { ok: false, error: `${route} '${name}' does not read: ${text}` };
+      page[name] = parsed.data;
+    }
+    if (!owned) {
+      const at = routeAddress(builtin);
+      // The route's rule between fields, as a move from the bare Place: a named key that breaks
+      // it is refused, so a stored Place is never one `read` would silently fit.
+      const moved = at.transition(at.read({}).page, page);
+      if (!moved.ok) return { ok: false, error: `${route} Place: ${moved.error}` };
+      for (const [name, value] of Object.entries(moved.patch)) {
+        const written = writeField(declared[name]!, value);
+        if (written !== undefined) kept[name] = written;
+      }
+    }
+    fields = kept;
+  }
+  const checked = placeFieldsSchema.safeParse(fields);
+  if (!checked.success) return { ok: false, error: checked.error.issues[0]!.message };
+  if (place.document === null) {
+    const owned = documentFields(route).find((name) => Object.hasOwn(checked.data, name));
+    if (owned)
+      return {
+        ok: false,
+        error: `a ${route} Place whose '${owned}' belongs to a document names that document`,
+      };
+  }
+  return { ok: true, fields: checked.data };
+}
+
+/** Which Places an opener finds: the same route, document and Work, and a Page Place's Page. */
+export function placeBinding(route: string, place: PlaceShape): string {
+  return JSON.stringify([
+    route,
+    place.document,
+    place.work,
+    route === "page" ? (place.fields.page ?? null) : null,
+  ]);
 }
 
 /* ── The registry ────────────────────────────────────────────────────────────── */

@@ -19,29 +19,46 @@ const places = [
   {
     id: "00000000-0000-4000-8000-000000000001",
     route: "fans",
-    link: "/fans",
+    document: null,
+    work: null,
+    fields: {},
     at: "2026-11-13T00:00:00Z",
   },
 ];
+const open = {
+  kind: "open-place",
+  reads: {},
+  id: places[0]!.id,
+  route: "fans",
+  document: null,
+  work: null,
+  at: places[0]!.at,
+} as const;
 
 const current = {
   places,
-  fields: {},
   delivered: {},
   seen: {},
   selected: null,
   lineage: {},
   lineageThrough: {},
   saveAs: [],
+};
+const { saveAs: _saveAs, ...withoutSaveAs } = current;
+/** The retired shapes (ruling 5 and 1): a link per Place, and per-document parks. No migration. */
+const retired = {
+  ...current,
+  places: [{ id: places[0]!.id, route: "fans", link: "/fans?target=A", at: places[0]!.at }],
+  fields: { A: { revision: 1, value: { "place:x:fan": "[]" } } },
   fieldOrder: {},
 };
-const { fields: _fields, ...withoutFields } = current;
 const disposition = { confirmed: { kind: "ack", revision: 4 } };
 
 test.each([
   ["an old Places file", JSON.stringify({ places, disposition })],
   ["a Places file with extra keys", JSON.stringify({ ...current, disposition })],
-  ["a Places file missing fields", JSON.stringify(withoutFields)],
+  ["a Places file missing its journal", JSON.stringify(withoutSaveAs)],
+  ["a Places file with links and parks", JSON.stringify(retired)],
   ["malformed Places JSON", '{"places":'],
 ])("%s starts empty and the first persist writes the current shape", (_label, bytes) => {
   const root = machine();
@@ -51,15 +68,13 @@ test.each([
   const shell = openShellState(root);
   expect(shell.read().Places.outcome).toEqual({
     kind: "success",
-    value: { places: [], fields: {} },
+    value: { places: [] },
   });
   expect(shell.read().Runs.outcome).toMatchObject({ value: { delivered: {}, seen: {} } });
 
   writeFileSync(file.path, bytes);
   expect(read(file).kind).toBe("set-aside");
-  expect(
-    shell.act({ kind: "enroll-place", reads: {}, place: places[0]!, mode: "reuse" }).kind,
-  ).toBe("place-saved");
+  expect(shell.act(open).kind).toBe("place-saved");
   expect(JSON.parse(readFileSync(file.path, "utf8"))).toEqual(current);
 });
 
@@ -155,13 +170,13 @@ test("the Register persists delivery and opening separately across host restarts
 test("undecodable Places bytes are kept once", () => {
   const root = machine();
   const shell = openShellState(root);
-  shell.act({ kind: "enroll-place", reads: {}, place: places[0]!, mode: "reuse" });
+  shell.act(open);
   const file = placesKind.in(root).path;
   const bytes = Buffer.from('{"places":"broken"}');
   writeFileSync(file, bytes);
   expect(openShellState(root).read().Places.outcome).toEqual({
     kind: "success",
-    value: { places: [], fields: {} },
+    value: { places: [] },
   });
   expect(existsSync(file)).toBe(false);
   expect(notices(root)).toHaveLength(1);

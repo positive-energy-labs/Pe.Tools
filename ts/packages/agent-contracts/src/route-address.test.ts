@@ -9,6 +9,9 @@ import { threadSearchDefault } from "./routes/shared.ts";
 import type { OrbitViewport } from "./page-keys.ts";
 import {
   canonicalPlace,
+  documentFields,
+  openerOf,
+  placeLink,
   routeAddress,
   routeAt,
   routeKeys,
@@ -17,39 +20,54 @@ import {
 } from "./route-address.ts";
 import { oneName } from "./subject-ref.ts";
 
-test("an admitted Place retains its owner's JSON query bytes through thread context", () => {
+const fieldsOf = (link: string) => openerOf(new URL(link, "http://x.invalid").searchParams);
+
+test("an admitted Place keeps its owner's field text, drops defaults, and holds no thread", () => {
   const link =
     "/fans?inputSort=%22%22&context=%22glass%22&fan=%7B%22kind%22%3A%22ids%22%2C%22ids%22%3A%5B%5D%7D";
-  expect(routeAddress("fans").tab(link).ok).toBe(true);
-  expect(canonicalPlace("fans", link)).toEqual({ ok: true, link });
-  expect(canonicalPlace("fans", `${link}&thread=another`).ok).toBe(false);
-  expect(canonicalPlace("fans", "https://elsewhere.test/fans").ok).toBe(false);
+  expect(canonicalPlace("fans", fieldsOf(link))).toEqual({
+    ok: true,
+    fields: {},
+  });
+  expect(canonicalPlace("fans", fieldsOf("/fans?contextRadiusFt=15"))).toEqual({
+    ok: true,
+    fields: { contextRadiusFt: "15" },
+  });
+  expect(canonicalPlace("fans", { ...fieldsOf(link), fields: { thread: "x" } }).ok).toBe(false);
 });
 
-describe("window keys stay out of Place links", () => {
-  const windowSearch = "shell=tray&desk=whole&facing=settings";
+describe("an opener keeps window keys and shell keys out of a Place", () => {
+  const windowSearch = "shell=tray&desk=whole&facing=settings&place=7&thread=t&fixture=f";
 
-  test.each(routeKeys)("%s keeps the Place when its address carries window keys", (route) => {
+  test.each(routeKeys)("%s opens bare when its address carries only window keys", (route) => {
     const address = routeAddress(route);
-    const destination = `${address.path}?${windowSearch}`;
-    const place = { ok: true, link: address.path };
-    expect(canonicalPlace(route, destination)).toEqual(place);
-    expect(address.tab(destination)).toEqual(place);
-  });
-
-  test("a registered Pod retains its own query when the window keys are removed", () => {
-    expect(canonicalPlace("some-pod", `/pods/x?target=A&${windowSearch}`, "/pods/x")).toEqual({
-      ok: true,
-      link: "/pods/x?target=A",
+    expect(fieldsOf(`${address.path}?${windowSearch}`)).toEqual({
+      document: null,
+      work: null,
+      fields: {},
     });
   });
 
-  test("Duct Loss keeps its own face when window keys are removed", () => {
-    const link = "/duct-loss?face=%22residential%22";
-    const destination = `${link}&${windowSearch}`;
-    const place = { ok: true, link };
-    expect(canonicalPlace("duct-loss", destination)).toEqual(place);
-    expect(routeAddress("duct-loss").tab(destination)).toEqual(place);
+  test("a registered Pod keeps its own fields and its document", () => {
+    const opener = fieldsOf(`/pods/x?target=A&q=1&${windowSearch}`);
+    expect(opener).toEqual({ document: "A", work: null, fields: { q: "1" } });
+    expect(canonicalPlace("some-pod", opener, "/pods/x")).toEqual({ ok: true, fields: { q: "1" } });
+    expect(canonicalPlace("some-pod", opener).ok).toBe(false);
+  });
+
+  test("a Place's link is its fields, document and Work", () => {
+    const place = { document: "A" as never, work: null, fields: { face: '"residential"' } };
+    expect(placeLink("/duct-loss", place)).toBe("/duct-loss?face=%22residential%22&target=A");
+    expect(fieldsOf(placeLink("/duct-loss", place))).toEqual(place);
+  });
+
+  test("a document's fields need their document", () => {
+    const fields = { system: '{"kind":"ids","ids":["s"]}' };
+    expect(documentFields("duct-systems")).toContain("system");
+    expect(canonicalPlace("duct-systems", { document: null, work: null, fields }).ok).toBe(false);
+    expect(canonicalPlace("duct-systems", { document: "A" as never, work: null, fields }).ok).toBe(
+      true,
+    );
   });
 });
 
@@ -165,16 +183,15 @@ describe("the route address", () => {
     expect(pea.write(page)).toMatchObject({ prompt: "draft" });
   });
 
-  test("a tab link is canonical and refuses what it cannot read", () => {
-    const space = routeAddress("space");
-    expect(space.tab("/space?mode=top&shell=tray&target=x")).toEqual({
+  test("a Place's fields are canonical, and what cannot be read is refused", () => {
+    const place = (link: string) => canonicalPlace("space", fieldsOf(link));
+    expect(place("/space?mode=top&shell=tray&target=x")).toEqual({
       ok: true,
-      link: "/space?mode=top&target=x",
+      fields: { mode: "top" },
     });
-    expect(space.tab("/space?mode=side").ok).toBe(false);
-    expect(space.tab("/duct-systems").ok).toBe(false);
+    expect(place("/space?mode=side").ok).toBe(false);
     // The mode's rule between fields: an orbit viewport is no pose for an axis.
-    expect(space.tab("/space?mode=top&viewport=orbit:1,2,3@0,0,0").ok).toBe(false);
+    expect(place("/space?mode=top&viewport=orbit:1,2,3@0,0,0").ok).toBe(false);
   });
 
   test("a transition resets an unnamed key its rule breaks and refuses a named one", () => {
