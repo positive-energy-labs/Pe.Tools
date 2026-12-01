@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import type { SessionRef } from "@pe/agent-contracts/pea-session";
+import { PE_TOOL_SERVER, type SessionRef } from "@pe/agent-contracts/pea-session";
 import type { RunBindingEvent, RunBindingFeed } from "./run-binding.ts";
 import { phase } from "./view.ts";
 import * as Wire from "./wire.ts";
@@ -95,7 +95,7 @@ export class BindingProjection {
       record.runId &&
       native?.driver === "claudeAgent" &&
       native.nativeId &&
-      record.toolName?.startsWith("mcp__pea__")
+      record.toolName?.startsWith(`mcp__${PE_TOOL_SERVER}__`)
     )
       this.publish({
         kind: "claude-tool",

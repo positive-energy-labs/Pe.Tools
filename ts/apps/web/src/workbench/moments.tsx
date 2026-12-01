@@ -34,6 +34,7 @@ import {
   type ChatPart,
   type ToolCall,
   formatBytes,
+  peTool,
 } from "./transcript";
 import { actionCall, proposedRecord } from "./chat-plugins";
 import { ActionLine, ProposedLine } from "./record-lines";
@@ -71,11 +72,13 @@ type RegisterMoment = (id: string, el: HTMLElement | null) => void;
  *  record. Folding hides machinery, never these. */
 function callRecords(call: ToolCall) {
   const result = call.status === "failed" ? (call.result ?? call.error) : call.result;
-  const proposed = proposedRecord(call.name, call.args, result);
+  // Pe's cards are for Pe's own server only: another server's `pe_do` or `diagram` is plain.
+  const tool = peTool(call);
+  const proposed = tool ? proposedRecord(tool, call.args, result) : null;
   return {
     result,
     proposed,
-    action: proposed ? null : actionCall(call.name, call.args, result),
+    action: tool && !proposed ? actionCall(tool, call.args, result) : null,
     diagram: succeededDiagram(call),
   };
 }
@@ -576,7 +579,7 @@ function ReasoningPart({ text }: { text: string }) {
 
 /** The spec a succeeded `diagram` call drew, or undefined for any other call. */
 function succeededDiagram(call: ToolCall): DiagramSpec | undefined {
-  if (call.name !== DIAGRAM_TOOL_ID || call.status !== "completed") return undefined;
+  if (peTool(call) !== DIAGRAM_TOOL_ID || call.status !== "completed") return undefined;
   if (readRecord(call.result)?.ok !== true) return undefined;
   const spec = diagramSpecSchema.safeParse(call.args);
   return spec.success ? spec.data : undefined;

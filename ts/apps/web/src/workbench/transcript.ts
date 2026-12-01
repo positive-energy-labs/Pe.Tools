@@ -1,5 +1,5 @@
 import type { Mention } from "@pe/agent-contracts";
-import type { Item, SessionView } from "@pe/agent-contracts/pea-session";
+import { PE_TOOL_SERVER, type Item, type SessionView } from "@pe/agent-contracts/pea-session";
 import { DateTime, Schema } from "effect";
 
 type ToolOutcome = { result?: unknown } & (
@@ -12,7 +12,9 @@ type ToolOutcome = { result?: unknown } & (
 
 export type ToolCall = {
   id: string;
-  /** The tool's own name: what code compares (`pe_do`, `diagram`). */
+  /** The server that offered it; absent for the engine's own kinds. */
+  server?: string;
+  /** The tool's own name (`pe_do`, `diagram`); `peTool` compares it with the server. */
   name: string;
   /** What a person reads, from the host's one tool mapping. */
   label: string;
@@ -24,6 +26,10 @@ export type ToolCall = {
   /** Images the call produced so far. */
   images: string[];
 } & ToolOutcome;
+
+/** Pe's own tool name for a call Pe's server answered; null for any other server's call. */
+export const peTool = (call: Pick<ToolCall, "server" | "name">) =>
+  call.server === PE_TOOL_SERVER ? call.name : null;
 
 export type ChatPart =
   | { type: "text"; text: string }
@@ -85,6 +91,7 @@ function itemParts(item: Item): ChatPart[] {
           type: "tool-call",
           call: {
             id: item.call,
+            ...(item.server ? { server: item.server } : {}),
             name: item.name,
             label: item.label,
             caption: item.title,
@@ -108,7 +115,12 @@ function itemParts(item: Item): ChatPart[] {
 function toolValue(result: unknown): unknown {
   const record = readRecord(result);
   const content = record?.content ?? readRecord(record?.result)?.content;
-  const blocks = Array.isArray(content) ? content : result;
+  // Codex hands content blocks; Claude's adapter can hand the tool's text as `{ content: string }`.
+  const blocks = Array.isArray(content)
+    ? content
+    : typeof content === "string"
+      ? [{ type: "text", text: content }]
+      : result;
   if (Array.isArray(blocks) && blocks.length > 0) {
     const texts = blocks.map((block) => {
       const record = readRecord(block);

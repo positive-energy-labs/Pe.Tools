@@ -114,14 +114,6 @@ export function sessionRows(
 const sessionKind = (thread: Thread): SessionRow["kind"] =>
   thread.delegatedFrom ? "delegated" : (thread.lineage.relationshipToParent ?? "thread");
 
-// T3 v0.1.13's sidebar rule: a finished run is unread once it lands after the person's last
-// visit; a chat never visited is not unread, and a stop the person asked for is not news.
-const unread = ({ status, latestRunCompletedAt: done, lastVisitedAt: seen }: ShellThread) =>
-  (status === "completed" || status === "failed") &&
-  !!done &&
-  !!seen &&
-  DateTime.isGreaterThan(done, seen);
-
 const sessionRow = (
   thread: ShellThread,
   snoozedUntil: DateTime.Utc | undefined,
@@ -142,7 +134,6 @@ const sessionRow = (
     phase: thread.status === "idle" ? "idle" : phase(thread.status),
     updatedAt: thread.updatedAt,
     ...(engine ? { engine } : {}),
-    unread: unread(thread),
     archived: thread.archivedAt !== null,
     pinned: thread.pinnedAt != null,
     shelf: snoozedUntil ? "snoozed" : thread.settledOverride === "settled" ? "settled" : "active",
@@ -197,42 +188,51 @@ const tools = new Set([
   "subagent",
 ]);
 
-/** The tool's own name. Codex reports `server.tool`; Claude reports `mcp__server__tool`. */
-const bareTool = (wire: string) => wire.split("__").at(-1)!.split(".").at(-1)!;
+/**
+ * A call's identity: the server that offered it and the tool's own name. Codex reports
+ * `server.tool`; Claude reports `mcp__server__tool`; the engine's own kinds (`command_execution`)
+ * have no server. Code classifies on both parts, so another server's `diagram` is never Pe's.
+ */
+export function toolIdentity(wire: string): { server?: string; name: string } {
+  const qualified = /^mcp__(.+?)__(.+)$/i.exec(wire) ?? /^([^.]+)\.(.+)$/.exec(wire);
+  return qualified ? { server: qualified[1]!, name: qualified[2]! } : { name: wire };
+}
 
 /**
  * What a person reads for a tool call: the one mapping from the engine's names to plain words.
  * Add a row to rename a tool on every surface. An unlisted tool reads as its own words, without
  * the server that offered it (no engine or server name reaches a coworker).
  */
-const TOOL_LABELS: Record<string, string> = {
-  pe_find: "Find a capability",
-  pe_read: "Read",
-  pe_do: "Do",
-  pe_feedback: "Report a tooling defect",
-  read_image: "Look at an image",
-  read_document: "Read a document",
-  capture_view: "Capture a view",
-  diagram: "Draw a diagram",
-  revit_docs_search: "Search the Revit docs",
-  revit_docs_fetch: "Read the Revit docs",
-  command_execution: "Run a command",
-  file_change: "Change files",
-  web_search: "Search the web",
-  file_search: "Search files",
-  subagent: "Hand off to a helper",
-  // The engine's own tools Pea was seen calling (0.7.36 field export).
-  delegate_task: "Hand off a task",
-  orchestrator_capabilities: "Check available helpers",
-  t3_thread_read: "Read a chat",
-  html_preview: "Preview a page",
-  html_render: "Show a page",
-  t3_preview_list: "List browser tabs",
-  preview_open: "Open a browser tab",
-  preview_status: "Check the browser",
-  preview_snapshot: "Look at the browser",
-  preview_act: "Use the browser",
-};
+const TOOL_LABELS: ReadonlyMap<string, string> = new Map(
+  Object.entries({
+    pe_find: "Find a capability",
+    pe_read: "Read",
+    pe_do: "Do",
+    pe_feedback: "Report a tooling defect",
+    read_image: "Look at an image",
+    read_document: "Read a document",
+    capture_view: "Capture a view",
+    diagram: "Draw a diagram",
+    revit_docs_search: "Search the Revit docs",
+    revit_docs_fetch: "Read the Revit docs",
+    command_execution: "Run a command",
+    file_change: "Change files",
+    web_search: "Search the web",
+    file_search: "Search files",
+    subagent: "Hand off to a helper",
+    // The engine's own tools Pea was seen calling (0.7.36 field export).
+    delegate_task: "Hand off a task",
+    orchestrator_capabilities: "Check available helpers",
+    t3_thread_read: "Read a chat",
+    html_preview: "Preview a page",
+    html_render: "Show a page",
+    t3_preview_list: "List browser tabs",
+    preview_open: "Open a browser tab",
+    preview_status: "Check the browser",
+    preview_snapshot: "Look at the browser",
+    preview_act: "Use the browser",
+  }),
+);
 export function toolLabel(name: string) {
   const words = name
     .split(/[_\s-]+/)
@@ -240,7 +240,7 @@ export function toolLabel(name: string) {
     .filter((word, index) => index > 0 || !/^(t3|mcp)$/i.test(word))
     .join(" ")
     .toLowerCase();
-  return TOOL_LABELS[name] ?? (words ? words[0]!.toUpperCase() + words.slice(1) : "Tool");
+  return TOOL_LABELS.get(name) ?? (words ? words[0]!.toUpperCase() + words.slice(1) : "Tool");
 }
 
 const providerDiagnostic = (text: string) =>
@@ -295,12 +295,13 @@ function transcriptItem(item: TurnItem, diagnostics: typeof engineDiagnostics): 
   if (!tools.has(item.type)) return;
   const input = item.input ?? item.fileName;
   const output = item.output ?? item.diffStr ?? item.result;
-  const name = bareTool(item.toolName ?? item.type);
+  const { server, name } = toolIdentity(item.toolName ?? item.type);
   return {
     kind: "tool",
     ref,
     run,
     call: CallRef.make(item.id),
+    ...(server ? { server } : {}),
     name,
     label: toolLabel(name),
     // The engine's caption, unless it only restates the tool's name ("pe find").

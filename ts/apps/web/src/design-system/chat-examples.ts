@@ -5,6 +5,7 @@ import {
   CallRef,
   ItemRef,
   LaneId,
+  PE_TOOL_SERVER,
   SessionRef,
   type Item,
   type SessionView,
@@ -42,12 +43,12 @@ const assistant = (text: string): Item => ({
   text,
   streaming: false,
 });
-// What the host's tool projection hands the web: the bare tool name and its plain words.
-const TOOL_LABELS: Record<string, string> = {
-  pe_read: "Read",
-  pe_do: "Do",
-  diagram: "Draw a diagram",
-};
+// What the host's tool projection hands the web for a call on Pe's own server.
+const TOOL_LABELS = new Map([
+  ["pe_read", "Read"],
+  ["pe_do", "Do"],
+  ["diagram", "Draw a diagram"],
+]);
 const tool = (
   id: string,
   name: string,
@@ -59,8 +60,9 @@ const tool = (
   ref: ItemRef.make(id),
   call: CallRef.make(id),
   run,
+  server: PE_TOOL_SERVER,
   name,
-  label: TOOL_LABELS[name] ?? name,
+  label: TOOL_LABELS.get(name) ?? name,
   title: "",
   phase,
   input,

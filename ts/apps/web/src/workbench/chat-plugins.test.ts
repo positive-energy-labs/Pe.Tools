@@ -13,7 +13,10 @@ import {
   catalogWorkSpecs,
 } from "@pe/agent-contracts";
 
+import type { SessionView } from "@pe/agent-contracts/pea-session";
+import { peTool, sessionMessages } from "./transcript";
 import {
+  actionCall,
   actionPlace,
   actionRoute,
   capturedPlace,
@@ -175,5 +178,56 @@ describe("chat plugin records", () => {
         carry: { target: documentKey },
       },
     });
+  });
+});
+
+// Review 2026-12-01: a plain label must never change which calls get Pe's cards. Payloads follow
+// the shapes captured from the 0.7.36 field engine store (Codex: `pea.pe_do`, its result one text
+// block of JSON) and the engine's Claude adapter source (`{ content }` with the text as a string).
+describe("Pe's cards follow the server, not the label", () => {
+  const receipt = JSON.stringify({
+    ok: true,
+    key: "op:instances.open",
+    kind: "op",
+    target: { session: null },
+    result: { state: "accepted", id: "action-1", key: "op:instances.open", acceptance: "queued" },
+  });
+  const call = (server: string | undefined, output: unknown) => {
+    const [message] = sessionMessages({
+      runs: [],
+      items: [
+        {
+          kind: "tool",
+          ref: "item",
+          call: "call",
+          run: { thread: "thread", turn: "turn" },
+          ...(server ? { server } : {}),
+          name: "pe_do",
+          label: "Do",
+          title: "",
+          phase: "done",
+          input: { key: "op:instances.open", input: {} },
+          output,
+        },
+      ],
+    } as unknown as SessionView);
+    const part = message!.parts[0]!;
+    if (part.type !== "tool-call") throw Error("not a tool call");
+    return part.call;
+  };
+  const card = (tool: ReturnType<typeof call>) => {
+    const name = peTool(tool);
+    return name ? actionCall(name, tool.args, tool.result) : null;
+  };
+
+  it("Codex: Pe's own pe_do draws its receipt", () => {
+    expect(card(call("pea", [{ type: "text", text: receipt }]))?.id).toBe("action-1");
+  });
+  it("Claude: the adapter's string content still draws the receipt", () => {
+    expect(card(call("pea", { content: receipt }))?.id).toBe("action-1");
+  });
+  it("another server's pe_do with a receipt-shaped result draws no Pe card", () => {
+    expect(card(call("acme-tools", [{ type: "text", text: receipt }]))).toBeNull();
+    expect(card(call(undefined, [{ type: "text", text: receipt }]))).toBeNull();
   });
 });

@@ -9,6 +9,7 @@ import { checkoutLayout, sourceRootVariable } from "@pe/host-contracts/service-i
 import { firmHome } from "@pe/host-contracts/product-paths";
 import { generatedKind, writeGenerated } from "@pe/host-contracts/kinds";
 import { peaAgentInstructions } from "@pe/mcps";
+import { PE_TOOL_SERVER } from "@pe/agent-contracts/pea-session";
 import { hostOwnership } from "./host-ownership.ts";
 import {
   PE_AGENT_SHELL_VARIABLE,
@@ -170,14 +171,14 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
     "[shell_environment_policy]",
     'exclude = ["PE_T3_*", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]',
     "",
-    "[mcp_servers.pea]",
+    `[mcp_servers.${PE_TOOL_SERVER}]`,
     `command = ${JSON.stringify(pea.command)}`,
     `args = ${JSON.stringify(pea.args)}`,
     ...(input.sourceRoot ? [`cwd = ${JSON.stringify(input.sourceRoot)}`] : []),
     `env_vars = ${JSON.stringify([T3_CONTEXT_SECRET_VARIABLE, PE_AGENT_SHELL_VARIABLE])}`,
     "startup_timeout_sec = 60",
     "",
-    "[mcp_servers.pea.env]",
+    `[mcp_servers.${PE_TOOL_SERVER}.env]`,
     ...Object.entries({ ...env, [T3_PROVIDER_VARIABLE]: "codex" }).map(
       ([name, value]) => `${name} = ${JSON.stringify(value)}`,
     ),
@@ -185,7 +186,7 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
   ].join("\n");
   const claudeMcp = {
     mcpServers: {
-      pea: {
+      [PE_TOOL_SERVER]: {
         type: "stdio",
         command: pea.command,
         args: pea.args,
