@@ -234,7 +234,7 @@ export function ProviderControl({
     <ListPopup<Hit>
       key={`${rung ?? 0}:${query ?? ""}`}
       anchor="trigger"
-      face={selected ? "inline" : "icon"}
+      face="inline"
       side="top"
       open={open}
       onOpenChange={onOpenChange}
@@ -258,7 +258,9 @@ export function ProviderControl({
               {wordOf(selected)}
               {reasoning ? <span className="text-ink-2">{reasoning}</span> : null}
             </ShedWords>
-          ) : null}
+          ) : (
+            "Choose a model"
+          )}
         </>
       }
       levels={levels}

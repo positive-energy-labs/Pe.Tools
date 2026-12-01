@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import type { ProviderInstallation } from "@pe/agent-contracts/agent-settings";
 import { Cause, Effect, Fiber, FileSystem, Option, Schema, Stream, type Semaphore } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -22,7 +22,7 @@ type CodexBinary =
 export const resolveCodexBinary = Effect.fn("CodexSetup.resolveBinary")(function* (
   t3Tools: string,
   peReleases: string,
-  onPath: Effect.Effect<string | undefined>,
+  searchPath: string | undefined,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const active = yield* fs
@@ -37,8 +37,17 @@ export const resolveCodexBinary = Effect.fn("CodexSetup.resolveBinary")(function
     );
     if (yield* fs.exists(path)) return { source: "t3", path } satisfies CodexBinary;
   }
-  const path = yield* onPath;
-  if (path) return { source: "path", path } satisfies CodexBinary;
+  if (process.platform === "win32") {
+    // Search for the native executable only, matching the old explicit .exe lookup.
+    for (const entry of (searchPath ?? "").split(delimiter)) {
+      const directory = entry.trim().replace(/^"(.*)"$/, "$1");
+      if (!directory) continue;
+      const path = resolve(directory, "codex.exe");
+      const stat = yield* fs.stat(path).pipe(Effect.option);
+      if (Option.isSome(stat) && stat.value.type === "File")
+        return { source: "path", path } satisfies CodexBinary;
+    }
+  }
   if (!(yield* fs.exists(peReleases))) return;
   const releases = (yield* fs.readDirectory(peReleases))
     .filter((name) => version.test(name))
@@ -48,19 +57,6 @@ export const resolveCodexBinary = Effect.fn("CodexSetup.resolveBinary")(function
     if (yield* fs.exists(path))
       return { source: "pe", path, version: release } satisfies CodexBinary;
   }
-});
-
-export const codexOnPath = Effect.fn("CodexSetup.onPath")(function* () {
-  if (process.platform !== "win32") return;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const paths = yield* spawner
-    .string(ChildProcess.make("where.exe", ["$PATH:codex.exe"], { stderr: "ignore" }))
-    .pipe(
-      Effect.scoped,
-      Effect.timeout("4 seconds"),
-      Effect.orElseSucceed(() => ""),
-    );
-  return paths.trim().split(/\r?\n/)[0] || undefined;
 });
 
 // Stage the complete standalone package on the same volume as the physical release directories.

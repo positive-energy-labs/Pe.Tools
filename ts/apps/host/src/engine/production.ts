@@ -2,7 +2,6 @@ import { LaneChoice, LaneIdentity, type Lane, type LaneId } from "@pe/agent-cont
 import { randomBytes, randomUUID } from "node:crypto";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { Effect, FileSystem, Option, Schema, Semaphore } from "effect";
-import { ChildProcessSpawner } from "effect/process";
 import { z } from "zod";
 import { resolveKey } from "@pe/host-contracts/shared-keys";
 import { homeKind, note, read, sha256Hex, stateKind, writeState } from "@pe/host-contracts/kinds";
@@ -16,7 +15,7 @@ import { openEngine } from "./engine.ts";
 import { laneRoute, type LaneRoute } from "./lanes.ts";
 import { attachRunBinding } from "./run-binding.ts";
 import { nativeClaudeBin, withClaudeSetup } from "./claude-setup.ts";
-import { codexOnPath, resolveCodexBinary, withCodexSetup } from "./codex-setup.ts";
+import { resolveCodexBinary, withCodexSetup } from "./codex-setup.ts";
 import { AgentSettingsRefusal } from "./agent-settings.ts";
 import {
   gatewayModelConfig,
@@ -140,7 +139,6 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const machine = hostState();
   const runs = yield* RunRegistry;
   const fs = yield* FileSystem.FileSystem;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const scope = yield* Effect.scope;
   const providerWrites = yield* Semaphore.make(1);
   const policy = inferencePolicy(machine);
@@ -161,7 +159,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const resolveBinary = resolveCodexBinary(
     join(baseDir, "tools", "codex"),
     peReleases,
-    codexOnPath().pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+    process.env.PATH,
   ).pipe(Effect.provideService(FileSystem.FileSystem, fs));
   const initialCodex = yield* resolveBinary;
   let binaryPath = initialCodex?.path ?? "codex";

@@ -269,7 +269,9 @@ test("picker offers models only from the ready lane; the other is a section that
     isNew: true,
     catalog: { lanes: [blocked, firstLane([firstModel])] },
   });
-  fireEvent.click(await screen.findByRole("button", { name: /^Choose a model/ }));
+  const picker = await screen.findByRole("button", { name: "Choose a model" });
+  expect(picker.textContent).toContain("Choose a model");
+  fireEvent.click(picker);
   const unavailable = screen
     .getByText("Your firm must top up its API key.")
     .closest<HTMLElement>(".dl-row")!;
