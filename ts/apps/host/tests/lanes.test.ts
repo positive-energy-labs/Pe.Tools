@@ -1,6 +1,6 @@
 import { laneNeedAct } from "@pe/agent-contracts/pea-session";
 import { expect, test } from "vite-plus/test";
-import { laneRoute, laneState, refusedLane } from "../src/engine/lanes.ts";
+import { creditRefusal, laneRoute, laneState, refusedLane } from "../src/engine/lanes.ts";
 import { makeEngineDiagnostics } from "../src/engine/diagnostic.ts";
 import { fixtureLanes } from "./fixtures/t3-engine/provider.ts";
 
@@ -134,4 +134,19 @@ test.each([
   const cause = why[name];
   expect(refusedLane(lane, failure)).toEqual({ is: "needs", why: cause });
   expect(laneNeedAct(cause, lane.lane.pays)).toBe(act);
+});
+
+// The lane classifier, the transcript and the credit recovery all read this one pattern.
+test.each([
+  "Credit balance is too low",
+  "API Error: 400 Credit balance is too low",
+  "Insufficient funds for this request",
+  "Insufficient credits",
+  "Out of credits",
+])("%s is read as a credit refusal", (text) => {
+  expect(creditRefusal.test(text)).toBe(true);
+});
+
+test("a reply that only mentions credit is not a credit refusal", () => {
+  expect(creditRefusal.test("Your Credit balance is too low to matter here.")).toBe(false);
 });

@@ -87,7 +87,7 @@ const engineFixture = (
     const unusedStream = () => {
       throw new Error("Unexpected T3 stream");
     };
-    const dispatch = vi.fn(unused);
+    const dispatch = vi.fn().mockImplementation(unused);
     const get = vi.fn();
     get.mockImplementation(({ threadId }: { threadId: string }) =>
       threadId === session ? Effect.succeed(projection) : threadMissing,
@@ -1211,5 +1211,35 @@ effectTest("a refresh reply cannot replace a provider row from the config stream
       "codex",
     );
     expect(codex(yield* firstCatalog(engine)).state.is).toBe("ready");
+  }),
+);
+
+effectTest("a started chat drops options its model stopped offering before it sends", () =>
+  Effect.gen(function* () {
+    const { engine, get, dispatch, projection } = yield* engineFixture();
+    get.mockReturnValue(
+      Effect.succeed({
+        ...projection,
+        thread: {
+          ...projection.thread,
+          modelSelection: { ...original, options: [{ id: "retired-setting", value: "removed" }] },
+        },
+      }),
+    );
+    dispatch.mockReturnValue(Effect.void);
+    yield* firstCatalog(engine);
+    const sent = yield* engine.handle.send({
+      session,
+      draftRevision: "stale-option",
+      text: "fixture",
+      attachments: [],
+      context: {},
+    });
+    expect(sent).toMatchObject({ ok: true });
+    expect(dispatch.mock.calls.map(([command]) => command.type)).toEqual([
+      "thread.model-selection.set",
+      "message.dispatch",
+    ]);
+    expect(dispatch.mock.calls[0]?.[0].modelSelection).toEqual(original);
   }),
 );

@@ -15,6 +15,7 @@ import {
   type SessionLane,
 } from "@pe/agent-contracts/pea-session";
 import { engineDiagnostics } from "./diagnostic.ts";
+import { creditRefusal } from "./lanes.ts";
 import * as Wire from "./wire.ts";
 
 type Thread = typeof Wire.Thread.Type;
@@ -178,9 +179,7 @@ const tools = new Set([
 ]);
 
 const providerDiagnostic = (text: string) =>
-  /^(?:API Error:|(?:Credit balance is too low|Insufficient credits|Out of credits)\b)/i.test(
-    text.trimStart(),
-  );
+  /^API Error:/i.test(text.trimStart()) || creditRefusal.test(text.trimStart());
 
 function transcriptItem(item: TurnItem, diagnostics: typeof engineDiagnostics): Item | undefined {
   const ref = ItemRef.make(item.id);
@@ -355,11 +354,7 @@ export class ThreadView {
     if (!item.runId) return;
     if (item.type === "error" && item.failure) this.failures.set(item.runId, item.failure);
     const text = item.text?.trim();
-    if (
-      item.type === "assistant_message" &&
-      text &&
-      /^(?:API Error:.*)?Credit balance is too low\b/i.test(text)
-    ) {
+    if (item.type === "assistant_message" && text && creditRefusal.test(text)) {
       this.providerCreditErrors.set(item.runId, text.slice(0, 500));
     }
   }

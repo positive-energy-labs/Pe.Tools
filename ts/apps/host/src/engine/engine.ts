@@ -1125,11 +1125,20 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         current ? retiredDetail(current) : "This engine choice is no longer available.",
       );
     sendingOn.set(session, entry.instanceId);
-    const choice = current
-      ? { lane: entry.lane.id, model: current.modelSelection.model }
+    const stored = current
+      ? {
+          lane: entry.lane.id,
+          model: current.modelSelection.model,
+          ...(current.modelSelection.options ? { options: current.modelSelection.options } : {}),
+        }
       : input.model;
-    if (!choice) return refuse("refused", "Choose a model to continue.");
-    const checked = checkModel(yield* readLanes(), choice);
+    if (!stored) return refuse("refused", "Choose a model to continue.");
+    const catalog = yield* readLanes();
+    // A started chat's stored options go stale when its model stops offering them. The chat
+    // keeps its lane and model; the options the model still offers are written before the send.
+    const choice = (current && resolveLaneChoice(catalog.lanes, stored)?.choice) || stored;
+    const staleOptions = (choice.options?.length ?? 0) !== (stored.options?.length ?? 0);
+    const checked = checkModel(catalog, choice);
     if (!checked.model) return refuse("refused", checked.problem);
     const { model } = checked;
     const order = ++sendOrder;
@@ -1177,6 +1186,13 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     if (stops.has(session)) return refuse("refused", "Pea is still stopping. Wait before sending.");
     const problem = yield* stillReady;
     if (problem) return refuse("refused", problem);
+    if (staleOptions)
+      yield* dispatch({
+        type: "thread.model-selection.set",
+        commandId: randomUUID(),
+        threadId: session,
+        modelSelection: modelSelection(entry, choice),
+      });
     yield* dispatch(command);
     yield* watchSend(session, messageId, entry, life, model, order);
     return sent(session, messageId, yield* view(session));

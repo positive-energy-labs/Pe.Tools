@@ -166,6 +166,10 @@ export function laneState(
 export const awaitingProviderProbe = (provider: (typeof Providers.Type)[number]) =>
   provider.message?.endsWith("provider status has not been checked in this session yet.") === true;
 
+/** The one reading of "the payer is out of credit" at the start of engine text. */
+export const creditRefusal =
+  /^(?:API Error:\s*(?:\d{3}\b[:\s]*)?)?(?:Credit balance is too low|Insufficient (?:credits?|funds)|Out of credits)\b/i;
+
 export function refusedLane(
   lane: LaneRoute,
   detail: NonNullable<typeof TurnItem.Type.failure>,
@@ -204,14 +208,8 @@ export function refusedLane(
   const credit =
     status === "402" ||
     exhaustedQuota ||
-    (lane.lane.engine === "claude" &&
-      status === "400" &&
-      /^(?:API Error:\s*400\b[:\s]*)?Credit balance is too low\b/i.test(what)) ||
-    (generic &&
-      !status &&
-      /^(?:API Error:\s*)?(?:Credit balance is too low|Insufficient (?:credits?|funds)|Out of credits)\b/i.test(
-        what,
-      ));
+    (lane.lane.engine === "claude" && status === "400" && creditRefusal.test(what)) ||
+    (generic && !status && creditRefusal.test(what));
   const auth =
     status === "401" ||
     code === "authentication_error" ||
