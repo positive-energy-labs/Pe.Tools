@@ -40,7 +40,7 @@ const closures = import.meta.glob<unknown>(
 );
 
 /** The dock holds its route's one shown pane at `floor`, opens at `size` and grows toward `upTo` (px). */
-export interface Dock {
+interface Dock {
   readonly floor: number;
   readonly size: number;
   readonly upTo: number;
