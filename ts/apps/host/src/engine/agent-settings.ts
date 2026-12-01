@@ -421,6 +421,12 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
     return yield* save({ ...current, config });
   });
 
+  // Any Settings act that is not tied to one provider drops every remembered send.
+  const forgetSends = () => {
+    const port = runtime?.();
+    for (const { lane } of Object.values(port?.lanes ?? {})) port?.forgetSend?.(lane.id);
+  };
+
   return {
     read,
     act: Effect.fn("AgentSettingsDoor.act")(function* (act: AgentSettingsAct) {
@@ -439,8 +445,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
                   : new AgentSettingsUnavailable({ operation: "update", cause }),
               ),
             );
-          const port = runtime?.();
-          for (const { lane } of Object.values(port?.lanes ?? {})) port?.forgetSend?.(lane.id);
+          forgetSends();
           return yield* read();
         }
         const { path } = yield* checkedField(spec.general, act);
@@ -449,6 +454,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           {},
         );
         const response = yield* update({ patch });
+        forgetSends();
         return runtime?.() ? yield* read() : response;
       }
       const port = runtime?.();

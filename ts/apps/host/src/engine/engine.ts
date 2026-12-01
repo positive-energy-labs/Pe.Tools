@@ -732,16 +732,16 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       Effect.tap(({ providers }) =>
         Effect.sync(() => {
           const entry = byInstance(instanceId);
+          if (entry) invalidate(entry.lane.id);
           const row = providers.find((provider) => provider.instanceId === instanceId);
-          if (!entry || !row) return;
-          invalidate(entry.lane.id);
-          const [previous, reading] = evidence ?? [[]];
+          // The provider stream owns which providers exist. A refresh reply only updates a row
+          // the stream still lists, so a late reply cannot bring back a removed provider.
+          if (!row || !evidence?.[0].some((provider) => provider.instanceId === instanceId)) return;
+          const [previous, reading] = evidence;
           evidence = [
-            [...previous.filter((provider) => provider.instanceId !== instanceId), row],
+            previous.map((provider) => (provider.instanceId === instanceId ? row : provider)),
             reading,
           ];
-          laneReadFailed = false;
-          Deferred.doneUnsafe(firstEvidence, Effect.void);
         }),
       ),
       Effect.ensuring(
@@ -1057,10 +1057,14 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const { model } = checked;
     const order = ++sendOrder;
     const message = { messageId, ...(yield* prepareMessage(input, messageId, current)) };
+    // Preparation awaits. The lane is read again as the last step before the engine call.
+    const stillReady = readLanes().pipe(Effect.map((lanes) => checkModel(lanes, choice).problem));
     if (input.session === undefined) {
       const selection = modelSelection(entry, choice);
       const project = yield* ensureProject();
       const initialMessage = yield* wireJson(message);
+      const problem = yield* stillReady;
+      if (problem) return refuse("refused", problem);
       const launched = yield* rpc["orchestration.launchThread"]({
         commandId,
         threadId: session,
@@ -1086,6 +1090,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       dispatchMode: { type: "start_immediately" },
     });
     if (stops.has(session)) return refuse("refused", "Pea is still stopping. Wait before sending.");
+    const problem = yield* stillReady;
+    if (problem) return refuse("refused", problem);
     yield* dispatch(command);
     watchSend(session, messageId, entry, model, order);
     return sent(session, messageId, yield* view(session));
