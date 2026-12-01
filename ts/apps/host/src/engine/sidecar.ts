@@ -133,21 +133,26 @@ async function stop({ child, finished }: SidecarProcess) {
   if (!exited(child)) return Promise.reject(Error("T3 did not exit after shutdown"));
 }
 
+/** Ready once T3 describes its environment; the id is what its thread links name. */
 async function ready(origin: string, process: SidecarProcess, signal: AbortSignal) {
-  const probe = async () => {
+  const probe = async (): Promise<string> => {
     while (!signal.aborted) {
       const response = await fetch(`${origin}/.well-known/t3/environment`, {
         signal: AbortSignal.any([signal, AbortSignal.timeout(1_000)]),
       }).catch(() => undefined);
-      await response?.body?.cancel();
-      if (response?.ok) return;
+      const descriptor = response?.ok
+        ? await response.json().catch(() => undefined)
+        : await response?.body?.cancel();
+      const id = (descriptor as { environmentId?: unknown } | undefined)?.environmentId;
+      if (typeof id === "string" && id) return id;
       await delay(200, undefined, { signal });
     }
     signal.throwIfAborted();
+    throw signal.reason;
   };
   const ended = new AbortController();
   try {
-    await Promise.race([
+    return await Promise.race([
       process.finished.then((error) => {
         ended.abort(error);
         return Promise.reject(error);
@@ -198,7 +203,7 @@ export const startSidecar = Effect.fn("T3Sidecar.start")(
       Effect.promise(() => process.finished).pipe(Effect.andThen(reportExit(process.child))),
     );
     const origin = `http://${loopback}:${port}`;
-    yield* Effect.tryPromise({
+    const environment = yield* Effect.tryPromise({
       try: (signal) => ready(origin, process, signal),
       catch: (cause) => new SidecarFailure({ operation: "ready", cause }),
     }).pipe(Effect.timeout("120 seconds"));
@@ -250,7 +255,7 @@ export const startSidecar = Effect.fn("T3Sidecar.start")(
       pid: process.child.pid,
       outcome: "ready",
     });
-    return { origin, bearer, pid: process.child.pid };
+    return { origin, bearer, pid: process.child.pid, environment };
   },
   (effect) =>
     effect.pipe(

@@ -285,6 +285,7 @@ describe("the Pea lane", () => {
   const view = Schema.decodeUnknownSync(SessionView)({
     ref: thread,
     title: "Balance the ducts",
+    environment: "fixture-env",
     lineage: { root: thread },
     model: {
       lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" },
@@ -600,7 +601,7 @@ describe("the Pea lane", () => {
           : message,
       ),
       visibleTurnItems: [],
-    }).snapshot();
+    }).snapshot("fixture-env");
     expect(snapshot.runs[0]?.phase).toBe("rolled_back");
     expect(snapshot.runs[0]?.endedAt).toBeUndefined();
     expect(

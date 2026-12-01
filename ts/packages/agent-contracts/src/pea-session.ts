@@ -284,6 +284,8 @@ export const SessionItemsPage = Schema.Struct({
 export const SessionView = Schema.Struct({
   ref: SessionRef,
   title: Schema.String,
+  /** The engine environment this chat lives in: a thread link naming another resolves to nothing. */
+  environment: Schema.NonEmptyString,
   lineage: Schema.Struct({
     root: SessionRef,
     parent: optional(SessionRef),

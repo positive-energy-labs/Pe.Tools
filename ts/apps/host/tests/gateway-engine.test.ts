@@ -193,7 +193,12 @@ const engineFixture = (
             ? { defaultChoice: choice(saved, Boolean(gatewayCatalog)) }
             : {}),
       },
-      { origin: "http://127.0.0.1", bearer: "fixture-sidecar-access", pid: undefined },
+      {
+        origin: "http://127.0.0.1",
+        bearer: "fixture-sidecar-access",
+        pid: undefined,
+        environment: "fixture-env",
+      },
     );
     return { engine, dispatch, get, launch, projection, thread };
   });

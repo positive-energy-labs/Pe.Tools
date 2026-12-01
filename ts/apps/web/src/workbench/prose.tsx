@@ -23,12 +23,7 @@ import { Code } from "@pe/kit/lang/code";
 import { proseIds } from "@pe/kit/lang/subject-text";
 import { cn } from "@pe/kit/lib/utils";
 import { subjectParts, TurnSubjectText, type TurnSubjects } from "./turn-names";
-import { useCopy } from "@pe/kit/lib/use-copy";
-import type { SessionRef } from "@pe/agent-contracts/pea-session";
-import { useShellNavigation } from "#/shell/kernel-root";
-import { useDestination } from "#/navigation/state";
-import { useSessionAddress } from "#/chat/session-address";
-import { linkTarget, type LinkTarget } from "./link-target";
+import { ProseImage, ProseLink } from "./prose-links";
 
 const PROSE_CLASS = [
   "prose min-w-0 max-w-none text-ink [overflow-wrap:anywhere]",
@@ -86,6 +81,7 @@ function FencedBlock({ node, children }: { children?: ReactNode } & ExtraProps) 
 
 const MARKDOWN_COMPONENTS: Components = {
   a: ProseLink,
+  img: ProseImage,
   pre: FencedBlock,
   // A table is the one block that can be wider than the lane. It gets its own scroll box so it
   // scrolls inside the message instead of widening the chat column.
@@ -97,131 +93,11 @@ const MARKDOWN_COMPONENTS: Components = {
   ),
 };
 
-/** Every markdown link resolves here first; each kind has one renderer and only `text` draws no
- * anchor. The raw href never reaches the DOM. */
-function ProseLink({ node: _node, href, children }: React.ComponentProps<"a"> & ExtraProps) {
-  const target = linkTarget(
-    href,
-    typeof window === "undefined" ? "http://localhost/" : window.location.href,
-  );
-  switch (target.kind) {
-    case "chat":
-      return (
-        <ChatLink session={target.session} href={target.href}>
-          {children}
-        </ChatLink>
-      );
-    case "page":
-      return <PageLink target={target}>{children}</PageLink>;
-    case "route":
-      return <RouteLink href={target.href}>{children}</RouteLink>;
-    case "external":
-      return (
-        <a href={target.href} target="_blank" rel="noopener noreferrer">
-          {children}
-        </a>
-      );
-    case "text":
-      return <TextLink text={target.text}>{children}</TextLink>;
-  }
-}
-
-/** A plain left click is the app's to route; any modified click keeps the browser's meaning. */
-const plainClick = (event: React.MouseEvent) =>
-  !event.defaultPrevented &&
-  event.button === 0 &&
-  !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
-
-/** A Pea chat opens through the same navigator as the subagent dots. */
-function ChatLink({
-  session,
-  href,
-  children,
-}: {
-  session: SessionRef;
-  href: string;
-  children?: ReactNode;
-}) {
-  const { open } = useSessionAddress();
-  return (
-    <a
-      href={href}
-      onClick={(event) => {
-        if (!plainClick(event)) return;
-        event.preventDefault();
-        open(session);
-      }}
-    >
-      {children}
-    </a>
-  );
-}
-
-function PageLink({
-  target,
-  children,
-}: {
-  target: Extract<LinkTarget, { kind: "page" }>;
-  children?: ReactNode;
-}) {
-  const shell = useShellNavigation();
-  return (
-    <a
-      href={target.href}
-      onClick={(event) => {
-        if (!shell || !plainClick(event)) return;
-        event.preventDefault();
-        void shell.open("page", target.page, target.carry);
-      }}
-    >
-      {children}
-    </a>
-  );
-}
-
-function RouteLink({ href, children }: { href: string; children?: ReactNode }) {
-  const go = useDestination();
-  return (
-    <a
-      href={href}
-      onClick={(event) => {
-        if (plainClick(event) && go(href)) event.preventDefault();
-      }}
-    >
-      {children}
-    </a>
-  );
-}
-
-/** Not a destination this app can open: the label stays prose and the target is copyable text. */
-function TextLink({ text, children }: { text: string; children?: ReactNode }) {
-  const { copied, copy } = useCopy();
-  if (!text) return <>{children}</>;
-  return (
-    <>
-      {codeText(children) !== text && <>{children} </>}
-      <code
-        role="button"
-        tabIndex={0}
-        title={copied ? "Copied" : "Copy"}
-        className="cursor-copy"
-        onClick={() => copy(text)}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" && event.key !== " ") return;
-          event.preventDefault();
-          copy(text);
-        }}
-      >
-        {text}
-      </code>
-    </>
-  );
-}
-
-// A link's href reaches `linkTarget` as written (the default transform blanks `t3-thread:` and
-// drive paths, leaving a live anchor with no destination); `linkTarget` is the safety filter now.
-// Every other URL (an image's src) keeps the default.
-const keepHref: UrlTransform = (url, key) => (key === "href" ? url : defaultUrlTransform(url));
+// A link's href and an image's src reach the classifier as written (the default transform blanks
+// `t3-thread:` and drive paths, leaving a live anchor with no destination, and lets any remote
+// image load); `link-target.ts` is the filter for both. Any other URL attribute keeps the default.
+const keepLinks: UrlTransform = (url, key) =>
+  key === "href" || key === "src" ? url : defaultUrlTransform(url);
 
 // GFM, or pea's tables arrive as a paragraph of pipes. It also buys strikethrough, task lists,
 // and bare autolinks.
@@ -299,7 +175,7 @@ export const Markdown = memo(function Markdown({
             remarkPlugins={REMARK_PLUGINS}
             rehypePlugins={rehype}
             components={linked ? SUBJECT_COMPONENTS : MARKDOWN_COMPONENTS}
-            urlTransform={keepHref}
+            urlTransform={keepLinks}
           >
             {text}
           </ReactMarkdown>

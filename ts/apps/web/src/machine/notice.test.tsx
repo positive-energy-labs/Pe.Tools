@@ -20,6 +20,7 @@ vi.mock(import("#/workbench/session-reading"), async (original) => {
   const observation: SessionView = {
     ref,
     title: "Fixture session",
+    environment: "fixture-env",
     lineage: { root: ref },
     model: {
       lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" },

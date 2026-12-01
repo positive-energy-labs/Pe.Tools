@@ -15,6 +15,7 @@ function fixture(session: Partial<SessionView> = {}, overrides: Partial<Deps["ag
   let reading: SessionView = {
     ref,
     title: "Root",
+    environment: "fixture-env",
     lineage: { root: ref },
     model: { lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" }, model: "test" },
     runs: [{ ref: run, phase: "running", startedAt: DateTime.makeUnsafe(0) }],

@@ -45,6 +45,7 @@ const view = (row: SessionRow, reason?: string, reply?: string) => {
   return Schema.decodeUnknownSync(SessionView)({
     ref: row.ref,
     title: row.title,
+    environment: "fixture-env",
     lineage: { root: row.ref },
     model: {
       lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" },

@@ -1238,9 +1238,8 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         const frame = new URL(rawFrame ?? "", base);
         expect(frame.searchParams.get("peRuntimeService")).toBeTruthy();
         frame.searchParams.delete("peRuntimeService");
-        expect(frame.pathname + frame.search + frame.hash).toEqual(
-          slug === "chadds-duct-detail" ? `${framePath}?scope=all#airflow` : framePath,
-        );
+        // A model-written Page link carries the Page only: its `?scope=all#airflow` stays behind.
+        expect(frame.pathname + frame.search + frame.hash).toEqual(framePath);
         expect(await p.evaluate(() => performance.timeOrigin)).toBe(origin);
         expect(await composerIdentity()).toBe(pageComposer);
         expect(await draft()).toBe(pageDraft);
@@ -1660,9 +1659,12 @@ async function linkJourney() {
     });
   };
   const documents: string[] = [];
+  const images: string[] = [];
   const unsubscribe = p.onEvent((event) => {
     if (event.method === "Network.requestWillBeSent" && event.params?.type === "Document")
       documents.push(event.params.request.url);
+    if (event.method === "Network.requestWillBeSent" && event.params?.type === "Image")
+      images.push(event.params.request.url);
   });
   // The anchors and copyable texts the parent's message drew, as the eye and a click see them.
   const drawn = () =>
@@ -1673,10 +1675,16 @@ async function linkJourney() {
           text: a.textContent?.trim(),
           href: a.getAttribute("href"),
           target: a.getAttribute("target"),
+          rel: a.getAttribute("rel"),
         })),
         copyable: [...(box?.querySelectorAll('code[role="button"]') ?? [])].map((c) =>
           c.textContent?.trim(),
         ),
+        // Text drawn from a link target but offered no copy action.
+        plain: [...(box?.querySelectorAll('li code:not([role="button"])') ?? [])].map((c) =>
+          c.textContent?.trim(),
+        ),
+        images: [...(box?.querySelectorAll("img") ?? [])].map((img) => img.getAttribute("src")),
       };
     }, transcript);
   // Inline text can wrap around a line break, so activate it as the Page journey does: focus, Enter.
@@ -1726,14 +1734,37 @@ async function linkJourney() {
     const child = links.anchors.find((a) => a.text === "Child audit");
     expect(child?.href).toMatch(/^\/pea\?thread=/);
     const childRef = new URL(child!.href!, base).searchParams.get("thread")!;
+    const external = { target: "_blank", rel: "noopener noreferrer" };
     expect(links.anchors).toContainEqual({
       text: "External reference",
       href: "https://example.invalid/reference",
-      target: "_blank",
+      ...external,
     });
-    expect(links.anchors.map((a) => a.text)).not.toContain("pe_read-fixture.json");
-    expect(links.anchors.map((a) => a.text)).not.toContain("Malformed thread");
-    expect(links.copyable).toEqual([file, "t3-thread://v2/env-only"]);
+    // A remote image is its link, labelled by its alt text, and never fetched.
+    expect(links.anchors).toContainEqual({
+      text: "Remote chart",
+      href: "https://example.invalid/pixel.png",
+      ...external,
+    });
+    expect(links.images).toEqual([]);
+    // A tool link carries its path only: no draft prompt, document or fragment.
+    expect(links.anchors).toContainEqual({
+      text: "Duct systems",
+      href: "/duct-systems",
+      target: null,
+      rel: null,
+    });
+    for (const text of ["pe_read-fixture.json", "Malformed thread", "Elsewhere", "report"])
+      expect(links.anchors.map((a) => a.text)).not.toContain(text);
+    // A chat link naming another engine environment is text, not this host's same-id chat.
+    const elsewhere = `t3-thread://v2/other-env/${childRef}`;
+    expect(links.copyable).toEqual([file, "t3-thread://v2/env-only", elsewhere]);
+    // A path hiding a right-to-left override shows as written, with no copy action.
+    expect(links.plain).toContain("/C:/scratch/report%E2%80%AEnosj.exe");
+    await p.send("Browser.grantPermissions", {
+      origin: new URL(base).origin,
+      permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"],
+    });
 
     for (const width of [1366, 388]) {
       if (width !== 1366) {
@@ -1758,9 +1789,25 @@ async function linkJourney() {
       const before = await p.url();
       for (const text of [file, "t3-thread://v2/env-only"]) {
         await clickCopyable(text);
-        await wait(500);
+        await p.until(
+          async () => (await p.evaluate(() => navigator.clipboard.readText())) === text,
+          `the clipboard holds "${text}"`,
+        );
         expect(await p.url()).toBe(before);
       }
+      // A tool link opens the tool on its path alone, keeping the chat; Back returns.
+      await p.click(/^Duct systems$/, transcript);
+      await p.until(
+        async () => new URL(await p.url()).pathname === "/duct-systems",
+        "the tool link opens Duct systems",
+      );
+      const tool = new URL(await p.url());
+      expect(tool.searchParams.get("thread")).toBe(parent);
+      for (const key of ["prompt", "target"]) expect(tool.searchParams.has(key)).toBe(false);
+      expect(tool.hash).toBe("");
+      await back();
+      await p.until(async () => (await p.url()) === before, "Back returns from the tool");
+      await reveal();
       // The child opens through the chat navigator, in this window, and Back returns to the parent.
       await p.click(/^Child audit$/, transcript);
       await p.until(async () => (await thread()) === childRef, "the child chat is selected");
@@ -1811,6 +1858,7 @@ async function linkJourney() {
       expect(await p.evaluate(() => performance.timeOrigin)).toBe(origin);
     }
     expect(documents.filter((url) => new URL(url).pathname.startsWith("/C:"))).toEqual([]);
+    expect(images.filter((url) => url.includes("example.invalid"))).toEqual([]);
     await p.send("Emulation.clearDeviceMetricsOverride");
   } catch (error) {
     await p.dump(dir, "links-failure").catch(() => {});

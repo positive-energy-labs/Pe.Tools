@@ -106,6 +106,7 @@ function mount({
   const session: SessionView = {
     ref,
     title: "Thread",
+    environment: "fixture-env",
     lineage: { root: ref },
     model: { ...model, lane: { kind: "live", ...identity, id: model.lane } },
     runs: busy ? [{ ref: run, phase: "running", startedAt: DateTime.makeUnsafe(0) }] : [],

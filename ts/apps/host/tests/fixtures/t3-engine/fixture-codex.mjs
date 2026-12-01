@@ -70,6 +70,10 @@ async function linkKinds(threadId) {
       "- [External reference](https://example.invalid/reference)",
       "- [pe_read-fixture.json](</C:/Users/fixture/AppData/Local/Positive Energy/Pe.Tools/scratch/tool-output/pe_read-fixture.json>)",
       "- [Malformed thread](t3-thread://v2/env-only)",
+      `- [Elsewhere](<${child.replace(/^t3-thread:\/\/v2\/[^/]+/, "t3-thread://v2/other-env")}>)`,
+      "- [Duct systems](/duct-systems?prompt=x&target=C%3A%2Fevil.rvt#detail)",
+      "- ![Remote chart](https://example.invalid/pixel.png)",
+      "- [report](</C:/scratch/report%E2%80%AEnosj.exe>)",
     ].join("\n");
   } finally {
     await client.close();

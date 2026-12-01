@@ -658,7 +658,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         : historicalLane(id);
   };
   const snapshotOf = (view: ThreadView, title?: string) =>
-    view.snapshot(title, sessionLane(view.modelSelection.instanceId));
+    view.snapshot(sidecar.environment, title, sessionLane(view.modelSelection.instanceId));
   // A refusal's words, never a lane's: the web names the chat's setup from its own table.
   const RETIRED = "This chat's setup is no longer available. Start a new chat to continue.";
   const byLane = (id: LaneId | undefined) => routes.find(({ lane }) => lane.id === id);
