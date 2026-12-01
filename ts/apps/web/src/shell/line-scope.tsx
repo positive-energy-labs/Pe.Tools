@@ -19,6 +19,7 @@ import { useMachineSlice } from "#/machine/use-machine";
 import { currentRegister, isUnseen } from "#/navigation/notice-feed";
 import { publicRoutes } from "#/route/route-discovery";
 import { rawQuery } from "#/route/url";
+import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
 import { linkOf, useShellNavigation, type Landing } from "./places-navigation";
 import { useKernelFrame } from "./kernel-scope";
 import { chordOf, line, lineMove, LINE_START, type LineEvent } from "./line";
@@ -221,7 +222,11 @@ function useLineValue(compact: boolean) {
         // A sendable link from the shown Place's stored fields; a page that is no Place is its address.
         const shown = nav?.tabs.find((tab) => tab.id === nav.active?.id);
         const link = shown && linkOf(shown);
-        const href = link ? new URL(link, window.location.origin).href : window.location.href;
+        const url = link ? new URL(link, window.location.origin) : new URL(window.location.href);
+        // A fixture window's link opens the same fixture, never the host.
+        const fixture = currentFixture();
+        if (link && fixture !== null) url.searchParams.set("fixture", fixture);
+        const href = url.href;
         void navigator.clipboard?.writeText(href).catch(() => {});
         act({ kind: "find-open", text: href });
       } else if (chord === "find") act({ kind: state.find ? "find-close" : "find-open" });
@@ -305,7 +310,7 @@ function useLineValue(compact: boolean) {
     chooseStage: (id: string) => void nav?.patch({ stage: id }),
     select: (tab: Place) => arrive(() => nav?.select(tab)),
     closePlace: (tab: Place) => nav?.close(tab),
-    /** Move a Place onto another open document where it lies; the host parks and restores. */
+    /** Move a Place onto another open document; the fields that document owned reset. */
     retarget: (tab: Place, key: string) => nav?.retarget(tab, key),
     duplicate: () => void nav?.duplicate(),
     /** Open a tool, on a document when it names one; a Page names its slug as the subject. */

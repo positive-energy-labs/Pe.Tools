@@ -62,17 +62,23 @@ export function applyPlaceIntent(
     // An opener names only a document the roster holds: no other key is ever stored.
     const closed = act.document ? admit(roster, act.document) : undefined;
     if (closed) return closed;
-    const binding = placeBinding(act.route, { ...act, fields: act.fields ?? {} });
-    const found = places.findLast(
-      (row) => row.route === act.route && placeBinding(row.route, row) === binding,
-    );
-    if (found && act.fields === undefined) return unchanged(found);
+    // The newest Place on this binding that holds every field the opener names, or a new one
+    // seeded with them: an opener never changes a Place that stands (PlaceStore.tla, HostApplies,
+    // whose one abstract value stands for the fields a link names).
     const checked = canonical(act.route, { ...act, fields: act.fields ?? {} });
     if (checked.kind === "refused") return checked;
+    const binding = placeBinding(act.route, { ...act, fields: checked.fields });
+    const found = [...places]
+      .reverse()
+      .find(
+        (row) =>
+          row.route === act.route &&
+          placeBinding(row.route, row) === binding &&
+          Object.entries(checked.fields).every(([name, value]) => row.fields[name] === value),
+      );
+    if (found) return unchanged(found);
     const { id, route, document, work } = act;
-    if (!found) return added({ id, route, document, work, fields: checked.fields, at: act.at });
-    if (sameFields(found.fields, checked.fields)) return unchanged(found);
-    return saved({ ...found, fields: checked.fields, at: act.at });
+    return added({ id, route, document, work, fields: checked.fields, at: act.at });
   }
 
   const index = places.findIndex(({ id }) => id === act.id);

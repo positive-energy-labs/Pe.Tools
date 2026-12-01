@@ -11,8 +11,8 @@ A Place's fields lived in two stores: the browser address (with per-history-entr
 1. A Place is one host record: `{ id, route, document, work, fields, at }` (`ts/packages/agent-contracts/src/places.ts`). Each field is stored under its declared name in the text its codec writes; a default is absent. No link string is stored.
 2. The browser address names the shown Place (`?place=<id>`) with the window keys, `thread` and `fixture`. It is never compared with the record and never saved.
 3. Every change is a host act that names a Place by id and carries no row: `open-place`, `patch-place {on, basis}`, `duplicate-place`, `retarget-place`, `close-place`. A patch made on one document is refused once the Place moved (`moved`); acts during a Save As are held and then run.
-4. A link with fields is an opener: `open-place` opens a Place or finds the one with the same binding, and its given fields replace that Place's fields. A Page's link (`/page?page=<slug>&target=<key>`) is such an opener; the Page's Place stores `page` as a field and the document in its `document` column.
-5. A move to another document resets the fields its route declares document-owned (`document: true`). Nothing is remembered per document.
+4. A link with fields is an opener: `open-place` shows the newest Place on its binding that holds every field the link names, or seeds a new Place with them. An opener never changes a Place that stands. A link with no fields shows any Place on its binding. A Page's link (`/page?page=<slug>&target=<key>`) is such an opener; the Page's Place stores `page` as a field and the document in its `document` column.
+5. A move to another document resets the fields its route declares document-owned (`document: true`). Nothing is remembered per document. Each field's text must decode by its declaration; an undeclared name is refused.
 6. A field change makes no history entry. Pea's `view.open` and `view.set` run these acts in the host and answer; a window showing the conversation follows to `?place=`.
 
 ## Consequences

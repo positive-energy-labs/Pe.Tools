@@ -430,9 +430,9 @@ export function documentFields(route: string): readonly string[] {
 }
 
 /**
- * A Place's fields, canonical for its route, or why they are not. A builtin with no web module
- * decodes each field and holds the route's rule between them; any other route's fields are its
- * owner's text, kept as written. A field at its default and a draft (`share: false`) are not
+ * A Place's fields, canonical for its route, or why they are not. A builtin decodes each declared
+ * field and refuses any other name; one with no web module also holds the route's rule between
+ * fields (a module holds its own). A registered route's fields are its owner's text, kept as written. A field at its default and a draft (`share: false`) are not
  * stored. A Place whose fields belong to a document names it.
  */
 export function canonicalPlace(
@@ -452,21 +452,17 @@ export function canonicalPlace(
     const kept: Record<string, string> = {};
     for (const [name, text] of Object.entries(place.fields)) {
       const field = declared[name];
-      if (owned && !field) {
-        kept[name] = text;
-        continue;
-      }
       if (!field) return { ok: false, error: `a ${route} Place holds no field '${name}'` };
       if (field.share === false) continue;
       const decoded = field.codec.decode(text);
       const parsed = decoded === INVALID ? null : field.schema.safeParse(decoded);
-      if (owned) {
-        // The owner's text, unless it reads as the field's default: then the field is absent.
-        if (!parsed?.success || writeField(field, parsed.data) !== undefined) kept[name] = text;
-        continue;
-      }
       if (!parsed?.success)
         return { ok: false, error: `${route} '${name}' does not read: ${text}` };
+      if (owned) {
+        // The owner's text, unless it reads as the field's default: then the field is absent.
+        if (writeField(field, parsed.data) !== undefined) kept[name] = text;
+        continue;
+      }
       page[name] = parsed.data;
     }
     if (!owned) {

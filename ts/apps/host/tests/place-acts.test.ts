@@ -22,7 +22,7 @@ const fence = (key: string) => ({ incarnationId: "revit", openId: key, keyEpoch:
 const P = "94605661-b0f5-4b6c-9169-ade6c9a4e928";
 const Q = "0b6e7a40-9f0e-4b55-8b1f-1f0b8a3f5e11";
 const at = "2026-11-30T12:00:00.000Z";
-const system = (id: string) => JSON.stringify({ kind: "ids", ids: [id] });
+const system = (id: string) => JSON.stringify({ kind: "ids", ids: [`system-name:${id}`] });
 
 function host() {
   let persisted = 0;
@@ -79,11 +79,16 @@ test("an opener stores fields by name, never a link, and finds its Place again",
       at,
     },
   ]);
-  // A bare opener on the same binding shows that Place; one with fields replaces its fields.
+  // A bare opener on the same binding, or one naming fields that Place holds, shows that Place.
   expect(open(shell, undefined, Q)).toMatchObject({ place: { id: P } });
-  expect(open(shell, { system: system("S2") }, Q)).toMatchObject({ place: { id: P } });
-  expect(rows(shell)).toHaveLength(1);
-  expect(rows(shell)[0]!.fields).toEqual({ system: system("S2") });
+  expect(open(shell, { system: system("S1") }, Q)).toMatchObject({ place: { id: P } });
+  // One naming other values seeds a new Place and never changes the one that stands.
+  const R = "33333333-3333-4333-8333-333333333333";
+  expect(open(shell, { system: system("S2") }, R)).toMatchObject({ place: { id: R } });
+  expect(rows(shell).map(({ id, fields }) => [id, fields])).toEqual([
+    [P, { system: system("S1") }],
+    [R, { system: system("S2") }],
+  ]);
   // Another document is another binding: another Place.
   expect(open(shell, undefined, Q, B)).toMatchObject({ place: { id: Q, document: B } });
 });

@@ -61,7 +61,7 @@ describe("an opener keeps window keys and shell keys out of a Place", () => {
   });
 
   test("a document's fields are named, and a Place on no document may hold them", () => {
-    const fields = { system: '{"kind":"ids","ids":["s"]}' };
+    const fields = { system: '{"kind":"ids","ids":["system-name:SA Lab"]}' };
     expect(documentFields("duct-systems")).toContain("system");
     // A fixture's Place has no host document; the move that gives it one resets these.
     expect(canonicalPlace("duct-systems", { document: null, work: null, fields }).ok).toBe(true);
@@ -256,4 +256,10 @@ test("typed list search retains refused filter content and retires grammar URL k
   for (const key of ["systemQuery", "rulingQuery", "treeQuery", "inputQuery", "threadQuery"])
     expect(at.keys).not.toContain(key);
   expect(at.write({ systemSearch: emptyListSearch() })).toEqual({ systemSearch: undefined });
+});
+
+test("a module route's Place refuses an undeclared name and a value that does not read", () => {
+  const place = (fields: Record<string, string>) => ({ document: null, work: null, fields });
+  expect(canonicalPlace("duct-loss", place({ bogus: "x" })).ok).toBe(false);
+  expect(canonicalPlace("duct-loss", place({ shape: JSON.stringify("hexagon") })).ok).toBe(false);
 });

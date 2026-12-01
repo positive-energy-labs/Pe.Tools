@@ -238,13 +238,19 @@ function useNavigationInput() {
     queue.current = next.catch(() => undefined);
     return next;
   };
-  /** How many Save Ases this window has seen: a patch is renamed only through later ones. */
+  /** How many Save Ases this window has seen: a patch is renamed only through later ones. A
+   *  failed Inventory reading forgets none it saw (else old renames would read as a move). */
+  const seenSaveAs = useRef(0);
   const journal = () => {
     const outcome = frame.read(frame.view())?.cut?.Inventory.outcome;
-    return outcome?.kind === "success"
-      ? (saveAsJournal.safeParse(outcome.value).data?.saveAs.length ?? 0)
-      : 0;
+    const seen =
+      outcome?.kind === "success"
+        ? saveAsJournal.safeParse(outcome.value).data?.saveAs.length
+        : undefined;
+    if (seen !== undefined) seenSaveAs.current = seen;
+    return seenSaveAs.current;
   };
+  journal(); // every frame this window draws is one it saw
   const lastIntent = useRef(0);
   /** Send `act`. The host holds it through a Save As; a commit raises the floor to its bases. */
   const commit = async (act: PlaceAct) => {
@@ -281,9 +287,10 @@ function useNavigationInput() {
   const opened = async (
     route: string,
     opener: ReturnType<typeof openerOf>,
-    bare: boolean,
   ): Promise<{ row: Place | null; places: Basis }> => {
     const { document, work, fields } = opening(route, opener);
+    // An opener with fields finds the Place holding exactly them, or seeds one; with none, any
+    // Place on its binding (PlaceStore.tla, HostApplies).
     const result = await commit({
       kind: "open-place",
       reads: {},
@@ -291,7 +298,7 @@ function useNavigationInput() {
       route,
       document,
       work,
-      ...(bare ? {} : { fields }),
+      ...(Object.keys(fields).length ? { fields } : {}),
       at: now(),
     });
     if (result.kind !== "place-saved") throw Error("The host did not return an opened Place.");
@@ -334,7 +341,18 @@ function useNavigationInput() {
     if (!route) return show({ kind: "none" });
     const query = rawQuery(router);
     const id = query.get("place");
-    if (id && rowOf(id)) return show({ kind: "place", id });
+    const live = id ? rowOf(id) : null;
+    if (live?.route === route) return show({ kind: "place", id: live.id });
+    // A live Place under another route's path is shown at its own route's address.
+    if (live) {
+      show({ kind: "opening" });
+      const { pathname, query: own } = addressOf(live, query);
+      return void commitAddress(router, pathname, own, {
+        state: { ...router.state.location.state },
+        replace: true,
+        ignoreBlocker: true,
+      });
+    }
     show({ kind: "opening" });
     void serial(async () => {
       if (id) throw new Refused(CLOSED);
@@ -343,7 +361,7 @@ function useNavigationInput() {
       const bare = !opener.document && !opener.work && !Object.keys(opener.fields).length;
       const rows = stream().rows.filter((row) => row.route === route);
       const recent = bare ? (rows.find(({ id }) => id === snapshot.focus) ?? rows.at(-1)) : null;
-      return recent ?? (await opened(route, opener, bare)).row;
+      return recent ?? (await opened(route, opener)).row;
     })
       .then((row) => {
         if (entered.current !== key) return;
@@ -373,7 +391,7 @@ function useNavigationInput() {
   const addressed = pending ? placeOf(location.searchStr) : null;
   const view: Shown = !pending
     ? shown.current
-    : addressed && tabs.some(({ id }) => id === addressed)
+    : addressed && tabs.some((tab) => tab.id === addressed && tab.route === route)
       ? { kind: "place", id: addressed }
       : route
         ? { kind: "opening" }
@@ -575,14 +593,26 @@ function useNavigationInput() {
         const existing = stream().rows.findLast(
           (row) => row.route === targetRoute && placeBinding(row.route, row) === wanted,
         );
-        // Opening a Place that already stands, as it is, is a select: it reads and writes nothing.
-        if (existing && page === undefined) return { landing: navigate(existing).landing };
-        const fields = keep && existing ? { ...existing.fields, ...opener.fields } : opener.fields;
-        const { row, places } = await opened(
-          targetRoute,
-          { ...opener, fields },
-          page === undefined,
+        // A Place that already holds every field the link names is a select: nothing is written.
+        // `keep` moves that Place to the link's fields: a patch of only those that differ, so a
+        // field another window or Pea changed meanwhile is never written back.
+        const differs = Object.fromEntries(
+          Object.entries(opener.fields).filter(([name, value]) => existing?.fields[name] !== value),
         );
+        if (existing && (keep || !Object.keys(differs).length)) {
+          if (!Object.keys(differs).length) return { landing: navigate(existing).landing };
+          const result = await commit({
+            kind: "patch-place",
+            reads: {},
+            id: existing.id,
+            on: existing.document,
+            basis: journal(),
+            patch: differs,
+            at: now(),
+          });
+          return { landing: navigate(existing, { places: result.bases.Places }).landing };
+        }
+        const { row, places } = await opened(targetRoute, opener);
         if (!row) throw new Refused(CLOSED);
         return { landing: navigate(row, { places }).landing };
       });
@@ -594,6 +624,8 @@ function useNavigationInput() {
 
   // Pea's open, made in the host; the window showing its conversation follows it to the Place.
   const realThread = Boolean(thread) && knowsThread(snapshot, thread);
+  /** How many of Pea's opens this window has followed: each reveals a folded tools pane. */
+  const [peaOpens, setPeaOpens] = useState(0);
   const onOpen = useCallback(
     (event: RouteViewOpenIntent) => {
       if (
@@ -612,6 +644,7 @@ function useNavigationInput() {
         return navigate(row, { facing: event.facing });
       })
         .then(({ landing }) => landing)
+        .then(() => setPeaOpens((n) => n + 1))
         .catch(fail);
     },
     [router, thread, remote, surface],
@@ -628,6 +661,7 @@ function useNavigationInput() {
 
   return {
     open,
+    peaOpens,
     closedWork,
     // A Work press shows this window's Place holding that Work, moved onto the resumed document;
     // else it opens one at the resumed url. The selected `?thread` stays selected.
@@ -656,8 +690,7 @@ function useNavigationInput() {
             await streamReaches(result.bases.Places);
             return { row: rowOf(saved.id), places: result.bases.Places };
           }
-          const bare = !resumed?.url;
-          return await opened(workRoute, opener, bare);
+          return await opened(workRoute, opener);
         });
         if (!row) throw new Refused(CLOSED);
         setClosedWork(

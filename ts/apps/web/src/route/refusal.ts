@@ -10,7 +10,7 @@ import type {
   RouteViewRefusalCode,
 } from "@pe/agent-contracts";
 
-/** The contract's list (`routeViewRefusalCodes`): a Page refusal reaches Pea's view ack unchanged. */
+/** The contract's list (`routeViewRefusalCodes`): a Page refusal reaches Pea unchanged. */
 export type RefusalCode = RouteViewRefusalCode;
 
 export interface Refusal {
