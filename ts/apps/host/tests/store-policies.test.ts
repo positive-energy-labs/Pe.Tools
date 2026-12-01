@@ -45,12 +45,6 @@ const holds = (path: string, bytes: string) =>
 type Kind = { name: string; place: string; file: () => string; read: (path: string) => unknown };
 const kinds: Kind[] = [
   {
-    name: "paired devices",
-    place: "Paired devices",
-    file: () => devicesKind.in(stateTree(root), "devices").path,
-    read: () => createDevices(devicesKind.in(stateTree(root), "devices")).list(),
-  },
-  {
     name: "share intent",
     place: "Sharing",
     file: () => shareKind.in(stateTree(root)).path,
@@ -120,25 +114,28 @@ describe("corrupt saved files read as empty", () => {
     ["a corrupt line", `{"version":8}\n${CORRUPT}\n{"mapping":["k","${crypto.randomUUID()}"]}\n`],
     ["a line of the wrong shape", `{"version":8}\n${WRONG_SHAPE}\n\n`],
     ["another epoch, which used to be a silent console.warn", `{"version":7}\n{"old":"row"}\n`],
-  ])("the action journal with %s is discarded and the journal still works", async (_, bytes) => {
+  ])("the action journal with %s retains its replay cutoff and still works", async (_, bytes) => {
     const path = seed(join(root, "journal", "journal.jsonl"), bytes);
     const journal = journalAt(path, Date.now);
     expect(await journal.list()).toEqual([]);
-    // The discard rides the fresh journal's own header, written at the discard: the replay guard
-    // reads nothing else, so a lost notice file cannot reopen a replay.
+    // The replay cutoff lives in the journal header.
     const header = readFileSync(path, "utf8").split("\n")[0]!;
     expect(JSON.parse(header)).toEqual({ version: 8, discarded: expect.any(String) });
     // Before this, the throw was cached and every later journal write rejected.
     const join_ = await journal.actionJoin("first-action");
     expect(readFileSync(path, "utf8").split("\n")[0]).toBe(header);
-    // A second start over the journal it left reads it, and posts nothing.
+    // A second start recovers the existing action identity.
     expect(await journalAt(path, Date.now).actionJoin("first-action")).toEqual(join_);
     // Every rewrite carries the flag: a torn tail makes the next start compact the file.
     writeFileSync(path, '{"torn', { flag: "a" });
     expect(await journalAt(path, Date.now).list()).toEqual([]);
     const rewritten = readFileSync(path, "utf8");
     expect(rewritten).not.toContain('{"torn');
-    expect(JSON.parse(rewritten)).toMatchObject({ version: 8, discarded: expect.any(String) });
+    expect(JSON.parse(rewritten.split("\n")[0]!)).toMatchObject({
+      version: 8,
+      discarded: expect.any(String),
+    });
+    expect(await journalAt(path, Date.now).actionJoin("first-action")).toEqual(join_);
   });
 
   test("captures read by id: a corrupt one is discarded, then reads as missing", async () => {
@@ -194,15 +191,15 @@ test("host start throws 0 times over corrupt devices, a torn journal, a torn upd
       thrown++;
     }
   expect(thrown).toBe(0);
-  // The host starts from current empty state and keeps recording.
-  expect(JSON.parse(readFileSync(devices, "utf8"))).toMatchObject({ sessions: [] });
-  // Each discard leaves only its own record in the fresh file, for the replay guards.
+  // Pairing credentials remain intact. Unavailable pairings cannot authorize use.
+  expect(readFileSync(devices, "utf8")).toBe(CORRUPT);
+  // The journal and update reset leave the replay cutoff in place.
   expect(JSON.parse(readFileSync(journal, "utf8"))).toEqual({
     version: 8,
     discarded: expect.any(String),
   });
   expect(JSON.parse(readFileSync(update, "utf8"))).toEqual({ discardedAtUtc: expect.any(String) });
-  // Starting the update reader again keeps the prior bytes and does not repeat the notice.
+  // A second update reader can open the current cutoff directly.
   await expect(updates(update).refresh(false)).resolves.toBeDefined();
   expect(inputs!.source).toMatchObject({ kind: "live", capturing: true });
   expect(readFileSync(join(bundle, "takings.jsonl"), "utf8")).toBe("");

@@ -413,16 +413,18 @@ export class PageState {
   }
   private stored<T>(file: "text.json", schema: z.ZodType<T>, missing: T) {
     const read = readStoredFile(pageFileKind(schema, file, basename(this.dir)).in(this.storage));
+    if (read.kind === "unavailable") throw read.error;
     return read.kind === "ok" ? read.value : missing;
   }
   async rows(): Promise<PageEventRow[]> {
     const read = readLines(pageEventsKind.in(this.storage, basename(this.dir)));
+    if (read.kind === "unavailable") throw read.error;
     return read.kind === "ok" ? read.values : [];
   }
   append(event: unknown, origin: string, document: DocumentKey | null): Promise<PageEventRow> {
     const job = this.queue.then(async () => {
       // After the last row that reads, not a count: a line left out must not hand its number out twice.
-      const seq = lastSeq(await this.rows()) + 1;
+      const seq = Math.max(lastSeq(await this.rows()), this.projection()?.seq ?? 0) + 1;
       const row: PageEventRow = { seq, at: new Date().toISOString(), origin, document, event };
       appendLine(pageEventsKind.in(this.storage, basename(this.dir)), row);
       for (const listen of this.listeners) listen(row);

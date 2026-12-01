@@ -7,7 +7,8 @@ import { resolveKey } from "@pe/host-contracts/shared-keys";
 import {
   homeKind,
   read,
-  resetState,
+  stateValue,
+  readState,
   sha256Hex,
   stateKind,
   writeState,
@@ -86,7 +87,8 @@ const inferencePolicy = (machine: ReturnType<typeof hostState>) => ({
         const override = read(gatewayOverrideKind.in(machine));
         const root = firmHome().root;
         const firm = root ? read(firmGatewayKind.in({ root, tier: "firm", machine })) : undefined;
-        if (firm?.kind === "kept") throw Error("The inference gateway settings could not be read.");
+        if (override.kind === "unavailable" || firm?.kind === "kept")
+          throw Error("The inference gateway settings could not be read.");
         return {
           override:
             override.kind === "ok"
@@ -112,6 +114,7 @@ const personalLanesKind = stateKind({
   schema: z.object({ codex: z.string().uuid().optional(), claude: z.string().uuid().optional() }),
   place: () => "Personal inference key references",
   segments: () => ["agent-personal-lanes.json"],
+  onInvalid: "keep",
 });
 
 const decodeObject = Schema.decodeUnknownOption(Schema.JsonObject);
@@ -155,15 +158,17 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     .filter(managedInstance)
     .flatMap((id) => {
       const file = identityKind.in(machine, id);
-      const record = read(file);
-      if (record.kind !== "ok") return [];
-      if (record.value.id !== id) {
-        resetState(file.path, "Engine setup identity does not match its address");
-        return [];
-      }
-      return [record.value];
+      const record = stateValue(
+        readState(file.path, (bytes) => {
+          const identity = Schema.decodeUnknownSync(Schema.fromJsonString(LaneIdentity))(
+            bytes.toString("utf8"),
+          );
+          if (identity.id !== id) throw Error("Engine setup identity does not match its address");
+          return identity;
+        }),
+      );
+      return record ? [record] : [];
     });
-  const owned = new Set<string>(descriptions.map(({ id }) => id));
   const codexHome = join(machine.state, "t3-provider-homes", "codex");
   const claudeHome = join(machine.state, "t3-provider-homes", "claude");
   const peReleases = join(machine.state, "provider-tools", "codex", "releases");
@@ -186,6 +191,8 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const savedDefault = yield* Effect.sync(() => read(defaultLane));
   const personalLanes = personalLanesKind.in(machine);
   const savedPersonal = yield* Effect.sync(() => read(personalLanes));
+  if (savedPersonal.kind === "unavailable" || savedDefault.kind === "unavailable")
+    return yield* new InferencePolicyFailure({ operation: "read" });
   let personal = savedPersonal.kind === "ok" ? savedPersonal.value : {};
   const engine = yield* openEngine({
     baseDir,
@@ -247,7 +254,6 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         try: () => writeState(identity, JSON.stringify(lane)),
         catch: () => new InferencePolicyFailure({ operation: "write" }),
       });
-    owned.add(instanceId);
     if (key) diagnosticSecrets.add(key);
     const isCodex = lane.engine === "codex";
     const config = gatewayModelConfig(
@@ -309,32 +315,52 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     return true;
   });
 
-  const removeUnmanaged = Effect.fn("InferencePolicy.removeUnmanaged")(function* (
+  // The pin evaluates per-project settings after the global instance switch. Pe owns both.
+  const disableUnmanaged = Effect.fn("InferencePolicy.disableUnmanaged")(function* (
     providerInstances: typeof providerSettings.Type.providerInstances,
     projectSettingsOverrides: typeof providerSettings.Type.projectSettingsOverrides,
+    accepted: ReadonlySet<string>,
   ) {
-    // The engine patch replaces this field per project. No project supplies its own instance list.
-    const clearedOverrides = Object.fromEntries(
+    for (const [id, instance] of Object.entries<Schema.JsonObject>({
+      codex: { driver: "codex" },
+      claudeAgent: { driver: "claudeAgent" },
+      ...providerInstances,
+    })) {
+      if (!accepted.has(id) && instance.enabled !== false && typeof instance.driver === "string")
+        yield* writeInstance(id, { ...instance, driver: instance.driver, enabled: false });
+    }
+    const disabledOverrides = Object.fromEntries(
       Object.entries(projectSettingsOverrides ?? {}).flatMap(([projectId, project]) => {
-        return Object.keys(asObject(project.providerInstances)).length
-          ? [[projectId, { ...project, providerInstances: {} }]]
+        const overrides = asObject(project.providerInstances);
+        const disabled = Object.entries(overrides).flatMap(([id, value]) => {
+          const override = asObject(value);
+          return !accepted.has(id) && override.enabled === true
+            ? [[id, { ...override, enabled: false }]]
+            : [];
+        });
+        return disabled.length
+          ? [
+              [
+                projectId,
+                {
+                  ...project,
+                  providerInstances: { ...overrides, ...Object.fromEntries(disabled) },
+                },
+              ],
+            ]
           : [];
       }),
     );
-    if (Object.keys(clearedOverrides).length)
+    if (Object.keys(disabledOverrides).length)
       yield* engine.settings.updateSettings({
-        patch: { projectSettingsOverrides: clearedOverrides },
+        patch: { projectSettingsOverrides: disabledOverrides },
       });
-    for (const id of Object.keys(providerInstances)) if (!owned.has(id)) yield* removeInstance(id);
   });
 
   const lastCatalog = new Map<string, GatewayReading>();
   const pendingRetirements = new Set<string>();
   const reconcileLanes = Effect.fn("InferencePolicy.reconcile")(function* (refreshNew?: LaneId) {
     const { providerInstances, projectSettingsOverrides } = yield* readSettings();
-    const savedInstances = Object.fromEntries(
-      Object.entries(providerInstances).filter(([id]) => owned.has(id)),
-    );
     const { override, firm } = yield* policy.gateway();
     const preferred = override === "direct" ? "" : override || firm;
     const gateways = [...new Set([preferred, firm].filter(Boolean))];
@@ -368,7 +394,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       ...engines.map((kind) => {
         const entry = laneRoute(kind, { gateway: "", credential: "personal-key" }, personal[kind]);
         const env = Option.getOrUndefined(
-          instanceEnvironment(savedInstances[entry.instanceId]?.environment),
+          instanceEnvironment(providerInstances[entry.instanceId]?.environment),
         );
         return env?.some(
           ({ name, value, valueRedacted }) =>
@@ -406,7 +432,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     if (kept.length !== prior.length) engine.replaceLanes(kept);
 
     const privateHomes = (yield* fs.exists(sqliteRoot)) ? yield* fs.readDirectory(sqliteRoot) : [];
-    const retiring = [...new Set([...Object.keys(savedInstances), ...privateHomes])].filter(
+    const retiring = [...new Set([...Object.keys(providerInstances), ...privateHomes])].filter(
       (id) => managedInstance(id) && !accepted.has(id),
     );
     const active = retiring.length ? yield* engine.activeInstances() : undefined;
@@ -424,10 +450,14 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       );
     }
     for (const id of pendingRetirements) if (accepted.has(id)) pendingRetirements.delete(id);
-    yield* removeUnmanaged(providerInstances, projectSettingsOverrides);
+    yield* disableUnmanaged(
+      providerInstances,
+      projectSettingsOverrides,
+      new Set([...accepted, ...draining]),
+    );
     for (const id of retiring) {
       if (draining.includes(id)) continue;
-      if (Object.hasOwn(savedInstances, id)) yield* removeInstance(id);
+      if (Object.hasOwn(providerInstances, id)) yield* removeInstance(id);
       const privateHome = resolve(sqliteRoot, id);
       if (dirname(privateHome) === sqliteRoot)
         yield* fs.remove(privateHome, { recursive: true, force: true });
@@ -442,7 +472,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     }
     const added: LaneRoute[] = [];
     for (const entry of wanted) {
-      const saved = savedInstances[entry.instanceId];
+      const saved = providerInstances[entry.instanceId];
       const changed = yield* configure(
         entry,
         saved,

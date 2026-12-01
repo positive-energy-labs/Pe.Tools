@@ -11,10 +11,13 @@ export {
   writeHome,
   writeState,
   readState,
-  resetState,
+  stateValue,
+  StateUnavailable,
+  writeRunOutput,
   removeState,
   readLines,
   appendLine,
+  appendStateLine,
   appendLinesBounded,
   readDerivedIn,
   writeDerivedIn,
@@ -100,6 +103,7 @@ type KindRule<T, A extends At> = {
   readonly schema: z.ZodType<T>;
   readonly parse?: (text: string) => unknown;
   readonly empty?: () => T;
+  readonly onInvalid?: "discard" | "keep";
 };
 export type Kind<T, A extends At, Args extends readonly unknown[]> = KindRule<T, A> & {
   /** The only way to a path. A home kind takes a home bound to this machine; a state kind takes the state root. */
@@ -160,12 +164,14 @@ function kind<T, A extends At, Args extends readonly unknown[]>(
   spec: KindSpec<T, Args>,
   bind: (root: RootAt<A>, segments: readonly string[]) => { path: PathAt<A>; machine: StateRoot },
   empty?: () => T,
+  onInvalid?: "discard" | "keep",
 ): Kind<T, A, Args> {
   const made: Kind<T, A, Args> = {
     at,
     schema: spec.schema,
     parse: spec.parse,
     empty,
+    onInvalid,
     in: (root, ...args) =>
       mintStored(made, bind(root, spec.segments(...args)), spec.place(...args)),
   };
@@ -179,7 +185,7 @@ export const homeKind = <T, Args extends readonly unknown[] = []>(spec: KindSpec
   }));
 /** Machine state. An optional file is empty when absent. A file with an empty value resets to it. */
 export const stateKind = <T, Args extends readonly unknown[] = []>(
-  spec: KindSpec<T, Args> & { empty?: () => NoInfer<T> },
+  spec: KindSpec<T, Args> & { empty?: () => NoInfer<T>; onInvalid?: "discard" | "keep" },
 ) =>
   kind(
     "state",
@@ -189,6 +195,7 @@ export const stateKind = <T, Args extends readonly unknown[] = []>(
       machine: "machine" in root ? root.machine : root,
     }),
     spec.empty,
+    spec.onInvalid,
   );
 export type Stored<T> =
   | { kind: "ok"; value: T; sha256: string }

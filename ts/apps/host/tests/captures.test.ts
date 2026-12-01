@@ -23,7 +23,7 @@ import { sdkSessions } from "./native-receipt-fixture.ts";
 
 import { NodeHttpClient, NodeServices } from "@effect/platform-node";
 import { createHash } from "node:crypto";
-import { appendFile, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, rm, writeFile } from "node:fs/promises";
 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -218,7 +218,7 @@ test.each([
   }
 });
 
-test("a torn receipt index resets and accepts new captures", async () => {
+test("torn receipts leave good rows in the index and allow new captures", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-captures-torn-"));
   const root = join(dir, "store");
   const store = pictureCaptures(root);
@@ -235,19 +235,22 @@ test("a torn receipt index resets and accepts new captures", async () => {
   };
   const receipts = join(root, "receipts.jsonl");
   try {
-    await store.keep(Buffer.from("one"), facts);
-    await store.keep(Buffer.from("two"), facts);
+    const first = await store.keep(Buffer.from("one"), facts);
+    await appendFile(receipts, '{"broken":\n');
+    const second = await store.keep(Buffer.from("two"), facts);
     // A crash mid-append: half a receipt and no newline.
     await appendFile(receipts, '{"id":"torn","sha":"');
     const response = await list();
     expect(response.status, await response.clone().text()).toBe(200);
-    expect((await response.json()).captures).toEqual([]);
-    expect(await readFile(receipts, "utf8")).toBe("");
+    expect((await response.json()).captures.map((receipt: { id: string }) => receipt.id)).toEqual([
+      second.id,
+      first.id,
+    ]);
 
     const third = await store.keep(Buffer.from("three"), facts);
     expect(
       (await (await list()).json()).captures.map((receipt: { id: string }) => receipt.id),
-    ).toEqual([third.id]);
+    ).toEqual([third.id, second.id, first.id]);
   } finally {
     await web.dispose();
     await rm(dir, { recursive: true, force: true });

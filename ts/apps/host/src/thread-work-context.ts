@@ -132,6 +132,7 @@ export function openThreadWork(root: StateRoot | StateDirectory, admittedRoutes:
           );
       }
       if (JSON.stringify(prior) === JSON.stringify(context)) return;
+      if (saved.kind === "unavailable") throw saved.error;
       writeState(file, JSON.stringify(Object.fromEntries([...entries, [threadId, context]])));
       entries.set(threadId, context);
       listeners.forEach((notify) => notify());

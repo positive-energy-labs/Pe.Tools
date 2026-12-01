@@ -80,7 +80,7 @@ export type RouteWorkspaceEvent = {
 );
 
 export interface RouteDocumentStore {
-  /** Visit retired addresses without decoding their value; the state reader clears unreadable files. */
+  /** Visit retired addresses without decoding their route-specific value. */
   retireRoutes?(routes: ReadonlySet<string>): Promise<void>;
   getState(input: { targetKey: string; route: string }): Promise<unknown>;
   /**
@@ -97,12 +97,12 @@ export interface RouteDocumentStore {
       expectedSource: unknown;
     }[];
   }): Promise<boolean>;
-  /** A null value clears stored Work. A refusal reason goes to the host log. */
+  /** A null value clears stored Work. A rejected decode names the value it examined. */
   setState(input: {
     targetKey: string;
     route: string;
     value: unknown;
-    reason?: string;
+    rejected?: { value: unknown; reason: string };
   }): Promise<void>;
   /**
    * The lineage events whose move drained but whose shell install has not settled them, one record
@@ -1529,7 +1529,7 @@ export class RouteWorkspace {
         targetKey,
         route: spec.route,
         value: null,
-        reason: error instanceof Error ? error.message : String(error),
+        rejected: { value: raw, reason: error instanceof Error ? error.message : String(error) },
       });
       return null;
     }

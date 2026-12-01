@@ -69,6 +69,7 @@ export async function activateImportedPackage(pod: string | AdmittedPackage, pod
 }
 const readDecisions = async (file: DecisionsFile) => {
   const read = readFile(file);
+  if (read.kind === "unavailable") throw read.error;
   return read.kind === "ok" ? read.value : {};
 };
 /**

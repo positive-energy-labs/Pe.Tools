@@ -192,7 +192,7 @@ async function readFamiliesProgressively(
     segments: () => ["families", "read-costs.json"],
   }).in(captures.storage);
   let costs: Costs = { startupMs: 180_000, families: {} };
-  // An unreadable timing file starts the estimate cold.
+  // A missing or rejected timing file starts the estimate cold.
   const stored = readStoredFile(costsFile);
   if (stored.kind === "ok") costs = stored.value;
   const samples: Sample[] = [];

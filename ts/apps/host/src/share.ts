@@ -51,6 +51,7 @@ export function shareIntentFile(root: StateRoot): Pick<ShareOptions, "load" | "s
   return {
     async load() {
       const read = readFile(file);
+      if (read.kind === "unavailable") throw read.error;
       return read.kind === "ok" ? read.value : null;
     },
     async save(value) {

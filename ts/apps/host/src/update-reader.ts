@@ -201,6 +201,7 @@ export function createUpdateReader(options: {
   const load = () =>
     (loading ??= (async () => {
       const read = readFile(options.file);
+      if (read.kind === "unavailable") throw read.error;
       if (read.kind === "ok") discardedAtUtc = read.value.discardedAtUtc;
       if (read.kind === "ok" && "requestId" in read.value) {
         admission = read.value;

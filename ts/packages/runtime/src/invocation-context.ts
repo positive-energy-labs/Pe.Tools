@@ -67,6 +67,7 @@ const outboxKind = stateKind({
 export function readOutbox(slot: string): InvocationRecord | undefined {
   const file = outboxFile(slot);
   const read = readFile(file);
+  if (read.kind === "unavailable") throw read.error;
   if (read.kind === "missing") return undefined;
   const { contextHash, ...record } = read.value;
   if (record.admission && contextHash !== capturedContextHash())

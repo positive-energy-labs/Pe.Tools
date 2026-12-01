@@ -1000,8 +1000,8 @@ effectTest(
             .modelSelection.instanceId,
         ).toBe(fixtureChoice.lane);
         expect(
-          settings(yield* rpc.settings.getSettings()).providerInstances["unmanaged-codex"],
-        ).toBeUndefined();
+          settings(yield* rpc.settings.getSettings()).providerInstances["unmanaged-codex"]?.enabled,
+        ).toBe(false);
         const fallback = yield* start(`delegate-evidence ${orphan.instanceId}`, fixtureChoice);
         yield* waitView(engine, fallback.session, (v) => v.runs.at(-1)?.phase === "running");
         const shell = yield* rpc["orchestration.subscribeShell"]({}).pipe(Stream.runHead);
@@ -2427,7 +2427,7 @@ effectTest(
 );
 
 effectTest(
-  "pinned T3 removes unmanaged saved setups and provider overrides without replacing project settings",
+  "pinned T3 preserves project settings when Pe disables unmanaged providers at startup",
   () =>
     TestClock.withLive(
       isolatedEngine((engine, binaryPath) =>
@@ -2480,24 +2480,19 @@ effectTest(
           const start = () =>
             openHostEngine("http://127.0.0.1", () => Effect.die("Unexpected gateway read"));
           yield* start();
-          const stored = yield* engine.settings.getSettings();
-          expect(stored).toMatchObject({
+          expect(yield* engine.settings.getSettings()).toMatchObject({
+            providerInstances: { office: { enabled: false } },
             projectSettingsOverrides: {
-              affected: { defaultAutoPull: true },
-              untouched: { defaultAutoPull: false },
+              affected: {
+                defaultAutoPull: true,
+                providerInstances: { office: { enabled: false }, codex: { enabled: false } },
+              },
+              untouched: {
+                defaultAutoPull: false,
+                providerInstances: { codex: { enabled: false } },
+              },
             },
           });
-          const providers = Schema.decodeUnknownSync(
-            Schema.Struct({
-              providerInstances: Schema.Record(Schema.String, Schema.JsonObject),
-              projectSettingsOverrides: Schema.Record(Schema.String, Schema.JsonObject),
-            }),
-          )(stored);
-          expect(
-            Object.keys(providers.providerInstances).every((id) => id.startsWith("pea-")),
-          ).toBe(true);
-          for (const project of Object.values(providers.projectSettingsOverrides))
-            expect(project.providerInstances ?? {}).toEqual({});
           updateSettings.mockClear();
           yield* start();
           expect(updateSettings).not.toHaveBeenCalled();

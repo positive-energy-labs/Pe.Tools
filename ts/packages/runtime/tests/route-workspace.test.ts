@@ -791,7 +791,7 @@ test("old Work reports the format error once without listing its staged data", a
   const recording: RouteDocumentStore = {
     ...store,
     setState: async (input) => {
-      if (input.value == null) reasons.push(input.reason);
+      if (input.value == null) reasons.push(input.rejected?.reason);
       return store.setState(input);
     },
   };

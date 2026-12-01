@@ -44,7 +44,7 @@ export function openShellState(root: StateRoot, admittedRoutes?: AdmittedRoutes)
   const previous = read(stamp);
   const incarnation = Math.max(Date.now(), previous.kind === "ok" ? previous.value + 1 : 1);
   try {
-    writeState(stamp, JSON.stringify(incarnation));
+    if (previous.kind !== "unavailable") writeState(stamp, JSON.stringify(incarnation));
   } catch {
     // The in-memory clock still gives this boot an incarnation during a filesystem failure.
   }
@@ -53,7 +53,8 @@ export function openShellState(root: StateRoot, admittedRoutes?: AdmittedRoutes)
     incarnation,
     admittedRoutes,
     initial: { ...state, places: { places } },
-    persist: (state) =>
+    persist: (state) => {
+      if (saved.kind === "unavailable") throw saved.error;
       writeState(
         file,
         JSON.stringify({
@@ -66,6 +67,7 @@ export function openShellState(root: StateRoot, admittedRoutes?: AdmittedRoutes)
           lineageThrough: state.lineageThrough,
           saveAs: state.saveAs,
         }),
-      ),
+      );
+    },
   });
 }

@@ -22,11 +22,13 @@ import { writeArtifact } from "./page-artifacts.ts";
  * reaches a live input. Coverage is only the kinds a bundle durably holds, never a whole document.
  */
 import { randomUUID, createHash } from "node:crypto";
-import { appendFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   readState,
-  resetState,
+  stateValue,
+  appendStateLine,
+  type StatePath,
   writeState,
   stateKind,
   type StateDirectory,
@@ -112,11 +114,20 @@ const loadBundle = Effect.fn("Recording.load")(function* (
         size === null ? Effect.succeed(fallback) : io(() => readFile(path, "utf8")),
       ),
     );
+  const readRecordingState = <A>(
+    path: StatePath,
+    decode: (bytes: Buffer) => A,
+    empty?: () => { bytes: string; value: A },
+  ) =>
+    Effect.try({
+      try: () => stateValue(readState(path, decode, empty)),
+      catch: () => refuse("io", "Recording state is unavailable", 503),
+    });
   const readMetadata = <A>(folder: string, id: string, decode: (text: string) => A) => {
     if (!storage) return Effect.succeed(undefined);
     const { path } = recordingMetadataKind.in(storage, folder, id);
     return sizeOf(path).pipe(
-      Effect.map(() => readState(path, (bytes) => decode(bytes.toString("utf8")))),
+      Effect.flatMap(() => readRecordingState(path, (bytes) => decode(bytes.toString("utf8")))),
     );
   };
   const sameIdentity = (found: RecordingIdentity) =>
@@ -126,13 +137,13 @@ const loadBundle = Effect.fn("Recording.load")(function* (
     yield* sizeOf(takingsPath);
   }
   const existing = storage
-    ? (readState(recordingFile.in(storage, "manifest.json").path, (bytes) => {
+    ? ((yield* readRecordingState(recordingFile.in(storage, "manifest.json").path, (bytes) => {
         const text = bytes.toString("utf8");
         const found = Schema.decodeUnknownSync(Schema.fromJsonString(manifestSchema))(text);
         if (found.build !== identity.build || found.catalog !== identity.catalog)
           throw Error("Recording belongs to another build or catalog");
         return text;
-      }) ?? null)
+      })) ?? null)
     : yield* bounded(manifestPath, null);
   if (existing === null) {
     if (!storage) return yield* refuse("missing", `No recording bundle at ${dir}`, 404);
@@ -159,19 +170,28 @@ const loadBundle = Effect.fn("Recording.load")(function* (
         `Recording was made by build ${found.build} against another catalog; it cannot answer this host`,
       );
   }
-  const decodeTakings = (text: string) => ({
-    text,
-    takings: text
-      .split("\n")
-      .filter((line) => line.trim())
-      .map((line) => Schema.decodeUnknownSync(Schema.fromJsonString(takingSchema))(line)),
-  });
-  const { text, takings: loadedTakings } = storage
-    ? (readState(
+  const decodeTaking = Schema.decodeUnknownSync(Schema.fromJsonString(takingSchema));
+  const decodeTakings = (text: string, live = false) => {
+    const takings: Taking[] = [];
+    let dropped = 0;
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        takings.push(decodeTaking(line));
+      } catch (error) {
+        if (!live) throw error;
+        dropped++;
+      }
+    }
+    if (dropped && !takings.length) throw Error("No current-format recording takings");
+    return { text, takings };
+  };
+  const { text, takings } = storage
+    ? ((yield* readRecordingState(
         recordingFile.in(storage, "takings.jsonl").path,
-        (bytes) => decodeTakings(bytes.toString("utf8")),
+        (bytes) => decodeTakings(bytes.toString("utf8"), true),
         () => ({ bytes: "", value: { text: "", takings: [] } }),
-      ) ?? { text: "", takings: [] })
+      )) ?? { text: "", takings: [] })
     : yield* bounded(takingsPath, "").pipe(
         Effect.flatMap((value) =>
           Effect.try({
@@ -181,9 +201,7 @@ const loadBundle = Effect.fn("Recording.load")(function* (
         ),
       );
   const stored = new Set<string>();
-  const manifestBytes = Buffer.byteLength(JSON.stringify(manifest));
-  let used = Buffer.byteLength(text) + manifestBytes;
-  let takings = loadedTakings;
+  let used = Buffer.byteLength(text) + Buffer.byteLength(JSON.stringify(manifest));
   for (const taking of takings) {
     const sha = observationOf(taking);
     if (sha !== null && !stored.has(sha)) {
@@ -192,17 +210,7 @@ const loadBundle = Effect.fn("Recording.load")(function* (
           storage && missing(error) ? null : Promise.reject(error),
         ),
       );
-      if (!observation && storage) {
-        resetState(
-          recordingFile.in(storage, "takings.jsonl").path,
-          "Recording references a missing observation",
-          "",
-        );
-        takings = [];
-        stored.clear();
-        used = manifestBytes;
-        break;
-      }
+      if (!observation) continue;
       stored.add(sha);
       used += observation?.size ?? 0;
     }
@@ -253,9 +261,9 @@ const loadBundle = Effect.fn("Recording.load")(function* (
     return yield* refuse("full", "Recording exceeds its bounds", 507);
   const decodeTruncation = (text: string) => truncationSchema.parse(JSON.parse(text));
   const truncation = storage
-    ? (readState(recordingFile.in(storage, TRUNCATION).path, (bytes) =>
+    ? ((yield* readRecordingState(recordingFile.in(storage, TRUNCATION).path, (bytes) =>
         decodeTruncation(bytes.toString("utf8")),
-      ) ?? null)
+      )) ?? null)
     : yield* bounded(join(dir, TRUNCATION), null).pipe(
         Effect.flatMap((marker) =>
           Effect.try({
@@ -393,7 +401,7 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
   bounds: RecordingBounds,
 ) {
   const dir = storage.path;
-  const { reader, takings, stored, takingsPath, observations, ...loaded } = yield* loadBundle(
+  const { reader, takings, stored, observations, ...loaded } = yield* loadBundle(
     dir,
     identity,
     bounds,
@@ -526,7 +534,7 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
       const durable = yield* Effect.exit(
         io(async () => {
           if (holds) await (writing.get(sha) ?? writeObservation(sha, bytes));
-          await appendFile(takingsPath, line);
+          appendStateLine(recordingFile.in(storage, "takings.jsonl").path, line.trimEnd());
         }),
       );
       reserved--;

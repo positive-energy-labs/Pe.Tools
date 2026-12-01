@@ -3,8 +3,7 @@ import { persistedReceiptSchema, projectReceipt, type Receipt } from "@pe/agent-
 
 /**
  * Decode only the current epoch. Unsupported journals grant no retained or resumed authority.
- * Null is another epoch, which includes a header that is not JSON. A corrupt line throws. The
- * saved-state reader turns both into an empty journal.
+ * The header admits an epoch. Damaged rows in that epoch are skipped and compacted.
  * `discarded` is the header's own record that an earlier journal at this path was discarded.
  */
 export function readJournalSnapshot(bytes: Buffer) {
@@ -24,13 +23,18 @@ export function readJournalSnapshot(bytes: Buffer) {
     z.strictObject({ receipt: z.unknown() }),
     z.strictObject({ mapping: z.tuple([z.string(), z.uuid()]) }),
   ]);
+  let dropped = 0;
   for (const text of lines.slice(1)) {
     if (!text) continue;
-    const row = entry.parse(JSON.parse(text));
-    if ("receipt" in row) receipts.push(parseReceipt(row.receipt));
-    else mappings.push(row.mapping);
+    try {
+      const row = entry.parse(JSON.parse(text));
+      if ("receipt" in row) receipts.push(parseReceipt(row.receipt));
+      else mappings.push(row.mapping);
+    } catch {
+      dropped++;
+    }
   }
   // Preserve any valid final record and restore its delimiter before the next append.
-  const needsCompaction = lines.at(-1) !== "";
-  return { receipts, mappings, needsCompaction, lines: lines.length - 1, discarded };
+  const needsCompaction = dropped > 0 || lines.at(-1) !== "";
+  return { receipts, mappings, needsCompaction, lines: lines.length - 1, discarded, dropped };
 }

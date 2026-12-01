@@ -6,7 +6,12 @@ import {
   type HostEvent,
   type HostLogEntry,
 } from "@pe/agent-contracts";
-import { readState, stateKind, type StateDirectory } from "@pe/host-contracts/kinds";
+import {
+  readState,
+  stateKind,
+  type StateDirectory,
+  type StateUnavailable,
+} from "@pe/host-contracts/kinds";
 import { z } from "zod";
 
 /** 8 segments of 8 MiB: the newest ~64 MiB of host history replays; older reads as a gap. */
@@ -42,6 +47,7 @@ function oversize(event: HostEvent, bytes: number): HostEvent {
 export class HostLog {
   private readonly segments: { first: number; bytes: number }[];
   private lastId = 0;
+  private tailUnavailable: StateUnavailable | undefined;
   private readonly listeners = new Set<(entry: HostLogEntry) => void>();
 
   constructor(
@@ -56,16 +62,22 @@ export class HostLog {
       .filter((name) => /^\d{16}\.jsonl$/.test(name))
       .map((name) => ({ first: Number(name.slice(0, 16)), bytes: statSync(join(dir, name)).size }))
       .sort((a, b) => a.first - b.first);
+    this.restoreTail();
+  }
+
+  private restoreTail() {
     const tail = this.segments.at(-1);
     if (!tail) return;
     const recovered = this.rows(tail.first);
+    this.tailUnavailable = recovered.unavailable;
+    if (this.tailUnavailable) return;
     this.lastId = recovered.last;
     if (recovered.reset && this.lastId >= tail.first) {
       tail.bytes = 0;
       // A new empty segment reserves the last observed id even if we shut down before appending.
       this.open(this.lastId + 1);
     } else if (recovered.needsNewline) {
-      appendFileSync(join(dir, segmentName(tail.first)), "\n");
+      appendFileSync(join(this.dir, segmentName(tail.first)), "\n");
       tail.bytes++;
     }
   }
@@ -80,6 +92,8 @@ export class HostLog {
   }
 
   append(event: HostEvent): HostLogEntry {
+    if (this.tailUnavailable) this.restoreTail();
+    if (this.tailUnavailable) throw this.tailUnavailable;
     const id = this.lastId + 1;
     const at = new Date(this.now()).toISOString();
     let entry: HostLogEntry = { id, at, event };
@@ -119,7 +133,7 @@ export class HostLog {
       const next = this.segments[i + 1];
       if ((next?.first ?? Infinity) - 1 <= after) return;
       const rows = this.rows(segment.first);
-      if (rows.reset || (next && rows.last < next.first - 1)) gap = true;
+      if (rows.dropped || rows.unavailable || (next && rows.last < next.first - 1)) gap = true;
       if (rows.reset && !next && this.lastId >= segment.first) {
         segment.bytes = 0;
         this.open(this.lastId + 1);
@@ -148,31 +162,48 @@ export class HostLog {
 
   private rows(first: number) {
     let last = first - 1;
-    return (
-      readState(
-        segmentKind.in(this.storage, first).path,
-        (bytes) => {
-          const text = bytes.toString("utf8");
-          const entries: HostLogEntry[] = [];
-          let invalid = false;
-          for (const line of text.split("\n")) {
-            if (!line) continue;
-            try {
-              const raw: unknown = JSON.parse(line);
-              // The cursor remains reserved even when its event cannot be read.
-              const header = hostLogHeaderSchema.safeParse(raw);
-              if (header.success) last = Math.max(last, header.data.id);
-              entries.push(hostLogEntrySchema.parse(raw));
-            } catch {
-              invalid = true;
-            }
+    const result = readState(
+      segmentKind.in(this.storage, first).path,
+      (bytes) => {
+        const text = bytes.toString("utf8");
+        const entries: HostLogEntry[] = [];
+        let invalid = false;
+        for (const line of text.split("\n")) {
+          if (!line) continue;
+          try {
+            const raw: unknown = JSON.parse(line);
+            // The cursor remains reserved even when its event cannot be read.
+            const header = hostLogHeaderSchema.safeParse(raw);
+            if (header.success) last = Math.max(last, header.data.id);
+            entries.push(hostLogEntrySchema.parse(raw));
+          } catch {
+            invalid = true;
           }
-          if (invalid) throw Error("Host history contains an unreadable record");
-          return { entries, last, reset: false, needsNewline: !!text && !text.endsWith("\n") };
-        },
-        () => ({ bytes: "", value: { entries: [], last, reset: true, needsNewline: false } }),
-      ) ?? { entries: [], last, reset: false, needsNewline: false }
+        }
+        if (invalid && !entries.length)
+          throw Error("Host history contains no current-format records");
+        return {
+          entries,
+          last,
+          dropped: invalid,
+          reset: false,
+          needsNewline: !!text && !text.endsWith("\n"),
+        };
+      },
+      () => ({
+        bytes: "",
+        value: { entries: [], last, dropped: true, reset: true, needsNewline: false },
+      }),
     );
+    if (result.kind === "ok") return { ...result.value, unavailable: undefined };
+    return {
+      entries: [],
+      last,
+      reset: false,
+      dropped: false,
+      needsNewline: false,
+      unavailable: result.kind === "unavailable" ? result.error : undefined,
+    };
   }
 }
 

@@ -133,8 +133,8 @@ const progressManifestSchema = z.object({
   records: z.array(familiesObservationSchema.shape.id),
 });
 /**
- * Captures are derived files (ADR 0039 rule 1): one that does not decode is discarded with one
- * notice, and from then on reads as missing, like a capture this host never held.
+ * A capture rejected by the current decoder reads as missing after reset. An I/O failure preserves
+ * the capture and refuses the read (ADR 0065).
  */
 const captureKind = <T>(schema: z.ZodType<T>) =>
   stateKind({
@@ -150,6 +150,7 @@ const pointerKind = stateKind({
 });
 function storedCapture<T>(file: StoredFile<T, "state">): T | null {
   const read = readStoredFile(file);
+  if (read.kind === "unavailable") throw read.error;
   return read.kind === "ok" ? read.value : null;
 }
 const missingCapture = (path: string) =>

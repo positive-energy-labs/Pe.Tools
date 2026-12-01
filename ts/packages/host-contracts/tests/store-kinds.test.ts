@@ -205,7 +205,7 @@ test("a state log decodes per line, and a derived folder is read and written by 
   appendLine(log, { name: "b" });
   expect(readLines(log)).toEqual({
     kind: "ok",
-    values: [],
+    values: [{ name: "a" }, { name: "b" }],
   });
 
   const key = derivedKey("source", "producer/1");

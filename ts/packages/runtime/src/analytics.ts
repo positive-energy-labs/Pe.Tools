@@ -62,7 +62,7 @@ const installKind = stateKind({
 
 /**
  * This install's opaque id, from `state\install.json`. The file is machine state, so its class is
- * An unreadable install id is reset before minting a new id.
+ * A rejected install id is reset before minting a new id.
  * It never yields a null id, so it cannot stop the host. Null only when the disk refuses the write.
  * ponytail: two processes that mint in the same instant each write, and the later rename wins;
  * both then read the file back, so they agree unless the reads straddle the second rename. Publish
@@ -73,6 +73,7 @@ export function readOrCreateInstallId(): string | null {
     const file = installKind.in(stateTree(runtimeRoot()));
     const read = () => readFile(file);
     const existing = read();
+    if (existing.kind === "unavailable") return null;
     if (existing.kind === "ok") return existing.value.installId;
     const id = randomUUID();
     writeState(file, JSON.stringify({ installId: id }));

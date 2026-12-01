@@ -51,7 +51,7 @@ import { hostState } from "./host-ownership.ts";
 import {
   sha256Hex,
   writeHome,
-  writeState,
+  writeRunOutput,
   homeKind,
   type StoredFile,
   type StateRoot,
@@ -487,7 +487,7 @@ export const writeRun = (
         // Run output is kept machine evidence, so replacement preserves the prior bytes.
         yield* Effect.try({
           try: () =>
-            writeState(
+            writeRunOutput(
               runFileKind.in(runsDirectory(pod, ctx), runId, name.split(/[\\\\/]/)),
               content,
             ),

@@ -18,6 +18,7 @@ import {
   appendLine,
   homeKind,
   read,
+  readState,
   readLines,
   sha256Hex,
   stateKind,
@@ -213,12 +214,52 @@ test.each(["", "{ torn", '{"name":1}'])("state %j resets once to the empty forma
   }
 });
 
-test("a failed reset leaves a directory and its children in place", () => {
+test("an I/O failure leaves a directory and its children in place", () => {
   const folder = valueKind.in(machine, "folder");
   const child = join(folder.path, "child.json");
   seed({ path: child }, "keep");
-  expect(read(folder)).toEqual({ kind: "missing" });
+  expect(read(folder)).toMatchObject({ kind: "unavailable" });
   expect(readFileSync(child, "utf8")).toBe("keep");
+});
+
+test("a denied read neither decodes nor replaces valid state, including through the write door", () => {
+  const file = value();
+  seed(file, '{"name":"unchanged"}');
+  const decode = vi.fn(() => ({ name: "unexpected" }));
+  const real = vi.mocked(readFileSync).getMockImplementation()!;
+  vi.mocked(readFileSync).mockImplementation(() => {
+    throw Object.assign(Error("unreadable"), { code: "EACCES" });
+  });
+  try {
+    expect(readState(file.path, decode)).toMatchObject({ kind: "unavailable" });
+    expect(decode).not.toHaveBeenCalled();
+  } finally {
+    vi.mocked(readFileSync).mockImplementation(real);
+  }
+  expect(() => writeState(file, "{}")).toThrow("unavailable");
+  expect(readFileSync(file.path, "utf8")).toBe('{"name":"unchanged"}');
+  expect(read(file)).toMatchObject({ kind: "ok", value: { name: "unchanged" } });
+  writeState(file, '{"name":"replaced after readback"}');
+});
+
+test("a change during decoding refuses both deletion and replacement", () => {
+  const file = value();
+  for (const replacement of [undefined, () => ({ bytes: "{}", value: null })]) {
+    seed(file, "old bytes");
+    expect(
+      readState(
+        file.path,
+        () => {
+          const newFile = `${file.path}.new`;
+          writeFileSync(newFile, '{"name":"new owner"}');
+          renameSync(newFile, file.path);
+          throw Error("old format");
+        },
+        replacement,
+      ),
+    ).toMatchObject({ kind: "unavailable" });
+    expect(readFileSync(file.path, "utf8")).toBe('{"name":"new owner"}');
+  }
 });
 
 test("a missing log is missing, and whole lines list in order", () => {
@@ -228,9 +269,9 @@ test("a missing log is missing, and whole lines list in order", () => {
   appendLine(log, { id: 2 });
   expect(readLines(log)).toEqual({ kind: "ok", values: [{ id: 1 }, { id: 2 }] });
 });
-test("a damaged log resets once and accepts the next append", () => {
+test("a log with no valid rows resets once and accepts the next append", () => {
   const log = eventsKind.in(machine);
-  seed(log, '{"id":1}\n{"id":"wrong"}\n{"id":2}\n');
+  seed(log, '{"id":"wrong"}\n{"torn":');
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
     expect(readLines(log)).toEqual({ kind: "ok", values: [] });
@@ -242,4 +283,15 @@ test("a damaged log resets once and accepts the next append", () => {
   } finally {
     warn.mockRestore();
   }
+});
+
+test("a torn middle and final row keep good IDs and allow a later append", () => {
+  const log = eventsKind.in(machine);
+  seed(log, '{"id":1}\n{"torn":\n{"id":5}\n{"id":');
+  expect(readLines(log)).toEqual({ kind: "ok", values: [{ id: 1 }, { id: 5 }] });
+  appendLine(log, { id: 6 });
+  expect(readLines(log)).toEqual({
+    kind: "ok",
+    values: [{ id: 1 }, { id: 5 }, { id: 6 }],
+  });
 });

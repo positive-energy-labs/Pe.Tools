@@ -10,6 +10,7 @@ import { z } from "zod";
 import {
   read as readStoredFile,
   readState,
+  stateValue,
   writeHome,
   writeState,
   stateKind,
@@ -219,8 +220,9 @@ async function run(
   if (!archives.length) return { shippedRoot, outcomes: [] };
 
   const ledgerFile = options.ledger ?? ledgerKind.in(options.machine ?? hostState());
-  // An unreadable ledger resets, so the current examples can be offered again.
+  // A rejected format resets, so the current examples can be offered again.
   const read = readStoredFile(ledgerFile);
+  if (read.kind === "unavailable") throw read.error;
   const ledger = read.kind === "ok" ? read.value : { offered: {} };
   // An id is unique across homes (ADR 0037 rule 4): the offer looks in every home, and
   // `installArchive` places a new pod in the user home.
@@ -323,16 +325,18 @@ async function offer(
         const writes: HomeMemberUndo[] = [];
         try {
           const record = readStoredFile(importRecordFile(id, options));
-          if (record.kind === "missing") throw Error("no import record");
-          const provenance = record.value;
+          const provenance = stateValue(record);
+          if (!provenance) throw Error("no import record");
           // The record holds no machine path: the original is found by its hash in this machine's store.
-          const original = readState(
-            originalArchiveKind.in(options.originalsRoot, provenance.archiveSha256).path,
-            (bytes) => {
-              if (createHash("sha256").update(bytes).digest("hex") !== provenance.archiveSha256)
-                throw Error("Example archive hash does not match its address");
-              return bytes;
-            },
+          const original = stateValue(
+            readState(
+              originalArchiveKind.in(options.originalsRoot, provenance.archiveSha256).path,
+              (bytes) => {
+                if (createHash("sha256").update(bytes).digest("hex") !== provenance.archiveSha256)
+                  throw Error("Example archive hash does not match its address");
+                return bytes;
+              },
+            ),
           );
           if (!original) throw Error("its original archive is unavailable");
           if (archiveId(readZip(original)) !== id || !matches(readZip(original), installed))

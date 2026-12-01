@@ -10,6 +10,8 @@ import {
 
 const segmentBytes = 5 * 1024 * 1024;
 const segments = 4;
+export const consoleLogSegments = (file: string) =>
+  Array.from({ length: segments }, (_, index) => (index ? `${file}.${index}` : file));
 
 /** Append to the installed console output under logs/, with three previous segments. */
 export function appendConsoleLog(file: string, record: string): void {

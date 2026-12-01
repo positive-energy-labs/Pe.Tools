@@ -5,13 +5,14 @@ import { randomUUID } from "node:crypto";
 import { isSea } from "node:sea";
 import { receiptBuildStamp } from "./build-stamp.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PostHog } from "posthog-node";
 import { z } from "zod";
 import {
   read as readStoredFile,
   appendLine,
+  appendStateLine,
   readLines,
   readState,
   stateKind,
@@ -589,22 +590,34 @@ export function createReceiptExport(options: {
           host,
         );
         enqueue({ ...event, uuid: row.feedbackId }, () =>
-          appendFileSync(deliveredLog, `${row.feedbackId}\n`),
+          appendStateLine(deliveredLog, row.feedbackId),
         );
       })(),
     );
   };
   if (stamps.host && send) {
-    const delivered =
-      readState(
-        deliveredLog,
-        (bytes) =>
-          new Set(z.uuid().array().parse(bytes.toString("utf8").split("\n").filter(Boolean))),
-      ) ?? new Set<string>();
+    const delivered = readState(
+      deliveredLog,
+      (bytes) => {
+        const ids = new Set<string>();
+        const id = z.uuid();
+        let invalid = false;
+        for (const line of bytes.toString("utf8").split("\n")) {
+          if (!line.trim()) continue;
+          const decoded = id.safeParse(line.trim());
+          if (decoded.success) ids.add(decoded.data);
+          else invalid = true;
+        }
+        if (invalid && !ids.size) throw Error("No current-format feedback delivery records");
+        return ids;
+      },
+      () => ({ bytes: "", value: new Set<string>() }),
+    );
     const feedback = readLines(agentFeedbackLog);
-    if (feedback.kind === "ok")
+    if (feedback.kind === "ok" && delivered.kind !== "unavailable")
       for (const row of feedback.values)
-        if (!delivered.has(row.feedbackId)) exportAgentFeedback(row);
+        if (!(delivered.kind === "ok" && delivered.value.has(row.feedbackId)))
+          exportAgentFeedback(row);
   }
   return {
     journal,

@@ -19,6 +19,7 @@ import {
   appendLine,
   readLines,
   readState,
+  stateValue,
   stateKind,
   stateLog,
   type StateDirectory,
@@ -146,15 +147,18 @@ export class PictureCaptures {
   /** Every current receipt, newest first. */
   async list(): Promise<CaptureReceipt[]> {
     const read = readLines(receiptsKind.in(this.storage));
+    if (read.kind === "unavailable") throw read.error;
     return read.kind === "ok" ? read.values.reverse() : [];
   }
 
   async blob(sha: string): Promise<Buffer | null> {
     return (
-      readState(pictureKind.in(this.storage, sha).path, (bytes) => {
-        if (sha256Hex(bytes) !== sha) throw Error("Capture hash does not match its address");
-        return bytes;
-      }) ?? null
+      stateValue(
+        readState(pictureKind.in(this.storage, sha).path, (bytes) => {
+          if (sha256Hex(bytes) !== sha) throw Error("Capture hash does not match its address");
+          return bytes;
+        }),
+      ) ?? null
     );
   }
 }

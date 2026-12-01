@@ -20,6 +20,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -69,7 +70,7 @@ const readOrNull = (path: string): Buffer | null => {
  * Machine state, no compare: a temp file in the same directory, then a rename over the target. A
  * reader sees the old bytes or the new ones, never a torn file. Creates the parent directory.
  */
-function writeAtomic(path: string, bytes: Uint8Array | string): void {
+function writeAtomic(path: string, bytes: Uint8Array | string, beforeReplace?: () => void): void {
   ensureParent(path);
   // A random name keeps two writers from tearing one temp file; a failed write removes its own.
   const temporary = `${path}.${randomUUID()}.tmp`;
@@ -87,6 +88,7 @@ function writeAtomic(path: string, bytes: Uint8Array | string): void {
     }
     for (let attempt = 0; ; attempt++) {
       try {
+        beforeReplace?.();
         return renameSync(temporary, path);
       } catch (error) {
         if (attempt >= 5 || !TRANSIENT.has(errno(error))) throw error;
@@ -169,45 +171,118 @@ function restBlob(blobRoot: StatePath, sha256: string, bytes: Uint8Array): State
 }
 
 type StateReset<T> = () => { readonly bytes?: Uint8Array | string; readonly value: T };
+export type StateRead<T> =
+  | { kind: "ok"; value: T }
+  | { kind: "missing" }
+  | { kind: "unavailable"; error: StateUnavailable };
 
-// A held file may be observed on every poll. Report the episode once until it can be read or reset.
-const failedResets = new Set<StatePath>();
-export function resetState(path: StatePath, reason: string, bytes?: Uint8Array | string): void {
-  const alreadyReported = failedResets.has(path);
-  try {
-    if (bytes === undefined) removeFile(path);
-    else writeAtomic(path, bytes);
-    failedResets.delete(path);
-  } catch (error) {
-    failedResets.add(path);
-    reason += `; reset failed (${errno(error) || "I/O error"})`;
+export class StateUnavailable extends Error {
+  constructor(path: StatePath, cause: unknown) {
+    super(`Saved state is unavailable at ${path}`, { cause });
   }
-  if (!alreadyReported)
-    console.warn(`Reset saved state ${path}: ${reason.replace(/\s+/g, " ").slice(0, 500)}`);
 }
 
-/** Machine state has one read boundary. A refused file is replaced with the kind's empty state. */
+/** A failed read must be retried successfully before this process can write the path. */
+const unavailableFiles = new Map<StatePath, StateUnavailable>();
+const unavailable = (path: StatePath, cause: unknown) => {
+  const error = new StateUnavailable(path, cause);
+  unavailableFiles.set(path, error);
+  return { kind: "unavailable" as const, error };
+};
+
+export function stateValue<T>(result: StateRead<T>): T | undefined {
+  if (result.kind === "unavailable") throw result.error;
+  return result.kind === "ok" ? result.value : undefined;
+}
+
+function inspectState(path: StatePath) {
+  for (let attempt = 0; ; attempt++) {
+    let fd: number | undefined;
+    try {
+      fd = openSync(path, "r");
+      const before = fstatSync(fd, { bigint: true });
+      const bytes = readFileSync(fd);
+      const after = fstatSync(fd, { bigint: true });
+      if (!sameFile(before, after)) throw Error("File changed during read");
+      return { bytes, stat: after };
+    } catch (error) {
+      if (fd === undefined && errno(error) === "ENOENT") return null;
+      if (attempt >= 3 || !TRANSIENT.has(errno(error))) throw error;
+      pause(25 * 2 ** attempt);
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+  }
+}
+
+type FileStamp = ReturnType<typeof stateStamp>;
+const stateStamp = (path: StatePath) => statSync(path, { bigint: true });
+const sameFile = (a: FileStamp, b: FileStamp) =>
+  a.dev === b.dev &&
+  a.ino === b.ino &&
+  a.size === b.size &&
+  a.mtimeNs === b.mtimeNs &&
+  a.ctimeNs === b.ctimeNs;
+
+/** The host is the sole writer. Recheck identity and bytes immediately before publishing a repair. */
+function repairState(
+  path: StatePath,
+  observed: NonNullable<ReturnType<typeof inspectState>>,
+  reason: string,
+  bytes?: Uint8Array | string,
+) {
+  const compare = () => {
+    const current = inspectState(path);
+    if (!current || !sameFile(observed.stat, current.stat) || !current.bytes.equals(observed.bytes))
+      throw Error("File changed since it was read");
+  };
+  if (bytes === undefined) {
+    compare();
+    removeFile(path);
+  } else writeAtomic(path, bytes, compare);
+  console.warn(`Reset saved state ${path}: ${reason.replace(/\s+/g, " ").slice(0, 500)}`);
+}
+
+/** Reset only an observed decode failure. An I/O failure leaves the file unavailable. */
 export function readState<T>(
   path: StatePath,
   decode: (bytes: Buffer) => T,
   empty?: StateReset<T>,
-): T | undefined {
+  onInvalid: "discard" | "keep" = "discard",
+): StateRead<T> {
+  let observed;
   try {
-    const bytes = readOrNull(path);
-    const value = bytes === null ? undefined : decode(bytes);
-    failedResets.delete(path);
-    return value;
+    observed = inspectState(path);
   } catch (error) {
-    const replacement = empty?.();
-    // JSON syntax errors can contain source bytes, and auth state travels through this boundary.
-    const reason = error instanceof SyntaxError ? "Invalid JSON" : errno(error) || message(error);
-    resetState(path, reason, replacement?.bytes);
-    return replacement?.value;
+    return unavailable(path, error);
+  }
+  try {
+    if (!observed) {
+      unavailableFiles.delete(path);
+      return { kind: "missing" };
+    }
+    const value = decode(observed.bytes);
+    unavailableFiles.delete(path);
+    return { kind: "ok", value };
+  } catch (error) {
+    if (!observed || onInvalid === "keep") return unavailable(path, error);
+    try {
+      const replacement = empty?.();
+      const reason = error instanceof SyntaxError ? "Invalid JSON" : message(error);
+      repairState(path, observed, reason, replacement?.bytes);
+      unavailableFiles.delete(path);
+      return replacement ? { kind: "ok", value: replacement.value } : { kind: "missing" };
+    } catch (failure) {
+      return unavailable(path, failure);
+    }
   }
 }
 
 /** Explicit removal of an optional state value. */
-export const removeState = (path: StatePath): void => removeFile(path);
+export const removeState = (path: StatePath): void => {
+  checkStateWrite(path);
+  removeFile(path);
+};
 
 function decodeStored<T>(file: StoredFile<T, At>, bytes: Buffer) {
   const text = bytes.toString("utf8").replace(/^\uFEFF/, "");
@@ -217,20 +292,29 @@ function decodeStored<T>(file: StoredFile<T, At>, bytes: Buffer) {
 }
 
 function readStoredLines<T>(log: StoredLog<T>) {
-  const decode = (bytes: Buffer) => ({
-    kind: "ok" as const,
-    values: bytes
-      .toString("utf8")
-      .split("\n")
-      .filter((line) => line.trim())
-      .map((line) => log.schema.parse(JSON.parse(line))),
-  });
-  return (
-    readState(log.path, decode, () => ({
+  const read = readState(
+    log.path,
+    (bytes) => {
+      const values: T[] = [];
+      let dropped = 0;
+      for (const line of bytes.toString("utf8").split("\n")) {
+        if (!line.trim()) continue;
+        try {
+          values.push(log.schema.parse(JSON.parse(line)));
+        } catch {
+          dropped++;
+        }
+      }
+      if (dropped && !values.length) throw Error("No current-format log rows");
+      return values;
+    },
+    () => ({
       bytes: "",
-      value: { kind: "ok" as const, values: [] },
-    })) ?? { kind: "missing" as const }
+      value: [],
+    }),
   );
+  // Keep the original framing of a partially readable append log. Its good rows are authoritative.
+  return read.kind === "ok" ? { kind: "ok" as const, values: read.value } : read;
 }
 
 /**
@@ -276,11 +360,11 @@ function readDerived<P extends HomePath | StatePath>(
   for (const name of names.filter((name) => name.startsWith(`${key}.`)).sort()) {
     const path = store.path(name);
     if (store.machineState) {
-      const bytes = readState(mintStatePath(path), (bytes) => {
+      const read = readState(mintStatePath(path), (bytes) => {
         if (name !== derivedName(key, bytes)) throw Error("Its name does not match its bytes");
         return bytes;
       });
-      if (bytes) return { path, bytes };
+      if (read.kind === "ok") return { path, bytes: read.value };
     } else {
       try {
         const bytes = readOrNull(path);
@@ -306,32 +390,40 @@ function writeDerived<P extends HomePath | StatePath>(
   const path = store.path(derivedName(key, bytes));
   const made = writeHomeFile(path, bytes, { expectSha256: null, blobRoot: store.blobRoot });
   if (!made.ok && made.actualSha256 && made.actualSha256 !== sha256Hex(bytes)) {
-    if (store.machineState) writeAtomic(path, bytes);
-    else writeHomeFile(path, bytes, { expectSha256: made.actualSha256, blobRoot: store.blobRoot });
+    if (store.machineState) {
+      const target = mintStatePath(path);
+      checkStateWrite(target);
+      writeAtomic(path, bytes, () => checkStateWrite(target));
+    } else
+      writeHomeFile(path, bytes, { expectSha256: made.actualSha256, blobRoot: store.blobRoot });
   }
   return path;
 }
 
 /** Decode a kind-minted file. Authored files stay in place and return their refusal. */
-export function read<T>(file: StoredFile<T, "state">): Exclude<Stored<T>, { kind: "kept" }>;
-export function read<T>(file: StoredFile<T, At>): Stored<T>;
-export function read<T>(file: StoredFile<T, At>): Stored<T> {
+export function read<T>(
+  file: StoredFile<T, "state">,
+): Exclude<Stored<T>, { kind: "kept" }> | Extract<StateRead<T>, { kind: "unavailable" }>;
+export function read<T>(file: StoredFile<T, "home">): Stored<T>;
+export function read<T>(
+  file: StoredFile<T, At>,
+): Stored<T> | Extract<StateRead<T>, { kind: "unavailable" }> {
   StoredFile.assert(file);
   const decode = (bytes: Buffer) => decodeStored(file, bytes);
   if (file.kind.at === "state") {
     const { empty } = file.kind;
-    return (
-      readState(
-        mintStatePath(file.path),
-        decode,
-        empty &&
-          (() => {
-            const value = empty();
-            const bytes = JSON.stringify(value);
-            return { bytes, value: { kind: "ok", value, sha256: sha256Hex(bytes) } };
-          }),
-      ) ?? { kind: "missing" }
+    const result = readState(
+      mintStatePath(file.path),
+      decode,
+      empty &&
+        (() => {
+          const value = empty();
+          const bytes = JSON.stringify(value);
+          return { bytes, value: { kind: "ok" as const, value, sha256: sha256Hex(bytes) } };
+        }),
+      file.kind.onInvalid,
     );
+    return result.kind === "ok" ? result.value : result;
   }
   try {
     const bytes = readOrNull(file.path);
@@ -354,18 +446,41 @@ export function writeHome<T>(
 /** Write machine state atomically. */
 export function writeState<T>(file: StoredFile<T, "state">, bytes: Uint8Array | string): void {
   StoredFile.assert(file, ["state"]);
-  writeAtomic(file.path, bytes);
+  checkStateWrite(file.path);
+  writeAtomic(file.path, bytes, () => checkStateWrite(file.path));
 }
 
-const checkedAppendLogs = new Set<StatePath>();
+function checkStateWrite(path: StatePath) {
+  const blocked = unavailableFiles.get(path);
+  if (blocked) throw blocked;
+  try {
+    // Opening the existing file also catches sharing and ACL failures missed by a replacement.
+    const fd = openSync(path, "r");
+    closeSync(fd);
+  } catch (error) {
+    if (errno(error) !== "ENOENT") throw new StateUnavailable(path, error);
+  }
+}
+
+/** Live run evidence keeps the prior output on a successful overwrite. */
+export function writeRunOutput<T>(file: StoredFile<T, "state">, bytes: Uint8Array | string): void {
+  StoredFile.assert(file, ["state"]);
+  checkStateWrite(file.path);
+  const prior = readOrNull(file.path);
+  const result = writeHomeFile(file.path, bytes, {
+    expectSha256: prior === null ? null : sha256Hex(prior),
+    blobRoot: file.machine.blobs,
+  });
+  if (!result.ok) throw Error(`Run output changed before replacement at ${file.path}`);
+}
+
 export const readLines = readStoredLines;
-export const appendLine = <T>(log: StoredLog<T>, value: T): void => {
-  // Establish the current format before the first append, so a later read cannot discard
-  // a successful new entry together with a damaged or retired file from a previous process.
-  if (!checkedAppendLogs.has(log.path)) readStoredLines(log);
-  appendStoredLine(log.path, JSON.stringify(value));
-  checkedAppendLogs.add(log.path);
+export const appendStateLine = (path: StatePath, line: string): void => {
+  checkStateWrite(path);
+  appendStoredLine(path, line);
 };
+export const appendLine = <T>(log: StoredLog<T>, value: T): void =>
+  appendStateLine(log.path, JSON.stringify(value));
 
 const removeFile = (path: string) => rmSync(path, { force: true });
 
@@ -378,6 +493,7 @@ export async function appendLinesBounded<T>(
   if (!Number.isSafeInteger(maxLines) || maxLines < 1)
     throw Error("Log line limit must be positive");
   const prior = readStoredLines(log);
+  if (prior.kind === "unavailable") throw prior.error;
   const lines = [...(prior.kind === "ok" ? prior.values : []), ...values]
     .slice(-maxLines)
     .map((value) => JSON.stringify(value));
@@ -385,6 +501,7 @@ export async function appendLinesBounded<T>(
   const temporary = `${log.path}.${randomUUID()}.tmp`;
   try {
     await writeFile(temporary, `${lines.join("\n")}\n`);
+    checkStateWrite(log.path);
     await rename(temporary, log.path);
   } catch (error) {
     await rm(temporary, { force: true });
@@ -405,15 +522,12 @@ export const writeDerivedIn = <P extends HomePath | StatePath>(
   path: writeDerived(derivedStoreOf(dir), key, bytes),
   bytes: Buffer.from(bytes),
 });
-function refuseDerivedPath<P extends HomePath | StatePath>(
-  store: DerivedStore<P>,
-  path: P,
-  reason: string,
-): void {
-  if (store.machineState) resetState(mintStatePath(path), reason);
-}
-export const refuseDerived = (dir: DerivedDir, file: DerivedFile, reason: string): void =>
-  refuseDerivedPath(derivedStoreOf(dir), file.path, reason);
+export const refuseDerived = (dir: DerivedDir, file: DerivedFile, reason: string): void => {
+  if (!derivedStoreOf(dir).machineState) return;
+  readState(mintStatePath(file.path), (bytes) => {
+    if (bytes.equals(file.bytes)) throw Error(reason);
+  });
+};
 
 /** Rest bytes in this machine's blob store, proven by reading them back. The one blob writer. */
 export const rest = (
@@ -427,16 +541,19 @@ export const rest = (
 export const rested = (
   machine: StateRoot,
   sha256: string,
-): { kind: "ok"; bytes: Buffer } | { kind: "missing" } | { kind: "corrupt" } => {
+):
+  | { kind: "ok"; bytes: Buffer }
+  | { kind: "missing" }
+  | { kind: "corrupt" }
+  | Extract<StateRead<never>, { kind: "unavailable" }> => {
   if (!/^[0-9a-f]{64}$/.test(sha256)) return { kind: "corrupt" };
-  return (
-    readState<{ kind: "ok"; bytes: Buffer } | { kind: "corrupt" }>(
-      mintStatePath(join(machine.blobs, "sha256", sha256)),
-      (bytes) => {
-        if (sha256Hex(bytes) !== sha256) throw Error("Blob hash does not match its address");
-        return { kind: "ok", bytes };
-      },
-      () => ({ value: { kind: "corrupt" } }),
-    ) ?? { kind: "missing" }
+  const read = readState<{ kind: "ok"; bytes: Buffer } | { kind: "corrupt" }>(
+    mintStatePath(join(machine.blobs, "sha256", sha256)),
+    (bytes) => {
+      if (sha256Hex(bytes) !== sha256) throw Error("Blob hash does not match its address");
+      return { kind: "ok", bytes };
+    },
+    () => ({ value: { kind: "corrupt" } }),
   );
+  return read.kind === "ok" ? read.value : read;
 };

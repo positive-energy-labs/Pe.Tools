@@ -16,7 +16,7 @@ function memberWrite() {
   };
 }
 
-test("E8 cold HTTP reentry converts a real running native write to unknown without redispatch", async () => {
+test("E8 cold HTTP reentry keeps a running write through torn rows and does not redispatch", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-running-write-"));
   const native = await fixtureNative(dir, "retained-script-Succeeded", "retained-host-ops-catalog");
   const { target } = await native.connect();
@@ -73,6 +73,12 @@ test("E8 cold HTTP reentry converts a real running native write to unknown witho
         }),
       ]),
     });
+    const coldPath = join(coldDir, "partition-operations.json");
+    const lines = (await readFile(coldPath, "utf8")).trim().split("\n");
+    const mapping = lines.findIndex((line) => line.includes("action-request"));
+    expect(mapping).toBeGreaterThan(0);
+    lines[mapping] = '{"mapping":';
+    await writeFile(coldPath, [...lines, '{"receipt":'].join("\n"));
     cold = await fixtureNative(coldDir);
     const response = await cold.actions()(admission);
     expect(response.status, await response.clone().text()).toBeLessThan(400);
@@ -97,11 +103,8 @@ test("E8 cold HTTP reentry converts a real running native write to unknown witho
   }
 });
 
-// ADR 0039 rule 1 reverses this journey. It used to assert that a corrupt journal refuses every
-// action and keeps its malformed bytes, which left the host unable to act until a person deleted
-// the file. The reader resets the journal and the host acts on an empty
-// journal. The boundary that still holds is the test above: a journal that decodes never
-// redispatches a write it knows was running. A journal that does not decode knows nothing.
+// ADR 0065 resets a journal whose header cannot admit the current epoch. The journey above
+// proves recovery of a running write from a current journal with damaged rows.
 test("E8 corrupt journal resets and a real action then runs", async () => {
   const admission = memberWrite();
   const dir = await mkdtemp(join(tmpdir(), "pe-corrupt-journal-"));
@@ -154,8 +157,8 @@ test("E8 a re-sent admission that a discarded journal does not know is refused, 
       expect(JSON.parse(said), start).toMatchObject({
         error: {
           code: "journal.discarded",
-          message: expect.stringMatching(/^Action .*was discarded\. It is not run again\./),
-          details: { notDispatched: true, error: expect.stringMatching(/^Action /) },
+          message: expect.stringMatching(/^The host cannot verify whether action .* already ran\./),
+          details: { notDispatched: true, error: expect.stringMatching(/^The host cannot verify/) },
         },
       });
       expect(said, start).toContain(admission.id);

@@ -122,6 +122,8 @@ import {
   stateKind,
   read as readStoredFile,
   readState,
+  stateValue,
+  StateUnavailable,
   writeState,
   type StoredFile,
 } from "@pe/host-contracts/kinds";
@@ -754,12 +756,15 @@ export class ActionJournal implements ReceiptReader {
   }
 
   private loadOnce(): Promise<void> {
-    return (this.loaded ??= this.load());
+    return (this.loaded ??= this.load().catch((error) => {
+      if (error instanceof StateUnavailable) this.loaded = undefined;
+      throw error;
+    }));
   }
   /**
    * When a journal at this path was last discarded, or null. It is the replay guard's only record,
    * so it rides the journal itself: the header carries it, and every write of the header (the
-   * discard, a first commit, a compaction) writes it again. The notice is only the feed's row.
+   * reset, a first commit, a compaction) writes it again.
    */
   private discarded: string | null = null;
   private headerLine(): string {
@@ -782,11 +787,11 @@ export class ActionJournal implements ReceiptReader {
       this.subscribers.delete(listener);
     };
   }
-  private mapped(kind: string, localId: string): string {
+  private mapped(kind: string, localId: string, recovered?: string): string {
     const key = JSON.stringify([kind, localId]);
     let id = this.mappings.get(key);
     if (!id) {
-      id = randomUUID();
+      id = recovered ?? randomUUID();
       this.mappings.set(key, id);
       this.fresh.push(key);
       this.minted.add(key);
@@ -819,12 +824,16 @@ export class ActionJournal implements ReceiptReader {
       ),
     );
   }
-  private callerJoin(caller?: Caller): Partial<ReceiptJoin> {
+  private callerJoin(caller?: Caller, recovered?: ReceiptJoin): Partial<ReceiptJoin> {
     return caller?.kind === "pea"
       ? {
-          threadId: this.mapped("thread", caller.run?.thread ?? caller.thread),
+          threadId: this.mapped("thread", caller.run?.thread ?? caller.thread, recovered?.threadId),
           ...(caller.run && {
-            turnId: this.mapped("turn", `${caller.run.thread}:${caller.run.turn}`),
+            turnId: this.mapped(
+              "turn",
+              `${caller.run.thread}:${caller.run.turn}`,
+              recovered?.turnId,
+            ),
           }),
         }
       : {};
@@ -857,11 +866,11 @@ export class ActionJournal implements ReceiptReader {
       return join;
     });
   }
-  private rootJoin(id: string, caller?: Caller): ReceiptJoin {
+  private rootJoin(id: string, caller?: Caller, recovered?: ReceiptJoin): ReceiptJoin {
     return {
-      actionId: this.mapped("action", id),
-      requestId: this.mapped("action-request", id),
-      ...this.callerJoin(caller),
+      actionId: this.mapped("action", id, recovered?.actionId),
+      requestId: this.mapped("action-request", id, recovered?.requestId),
+      ...this.callerJoin(caller, recovered),
     };
   }
   async actionJoin(id: string): Promise<ReceiptJoin> {
@@ -1107,7 +1116,7 @@ export class ActionJournal implements ReceiptReader {
     for (const entry of names)
       if (entry.isFile() && entry.name.endsWith(".json")) {
         const path = join(entry.parentPath, entry.name);
-        // An unreadable output is reset by the state store;
+        // A failed output decode resets that file;
         // a discarded bundle leaves its receipts holding the bare hash, which the script door refuses.
         const read = readStoredFile(
           outputKind.in(this.storage, id, ...path.slice(home.length + 1).split(/[\\\\/]/)),
@@ -1144,7 +1153,7 @@ export class ActionJournal implements ReceiptReader {
   private unseal(id: string, value: unknown) {
     return swapBundles(value, (bundle) => {
       // Only a hash this journal could have written is looked up. Anything else is the caller's own
-      // data and stays as given, because a throw here would discard the whole journal at load.
+      // data and stays as given.
       if (
         Array.isArray(bundle.files) ||
         typeof bundle.sha256 !== "string" ||
@@ -1556,7 +1565,7 @@ export class ActionJournal implements ReceiptReader {
       (!sentAt.success || !(Date.parse(sentAt.data) > Date.parse(this.discarded)))
     )
       throw refused(
-        `Action '${admission.id}' was sent before, and the action journal that knew whether it ran could not be read and was discarded. It is not run again. Check its result, then submit it as a new action if it is still wanted.`,
+        `The host cannot verify whether action '${admission.id}' already ran. Check its result before submitting a new action.`,
         "journal.discarded",
       );
     if (prior && !sameCaller(prior.caller, crossing.caller))
@@ -2561,50 +2570,39 @@ export class ActionJournal implements ReceiptReader {
     return next;
   }
   private async load(): Promise<void> {
-    const folded = readState(
+    const discarded = new Date(this.now()).toISOString();
+    const read = readState(
       this.file.path,
-      (bytes) => this.fold(bytes),
+      (bytes) => {
+        const snapshot = readJournalSnapshot(bytes);
+        if (!snapshot) throw Error("Unsupported journal version");
+        if (snapshot.dropped && !snapshot.receipts.length && !snapshot.mappings.length)
+          throw Error("Action journal contains no current-format rows");
+        return { snapshot, size: bytes.length };
+      },
       () => {
-        for (const held of [
-          this.rows,
-          this.receipts,
-          this.mappings,
-          this.actionReceipt,
-          this.stepAction,
-          this.interrupted,
-        ])
-          held.clear();
-        this.fresh = [];
-        this.minted = new Set();
-        this.lines = 0;
-        this.factCount = 0;
-        this.discarded = new Date(this.now()).toISOString();
-        const header = this.headerLine();
-        this.bytes = 0;
-        this.header = false;
-        return {
-          bytes: header,
-          value: { changed: [], needsCompaction: false },
-        };
+        const bytes = `${JSON.stringify({ version: 8, discarded })}\n`;
+        const snapshot = readJournalSnapshot(Buffer.from(bytes));
+        if (!snapshot) throw Error("Invalid empty journal");
+        return { bytes, value: { snapshot, size: Buffer.byteLength(bytes) } };
       },
     );
-    if (!folded) return;
-    if (folded.needsCompaction) await this.compact();
+    const held = stateValue(read);
+    if (!held) return;
+    const folded = this.fold(held.snapshot, held.size);
+    if (held.snapshot.dropped) this.discarded = discarded;
+    if (folded.needsCompaction) await this.compact(held.snapshot.dropped > 0);
     if (folded.changed.length) await this.commit(folded.changed);
     this.notify();
   }
-  /** Replay stored lines into memory. Throws on corruption; `load` turns the throw into a discard. */
-  private fold(originalBytes: Buffer) {
-    const snapshot = readJournalSnapshot(originalBytes);
-    if (!snapshot) throw Error("Unsupported journal version");
+  /** Replay validated rows, preserving their recorded identities and revisions. */
+  private fold(snapshot: NonNullable<ReturnType<typeof readJournalSnapshot>>, size: number) {
     const { receipts, mappings } = snapshot;
     this.lines = snapshot.lines;
-    this.bytes = originalBytes.length;
+    this.bytes = size;
     this.header = true;
     this.discarded = snapshot.discarded;
     for (const [key, id] of mappings) this.mappings.set(key, id);
-    if (new Set(this.mappings.values()).size !== this.mappings.size)
-      throw Error("Duplicate opaque identity in action journal");
     for (const r of receipts) {
       const previous = this.receipts.get(r.id);
       if (previous && previous.revision >= r.revision)
@@ -2613,7 +2611,7 @@ export class ActionJournal implements ReceiptReader {
     }
     for (const [id, r] of this.receipts)
       if (r.body.kind === "action") {
-        // A row that does not re-parse keeps its sealed form, never a throw: the load would discard all.
+        // A row that does not re-parse keeps its sealed form.
         const unsealed = receiptSchema.safeParse(this.unseal(r.body.value.id, r));
         if (unsealed.success) this.receipts.set(id, unsealed.data);
       }
@@ -2625,10 +2623,17 @@ export class ActionJournal implements ReceiptReader {
         r.body.kind === "action" &&
         canonicalRouteInput(r.join) !==
           canonicalRouteInput(
-            this.rootJoin(r.body.value.id, r.join.threadId ? r.body.value.caller : undefined),
+            this.rootJoin(
+              r.body.value.id,
+              r.join.threadId ? r.body.value.caller : undefined,
+              // A torn index row can lose a mapping. A valid action receipt still holds its IDs.
+              snapshot.dropped ? r.join : undefined,
+            ),
           )
       )
         throw Error("Action receipt join does not match its persisted mapping");
+    if (new Set(this.mappings.values()).size !== this.mappings.size)
+      throw Error("Duplicate opaque identity in action journal");
     if (new Set(current.map((r) => r.id)).size !== current.length)
       throw Error("Duplicate action id in action journal");
     this.fresh = [];
@@ -2781,7 +2786,7 @@ export class ActionJournal implements ReceiptReader {
   }
 
   /** Commands keep their immutable identity and outcome forever; only telemetry facts expire. */
-  private async compact() {
+  private async compact(keepMappings = false) {
     const facts = [...this.receipts.values()].filter((receipt) => receipt.body.kind !== "action");
     for (const receipt of facts.slice(0, Math.max(0, facts.length - this.retain))) {
       this.receipts.delete(receipt.id);
@@ -2793,8 +2798,9 @@ export class ActionJournal implements ReceiptReader {
         ...(r.body.kind === "queue" ? [r.body.processSessionId] : []),
       ]),
     );
-    for (const [key, id] of this.mappings)
-      if (!named.has(id) && !this.minted.has(key)) this.mappings.delete(key);
+    if (!keepMappings)
+      for (const [key, id] of this.mappings)
+        if (!named.has(id) && !this.minted.has(key)) this.mappings.delete(key);
     const lines = [
       ...[...this.mappings].map((mapping) => ({ mapping })),
       ...[...this.receipts.values()].map((receipt) => this.line(receipt)),

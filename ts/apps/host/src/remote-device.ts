@@ -1,5 +1,4 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import { z } from "zod";
 import { deviceSessionSchema, type DeviceTransport, type Pairing } from "@pe/host-contracts/pe-api";
 import { read as readFile, writeState, stateKind, type StoredFile } from "@pe/host-contracts/kinds";
@@ -18,7 +17,7 @@ export const devicesKind = stateKind({
   schema: persistedSchema,
   place: (_service: string) => "Paired devices",
   segments: (service: string) => [service, "devices.json"],
-  empty: emptyDevices,
+  onInvalid: "keep",
 });
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -40,10 +39,11 @@ export function createDevices(
   let state = read?.kind === "ok" ? read.value : emptyDevices();
   let pending: (Pairing & { digest: string; attempts: number }) | undefined;
   const save = (next: typeof state) => {
+    if (read?.kind === "unavailable") throw read.error;
     if (file) writeState(file, JSON.stringify(next));
     state = next;
   };
-  if (file && !existsSync(file.path)) save(state);
+  if (file && read?.kind === "missing") save(state);
   const active = (id: string) => {
     const session = state.sessions.find((row) => row.id === id);
     if (!session)

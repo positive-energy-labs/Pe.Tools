@@ -45,7 +45,7 @@ test.each([4, 5, 6, 7])(
   },
 );
 
-test("pre-retirement receipts within the current epoch reset the journal", async () => {
+test("pre-retirement receipts are dropped while valid mappings and the replay cutoff stay", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-retained-verdicts-"));
   const path = join(dir, "journal.jsonl");
   const states = [
@@ -97,7 +97,9 @@ test("pre-retirement receipts within the current epoch reset the journal", async
   try {
     expect(await owner.list()).toEqual([]);
     const persisted = (await readFile(path, "utf8")).trim().split("\n");
-    expect(persisted).toHaveLength(1);
+    expect(persisted.slice(1).map((line) => JSON.parse(line))).toEqual(
+      entries.filter((entry) => "mapping" in entry),
+    );
     expect(JSON.parse(persisted[0]!)).toMatchObject({ version: 8, discarded: expect.any(String) });
   } finally {
     await owner.close();

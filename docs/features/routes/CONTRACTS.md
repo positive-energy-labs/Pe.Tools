@@ -6,7 +6,7 @@ Paths: `C/` is `ts/packages/agent-contracts/src/`, `W/` is `ts/apps/web/src/`, `
 
 ## Store and Timeline (reader A)
 
-**K-A1. Store.** Every machine-state read decodes only the current format. When a file fails to read or decode, the store writes the kind?s empty value or removes the file when absence is the empty value. It logs the path and reason once. Authored home files remain in place when refused.
+**K-A1. Store.** Every machine-state read decodes only the current format. The store replaces only bytes that fail the current decoder and still match the file that was read. An I/O failure leaves the file unavailable. Credentials remain in place, and row logs retain decodable rows. See ADR 0065.
 
 **K-A2. Kinds.** See `ts/packages/host-contracts/src/kinds.ts`. Each kind binds a decoder and location with `Kind.in(root, ...args)`. Scope files through `stateTree` or a proven home bound to that machine. Path segments are single names.
 

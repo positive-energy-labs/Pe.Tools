@@ -5,7 +5,9 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import {
   removeState,
-  resetState,
+  readState,
+  stateValue,
+  StateUnavailable,
   read as readStoredFile,
   writeState,
   stateKind,
@@ -47,6 +49,9 @@ const isMissing = (error: unknown) =>
 const filename = (targetKey: string, route: string) =>
   `${createHash("sha256").update(`${route}:${targetKey}`).digest("hex")}.json`;
 const MISPLACED = "Stored Work identity does not match its address";
+// The owner's 2026-12-01 ruling clears Work that fails its current decoder. This policy applies
+// to drafts and both move records. Unavailable files always stay in place.
+const invalidWork = "discard";
 
 /** The current Work envelope carries its identity, which every reader checks against its address. */
 export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore {
@@ -57,16 +62,15 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       schema: recordSchema.refine((r) => filename(r.targetKey, r.route) === name, MISPLACED),
       place: () => "Work",
       segments: () => [name],
+      onInvalid: invalidWork,
     }).in(root);
   const work = (targetKey: string, route: string) => workFile(filename(targetKey, route));
-  const valueOf = <T>(file: StoredFile<T, "state">) => {
-    const result = readStoredFile(file);
-    return result.kind === "ok" ? result.value : undefined;
-  };
+  const valueOf = <T>(file: StoredFile<T, "state">) => stateValue(readStoredFile(file));
   const pendingMove = stateKind({
     place: () => "Committed Work move",
     schema: movesSchema,
     segments: () => ["pending-work-moves.json"],
+    onInvalid: invalidWork,
   }).in(root);
   // One record per drained lineage event its shell install has not settled (WorkCommit.tla landed).
   const landedFile = /^landed-[a-f0-9]{64}\.json$/;
@@ -77,6 +81,7 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       place: () => "Landed Work move",
       schema: landedSchema.refine(({ lineage }) => landedName(lineage) === name, MISPLACED),
       segments: () => [name],
+      onInvalid: invalidWork,
     }).in(root);
   const record = (targetKey: string, route: string, value: unknown): StateRecord => ({
     format: "route-state-record-v2",
@@ -122,8 +127,10 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
           (after !== undefined && !isDeepStrictEqual(after, to)),
       )
     ) {
-      resetState(pendingMove.path, "Stored Work disagrees with the committed move");
-      return;
+      throw new StateUnavailable(
+        pendingMove.path,
+        Error("Stored Work disagrees with the committed move"),
+      );
     }
     for (const { source, destination, to, before, after } of writes) {
       if (after === undefined) writeState(destination, JSON.stringify(to));
@@ -138,21 +145,24 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
   };
   return {
     retireRoutes: async (routes) => {
-      recoverMove();
+      try {
+        recoverMove();
+      } catch (error) {
+        if (error instanceof StateUnavailable) return;
+        throw error;
+      }
       // The envelope names its route, so retirement requires no decoder for the retired value.
       for (const file of files()) {
         const account = workFile(file);
         if ((statSync(account.path, { throwIfNoEntry: false })?.size ?? 0) > 16 * 1024 * 1024)
           continue;
-        const record = valueOf(account);
-        if (record && routes.has(record.route))
-          resetState(account.path, `Work route ${record.route} is retired`);
+        const stored = readStoredFile(account);
+        if (stored.kind === "ok" && routes.has(stored.value.route)) removeState(account.path);
       }
     },
     getState: async ({ targetKey, route }) => {
       recoverMove();
-      const read = readStoredFile(work(targetKey, route));
-      return read.kind === "ok" ? read.value.value : null;
+      return valueOf(work(targetKey, route))?.value ?? null;
     },
     landedMoves: async () => {
       recoverMove();
@@ -208,11 +218,24 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       recoverMove();
       return true;
     },
-    setState: async ({ targetKey, route, value, reason }) => {
+    setState: async ({ targetKey, route, value, rejected }) => {
       recoverMove();
       const file = work(targetKey, route);
       if (value == null) {
-        if (reason) resetState(file.path, reason);
+        if (rejected)
+          stateValue(
+            readState(
+              file.path,
+              (bytes) => {
+                const current = file.kind.schema.parse(
+                  JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, "")),
+                );
+                if (isDeepStrictEqual(current.value, rejected.value)) throw Error(rejected.reason);
+              },
+              undefined,
+              invalidWork,
+            ),
+          );
         else removeState(file.path);
         return;
       }

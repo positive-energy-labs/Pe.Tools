@@ -83,6 +83,7 @@ export function openThreadPointers(
     return current(id);
   };
   const set = (id: string, next: z.output<typeof pointer>[]) => {
+    if (saved.kind === "unavailable") throw saved.error;
     writeState(file, JSON.stringify(Object.fromEntries([...rows, [id, next]])));
     rows.set(id, next);
     const value = current(id);

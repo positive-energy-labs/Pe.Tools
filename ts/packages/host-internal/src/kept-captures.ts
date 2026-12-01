@@ -60,7 +60,7 @@ export class KeptCaptures<T extends Kept> {
     private readonly schema: z.ZodType<T>,
     private readonly live: Live,
   ) {
-    // Captures are derived files (ADR 0039 rule 1): one that does not decode reads as missing.
+    // Captures rejected by the current decoder read as missing after reset (ADR 0065).
     this.files = stateKind({
       schema,
       place: (_id: string) => "Captures",
@@ -134,6 +134,7 @@ export class KeptCaptures<T extends Kept> {
   async saved(id: string): Promise<T> {
     const path = this.path(id);
     const stored = readStoredFile(this.files.in(this.storage, id));
+    if (stored.kind === "unavailable") throw stored.error;
     if (stored.kind !== "ok")
       throw Object.assign(Error(`ENOENT: no readable capture at '${path}'`), { code: "ENOENT" });
     return stored.value;

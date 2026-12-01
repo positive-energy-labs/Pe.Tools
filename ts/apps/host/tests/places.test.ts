@@ -118,7 +118,7 @@ test("unreadable Places and incarnation files do not prevent startup", () => {
   const file = placesKind.in(root);
   mkdirSync(file.path, { recursive: true });
   mkdirSync(join(root.state, "shell-incarnation.json"));
-  expect(read(file)).toMatchObject({ kind: "ok", value: { places: [] } });
+  expect(read(file)).toMatchObject({ kind: "unavailable" });
   const shell = openShellState(root);
   expect(shell.read().Places.outcome).toMatchObject({ value: { places: [] } });
   expect(shell.read().Places.basis.incarnation).toBeGreaterThan(0);
