@@ -66,6 +66,8 @@ export const makeEngineProgram = Effect.fn("EngineProgram.make")(function* (
       }).pipe(
         Effect.scoped,
         Effect.timeout("3 seconds"),
+        // Windows can throw synchronously for a corrupt executable header.
+        Effect.catchDefect(() => Effect.succeed(undefined)),
         Effect.orElseSucceed(() => undefined),
       );
       if (version) {
