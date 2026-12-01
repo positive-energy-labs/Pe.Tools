@@ -31,6 +31,7 @@ import {
   oneName,
   addressSchema,
   capabilityActRequestSchema,
+  placesReadingSchema,
   defaultCapabilityIcon,
   DO_CAPABILITY_KINDS,
   doCapabilityKindOf,
@@ -163,7 +164,7 @@ const pageGlyphs = () => {
     assets: Object.fromEntries([...names].map((name) => [name, lucideSvg(name, 16)])),
   });
 };
-const servedPe = () => {
+const servedPe = (incarnation?: number) => {
   const source = asset("pe.js");
   if (!source.includes(RUNTIME_SLOT)) throw Error(`pe.js must hold one \`${RUNTIME_SLOT}\` slot`);
   const rendered = source
@@ -175,6 +176,7 @@ const servedPe = () => {
         header: HOST_RUNTIME_SERVICE_HEADER,
         query: HOST_RUNTIME_SERVICE_QUERY,
         service: hostOwnership.serviceName,
+        incarnation,
         load: { header: PAGE_LOAD_HEADER, query: PAGE_LOAD_QUERY },
       }),
     );
@@ -235,9 +237,11 @@ type LiveDocument = {
 };
 const CATALOGUE = peRoutes["capabilities.find"].path;
 const capabilityActPath = httpRoutes["capabilities.act"].path;
+const placesPath = httpRoutes["places.get"].path;
 type PageForward =
   | "/call"
   | typeof capabilityActPath
+  | typeof placesPath
   | `${typeof CATALOGUE}?${string}`
   | `/actions?${string}`;
 type PageCatalogScope = { documentKey?: DocumentKey; bridgeSessionId?: string };
@@ -1093,7 +1097,7 @@ export function createPagesHandler(
       const body = actBodySchema.safeParse(raw);
       if (!body.success)
         return problem(400, "a page act is { key, input?, mode?, id?, expectedDocument? }");
-      const { input, mode, id, expectedDocument: expected } = body.data;
+      const { input, mode, id, opening, expectedDocument: expected } = body.data;
       const surface = caller.kind === "page" ? (caller.load?.view?.surface ?? "web") : "web";
       const chosen = documentOf(caller, named ?? expected?.key ?? null, at);
       if (chosen instanceof Response) return chosen;
@@ -1110,6 +1114,7 @@ export function createPagesHandler(
       if (resolution.kind !== "resolved") return unresolved(at, resolution);
       // Opening a tool or a Page names where it opens, not an opening it writes: no fence to hold.
       const opens = kind === "tool" || kind === "page";
+      if (opens && !opening) return problem(400, "Open the tool again from the current Page.");
       if (opens && !expected)
         return await cross(
           page,
@@ -1121,6 +1126,7 @@ export function createPagesHandler(
             input,
             surface,
             id,
+            opening,
             target: resolution.target,
           },
         );
@@ -1141,6 +1147,7 @@ export function createPagesHandler(
         target,
         mode,
         id,
+        opening,
       });
       if (!sent.success) return problem(400, "Invalid Do request");
       return await cross(page, at, capabilityActPath, {}, sent.data);
@@ -1241,7 +1248,21 @@ export function createPagesHandler(
         ? listPage(await list(requestWait))
         : json({ root: [root].flat(), pages: await list(requestWait) });
     const [, slug = "", ...rest] = parts;
-    const library = request.method === "GET" ? pageLibrary(url.pathname) : null;
+    const library =
+      request.method === "GET"
+        ? url.pathname === "/pages/pe.js"
+          ? servedPe(
+              await live
+                .forward(placesPath, {})
+                .then(async (response) =>
+                  response.ok
+                    ? placesReadingSchema.safeParse(await response.json()).data?.incarnation
+                    : undefined,
+                )
+                .catch(() => undefined),
+            )
+          : pageLibrary(url.pathname)
+        : null;
     if (library !== null)
       return new Response(library, {
         headers: {

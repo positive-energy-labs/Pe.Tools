@@ -47,3 +47,4 @@ export const placesFileSchema = z.strictObject({
   places: z.array(placeSchema).max(THREAD_TABS_MAX),
 });
 export type PlacesFile = z.infer<typeof placesFileSchema>;
+export const placesReadingSchema = placesFileSchema.extend({ incarnation: z.int().nonnegative() });

@@ -30,12 +30,13 @@ import {
   capabilityFindQuerySchema,
   findCapabilities,
   hostAuthoredRefusal,
+  shellRefusalText,
+  type PlaceOpenIdentity,
   type CapabilityCatalog,
   type WorkKey,
   type TurnElementNamesRequest,
   type TurnElementNamesObservation,
   type Caller,
-  type ShellActRefusal,
   type ShellActResult,
 } from "@pe/agent-contracts";
 
@@ -244,16 +245,9 @@ const historicalPeRefusal = (
 /** A Place act's refusal, in words Pea and a person can act on. */
 function placeRefusal(result: ShellActResult) {
   if (result.kind !== "refused") return { error: `unexpected ${result.kind}` };
-  const why: Partial<Record<ShellActRefusal["reason"], string>> = {
-    closed: "that document is not open",
-    missing: "that Place was closed",
-    moved: "that Place moved to another document before the change was saved",
-    "place-limit": "this machine keeps 12 Places; close one first",
-  };
   return {
     reason: result.reason,
-    error:
-      result.reason === "invalid-place-link" ? result.error : (why[result.reason] ?? result.reason),
+    error: shellRefusalText(result.reason),
   };
 }
 
@@ -269,22 +263,21 @@ export function createPeRoutes(options: PeRoutesOptions) {
       publicationActor: () => workActorOf(currentCaller()),
     });
   async function openPlace(
+    identity: PlaceOpenIdentity,
     route: string,
     document: DocumentKey | null,
-    fields?: Record<string, JsonValue>,
-    source: "page" | "pea" | "typed" = "typed",
-    requestId?: string,
+    fields: Record<string, JsonValue> | undefined,
+    source: "page" | "pea" | "typed",
   ) {
     if (!shell) return { ok: false as const, status: 503, error: "Shell state unavailable" };
     const result = await shell.answer({
       kind: "open-place",
       reads: {},
-      id: crypto.randomUUID(),
+      ...identity,
       route,
       document,
       work: null,
       ...(fields ? { fields } : {}),
-      at: new Date().toISOString(),
     });
     options.navigationLog?.(
       {
@@ -294,7 +287,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
         place: result.kind === "place-saved" ? result.place.id : null,
         refusal: result.kind === "refused" ? result.reason : null,
       },
-      { requestId },
+      { requestId: identity.requestId },
     );
     return result.kind === "place-saved"
       ? { ok: true as const, place: result.place, revision: result.bases.Places }
@@ -459,8 +452,15 @@ export function createPeRoutes(options: PeRoutesOptions) {
     }
     if (declared.id === "places.get") {
       if (!shell) return json({ error: "Shell state unavailable" }, 503);
-      const reading = shell.read().Places.outcome;
-      return reading.kind === "success" ? json(reading.value) : json({ error: reading.error }, 503);
+      const { outcome, basis } = shell.read().Places;
+      return outcome.kind === "success"
+        ? Response.json(
+            { ...outcome.value, incarnation: basis.incarnation },
+            {
+              headers: { "cache-control": "no-store" },
+            },
+          )
+        : json({ error: outcome.error }, 503);
     }
     if (declared.id === "places.put") {
       if (!shell) return json({ error: "Shell state unavailable" }, 503);
@@ -596,7 +596,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
                 : undefined
               : work.admittedRoutes().find((entry) => entry.key === route);
           },
-          open: async ({ route, document, fields }, sent, principal) => {
+          open: async ({ route, document, fields, identity }, sent, principal) => {
             const builtin = appRouteByKey(route);
             const path =
               builtin?.path ?? work.admittedRoutes().find((entry) => entry.key === route)?.address;
@@ -608,11 +608,11 @@ export function createPeRoutes(options: PeRoutesOptions) {
               );
             const facing = routeFacingSchema.optional().parse(sent.input?.facing);
             const result = await openPlace(
+              identity,
               route,
               document,
               fields,
               principal.kind === "pea" || principal.kind === "page" ? principal.kind : "typed",
-              invocation.requestId,
             );
             if (!result.ok)
               return actRefusal(result.reason ?? "capability.open-failed", result.error);
@@ -816,12 +816,13 @@ export function createPeRoutes(options: PeRoutesOptions) {
           : null;
         if (document === undefined)
           return json({ ok: false, error: `not a document key: ${parsed.data.target}` }, 400);
+        const { requestId, incarnation } = parsed.data;
         const result = await openPlace(
+          { requestId, incarnation },
           route,
           document,
           fields.fields,
           caller.kind === "pea" ? "pea" : "typed",
-          invocation.requestId,
         );
         if (!result.ok) {
           const { status, ...refusal } = result;

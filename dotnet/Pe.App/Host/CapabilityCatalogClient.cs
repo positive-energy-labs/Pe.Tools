@@ -93,6 +93,15 @@ internal static class CapabilityCatalogClient {
         if (mode is not null) body["mode"] = mode;
         if (input is not null) body["input"] = input;
         var host = await ResolveHostAsync(ct).ConfigureAwait(false);
+        if (key.StartsWith("page:", StringComparison.Ordinal) ||
+            (key.StartsWith("route:", StringComparison.Ordinal) && key.EndsWith(".open", StringComparison.Ordinal))) {
+            using var reading = Request(HttpMethod.Get, new(host, "/pe/places"), target);
+            var places = await SendAsync(reading, ct).ConfigureAwait(false);
+            body["opening"] = new JObject {
+                ["requestId"] = id.ToString(),
+                ["incarnation"] = places.Value<long>("incarnation")
+            };
+        }
         using var request = Request(HttpMethod.Post, new(host, "/pe/do"), target);
         request.Content = new StringContent(body.ToString(Formatting.None), Encoding.UTF8, "application/json");
         try {

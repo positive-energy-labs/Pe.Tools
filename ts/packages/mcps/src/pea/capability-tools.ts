@@ -45,6 +45,7 @@ import z from "zod";
 import {
   capabilityCatalogSchema,
   capabilityActRequestSchema,
+  capabilityOpensPlace,
   doCapabilityKindOf,
   capabilityKindSchema,
   capabilityMap,
@@ -99,6 +100,8 @@ async function openToolPlace(
   const opened = await client.response("view.open", {
     params: { route },
     body: {
+      requestId: crypto.randomUUID(),
+      incarnation: (await client.call("places.get", {})).incarnation,
       thread,
       ...(target ? { target: target.key } : {}),
       ...(subject ? { subject } : {}),
@@ -329,18 +332,25 @@ export const peDo = createTool({
       const id =
         z.uuid().safeParse(seed).data ??
         `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+      const client = createPeClient(base(), fetch);
       const body = capabilityActRequestSchema.parse({
         key,
         input: coerceJsonObject(parsed.input),
         mode: parsed.mode,
         id,
+        ...(capabilityOpensPlace(key) && {
+          opening: {
+            requestId: id,
+            incarnation: (await client.call("places.get", {})).incarnation,
+          },
+        }),
         target: documentKey
           ? { kind: "document", key: documentKey, session }
           : target && "kind" in target
             ? target
             : target && { kind: "sdk-session", selection: target },
       });
-      const outcome = await createPeClient(base(), fetch).call("capabilities.act", { body });
+      const outcome = await client.call("capabilities.act", { body });
       if (outcome.kind === "refused")
         return { ...refuse(key, JSON.stringify({ refusal: outcome })), refusal: outcome };
       if (outcome.kind !== "executed") return { ok: true, key, result: outcome };

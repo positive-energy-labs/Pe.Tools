@@ -66,6 +66,7 @@ export function applyPlaceIntent(
   /** The published roster's document keys, one per open. */
   roster: readonly string[] = [],
   admittedRoutes?: AdmittedRoutes,
+  now = () => new Date().toISOString(),
 ): Applied | ShellActRefusal {
   const registered = (route: string) => admittedRoutes?.().find(({ key }) => key === route);
   const unchanged = (place: Place): Applied => ({ kind: "place-saved", place, places });
@@ -87,16 +88,13 @@ export function applyPlaceIntent(
     // An opener names only a document the roster holds: no other key is ever stored.
     const closed = act.document ? admit(roster, act.document) : undefined;
     if (closed) return closed;
-    const { id, route, document, work, at } = act;
-    if (act.beside && placePolicy(route) === "singleton") return refuse("singleton");
+    const { requestId: id, route, document, work } = act;
     const declaration = registered(route);
     const opener = { document, work, fields: act.fields ?? {} };
     const binding = placeBinding(route, opener, declaration);
-    const found = act.beside
-      ? undefined
-      : places.findLast(
-          (row) => row.route === route && placeBinding(route, row, declaration) === binding,
-        );
+    const found = places.findLast(
+      (row) => row.route === route && placeBinding(route, row, declaration) === binding,
+    );
     const retained =
       found?.document === document
         ? found.fields
@@ -109,14 +107,14 @@ export function applyPlaceIntent(
     // opener clears a rectangular Place's stored shape even though round itself takes no key.
     const checked = canonical(route, { ...opener, fields: { ...retained, ...opener.fields } });
     if (checked.kind === "refused") return checked;
-    if (!found) return added({ id, route, document, work, fields: checked.fields, at });
+    if (!found) return added({ id, route, document, work, fields: checked.fields, at: now() });
     if (
       found.document === document &&
       found.work === work &&
       sameFields(found.fields, checked.fields)
     )
       return unchanged(found);
-    return saved({ ...found, document, work, fields: checked.fields, at });
+    return saved({ ...found, document, work, fields: checked.fields, at: now() });
   }
 
   const index = places.findIndex(({ id }) => id === act.id);

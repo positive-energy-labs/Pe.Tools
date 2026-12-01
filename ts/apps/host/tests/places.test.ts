@@ -36,11 +36,10 @@ const places = [
 const open = {
   kind: "open-place",
   reads: {},
-  id: places[0]!.id,
+  requestId: places[0]!.id,
   route: "fans",
   document: null,
   work: null,
-  at: places[0]!.at,
 } as const;
 
 const current = {
@@ -92,8 +91,13 @@ test.each([
 
   writeFileSync(file.path, bytes);
   expect(read(file).kind).toBe("set-aside");
-  expect(shell.act(open).kind).toBe("place-saved");
-  expect(JSON.parse(readFileSync(file.path, "utf8"))).toEqual(current);
+  expect(shell.act({ ...open, incarnation: shell.read().Places.basis.incarnation }).kind).toBe(
+    "place-saved",
+  );
+  expect(JSON.parse(readFileSync(file.path, "utf8"))).toEqual({
+    ...current,
+    places: [{ ...places[0], at: expect.any(String) }],
+  });
 });
 
 test("a current Places file round-trips unchanged", () => {
@@ -194,7 +198,12 @@ test("an incomplete registry preserves a Place until its route registers", () =>
   ready = true;
   expect(shell.read().Places.outcome).toMatchObject({ value: { places: [later] } });
   expect(
-    shell.act({ ...open, route: later.route, id: "00000000-0000-4000-8000-000000000002" }),
+    shell.act({
+      ...open,
+      incarnation: shell.read().Places.basis.incarnation,
+      route: later.route,
+      requestId: "00000000-0000-4000-8000-000000000002",
+    }),
   ).toMatchObject({ kind: "place-saved", place: later });
 });
 
@@ -205,6 +214,23 @@ test("malformed incarnation JSON is replaced with the new incarnation", () => {
   writeFileSync(stamp, '{"incarnation":');
   const shell = openShellState(root);
   expect(JSON.parse(readFileSync(stamp, "utf8"))).toBe(shell.read().Places.basis.incarnation);
+});
+
+test("a read-only shell start stamp keeps the host available", () => {
+  const root = machine();
+  mkdirSync(root.state);
+  const stamp = join(root.state, "shell-incarnation.json");
+  writeFileSync(stamp, "14");
+  chmodSync(stamp, 0o444);
+  try {
+    const shell = openShellState(root);
+    const incarnation = shell.read().Places.basis.incarnation;
+    expect(incarnation).toBeGreaterThan(14);
+    if (process.platform === "win32") expect(readFileSync(stamp, "utf8")).toBe("14");
+    expect(shell.act({ ...open, incarnation }).kind).toBe("place-saved");
+  } finally {
+    chmodSync(stamp, 0o666);
+  }
 });
 
 test("the Register persists delivery and opening separately across host restarts", () => {
@@ -254,7 +280,7 @@ test("the Register persists delivery and opening separately across host restarts
 test("undecodable Places bytes are kept once", () => {
   const root = machine();
   const shell = openShellState(root);
-  shell.act(open);
+  shell.act({ ...open, incarnation: shell.read().Places.basis.incarnation });
   const file = placesKind.in(root).path;
   const bytes = Buffer.from('{"places":"broken"}');
   writeFileSync(file, bytes);

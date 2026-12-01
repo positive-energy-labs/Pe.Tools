@@ -66,6 +66,7 @@ type Options = {
   initial: Shared;
   persist: (state: Shared) => void;
   admittedRoutes?: AdmittedRoutes;
+  now?: () => string;
 };
 
 type MoveLineage = (
@@ -136,7 +137,7 @@ type Subscriber = {
   pending: ShellTransfer[];
 };
 
-export function createShellState({ incarnation, initial, persist, admittedRoutes }: Options) {
+export function createShellState({ incarnation, initial, persist, admittedRoutes, now }: Options) {
   let shared = immutable(initial);
   let sequence = 0;
   let applyingLineage = false;
@@ -275,19 +276,24 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
   >();
   function act(request: ShellAct) {
     if (request.kind === "open-place") {
-      if (request.incarnation !== undefined && request.incarnation !== incarnation)
-        return refuse("open-expired");
-      const previous = opened.get(request.id);
-      if (previous)
-        return isDeepStrictEqual(previous.request, request)
-          ? previous.result
-          : refuse("stale-basis");
+      if (request.incarnation !== incarnation) return refuse("open-expired");
+      const previous = opened.get(request.requestId);
+      if (previous) {
+        if (!isDeepStrictEqual(previous.request, request)) return refuse("stale-basis");
+        const result = previous.result;
+        if (
+          result.kind === "place-saved" &&
+          !shared.places.places.some(({ id }) => id === result.place.id)
+        )
+          return refuse("missing");
+        return result;
+      }
     }
     const before = bases;
     const result = apply(request);
     if (result.kind !== "held") {
       if (request.kind === "open-place")
-        opened.set(request.id, {
+        opened.set(request.requestId, {
           request: immutable(structuredClone(request)),
           result: immutable(result),
         });
@@ -339,6 +345,7 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
           shared.saveAs,
           inventory().map(({ key }) => key),
           admittedRoutes,
+          now,
         );
         if (result.kind === "refused") return result;
         const { places: rows, ...receipt } = result;

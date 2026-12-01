@@ -231,7 +231,7 @@ export function createShellKernel(options: {
     },
     async actPlace(act, signal) {
       // An open with a host incarnation can replay while the stream catches up.
-      if (!ready && !(act.kind === "open-place" && act.incarnation !== undefined))
+      if (!ready && act.kind !== "open-place")
         throw Error("Places are not available from the host yet.");
       const result = await options.sendPlace(act, signal);
       if (result.kind === "committed") throw Error("The host did not return a Places receipt.");

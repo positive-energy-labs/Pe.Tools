@@ -8,6 +8,7 @@ import { HostLogTarget, type HostOpResponse } from "@pe/host-contracts/operation
 import {
   capabilityKindSchema,
   capabilityActRequestSchema,
+  capabilityOpensPlace,
   doCapabilityKindOf,
   capabilityNeedsSchema,
   findCapabilities,
@@ -256,21 +257,25 @@ export class PeaCliCommands {
           return;
         }
         const doKey = doCapabilityKindOf(key) ? key : `op:${key}`;
+        const client = createPeClient(context.hostBaseUrl, contextFetch);
         const body = capabilityActRequestSchema.parse({
           key: doKey,
           input: request,
           mode: ctx.values.mode,
           id: context.actionId,
+          ...(capabilityOpensPlace(doKey) && {
+            opening: {
+              requestId: context.actionId ?? crypto.randomUUID(),
+              incarnation: (await client.call("places.get", {})).incarnation,
+            },
+          }),
           target: context.documentKey
             ? { kind: "document", key: context.documentKey, session: context.bridgeSessionId }
             : context.bridgeSessionId
               ? { kind: "session", session: context.bridgeSessionId }
               : undefined,
         });
-        const result = await createPeClient(context.hostBaseUrl, contextFetch).call(
-          "capabilities.act",
-          { body },
-        );
+        const result = await client.call("capabilities.act", { body });
         console.log(JSON.stringify(result, null, 2));
       },
     });

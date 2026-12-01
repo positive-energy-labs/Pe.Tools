@@ -37,6 +37,7 @@ const lineage = documentLineageEventSchema.parse({
 const owner = (persist = () => {}) =>
   createShellState({
     incarnation: 1,
+    now: () => tab.at,
     initial: {
       places: { places: [] },
       lineage: {},
@@ -61,8 +62,14 @@ const tab = {
   fields: {},
   at: "2026-11-23T14:16:46.957Z",
 };
-const open = (shell: ShellState, place: Place = tab) =>
-  shell.act({ kind: "open-place", reads: {}, ...place });
+const openRequest = (shell: ShellState, { id, at: _, ...place }: Place = tab) => ({
+  kind: "open-place" as const,
+  reads: {},
+  incarnation: shell.read().Places.basis.incarnation,
+  requestId: id,
+  ...place,
+});
+const open = (shell: ShellState, place: Place = tab) => shell.act(openRequest(shell, place));
 const patch = (on: DocumentKey | null, value: string) => ({
   kind: "patch-place" as const,
   reads: {},
@@ -555,7 +562,12 @@ test("the HTTP door rejects old list replacements and returns the opened Place",
   const put = placeEndpoint(shell);
   expect((await put({ places: [] })).status).toBe(400);
   const before = shell.read().Places.basis;
-  const response = await put({ kind: "open-place", reads: {}, ...tab });
+  const { incarnation, ...unstamped } = openRequest(shell);
+  expect((await put(unstamped)).status).toBe(400);
+  const expired = await put({ ...unstamped, incarnation: incarnation - 1 });
+  expect(await expired.json()).toEqual({ kind: "refused", reason: "open-expired" });
+  expect(places(shell).places).toEqual([]);
+  const response = await put(openRequest(shell));
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ kind: "place-saved", place: tab });
   expect(
@@ -577,8 +589,12 @@ test("the HTTP Place door validates fields before persisting opens and patches",
   const before = shell.read().Places.basis;
 
   const original = { ...tab, document: fromKey, fields: { mode: "top" } };
-  const open = { kind: "open-place", reads: {}, ...original };
-  const invalid = await put({ ...open, id: crypto.randomUUID(), fields: { facing: "settings" } });
+  const open = openRequest(shell, original);
+  const invalid = await put({
+    ...open,
+    requestId: crypto.randomUUID(),
+    fields: { facing: "settings" },
+  });
   expect(invalid.status).toBe(200);
   expect(await invalid.json()).toMatchObject({ kind: "refused", reason: "invalid-place-link" });
   expect(shell.read().Places.basis).toEqual(before);

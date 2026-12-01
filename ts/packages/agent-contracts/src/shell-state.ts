@@ -2,7 +2,7 @@ import { z } from "zod";
 import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
 import { registerRowSchema } from "./notice-feed.ts";
 import { navigationSnapshotSchema } from "./navigation.ts";
-import { jsonValue, placeSchema } from "./places.ts";
+import { jsonValue, placeSchema, THREAD_TABS_MAX } from "./places.ts";
 
 export const shellDomains = ["Machine", "Inventory", "Places", "Threads", "Work", "Runs"] as const;
 export type ShellDomain = (typeof shellDomains)[number];
@@ -30,6 +30,20 @@ export const shellWorkSchema = navigationSnapshotSchema.omit({ threads: true });
 const placeReads = z.strictObject({});
 const placeId = placeSchema.shape.id;
 const at = placeSchema.shape.at;
+export const placeOpenIdentitySchema = z.strictObject({
+  requestId: placeId,
+  incarnation: counter,
+});
+export type PlaceOpenIdentity = z.infer<typeof placeOpenIdentitySchema>;
+export const openPlaceActSchema = placeOpenIdentitySchema.extend({
+  kind: z.literal("open-place"),
+  reads: placeReads,
+  route: placeSchema.shape.route,
+  document: placeSchema.shape.document,
+  work: placeSchema.shape.work,
+  fields: placeSchema.shape.fields.optional(),
+});
+export type OpenPlaceAct = z.infer<typeof openPlaceActSchema>;
 /**
  * Place acts carry no row: each is the person's (or Pea's), made when they made it, and the host
  * applies it to the row as it stands (`PlaceStore.tla`). The row is the one store of a Place's
@@ -39,21 +53,10 @@ const placeActSchemas = [
   /**
    * An opener: a link with fields and no live Place (a paste, a bookmark, a Page's link, Pea's
    * open). The route's Place policy determines the binding and whether copies are allowed.
-   * The host updates named fields on the newest Place in that binding or enrolls one as `id`.
-   * The same id replays its receipt within the host incarnation. A named document must be open.
+   * The host updates named fields on the newest Place in that binding or enrolls one as `requestId`.
+   * Replays return the recorded outcome within the named host start. A named document must be open.
    */
-  z.strictObject({
-    kind: z.literal("open-place"),
-    reads: placeReads,
-    id: placeId,
-    beside: z.boolean().optional(),
-    incarnation: counter.optional(),
-    route: placeSchema.shape.route,
-    document: placeSchema.shape.document,
-    work: placeSchema.shape.work,
-    fields: placeSchema.shape.fields.optional(),
-    at,
-  }),
+  openPlaceActSchema,
   /** A copy of Place `id`'s row as the host holds it, as a new Place `copy`. */
   z.strictObject({
     kind: z.literal("duplicate-place"),
@@ -162,6 +165,21 @@ export const shellActResultSchema = z.discriminatedUnion("kind", [
 ]);
 export type ShellActResult = z.infer<typeof shellActResultSchema>;
 export type ShellActRefusal = Extract<ShellActResult, { kind: "refused" }>;
+const refusalText = {
+  "read-set": "The app needs a fresh reading. Try again.",
+  "stale-basis": "The tab list changed. Try again.",
+  "stale-revision": "This item changed. Refresh it and try again.",
+  "stale-fence": "That document was reopened. Select it again.",
+  closed: "That document is not open.",
+  ambiguous: "That document is open more than once. Choose which copy to use.",
+  missing: "This Place was closed.",
+  "place-limit": `This machine keeps ${THREAD_TABS_MAX} Places. Close one first.`,
+  singleton: "This tool can only have one Place open.",
+  "open-expired": "The host restarted before this tool opened.",
+  moved: "This Place moved to another document before your change was saved.",
+  "invalid-place-link": "This tool link contains values the tool cannot use.",
+} satisfies Record<ShellActRefusal["reason"], string>;
+export const shellRefusalText = (reason: ShellActRefusal["reason"]) => refusalText[reason];
 export const shellDispatchFenceSchema = z.strictObject({ reads, target: documentActTargetSchema });
 export type ShellDispatchFence = z.infer<typeof shellDispatchFenceSchema>;
 

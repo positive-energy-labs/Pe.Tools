@@ -5,6 +5,7 @@ import {
   documentKeyCodec,
   navigationSnapshotSchema,
   routeOf,
+  placePolicy,
   shellWorkSchema,
   type Place,
 } from "@pe/agent-contracts";
@@ -172,8 +173,7 @@ function useLineValue(compact: boolean) {
   const allTools = publicRoutes.entries().flatMap(({ manifest }) => {
     const route = routeOf(manifest.key);
     return route &&
-      route !== "chat" &&
-      route !== "home" &&
+      placePolicy(route) !== "none" &&
       manifest.directory?.listed !== false &&
       manifest.directory?.exposure === "Main"
       ? [{ route, name: manifest.name, needs: manifest.needs }]
@@ -328,8 +328,8 @@ function useLineValue(compact: boolean) {
           : {};
       return arrive(() =>
         page
-          ? nav?.open("page", { page: oneName(page) }, binding, false, source)
-          : nav?.open(route, undefined, binding, false, source),
+          ? nav?.open("page", { page: oneName(page) }, binding, source)
+          : nav?.open(route, undefined, binding, source),
       );
     },
   };

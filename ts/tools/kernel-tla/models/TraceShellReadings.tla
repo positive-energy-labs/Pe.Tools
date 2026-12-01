@@ -130,13 +130,10 @@ WithId(rows, id) ==
 
 PlaceMatches(input, result, old, after) ==
     LET rows == Places(old)
-        j == WithId(rows, input.id)
+        j == IF input.kind = "open-place" THEN 0 ELSE WithId(rows, input.id)
     IN IF input.kind = "close-place"
        THEN LET rest == SelectSeq(rows, LAMBDA row : row.id # input.id)
-                next == IF j = 0 \/ Len(rest) = 0 THEN JsonNull
-                        ELSE rest[IF j <= Len(rest) THEN j ELSE Len(rest)]
             IN /\ result.kind = "place-closed"
-               /\ result.next = next
                /\ Places(after) = rest
        ELSE /\ result.kind = "place-saved"
             /\ LET saved == result.place
@@ -144,7 +141,7 @@ PlaceMatches(input, result, old, after) ==
                IN /\ Places(after) = IF k = 0 THEN Append(rows, saved) ELSE [rows EXCEPT ![k] = saved]
                   /\ CASE input.kind = "open-place" ->
                             /\ saved.route = input.route
-                            /\ (k = 0 => /\ saved.id = input.id /\ saved.at = input.at
+                            /\ (k = 0 => /\ saved.id = input.requestId
                                          /\ saved.document = input.document /\ saved.work = input.work)
                             /\ (input.document # JsonNull => TargetRefusal(old, input.document, <<>>) = "")
                        [] input.kind = "duplicate-place" ->

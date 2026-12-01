@@ -435,12 +435,12 @@
 
   /** One act as this page (`/pages/<slug>/act`), waited until its receipt settles; answers the settled row. */
   const act = async (key, input, expectedDocument, mode, canOpen = () => true) => {
+    const id = crypto.randomUUID();
+    const opens = key.startsWith("page:") || (key.startsWith("route:") && key.endsWith(".open"));
+    const opening = opens ? { requestId: id, incarnation: RUNTIME.incarnation } : undefined;
     const outcome = await json(
       await sendAct(() =>
-        client.response(
-          "page.act",
-          doorInput({ key, input, expectedDocument, mode, id: crypto.randomUUID() }),
-        ),
+        client.response("page.act", doorInput({ key, input, expectedDocument, mode, id, opening })),
       ),
     );
     if (outcome.kind === "refused")

@@ -12,13 +12,14 @@ import {
   routeAt,
   routeOf,
   routeViewOpenedSchema,
-  THREAD_TABS_MAX,
+  shellRefusalText,
   windowKeys,
   nameOf,
   type Carry,
   type LinkPage,
   type Place,
   type PlaceAct,
+  type ShellActRefusal,
   type RouteFacing,
   type RouteKey,
   type RouteViewOpenIntent,
@@ -108,8 +109,7 @@ function PublishedPlaces() {
   ));
 }
 
-const PLACE_LIMIT = `This machine keeps ${THREAD_TABS_MAX} Places; close one first.`;
-const CLOSED = "This Place was closed.";
+const CLOSED = shellRefusalText("missing");
 const TIMED_OUT = "The app took too long to load your tabs.";
 type OpenReceipt = { id: string; revision: Basis };
 type OpenAct = Extract<PlaceAct, { kind: "open-place" }>;
@@ -155,7 +155,7 @@ const reached = (outcome: Outcome, at: Drawn) =>
 class Refused extends Error {
   constructor(
     message: string,
-    readonly code = "missing",
+    readonly code: ShellActRefusal["reason"] = "missing",
   ) {
     super(message);
   }
@@ -200,9 +200,8 @@ function holdsWork(row: Place, route: string, resumed: Resumed): boolean {
 
 /** The route a Place shows at `pathname`: any but Pea's own page. */
 const tabRouteAt = (pathname: string) => {
-  if (pathname === routeAddress("chat").path) return null;
   const route = publicRoutes.byAddress(pathname)?.manifest.key ?? routeAt(pathname);
-  return route === "chat" || route === "home" ? null : route;
+  return route && placePolicy(route) !== "none" ? route : null;
 };
 
 /** The Place an address shows: a window key, never one of a Place's fields. */
@@ -252,7 +251,7 @@ function useNavigationInput() {
       entry,
       message: error instanceof Error ? error.message : String(error),
       retry:
-        error instanceof PlaceTimeout
+        error instanceof PlaceTimeout || retry
           ? () => {
               setFailure(null);
               if (remote) peReadings.dirty({ kind: "shell" }, "subject");
@@ -365,20 +364,7 @@ function useNavigationInput() {
       signal,
     );
     if (result.kind === "refused")
-      throw new Refused(
-        result.reason === "invalid-place-link"
-          ? result.error
-          : result.reason === "place-limit"
-            ? PLACE_LIMIT
-            : result.reason === "missing"
-              ? CLOSED
-              : result.reason === "moved"
-                ? "This Place moved to another document before your change was saved, so it was not saved."
-                : result.reason === "closed"
-                  ? "That document is not open."
-                  : `Places update refused (${result.reason}).`,
-        result.reason,
-      );
+      throw new Refused(shellRefusalText(result.reason), result.reason);
     if (!floor.current || compareBasis(result.bases.Places, floor.current) > 0)
       floor.current = result.bases.Places;
     if (keyOf(router.state.location) === entryKey) setFailure(null);
@@ -397,26 +383,39 @@ function useNavigationInput() {
   const opened = async (
     route: string,
     opener: Opener,
-    beside = false,
     retry?: OpenRetry,
   ): Promise<{ row: Place | null; places: Basis }> => {
     if (retry && "revision" in retry) return readOpened(retry);
     const { document, work, fields } = opening(route, opener);
+    const stamp = () => stream().basis?.incarnation;
+    const incarnation = retry?.incarnation ?? stamp();
+    if (incarnation === undefined) throw new PlaceTimeout();
     const act: OpenAct = retry ?? {
       kind: "open-place",
       reads: {},
-      id: crypto.randomUUID(),
+      requestId: crypto.randomUUID(),
       route,
       document,
       work,
-      ...(beside && { beside }),
-      incarnation: stream().basis?.incarnation,
+      incarnation,
       ...(Object.keys(fields).length ? { fields } : {}),
-      at: now(),
     };
-    const result = await commit(act).catch((error: unknown) => {
-      if (error instanceof Refused) throw error;
-      throw new PlaceTimeout(act);
+    const send = (request: OpenAct) =>
+      commit(request).catch((error: unknown) => {
+        if (error instanceof Refused) throw error;
+        throw new PlaceTimeout(request);
+      });
+    const result = await send(act).catch(async (error: unknown) => {
+      if (!(error instanceof Refused) || error.code !== "open-expired") throw error;
+      // The Places stream may still carry the old host. Ask the host that just refused the open.
+      const signal = AbortSignal.timeout(READING_DEADLINE_MS);
+      const latest = await beforeDeadline(
+        peClient.call("places.get", {}, { signal }),
+        signal,
+      ).catch(() => {
+        throw new PlaceTimeout();
+      });
+      return send({ ...act, requestId: crypto.randomUUID(), incarnation: latest.incarnation });
     });
     if (result.kind !== "place-saved") throw Error("The host did not return an opened Place.");
     return readOpened({ id: result.place.id, revision: result.bases.Places });
@@ -519,7 +518,7 @@ function useNavigationInput() {
         route,
         new URLSearchParams([...query].filter(([name]) => !kept.has(name))),
       );
-      return (await opened(route, opener, false, retry)).row;
+      return (await opened(route, opener, retry)).row;
     }, !!retry)
       .then((row) => {
         if (entered.current !== key || keyOf(router.state.location) !== key) return;
@@ -820,12 +819,11 @@ function useNavigationInput() {
     targetRoute: R,
     page?: LinkPage<R>,
     explicit?: Pick<Carry, "target" | "work">,
-    beside = false,
     source: Source = "typed",
     retry?: OpenRetry,
   ): Promise<Landing> => {
-    if (targetRoute === "chat") {
-      const message = `This route has no saved Place contract: ${targetRoute}`;
+    if (placePolicy(targetRoute) === "none") {
+      const message = "This screen opens outside the tool tabs.";
       fail(message);
       return { kind: "stayed", reason: "refused", message };
     }
@@ -840,18 +838,28 @@ function useNavigationInput() {
           targetRoute,
           new URL(at.link(page, binding, { explicit: true }), "http://tab.invalid").searchParams,
         );
-        const { row, places } = await opened(targetRoute, opener, beside, retry);
+        const { row, places } = await opened(targetRoute, opener, retry);
         if (!row) throw new Refused(CLOSED);
         return { landing: navigate(row, { places, source }).landing };
       }, !!retry);
       return await landing;
     } catch (error) {
       receipt(source, targetRoute, "none", null, refusalOf(error));
-      if (error instanceof PlaceTimeout) {
+      if (error instanceof PlaceTimeout || error instanceof Refused) {
         fail(error, entryKey, () => {
-          void open(targetRoute, page, explicit, beside, source, error.retry);
+          void open(
+            targetRoute,
+            page,
+            explicit,
+            source,
+            error instanceof PlaceTimeout ? error.retry : undefined,
+          );
         });
-        return { kind: "stayed", reason: "failed", message: error.message };
+        return {
+          kind: "stayed",
+          reason: error instanceof Refused ? "refused" : "failed",
+          message: error.message,
+        };
       }
       return stayed(error);
     }

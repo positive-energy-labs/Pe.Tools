@@ -41,9 +41,17 @@ test("a second client on the host stream sees a Place added by the first", async
   const stops = [a.start(), b.start()];
   try {
     await waitFor(() => expect(a.read().ready && b.read().ready).toBe(true));
-    await a.root.actPlace({ kind: "open-place", reads: {}, ...tab });
-    await waitFor(() => expect(b.read().places).toEqual([tab]));
-    expect(host.read()).toEqual([tab]);
+    const { id, at: _, ...place } = tab;
+    const result = await a.root.actPlace({
+      kind: "open-place",
+      reads: {},
+      requestId: id,
+      incarnation: 1,
+      ...place,
+    });
+    expect(result.kind).toBe("place-saved");
+    await waitFor(() => expect(b.read().places).toEqual(host.read()));
+    expect(host.read()).toEqual([{ ...tab, at: expect.any(String) }]);
   } finally {
     stops.forEach((stop) => stop());
   }

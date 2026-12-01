@@ -428,6 +428,7 @@ const builtinTables = new Map<RouteKey, PlaceFieldTable>();
 export function placeFieldsOf(route: string, registered?: RegisteredPlace): PlaceFieldTable | null {
   const builtin = routeOf(route);
   if (!builtin) return registered?.place ?? null;
+  if (placePolicy(builtin) === "none") return null;
   let table = builtinTables.get(builtin);
   if (!table) {
     const fields: Fields = { ...threadListFields, ...routeAddresses[builtin].fields };
@@ -577,7 +578,7 @@ export function placeBinding(
 ): string {
   const policy = placePolicy(route);
   if (policy === "singleton") return route;
-  const subject = policy?.subject;
+  const subject = typeof policy === "object" ? policy.subject : undefined;
   return JSON.stringify([
     route,
     place.document,

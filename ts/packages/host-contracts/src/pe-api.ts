@@ -131,7 +131,8 @@ export function route<const P extends string, B extends z.ZodType, O extends z.Z
 export type PeApiSchemas = Record<
   | "agentSettingsActSchema"
   | "agentSettingsSnapshotSchema"
-  | "placesFileSchema"
+  | "placesReadingSchema"
+  | "placeOpenIdentitySchema"
   | "shellActSchema"
   | "shellActResultSchema"
   | "pluginStatusSchema"
@@ -251,7 +252,7 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "GET",
       "/pe/places",
       none,
-      schemas.placesFileSchema as S["placesFileSchema"],
+      schemas.placesReadingSchema as S["placesReadingSchema"],
       "read",
       "pe",
       "read",
@@ -816,6 +817,7 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
         input: z.unknown().optional(),
         mode: z.enum(["safe", "full"]).optional(),
         id: z.uuid().optional(),
+        opening: schema("placeOpenIdentitySchema").optional(),
         expectedDocument: (
           schemas.documentActTargetSchema as S["documentActTargetSchema"]
         ).optional(),

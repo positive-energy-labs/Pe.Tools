@@ -10,7 +10,10 @@ type EntryToken = Readonly<{
   id: string;
   claimed: true;
 }>;
-type EntryState = HistoryLocation["state"] & { peRouterEntry?: EntryToken };
+type EntryState = HistoryLocation["state"] & {
+  peRouterEntry?: EntryToken;
+  peHistoryBranch?: string;
+};
 type EntryEvent = Readonly<{
   kind: "reach" | "PUSH" | "REPLACE" | "BACK" | "FORWARD" | "GO" | "reject";
   href: string;
@@ -25,7 +28,12 @@ type PlaceHistory = {
 
 const placeHistories = new WeakMap<
   RouterHistory,
-  { places?: PlaceHistory; backFromClosed(): boolean; recoverClosedEntry(): boolean }
+  {
+    places?: PlaceHistory;
+    backFromClosed(): boolean;
+    recoverClosedEntry(): boolean;
+    canGoForward(): boolean;
+  }
 >();
 
 export function watchPlaceHistory(history: RouterHistory, places: PlaceHistory) {
@@ -41,6 +49,8 @@ export const backFromClosedPlace = (history: RouterHistory) =>
   placeHistories.get(history)?.backFromClosed() ?? false;
 export const recoverClosedEntry = (history: RouterHistory) =>
   placeHistories.get(history)?.recoverClosedEntry() ?? false;
+export const canGoForward = (history: RouterHistory) =>
+  placeHistories.get(history)?.canGoForward() ?? false;
 
 const placeIn = (url: URL) => url.searchParams.get("place");
 
@@ -89,9 +99,12 @@ export function createRouterEntryHistory(
   Object.assign(current.state, { ...previousState, ...current.state });
   const nativeIndex = () => win.navigation?.currentEntry?.index;
   current.state.__TSR_index = previousState?.__TSR_index ?? nativeIndex() ?? 0;
+  const branch = previousState?.peHistoryBranch ?? mint().id;
+  const storageKey = `pe.history.${branch}`;
   const nativeState = (location: HistoryLocation, token = routerEntryToken(location.state)) => ({
     ...location.state,
     peRouterEntry: token,
+    ...(!win.navigation && { peHistoryBranch: branch }),
   });
   native.replaceState(nativeState(current, claim(current)), "");
 
@@ -101,14 +114,41 @@ export function createRouterEntryHistory(
   let rollback: { index: number; type: NonNullable<EntryEvent["rejectedTraversal"]> } | undefined;
   let popGeneration = 0;
   const index = () => current.state.__TSR_index;
-  // The browser owns the history. Remember observed entries only on browsers without the
-  // Navigation API, where inactive entries' URLs cannot otherwise be read.
-  const observed = new Map([[index(), current.href]]);
+  // On older engines the browser cannot expose inactive URLs. Keep this app branch's observed
+  // entries in the tab's session storage so reloading a known entry keeps its forward visits.
+  const observed = new Map<number, string>();
+  let reachedFrom: number | undefined;
+  if (!win.navigation) {
+    try {
+      const saved: { entries: [number, string][]; active: number } = JSON.parse(
+        win.sessionStorage.getItem(storageKey) ?? '{"entries":[]}',
+      );
+      for (const [index, href] of saved.entries) {
+        if (Number.isSafeInteger(index) && typeof href === "string") observed.set(index, href);
+      }
+      const load = win.performance?.getEntriesByType("navigation")[0] as
+        | PerformanceNavigationTiming
+        | undefined;
+      if (load?.type === "back_forward" && Number.isSafeInteger(saved.active))
+        reachedFrom = saved.active;
+    } catch {
+      observed.clear();
+    }
+  }
   const remember = (push = false) => {
     if (win.navigation) return;
     if (push) for (const at of observed.keys()) if (at >= index()) observed.delete(at);
     observed.set(index(), current.href);
+    try {
+      win.sessionStorage.setItem(
+        storageKey,
+        JSON.stringify({ entries: [...observed], active: index() }),
+      );
+    } catch {
+      // Storage can be disabled. This document still knows its own visits.
+    }
   };
+  remember();
   const entries = (here: number) => {
     const navigation = win.navigation;
     const browserIndex = navigation?.currentEntry?.index;
@@ -174,7 +214,6 @@ export function createRouterEntryHistory(
   };
   const step = (direction: number, skip: boolean) => {
     const known = entries(index());
-    if (!win.navigation) return move(direction, skip);
     const destination = nextLive(index() + direction, direction, known);
     if (destination !== undefined) move(destination - index(), skip);
     // Navigation API entries stop at the origin boundary. The browser can still leave it.
@@ -202,6 +241,7 @@ export function createRouterEntryHistory(
   });
   const owner = {
     places: undefined as PlaceHistory | undefined,
+    canGoForward: () => win.navigation?.canGoForward ?? observed.has(index() + 1),
     backFromClosed() {
       // Closing a tool keeps the current conversation just as selecting a tool does.
       const thread = threadIn(current.href);
@@ -212,6 +252,18 @@ export function createRouterEntryHistory(
     },
     recoverClosedEntry(): boolean {
       const navigation = win.navigation;
+      if (!navigation && reachedFrom !== undefined && reachedFrom !== index()) {
+        const origin = reachedFrom;
+        reachedFrom = undefined;
+        const direction = Math.sign(index() - origin);
+        const known = entries(index());
+        const target =
+          nextLive(index() + direction, direction, known) ??
+          (known.has(origin) && available(known.get(origin)!) ? origin : undefined);
+        if (target === undefined) return false;
+        move(target - index(), true);
+        return true;
+      }
       const activation = navigation?.activation;
       const from = navigation?.entries().find(({ key }) => key === activation?.from?.key);
       const here = nativeIndex();

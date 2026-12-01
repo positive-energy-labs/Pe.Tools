@@ -3,7 +3,11 @@ import { dirname, join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { readingKey } from "@pe/agent-contracts";
 import { connect, CTRL, type Page } from "./cdp.ts";
-import { unknownField, withdrawn } from "../journey-fixtures/places.fixture.ts";
+import {
+  priorPlacesIncarnation,
+  unknownField,
+  withdrawn,
+} from "../journey-fixtures/places.fixture.ts";
 
 const chooser = '[role="listbox"][aria-label="Places and tools"]';
 async function start(p: Page) {
@@ -185,7 +189,7 @@ test("a committed open times out when Places updates stall and retries the same 
         const act = init?.method === "PUT" && new URL(input, location.href).pathname === "/pe/places"
           ? JSON.parse(init.body) : null;
         if (act?.kind === "open-place" && act.fields?.lane === "held-place-stream-fixture")
-          window.openRequests.push(act.id);
+          window.openRequests.push(act.requestId);
         const response = await nativeFetch(input, init);
         if (act?.kind === "open-place" && act.fields?.lane === "held-place-stream-fixture"
           && window.openRequests.length === 1) return new Promise(() => {});
@@ -286,6 +290,174 @@ test("installed window Forward skips a closed Place after reload", async () => {
     await p.dump(evidence, "installed-forward-failure");
     throw error;
   } finally {
+    await p.close();
+  }
+});
+
+test("Forward without the Navigation API skips a closed Place after reload", async () => {
+  const p = await connect();
+  const evidence = dirname(process.env.E2E_RESULT_PATH!);
+  const instrument = await p.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: 'Object.defineProperty(window, "navigation", { value: undefined });',
+  });
+  try {
+    await start(p);
+    expect(await p.read("typeof window.navigation")).toBe("undefined");
+    const a = await address(p, "/settings");
+    const b = await address(p, "/pods");
+    const c = await address(p, "/ops");
+    await p.clickAt(`[data-desk-layer][data-shown] [data-place="${b}"] [data-place-x] button`);
+    await p.until(async () => {
+      const ids = (await savedRows()).map(({ id }) => id);
+      return !ids.includes(b) && ids.includes(a) && ids.includes(c);
+    }, "only Pods closed");
+    await history(p, -1);
+    await at(p, a);
+    const time = await p.read<number>("performance.timeOrigin");
+    await p.send("Page.reload", { ignoreCache: true });
+    await p.until(
+      () => p.evaluate((before) => before !== performance.timeOrigin, time),
+      "the browser reloaded",
+    );
+    await p.until(
+      () => p.has(/^Tool: Settings; choose a Place$/),
+      "Settings returned after reload",
+    );
+    expect(await p.read("typeof window.navigation")).toBe("undefined");
+    await history(p, 1);
+    await at(p, c);
+    await p.dump(evidence, "forward-without-navigation");
+    await writeFile(
+      process.env.E2E_RESULT_PATH!,
+      JSON.stringify({ result: "PROVEN_BROWSER_SOURCE" }),
+    );
+  } catch (error) {
+    await p.dump(evidence, "forward-without-navigation-failure");
+    throw error;
+  } finally {
+    await p.send("Page.removeScriptToEvaluateOnNewDocument", instrument);
+    await p.close();
+  }
+});
+
+test("Back and Forward show the retargeted Settings tab", async () => {
+  const p = await connect();
+  const evidence = dirname(process.env.E2E_RESULT_PATH!);
+  try {
+    await start(p);
+    const settings = await address(p, "/settings?section=pea");
+    const ops = await address(p, "/ops");
+    expect(await address(p, "/settings?section=update")).toBe(settings);
+    const updateIsOpen = () =>
+      p.evaluate(() =>
+        [...document.querySelectorAll('[aria-label="settings"] [aria-expanded="true"]')].some(
+          (button) => button.textContent?.trim().startsWith("Update"),
+        ),
+      );
+    await p.until(updateIsOpen, "Settings shows Update");
+    await history(p, -1);
+    await at(p, ops);
+    await history(p, -1);
+    await at(p, settings);
+    await p.until(updateIsOpen, "Back to Settings still shows Update");
+    await history(p, 1);
+    await at(p, ops);
+    await history(p, 1);
+    await at(p, settings);
+    await p.until(updateIsOpen, "Forward to Settings still shows Update");
+    expect((await savedRows()).filter(({ route }) => route === "settings")).toMatchObject([
+      { id: settings, fields: { section: "update" } },
+    ]);
+    await p.dump(evidence, "settings-retargeted-history");
+    await writeFile(
+      process.env.E2E_RESULT_PATH!,
+      JSON.stringify({ result: "PROVEN_BROWSER_SOURCE" }),
+    );
+  } catch (error) {
+    await p.dump(evidence, "settings-retargeted-history-failure");
+    throw error;
+  } finally {
+    await p.close();
+  }
+});
+
+test("an expired browser open renews once without showing a refusal", async () => {
+  const p = await connect();
+  const evidence = dirname(process.env.E2E_RESULT_PATH!);
+  const instrument = await p.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `{
+      window.openAttempts = [];
+      window.expireCount = 1;
+      window.openFailuresDrawn = [];
+      new MutationObserver(() => {
+        const text = document.body?.innerText ?? "";
+        if (text.includes("This tool didn’t open") || text.includes("This tool didn't open")
+          || text.includes("open-expired") || text.includes("The host restarted before this tool opened"))
+          window.openFailuresDrawn.push(text);
+      }).observe(document, { childList: true, subtree: true, characterData: true });
+      const nativeFetch = fetch;
+      window.fetch = async (input, init) => {
+        const act = init?.method === "PUT" && new URL(input, location.href).pathname === "/pe/places"
+          ? JSON.parse(init.body) : null;
+        if (act?.kind !== "open-place") return nativeFetch(input, init);
+        if (window.expireCount > 0) {
+          window.expireCount--;
+          act.incarnation = ${priorPlacesIncarnation};
+        }
+        const response = await nativeFetch(input, { ...init, body: JSON.stringify(act) });
+        const answer = await response.clone().json();
+        window.openAttempts.push({ requestId: act.requestId, incarnation: act.incarnation, kind: answer.kind, reason: answer.reason });
+        return response;
+      };
+    }`,
+  });
+  try {
+    await start(p);
+    const settings = await address(p, "/settings?section=update");
+    const attempts = await p.read<
+      {
+        requestId: string;
+        incarnation: number;
+        kind: string;
+        reason?: string;
+      }[]
+    >("window.openAttempts");
+    expect(attempts).toHaveLength(2);
+    expect(attempts[0]).toMatchObject({
+      incarnation: priorPlacesIncarnation,
+      kind: "refused",
+      reason: "open-expired",
+    });
+    expect(attempts[1]).toMatchObject({ kind: "place-saved" });
+    expect(attempts[1]!.incarnation).toBeGreaterThan(priorPlacesIncarnation);
+    expect(attempts[1]!.requestId).not.toBe(attempts[0]!.requestId);
+    expect(await p.read("window.openFailuresDrawn")).toEqual([]);
+    expect((await savedRows()).filter(({ route }) => route === "settings")).toMatchObject([
+      { id: settings },
+    ]);
+    await p.dump(evidence, "expired-open-renewed");
+
+    await p.send("Runtime.evaluate", { expression: "window.expireCount = 2" });
+    await find(p, "/ops");
+    await p.until(() => p.has(/^Try again$/), "a second refusal ends with Try again");
+    expect(await p.text()).toContain("The host restarted before this tool opened.");
+    expect(await p.text()).not.toContain("open-expired");
+    expect(await p.read("window.openAttempts.length")).toBe(4);
+    await p.dump(evidence, "expired-open-twice");
+    await p.click(/^Try again$/);
+    await p.until(
+      async () => new URL(await p.url()).pathname === "/ops" && (await place(p)),
+      "Try again opens Ops",
+    );
+    await writeFile(
+      process.env.E2E_RESULT_PATH!,
+      JSON.stringify({ result: "PROVEN_BROWSER_SOURCE" }),
+    );
+  } catch (error) {
+    await p.dump(evidence, "expired-open-failure");
+    throw error;
+  } finally {
+    await p.send("Page.removeScriptToEvaluateOnNewDocument", instrument);
     await p.close();
   }
 });

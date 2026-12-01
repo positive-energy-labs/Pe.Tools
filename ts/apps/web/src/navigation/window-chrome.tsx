@@ -18,6 +18,7 @@ import { startFeedback } from "#/components/feedback-picker";
 import { admittedDestination, locationLabel, shellButtons } from "#/navigation/model";
 import { useDestination, useNavigation } from "#/navigation/state";
 import { useSurfaceHost } from "#/navigation/surface-host";
+import { canGoForward } from "#/shell/router-entry-history";
 
 type LaunchWindow = Window & {
   launchQueue?: { setConsumer(consumer: (params: { targetURL?: string }) => void): void };
@@ -83,20 +84,8 @@ export function WindowHistory() {
   const host = useSurfaceHost();
   const router = useRouter();
   const canGoBack = useCanGoBack();
-  const index = useRouterState({ select: (state) => state.location.state.__TSR_index });
-  const [furthest, setFurthest] = useState(index);
-  const canGoForward =
-    typeof window !== "undefined" && window.navigation
-      ? window.navigation.canGoForward
-      : index < furthest;
-  useEffect(
-    () =>
-      router.history.subscribe(({ action, location }) => {
-        const next = location.state.__TSR_index;
-        setFurthest((prior) => (action.type === "PUSH" ? next : Math.max(prior, next)));
-      }),
-    [router],
-  );
+  useRouterState({ select: (state) => state.location.state.__TSR_index });
+  const hasForward = canGoForward(router.history);
   if (host.shell.history !== "window") return null;
   return (
     <span data-line-history="">
@@ -116,7 +105,7 @@ export function WindowHistory() {
         label="Forward"
         icon={ArrowRight}
         refusal={
-          (host.native ? host.nativeHistory?.canGoForward : canGoForward)
+          (host.native ? host.nativeHistory?.canGoForward : hasForward)
             ? undefined
             : "No forward entry has been observed in this window"
         }
