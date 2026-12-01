@@ -14,6 +14,7 @@ internal interface IRibbonStripPresentation : INotifyPropertyChanged {
     nint FrameHandle { get; }
     void OpenInPane(Func<bool> canInvoke);
     void OpenSettings(Button gear);
+    void FlyoutPresentationChanged(bool shown);
 }
 
 // The AdWindows flyout is a per-pixel WPF popup. Its Page affordance must participate in the popup's WPF
@@ -42,6 +43,7 @@ internal sealed class RibbonStripPresenter : ContentControl {
         var source = PresentationSource.FromVisual(this) as HwndSource;
         var strip = source is null ? null : this.DataContext as IRibbonStripPresentation;
         if (this._strip != strip) {
+            this.LeaveFlyout();
             if (this._strip is not null) this._strip.PropertyChanged -= this.OnStripChanged;
             this._strip = strip;
             if (strip is not null) strip.PropertyChanged += this.OnStripChanged;
@@ -69,12 +71,13 @@ internal sealed class RibbonStripPresenter : ContentControl {
             };
             this.ContentTemplate = null;
             this.Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { gear, button } };
+            strip.FlyoutPresentationChanged(true);
             const uint objectStateChange = 0x800A;
             this._stateHook = SetWinEventHook(objectStateChange, objectStateChange, 0, this._onStateChanged,
                 (uint)Environment.ProcessId, 0, 0);
             this.UpdateEnabled();
         } else {
-            this.StopWatching();
+            this.LeaveFlyout();
             this.ContentTemplate = (DataTemplate)this.FindResource(FrameTemplateKey);
             this.Content = strip;
         }
@@ -98,6 +101,13 @@ internal sealed class RibbonStripPresenter : ContentControl {
         if (this._stateHook == 0) return;
         _ = UnhookWinEvent(this._stateHook);
         this._stateHook = 0;
+    }
+
+    private void LeaveFlyout() {
+        this.StopWatching();
+        if (this.Content is not StackPanel) return;
+        this.Content = null;
+        this._strip?.FlyoutPresentationChanged(false);
     }
 
     private delegate void WinEventProc(nint hook, uint kind, nint window, int objectId, int childId, uint thread, uint time);

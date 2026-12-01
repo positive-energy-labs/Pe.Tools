@@ -34,16 +34,20 @@ internal sealed class ToolbarFocusRequest(Uri destination) {
     private readonly TaskCompletionSource<bool> _readiness = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal Uri Destination { get; } = destination;
     internal Task<bool> Ready => this._readiness.Task;
+    internal bool IsCancelled { get; private set; }
 
     internal static bool CanRestoreDrawing(bool foreground, nint webView, nint focused, Func<nint, nint, bool> isChild) =>
         foreground && webView != 0 && (focused == webView || isChild(webView, focused));
 
-    internal void Observe(Uri? current, bool available, bool ready) {
-        if (!available || !ToolbarPageNavigation.MatchesDestination(current, this.Destination))
+    internal void Observe(Uri? current, bool available, bool ready, bool inFlyout = false) {
+        if (inFlyout || !available || !ToolbarPageNavigation.MatchesDestination(current, this.Destination))
             this.Cancel();
         else if (ready)
             this._readiness.TrySetResult(true);
     }
 
-    internal void Cancel() => this._readiness.TrySetResult(false);
+    internal void Cancel() {
+        this.IsCancelled = true;
+        this._readiness.TrySetResult(false);
+    }
 }

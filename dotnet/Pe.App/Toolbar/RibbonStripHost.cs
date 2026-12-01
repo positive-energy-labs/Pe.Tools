@@ -30,6 +30,7 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
     private Uri? _destination;
     private ToolbarPageView? _page;
     private ToolbarFocusRequest? _focus;
+    private int _flyoutPresentations;
     private StripOverlay? _overlay;
     private readonly StripOverlay.LatestExtent _extent;
     private bool _removed;
@@ -96,7 +97,7 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
     internal Task<bool> FocusPageAsync(UIApplication app, CapabilityTarget target, nint revitWindow) {
         this._owner.Dispatcher.VerifyAccess();
         var ct = this._owner.BeginFocus();
-        if (this._destination is not { } destination || !StripPageFocus.IsForeground(revitWindow))
+        if (this._flyoutPresentations != 0 || this._destination is not { } destination || !StripPageFocus.IsForeground(revitWindow))
             return Task.FromResult(false);
         var origin = StripPageFocus.CaptureOrigin();
         return this._owner.Dispatcher.InvokeAsync<Task<bool>>(
@@ -105,7 +106,7 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
 
     private async Task<bool> FocusWhenReadyAsync(UIApplication app, CapabilityTarget target, Uri destination,
         nint revitWindow, nint origin, CancellationToken ct) {
-        if (!this._owner.IsContentTarget(target) || this._tab is not { } tab ||
+        if (this._flyoutPresentations != 0 || !this._owner.IsContentTarget(target) || this._tab is not { } tab ||
             !ToolbarPageNavigation.MatchesDestination(this._destination, destination) || !this._panel.IsVisible ||
             ct.IsCancellationRequested || !StripPageFocus.IsForeground(revitWindow) ||
             origin != StripPageFocus.CaptureOrigin()) return false;
@@ -117,7 +118,7 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
             this.ObserveFocusReadiness();
             if (!await focus.Ready.WaitAsync(ct)) return false;
             var current = await PaletteThreading.RunRevitAsync(() => CapabilityTarget.Capture(app), ct);
-            if (ct.IsCancellationRequested || current != target || !this._owner.IsContentTarget(target) ||
+            if (focus.IsCancelled || ct.IsCancellationRequested || current != target || !this._owner.IsContentTarget(target) ||
                 !StripPageFocus.IsForeground(revitWindow) || origin != StripPageFocus.CaptureOrigin() ||
                 this._tab is not { IsActive: true } || !this._panel.IsVisible ||
                 !ToolbarPageNavigation.MatchesDestination(this._destination, destination) ||
@@ -135,7 +136,7 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
         if (this._focus is not { } focus) return;
         focus.Observe(this._destination, this._panel.IsVisible,
             this._overlay is { CanInteract: true } && this._page is { IsVisible: true } page &&
-            page.IsReadyFor(focus.Destination));
+            page.IsReadyFor(focus.Destination), this._flyoutPresentations != 0);
     }
 
     private void OnNavigationSettled(bool ready) {
@@ -273,6 +274,11 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
     }
 
     void IRibbonStripPresentation.OpenSettings(Button gear) => this._openSettings?.Invoke(gear);
+
+    void IRibbonStripPresentation.FlyoutPresentationChanged(bool shown) {
+        this._flyoutPresentations += shown ? 1 : -1;
+        if (shown) this.ObserveFocusReadiness();
+    }
 
     private async Task OpenPaneAsync(Uri destination, Func<bool> isCurrent) {
         if (this._owner.Opening is not { } opening) return;
