@@ -1,6 +1,8 @@
 import { Effect, Exit, Fiber, Layer, Queue, Scope } from "effect";
 import { expect } from "vite-plus/test";
 import type { BridgeFrame } from "@pe/host-contracts/contracts";
+import { RevitBridge, type HostBridgeEvent } from "@pe/host-internal/bridge";
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { RevitBridgeLive, RevitProcessAlive } from "../src/bridge.ts";
 import { connectTestBridge } from "./bridge-fixture.ts";
 import { captureLogs, effectTest } from "./effect-test.ts";
@@ -92,3 +94,47 @@ effectTest("a reconnect after a drop never resets or reuses the bridge epoch", (
     expect(epochs).toEqual([1, 2]);
   }).pipe(Effect.provide(logs.layer));
 });
+
+for (const changed of [false, true]) {
+  effectTest(
+    changed
+      ? "a replacement registration publishes closed and opened document lifetimes"
+      : "an unchanged replacement roster emits only connected and leaves Page admission alone",
+    () =>
+      Effect.gen(function* () {
+        const bridge = yield* RevitBridge;
+        const events: HostBridgeEvent[] = [];
+        yield* Effect.acquireRelease(
+          Effect.sync(() => bridge.subscribe((event) => events.push(event))),
+          (release) => Effect.sync(release),
+        );
+        const first = yield* connectTestBridge();
+        const [closed, kept] = first.openDocuments;
+        const opened = { ...closed!, key: fixtureDocumentKey("new-opening") };
+        const replacement = yield* connectTestBridge(
+          42,
+          {},
+          {
+            openDocuments: changed ? [kept!, opened] : [kept!, closed!],
+          },
+        );
+        expect(replacement.target.session).toBe(first.target.session);
+        yield* turns();
+        expect(events.map(({ kind }) => kind)).toEqual(
+          changed ? ["connected", "connected", "state-sync"] : ["connected", "connected"],
+        );
+        if (changed) {
+          expect(events[2]).toMatchObject({
+            sessionId: first.target.session,
+            documents: [kept!.key, opened.key],
+            closedDocuments: [closed!.key],
+            openedDocuments: [opened.key],
+          });
+        }
+      }).pipe(
+        Effect.provide(
+          RevitBridgeLive.pipe(Layer.provide(Layer.succeed(RevitProcessAlive, () => true))),
+        ),
+      ),
+  );
+}
