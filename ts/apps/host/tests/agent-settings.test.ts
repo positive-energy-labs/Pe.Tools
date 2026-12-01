@@ -1,5 +1,5 @@
 import { fixtureLanes } from "./fixtures/t3-engine/provider.ts";
-import { Deferred, Effect, Fiber, Layer } from "effect";
+import { Cause, Deferred, Effect, Fiber, Layer } from "effect";
 import { HttpRouter } from "effect/http";
 import { TestClock } from "effect/testing";
 import { expect, test, vi } from "vite-plus/test";
@@ -10,7 +10,7 @@ import { addPeHttpRoutes, peApiErrorsLayer } from "../src/pe-routes.ts";
 import { httpProblems } from "../src/http-problems.ts";
 import { requestIdentityLayer } from "../src/request-identity.ts";
 import { contextHeaders } from "./callers.ts";
-import { effectTest, settle } from "./effect-test.ts";
+import { captureLogs, effectTest, settle } from "./effect-test.ts";
 
 const lanes = () => fixtureLanes;
 const codexLane = fixtureLanes[0].lane.id;
@@ -22,6 +22,31 @@ const baseRuntime = {
   installation: () => Effect.succeed(undefined),
   signIn: () => Effect.succeed(undefined),
 } satisfies ProviderRuntime;
+
+effectTest("settings diagnostics keep credentials out of thrown failures and logs", () => {
+  const marker = ["settings", "diagnostic", "credential", "canary"].join("-");
+  const logs = captureLogs();
+  return Effect.gen(function* () {
+    const engineDefect = () => Effect.die(new Error(marker));
+    const settings = () => Effect.succeed({ providerInstances: {} });
+    const door = yield* makeAgentSettingsDoor(
+      { getSettings: settings, updateSettings: settings },
+      () => ({ ...baseRuntime, list: engineDefect, act: engineDefect }),
+    );
+    const exits = yield* Effect.all([
+      Effect.exit(door.read()),
+      Effect.exit(door.act({ kind: "check-again", instanceId: codexLane })),
+    ]);
+    for (const exit of exits) {
+      expect(exit._tag).toBe("Failure");
+      if (exit._tag === "Failure") {
+        expect(Cause.pretty(exit.cause).includes(marker)).toBe(false);
+        expect(Cause.pretty(exit.cause)).toContain("AgentSettingsUnavailable");
+      }
+    }
+    expect(JSON.stringify(logs.lines).includes(marker)).toBe(false);
+  }).pipe(Effect.provide(logs.layer));
+});
 
 effectTest("reads gateway model auth per row and refreshes the cached reading", () =>
   Effect.gen(function* () {

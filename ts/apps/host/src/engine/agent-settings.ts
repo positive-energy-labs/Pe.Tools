@@ -168,185 +168,190 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
     }),
   });
 
-  const read = Effect.fn("AgentSettingsDoor.read")(function* () {
-    const current = yield* settings;
-    const snapshot = project(current);
-    const port = runtime?.();
-    if (!port) return snapshot;
-    const { sentence, redact } = port.diagnostics ?? engineDiagnostics;
-    const gateway = yield* (
-      port.inference?.gateway().pipe(Effect.mapError(settingsFailure("read"))) ??
-        Effect.succeed(undefined)
-    );
-    const configuredGateway =
-      gateway?.override === "direct" ? "" : gateway?.override || gateway?.firm;
-    const [providers, gatewayReading] = yield* Effect.all(
-      [
-        port.list().pipe(Effect.mapError(settingsFailure("read"))),
-        configuredGateway ? gatewayModels(configuredGateway) : Effect.succeed(undefined),
-      ],
-      { concurrency: 2 },
-    );
-    const projected = yield* Effect.forEach(
-      port.lanes?.() ?? [],
-      ({ instanceId: id, setupInstanceId: setupId, lane, route, missingKey }) =>
-        Effect.gen(function* () {
-          const driver = lane.engine === "codex" ? "codex" : "claudeAgent";
-          const directStatus = providers.find((row) => row.instanceId === setupId);
-          const actual = providers.find((row) => row.instanceId === id);
-          const installed = directStatus?.installed || actual?.installed;
-          const saved = Object.hasOwn(current.providerInstances, id)
-            ? current.providerInstances[id]
-            : undefined;
-          const definition = spec.drivers.find((row) => row.driver === driver);
-          const label = definition?.label ?? driver;
-          const enabled = saved?.enabled ?? actual?.enabled ?? false;
-          const nativeClaude = port.nativeClaude === setupId;
-          const nativeCodex = port.nativeCodex === setupId;
-          const codexSetup = lane.engine === "codex" ? port.codexSetup?.() : undefined;
-          const canInstall = codexSetup
-            ? codexSetup.source === undefined
-            : (nativeClaude && !installed) || actual?.setup?.canInstall === true;
-          const canSignIn =
-            nativeClaude || nativeCodex
-              ? installed === true && lane.pays === "subscription"
-              : lane.pays === "subscription" && directStatus?.setup?.canAuthenticate === true;
-          const [runtimeInstallation, signIn] = yield* Effect.all(
-            [
-              !codexSetup && (nativeClaude || canInstall)
-                ? port.installation(setupId).pipe(Effect.orElseSucceed(() => undefined))
-                : Effect.succeed(undefined),
-              nativeClaude || canSignIn
-                ? port.signIn(setupId).pipe(Effect.orElseSucceed(() => undefined))
-                : Effect.succeed(undefined),
-            ],
-            { concurrency: 2 },
-          );
-          const installation = codexSetup ? codexSetup.installation : runtimeInstallation;
-          const signedIn = actual?.auth.status === "authenticated";
-          const accountSignedIn =
-            lane.pays === "subscription" &&
-            (signIn?.phase === "succeeded" || directStatus?.auth.status === "authenticated");
-          const status = !enabled
-            ? "Disabled"
-            : !actual
-              ? "Checking status"
-              : !actual.installed
-                ? "Runtime unavailable"
-                : signedIn
-                  ? "Authenticated"
-                  : actual.auth.status === "unauthenticated"
-                    ? "Sign-in required"
-                    : actual.status === "ready"
-                      ? "Ready"
-                      : "Check required";
-          const version = actual?.installedVersion ?? actual?.version;
-          const advisory = actual?.versionAdvisory;
-          const update = actual?.updateState;
-          return {
-            id: lane.id,
-            driver,
-            label,
-            enabled,
-            status,
-            displayName: saved?.displayName ?? actual?.displayName ?? label,
-            mark: lane.engine,
-            lockedFields: port.inference
-              ? (definition?.fields.map(({ path }) => path[0]!) ?? [])
-              : [],
-            values: projectValues(definition?.fields ?? [], saved?.config),
-            ...(installed !== undefined ? { installed } : {}),
-            ...(version ? { version } : {}),
-            ...(actual?.message
-              ? { detail: sentence("Pea could not read the engine status.", actual.message) }
-              : {}),
-            ...(actual?.auth.label ? { account: sentence("Signed in", actual.auth.label) } : {}),
-            signedIn: accountSignedIn,
-            ...(port.inference ? { inference: route } : {}),
-            ...(actual?.runtimePaths ? { home: actual.runtimePaths.homePath } : {}),
-            canInstall,
-            canSignIn,
-            canSignOut:
-              accountSignedIn &&
-              (nativeClaude || nativeCodex || (actual?.auth.canLogout ?? canSignIn)),
-            canUpdate: codexSetup?.source === "pe" || advisory?.canUpdate === true,
-            ...(advisory && codexSetup?.source !== "pe"
-              ? { latestVersion: advisory.latestVersion }
-              : {}),
-            ...(update && codexSetup?.source !== "pe"
-              ? {
-                  updateStatus: update.status,
-                  updateDetail:
-                    update.message && sentence("Pea could not update the engine.", update.message),
-                }
-              : {}),
-            ...(installation
-              ? {
-                  installation: {
-                    ...installation,
-                    message:
-                      installation.message &&
-                      sentence("Pea could not install the engine.", installation.message),
-                  },
-                }
-              : {}),
-            ...(signIn
-              ? {
-                  signIn: {
-                    ...signIn,
-                    message: signIn.message && sentence("Pea could not sign in.", signIn.message),
-                    ...(signIn.interaction?.type === "terminal"
-                      ? {
-                          interaction: {
-                            ...signIn.interaction,
-                            output: redact(signIn.interaction.output),
-                          },
-                        }
-                      : {}),
-                  },
-                }
-              : {}),
-            environment: (missingKey
-              ? []
-              : port.inference
-                ? (saved?.environment ?? []).filter(
-                    ({ name }) => lane.pays === "personal-key" && name === laneKeyName[lane.engine],
-                  )
-                : (saved?.environment ?? [])
-            ).map(({ name, value, sensitive, valueRedacted, secret }) =>
-              sensitive || valueRedacted || secret
-                ? { name, secret: true }
-                : { name, secret: false, value: value ?? "" },
-            ),
-          } satisfies ProviderReading;
-        }),
-      { concurrency: 6 },
-    );
-    return {
-      ...snapshot,
-      ...(gateway
-        ? {
-            spec: {
-              ...snapshot.spec,
-              general: [
-                { ...gatewayField, ...(gateway.firm ? { placeholder: gateway.firm } : {}) },
-                ...snapshot.spec.general,
+  const read = Effect.fn("AgentSettingsDoor.read")(
+    function* () {
+      const current = yield* settings;
+      const snapshot = project(current);
+      const port = runtime?.();
+      if (!port) return snapshot;
+      const { sentence, redact } = port.diagnostics ?? engineDiagnostics;
+      const gateway = yield* (
+        port.inference?.gateway().pipe(Effect.mapError(settingsFailure("read"))) ??
+          Effect.succeed(undefined)
+      );
+      const configuredGateway =
+        gateway?.override === "direct" ? "" : gateway?.override || gateway?.firm;
+      const [providers, gatewayReading] = yield* Effect.all(
+        [
+          port.list().pipe(Effect.mapError(settingsFailure("read"))),
+          configuredGateway ? gatewayModels(configuredGateway) : Effect.succeed(undefined),
+        ],
+        { concurrency: 2 },
+      );
+      const projected = yield* Effect.forEach(
+        port.lanes?.() ?? [],
+        ({ instanceId: id, setupInstanceId: setupId, lane, route, missingKey }) =>
+          Effect.gen(function* () {
+            const driver = lane.engine === "codex" ? "codex" : "claudeAgent";
+            const directStatus = providers.find((row) => row.instanceId === setupId);
+            const actual = providers.find((row) => row.instanceId === id);
+            const installed = directStatus?.installed || actual?.installed;
+            const saved = Object.hasOwn(current.providerInstances, id)
+              ? current.providerInstances[id]
+              : undefined;
+            const definition = spec.drivers.find((row) => row.driver === driver);
+            const label = definition?.label ?? driver;
+            const enabled = saved?.enabled ?? actual?.enabled ?? false;
+            const nativeClaude = port.nativeClaude === setupId;
+            const nativeCodex = port.nativeCodex === setupId;
+            const codexSetup = lane.engine === "codex" ? port.codexSetup?.() : undefined;
+            const canInstall = codexSetup
+              ? codexSetup.source === undefined
+              : (nativeClaude && !installed) || actual?.setup?.canInstall === true;
+            const canSignIn =
+              nativeClaude || nativeCodex
+                ? installed === true && lane.pays === "subscription"
+                : lane.pays === "subscription" && directStatus?.setup?.canAuthenticate === true;
+            const [runtimeInstallation, signIn] = yield* Effect.all(
+              [
+                !codexSetup && (nativeClaude || canInstall)
+                  ? port.installation(setupId).pipe(Effect.orElseSucceed(() => undefined))
+                  : Effect.succeed(undefined),
+                nativeClaude || canSignIn
+                  ? port.signIn(setupId).pipe(Effect.orElseSucceed(() => undefined))
+                  : Effect.succeed(undefined),
               ],
-            },
-            values: { ...snapshot.values, inferenceGateway: gateway.override },
-          }
-        : {}),
-      providers: projected,
-      ...(gatewayReading
-        ? {
-            gatewayProbe: {
-              gateway: gatewayReading.gateway,
-              hasModels: gatewayReading.models.length > 0,
-            },
-          }
-        : {}),
-    } satisfies AgentSettingsSnapshot;
-  });
+              { concurrency: 2 },
+            );
+            const installation = codexSetup ? codexSetup.installation : runtimeInstallation;
+            const signedIn = actual?.auth.status === "authenticated";
+            const accountSignedIn =
+              lane.pays === "subscription" &&
+              (signIn?.phase === "succeeded" || directStatus?.auth.status === "authenticated");
+            const status = !enabled
+              ? "Disabled"
+              : !actual
+                ? "Checking status"
+                : !actual.installed
+                  ? "Runtime unavailable"
+                  : signedIn
+                    ? "Authenticated"
+                    : actual.auth.status === "unauthenticated"
+                      ? "Sign-in required"
+                      : actual.status === "ready"
+                        ? "Ready"
+                        : "Check required";
+            const version = actual?.installedVersion ?? actual?.version;
+            const advisory = actual?.versionAdvisory;
+            const update = actual?.updateState;
+            return {
+              id: lane.id,
+              driver,
+              label,
+              enabled,
+              status,
+              displayName: saved?.displayName ?? actual?.displayName ?? label,
+              mark: lane.engine,
+              lockedFields: port.inference
+                ? (definition?.fields.map(({ path }) => path[0]!) ?? [])
+                : [],
+              values: projectValues(definition?.fields ?? [], saved?.config),
+              ...(installed !== undefined ? { installed } : {}),
+              ...(version ? { version } : {}),
+              ...(actual?.message
+                ? { detail: sentence("Pea could not read the engine status.", actual.message) }
+                : {}),
+              ...(actual?.auth.label ? { account: sentence("Signed in", actual.auth.label) } : {}),
+              signedIn: accountSignedIn,
+              ...(port.inference ? { inference: route } : {}),
+              ...(actual?.runtimePaths ? { home: actual.runtimePaths.homePath } : {}),
+              canInstall,
+              canSignIn,
+              canSignOut:
+                accountSignedIn &&
+                (nativeClaude || nativeCodex || (actual?.auth.canLogout ?? canSignIn)),
+              canUpdate: codexSetup?.source === "pe" || advisory?.canUpdate === true,
+              ...(advisory && codexSetup?.source !== "pe"
+                ? { latestVersion: advisory.latestVersion }
+                : {}),
+              ...(update && codexSetup?.source !== "pe"
+                ? {
+                    updateStatus: update.status,
+                    updateDetail:
+                      update.message &&
+                      sentence("Pea could not update the engine.", update.message),
+                  }
+                : {}),
+              ...(installation
+                ? {
+                    installation: {
+                      ...installation,
+                      message:
+                        installation.message &&
+                        sentence("Pea could not install the engine.", installation.message),
+                    },
+                  }
+                : {}),
+              ...(signIn
+                ? {
+                    signIn: {
+                      ...signIn,
+                      message: signIn.message && sentence("Pea could not sign in.", signIn.message),
+                      ...(signIn.interaction?.type === "terminal"
+                        ? {
+                            interaction: {
+                              ...signIn.interaction,
+                              output: redact(signIn.interaction.output),
+                            },
+                          }
+                        : {}),
+                    },
+                  }
+                : {}),
+              environment: (missingKey
+                ? []
+                : port.inference
+                  ? (saved?.environment ?? []).filter(
+                      ({ name }) =>
+                        lane.pays === "personal-key" && name === laneKeyName[lane.engine],
+                    )
+                  : (saved?.environment ?? [])
+              ).map(({ name, value, sensitive, valueRedacted, secret }) =>
+                sensitive || valueRedacted || secret
+                  ? { name, secret: true }
+                  : { name, secret: false, value: value ?? "" },
+              ),
+            } satisfies ProviderReading;
+          }),
+        { concurrency: 6 },
+      );
+      return {
+        ...snapshot,
+        ...(gateway
+          ? {
+              spec: {
+                ...snapshot.spec,
+                general: [
+                  { ...gatewayField, ...(gateway.firm ? { placeholder: gateway.firm } : {}) },
+                  ...snapshot.spec.general,
+                ],
+              },
+              values: { ...snapshot.values, inferenceGateway: gateway.override },
+            }
+          : {}),
+        providers: projected,
+        ...(gatewayReading
+          ? {
+              gatewayProbe: {
+                gateway: gatewayReading.gateway,
+                hasModels: gatewayReading.models.length > 0,
+              },
+            }
+          : {}),
+      } satisfies AgentSettingsSnapshot;
+    },
+    Effect.catchDefect(settingsFailure("read")),
+  );
 
   const update = Effect.fn("AgentSettingsDoor.update")(function* (
     input: Parameters<T3SettingsClient["updateSettings"]>[0],
@@ -452,46 +457,50 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
 
   return {
     read,
-    act: Effect.fn("AgentSettingsDoor.act")(function* (act: AgentSettingsAct) {
-      if (act.kind === "field" && act.instanceId === undefined) {
-        const inference = runtime?.()?.inference;
-        if (inference && act.path.length === 1 && act.path[0] === gatewayField.path[0]) {
-          yield* checkedField([gatewayField], act);
-          if (typeof act.value !== "string")
-            return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
-          yield* inference
-            .setGateway(act.value)
-            .pipe(
-              Effect.mapError((cause) =>
-                cause instanceof AgentSettingsRefusal ? cause : settingsFailure("update")(cause),
-              ),
-            );
+    act: Effect.fn("AgentSettingsDoor.act")(
+      function* (act: AgentSettingsAct) {
+        if (act.kind === "field" && act.instanceId === undefined) {
+          const inference = runtime?.()?.inference;
+          if (inference && act.path.length === 1 && act.path[0] === gatewayField.path[0]) {
+            yield* checkedField([gatewayField], act);
+            if (typeof act.value !== "string")
+              return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
+            yield* inference
+              .setGateway(act.value)
+              .pipe(
+                Effect.mapError((cause) =>
+                  cause instanceof AgentSettingsRefusal ? cause : settingsFailure("update")(cause),
+                ),
+              );
+            forgetSends();
+            return yield* read();
+          }
+          const { path } = yield* checkedField(spec.general, act);
+          const patch = path.reduceRight<Record<string, AgentSettingsValue>>(
+            (rest, key, index) => ({ [key]: index === path.length - 1 ? act.value : rest }),
+            {},
+          );
+          const response = yield* update({ patch });
           forgetSends();
-          return yield* read();
+          return runtime?.() ? yield* read() : response;
         }
-        const { path } = yield* checkedField(spec.general, act);
-        const patch = path.reduceRight<Record<string, AgentSettingsValue>>(
-          (rest, key, index) => ({ [key]: index === path.length - 1 ? act.value : rest }),
-          {},
-        );
-        const response = yield* update({ patch });
-        forgetSends();
-        return runtime?.() ? yield* read() : response;
-      }
-      const port = runtime?.();
-      const writes = port?.providerWrites ?? providerWrites;
-      const result = yield* writes.withPermitsIfAvailable(1)(
-        mutate(act).pipe(
-          Effect.tap(() =>
-            Effect.sync(() => {
-              if (act.instanceId && act.kind !== "check-again") port?.forgetSend?.(act.instanceId);
-            }),
+        const port = runtime?.();
+        const writes = port?.providerWrites ?? providerWrites;
+        const result = yield* writes.withPermitsIfAvailable(1)(
+          mutate(act).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                if (act.instanceId && act.kind !== "check-again")
+                  port?.forgetSend?.(act.instanceId);
+              }),
+            ),
           ),
-        ),
-      );
-      if (Option.isNone(result)) return yield* new AgentSettingsRefusal({ problem: "busy" });
-      return runtime?.() ? yield* read() : result.value;
-    }),
+        );
+        if (Option.isNone(result)) return yield* new AgentSettingsRefusal({ problem: "busy" });
+        return runtime?.() ? yield* read() : result.value;
+      },
+      Effect.catchDefect(settingsFailure("update")),
+    ),
   };
 });
 
