@@ -13,6 +13,7 @@ import { PAGE_MEDIA, validatePageHtml } from "./page-artifacts.ts";
 import { scratchPageDirectory, scratchPageDescriptors, type PagesRoots } from "./page-libraries.ts";
 import { writeHome, homeKind } from "@pe/host-contracts/kinds";
 import { hostState } from "./host-ownership.ts";
+import { parse, type DefaultTreeAdapterMap } from "parse5";
 const pageIndexKind = homeKind({
   schema: z.string(),
   place: (_pages: string, slug: string) => `Page ${slug}`,
@@ -25,7 +26,45 @@ export const escapeHtml = (text: string) =>
     (value) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[value]!,
   );
 
-/** Serving and preview use the same host-minted identity without changing authored bytes. */
+/** A project Page's resource attributes name their file scope; document links keep their address. */
+function scopeAssets(html: string, assetBase: string) {
+  const base = new URL(assetBase, "http://page.invalid");
+  const assetScope = /^.*?\/~assets\/[^/]+\//.exec(base.pathname)?.[0] ?? "";
+  if (!assetScope) return html;
+  const edits: { start: number; end: number; attribute: string }[] = [];
+  function visit(node: DefaultTreeAdapterMap["node"]) {
+    if ("tagName" in node) {
+      const name =
+        node.tagName === "link" &&
+        node.attrs.some(
+          ({ name, value }) =>
+            name === "rel" && /\b(?:stylesheet|icon|preload|modulepreload)\b/i.test(value),
+        )
+          ? "href"
+          : /^(?:script|img|source|audio|video|track)$/.test(node.tagName)
+            ? "src"
+            : undefined;
+      const value = node.attrs.find((attr) => attr.name === name)?.value.trim();
+      const location = name ? node.sourceCodeLocation?.attrs?.[name] : undefined;
+      if (name && value && location && !/^(?:[a-z][\w+.-]*:|[/\\#?])/i.test(value)) {
+        const asset = new URL(value, base);
+        if (asset.origin === base.origin && asset.pathname.startsWith(assetScope))
+          edits.push({
+            start: location.startOffset,
+            end: location.endOffset,
+            attribute: `${name}="${escapeHtml(asset.pathname + asset.search + asset.hash)}"`,
+          });
+      }
+    }
+    if ("childNodes" in node) node.childNodes.forEach(visit);
+  }
+  visit(parse(html, { sourceCodeLocationInfo: true }));
+  for (const { start, end, attribute } of edits.sort((a, b) => b.start - a.start))
+    html = html.slice(0, start) + attribute + html.slice(end);
+  return html;
+}
+
+/** Serving and preview use the same host-minted identity. */
 export function withPageKey(
   html: string,
   page: string,
@@ -33,14 +72,14 @@ export function withPageKey(
   assetBase?: string,
   surface?: string,
 ) {
+  if (assetBase) html = scopeAssets(html, assetBase);
   const icon = /<link\b[^>]*\brel=["'][^"']*\bicon\b/i.test(html)
     ? ""
     : '<link rel="icon" href="data:,">';
   // The load token is this document's alone (ADR 0062 rules 3 and 7); pe.js sends it to its own Page's paths.
   const loadMeta = load ? `<meta name="pe-page-load" content="${escapeHtml(load)}">` : "";
-  const base = assetBase ? `<base href="${escapeHtml(assetBase)}">` : "";
   const view = surface ? `<meta name="pe-native-view" data-surface="${escapeHtml(surface)}">` : "";
-  const meta = `${base}<meta name="pe-page" content="${escapeHtml(page)}">${loadMeta}${view}${icon}`;
+  const meta = `<meta name="pe-page" content="${escapeHtml(page)}">${loadMeta}${view}${icon}`;
   const head = /<head(?:\s[^>]*)?>/i.exec(html) ?? /^\s*<!doctype[^>]*>/i.exec(html);
   if (!head) return `${meta}${html}`;
   const end = head.index + head[0].length;

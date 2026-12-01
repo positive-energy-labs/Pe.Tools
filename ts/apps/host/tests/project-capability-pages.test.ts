@@ -62,11 +62,12 @@ test.each([
     await writeFile(join(pageDir, "..", "..", "pod.json"), '{"id":"project-pod"}');
     await writeFile(
       join(pageDir, "index.html"),
-      '<title>Project report</title><link rel="icon" href="mark.svg"><link rel="stylesheet" href="./layout.css"><script type="module" src="./details.mjs"></script>',
+      '<title>Project report</title><link rel="icon" href="mark.svg"><link rel="stylesheet" href="./layout.css"><script type="module" src="./details.mjs"></script><a href="#details">Details</a><section id="details"><a href="./companion.html">Companion</a></section>',
     );
     await writeFile(join(pageDir, "mark.svg"), '<svg xmlns="http://www.w3.org/2000/svg"/>');
     await writeFile(join(pageDir, "layout.css"), "body { color: red; }");
     await writeFile(join(pageDir, "details.mjs"), "export const projectAsset = true;");
+    await writeFile(join(pageDir, "companion.html"), "<title>Companion</title>");
     vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
     const key = fixtureDocumentKey("fixture/project");
     const sessions = [
@@ -156,9 +157,13 @@ test.each([
       const load = /<meta name="pe-page-load" content="([^"]+)">/.exec(html)?.[1];
       expect(pageLoadOf(load)?.target).toBe(unscopedFirst ? null : key);
       if (surface) expect(pageLoadOf(load)?.view).toMatchObject({ surface, session: "fixture" });
-      const assetBase = /<base href="([^"]+)">/.exec(html)?.[1];
-      expect(assetBase).toBeTruthy();
-      const base = new URL(assetBase!, href);
+      expect(html).not.toContain("<base");
+      const fragment = /<a href="([^"]+)">Details/.exec(html)?.[1];
+      expect(new URL(fragment!, href).href).toBe(`${href}#details`);
+      const companion = /<a href="([^"]+)">Companion/.exec(html)?.[1];
+      expect(new URL(companion!, href).pathname).toBe("/pages/project-pod--report/companion.html");
+      const script = new URL(/type="module" src="([^"]+)"/.exec(html)![1]!, href);
+      const base = new URL("./", script);
       expect(base.href).not.toContain(load!);
       const attachment = sessions.pop()!;
       try {
@@ -166,9 +171,8 @@ test.each([
           [/rel="stylesheet" href="([^"]+)"/, "style", "body { color: red; }"],
           [/type="module" src="([^"]+)"/, "script", "export const projectAsset = true;"],
         ] as const) {
-          const relative = element.exec(html)?.[1];
-          expect(relative).toMatch(/^\.\//);
-          const url = new URL(relative!, base);
+          const url = new URL(element.exec(html)![1]!, href);
+          expect(url.pathname.startsWith(base.pathname)).toBe(true);
           expect(url.search).toBe("");
           const asset = await fetch(url, {
             headers: { origin: "null", "sec-fetch-dest": destination },
@@ -176,7 +180,6 @@ test.each([
           expect(asset.status, await asset.clone().text()).toBe(200);
           expect(await asset.text()).toBe(content);
         }
-        const script = new URL("details.mjs", base);
         const wrongPage = script.href.replace("/project-pod--report/", "/carriage/");
         expect((await fetch(wrongPage)).status).toBe(404);
         expect(
