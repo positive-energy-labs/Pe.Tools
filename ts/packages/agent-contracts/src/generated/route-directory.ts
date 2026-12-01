@@ -92,6 +92,10 @@ export const routeDirectory: readonly {key: string; product?: string; directory:
         {
           "to": "/design-system/revit",
           "label": "revit"
+        },
+        {
+          "to": "/design-system/lanes-guidance",
+          "label": "lanes-guidance"
         }
       ],
       "path": "/design-system",

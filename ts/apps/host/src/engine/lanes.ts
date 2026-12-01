@@ -21,6 +21,8 @@ export type LaneRoute = {
   instanceId: LaneId;
   setupInstanceId: LaneId;
   lane: Omit<Lane, "state">;
+  /** The engine's own name for this instance (T3's provider list); people read `laneTitle`. */
+  displayName: string;
   route: InferenceRoute;
   gatewayRoute?: GatewayModelRoute;
   reading?: GatewayReading;
@@ -67,13 +69,8 @@ export function laneRoute(
           },
         }
       : {}),
-    lane: {
-      id,
-      engine,
-      pays,
-      via,
-      label: `${name} · ${payer}, ${via.kind === "gateway" ? `via ${via.name}` : "direct"}`,
-    },
+    displayName: `${name} · ${payer}, ${via.kind === "gateway" ? `via ${via.name}` : "direct"}`,
+    lane: { id, engine, pays, via },
   };
 }
 

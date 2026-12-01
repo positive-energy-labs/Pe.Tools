@@ -54,7 +54,6 @@ const firstLane = (models: readonly [Model, ...Model[]]): Lane => ({
   engine: "codex",
   pays: "subscription",
   via: { kind: "direct" },
-  label: "Codex, direct",
   state: { is: "ready", models },
 });
 const CATALOG: Lanes = { default: instance, lanes: [firstLane([firstModel])] };
@@ -205,28 +204,24 @@ test("two open unsent drafts show and send the same newly saved default", async 
   for (const [input] of agent.send.mock.calls) expect(input).not.toHaveProperty("session");
 });
 
-test("a draft saves its exact route and model as the new chat default", async () => {
+test("a draft's pick stays with that draft and never moves where new chats start", async () => {
   const firm = {
     ...firstLane([{ model: "firm-model", label: "Firm model" }]),
     id: LaneId.make("codex-firm"),
     pays: "firm-key" as const,
-    label: "Codex firm key",
   };
-  const { agent, messages, publishDefault } = mount({
+  const { agent, messages } = mount({
     isNew: true,
     localKeys: ["one", "two"],
     catalog: { ...CATALOG, lanes: [firstLane([firstModel]), firm] },
   });
   const pickers = await screen.findAllByRole("button", { name: /^Choose a model/ });
   fireEvent.click(pickers[0]!);
-  fireEvent.click(await screen.findByRole("option", { name: "Codex firm key" }));
+  // One press on the model chooses its engine and payer too.
   fireEvent.click(await screen.findByRole("option", { name: "Firm model" }));
   const choice = { lane: firm.id, model: "firm-model" };
-  await waitFor(() => expect(agent.setModel).toHaveBeenCalledWith(choice));
-  publishDefault(choice);
-  expect(await screen.findAllByRole("button", { name: /current Firm model/ })).toHaveLength(2);
-  publishDefault(instance);
   expect(await screen.findAllByRole("button", { name: /current Firm model/ })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: /current First model/ })).toHaveLength(1);
   for (const [i, message] of messages.entries()) {
     fireEvent.change(message, { target: { value: `Draft ${i}` } });
     fireEvent.keyDown(message, { key: "Enter" });
@@ -234,6 +229,7 @@ test("a draft saves its exact route and model as the new chat default", async ()
   await waitFor(() => expect(agent.send).toHaveBeenCalledTimes(2));
   expect(agent.send).toHaveBeenNthCalledWith(1, expect.objectContaining({ model: choice }));
   expect(agent.send).toHaveBeenNthCalledWith(2, expect.objectContaining({ model: instance }));
+  expect(agent.setModel).not.toHaveBeenCalled();
 });
 
 test("a status prefill never costs the draft: only composer commands are offered over it", async () => {
@@ -258,13 +254,12 @@ test("a status prefill never costs the draft: only composer commands are offered
   expect(editor()).toMatchObject(draft);
 });
 
-test("picker offers models only from the ready lane", async () => {
+test("picker offers models only from the ready lane; the other is a section that says why", async () => {
   const blocked: Lane = {
     id: LaneId.make("claude"),
     engine: "claude",
     pays: "firm-key",
     via: { kind: "direct" },
-    label: "Claude · Firm key",
     state: {
       is: "needs",
       why: "out-of-credit",
@@ -275,16 +270,19 @@ test("picker offers models only from the ready lane", async () => {
     catalog: { lanes: [blocked, firstLane([firstModel])] },
   });
   fireEvent.click(await screen.findByRole("button", { name: /^Choose a model/ }));
-  const unavailable = screen.getByRole("option", { name: new RegExp(blocked.label) });
-  expect(unavailable.getAttribute("aria-disabled")).toBe("true");
-  expect(screen.getByText("Your firm must top up its API key.")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+  const unavailable = screen
+    .getByText("Your firm must top up its API key.")
+    .closest<HTMLElement>(".dl-row")!;
+  expect(unavailable.getAttribute("role")).toBeNull();
+  expect(unavailable.getAttribute("aria-disabled")).toBeNull();
+  expect(screen.getByText("Claude · Firm key")).toBeTruthy();
+  // Only the firm can top up its key: the sentence says so and there is no button.
+  expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
   fireEvent.click(unavailable);
   expect(agent.setModel).not.toHaveBeenCalled();
-  fireEvent.click(await screen.findByRole("option", { name: "Codex, direct" }));
   fireEvent.click(await screen.findByRole("option", { name: "First model" }));
   await waitFor(() => expect(editor().model).toEqual(instance));
-  expect(agent.setModel).toHaveBeenCalledWith(instance);
+  expect(agent.setModel).not.toHaveBeenCalled();
 });
 
 test("modified Enter sends what is typed; a command given words it takes none of says so", async () => {
@@ -413,9 +411,9 @@ test("/model sonnet opens the model rung searching sonnet; a row is offered as i
   expect(message.value).toBe("/rea");
 });
 
-test("/engine in an existing thread opens its Model level without an engine filter", async () => {
+test("/engine codex in an existing thread finds its models by their section's name", async () => {
   const { message } = mount();
-  fireEvent.change(message, { target: { value: "/engine other" } });
+  fireEvent.change(message, { target: { value: "/engine codex" } });
   fireEvent.keyDown(message, { key: "Enter" });
   expect(await screen.findByRole("option", { name: "First model", selected: true })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Open Pea settings" })).toBeTruthy();

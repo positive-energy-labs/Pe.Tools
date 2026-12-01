@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // When a chat cannot answer, Pea says why in the transcript and the message carries its fix.
 // Pure derivation first, then the message drawn alone, then the real chat pane over fixture readings.
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { RegistryContext } from "@effect/atom-react";
 import {
@@ -21,14 +21,13 @@ import {
   LaneId,
   LaneNeed,
   laneNeedAct,
-  retiredChatSentence,
   SessionRef,
   SessionView,
   type Lane,
   type Lanes,
   type SessionLane,
 } from "@pe/agent-contracts/pea-session";
-import { laneRefusal } from "#/host/agent-lanes";
+import { endedChatSentence, laneRefusal, laneTitle } from "#/host/agent-lanes";
 import { peReadings, type Readings } from "#/host/resource-stream";
 import { resetAgentSettingsStoreForTests } from "#/machine/agent-settings";
 import { laneActLabel } from "#/machine/provider-model";
@@ -63,23 +62,13 @@ const lane = (
   pays: Lane["pays"],
   state: Lane["state"],
   gateway?: string,
-): Lane => {
-  const name = engine === "codex" ? "Codex" : "Claude";
-  const payer = {
-    subscription: "Subscription",
-    "personal-key": "Your API key",
-    "gateway-key": "Gateway key",
-    "firm-key": "Firm key",
-  }[pays];
-  return {
-    id: LaneId.make(id),
-    engine,
-    pays,
-    via: gateway ? { kind: "gateway", name: gateway } : { kind: "direct" },
-    label: `${name} · ${payer}, ${gateway ? `via ${gateway}` : "direct"}`,
-    state,
-  };
-};
+): Lane => ({
+  id: LaneId.make(id),
+  engine,
+  pays,
+  via: gateway ? { kind: "gateway", name: gateway } : { kind: "direct" },
+  state,
+});
 const ready = (id: string, engine: Lane["engine"], pays: Lane["pays"], gateway?: string) =>
   lane(id, engine, pays, { is: "ready", models: [model] }, gateway);
 const needs = (
@@ -171,24 +160,16 @@ test("nothing ready leads with the person's quickest own fix and lists every oth
     needs("codex-sub", "codex", "subscription", "not-installed"),
     needs("claude-sub", "claude", "subscription", "not-signed-in"),
   ];
-  const guidance = guidanceOf({ lanes }) as Extract<Guidance, { kind: "setup" }>;
-  expect(guidance.kind).toBe("setup");
-  expect(guidance.lead?.id).toBe("claude-sub");
-  expect(guidance.others.map(({ id }) => id)).toEqual([
-    "codex-sub",
-    "codex-key",
-    "codex-off",
-    "claude-firm",
-  ]);
-  // The draft's own pick leads when the person can fix it.
-  expect(
+  const order = (choice?: string) =>
     (
       guidanceOf({
         lanes,
-        choice: { lane: LaneId.make("codex-key"), model: "x" },
-      }) as typeof guidance
-    ).lead?.id,
-  ).toBe("codex-key");
+        ...(choice && { choice: { lane: LaneId.make(choice), model: "x" } }),
+      }) as Extract<Guidance, { kind: "setup" }>
+    ).lanes.map(({ id }) => id);
+  expect(order()).toEqual(["claude-sub", "codex-sub", "codex-key", "codex-off", "claude-firm"]);
+  // The draft's own pick leads when the person can fix it.
+  expect(order("codex-key")[0]).toBe("codex-key");
 });
 
 // ── The message ─────────────────────────────────────────────────────────────────────────────
@@ -210,7 +191,7 @@ test.each(LaneNeed.literals)(
     const router = withRouter(
       <PeaGuidance guidance={guidance} started="fixture" onNewChat={vi.fn()} onUse={vi.fn()} />,
     );
-    expect(await screen.findByText(`I can't answer through ${broke.label}.`)).toBeTruthy();
+    expect(await screen.findByText(`I can't answer through ${laneTitle(broke)}.`)).toBeTruthy();
     expect(screen.getByText(laneRefusal(broke)!)).toBeTruthy();
     const act_ = laneNeedAct(why, broke.pays);
     fireEvent.click(screen.getByRole("button", { name: laneActLabel[act_] }));
@@ -239,7 +220,7 @@ test("a switched-off engine's message lands on its place in Settings", async () 
       onUse={vi.fn()}
     />,
   );
-  expect(await screen.findByText("Codex is switched off. Turn it on in Settings.")).toBeTruthy();
+  expect(await screen.findByText("Switched off in Settings.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
   await waitFor(() => expect(router.state.location.pathname).toBe("/settings"));
 });
@@ -255,7 +236,7 @@ test("a chat from before lanes says so and offers New chat", async () => {
       onUse={vi.fn()}
     />,
   );
-  expect(await screen.findByText(retiredChatSentence(started))).toBeTruthy();
+  expect(await screen.findByText(endedChatSentence(started))).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "New chat" }));
   expect(onNewChat).toHaveBeenCalledWith();
 });
@@ -271,7 +252,7 @@ test("a draft on a way that cannot answer can point at one that can", async () =
       onUse={onUse}
     />,
   );
-  fireEvent.click(await screen.findByRole("button", { name: `Use ${works.label}` }));
+  fireEvent.click(await screen.findByRole("button", { name: `Use ${laneTitle(works)}` }));
   expect(onUse).toHaveBeenCalledWith({ lane: works.id, model: model.model });
 });
 
@@ -360,14 +341,16 @@ test("a coworker's chat names the firm, continues in a new chat on a way that wo
   try {
     const message = await box();
     fireEvent.change(message, { target: { value: "Resize those three" } });
-    expect(await screen.findByText(`I can't answer through ${gatewayKey.label}.`)).toBeTruthy();
+    expect(
+      await screen.findByText(`I can't answer through ${laneTitle(gatewayKey)}.`),
+    ).toBeTruthy();
     expect(
       screen.getByText("aperture offers no Claude model. Your firm must set one up."),
     ).toBeTruthy();
     fireEvent.keyDown(message, { key: "Enter", ctrlKey: true });
     expect(door).not.toHaveBeenCalledWith("agent-session.send", expect.anything());
     expect(message.value).toBe("Resize those three");
-    fireEvent.click(screen.getByRole("button", { name: `New chat on ${firmKey.label}` }));
+    fireEvent.click(screen.getByRole("button", { name: `New chat on ${laneTitle(firmKey)}` }));
     await waitFor(() => expect(router.state.location.search.thread).toBeUndefined());
     expect((await box()).value).toBe("Resize those three");
     // The new draft is on the way that works, so Pea has nothing to say; and where new chats start
@@ -452,7 +435,7 @@ test("a turn refused for credit reads as that cause once, not as an engine probl
     ),
   });
   try {
-    expect(await screen.findByText(`I couldn't answer through ${broke.label}.`)).toBeTruthy();
+    expect(await screen.findByText(`I couldn't answer through ${laneTitle(broke)}.`)).toBeTruthy();
     expect(screen.getAllByText("Your firm must top up its API key.")).toHaveLength(1);
     expect(screen.queryByText("The engine reported a problem.")).toBeNull();
     expect(screen.getByText("Size the mains")).toBeTruthy();
@@ -476,9 +459,11 @@ test("nothing ready on first run: Pea's message is the setup and the composer st
     fireEvent.change(message, { target: { value: "Hello" } });
     const setup = await screen.findByRole("status", { name: "Pea setup" });
     expect(setup.textContent).toContain("Hi, I'm Pea.");
-    expect(screen.getByText("Codex · Subscription, direct: Codex is not installed.")).toBeTruthy();
-    expect(screen.getByRole("group", { name: "Other ways to answer" }).children).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: "Install engine" })).toHaveLength(2);
+    // The picker's own list: one section per engine that is not installed, each with its fix.
+    const list = within(setup).getByRole("listbox", { name: "Ways to answer" });
+    expect(within(list).getByText("Codex is not installed.")).toBeTruthy();
+    expect(within(list).getByText("Claude is not installed.")).toBeTruthy();
+    expect(within(setup).getAllByRole("button", { name: "Install engine" })).toHaveLength(2);
     expect(message.value).toBe("Hello");
   } finally {
     act(cleanup);
@@ -495,7 +480,7 @@ test("a retired chat offers New chat and carries the draft into it", async () =>
   try {
     fireEvent.change(await box(), { target: { value: "Keep this" } });
     expect(
-      await screen.findByText(retiredChatSentence({ kind: "retired", ...identity(gone) })),
+      await screen.findByText(endedChatSentence({ kind: "retired", ...identity(gone) })),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "New chat" }));
     await waitFor(() => expect(router.state.location.search.thread).toBeUndefined());

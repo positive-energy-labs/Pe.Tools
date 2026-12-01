@@ -46,6 +46,9 @@ type RowParts = Omit<RowState, "cursor" | "selected"> & {
   persistentActions?: boolean;
   /** A native tooltip: a measured fact too long for the meta slot. */
   title?: string;
+  /** The row reads, it is not a choice: no option role, never cursored or picked, never refused,
+   *  so buttons in its slots stay real buttons (a sentence with its fix beside it). */
+  note?: boolean;
   /** Hover lights what the row stands for elsewhere (the one-focus law: anatomy parts). */
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
@@ -123,6 +126,7 @@ export function List<T>(props: ListProps<T>) {
   const collection = useCollection<T>({
     ...props,
     refusalOf: (item) => props.row(item).refusal,
+    noteOf: (item) => props.row(item).note === true,
     target: props.owner ?? keyRegion,
   });
   props.onCollection?.(collection);
@@ -205,6 +209,7 @@ export function List<T>(props: ListProps<T>) {
         />
       );
     const slots = props.row(row.item);
+    if (slots.note) return <Row key={row.key} data-key={row.key} {...slots} />;
     return (
       <Row
         key={row.key}

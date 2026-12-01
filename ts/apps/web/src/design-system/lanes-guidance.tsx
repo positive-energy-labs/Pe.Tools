@@ -43,14 +43,6 @@ const way = (
   engine,
   pays,
   via: gateway ? { kind: "gateway", name: gateway } : { kind: "direct" },
-  label: `${engine === "codex" ? "Codex" : "Claude"} · ${
-    {
-      subscription: "Subscription",
-      "personal-key": "Your API key",
-      "gateway-key": "Gateway key",
-      "firm-key": "Firm key",
-    }[pays]
-  }, ${gateway ? `via ${gateway}` : "direct"}`,
   state,
 });
 const works = { is: "ready", models: [fixture] } as const;

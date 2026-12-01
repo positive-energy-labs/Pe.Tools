@@ -173,12 +173,9 @@ export function createComposer(deps: {
     switch (intent.kind) {
       case "chooseModel":
         if (!view(key).canChooseModel) return;
-        if ("local" in key) {
-          patch(key, slot, { model: intent.choice });
-          return run(slot, "pending", async () => {
-            requireAccepted(await deps.agent.setModel(intent.choice));
-          });
-        }
+        // A draft's pick stays with that draft; where new chats start is set in Settings only
+        // (owner ruling 2026-11-30, the pick no longer sticks).
+        if ("local" in key) return patch(key, slot, { model: intent.choice });
         return run(slot, "pending", async () => {
           const { model, options } = intent.choice;
           requireAccepted(

@@ -185,7 +185,6 @@ it("rejects the retired flat model catalog and rejects models on an unavailable 
     engine: "codex",
     pays: "subscription",
     via: { kind: "direct" },
-    label: "Codex",
   };
   const strict = { onExcessProperty: "error" } as const;
   const decode = Schema.decodeUnknownSync(Lanes, strict);
@@ -245,10 +244,9 @@ it("keeps same-engine models and defaults addressed by lane", () => {
     engine: "codex",
     pays: "subscription",
     via: { kind: "direct" },
-    label: "Codex subscription",
     state: { is: "ready", models: [{ model: "shared-model", label: "Shared model" }] },
   };
-  const firm = { ...direct, id: "codex-firm", pays: "firm-key", label: "Codex firm key" };
+  const firm = { ...direct, id: "codex-firm", pays: "firm-key" };
   const choice = { lane: direct.id, model: "shared-model" };
   const catalog = Schema.decodeUnknownSync(Lanes, { onExcessProperty: "error" })({
     lanes: [direct, firm],

@@ -28,6 +28,7 @@ import {
   traitWord,
   useComposerModels,
 } from "./composer-provider";
+import { laneTitle } from "#/host/agent-lanes";
 import { DocumentProposalHead } from "./proposal-head";
 import { useComposerMentions } from "./composer-mentions";
 import { chatReading, type ChatReadingHandle } from "./owner-ports";
@@ -245,7 +246,7 @@ export function ComposerDrawing({
       ? [
           {
             name: "engine" as const,
-            word: lane.label,
+            word: laneTitle(lane),
             what: "Engine for your next message",
           },
         ]

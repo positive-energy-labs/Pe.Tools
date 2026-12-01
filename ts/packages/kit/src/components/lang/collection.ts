@@ -127,6 +127,9 @@ export interface CollectionOptions<T> {
   detailOf?: (item: T) => string;
   /** A named group shows this many rows, then one "N more" row that opens the rest in place. */
   groupCap?: number;
+  /** A row that reads, not a choice (a sentence beside its own buttons): never cursored or
+   *  picked, and never refused, since a refused row is aria-disabled and so are the buttons in it. */
+  noteOf?: (item: T) => boolean;
   filter?: FilterMode;
   select?: SelectMode;
   /** Long navigation lists activate on Enter/plain click; popup multi lists keep toggling. */
@@ -402,7 +405,9 @@ export function useCollection<T>(options: CollectionOptions<T>) {
   ]);
 
   const pickable = visible.filter(
-    (row) => row.kind !== "head" && (row.kind !== "item" || !options.refusalOf?.(row.item)),
+    (row) =>
+      row.kind !== "head" &&
+      (row.kind !== "item" || !(options.refusalOf?.(row.item) || options.noteOf?.(row.item))),
   );
   const cursor =
     pickable.find((row) => row.key === cursorKey) ??
@@ -450,6 +455,7 @@ export function useCollection<T>(options: CollectionOptions<T>) {
       setExpanded([...expanded, row.group]);
       return setCursorKey(row.next, true);
     }
+    if (options.noteOf?.(row.item)) return;
     setCursorKey(row.key);
     if (options.refusalOf?.(row.item)) return;
     if (select === "multi") {

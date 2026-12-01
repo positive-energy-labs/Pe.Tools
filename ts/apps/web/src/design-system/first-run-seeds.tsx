@@ -5,6 +5,7 @@ import { SettingsBody } from "#/machine/body";
 import { UpdateGroup } from "#/machine/update";
 import { MACHINE_SEEDS } from "../machine/open-examples";
 import { ProviderSettings } from "#/machine/provider-settings";
+import { needs, sampleLane } from "#/machine/lane-samples";
 import type { AgentSettingsField, AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
 import { Demo } from "./exhibit";
 
@@ -48,7 +49,7 @@ const example: AgentSettingsSnapshot = {
   instances: [],
   providers: [
     {
-      id: LaneId.make("codex"),
+      id: LaneId.make("codex-sub"),
       driver: "codex",
       label: "Codex",
       displayName: "Codex",
@@ -72,10 +73,16 @@ export function FirstRunSeedsDemo() {
     <Demo
       label="Agent settings"
       consumers="machine/provider-settings.tsx"
-      spec="Compact engine picker with state, credential, route and switch; clicking a row opens that engine's full detail in place."
+      spec="One row per engine, one column per payer and route; each cell a state or its act. Pressing an engine's name opens its setup and account in place. Sample machines: /design-system/lanes-settings."
     >
       <div data-surface="page" className="w-[680px] max-w-full">
-        <ProviderSettings snapshot={example} disabled apply={async () => {}} />
+        <ProviderSettings
+          snapshot={example}
+          lanes={[sampleLane("codex", "sub", needs("not-signed-in"))]}
+          disabled
+          apply={async () => {}}
+          choose={async () => {}}
+        />
       </div>
     </Demo>
   );

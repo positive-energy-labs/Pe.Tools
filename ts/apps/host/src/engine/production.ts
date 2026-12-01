@@ -281,7 +281,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     };
     yield* writeInstance(instanceId, {
       driver: driverFor[lane.engine],
-      displayName: typeof saved?.displayName === "string" ? saved.displayName : lane.label,
+      displayName: typeof saved?.displayName === "string" ? saved.displayName : entry.displayName,
       config,
       enabled: !entry.missingKey && saved?.enabled !== false,
       environment:

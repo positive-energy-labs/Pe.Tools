@@ -3,7 +3,6 @@
 // stored and never sent. Every sentence for a cause comes from the table in `#/host/agent-lanes`.
 import {
   laneNeedAct,
-  retiredChatSentence,
   type Lane,
   type LaneChoice,
   type RunRef,
@@ -12,9 +11,9 @@ import {
 } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { Row } from "@pe/kit/lang/row";
 import { PeaSays } from "#/components/lang/conversation";
-import { firmMustFix, laneRefusal } from "#/host/agent-lanes";
+import { endedChatSentence, laneNeed, laneRefusal, laneTitle } from "#/host/agent-lanes";
+import { LaneList } from "#/host/lane-list";
 import { settingsDestination } from "#/machine/model";
 import { LaneRepair } from "#/machine/provider-repair";
 import { useDestination } from "#/navigation/state";
@@ -27,15 +26,16 @@ export type Guidance =
   | { kind: "blocked"; lane: Lane; failed?: RunRef; alt?: Ready }
   /** The chat's lane is gone for good: only a new chat continues. */
   | { kind: "ended"; lane: SessionLane }
-  /** Nothing can answer on this computer: the most likely first step, then the rest. */
-  | { kind: "setup"; lead?: Lane; others: readonly Lane[] };
+  /** Nothing can answer on this computer: every way, the most likely first step first. */
+  | { kind: "setup"; lanes: readonly Lane[] };
 
 const isReady = (lane: Lane): lane is Ready => lane.state.is === "ready";
+const firmOnly = (lane: Lane) => laneNeed(lane)?.firm === true;
 const ACT_RANK = { "sign-in": 0, install: 1, "add-key": 2, "fix-gateway": 3, "check-again": 4 };
 // ponytail: a fixed order (the person's own quick fixes, then switched off, then the firm's);
 // a per-person history of what worked would rank better once Pea keeps one.
 const rank = (lane: Lane) =>
-  firmMustFix(lane)
+  firmOnly(lane)
     ? 7
     : lane.state.is === "off"
       ? 6
@@ -73,9 +73,9 @@ export function guidanceOf({
   if (!ready.length) {
     if (lanes.some(({ state }) => state.is === "checking"))
       return { kind: "checking", ...(lane && { lane }) };
-    const order = [...lanes].sort((a, b) => rank(a) - rank(b));
-    const lead = lane && rank(lane) < 6 ? lane : order[0];
-    return { kind: "setup", lead, others: order.filter((other) => other !== lead) };
+    // The draft's own pick leads when the person can fix it.
+    const lead = (other: Lane) => (other === lane && rank(other) < 6 ? -1 : rank(other));
+    return { kind: "setup", lanes: [...lanes].sort((a, b) => lead(a) - lead(b)) };
   }
   // A draft with no pick while something is ready: the picker asks for one.
   if (!lane) return undefined;
@@ -139,46 +139,56 @@ export function PeaGuidance({
             </Button>
           }
         >
-          <p className="m-0">{retiredChatSentence(guidance.lane)}</p>
+          <p className="m-0">{endedChatSentence(guidance.lane)}</p>
         </PeaSays>
       );
     case "blocked": {
       const { lane, alt, failed } = guidance;
-      const firm = firmMustFix(lane);
-      const move = alt ? (
-        <Button
-          key="alt"
-          label={started ? `New chat on ${alt.label}` : `Use ${alt.label}`}
-          onClick={() => (started ? onNewChat(choiceOn(alt, started)) : onUse(choiceOn(alt)))}
-        >
-          {started ? `New chat on ${alt.label}` : `Use ${alt.label}`}
-        </Button>
-      ) : null;
+      const firm = firmOnly(lane);
+      const move = alt
+        ? started
+          ? `New chat on ${laneTitle(alt)}`
+          : `Use ${laneTitle(alt)}`
+        : undefined;
       const fix = <LaneRepair key="fix" lane={lane} />;
       return (
-        <PeaSays acts={firm ? [move, fix] : [fix, move]}>
+        <PeaSays
+          acts={[
+            fix,
+            alt && move ? (
+              <Button
+                key="alt"
+                label={move}
+                onClick={() => (started ? onNewChat(choiceOn(alt, started)) : onUse(choiceOn(alt)))}
+              >
+                {move}
+              </Button>
+            ) : null,
+          ]}
+        >
           <p className="m-0">
             {failed ? "I couldn't answer through " : "I can't answer through "}
-            {lane.label}.
+            {laneTitle(lane)}.
           </p>
           <OutcomeLine kind={firm ? "error" : "refused"} label={laneRefusal(lane)!} />
         </PeaSays>
       );
     }
-    case "setup": {
-      const { lead, others } = guidance;
+    case "setup":
       return (
         <PeaSays label="Pea setup">
           <p className="m-0">
             Hi, I'm Pea. Before I can answer, this computer needs Claude or Codex set up.
           </p>
-          {lead ? (
-            <>
-              <OutcomeLine kind="refused" label={`${lead.label}: ${laneRefusal(lead)}`} />
-              <div className="flex">
-                <LaneRepair lane={lead} />
-              </div>
-            </>
+          {guidance.lanes.length ? (
+            // The picker's own list: the same sections, sentences and fixes, switched-off ones too.
+            <LaneList
+              aria-label="Ways to answer"
+              reading={{ state: "ready", observation: { lanes: guidance.lanes } }}
+              onChoose={() => {}}
+              action={(lane) => <LaneRepair lane={lane} />}
+              off
+            />
           ) : (
             <div className="flex">
               <Button label="Open Settings" onClick={() => go(settingsDestination("pea"))}>
@@ -186,22 +196,7 @@ export function PeaGuidance({
               </Button>
             </div>
           )}
-          {others.length ? (
-            <div className="hairline-rows" role="group" aria-label="Other ways to answer">
-              {others.map((lane) => (
-                <Row
-                  key={lane.id}
-                  label={lane.label}
-                  lines={2}
-                  sub={laneRefusal(lane)}
-                  actions={<LaneRepair lane={lane} />}
-                  persistentActions
-                />
-              ))}
-            </div>
-          ) : null}
         </PeaSays>
       );
-    }
   }
 }

@@ -20,9 +20,12 @@ test("a chat requires the identity from its stored engine selection", () => {
     engine: "codex",
     pays: "gateway-key",
     via: { kind: "gateway", name: "gateway.test" },
-    label: "Codex via gateway.test",
   };
   expect(decode({ model: "example", lane })).toMatchObject({ _tag: "Some", value: { lane } });
+  // A chat stored while lanes carried a display label still opens; the label is dropped.
+  const stored = decode({ model: "example", lane: { ...lane, label: "Codex via gateway.test" } });
+  expect(stored).toMatchObject({ _tag: "Some", value: { lane } });
+  expect(stored._tag === "Some" && "label" in stored.value.lane).toBe(false);
   expect(
     decode({ model: "example", lane: { kind: "legacy", id: "pea-claude", engine: "claude" } })._tag,
   ).toBe("Some");
