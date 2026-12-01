@@ -8,12 +8,14 @@ import { toTurns } from "./moments";
 import { TurnPeek } from "./peek";
 import { useLensModel } from "./model";
 import {
+  isActiveRun,
   sessionLaneEngine,
   type SessionItemsPage,
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
 import { sessionMessages, type ChatMessage } from "../transcript";
 import { loadSessionItems } from "../session-ports";
+import { useAcknowledgeShown } from "#/navigation/notice-feed";
 
 export function Lens({
   session,
@@ -73,6 +75,9 @@ export function Lens({
     awayFromTail,
   } = useLensModel(displayed);
   const laneRef = useRef<HTMLDivElement>(null);
+  const last = session?.runs.at(-1);
+  const finished = last && !isActiveRun(last.phase) && last.phase !== "queued" ? last : undefined;
+  const runEnd = useAcknowledgeShown(session?.ref, finished?.ref.turn);
   const turns = toTurns(moments);
   return (
     <div {...annotation("frame")} ref={frameRef}>
@@ -117,6 +122,10 @@ export function Lens({
             harness={session ? (sessionLaneEngine(session.model.lane) ?? "") : ""}
             thread={session?.ref}
           />
+          {/* The finished run's end: when it is in view, the person has read it. */}
+          {finished ? (
+            <div ref={runEnd} data-run-end={finished.ref.turn} aria-hidden className="h-px" />
+          ) : null}
           {said}
         </div>
       </div>

@@ -26,23 +26,26 @@ const ROW_STATES: SessionRow[] = (
     ["Check the fan schedule", "completed", false, "claude", 95],
     ["Price the takeoff", "failed", false, "codex", 60 * 26],
   ] as const
-).map(([title, phase, unread, engine, minutes]) => {
-  const ref = SessionRef.make(title);
-  return {
-    ref,
-    root: ref,
-    title,
-    kind: "thread",
-    phase,
-    unread,
-    engine,
-    updatedAt: minutesAgo(minutes),
-    archived: false,
-    pinned: false,
-    shelf: "active",
-    autoSettle: true,
-  };
-});
+)
+  // Unread is the Register's fact, not the row's; the specimen hands it in as Threads does.
+  .map(([title, phase, , engine, minutes]) => {
+    const ref = SessionRef.make(title);
+    return {
+      ref,
+      root: ref,
+      title,
+      kind: "thread",
+      phase,
+      engine,
+      updatedAt: minutesAgo(minutes),
+      archived: false,
+      pinned: false,
+      shelf: "active",
+      autoSettle: true,
+    };
+  });
+
+const UNREAD = new Set(ROW_STATES.filter((_, index) => index === 2).map(({ ref }) => ref));
 
 export function LangChatSpecimens() {
   return (
@@ -61,7 +64,7 @@ export function LangChatSpecimens() {
       <SpecimenFrame name="Thread list" importPath="@pe/kit/lang/list-view">
         <div className="h-80 w-80">
           <Pane title="Threads" ground="artifact" scroll="clip" flush>
-            <SessionList rows={ROW_STATES} onPick={() => {}} />
+            <SessionList rows={ROW_STATES} unread={UNREAD} onPick={() => {}} />
           </Pane>
         </div>
       </SpecimenFrame>
@@ -85,7 +88,7 @@ export function LangChatSpecimens() {
               The view contains 47 visible elements. The schedule change is ready for your review.
             </p>
             <div className="mt-3 flex gap-3">
-              <span className="face-mono t-small">capture_view · Operations Demo.rvt · r14</span>
+              <span className="t-small">Capture a view · Operations Demo.rvt · r14</span>
               <ToolStatus state="done" />
             </div>
           </ConversationBody>

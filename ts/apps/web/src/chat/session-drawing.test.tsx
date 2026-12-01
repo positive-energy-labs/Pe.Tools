@@ -258,7 +258,6 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
       kind: "thread",
       phase: "idle",
       updatedAt: DateTime.makeUnsafe(0),
-      unread: false,
       archived: false,
       pinned: false,
       shelf: "active",
@@ -272,7 +271,6 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
       kind: "subagent",
       phase: "running",
       updatedAt: DateTime.makeUnsafe(1),
-      unread: false,
       archived: false,
       pinned: false,
       shelf: "active",
@@ -455,9 +453,11 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
     fireEvent.change(message, { target: { value: "Inspect the duct layout" } });
     fireEvent.keyDown(message, { key: "Enter" });
     expect(await screen.findByText("Working on the design")).toBeTruthy();
-    expect(screen.getAllByRole("status").some((status) => status.textContent === "running")).toBe(
-      true,
-    );
+    expect(
+      screen
+        .getAllByRole("status")
+        .some((status) => status.querySelector('[data-run-mark="working"]')),
+    ).toBe(true);
     expect(screen.getByText("Review").nextElementSibling?.textContent).toBe("waiting");
     await waitFor(() => expect((message as HTMLTextAreaElement).value).toBe(""));
 

@@ -52,6 +52,9 @@ export const PeContext = Schema.Struct({
 });
 export type PeContext = typeof PeContext.Type;
 
+/** The name Pe's own tool server is registered under in every engine; its calls alone get Pe's cards. */
+export const PE_TOOL_SERVER = "pea";
+
 const SessionKind = Schema.Literals(["thread", "fork", "delegated", "subagent"]);
 export const LaneEngine = Schema.Literals(["codex", "claude"]);
 
@@ -65,8 +68,6 @@ export const SessionRow = Schema.Struct({
   updatedAt: DateTime,
   /** The engine that runs the chat; absent when its setup is unknown to this host. */
   engine: optional(LaneEngine),
-  /** Its latest run finished after the person last opened it (the engine's own rule). */
-  unread: Schema.Boolean,
   archived: Schema.Boolean,
   pinned: Schema.Boolean,
   shelf: Schema.Literals(["active", "snoozed", "settled"]),
@@ -95,7 +96,9 @@ export const Item = Schema.Union([
     kind: Schema.Literal("tool"),
     ...itemBase,
     call: CallRef,
-    /** The tool's own name, without the engine's server prefix: what code compares. */
+    /** The server that offered the tool (`pea` is Pe's own); absent for the engine's own kinds. */
+    server: optional(Schema.String),
+    /** The tool's own name. Code compares it only together with `server`. */
     name: Schema.String,
     /** What a person reads for the call. The host's tool projection is its one source. */
     label: Schema.String,
@@ -380,8 +383,6 @@ export const RosterAct = Schema.Union([
     title: Schema.Trimmed.check(Schema.isMinLength(1)),
   }),
   Schema.Struct({ kind: Schema.Literal("regenerateTitle") }),
-  /** The person is looking at it now: its finished work is read. */
-  Schema.Struct({ kind: Schema.Literal("visit") }),
   Schema.Struct({ kind: Schema.Literal("autoSettle"), enabled: Schema.Boolean }),
   Schema.Struct({ kind: Schema.Literal("archive") }),
   Schema.Struct({ kind: Schema.Literal("restore") }),

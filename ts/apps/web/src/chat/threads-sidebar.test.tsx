@@ -17,7 +17,6 @@ const row = (title: string, options: Partial<SessionRow> = {}): SessionRow => {
     root: ref,
     title,
     phase: "idle",
-    unread: false,
     archived: false,
     pinned: false,
     shelf: "active",

@@ -25,6 +25,14 @@ export interface NavigationSources {
   subscribe?(notify: () => void): () => void;
 }
 
+let loggedGaps = "";
+function logGaps(gaps: readonly string[]) {
+  const line = gaps.join("; ");
+  if (line === loggedGaps) return;
+  loggedGaps = line;
+  if (line) console.warn(`Work discovery is incomplete: ${line}.`);
+}
+
 /** Joins existing Work to remembered connections. No body read, carry-over, or native authority. */
 export async function readThreadWork(
   workspace: RouteWorkspace,
@@ -38,10 +46,25 @@ export async function readThreadWork(
   const census = workResult.status === "fulfilled" ? workResult.value : null;
   const contexts = contextResult.status === "fulfilled" ? contextResult.value : null;
   const documents = documentResult.status === "fulfilled" ? documentResult.value : null;
+  // What a person could act on is drawn on the chat's row (`unreadable`); the rest, nothing a person
+  // can do about, goes to the host log once per change.
+  const unreadable =
+    (census?.unreadable ?? 0) + (census?.works.filter((w) => w.state !== "ready").length ?? 0);
+  logGaps(
+    [
+      !contexts && "remembered chat connections are unavailable",
+      !census?.available && "saved Work could not be listed",
+      census?.unindexed && `${census.unindexed} saved Work files have no identity`,
+      unreadable && `${unreadable} saved Work records could not be read and were left unchanged`,
+      !documents && "which documents are open is unknown",
+      (census?.truncated || (contexts?.length ?? 0) > 200) && "the Work list was cut short",
+    ].filter((gap): gap is string => typeof gap === "string"),
+  );
   const snapshot: ThreadWorkSnapshot = {
     observedAt: new Date().toISOString(),
     threads: (contexts ?? []).slice(0, 200).map(({ threadId, context }) => ({
       threadId,
+      ...(context === null ? { unreadable: true as const } : {}),
       ...(context?.works.at(-1) ? { place: context.works.at(-1)!.key.route } : {}),
       documents: (context?.documents ?? []).flatMap((doc) =>
         doc.name === null

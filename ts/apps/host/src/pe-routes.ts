@@ -63,6 +63,7 @@ import { agentSettingsActSchema } from "@pe/agent-contracts/agent-settings";
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { createHash } from "node:crypto";
 import { scriptSourceRevision } from "@pe/host-contracts/script-revision";
+import { unwatchFile, watchFile } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
@@ -90,7 +91,7 @@ import {
 } from "@pe/agent-contracts";
 import { familySpecAsset } from "./family-spec.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
-import { hostOwnership } from "./host-ownership.ts";
+import { hostOwnership, hostState } from "./host-ownership.ts";
 import { httpProblems, isDoorFailure } from "./http-problems.ts";
 import { HostInputContext } from "./input-context.ts";
 
@@ -306,9 +307,14 @@ export function createPeRoutes(options: PeRoutesOptions) {
       (notify) => {
         const releaseWork = work.subscribeUncaptured(() => notify());
         const releaseContext = options.navigation?.subscribe?.(notify);
+        // A read that discards a Work record changes this census and raises no workspace event.
+        // Every discard posts to the notice file, so the file is the event, as for the notice feed.
+        const discarded = () => notify();
+        watchFile(hostState().notices, { interval: 2_000 }, discarded);
         return () => {
           releaseWork();
           releaseContext?.();
+          unwatchFile(hostState().notices, discarded);
         };
       },
       (result) => publish(resourceSnapshot(key, result)),

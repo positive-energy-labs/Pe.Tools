@@ -24,7 +24,6 @@ export function useThreadWorks() {
   return useMemo(
     () => ({
       demo,
-      snapshot,
       of: new Map(snapshot?.threads.map((work) => [work.threadId, work])),
     }),
     [demo, snapshot],

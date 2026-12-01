@@ -5,6 +5,7 @@ import {
 } from "@pe/agent-contracts";
 import { listOf } from "@pe/kit/lang/collection";
 import { ListPopup } from "@pe/kit/lang/list-popup";
+import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { useMemo, type Dispatch, type SetStateAction } from "react";
 import { previousOf } from "#/host/resource-state";
 import { MENTION_KINDS } from "#/workbench/mention-kind";
@@ -30,9 +31,14 @@ export function useComposerMentions(
   area: HTMLTextAreaElement | null,
   blocked: boolean,
 ) {
-  const machine = previousOf(useMachine().reading);
+  const census = useMachine().reading;
+  const machine = previousOf(census);
+  const fresh = census.state === "ready";
   const read = parseCatalog(previousOf(chatReading(handle, "capabilities")));
-  const catalog = useMemo(() => read && machine && liveCatalog(read, machine), [read, machine]);
+  const catalog = useMemo(
+    () => read && machine && liveCatalog(read, machine, fresh),
+    [read, machine, fresh],
+  );
   const mentions = useMentions(draft, setDraft, catalog, area, blocked);
   return {
     ...mentions,
@@ -54,6 +60,13 @@ export function useComposerMentions(
         groupCap={MENTION_GROUP_CAP}
         empty="nothing to mention"
         maxHeight="min(20rem, 45dvh)"
+        footer={
+          census.state === "failed" ? (
+            <OutcomeLine kind="advisory" label="Pea couldn’t check which models are open." />
+          ) : !fresh ? (
+            <OutcomeLine kind="busy" label="Checking which models are open…" />
+          ) : null
+        }
         onPick={mentions.pick}
         detail={(row) => catalog && mentionFace(row, catalog).detail}
         row={(row) => {

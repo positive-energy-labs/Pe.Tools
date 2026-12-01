@@ -172,7 +172,6 @@ export const ShellThread = Schema.Struct({
   ),
   pendingGuestMessageCount: optional(Schema.Int),
   latestRunCompletedAt: optional(Schema.NullOr(date)),
-  lastVisitedAt: optional(Schema.NullOr(date)),
   settledOverride: Schema.NullOr(Schema.Literals(["active", "settled"])),
   snoozedUntil: optional(Schema.NullOr(date)),
   snoozedAt: optional(Schema.NullOr(date)),

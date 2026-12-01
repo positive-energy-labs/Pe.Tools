@@ -19,9 +19,10 @@ import {
   useThreadWorks,
   workHint,
 } from "#/workbench/thread-work";
-import { StepMark } from "@pe/kit/lang/outcome";
+import { RunMark, runSays, runState } from "@pe/kit/lang/outcome";
 import { ProviderMark } from "#/components/lang/provider-mark";
-import { Ellipsis, Hand } from "lucide-react";
+import { currentRegister, isUnseen, useShellCut } from "#/navigation/notice-feed";
+import { Ellipsis } from "lucide-react";
 import { SessionActions, type SessionActionTarget } from "./session-actions";
 
 const rosterKey = (row: SessionRow) => row.ref;
@@ -36,20 +37,29 @@ const working = (phase: SessionRow["phase"]) =>
 const needsAttention = (row: SessionRow) =>
   working(row.phase) || row.phase === "waiting" || row.phase === "failed";
 
-/** A row's state as one mark in the lead, the app rail's lamp vocabulary: working spins, waiting
- *  asks, failed warns, an unseen finish is a receipt. A seen, idle chat is calm and draws nothing.
- *  The words are for assistive tech and the hover; the row never prints a status word. */
-function rowState(row: SessionRow) {
-  if (working(row.phase)) return { says: "Working", mark: <StepMark state="busy" /> };
-  if (row.phase === "waiting")
-    return {
-      says: "Waiting for you",
-      mark: <Hand aria-hidden data-tone="caution" className="size-[11px]" />,
-    };
-  if (row.phase === "failed")
-    return { says: "Stopped with a problem", mark: <StepMark state="error" /> };
-  if (row.unread) return { says: "Finished, not yet opened", mark: <StepMark state="receipt" /> };
-  return null;
+/** A row's lead mark. A read, settled chat is calm and draws nothing; the row prints no status word. */
+function rowState(row: SessionRow, unread: boolean) {
+  const state = runState(row.phase === "idle" ? "completed" : row.phase, unread);
+  return state === "done" || state === "stopped" ? null : state;
+}
+
+/** Chats whose finished run the Register holds unread: the one read fact Threads and the Desk share. */
+export function useUnreadThreads(): ReadonlySet<string> {
+  const register = currentRegister(useShellCut());
+  return useMemo(
+    () =>
+      new Set(
+        register?.rows.flatMap((row) =>
+          row.threadId &&
+          row.key.startsWith("thread:") &&
+          row.group === "unread" &&
+          isUnseen(register, row)
+            ? [row.threadId]
+            : [],
+        ) ?? [],
+      ),
+    [register],
+  );
 }
 
 const STAMP = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -82,11 +92,17 @@ type ThreadPage = Pick<ChatHandle["page"], "query"> & {
 export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
   const { rows, reading, remote } = useSessionRoster();
   const works = useThreadWorks();
+  const unread = useUnreadThreads();
   const navigation = useShellNavigation();
   const [refusals, setRefusals] = useState(new Map<SessionRef, string>());
-  const rowWork = (row: SessionRow): Partial<ListRowParts> => {
+  const rowWork = (row: SessionRow): Partial<ListRowParts> & { hint?: string } => {
     const work = works.of.get(row.ref);
     if (!work) return {};
+    if (work.unreadable)
+      return {
+        lines: 2,
+        sub: <span className="truncate text-ink-2">Its saved Work couldn’t be read</span>,
+      };
     const lead = leadWork(work);
     const documentLabel = documentsLabel(work);
     const press = async () => {
@@ -115,7 +131,8 @@ export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
       );
     };
     return {
-      title: [workHint(work, row.title), refusals.get(row.ref)].filter(Boolean).join(" · "),
+      // The hint joins the row's own hover (title, state, time) rather than replacing it.
+      hint: [workHint(work, row.title), refusals.get(row.ref)].filter(Boolean).join(" · "),
       lines: documentLabel || (lead && navigation) ? 2 : 1,
       sub: (
         <>
@@ -153,6 +170,7 @@ export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
       <SessionList
         rows={rows}
         rowWork={rowWork}
+        unread={unread}
         selected={ref}
         onPick={pick}
         canOrganize={remote && reading.state === "ready"}
@@ -173,12 +191,15 @@ export function SessionList({
   onPick,
   persist,
   rowWork,
+  unread = new Set(),
   canOrganize = false,
 }: {
   rows: readonly SessionRow[];
+  /** Chats with an unread finished run (`useUnreadThreads`). */
+  unread?: ReadonlySet<string>;
   selected?: SessionRef;
   onPick: (session: SessionRef) => void;
-  rowWork?: (row: SessionRow) => Partial<ListRowParts>;
+  rowWork?: (row: SessionRow) => Partial<ListRowParts> & { hint?: string };
   canOrganize?: boolean;
   persist?: Parameters<typeof useList<SessionRow, "recent" | "title">>[0]["persist"];
 }) {
@@ -248,31 +269,29 @@ export function SessionList({
         aria-label="Threads"
         search="always"
         row={(row) => {
-          const state = rowState(row);
+          const state = rowState(row, unread.has(row.ref));
+          const { hint, ...work } = rowWork?.(row) ?? {};
           return {
             label: row.title,
             // The kind is identity, not state; archived rows sit in their own group.
             ...(row.kind === "thread" ? {} : { aside: row.kind }),
-            title: [row.title, state?.says, STAMP.format(DateTime.toDate(row.updatedAt))]
+            title: [
+              row.title,
+              state && runSays(state),
+              STAMP.format(DateTime.toDate(row.updatedAt)),
+              hint,
+            ]
               .filter(Boolean)
               .join(" · "),
             failed: row.phase === "failed",
-            // The lead always holds its place, so a row that settles moves nothing beside it.
-            lead: (
-              <span
-                className="inline-flex size-[1.2em] items-center justify-center"
-                {...(state ? { role: "img", "aria-label": state.says } : {})}
-              >
-                {state?.mark}
-              </span>
-            ),
+            lead: <RunMark state={state} />,
             meta: (
               <span className="inline-flex items-center gap-1.5">
                 <time dateTime={DateTime.formatIso(row.updatedAt)}>{age(row.updatedAt, now)}</time>
-                {row.engine ? <ProviderMark harness={row.engine} aria-hidden /> : null}
+                {row.engine ? <ProviderMark harness={row.engine} /> : null}
               </span>
             ),
-            ...rowWork?.(row),
+            ...work,
             ...(canOrganize
               ? {
                   onContextMenu: (event) => {

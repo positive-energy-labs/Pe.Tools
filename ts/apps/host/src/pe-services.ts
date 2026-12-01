@@ -256,8 +256,6 @@ function* hostPeRoutes(
       }
     | undefined;
   const beats = new Map<string, ThreadPresence & { at: number }>();
-  /** Threads a person has had in view since their look began; each was visited once on arrival. */
-  const looked = new Set<SessionRef>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let following = false;
 
@@ -286,19 +284,6 @@ function* hostPeRoutes(
       },
       now,
     );
-    // The engine owns read: a chat in a focused, visible window is visited when the look begins
-    // and again whenever a run lands while it stays in view, so only unseen results read unread.
-    const looking = new Set([...beats.values()].flatMap((beat) => beat.thread ?? []));
-    for (const ref of looked) if (!looking.has(ref as string)) looked.delete(ref);
-    for (const row of snapshot)
-      if (engine && looking.has(row.ref) && (!looked.has(row.ref) || row.unread)) {
-        looked.add(row.ref);
-        forkCallback(
-          engine.handle
-            .organize({ session: row.ref, act: { kind: "visit" } })
-            .pipe(Effect.catch((error) => Effect.logWarning("Thread visit unrecorded", error))),
-        );
-      }
     shell.project({
       rows,
       directory: snapshot.slice(0, 200).map((row) => ({
@@ -313,7 +298,7 @@ function* hostPeRoutes(
       })),
       delivery: {
         tray: [...beats.values()].some((beat) => beat.thread === null),
-        looking: [...looking].sort(),
+        looking: [...new Set([...beats.values()].flatMap((beat) => beat.thread ?? []))].sort(),
       },
       Work: work
         ? { kind: "success", value: work }

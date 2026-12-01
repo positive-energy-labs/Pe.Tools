@@ -87,17 +87,27 @@ function mentionQuery(text: string, caret: number): { start: number; query: stri
 export function liveCatalog(
   catalog: CapabilityCatalog,
   machine: Machine | DiscoveryMachine,
+  fresh = true,
 ): CapabilityCatalog {
   const live = {
     ...catalog,
     at: machine.observedAtUtc,
     machine: discoveryMachine(machine),
   };
+  // A census that is out of date may name models since closed: none is called open, and each
+  // stays findable as a recent document until the census is current again.
+  const unknown = {
+    ...live,
+    machine: {
+      ...live.machine,
+      revit: { ...live.machine.revit, sessions: [], unclassifiedAttachments: [] },
+    },
+  };
   return {
     ...live,
     capabilities: [
-      ...documentRows(live),
-      ...recentRows(live),
+      ...(fresh ? documentRows(live) : []),
+      ...recentRows(fresh ? live : unknown),
       ...catalog.capabilities.filter((row) => row.kind !== "document" && row.kind !== "recent"),
     ],
   };

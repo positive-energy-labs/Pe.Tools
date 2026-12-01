@@ -353,11 +353,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           return { type: "thread.metadata.update", title: act.title };
         case "regenerateTitle":
           return { type: "thread.metadata.update", regenerateTitle: true };
-        case "visit":
-          return {
-            type: "thread.visit",
-            visitedAt: DateTime.formatIso(DateTime.makeUnsafe(clock.currentTimeMillisUnsafe())),
-          };
         case "autoSettle":
           return { type: "thread.auto-settle.set", enabled: act.enabled };
         case "archive":

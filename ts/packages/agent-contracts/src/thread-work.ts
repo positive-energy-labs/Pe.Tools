@@ -4,6 +4,8 @@ import { workKeySchema } from "./route-state.ts";
 /** A remembered document connection is display context, never native execution authority. */
 export const threadWorkSchema = z.strictObject({
   threadId: z.string().min(1),
+  /** This chat's remembered Work and documents could not be read, so none are listed for it. */
+  unreadable: z.literal(true).optional(),
   place: z.string().min(1).optional(),
   documents: z.array(
     z.strictObject({

@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   shellRunsSchema,
   type RegisterRow,
@@ -28,7 +28,17 @@ export const cardDue = (runs: ShellRuns, row: RegisterRow) =>
   isUnseen(runs, row) &&
   revisionOf(runs.delivered, row.key) < row.revision;
 
-export async function markSeen(key: string, revision: number) {
+/** A chat run is read only when its transcript has shown it (`acknowledgeShown`), never on a press. */
+const shownInTranscript = (key: string) => key.startsWith("thread:");
+
+/** A person's press on a row or card: it reads everything except a chat run. */
+export const markSeen = (key: string, revision: number) =>
+  shownInTranscript(key) ? Promise.resolve() : see(key, revision);
+
+/** The displayed transcript has shown this finished run in view on a visible page. */
+export const acknowledgeShown = (key: string, revision: number) => see(key, revision);
+
+async function see(key: string, revision: number) {
   const readings = shellReadings();
   const send = (register: NonNullable<ReturnType<typeof currentRegister>>) =>
     peClient.call("places.put", {
@@ -58,6 +68,58 @@ export async function markSeen(key: string, revision: number) {
     });
   });
   if (next && isUnseen(next, { key, revision })) await send(next);
+}
+
+/**
+ * The read fact's one writer for chat runs: a ref for a mark drawn after a finished run's last item.
+ * The run is read once that mark is wholly inside the viewport (clipped by every scroller and a
+ * folded pane) while the page is visible, and the Register holds it unread. Focus plays no part:
+ * the tray hides its window and Revit hides its pane with the web view alive, and both report that
+ * through page visibility, not focus.
+ */
+export function useAcknowledgeShown(thread: string | undefined, turn: string | undefined) {
+  const [mark, setMark] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    // No observer, no proof the run was shown: it stays unread.
+    if (!mark || !thread || !turn || typeof IntersectionObserver === "undefined") return;
+    const key = `thread:${thread}:${turn}`;
+    const readings = shellReadings();
+    let inView = false;
+    let sending = false;
+    const check = () => {
+      if (!inView || sending || document.visibilityState !== "visible") return;
+      const register = currentRegister(readings.read());
+      const row = register?.rows.find((candidate) => candidate.key === key);
+      if (
+        !register ||
+        !row ||
+        row.group === "working" ||
+        row.group === "waits" ||
+        !isUnseen(register, row)
+      )
+        return;
+      sending = true;
+      void acknowledgeShown(key, row.revision)
+        .catch(console.error)
+        .finally(() => (sending = false));
+    };
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        inView = entry?.isIntersecting === true && entry.intersectionRatio >= 1;
+        check();
+      },
+      { threshold: 1 },
+    );
+    observer.observe(mark);
+    const stop = readings.subscribe(check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      observer.disconnect();
+      stop();
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [mark, thread, turn]);
+  return setMark;
 }
 
 export function useShellCut() {
