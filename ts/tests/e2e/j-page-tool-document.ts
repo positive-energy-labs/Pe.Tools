@@ -173,6 +173,18 @@ await journey("page-tool-document", async (page, step, dir) => {
   step(`4 PASS — new iframe src = ${next} and the old iframe is detached`);
   await page.dump(artifacts, "page-target-b");
   const framed = wire();
+  // ADR 0062 rule 7: the app frame's navigation is the person's, so it mints the load the Page then
+  // carries to its own doors. Exact rows only when the probe Page (pe.fetch of its state) is served.
+  const navigations = framed.filter((row) => row.dest === "iframe" && row.request.endsWith("/"));
+  assert.ok(navigations.length > 0, "the Page frame navigations must be recorded");
+  for (const row of navigations) assert.equal(row.cookie, "present", `${row.request} cookie`);
+  const doors = framed.filter(
+    (row) => row.request.endsWith("/state") && row.request.startsWith("GET"),
+  );
+  for (const row of doors) assert.deepEqual([row.status, row.load], [200, "header"], row.request);
+  step(
+    `4b PASS — frame navigations carry the person's cookie; ${doors.length} state reads 200 on the load`,
+  );
 
   // A Page visited top-level ("standalone") is never served there: it lands on its Place.
   hops.clear();

@@ -2,6 +2,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { Server, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { expect, it, vi } from "vite-plus/test";
+import { HOST_RUNTIME_SERVICE_QUERY } from "@pe/host-contracts/contracts";
+import { hostOwnership } from "../src/host-ownership.ts";
 import { bootHost } from "./real-server.ts";
 
 /*
@@ -42,10 +44,11 @@ it("a sandboxed Page's own doors answer it in Chromium, and it is never the pers
   const page = join(host.home, "Pages", "probe");
   mkdirSync(page, { recursive: true });
   writeFileSync(join(page, "index.html"), probe);
-  // An app page that frames the Page, as PageFrame does.
+  // An app page that frames the Page, as PageFrame does: the frame's address names the runtime
+  // owner (runtimeFrameUrl), so the navigation is the person's and only then mints a load.
   writeFileSync(
     join(host.webDir, "index.html"),
-    '<!doctype html><title>app</title><script>addEventListener("message", (e) => { if (e.data && e.data.probe) window.__probe = e.data.probe; });</script><iframe id="f" sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads" src="/pages/probe/"></iframe>',
+    `<!doctype html><title>app</title><script>addEventListener("message", (e) => { if (e.data && e.data.probe) window.__probe = e.data.probe; });</script><iframe id="f" sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads" src="/pages/probe/?${HOST_RUNTIME_SERVICE_QUERY}=${hostOwnership.serviceName}"></iframe>`,
   );
   // What actually arrives at the host's own HTTP server: the host runs in this process.
   const arrived: { method: string; url: string; headers: IncomingMessage["headers"] }[] = [];
@@ -118,6 +121,11 @@ it("a sandboxed Page's own doors answer it in Chromium, and it is never the pers
       cookie: string | null;
       load: string | null;
     }[];
+    // The frame's navigation is the person's (ADR 0062 rule 7): the app's cookie mints the load.
+    expect(arrivedRows.find((row) => row.dest === "iframe")).toMatchObject({
+      request: "GET /pages/probe/",
+      cookie: "present",
+    });
     for (const row of arrivedRows.filter((one) => one.dest !== "iframe")) {
       expect(row, row.request).toMatchObject({ referer: null, cookie: null });
     }
