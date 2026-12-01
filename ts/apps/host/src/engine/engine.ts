@@ -619,7 +619,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   let defaultChoice = options.defaultChoice;
   const defaultWrites = yield* Semaphore.make(1);
   const results = new Map<LaneId, { order: number; result: LaneResult }>();
-  const checking = new Map<string, "queued" | "probing">();
+  const probes = new Map<string, "queued" | "probing" | "unreported">();
   const invalidated = new Map<LaneId, number>();
   let sendOrder = 0;
   const invalidate = (id: LaneId) => {
@@ -652,22 +652,31 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       }),
     );
   const projectLanes = (
-    providers: typeof Wire.Providers.Type,
+    providers: typeof Wire.Providers.Type | undefined,
     includeHiddenOptions = false,
   ): Lanes => {
     const lanes = routes.map((entry) => {
-      const provider = providers.find(({ instanceId }) => instanceId === entry.instanceId);
+      const provider = providers?.find(({ instanceId }) => instanceId === entry.instanceId);
+      const probe = probes.get(entry.instanceId);
       const state =
-        !entry.missingKey && provider?.enabled !== false && checking.has(entry.instanceId)
+        !entry.missingKey &&
+        provider?.enabled !== false &&
+        (probe === "queued" || probe === "probing")
           ? { is: "checking" as const }
-          : laneState(
-              entry,
-              provider,
-              results.get(entry.lane.id)?.result,
-              entry.gatewayRoute?.credential === "subscription"
-                ? providers.find(({ instanceId }) => instanceId === entry.setupInstanceId)
-                : undefined,
-            );
+          : !entry.missingKey && (probe === "unreported" || (providers && !provider))
+            ? {
+                is: "needs" as const,
+                act: "check-again" as const,
+                what: "The engine did not report this lane.",
+              }
+            : laneState(
+                entry,
+                provider,
+                results.get(entry.lane.id)?.result,
+                entry.gatewayRoute?.credential === "subscription"
+                  ? providers?.find(({ instanceId }) => instanceId === entry.setupInstanceId)
+                  : undefined,
+              );
       if (state.is === "ready" && !includeHiddenOptions) {
         const visible = ({ traits, ...model }: Model): Model => {
           const offered = traits?.filter(({ id }) => id.toLowerCase() !== "ultracode");
@@ -697,11 +706,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   let laneReadFailed = false;
   const laneObservers = new Set<Observed<Lanes>>();
   const laneReading = () =>
-    laneReadFailed
-      ? { error: "The lane reading is unavailable" }
-      : evidence
-        ? projectLanes(evidence)
-        : projectLanes([]);
+    laneReadFailed ? { error: "The lane reading is unavailable" } : projectLanes(evidence);
   const lanesChanged = () => {
     const reading = laneReading();
     for (const emit of laneObservers) emit(reading);
@@ -724,8 +729,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     )
     .pipe(Effect.ignore);
   const refreshProvider = Effect.fn("T3Engine.refreshProvider")(function* (instanceId: string) {
-    if (checking.get(instanceId) === "probing") return;
-    checking.set(instanceId, "probing");
+    if (probes.get(instanceId) === "probing") return;
+    probes.set(instanceId, "probing");
     lanesChanged();
     return yield* rpc["server.refreshProviders"]({
       instanceId,
@@ -738,7 +743,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           if (entry) invalidate(entry.lane.id);
           const row = providers.find((provider) => provider.instanceId === instanceId);
           // The stream owns provider membership. A late refresh can only update an existing row.
-          if (!entry || !row) return;
+          if (!entry) return;
+          if (!row) {
+            probes.set(instanceId, "unreported");
+            return;
+          }
           evidence = evidence?.map((provider) =>
             provider.instanceId === instanceId ? row : provider,
           );
@@ -746,7 +755,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       ),
       Effect.ensuring(
         Effect.sync(() => {
-          checking.delete(instanceId);
+          if (probes.get(instanceId) === "probing") {
+            if (!evidence && byInstance(instanceId)) probes.set(instanceId, "unreported");
+            else probes.delete(instanceId);
+          }
           lanesChanged();
           observe(seedDefault);
         }),
@@ -759,6 +771,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       Stream.runForEach((next) =>
         Effect.sync(() => {
           for (const { instanceId, lane } of routes) {
+            if (
+              probes.get(instanceId) === "unreported" &&
+              next.some((provider) => provider.instanceId === instanceId)
+            )
+              probes.delete(instanceId);
             if (providerReport(evidence, instanceId) !== providerReport(next, instanceId))
               invalidate(lane.id);
           }
@@ -1055,7 +1072,15 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const order = ++sendOrder;
     const message = { messageId, ...(yield* prepareMessage(input, messageId, current)) };
     // Preparation awaits. The lane is read again as the last step before the engine call.
-    const stillReady = readLanes().pipe(Effect.map((lanes) => checkModel(lanes, choice).problem));
+    const stillReady = readLanes().pipe(
+      Effect.map((lanes) =>
+        byLane(choice.lane)
+          ? checkModel(lanes, choice).problem
+          : current
+            ? retiredProvider
+            : "This lane is no longer offered.",
+      ),
+    );
     if (input.session === undefined) {
       const selection = modelSelection(entry, choice);
       const project = yield* ensureProject();
@@ -1212,13 +1237,14 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   return {
     handle,
     replaceLanes: (next: AppliedLanes, refresh: readonly LaneId[] = []) => {
-      for (const { lane } of routes) {
+      for (const { instanceId, lane } of routes) {
         if (next.some((entry) => entry.lane.id === lane.id)) continue;
+        probes.delete(instanceId);
         results.delete(lane.id);
         invalidated.delete(lane.id);
       }
       for (const id of refresh) {
-        if (!checking.has(id)) checking.set(id, "queued");
+        if (probes.get(id) !== "probing") probes.set(id, "queued");
       }
       routes = next;
       lanesChanged();

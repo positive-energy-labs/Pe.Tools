@@ -640,7 +640,7 @@ effectTest(
           }),
         );
         const gateway = "https://lane-fixture.test";
-        const engine = yield* openHostEngine("http://127.0.0.1", (address) =>
+        const readGateway = vi.fn((address: string) =>
           Effect.succeed({
             gateway: address,
             models: [
@@ -649,6 +649,8 @@ effectTest(
             ],
           }),
         );
+        const engine = yield* openHostEngine("http://127.0.0.1", readGateway);
+        expect(readGateway).not.toHaveBeenCalled();
         if (!sidecar || !engine.pid) throw Error("Missing fixture sidecar");
         const pid = engine.pid;
         const rpc = yield* connectT3(sidecar);

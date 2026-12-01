@@ -53,7 +53,8 @@ const engineFixture = (
       directClaude,
     ];
     const lanes = configured.map((lane) => (lane.gatewayRoute ? { ...lane, reading } : lane));
-    const codexId = lanes.find(({ lane }) => lane.engine === "codex")!.instanceId;
+    const codexId =
+      lanes.find(({ lane }) => lane.engine === "codex")?.instanceId ?? directCodex.instanceId;
     const project = {
       id: "fixture-project",
       workspaceRoot,
@@ -603,7 +604,15 @@ effectTest("a missing program blocks launch and unmanaged engines never offer mo
 
 effectTest("an existing chat explains why it cannot send during the first check", () =>
   Effect.gen(function* () {
-    const { engine, dispatch } = yield* engineFixture(undefined, original, []);
+    const { engine, dispatch } = yield* engineFixture(undefined, original, [
+      {
+        instanceId: directCodex.instanceId,
+        enabled: true,
+        installed: false,
+        message: "Codex provider status has not been checked in this session yet.",
+        models: [],
+      },
+    ]);
     const outcome = yield* engine.handle.send({
       session,
       draftRevision: "first-check",
@@ -812,7 +821,63 @@ effectTest("a late refresh reply cannot bring back a provider the engine removed
     expect((yield* Queue.take(observed)).is).toBe("checking");
     yield* Deferred.succeed(finish, undefined);
     yield* Fiber.join(refresh);
-    expect((yield* Queue.take(observed)).is).not.toBe("ready");
+    expect(yield* Queue.take(observed)).toEqual({
+      is: "needs",
+      act: "check-again",
+      what: "The engine did not report this lane.",
+    });
+  }),
+);
+
+effectTest("a newly applied lane the engine never lists offers Check again", () =>
+  Effect.gen(function* () {
+    const refresh = vi.fn(() => Effect.succeed({ providers: [] }));
+    const { engine } = yield* engineFixture(undefined, null, [], [], undefined, undefined, refresh);
+    const states: Lane["state"][] = [];
+    const stop = engine.observeLanes((reading) => {
+      if (!("error" in reading) && reading.lanes.length) states.push(codex(reading).state);
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(stop));
+    engine.replaceLanes([directCodex], [directCodex.instanceId]);
+    expect(states.at(-1)).toEqual({ is: "checking" });
+    yield* engine.providers.act(
+      { kind: "refresh-provider", instanceId: directCodex.instanceId },
+      "codex",
+    );
+    expect(refresh).toHaveBeenCalledExactlyOnceWith({
+      instanceId: directCodex.instanceId,
+      fresh: true,
+      workspaceSnapshotsOnDemand: true,
+    });
+    expect(states.at(-1)).toEqual({
+      is: "needs",
+      act: "check-again",
+      what: "The engine did not report this lane.",
+    });
+  }),
+);
+
+effectTest("a fresh reply that omits a previously listed lane offers Check again", () =>
+  Effect.gen(function* () {
+    const { engine } = yield* engineFixture(
+      undefined,
+      original,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      () => Effect.succeed({ providers: [] }),
+    );
+    expect(codex(yield* firstCatalog(engine)).state.is).toBe("ready");
+    yield* engine.providers.act(
+      { kind: "refresh-provider", instanceId: directCodex.instanceId },
+      "codex",
+    );
+    expect(codex(yield* firstCatalog(engine)).state).toEqual({
+      is: "needs",
+      act: "check-again",
+      what: "The engine did not report this lane.",
+    });
   }),
 );
 
