@@ -845,6 +845,9 @@ effectTest(
           expect(yield* Fiber.join(stop)).toMatchObject({ ok: false, refusal: "refused" });
           expect((yield* engine.readSession(root.thread)).runs.at(-1)?.phase).toBe("completed");
 
+          yield* engine.settings.updateSettings({
+            patch: { textGenerationModelSelection: fixtureModel },
+          });
           const project = yield* rpc["projects.mutate"]({
             type: "project.create",
             projectId: "maintenance-only-project",
