@@ -104,7 +104,7 @@ export function createRouterEntryHistory(
   const nativeState = (location: HistoryLocation, token = routerEntryToken(location.state)) => ({
     ...location.state,
     peRouterEntry: token,
-    ...(!win.navigation && { peHistoryBranch: branch }),
+    ...(win.navigation ? {} : { peHistoryBranch: branch }),
   });
   native.replaceState(nativeState(current, claim(current)), "");
 

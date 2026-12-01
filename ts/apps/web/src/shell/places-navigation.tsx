@@ -198,7 +198,7 @@ function holdsWork(row: Place, route: string, resumed: Resumed): boolean {
   return row.work === null && parseTarget(row.document ?? undefined) === key.target;
 }
 
-/** The route a Place shows at `pathname`: any but Pea's own page. */
+/** The route a Place shows at `pathname`, when the route admits tool tabs. */
 const tabRouteAt = (pathname: string) => {
   const route = publicRoutes.byAddress(pathname)?.manifest.key ?? routeAt(pathname);
   return route && placePolicy(route) !== "none" ? route : null;
@@ -387,8 +387,7 @@ function useNavigationInput() {
   ): Promise<{ row: Place | null; places: Basis }> => {
     if (retry && "revision" in retry) return readOpened(retry);
     const { document, work, fields } = opening(route, opener);
-    const stamp = () => stream().basis?.incarnation;
-    const incarnation = retry?.incarnation ?? stamp();
+    const incarnation = retry?.incarnation ?? stream().basis?.incarnation;
     if (incarnation === undefined) throw new PlaceTimeout();
     const act: OpenAct = retry ?? {
       kind: "open-place",

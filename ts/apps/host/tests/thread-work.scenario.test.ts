@@ -155,9 +155,9 @@ test("explicit Pea opens travel live through world and cannot address another co
         ),
       );
     expect((await attempt()).status).toBe(400);
-    const stale = await attempt(shell.read().Places.basis.incarnation);
-    expect(stale.status).toBe(409);
-    expect(await stale.json()).toMatchObject({ reason: "open-expired" });
+    const expired = await attempt(shell.read().Places.basis.incarnation);
+    expect(expired.status).toBe(409);
+    expect(await expired.json()).toMatchObject({ reason: "open-expired" });
     expect(restarted.read().Places.outcome).toMatchObject({ value: { places: [] } });
   } finally {
     abort.abort();

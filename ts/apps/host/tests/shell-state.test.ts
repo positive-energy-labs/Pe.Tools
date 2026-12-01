@@ -235,8 +235,10 @@ test("Save As persists its chain and the Place document across host restarts", a
     });
     const past = openShellState(root);
     await past.ingest(roster());
-    const original = { ...tab, document: fromKey, fields: { mode: "top" } };
-    expect(open(past, original).kind).toBe("place-saved");
+    expect(open(past, { ...tab, document: fromKey, fields: { mode: "top" } }).kind).toBe(
+      "place-saved",
+    );
+    const [original] = places(past).places;
 
     const shell = openShellState(root);
     const frames: ShellTransfer[] = [];
