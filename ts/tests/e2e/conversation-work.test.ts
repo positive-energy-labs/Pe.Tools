@@ -98,6 +98,14 @@ async function pickerJourney() {
             await p.open(
               new URL(`/design-system/lanes-picker?machine=${machine}&chat=${chat}`, base).href,
             );
+            // A narrow window opens on the Desk; the specimen is the tool behind it.
+            const desk = /^Back to the tool \(Ctrl\+\.\)$/;
+            await p.until(
+              async () => (await p.has(/^Choose a model/)) || (await p.has(desk)),
+              "the specimen or the Desk",
+              30_000,
+            );
+            if (await p.has(desk)) await p.click(desk);
             await p
               .until(
                 async () => (await p.count(options)) > 0,
