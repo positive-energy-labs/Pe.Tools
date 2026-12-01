@@ -666,7 +666,9 @@ export function admitCrossing(
  * request. Only a caller minted here may cross; a page's own browser request to
  * `/actions` (a Referer-minted `page`) is `page.use-page-door`.
  */
-const pageDoors = new WeakMap<Caller, string>();
+const pageDoors = new WeakMap<Caller, { door: string; catalogSession?: string }>();
+
+export const pageCatalogSession = (caller: Caller) => pageDoors.get(caller)?.catalogSession;
 
 /** An action owns a distinct weak capability; retiring its request still revokes direct reads. */
 export function retainActionCaller(caller: Caller): Caller {
@@ -677,11 +679,11 @@ export function retainActionCaller(caller: Caller): Caller {
   return retained;
 }
 
-export function mintPageDoor(page: string, door: string) {
+export function mintPageDoor(page: string, door: string, catalogSession?: string) {
   const caller: Caller = { kind: "page", page };
   const token = randomBytes(24).toString("base64url");
   contexts.set(token, caller);
-  pageDoors.set(caller, door);
+  pageDoors.set(caller, { door, catalogSession });
   return {
     token,
     retire: () => {

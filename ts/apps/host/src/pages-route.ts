@@ -890,8 +890,9 @@ export function createPagesHandler(
     path: PageForward,
     headers: Record<string, string>,
     body?: unknown,
+    catalogSession?: string,
   ) {
-    const minted = mintPageDoor(page, door);
+    const minted = mintPageDoor(page, door, catalogSession);
     try {
       return await live.forward(
         path,
@@ -908,6 +909,11 @@ export function createPagesHandler(
     documentKey: DocumentKey | null,
     caller: Caller,
   ): Promise<PageCatalogScope> {
+    if (caller.kind === "page" && caller.load?.view)
+      return {
+        documentKey: documentKey ?? undefined,
+        bridgeSessionId: caller.load.view.session,
+      };
     if (!documentKey) return {};
     const resolution = resolvePageTarget(documentKey, await sessionsFor(caller));
     const target = resolution.kind === "resolved" ? resolution.target : undefined;
@@ -977,7 +983,7 @@ export function createPagesHandler(
       const scope = await catalogScope(document, caller);
       if (scope.documentKey) query.set("target", scope.documentKey);
       if (scope.bridgeSessionId) query.set("session", scope.bridgeSessionId);
-      return cross(page, at, `${host}?${query}`, {});
+      return cross(page, at, `${host}?${query}`, {}, undefined, caller.load.view?.session);
     }
     // So do its act outcomes (review 3): `/actions` reads the session scope's document, as the
     // call door sends it. On no document a Page acts on the host, so it sees only those acts.

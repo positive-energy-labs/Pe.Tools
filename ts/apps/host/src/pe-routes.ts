@@ -76,6 +76,7 @@ import { alignBootstrap } from "./bootstrap.ts";
 import {
   callerThread,
   currentCaller,
+  pageCatalogSession,
   refusalHeaders,
   workAuthorOf,
   workActorOf,
@@ -628,8 +629,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
         if (!parsed.success)
           return json({ error: "Invalid catalog filters", diagnostics: parsed.error.issues }, 400);
         const { session, target, sdk, ...filters } = parsed.data;
+        const nativeSession = pageCatalogSession(caller);
         const selected = {
-          bridgeSessionId: session,
+          bridgeSessionId: nativeSession ?? session,
           documentKey: target,
           session: sdk === undefined ? undefined : sdkSessionSelectionSchema.parse(JSON.parse(sdk)),
         };
@@ -652,7 +654,26 @@ export function createPeRoutes(options: PeRoutesOptions) {
             capabilities: findCapabilities(matching.capabilities, filters),
           });
         }
-        const catalog = await options.capabilityCatalog.read(selected, revalidate);
+        const read = await options.capabilityCatalog.read(selected, revalidate);
+        const catalog = nativeSession
+          ? {
+              ...read,
+              recents: [],
+              machine: {
+                ...read.machine,
+                revit: {
+                  ...read.machine.revit,
+                  sessions:
+                    read.machine.revit.sessions?.filter(
+                      ({ attachment }) => attachment?.session === nativeSession,
+                    ) ?? null,
+                  unclassifiedAttachments: read.machine.revit.unclassifiedAttachments.filter(
+                    ({ session }) => session === nativeSession,
+                  ),
+                },
+              },
+            }
+          : read;
         // Open and recent documents are rows too, so every door's one search finds them to mention.
         const capabilities = [
           ...catalog.capabilities,

@@ -9,6 +9,7 @@ import {
 } from "../src/control.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { nativeViewHeader } from "../src/page-native-view.ts";
+import { hostMachineFace } from "../src/machine.ts";
 import { serviceHeaders } from "./callers.ts";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -26,6 +27,8 @@ import {
   fixtureFence,
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import type { Capability } from "@pe/agent-contracts";
+import { machineAttachments } from "@pe/agent-contracts";
+import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
 
 vi.mock("../src/pe-revit-launch.ts", async (original) => ({
   ...(await original<typeof import("../src/pe-revit-launch.ts")>()),
@@ -376,6 +379,92 @@ test("the live HTTP catalog serves Page, Pod script and Revit command icons", as
     await rm(root, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("native Page catalogs contain only their Revit session with or without a target", async () => {
+  const own = fixtureDocumentKey("fixture/own");
+  const other = fixtureDocumentKey("fixture/other");
+  const bridge = detachedBridge({
+    list: Effect.succeed([
+      sessionView({
+        sessionId: "A",
+        connected: true,
+        state: { openDocuments: [{ key: own, openId: "own" }] },
+      }),
+      sessionView({
+        sessionId: "B",
+        connected: true,
+        state: { openDocuments: [{ key: other, openId: "other" }] },
+      }),
+    ]),
+  });
+  const host = await bootHost({
+    revitCompositionFactory: () => ({
+      provider: Layer.succeed(RevitBridge, bridge),
+      routes: Layer.empty,
+    }),
+  });
+  const machine = machineFixture(
+    [
+      { session: "A", key: own },
+      { session: "B", key: other },
+    ].map(({ session, key }) => ({
+      session,
+      documents: [
+        {
+          key,
+          openId: session,
+          title: session,
+          address: null,
+          isFamilyDocument: false,
+          isActive: true,
+        },
+      ],
+    })),
+  );
+  const current = vi.spyOn(hostMachineFace, "current").mockReturnValue(machine);
+  const refresh = vi.spyOn(hostMachineFace, "refresh").mockResolvedValue(machine);
+  try {
+    const registration = await fetch(`${host.base}/pe/native-view`, {
+      method: "POST",
+      headers: { "x-pe-context": host.terminal, "content-type": "application/json" },
+      body: JSON.stringify({ surface: "revit-strip", session: "A" }),
+    });
+    expect(registration.status).toBe(200);
+    const { credential } = await registration.json();
+    for (const target of [null, own]) {
+      const query = target ? `?${new URLSearchParams({ target })}` : "";
+      const frame = await fetch(`${host.base}/pages/carriage/${query}`, {
+        headers: { [nativeViewHeader]: credential, "sec-fetch-dest": "document" },
+      });
+      expect(frame.status, await frame.clone().text()).toBe(200);
+      const load = /<meta name="pe-page-load" content="([^"]+)">/.exec(await frame.text())?.[1];
+      const found = await fetch(`${host.base}/pages/carriage/find`, {
+        headers: { ...serviceHeaders(), origin: "null", [PAGE_LOAD_HEADER]: load! },
+      });
+      expect(found.status, await found.clone().text()).toBe(200);
+      const catalog = await found.json();
+      expect(machineAttachments(catalog.machine).map(({ session }) => session)).toEqual(["A"]);
+      expect(
+        catalog.capabilities
+          .filter(({ kind }: Capability) => kind === "document")
+          .map(({ key }: Capability) => key),
+      ).toEqual([own]);
+    }
+    const browser = await fetch(`${host.base}/pe/capabilities`, {
+      headers: { "x-pe-context": host.terminal },
+    });
+    const catalog = await browser.json();
+    expect(
+      machineAttachments(catalog.machine)
+        .map(({ session }) => session)
+        .sort(),
+    ).toEqual(["A", "B"]);
+  } finally {
+    current.mockRestore();
+    refresh.mockRestore();
+    await host.close();
+  }
+});
 
 test("a Page catalog with no document does no native work and a scoped read reads only its document", async () => {
   const key = fixtureDocumentKey("fixture/active");
