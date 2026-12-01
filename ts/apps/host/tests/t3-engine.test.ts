@@ -1405,8 +1405,9 @@ effectTest(
           yield* activateFixture(engine, binaryPath);
           const rpc = yield* connectT3(sidecar);
           const initial = yield* Deferred.make<void>();
-          const changed = yield* Deferred.make<void>();
+          const changed = yield* Deferred.make<"before reply" | "after reply">();
           let frames = 0;
+          let replied = false;
           const instanceId = fixtureModel.instanceId;
           yield* rpc.subscribeServerConfig({ workspaceSnapshotsOnDemand: true }).pipe(
             Stream.runForEach((frame) =>
@@ -1417,7 +1418,11 @@ effectTest(
                 const auth = frame.payload.providers.find(
                   (provider) => provider.instanceId === instanceId,
                 )?.auth;
-                if (auth?.status === "unknown") Deferred.doneUnsafe(changed, Effect.void);
+                if (auth?.status === "unknown")
+                  Deferred.doneUnsafe(
+                    changed,
+                    Effect.succeed(replied ? "after reply" : "before reply"),
+                  );
               }),
             ),
             Effect.forkScoped,
@@ -1435,12 +1440,15 @@ effectTest(
             unchanged.providers.find((provider) => provider.instanceId === instanceId)?.auth
               ?.status,
           ).toBe("authenticated");
+          const unchangedAtReply = frames;
           yield* Effect.sleep("1 second");
           const unchangedFrames = frames - before;
+          const unchangedAfterReply = frames - unchangedAtReply;
           yield* Effect.tryPromise(() =>
             writeFile(join(dirname(binaryPath), "fixture-signed-out"), ""),
           );
           const response = yield* refresh();
+          replied = true;
           const auth = response.providers.find(
             (provider) => provider.instanceId === instanceId,
           )?.auth;
@@ -1448,7 +1456,8 @@ effectTest(
           const streamed = yield* Deferred.await(changed).pipe(Effect.timeoutOption("6 seconds"));
           console.info("Pinned refresh stream", {
             unchangedFrames,
-            changedFrame: streamed._tag === "Some",
+            unchangedAfterReply,
+            changedFrame: streamed._tag === "Some" ? streamed.value : "absent",
           });
           expect(streamed._tag).toBe("Some");
         }),
@@ -2260,7 +2269,7 @@ effectTest(
           expect(view.items).toContainEqual(
             expect.objectContaining({
               kind: "notice",
-              text: expect.stringContaining("Quota exceeded"),
+              text: "The engine reported a problem.",
             }),
           );
           const state = yield* Deferred.await(blocked).pipe(Effect.timeout("15 seconds"));
