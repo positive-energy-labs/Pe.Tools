@@ -1186,14 +1186,18 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         expect(new URL(await p.url()).pathname).toBe("/page");
         expect(new URL(await p.url()).searchParams.get("thread")).toBe(thread);
         expect(new URL(await p.url()).searchParams.has("target")).toBe(false);
-        expect(
-          await p.evaluate((pageSlug) => {
-            const frame = document.querySelector<HTMLIFrameElement>(
-              `iframe[title="Page ${pageSlug}"]`,
-            );
-            return frame?.getAttribute("src") ?? null;
-          }, slug),
-        ).toEqual(slug === "chadds-duct-detail" ? `${framePath}?scope=all#airflow` : framePath);
+        const rawFrame = await p.evaluate((pageSlug) => {
+          const frame = document.querySelector<HTMLIFrameElement>(
+            `iframe[title="Page ${pageSlug}"]`,
+          );
+          return frame?.getAttribute("src") ?? null;
+        }, slug);
+        const frame = new URL(rawFrame ?? "", base);
+        expect(frame.searchParams.get("peRuntimeService")).toBeTruthy();
+        frame.searchParams.delete("peRuntimeService");
+        expect(frame.pathname + frame.search + frame.hash).toEqual(
+          slug === "chadds-duct-detail" ? `${framePath}?scope=all#airflow` : framePath,
+        );
         expect(await p.evaluate(() => performance.timeOrigin)).toBe(origin);
         expect(await composerIdentity()).toBe(pageComposer);
         expect(await draft()).toBe(pageDraft);
