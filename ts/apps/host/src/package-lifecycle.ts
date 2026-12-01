@@ -148,6 +148,7 @@ export function createPackageLifecycle(
     packages?: typeof listPackages;
     machine?: StateRoot;
     changed?: () => void;
+    scanPersonal?: () => Promise<boolean>;
   } = {},
 ) {
   const rootsOwner = options.packages ? undefined : acquireContentRoots();
@@ -161,13 +162,15 @@ export function createPackageLifecycle(
   let refreshedAt = Date.now();
   let initialListing: Awaited<ReturnType<typeof listPackages>> = { packages: [], unreadable: [] };
   const listeners = new Set<() => void>();
+  let revision = 0;
+  let listingProblem: string | undefined;
   const changed = () => {
     if (closed) return;
+    revision++;
     options.changed?.();
     for (const listener of listeners) listener();
   };
   const runtime = createPluginRuntime<Contribution>({
-    changed,
     persist: async (id, enabled) => {
       const stored = storedDecisions(decisionsFile);
       if (stored.kind === "kept")
@@ -180,8 +183,12 @@ export function createPackageLifecycle(
     },
   });
   const ready = initialize().catch((error) => {
-    if (!closed)
-      logPackageDiscovery(`Pod startup census failed; retry on refresh: ${String(error)}`);
+    if (closed) return;
+    if (!listingProblem) {
+      listingProblem = String(error);
+      changed();
+    }
+    logPackageDiscovery(`Pod startup census failed; retry on refresh: ${String(error)}`);
   });
   let settled: Promise<unknown> = ready;
   async function initialize() {
@@ -198,10 +205,37 @@ export function createPackageLifecycle(
       },
       decisions["product:skills"] !== false,
     );
-    initialListing = await synchronize();
-    initialized = true;
+    await synchronize();
   }
   async function synchronize(packageId?: string, imported?: AdmittedPackage) {
+    const previousListing = initialListing;
+    const previousProblem = listingProblem;
+    const previousSignatures = JSON.stringify([...signatures]);
+    try {
+      const listing = await scanPackages(packageId, imported);
+      if (!closed && packageId === undefined) listingProblem = undefined;
+      initialized = !closed;
+      return listing;
+    } catch (error) {
+      if (!closed && packageId === undefined) listingProblem = String(error);
+      throw error;
+    } finally {
+      if (!closed) {
+        const previousDiagnostics = JSON.stringify(previousListing.unreadable);
+        if (
+          previousProblem !== listingProblem ||
+          previousDiagnostics !== JSON.stringify(initialListing.unreadable) ||
+          previousSignatures !== JSON.stringify([...signatures]) ||
+          imported
+        )
+          changed();
+        // Named writes must not wait for a scan of unrelated home content. Full scans, including
+        // startup, share their single flight and cadence with the personal sources.
+        if (packageId === undefined && (await options.scanPersonal?.()) && !closed) changed();
+      }
+    }
+  }
+  async function scanPackages(packageId?: string, imported?: AdmittedPackage) {
     if (closed) return initialListing;
     if (packageId === undefined) refreshedAt = Date.now();
     // Roots are refreshed by the shared async owner, never by a request or scan.
@@ -238,7 +272,6 @@ export function createPackageLifecycle(
         )
         .digest("hex");
       if (signatures.get(id) === signature) continue;
-      signatures.set(id, signature);
       const installation = runtime.install(
         {
           id,
@@ -256,6 +289,7 @@ export function createPackageLifecycle(
       installations.set(id, installation);
       try {
         await installation;
+        signatures.set(id, signature);
       } finally {
         if (installations.get(id) === installation) installations.delete(id);
       }
@@ -336,15 +370,23 @@ export function createPackageLifecycle(
     activate: (pod: AdmittedPackage) => reconcile(false, pod.id, pod),
     refresh: reconcile,
     listing: () => initialListing,
+    listingOutcome: () =>
+      listingProblem === undefined
+        ? { revision, state: "ready" as const }
+        : { revision, state: "unknown" as const, reason: listingProblem },
     inventory: runtime.inventory,
     active: (id: string) => runtime.active(`pod:${id}`),
     setEnabled: async (id: string, enabled: boolean) => {
       await ready;
       if (closed) throw Error("Pod lifecycle is closed");
       await runtime.setEnabled(id, enabled);
+      await inFlight?.catch(() => {});
+      changed();
     },
     packages: () =>
-      runtime.contributions().flatMap((c) => (c.kind === "package" ? [c.package] : [])),
+      listingProblem
+        ? []
+        : runtime.contributions().flatMap((c) => (c.kind === "package" ? [c.package] : [])),
     skills: () => runtime.contributions().flatMap((c) => (c.kind === "skill" ? [c.skill] : [])),
     close: async () => {
       closed = true;

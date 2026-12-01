@@ -17,16 +17,15 @@ internal sealed class CapabilityPaletteItem(
     internal CancellationToken Scope => ct;
     internal string? Refusal =>
         !this.Row.Principal.Contains("human") ? "Unavailable to this caller."
-        // Revit checks postability on the live act. Discovery only sampled it in an earlier API callback.
-        : this.Kind != "revit" && this.Row.Availability?.State == "unavailable"
-            ? this.Row.Availability.Reason ?? "Unavailable in this Revit session."
+        : this.Row.Availability is { State: not "available" } availability
+            ? availability.Reason ?? (availability.State == "unknown"
+                ? "Availability unknown." : "Unavailable in this Revit session.")
         : target.DocumentKey is null && this.Row.Needs is "document" or "project-document" or "family-document"
             ? "Open a Revit document to run this action."
             : null;
 
     internal bool Matches(CapabilityCatalogRow other) =>
         (this.Row with {
-            Availability = this.Kind == "revit" ? other.Availability : this.Row.Availability,
             Principal = other.Principal,
             Finds = other.Finds
         }) == other &&

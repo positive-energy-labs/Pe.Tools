@@ -29,44 +29,62 @@ export class ReadFreshness extends Context.Service<
   });
 }
 
-/** The generated C# contract remains authority. Effect Schema owns decoding/encoding;
- * the existing Ajv engine evaluates its draft-04 constraints without a lossy translation. */
-export const readSchemas = Effect.fn("ReadAdmission.schemas")(function* (key: string) {
-  const operation = nativeDispatchDeclaration(key);
-  if (!operation)
-    return yield* new InvalidRead({
-      message: "Native read has no generated contract",
-      status: 409,
-      problem: "read.contract",
-    });
-  return yield* Effect.try({
-    try: () => {
-      const schema = (json: string) => {
-        const raw = JSON.parse(json);
-        delete raw.$schema;
-        const ajv = new Ajv({ strict: false, allErrors: false, addUsedSchema: false });
-        const validate = ajv.compile(raw);
-        return Schema.Json.check(
-          Schema.makeFilter((value) => {
-            if (validate(value)) return true;
-            const issue = validate.errors?.[0];
-            return issue
-              ? `Value violates the generated native contract at ${issue.instancePath || "/"} (${issue.keyword}): ${issue.message}`
-              : "Value violates the generated native contract";
-          }),
-        );
-      };
-      return {
-        request: schema(operation.requestSchemaJson),
-        response: schema(operation.responseSchemaJson),
-        version: createHash("sha256").update(operation.responseSchemaJson).digest("hex"),
-      };
-    },
-    catch: () =>
-      new InvalidRead({
-        message: "Native read contract could not be compiled",
+/** One generated JSON Schema as a Json filter, evaluated by Ajv. */
+const jsonContract = (json: string) => {
+  const raw = JSON.parse(json);
+  delete raw.$schema;
+  const ajv = new Ajv({ strict: false, allErrors: false, addUsedSchema: false });
+  const validate = ajv.compile(raw);
+  return Schema.Json.check(
+    Schema.makeFilter((value) => {
+      if (validate(value)) return true;
+      const issue = validate.errors?.[0];
+      return issue
+        ? `Value violates the generated native contract at ${issue.instancePath || "/"} (${issue.keyword}): ${issue.message}`
+        : "Value violates the generated native contract";
+    }),
+  );
+};
+type ReadSchemas = {
+  request: ReturnType<typeof jsonContract>;
+  response: ReturnType<typeof jsonContract>;
+  version: string;
+};
+const schemaVersion = (json: string) => createHash("sha256").update(json).digest("hex");
+
+/** Recorded reads compare the authority's schema identity without compiling a live validator. */
+export function readSchemaVersion(key: string) {
+  const op = nativeDispatchDeclaration(key);
+  return op ? schemaVersion(op.responseSchemaJson) : "no-contract";
+}
+
+/** Each live read-admission service compiles at most one validator pair per generated operation. */
+export function createReadSchemas() {
+  const compiled = new Map<string, ReadSchemas>();
+  return Effect.fn("ReadAdmission.schemas")(function* (key: string) {
+    const hit = compiled.get(key);
+    if (hit) return hit;
+    const operation = nativeDispatchDeclaration(key);
+    if (!operation)
+      return yield* new InvalidRead({
+        message: "Native read has no generated contract",
         status: 409,
         problem: "read.contract",
+      });
+    const schemas = yield* Effect.try({
+      try: (): ReadSchemas => ({
+        request: jsonContract(operation.requestSchemaJson),
+        response: jsonContract(operation.responseSchemaJson),
+        version: schemaVersion(operation.responseSchemaJson),
       }),
+      catch: () =>
+        new InvalidRead({
+          message: "Native read contract could not be compiled",
+          status: 409,
+          problem: "read.contract",
+        }),
+    });
+    compiled.set(key, schemas);
+    return schemas;
   });
-});
+}

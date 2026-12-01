@@ -855,6 +855,7 @@ internal sealed class BridgeAgent : IDisposable {
         );
         var registration = new BridgeRegistrationRequest(
             BridgeProtocol.ContractVersion,
+            HostProtocol.ContractVersion,
             RequestEvidence.ProcessId,
             this.BuildStateSnapshot(),
             RequestEvidence.ProcessStartUtcUnixMs,

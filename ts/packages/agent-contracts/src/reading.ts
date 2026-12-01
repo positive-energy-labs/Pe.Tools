@@ -209,7 +209,12 @@ const legacyReadingRequest = z.discriminatedUnion("kind", [
   /** The host's own liveness. Polled by the host on its own 5s timer, never by a client. */
   z.strictObject({ kind: z.literal("host-status") }),
   /** The one capability catalogue, optionally narrowed to one open document. */
-  z.strictObject({ kind: z.literal("capabilities"), doc: z.string().min(1).optional() }),
+  z.strictObject({
+    kind: z.literal("capabilities"),
+    doc: z.string().min(1).optional(),
+    session: z.string().min(1).optional(),
+    changesOnly: z.literal(true).optional(),
+  }),
   /** The generated operation catalogue, optionally for one bridge session or the session that holds one document. */
   z.strictObject({
     kind: z.literal("ops-catalog"),

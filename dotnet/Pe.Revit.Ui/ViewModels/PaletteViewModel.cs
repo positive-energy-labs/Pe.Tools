@@ -251,12 +251,12 @@ public partial class PaletteViewModel<TItem> : ObservableObject, IPaletteViewMod
     ///     Invalidates the cached item snapshot and re-runs the current tab's ItemProvider.
     ///     Used by long-lived (docked) palettes that never rebuild on open.
     /// </summary>
-    public void RefreshItems() {
+    public void RefreshItems(Func<TItem, string>? preserveSelectionBy = null) {
         this._snapshotRevision++;
         this._currentSnapshot = [];
         this._snapshotTabIndex = -1;
         this.UpdateAvailableFilterValuesForCurrentTab();
-        this.FilterItems();
+        _ = this.FilterItemsAsync(preserveSelectionBy);
     }
 
     private TabDefinition<TItem>? GetActiveTab(int selectedIndex) =>
@@ -323,7 +323,7 @@ public partial class PaletteViewModel<TItem> : ObservableObject, IPaletteViewMod
     /// </summary>
     private void FilterItems() => _ = this.FilterItemsAsync();
 
-    private async Task FilterItemsAsync() {
+    private async Task FilterItemsAsync(Func<TItem, string>? preserveSelectionBy = null) {
         this._filterCts?.Cancel();
         this._filterCts?.Dispose();
         this._filterCts = new CancellationTokenSource();
@@ -360,11 +360,13 @@ public partial class PaletteViewModel<TItem> : ObservableObject, IPaletteViewMod
                 if (token.IsCancellationRequested) return;
                 if (sequence != this._filterSequence) return;
 
+                var key = this.SelectedItem is { } selected ? preserveSelectionBy?.Invoke(selected) : null;
+                var selectedIndex = key is null ? -1 :
+                    filteredItems.FindIndex(item => preserveSelectionBy!(item) == key);
                 UpdateCollectionEfficiently(this.FilteredItems, filteredItems);
 
-                // Reset selection to first item
-                this.SelectedIndex = this.FilteredItems.Count > 0 ? 0 : -1;
-                this.SelectedItem = this.FilteredItems.FirstOrDefault();
+                this.SelectedIndex = filteredItems.Count == 0 ? -1 : Math.Max(0, selectedIndex);
+                this.SelectedItem = this.SelectedIndex < 0 ? default : filteredItems[this.SelectedIndex];
 
                 // Run initial load callback if set (e.g., to select a different item)
                 if (this._isInitialLoad && this._onInitialLoadComplete != null) {

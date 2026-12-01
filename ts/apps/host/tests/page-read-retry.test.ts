@@ -9,6 +9,7 @@ test.each(["find", "response-body"])(
     const source = (await readFile(new URL("../src/pages/pe.js", import.meta.url), "utf8"))
       .replace("/*pe:runtime*/ null", JSON.stringify({ header: "x-pe-runtime", service: "proof" }))
       .replace("/*pe:client*/ null", "__client");
+    const catalog = { capabilities: [], sources: { catalog: { state: "ready" } }, diagnostics: [] };
     let attempts = 0;
     const window: Record<string, any> = { addEventListener() {} };
     runInNewContext(source, {
@@ -29,13 +30,13 @@ test.each(["find", "response-body"])(
               new ReadableStream({ start: (c) => c.error(new TypeError("terminated")) }),
             );
           }
-          return Response.json(door === "find" ? { capabilities: [] } : { kept: true });
+          return Response.json(door === "find" ? catalog : { kept: true });
         },
       },
     });
     const answer =
       door === "find" ? window.pe.find("anything") : window.pe.read("revit.context.summary");
-    await expect(answer).resolves.toEqual(door === "find" ? [] : { kept: true });
+    await expect(answer).resolves.toEqual(door === "find" ? catalog : { kept: true });
     expect(attempts).toBe(2);
   },
 );

@@ -137,6 +137,7 @@ export type PeApiSchemas = Record<
   | "pluginStatusSchema"
   | "threadExportSchema"
   | "capabilityCatalogSchema"
+  | "capabilitySearchSchema"
   | "capabilityFindQuerySchema"
   | "capabilityActRequestSchema"
   | "capabilityActOutcomeSchema"
@@ -194,7 +195,7 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
     "GET",
     "/pe/capabilities",
     none,
-    schema("capabilityCatalogSchema"),
+    z.union([schema("capabilityCatalogSchema"), schema("capabilitySearchSchema")]),
     "read",
     "pe",
     "read",

@@ -583,16 +583,16 @@
   },
   "retained-host-ops-catalog": {
     "operation": "host.ops.catalog",
-    "source": "C:/Users/kaitp/.t3/worktrees/Pe.Tools/t3-3b950b02-4b2d98da810b31fd/ts/packages/host-contracts/.cache/ops-catalog.json",
-    "sourceSha256": "0bd17bad38aa1bc707e1b483a580879f6b3efef7091a5696951c152e8cc41eb2",
-    "pointer": "$",
-    "canonicalResponseSha256": "4c2e4118ea1fcfb738544177f9f1a31b21a95660b4184ebbb0c0c5eeecedcd96",
+    "source": "C:/Users/kaitp/source/repos/Pe.Tools-catalog-fast/ts/packages/host-contracts/.cache/ops-catalog.json",
+    "sourceSha256": "7436f8497514fff8030f668ce9b6686521d4f4ead796b5fe3408db7b33746268",
+    "pointer": "$.operations[*].key",
+    "canonicalResponseSha256": "c8872111f690092a7b8fdd2f5a81f8587fdd70a32fac1be4b604b52b966e1dca",
     "lane": "deterministic",
-    "commit": "53bc79617da25875cd7a34381da85c7783dbfbc1",
-    "date": "2026-11-13",
+    "commit": "960ae16822a9c217dafb7ea4e349562e69bc6168",
+    "date": "2026-11-30",
     "dirty": true,
     "originalCanonicalResponseSha256": "e33a17997d94c83880f13f2d3ae4936997997196b93d36e78b03c04996dd5eaf",
-    "fixtureAdaptation": "Phase-3 RequiredEsp slot rename; fixture contract projection only, not new native evidence. Source file and source hash remain unchanged. Removed Takeoffs Initialize and its snapshot field from replay."
+    "fixtureAdaptation": "HostProtocol 58: host.ops.catalog answers { hostContractVersion, keys }. Keys projected from the offline catalog (pe-dev ops-catalog); not new native evidence."
   },
   "retained-view-image": {
     "operation": "revit.context.view-image",

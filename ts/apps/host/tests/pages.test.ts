@@ -1289,6 +1289,8 @@ describe("pages", () => {
                 },
                 { key: "op:a.x", kind: "op", title: "A", description: "x x x", needs: "document" },
               ],
+              sources: { catalog: { state: "ready" } },
+              diagnostics: [],
             });
           if (url.pathname.endsWith("/state"))
             return Response.json({ seq: 0, events: [], text: null, textSeq: null, agent: {} });
@@ -1813,16 +1815,20 @@ describe("pages", () => {
       expect(pe.page).toBe("page:@pages/todo");
       await pe.target!();
       // The host's one ranker answers; the page keeps its order and never ranks again.
-      expect(await pe.find!("x")).toEqual([
-        {
-          key: "op:b.show",
-          kind: "op",
-          title: "B",
-          description: "second by text",
-          needs: "document",
-        },
-        { key: "op:a.x", kind: "op", title: "A", description: "x x x", needs: "document" },
-      ]);
+      expect(await pe.find!("x")).toEqual({
+        capabilities: [
+          {
+            key: "op:b.show",
+            kind: "op",
+            title: "B",
+            description: "second by text",
+            needs: "document",
+          },
+          { key: "op:a.x", kind: "op", title: "A", description: "x x x", needs: "document" },
+        ],
+        sources: { catalog: { state: "ready" } },
+        diagnostics: [],
+      });
       await pe.read!("revit.context.summary");
       await pe.state!({ base: {}, reduce: (state: unknown) => state });
       const paths = sent.map((r) => r.url);

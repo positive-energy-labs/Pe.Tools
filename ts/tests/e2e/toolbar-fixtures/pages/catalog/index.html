@@ -28,7 +28,7 @@
       for (const [queryKind, phrase] of new URLSearchParams(location.search)) {
         if (!["revit", "route", "page", "script"].includes(queryKind)) continue;
         const kind = queryKind === "route" ? "tool" : queryKind;
-        for (const row of await pe.find(phrase, { kind })) {
+        for (const row of (await pe.find(phrase, { kind })).capabilities) {
           const li = document.createElement("li");
           li.dataset.key = row.key;
           li.dataset.kind = row.kind;

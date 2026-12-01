@@ -1,22 +1,17 @@
-import { capabilitySchema, documentActTargetSchema } from "@pe/agent-contracts";
+import { capabilitySchema } from "@pe/agent-contracts";
 import type { HostOps } from "@pe/host-contracts/generated";
+import { createCapabilityCatalogSource } from "@pe/mcps";
 import { expect, test, vi } from "vite-plus/test";
-import {
-  createRevitCommandCache,
-  getRevitCommandIconPng,
-  loadRevitCommandRows,
-} from "../src/revit-command-rows.ts";
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { projectRevitCommandRows } from "../src/revit-command-rows.ts";
 
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jPacAAAAASUVORK5CYII=",
   "base64",
 );
-const target = (session: string, openId = "open-1") => ({
-  session,
-  ...documentActTargetSchema.parse({
-    key: "fixture-document",
-    fence: { incarnationId: session, openId, keyEpoch: 0 },
-  }),
+const scope = (bridgeSessionId: string) => ({
+  bridgeSessionId,
+  documentKey: fixtureDocumentKey("fixture-document"),
 });
 type ListData = HostOps["revit.read.commands.list"]["response"];
 const wall = {
@@ -31,35 +26,27 @@ const list = (...rows: ListData["rows"]): ListData => ({
   rows,
   page: { totalCount: rows.length, returnedCount: rows.length, isTruncated: false },
 });
-
-test("shares one read per live target, expires it, and refreshes after reopening", async () => {
-  vi.useFakeTimers();
-  try {
-    const cache = createRevitCommandCache();
-    const read = vi.fn(async () => list(wall));
-    const first = loadRevitCommandRows(cache, target("a"), read);
-    expect(loadRevitCommandRows(cache, target("a"), read)).toBe(first);
-    expect((await first).status).toBe("ready");
-    expect(read).toHaveBeenCalledExactlyOnceWith("revit.read.commands.list", {}, target("a"));
-    await loadRevitCommandRows(cache, target("a", "open-2"), read);
-    vi.advanceTimersByTime(5_001);
-    await loadRevitCommandRows(cache, target("a", "open-2"), read);
-    cache.invalidate("a");
-    await loadRevitCommandRows(cache, target("a", "open-2"), read);
-    expect(read).toHaveBeenCalledTimes(4);
-  } finally {
-    vi.useRealTimers();
-  }
-});
+const owner = (read: (session: string) => Promise<ListData>) =>
+  createCapabilityCatalogSource({
+    hostBaseUrl: "http://fixture",
+    registrations: [],
+    machine: async () => {
+      throw Error("Ribbon search does not read the machine.");
+    },
+    revitCommands: async ({ bridgeSessionId }) =>
+      projectRevitCommandRows(await read(bridgeSessionId!), bridgeSessionId!),
+  });
+const iconHash = (row: ReturnType<typeof capabilitySchema.parse>) =>
+  "image" in row.icon ? row.icon.image.split("/").at(-1)!.split(".")[0]! : "";
 
 test("projects a searchable ribbon row and serves only the matching bounded icon", async () => {
-  const cache = createRevitCommandCache();
-  const read = async () =>
-    list(wall, { ...wall, id: "ID_DISABLED", canPost: false, iconPngBase64: "bad" }, wall);
-  const first = await loadRevitCommandRows(cache, target("a"), read);
-  const other = await loadRevitCommandRows(cache, target("b"), read);
-  expect(first.rows).toHaveLength(2);
-  const row = capabilitySchema.parse(first.rows[0]);
+  const catalog = owner(async () =>
+    list(wall, { ...wall, id: "ID_DISABLED", canPost: false, iconPngBase64: "bad" }, wall),
+  );
+  const first = await catalog.search(scope("a"), "revit", true);
+  const other = await catalog.search(scope("b"), "revit", true);
+  expect(first.capabilities).toHaveLength(2);
+  const row = capabilitySchema.parse(first.capabilities[0]);
   expect(row).toMatchObject({
     key: "revit:ID_WALL",
     title: "Wall",
@@ -67,71 +54,145 @@ test("projects a searchable ribbon row and serves only the matching bounded icon
     finds: ["Architecture > Build", "WA"],
     availability: { state: "available" },
   });
-  expect(first.rows[1]?.icon).toEqual({ glyph: "Command" });
-  expect(row.icon).not.toEqual(other.rows[0]?.icon);
-  const hash =
-    "image" in row.icon
-      ? row.icon.image.match(/^\/pe\/revit-command-icons\/([0-9a-f]{64})\.png$/)?.[1]
-      : undefined;
-  expect(hash).toBeDefined();
-  expect(getRevitCommandIconPng(cache, hash!)).toEqual(png);
-  cache.invalidate("a");
-  expect(getRevitCommandIconPng(cache, hash!)).toBeNull();
+  expect(first.capabilities[1]?.icon).toEqual({ glyph: "Command" });
+  expect(row.icon).not.toEqual(other.capabilities[0]?.icon);
+  expect(catalog.revitCommandIcon(iconHash(row))).toEqual(png);
 });
 
-test("an invalidated read or disconnected source cannot publish rows or poison another session", async () => {
-  const cache = createRevitCommandCache();
-  const read = vi.fn(async () => list(wall));
-  const stale = loadRevitCommandRows(cache, target("a"), read);
+test("overlapping cold ribbon requests share one flight even after eight other attachments start", async () => {
+  const gate = Promise.withResolvers<ListData>();
+  const read = vi.fn(() => gate.promise);
+  const catalog = owner(read);
+  const held = scope("held");
+  const first = catalog.search(held, "revit", true);
   await Promise.resolve();
-  expect(read).toHaveBeenCalledTimes(1);
-  cache.invalidate("a");
-  expect(await stale).toMatchObject({ kind: "unavailable", rows: [] });
-  const disconnected = vi.fn(async () => {
-    throw new Error("Revit disconnected");
-  });
-  expect(await loadRevitCommandRows(cache, target("a"), disconnected)).toEqual({
-    kind: "unavailable",
-    status: "Revit disconnected",
-    rows: [],
-  });
-  expect(await loadRevitCommandRows(cache, target("b"), read)).toMatchObject({ kind: "ready" });
-});
-
-test("a same-opening refresh supersedes an unfinished command read", async () => {
-  const cache = createRevitCommandCache();
-  const opening = target("a");
-  const old = Promise.withResolvers<ListData>();
-  const first = loadRevitCommandRows(cache, opening, () => old.promise);
+  const others = Array.from({ length: 8 }, (_, index) =>
+    catalog.search(scope(String(index)), "revit", true),
+  );
   await Promise.resolve();
-  const refresh = loadRevitCommandRows(cache, opening, async () => list(wall), true);
-  expect(refresh).not.toBe(first);
-  expect((await refresh).rows[0]?.availability).toEqual({ state: "available" });
-  old.resolve(list({ ...wall, canPost: false }));
-  expect(await first).toMatchObject({ kind: "unavailable", rows: [] });
-  expect(loadRevitCommandRows(cache, opening, () => old.promise)).toBe(refresh);
+  expect(read).toHaveBeenCalledTimes(9);
+  const repeated = await catalog.search(held, "revit");
+  expect(repeated.sources["Revit commands"]).toEqual({
+    state: "unknown",
+    reason: "Reading Revit commands.",
+  });
+  gate.resolve(list(wall));
+  const [result] = await Promise.all([first, ...others]);
+  expect(result.sources["Revit commands"]).toEqual({ state: "ready" });
+  expect(read).toHaveBeenCalledTimes(9);
 });
 
-test("an expired list for the same opening answers at once while one refresh runs (P057)", async () => {
-  vi.useFakeTimers();
+test("a subscribed ribbon list and icon survive pressure until the last subscriber releases", async () => {
+  const read = vi.fn(async (_session: string) => list(wall));
+  const catalog = owner(read);
+  const selected = scope("held");
+  const changed = vi.fn();
+  const releaseFirst = catalog.observe(changed, selected);
+  const releaseLast = catalog.observe(changed, selected);
   try {
-    const cache = createRevitCommandCache();
-    const next = Promise.withResolvers<ListData>();
-    const read = vi
-      .fn<() => Promise<ListData>>()
-      .mockResolvedValueOnce(list(wall))
-      .mockReturnValueOnce(next.promise);
-    const first = await loadRevitCommandRows(cache, target("a"), read);
-    vi.advanceTimersByTime(5_001);
-    expect(await loadRevitCommandRows(cache, target("a"), read)).toBe(first);
-    expect(await loadRevitCommandRows(cache, target("a"), read)).toBe(first);
-    expect(read).toHaveBeenCalledTimes(2);
-    next.resolve(list({ ...wall, canPost: false }));
-    await cache.entries.get("a")!.catalog;
-    const refreshed = await loadRevitCommandRows(cache, target("a"), read);
-    expect(refreshed.rows[0]?.availability).not.toEqual({ state: "available" });
-    expect(read).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
+    const ready = await catalog.search(selected, "revit");
+    const hash = iconHash(ready.capabilities[0]!);
+    expect(catalog.revitCommandIcon(hash)).toEqual(png);
+    releaseFirst();
+    releaseFirst();
+    for (let i = 0; i < 8; i++) await catalog.search(scope(String(i)), "revit", true);
+    expect(catalog.revitCommandIcon(hash)).toEqual(png);
+    expect(await catalog.search(selected, "revit")).toEqual(ready);
+    expect(read.mock.calls.filter(([id]) => id === "held")).toHaveLength(1);
+    releaseLast();
+    for (let i = 8; i < 16; i++) await catalog.search(scope(String(i)), "revit", true);
+    expect(catalog.revitCommandIcon(hash)).toBeNull();
+    expect((await catalog.search(selected, "revit")).sources["Revit commands"]?.state).toBe(
+      "unknown",
+    );
+    expect(read.mock.calls.filter(([id]) => id === "held")).toHaveLength(2);
+    expect(changed).toHaveBeenCalledTimes(2);
   } finally {
+    releaseFirst();
+    releaseLast();
+  }
+});
+
+test("an opening invalidation withdraws the icon and discards an old flight before reading again", async () => {
+  const old = Promise.withResolvers<ListData>();
+  const next = Promise.withResolvers<ListData>();
+  const native = Promise.withResolvers<void>();
+  vi.stubGlobal("fetch", async () => {
+    await native.promise;
+    return Response.json({ operations: [], bridgeSessionId: "a" });
+  });
+  const read = vi
+    .fn<(_: string) => Promise<ListData>>()
+    .mockResolvedValueOnce(list(wall))
+    .mockReturnValueOnce(old.promise)
+    .mockReturnValueOnce(next.promise);
+  const catalog = owner(read);
+  const selected = scope("a");
+  const changed = vi.fn();
+  const release = catalog.observe(changed, selected);
+  try {
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    const hash = iconHash((await catalog.search(selected, "revit")).capabilities[0]!);
+    const first = catalog.search(selected, "revit", true);
+    await Promise.resolve();
+    expect(read).toHaveBeenCalledTimes(2);
+    const replacement = catalog.changed({ kind: "documents", sessionId: "a" });
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(catalog.revitCommandIcon(hash)).toBeNull();
+    expect((await catalog.search(selected, "revit")).capabilities).toEqual([]);
+    old.resolve(list({ ...wall, title: "Old opening" }));
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    expect(changed).toHaveBeenCalledTimes(2);
+    next.resolve(list({ ...wall, title: "New opening" }));
+    native.resolve();
+    await replacement;
+    expect((await first).capabilities[0]?.title).toBe("New opening");
+    expect(changed).toHaveBeenCalledTimes(4);
+  } finally {
+    old.resolve(list());
+    next.resolve(list());
+    native.resolve();
+    release();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a warm ribbon refresh serves its sample, reports failure and recovers through the held cadence", async () => {
+  vi.useFakeTimers();
+  const gate = Promise.withResolvers<ListData>();
+  const read = vi
+    .fn<(_: string) => Promise<ListData>>()
+    .mockResolvedValueOnce(list(wall))
+    .mockReturnValueOnce(gate.promise)
+    .mockResolvedValueOnce(list({ ...wall, title: "Updated wall" }));
+  const catalog = owner(read);
+  const selected = scope("a");
+  const changed = vi.fn();
+  const release = catalog.observe(changed, selected);
+  try {
+    const warm = () => catalog.search(selected, "revit");
+    await vi.advanceTimersByTimeAsync(0);
+    expect((await warm()).capabilities[0]?.title).toBe("Wall");
+    expect(changed).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5001);
+    expect((await warm()).capabilities[0]?.title).toBe("Wall");
+    expect(read).toHaveBeenCalledTimes(2);
+    gate.reject(Error("Command source unreachable"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await warm()).toMatchObject({
+      capabilities: [],
+      sources: { "Revit commands": { state: "unknown", reason: "Command source unreachable" } },
+    });
+    expect(changed).toHaveBeenCalledTimes(2);
+    // The interval may tick before the failed sample is five seconds old.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect((await warm()).capabilities[0]?.title).toBe("Updated wall");
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(changed).toHaveBeenCalledTimes(3);
+  } finally {
+    gate.resolve(list());
+    release();
     vi.useRealTimers();
   }
 });

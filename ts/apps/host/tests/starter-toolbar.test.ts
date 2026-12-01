@@ -41,7 +41,8 @@ const settle = () => new Promise((ok) => setTimeout(ok, 30));
 
 /**
  * The exact Page and pe.js in JSDOM. `gate(query)` holds that search's answer, `only(query, ...ids)` narrows it,
- * and `holdActs()` holds act replies until released.
+ * `holdActs()` holds act replies until released, `sources` is each answer's source status, and `catalogChanged()`
+ * pushes a capability change on the catalog stream.
  */
 function quickCommand() {
   const rows = [row("ID_WALL", "Wall"), row("ID_WINDOW", "Window")];
@@ -51,6 +52,17 @@ function quickCommand() {
   let exactLookups = 0;
   const searches: string[] = [];
   const acts: { key: string }[] = [];
+  const sources: Record<string, { state: string; reason?: string }> = {
+    "Revit commands": { state: "ready" },
+  };
+  const answer = (capabilities: Row[]) =>
+    Response.json({
+      capabilities: structuredClone(capabilities),
+      sources: structuredClone(sources),
+      diagnostics: [],
+    });
+  const streams: { url: string; onmessage?: (event: { data: string }) => void; closed: boolean }[] =
+    [];
   const dom = new JSDOM(source.slice(0, source.lastIndexOf("<script>")), {
     url: "http://127.0.0.1:5180/pages/starter/",
     runScripts: "outside-only",
@@ -62,18 +74,18 @@ function quickCommand() {
     if (url.pathname.endsWith("/target"))
       return Response.json({ resolution: { kind: "resolved", target } });
     if (url.pathname === "/pe/capabilities") {
+      // Every lookup asks for all actions, with their sources' status.
+      expect(url.searchParams.get("actions")).toBe("true");
       const key = url.searchParams.get("key");
       if (key) {
         exactLookups++;
-        return Response.json({ capabilities: rows.filter((r) => r.key === key) });
+        return answer(rows.filter((r) => r.key === key));
       }
-      expect(url.searchParams.get("kind")).toBe("revit");
       const query = url.searchParams.get("query") ?? "";
       searches.push(query);
       await gates.get(query)?.promise;
       const only = picks.get(query);
-      const answer = only ? rows.filter((r) => only.includes(r.key)) : rows;
-      return Response.json({ capabilities: structuredClone(answer) });
+      return answer(only ? rows.filter((r) => only.includes(r.key)) : rows);
     }
     if (url.pathname.endsWith("/act")) {
       const body = JSON.parse(String(init.body));
@@ -89,7 +101,18 @@ function quickCommand() {
       this.sent.push(message);
     },
   });
-  Object.assign(window, { Response, Headers, Request, chrome: { webview: native } });
+  class EventSource {
+    onmessage?: (event: { data: string }) => void;
+    closed = false;
+    constructor(readonly url: string) {
+      streams.push(this);
+    }
+    addEventListener() {} // pe.js's own file-watch stream
+    close() {
+      this.closed = true;
+    }
+  }
+  Object.assign(window, { Response, Headers, Request, EventSource, chrome: { webview: native } });
   Object.defineProperty(window, "crypto", { value: globalThis.crypto });
   // Chromium keeps document focus when a field blurs; JSDOM reports none, so model the browser.
   document.hasFocus = () => true;
@@ -117,6 +140,17 @@ function quickCommand() {
     acts,
     searches,
     lookups: () => exactLookups,
+    sources,
+    // The Page's own capability stream (opened once the page-target stream names the opening) reports a change.
+    catalogChanged() {
+      const frame = (data: unknown) => JSON.stringify({ kind: "snapshot", value: data });
+      const live = () => streams.filter((stream) => !stream.closed);
+      const pageTarget = live().find((stream) => stream.url.includes("page-target"));
+      pageTarget?.onmessage?.({ data: frame({ resolution: { kind: "resolved", target } }) });
+      const capabilities = live().find((stream) => stream.url.includes("capabilities"));
+      expect(capabilities).toBeDefined();
+      capabilities!.onmessage?.({ data: frame({}) });
+    },
     gate(query: string) {
       const held = Promise.withResolvers<void>();
       gates.set(query, held);
@@ -480,5 +514,84 @@ it("review-popover-5 #4: a running row that becomes unavailable shows its reason
   // Highlighting an available row clears the detail.
   page.key("ArrowDown");
   expect(detail()).toBe("");
+  page.window.close();
+});
+
+it("catalog: a source still loading shows its reason under the box from the latest answer", async () => {
+  const page = quickCommand();
+  page.sources.pages = { state: "unknown", reason: "Checking Pages again." };
+  const why = page.document.getElementById("why") as HTMLOutputElement;
+  page.input.focus();
+  page.type("wa");
+  await until(() => page.options().length === 2);
+  expect([why.value, why.title]).toEqual([
+    "Pages: Checking Pages again.",
+    "Pages: Checking Pages again.",
+  ]);
+  // The next answer says the source is back: its status leaves with it.
+  delete page.sources.pages;
+  page.type("wal");
+  await until(() => why.value === "");
+  // Nothing found reads as the answer's own note.
+  page.only("zz");
+  page.type("zz");
+  await until(() => why.value === "No command matches “zz”");
+  page.window.close();
+});
+
+it("catalog: a change asks again for the same words only while the box has the keyboard, and a held Enter waits for it", async () => {
+  const page = quickCommand();
+  page.input.focus();
+  page.type("wa");
+  await until(() => page.options().length === 2);
+  const asked = page.searches.length;
+  page.only("wa", "ID_WINDOW");
+  page.catalogChanged();
+  await until(() => page.titles().join() === "Window");
+  expect(page.searches.length).toBe(asked + 1);
+
+  // An Enter held for a pending answer moves to the refreshed one for the same words.
+  const older = page.gate("wa");
+  page.catalogChanged();
+  page.key("Enter");
+  const newer = page.gate("wa");
+  page.only("wa", "ID_WALL");
+  page.catalogChanged();
+  older.resolve();
+  await settle();
+  expect(page.acts).toHaveLength(0);
+  newer.resolve();
+  await until(() => page.acts.length === 1);
+  expect(page.ran()).toEqual(["revit:ID_WALL"]);
+  await until(() => page.input.value === "");
+
+  // A blurred Page's list stays closed through a background refresh.
+  page.input.focus();
+  page.type("wi");
+  await until(() => page.options().length === 2);
+  page.input.blur();
+  const quiet = page.searches.length;
+  page.catalogChanged();
+  await settle();
+  expect([page.searches.length, page.open(), page.options()]).toEqual([quiet, false, []]);
+  page.window.close();
+});
+
+it("catalog: a row whose availability is unknown is not chosen first and does not run, with its reason in full", async () => {
+  const page = quickCommand();
+  page.rows[0].availability = { state: "unknown", reason: "Revit is busy; try again in a moment" };
+  page.input.focus();
+  page.type("wa");
+  await until(() => page.status("ID_WALL") === "Revit is busy; try again in a moment");
+  expect(page.selected()).toEqual(["revit:ID_WINDOW"]);
+  const wall = page.option("ID_WALL");
+  expect(wall.getAttribute("aria-disabled")).toBe("true");
+  wall.click();
+  expect(page.document.getElementById("detail")?.textContent).toBe(
+    "Revit is busy; try again in a moment",
+  );
+  page.key("Enter");
+  await settle();
+  expect(page.acts).toHaveLength(0);
   page.window.close();
 });

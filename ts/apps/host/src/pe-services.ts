@@ -8,7 +8,7 @@ import {
   observeContentRoots,
 } from "./content-roots.ts";
 import { homeLogLines } from "@pe/host-contracts/product-paths";
-import { targetHomes } from "@pe/host-internal/target-homes";
+import { targetHomeDocument, targetHomes } from "@pe/host-internal/target-homes";
 import { CatalogCommand } from "@pe/host-internal/catalog-command-context";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
@@ -23,7 +23,6 @@ import {
   discoveryMachine,
   documentKeySchema,
   documentActTargetSchema,
-  sameOpenFence,
 } from "@pe/agent-contracts";
 
 import { threadPresenceSchema, type ThreadPresence } from "@pe/host-contracts/pe-api";
@@ -31,11 +30,7 @@ import { matchPeRoute } from "@pe/mcps/product-catalog";
 import { createCapabilityCatalogSource, createRouteRegistrations } from "@pe/mcps";
 import { Effect, FiberSet, Option } from "effect";
 import { readBridge } from "./bridge.ts";
-import {
-  createRevitCommandCache,
-  getRevitCommandIconPng,
-  loadRevitCommandRows,
-} from "./revit-command-rows.ts";
+import { projectRevitCommandRows } from "./revit-command-rows.ts";
 import { existsSync, unwatchFile, watchFile } from "node:fs";
 import { note, notices as storedNotices, sha256Hex } from "@pe/host-contracts/kinds";
 import { RevitBridge } from "@pe/host-internal/bridge";
@@ -122,12 +117,13 @@ function* hostPeRoutes(
   const rootsOwner = acquireContentRoots();
   yield* Effect.addFinalizer(() => Effect.sync(rootsOwner.close));
   for (const line of homeLogLines(contentHomesFound())) yield* Effect.logInfo(line);
-  let invalidateCatalog = () => {};
+  let contributionChanged = () => {};
+  let contributionPublication = Promise.resolve();
   const content = createContributionContent({
     worldRoot: stateScope(hostState(), hostState().agent),
     homeRoot: () => contentHomes().find((home) => home.tier === "user")?.root,
     pagesRoots: productPagesRoots,
-    changed: () => invalidateCatalog(),
+    changed: () => contributionChanged(),
     bootstrap: async (signal) => {
       if (!contentHomes().some((home) => home.tier === "user")) return;
       const imported = await importShippedPods({ captures: pictures, signal });
@@ -499,81 +495,81 @@ function* hostPeRoutes(
     } satisfies MachineOptions,
   };
   const registrations = hostWork?.registrations ?? registrationsFactory({ hostBaseUrl });
-  const scopedPointer = async (scope: HostSessionScope) =>
-    bridge ? (await runCallback(targetHomes(bridge, scope))).pointer : undefined;
-  const scopedPages = async (scope: HostSessionScope) => {
-    const pointer = await scopedPointer(scope);
-    const pages = await content.pages(pointer);
+  const catalogDocument = (scope: HostSessionScope) =>
+    runCallback(
+      targetHomeDocument(
+        {
+          list: (bridge?.list ?? Effect.succeed([])).pipe(
+            Effect.map((sessions) =>
+              sessions.filter((session) => {
+                const sdk = scope.session;
+                return (
+                  !sdk ||
+                  ("id" in sdk
+                    ? sdk.id === session.sdkSessionId
+                    : "pid" in sdk
+                      ? sdk.pid === session.processId
+                      : sdk.session === session.sdkSessionId &&
+                        sdk.processIncarnation.pid === session.processId &&
+                        sdk.processIncarnation.startedAt === session.processStartUtcUnixMs)
+                );
+              }),
+            ),
+          ),
+        },
+        scope,
+      ),
+    );
+  const scopedBinding = async (scope: HostSessionScope) => {
+    const selected = await catalogDocument(scope);
+    return (
+      selected && {
+        pointer: selected.document.projectHome ?? null,
+        bridgeSessionId: selected.sessionId,
+      }
+    );
+  };
+  const scopedPointer = async (scope: HostSessionScope) => (await scopedBinding(scope))?.pointer;
+  const scopedPages = async (scope: HostSessionScope, pointer?: string | null, fresh = false) => {
+    const pages = await content.pages(pointer, fresh);
     return pointer
-      ? pages.map((page) =>
-          "image" in page.icon
-            ? { ...page, icon: { image: scopedPageUrl(page.icon.image, scope) } }
-            : page,
-        )
+      ? {
+          ...pages,
+          rows: pages.rows.map((page) =>
+            "image" in page.icon
+              ? { ...page, icon: { image: scopedPageUrl(page.icon.image, scope) } }
+              : page,
+          ),
+        }
       : pages;
   };
-  const commandCache = createRevitCommandCache();
-  if (bridge)
-    yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        bridge.subscribe((event) => {
-          if (
-            event.kind === "connected" ||
-            event.kind === "disconnected" ||
-            (event.kind === "state-sync" && (event.docChanged || event.closedDocuments?.length))
-          )
-            commandCache.invalidate(event.sessionId);
-        }),
-      ),
-      (unsubscribe) => Effect.sync(unsubscribe),
-    );
-  const revitCommands = async (scope: HostSessionScope, revalidate: boolean) => {
-    if (!bridge) return { rows: [], status: "Revit is disconnected." };
-    const sessions = await runCallback(bridge.list);
-    const targets = sessions.flatMap((session) => {
-      const id = session.sessionId;
-      if (!session.connected || !id || (scope.bridgeSessionId && scope.bridgeSessionId !== id))
-        return [];
-      const sdk = scope.session;
-      if (
-        sdk &&
-        ("id" in sdk
-          ? sdk.id !== session.sdkSessionId
-          : "pid" in sdk
-            ? sdk.pid !== session.processId
-            : sdk.session !== session.sdkSessionId ||
-              sdk.processIncarnation.pid !== session.processId ||
-              sdk.processIncarnation.startedAt !== session.processStartUtcUnixMs)
-      )
-        return [];
-      return (session.state?.openDocuments ?? []).flatMap((document) => {
-        if (scope.documentKey ? scope.documentKey !== document.key : !document.isActive) return [];
-        if (
-          scope.documentFence &&
-          (!document.fence || !sameOpenFence(scope.documentFence, document.fence))
-        )
-          return [];
-        return [{ document, session: id }];
-      });
+  const revitCommands = async (scope: HostSessionScope) => {
+    if (!bridge) throw Error("Revit is disconnected.");
+    const selected = await catalogDocument(scope);
+    if (!selected) throw Error("No active Revit document is available.");
+    const { document, sessionId } = selected;
+    const unavailable = (reason: string) => ({
+      bridgeSessionId: sessionId,
+      rows: [],
+      status: { state: "unknown" as const, reason },
     });
-    const selected = targets.length === 1 ? targets[0] : undefined;
-    const document = selected?.document;
-    const act = document?.isActive
+    const act = document.isActive
       ? documentActTargetSchema.safeParse({ key: document.key, fence: document.fence }).data
       : undefined;
-    const target = act && selected ? { ...act, session: selected.session } : null;
-    return loadRevitCommandRows(
-      commandCache,
-      target,
-      (operation, input, opening) =>
-        runCallback(
-          readBridge(bridge, opening, operation, input).pipe(
-            Effect.provideService(CatalogCommand, "route:capabilities.find"),
-            Effect.map((value) => nativeResponseSchema(operation).parse(value)),
-          ),
+    if (!act) return unavailable("No active Revit document is available.");
+    const opening = { ...act, session: sessionId };
+    const operation = "revit.read.commands.list";
+    try {
+      const data = await runCallback(
+        readBridge(bridge, opening, operation, {}).pipe(
+          Effect.provideService(CatalogCommand, "route:capabilities.find"),
+          Effect.map((value) => nativeResponseSchema(operation).parse(value)),
         ),
-      revalidate,
-    );
+      );
+      return projectRevitCommandRows(data, sessionId);
+    } catch (error) {
+      return unavailable(error instanceof Error ? error.message : String(error));
+    }
   };
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl,
@@ -585,10 +581,33 @@ function* hostPeRoutes(
     content: async () => {
       return content.read();
     },
+    pageScope: scopedBinding,
     pages: scopedPages,
     admittedRoutes: () => hostWork?.workspace.admittedRoutes() ?? [],
   });
-  invalidateCatalog = () => catalog.invalidate();
+  contributionChanged = () => {
+    contributionPublication = catalog.changed({ kind: "content" });
+  };
+  if (bridge)
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        bridge.subscribe((event) => {
+          const { kind, sessionId } = event;
+          if (kind === "connected" || kind === "disconnected") {
+            void catalog.changed({ kind, sessionId });
+          } else if (
+            (kind === "state-sync" &&
+              (event.docChanged ||
+                event.openedDocuments?.length ||
+                event.closedDocuments?.length)) ||
+            (kind === "event" && event.eventName === "document-changed")
+          ) {
+            void catalog.changed({ kind: "documents", sessionId });
+          }
+        }),
+      ),
+      (unsubscribe) => Effect.sync(unsubscribe),
+    );
   const hostObserve = hostResourceObserver(
     bridge,
     () => journal,
@@ -596,6 +615,8 @@ function* hostPeRoutes(
     hostBaseUrl,
     undefined,
     hostMachineFace,
+    undefined,
+    catalog.observe,
   );
   const routes = createPeRoutes({
     shell,
@@ -623,10 +644,13 @@ function* hostPeRoutes(
     navigation: navigationSources,
     capabilityCatalog: catalog,
     podIconPackages: async (scope) => content.scopedPackages(await scopedPointer(scope)),
-    revitCommandIcon: (hash) => getRevitCommandIconPng(commandCache, hash),
+    revitCommandIcon: catalog.revitCommandIcon,
     capabilityAct: {
       hostBaseUrl,
-      pages: scopedPages,
+      pages: async (scope) => {
+        const pointer = scope.documentKey ? await scopedPointer(scope) : null;
+        return pointer === undefined ? [] : (await scopedPages(scope, pointer, true)).rows;
+      },
       postRevit: async (id, target, commandId, caller, parent) => {
         const row = await journal.invoke(
           { id, key: "revit.apply.command.execute", target, input: { commandId } },
@@ -642,8 +666,9 @@ function* hostPeRoutes(
         return resolvePodActScript(key, page, pointer);
       },
     },
+    // Bytes, not a list: a member read waits for any rebuild a change signal started.
     contributionRead: async (key, hash) => {
-      await content.read();
+      await content.settled();
       return content.member(key, hash);
     },
     observePageTarget: pages?.observe,
@@ -691,7 +716,7 @@ function* hostPeRoutes(
       stopPackageDiscovery();
       bindPackageLifecycle(undefined);
     },
-    fetch: createPluginsHandler(content),
+    fetch: createPluginsHandler(content, () => contributionPublication),
   };
   return {
     send: (owner: SessionEnginePort, input: typeof SendInput.Type) =>

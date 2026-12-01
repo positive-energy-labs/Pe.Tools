@@ -25,10 +25,10 @@
   /* Always one line tall, so a note appearing never moves the box (or the list anchored to it). */
   #why { min-height: 1lh; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>
-<input id="cmd" data-pe-focus type="search" role="combobox" aria-label="Revit command" aria-controls="matches"
+<input id="cmd" data-pe-focus type="search" role="combobox" aria-label="Command" aria-controls="matches"
   aria-expanded="false" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Command">
 <div id="drop" popover="manual">
-  <div id="matches" role="listbox" aria-label="Matching Revit commands"></div>
+  <div id="matches" role="listbox" aria-label="Matching commands"></div>
   <div id="detail" class="mute" aria-hidden="true"></div>
 </div>
 <output id="why" class="mute" aria-live="polite"></output>
@@ -41,21 +41,23 @@
 
   /*
    * One state, changed only by on(event):
-   *   query: the newest words asked (an id)       answer: { query, rows, note }, the newest answer received
+   *   query: the newest words asked (an id)       answer: { query, rows, sources, note }, the newest answer received
    *   highlight: a command key                    held: the query an Enter waits for (0 = none)
    * Enter runs the highlighted match of the current words' answer. While that answer is pending, Enter is held and
    * runs when it arrives, unless blur, Escape, IME composition or another keystroke comes first. An answer for older
    * words changes nothing. The list closes when the box loses focus, so a list that is off screen has no keyboard to choose from it.
+   * A catalog change asks again for the same words while the box has the keyboard; a held Enter waits for that answer.
    * Each run is its <pe-do>'s own; the page records only the words a press was admitted at, and a success clears
    * the line only if the words are still those.
    */
-  let state = { query: 0, words: "", answer: { query: 0, rows: [], note: "" }, highlight: null, held: 0 };
+  let state = { query: 0, words: "", answer: { query: 0, rows: [], sources: {}, note: "" }, highlight: null, held: 0 };
   const admitted = new Map(); // command key → the query its press was admitted at
-  const available = (row) => !!row && row.availability?.state !== "unavailable";
+  // The row's current availability (design rule 5): "unknown" is not available either.
+  const available = (row) => !!row && (!row.availability || row.availability.state === "available");
   const answered = (s) => s.answer.query === s.query;
   const cleared = (s, words = s.words) => {
     const query = s.query + 1;
-    return { query, words, answer: { query, rows: [], note: "" }, highlight: null, held: 0 };
+    return { query, words, answer: { query, rows: [], sources: {}, note: "" }, highlight: null, held: 0 };
   };
   const ask = (s, words) =>
     // The catalog ignores one-letter words.
@@ -67,11 +69,17 @@
       case "input":
       case "focus": // coming back asks again, even with older matches on screen
         return ask(s, e.words);
+      case "refresh": {
+        if (s.words.length < 2) return [s, []];
+        const query = s.query + 1;
+        return [{ ...s, query, held: s.held === s.query ? query : 0 }, [{ search: query, words: s.words }]];
+      }
       case "answer": {
         if (e.query !== s.query) return [s, []];
         const kept = e.rows.some((row) => row.key === s.highlight);
         const highlight = kept ? s.highlight : (e.rows.find(available)?.key ?? null);
-        const next = { ...s, answer: { query: e.query, rows: e.rows, note: e.note }, highlight, held: 0 };
+        const answer = { query: e.query, rows: e.rows, sources: e.sources, note: e.note };
+        const next = { ...s, answer, highlight, held: 0 };
         return s.held === e.query && highlight ? [next, [{ press: highlight }]] : [next, []];
       }
       case "key": // any other keystroke, which keeps its own action (a caret move, a composing IME)
@@ -100,11 +108,18 @@
   };
 
   const option = (key) => [...list.children].find((el) => el.getAttribute("key") === key);
-  // The status lines. ponytail: one note today; per-source catalog status renders here too.
+  const SOURCES = [["packages", "Pods"], ["pages", "Pages"], ["catalog", "Operations"], ["Revit commands", "Revit commands"]];
+  // The status lines, from the latest accepted answer: a catalog source not answering (its reason, such as "Checking
+  // Pages again."), else the answer's own note; and the highlighted row's whole refusal.
   const renderStatus = (s) => {
-    why.value = s.answer.note;
+    const { sources, note } = s.answer;
+    const unknown = SOURCES.flatMap(([name, title]) =>
+      sources[name]?.state === "unknown" ? [`${title}: ${sources[name].reason}`] : []);
+    why.value = why.title = unknown.join(" | ") || note;
     const off = s.answer.rows.find((row) => row.key === s.highlight)?.availability;
-    detail.textContent = off?.state === "unavailable" ? (off.reason ?? "Unavailable") : "";
+    detail.textContent = off && off.state !== "available"
+      ? (off.reason ?? (off.state === "unknown" ? "Availability unknown" : "Unavailable"))
+      : "";
   };
   let made = 0;
   // Each match is the shared <pe-do> as an option, handed its row from the answer: title, icon, availability,
@@ -144,12 +159,12 @@
   };
   const effect = (fx) => {
     if (fx.search)
-      pe.find(fx.words, { kind: "revit" }).then(
-        (rows) => on({
-          type: "answer", query: fx.search, rows: rows.slice(0, 8),
-          note: rows.length ? "" : `No Revit command matches “${fx.words}”`,
+      pe.find(fx.words, { actions: true }).then(
+        ({ capabilities, sources = {} }) => on({
+          type: "answer", query: fx.search, rows: capabilities.slice(0, 8), sources,
+          note: capabilities.length ? "" : `No command matches “${fx.words}”`,
         }),
-        (error) => on({ type: "answer", query: fx.search, rows: [], note: error.message }),
+        (error) => on({ type: "answer", query: fx.search, rows: [], sources: {}, note: error.message }),
       );
     if (fx.press && option(fx.press)?.press()) admitted.set(fx.press, state.query);
     if (fx.clear) input.value = "";
@@ -166,6 +181,11 @@
   input.addEventListener("input", () => on({ type: "input", words: input.value.trim() }));
   input.addEventListener("focus", () => on({ type: "focus", words: input.value.trim() }));
   input.addEventListener("blur", () => on({ type: "blur" }));
+  // Only a box with the keyboard asks again: a background refresh must not reopen a blurred Page's list.
+  const unfollow = pe.followCatalog(() => {
+    if (document.activeElement === input && document.hasFocus()) on({ type: "refresh" });
+  });
+  window.addEventListener("pagehide", unfollow, { once: true });
   input.addEventListener("keydown", (event) => {
     if (event.isComposing || event.keyCode === 229) on({ type: "key" }); // the IME's key, Enter included
     else if (event.key === "ArrowDown" || event.key === "ArrowUp") {

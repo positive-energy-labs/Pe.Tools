@@ -3469,51 +3469,20 @@ export namespace FamilyTemporaryAcquire {
   }
 }
 
-/** List every bridge operation this Revit session supports, with JSON Schemas for request and response payloads. */
+/** List the key of every bridge operation this Revit session binds, with the host contract version it speaks. */
 export namespace HostOpsCatalog {
   export namespace Req {
     export interface Request {}
   }
   export namespace Res {
     /**
-     * The op catalog plus the contract constants typegen emits as `export const`s.
+     * The live answer of `host.ops.catalog`: the keys this session binds and the host contract it
+     * speaks. The host takes every row's metadata from its generated catalog.
+     *
      */
     export interface Response {
-      operations: HostOpsCatalogEntry[];
-      constants: {
-        [k: string]: {
-          [k: string]: unknown;
-        };
-      };
-    }
-    export interface HostOpsCatalogEntry {
-      key: string;
-      displayName?: null | string;
-      intent: string;
-      costTier: string;
-      visibility: string;
-      needs: string;
-      description: string;
-      searchTerms: string[];
-      requestExamples: HostOperationRequestExample[];
-      safeDefaultRequestJson?: null | string;
-      callGuidance: string[];
-      requestSchemaJson: string;
-      responseSchemaJson: string;
-      actor: string;
-      usesTransactions: boolean;
-      artifactSchemaJson?: null | string;
-      subject: string;
-      touches: string;
-      effect: string;
-      cardinality: string;
-      internal: boolean;
-      rollsBack: boolean;
-    }
-    export interface HostOperationRequestExample {
-      name: string;
-      description: string;
-      json: string;
+      hostContractVersion: number;
+      keys: string[];
     }
   }
 }

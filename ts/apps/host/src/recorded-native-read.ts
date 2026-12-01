@@ -21,14 +21,9 @@ import {
 import { HostNativeRead, type NativeReadInput } from "@pe/host-internal/native-read";
 import { Effect, Exit, Layer, Option, Schema } from "effect";
 import { admitNativeCaller } from "./native-read-policy.ts";
-import { readSchemas } from "./request-services.ts";
+import { readSchemaVersion } from "./request-services.ts";
 
 const scopeOf = (request: NativeReadInput) => recordedNativeJson(request.scope, "scope");
-const versionOf = (key: string) =>
-  readSchemas(key).pipe(
-    Effect.map((schemas) => schemas.version),
-    Effect.orElseSucceed(() => "no-contract"),
-  );
 
 /** Live reads, captured into `store` while its capture has not stopped. */
 const capturing = (store: RecordingWriter, observed: TakingObserver) =>
@@ -68,7 +63,7 @@ const capturing = (store: RecordingWriter, observed: TakingObserver) =>
                     args: yield* recordedNativeArgs(request),
                   },
                   scope: yield* scopeOf(request),
-                  outputVersion: yield* versionOf(request.key),
+                  outputVersion: readSchemaVersion(request.key),
                 };
                 return { input, outcome };
               }),
@@ -117,7 +112,7 @@ const replaying = (store: RecordingReader, bindings: ReadonlyMap<string, string>
           ? yield* selectedFor(input, scope, bindings.get(identity))
           : bindings.get(identity),
     );
-    if (taking.outputVersion !== (yield* versionOf(request.key)))
+    if (taking.outputVersion !== readSchemaVersion(request.key))
       return yield* refuse(
         "mismatch",
         `${request.key} changed its output contract since this recording`,

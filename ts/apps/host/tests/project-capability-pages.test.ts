@@ -1,14 +1,20 @@
 import { expect, test, vi } from "vite-plus/test";
 import { Effect, Layer } from "effect";
+import { HttpRouter, HttpServerResponse } from "effect/http";
+import { mintBrowserContext } from "../src/control.ts";
+import { serviceHeaders } from "./callers.ts";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { bootHost } from "./real-server.ts";
 import { detachedBridge, sessionView } from "./effect-test.ts";
-import { RevitBridge } from "@pe/host-internal/bridge";
+import { RevitBridge, type HostBridgeEvent } from "@pe/host-internal/bridge";
 import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/contracts";
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import type { Capability } from "@pe/agent-contracts";
 
 vi.mock("../src/pe-revit-launch.ts", async (original) => ({
@@ -76,7 +82,7 @@ test.each([false, true])(
           free.capabilities.some((row: { key: string }) => row.key === "page:@pages/project-page"),
         ).toBe(false);
       }
-      const query = new URLSearchParams({ target: key });
+      const query = new URLSearchParams({ target: key, session: "fixture" });
       const scoped = await fetch(`${host.base}/pe/capabilities?${query}`, { headers });
       expect(scoped.status, await scoped.clone().text()).toBe(200);
       const value = await scoped.json();
@@ -92,7 +98,7 @@ test.each([false, true])(
       const favicon = await fetch(`${host.base}/pages/project-pod--report/mark.svg?${query}`);
       expect(favicon.status, await favicon.clone().text()).toBe(200);
       expect(favicon.headers.get("content-type")).toContain("image/svg+xml");
-      const href = `${host.base}/pages/project-pod--report/?${query}&session=fixture`;
+      const href = `${host.base}/pages/project-pod--report/?${query}`;
       const page = await fetch(href, { headers: { "x-pe-context": host.terminal } });
       expect(page.status).toBe(200);
       expect(await page.text()).toContain("<title>Project report</title>");
@@ -122,7 +128,10 @@ test.each([false, true])(
           state: { openDocuments: [{ openId: "other", key }] },
         }),
       );
-      const ambiguous = await fetch(`${host.base}/pe/capabilities?${query}`, { headers });
+      const ambiguous = await fetch(
+        `${host.base}/pe/capabilities?${new URLSearchParams({ target: key })}`,
+        { headers },
+      );
       expect(ambiguous.status).toBe(200);
       expect((await ambiguous.json()).capabilities).not.toContainEqual(
         expect.objectContaining({ key: "page:@pages/project-page" }),
@@ -273,5 +282,146 @@ test("the live HTTP catalog serves Page, Pod script and Revit command icons", as
     await host.close();
     vi.unstubAllEnvs();
     await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("an unbound Page catalog does no native work and an exact pin reads only its document", async () => {
+  const key = fixtureDocumentKey("fixture/active");
+  const otherKey = fixtureDocumentKey("fixture/other");
+  const fence = fixtureFence({ openId: "active" });
+  const session = "fixture";
+  const listeners = new Set<(event: HostBridgeEvent) => void>();
+  let closed = false;
+  const bridge = detachedBridge({
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    list: Effect.sync(() => [
+      sessionView({
+        sessionId: session,
+        connected: true,
+        state: {
+          openDocuments: [
+            ...(closed ? [] : [{ key, fence, openId: "active", isActive: true }]),
+            { key: otherKey, openId: "other", isActive: false },
+          ],
+        },
+      }),
+    ]),
+  });
+  const read = vi.spyOn(bridge, "invoke").mockReturnValue(
+    Effect.succeed({
+      value: {
+        rows: [{ id: "ID_WALL", title: "Wall", canPost: true }],
+        page: { totalCount: 1, returnedCount: 1, isTruncated: false },
+      },
+      target: { session, document: "active", documentKey: key, ranOn: null },
+    }),
+  );
+  const ops = vi.fn();
+  const host = await bootHost({
+    revitCompositionFactory: () => ({
+      provider: Layer.succeed(RevitBridge, bridge),
+      routes: HttpRouter.add("GET", "/ops", (request) =>
+        Effect.sync(() => {
+          ops(request.headers);
+          return HttpServerResponse.jsonUnsafe(
+            closed
+              ? { bridgeCatalogError: "document-closed" }
+              : { operations: [{ key: "revit.context.summary" }], bridgeSessionId: session },
+          );
+        }),
+      ),
+    }),
+  });
+  try {
+    const headers = {
+      cookie: mintBrowserContext({ kind: "local" }).split(";")[0]!,
+      ...serviceHeaders(),
+      origin: host.base,
+      "sec-fetch-site": "same-origin",
+      referer: host.base + "/pages/carriage/",
+    };
+    const get = async (path: string) => {
+      const reply = await fetch(host.base + path, { headers });
+      expect(reply.status, await reply.clone().text()).toBe(200);
+      return reply.json();
+    };
+    expect(await get("/pages/carriage/target")).toMatchObject({
+      resolution: { kind: "choose", reason: "missing" },
+    });
+    for (const filter of [
+      new URLSearchParams(),
+      new URLSearchParams({ session }),
+      new URLSearchParams({ target: key }),
+    ]) {
+      const browsed = await get(`/pe/capabilities?${filter}`);
+      expect(read).not.toHaveBeenCalled();
+      expect(ops).not.toHaveBeenCalled();
+      expect(browsed.capabilities).toContainEqual(
+        expect.objectContaining({
+          key: "page:@pages/carriage",
+          needs: "nothing",
+        }),
+      );
+      expect(
+        browsed.capabilities.every(
+          (row: Capability) => row.needs === "nothing" || row.needs === "session",
+        ),
+      ).toBe(true);
+      expect(browsed.sources).toMatchObject({
+        catalog: {
+          state: "unknown",
+          reason: expect.stringContaining("Select a Revit session and document"),
+        },
+        "Revit commands": {
+          state: "unknown",
+          reason: expect.stringContaining("Select a Revit session and document"),
+        },
+      });
+    }
+    const pin = await fetch(host.base + "/pe/pages/carriage/binding", {
+      method: "PUT",
+      headers: { "x-pe-context": host.terminal, "content-type": "application/json" },
+      body: JSON.stringify({ kind: "pinned", key }),
+    });
+    expect(pin.status, await pin.clone().text()).toBe(200);
+    const { resolution } = await get("/pages/carriage/target");
+    expect(resolution).toMatchObject({
+      kind: "resolved",
+      target: { kind: "document", key, session, fence },
+    });
+    const scopeUrl = `/pe/capabilities?${new URLSearchParams({ target: resolution.target.key, session: resolution.target.session })}`;
+    const scoped = await get(scopeUrl);
+    expect(scoped.capabilities).toContainEqual(expect.objectContaining({ key: "revit:ID_WALL" }));
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(read.mock.calls[0]?.slice(0, 4)).toEqual([
+      "revit.read.commands.list",
+      {},
+      { key, fence },
+      session,
+    ]);
+    expect(ops).toHaveBeenCalledTimes(1);
+    expect(ops.mock.calls[0]?.[0]).toMatchObject({
+      "x-pe-bridge-session-id": session,
+      [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(key),
+    });
+
+    const native = (capabilities: Capability[]) =>
+      capabilities.find(({ key }) => key === "op:revit.context.summary")?.availability?.state;
+    expect(native(scoped.capabilities)).toBe("available");
+    closed = true;
+    for (const listener of listeners)
+      listener({ kind: "state-sync", sessionId: session, closedDocuments: [key] });
+    await vi.waitFor(async () => {
+      const updated = await get(scopeUrl);
+      expect(updated.sources.catalog).toEqual({ state: "unknown", reason: "document-closed" });
+      expect(native(updated.capabilities)).toBe("unknown");
+    });
+  } finally {
+    await host.close();
   }
 }, 30_000);

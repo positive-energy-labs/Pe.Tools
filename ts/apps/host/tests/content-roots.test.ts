@@ -1,3 +1,4 @@
+import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import * as filesystem from "node:fs";
@@ -118,6 +119,7 @@ test("an unanswered Documents lookup keeps health and bridge up, refuses Pages, 
         kind: "Registration",
         registration: {
           contractVersion: BRIDGE_CONTRACT_VERSION,
+          hostContractVersion: HOST_CONTRACT_VERSION,
           processId: 42,
           processStartUtcUnixMs: 1000,
           ...ownedSession,

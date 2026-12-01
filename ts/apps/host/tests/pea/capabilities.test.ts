@@ -94,7 +94,7 @@ function catalog(routes = [familiesRouteState]): CapabilityCatalog {
   return {
     at: "2026-09-04T00:00:00.000Z",
     machine: machineFixture([{ session: "b1", documents: null }]),
-    sources: { catalog: "ok" },
+    sources: { catalog: { state: "ready" } },
     diagnostics: [],
     capabilities: buildCapabilities({
       ops,
@@ -497,7 +497,7 @@ test("a cached catalog still reads the open documents fresh: a closed one is gon
   open = [];
   const again = await source.read();
   expect(documentRows(again)).toEqual([]);
-  expect(opsReads).toBe(1);
+  expect(opsReads).toBe(0);
 });
 
 type ExecutableTool = { execute?: (input: never, context: never) => Promise<unknown> };

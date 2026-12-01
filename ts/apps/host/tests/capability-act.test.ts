@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { Effect, Layer } from "effect";
 import { afterEach, expect, onTestFinished, test, vi } from "vite-plus/test";
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
 import { BridgeError } from "@pe/host-internal/bridge";
 import { CatalogCommand } from "@pe/host-internal/catalog-command-context";
 import {
@@ -142,7 +142,10 @@ function host(
       postRevit: postPort ?? postRevit,
       script: async () => ({ sourceBundle: scriptSource, mode: scriptMode ?? undefined }),
     },
-    capabilityCatalog: { read },
+    capabilityCatalog: {
+      read,
+      search: async () => ({ capabilities: [], sources: {}, diagnostics: [] }),
+    },
   });
   dispatch.mockImplementation(async (operation, input) => ({ operation, input }));
   const post = (body: unknown, caller: Parameters<typeof actAs>[0] = human, path = "/pe/do") =>
@@ -294,7 +297,7 @@ test.each(["live", "recovered"])("a ribbon acknowledgement must match (%s)", asy
         const ran = { session: "S1", document: fence.openId };
         if (operation === "host.ops.catalog")
           return {
-            value: { operations: hostOpCatalog.filter((op) => op.key === leaf) },
+            value: { hostContractVersion: HOST_CONTRACT_VERSION, keys: [leaf] },
             target: ran,
           };
         sent(operation, input, act, attachment, yield* CatalogCommand, requestId);

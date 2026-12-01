@@ -546,8 +546,12 @@ C# operation metadata owns the contract. `GET /ops` serves the selected bridge c
 pnpm --filter @pe/host-contracts codegen
 pnpm --filter @pe/host-contracts codegen:check
 # live lane: session-targeted parity check against a running host
-pnpm --filter @pe/host-contracts codegen:verify-live -- --session <bridgeSessionId>
+pnpm --filter @pe/host-contracts codegen:verify-live -- --host <loopbackOrigin> --session <bridgeSessionId> --context-file <service.context>
 ```
+
+The live check compares the selected Revit session's `nativeBoundKeys` with the generated catalog.
+Use the operator `.context` file beside the running Host's service receipt. The verifier reads
+the credential from the file and sends it only to a loopback address.
 
 The generator is `packages/host-contracts/scripts/host-typegen.ts`; `pnpm verify` guards drift through `src/generated/ops-catalog.sha`, a hash of every non-test C# source that `pnpm codegen` records; a dotnet edit without a regen reddens the ops-catalog guard in milliseconds. Regenerate after changing a C# request/response DTO or adding an op, and commit the result like a lockfile. Schema required-ness is honest per direction: response properties are required exactly when non-nullable in C#; request properties are required only when non-nullable _and_ their constructor parameter has no default (`BridgeOpSchemaGenerator`).
 

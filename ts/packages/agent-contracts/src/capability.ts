@@ -192,6 +192,12 @@ export const capabilityRecentSchema = z.object({
 export type CapabilityRecent = z.infer<typeof capabilityRecentSchema>;
 
 /** What `GET /pe/capabilities` serves: rows plus the orientation `pe_find` folds in. */
+export const capabilitySourceStatusSchema = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("ready"), reason: z.string().optional() }),
+  z.strictObject({ state: z.literal("unknown"), reason: z.string() }),
+]);
+export type CapabilitySourceStatus = z.infer<typeof capabilitySourceStatusSchema>;
+
 export const capabilityCatalogSchema = z.object({
   at: z.string(),
   /** The bridge session the op rows were read from, when one answered. */
@@ -202,7 +208,7 @@ export const capabilityCatalogSchema = z.object({
   /** Revit's recent documents (no Revit needed); absent when the catalog was built without them. */
   recents: z.array(capabilityRecentSchema).optional(),
   /** Per-source outcome; a source that could not answer says why instead of hiding rows. */
-  sources: z.record(z.string(), z.string()),
+  sources: z.record(z.string(), capabilitySourceStatusSchema),
   /** Warnings about scratch Page folders; a noncanonical one still works when its name is safe. */
   diagnostics: z.array(
     z.discriminatedUnion("code", [
@@ -224,6 +230,14 @@ export const capabilityCatalogSchema = z.object({
 });
 export type CapabilityCatalog = z.infer<typeof capabilityCatalogSchema>;
 
+export const capabilitySearchSchema = capabilityCatalogSchema.pick({
+  bridgeSessionId: true,
+  capabilities: true,
+  sources: true,
+  diagnostics: true,
+});
+export type CapabilitySearch = z.infer<typeof capabilitySearchSchema>;
+
 /** `route:families.edit` → `{ route: "families", member: "edit" }`; `route:families` → member undefined. */
 export function parseRouteKey(key: string): { route: string; member?: string } | null {
   if (!key.startsWith("route:")) return null;
@@ -236,6 +250,7 @@ export interface CapabilityQuery {
   key?: string;
   query?: string;
   kind?: CapabilityKind;
+  actions?: boolean;
   needs?: CapabilityNeeds;
   mutates?: boolean;
   limit?: number;
@@ -246,6 +261,10 @@ export const capabilityFindQuerySchema = z.object({
   key: z.string().min(1).optional(),
   query: z.string().optional(),
   kind: capabilityKindSchema.optional(),
+  actions: z
+    .literal("true")
+    .transform(() => true)
+    .optional(),
   needs: capabilityNeedsSchema.optional(),
   mutates: z
     .enum(["true", "false"])
@@ -257,7 +276,7 @@ export const capabilityFindQuerySchema = z.object({
   sdk: z.string().optional(),
 });
 
-/** Rank rows for a query. Pure and deterministic; ties break on rank, then key. */
+/** Rank action matches by relevance and readiness, with deterministic row ordering. */
 export function findCapabilities(
   rows: readonly Capability[],
   query: CapabilityQuery,
@@ -270,6 +289,7 @@ export function findCapabilities(
     (row) =>
       (query.key === undefined || row.key === query.key) &&
       (query.kind === undefined || row.kind === query.kind) &&
+      (!query.actions || doCapabilityKindOf(row.key) !== null) &&
       (query.needs === undefined ||
         row.needs === query.needs ||
         (query.needs === "document" &&
@@ -277,28 +297,39 @@ export function findCapabilities(
       (query.mutates === undefined || row.mutates === query.mutates),
   );
   const scored = filtered
-    .map((row) => ({ row, score: scoreCapability(row, terms) }))
+    .map((row) => ({ row, ...scoreCapability(row, terms) }))
     .filter((entry) => terms.length === 0 || entry.score > 0)
     .sort(
-      (a, b) => b.score - a.score || b.row.rank - a.row.rank || a.row.key.localeCompare(b.row.key),
+      (a, b) =>
+        (query.actions ? b.quality - a.quality || actionReady(b.row) - actionReady(a.row) : 0) ||
+        b.score - a.score ||
+        b.row.rank - a.row.rank ||
+        a.row.key.localeCompare(b.row.key),
     );
   return scored.slice(0, query.limit ?? 8).map((entry) => entry.row);
 }
 
-function scoreCapability(row: Capability, terms: readonly string[]): number {
-  if (terms.length === 0) return 0;
+const actionReady = (row: Capability) =>
+  Number(!row.availability || row.availability.state === "available");
+
+function scoreCapability(row: Capability, terms: readonly string[]) {
+  if (terms.length === 0) return { score: 0, quality: 0 };
   const key = row.key.toLowerCase();
   const finds = row.finds?.map((find) => find.toLowerCase()) ?? [];
   const title = row.title.toLowerCase();
   const description = row.description.toLowerCase();
   let score = 0;
+  let quality = 0;
   for (const term of terms) {
-    if (key.includes(term)) score += 4;
-    if (finds.some((find) => find.includes(term))) score += 4;
-    if (title.includes(term)) score += 3;
-    if (description.includes(term)) score += 1;
+    const keyMatch = key.includes(term) ? 4 : 0;
+    const aliasMatch = finds.some((find) => find.includes(term)) ? 4 : 0;
+    const titleMatch = title.includes(term) ? 3 : 0;
+    const descriptionMatch = description.includes(term) ? 1 : 0;
+    score += keyMatch + aliasMatch + titleMatch + descriptionMatch;
+    // Repeating a term across fields refines ordering within one readiness group.
+    quality += Math.max(keyMatch, aliasMatch, titleMatch, descriptionMatch);
   }
-  return score;
+  return { score, quality };
 }
 
 /** The compressed map: counts per kind and a few rows per kind. Map before territory. */

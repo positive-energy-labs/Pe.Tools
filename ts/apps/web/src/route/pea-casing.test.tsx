@@ -280,7 +280,7 @@ test.each([
       return Response.json({
         at: new Date().toISOString(),
         machine: machineFixture([]),
-        sources: { catalog: "ok" },
+        sources: { catalog: { state: "ready" } },
         diagnostics: [],
         capabilities: buildCapabilities({
           ops: [],

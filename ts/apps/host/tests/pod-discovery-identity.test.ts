@@ -87,7 +87,7 @@ test.each(["Run.csx", "Helper.cs"])(
           setState: async () => {},
         },
         contributionRead: async (key, hash) => {
-          await content.read();
+          await content.settled();
           return content.member(key, hash);
         },
       });
@@ -101,7 +101,7 @@ test.each(["Run.csx", "Helper.cs"])(
       };
       const before = await read();
       const rows = async () =>
-        buildCapabilities({ ops: [], routes: [], ...(await content.read()) });
+        buildCapabilities({ ops: [], routes: [], ...(await content.settled()) });
       expect(
         (await rows()).find((row) => row.key === "script:@requested/Run.csx")?.package?.sha256,
       ).toBe(before.sha256);

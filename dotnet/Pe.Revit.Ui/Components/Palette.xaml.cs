@@ -163,7 +163,7 @@ public sealed partial class Palette : ICloseRequestable, ITitleable {
     ) where TItem : class, IPaletteListItem {
         this.DataContext = viewModel;
         this._customKeyBindings = customKeyBindings;
-        this._refreshItems = viewModel.RefreshItems;
+        this._refreshItems = () => viewModel.RefreshItems();
 
         // Initialize tabs if provided
         if (viewModel.TabCount > 1)

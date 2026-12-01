@@ -10,7 +10,8 @@ public static class BridgeProtocol {
     // 25: open ids come from the SDK bridge's sole document identity authority (SDK beta.202)
     // and the snapshot attests it with DocumentIdentity; a beta.200 payload's own mint is refused.
     // 27: requests address documents by SDK key, and replies attest the resolved key and fence.
-    public const int ContractVersion = 27;
+    // 28: admission verifies the Host operation contract as well as bridge framing.
+    public const int ContractVersion = 28;
 
     /// <summary>Snapshot marker: every listed open id is the SDK bridge's id for that lifetime.</summary>
     public const string DocumentIdentity = "sdk-open-v1";
@@ -86,6 +87,7 @@ public sealed record BridgeStateSnapshot(
 // the version gate is exact-match — hence 19 -> 20.
 public sealed record BridgeRegistrationRequest(
     int ContractVersion,
+    int HostContractVersion,
     int ProcessId,
     BridgeStateSnapshot State,
     long? ProcessStartUtcUnixMs = null,

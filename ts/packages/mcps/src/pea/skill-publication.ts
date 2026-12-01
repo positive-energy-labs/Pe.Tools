@@ -92,7 +92,7 @@ export async function publishPeaSkills(
   const notices: string[] = [];
   /** Folders per root whose bytes equal the product's receipt: the only ones the product may delete. */
   const proven = roots.map(() => new Set<string>());
-  for (const name of await directories(canonicalRoot))
+  for (const name of await personalSkillDirectories(home))
     personal.set(name, await capture(join(canonicalRoot, name)));
   const managed = roots.map((root) => {
     const result = readStoredFile(projectionReceiptKind.in(root));
@@ -129,22 +129,27 @@ export async function publishPeaSkills(
     destinations.set(name.toLowerCase(), skill);
   }
   // Admission completes before any destination changes.
-  for (const root of roots) {
+  for (const [i, root] of roots.entries()) {
     await mkdir(root.path, { recursive: true });
     const receipt: Record<string, string> = {};
     for (const [name, skill] of destinations) {
+      receipt[name] = signature(skill.files);
+      // A proven folder already holds exactly the receipt's bytes; the same receipt needs no write.
+      if (proven[i]!.has(name) && managed[i]![name] === receipt[name]) continue;
       await rm(join(root.path, name), { recursive: true, force: true });
       await writeFiles(stateDirectory(root, name), skill.files);
-      receipt[name] = signature(skill.files);
     }
-    for (const name of proven[roots.indexOf(root)]!)
+    for (const name of proven[i]!)
       if (!destinations.has(name))
         await rm(join(root.path, name), { recursive: true, force: true });
-    writeState(projectionReceiptKind.in(root), JSON.stringify(receipt));
+    if (canonical(receipt) !== canonical(managed[i]!))
+      writeState(projectionReceiptKind.in(root), JSON.stringify(receipt));
   }
   return { skills, notices };
 }
 
+const canonical = (receipt: Record<string, string>) =>
+  JSON.stringify(Object.entries(receipt).sort(([a], [b]) => a.localeCompare(b)));
 const signature = (files: readonly SkillFile[]) =>
   hash(
     files
@@ -152,6 +157,8 @@ const signature = (files: readonly SkillFile[]) =>
       .sort()
       .join("\n"),
   );
+export const personalSkillDirectories = (home: string) => directories(join(home, "Skills"));
+
 async function directories(root: string) {
   try {
     if ((await lstat(root)).isSymbolicLink()) throw Error("Skill roots cannot be links");

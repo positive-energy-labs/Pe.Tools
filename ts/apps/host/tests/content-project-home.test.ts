@@ -143,10 +143,10 @@ test("Pages and the Catalogs reading read the target document's project home", a
     homeRoot: join(f.dir, "user"),
   });
   try {
-    expect(await content.pages("Projects/Example")).toEqual([
+    expect((await content.pages("Projects/Example")).rows).toEqual([
       expect.objectContaining({ key: "page:@pages/project-page" }),
     ]);
-    expect(await content.pages()).toEqual([]);
+    expect((await content.pages()).rows).toEqual([]);
   } finally {
     await content.close();
   }

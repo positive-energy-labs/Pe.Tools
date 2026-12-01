@@ -2,7 +2,7 @@
  *
  *   <script src="/pages/pe.js"></script>
  *   await pe.target();                                   // the document this page's binding names: { key, title }
- *   await pe.find("show elements");                      // the host's catalog rows ranked by words
+ *   await pe.find("show elements");                      // ranked capabilities and source status
  *   await pe.read("revit.context.summary");              // run a read on the bound document; the answer is the op's response
  *   const expectedDocument = await pe.documentAct();    // capture before reading or preparing inputs for this opening
  *   await pe.do("revit.context.show-elements", { elementIds: [1234] }, expectedDocument);
@@ -351,6 +351,11 @@
   let catalogReading;
   let catalogTargetRead;
   let catalogStream;
+  let capabilityStream;
+  let capabilityScope;
+  const catalogChanged = () => {
+    for (const change of catalogListeners) change();
+  };
   const currentCatalogTarget = () => {
     if (catalogReading !== undefined) return Promise.resolve(targetOf(catalogReading));
     return (catalogTargetRead ??= readTarget()
@@ -362,7 +367,34 @@
         catalogTargetRead = undefined;
       }));
   };
-  const followCatalogTarget = (listener) => {
+  const watchCapabilities = (target) => {
+    const key = JSON.stringify({
+      kind: "capabilities",
+      changesOnly: true,
+      doc: target?.kind === "document" ? target.key : undefined,
+      session: target?.session,
+    });
+    if (capabilityScope === key || !catalogListeners.size) return;
+    capabilityStream?.close();
+    capabilityScope = key;
+    const stream = new EventSource(
+      streamUrl(
+        client.url("resources.stream", {
+          query: {
+            keys: `[${key}]`,
+            [RUNTIME.nativeViewQuery]: nativeProof || undefined,
+          },
+        }),
+      ),
+    );
+    capabilityStream = stream;
+    stream.onmessage = ({ data }) => {
+      if (capabilityStream !== stream) return;
+      const frame = JSON.parse(data);
+      if (frame.kind === "snapshot" || frame.kind === "failure") catalogChanged();
+    };
+  };
+  pe.followCatalog = (listener) => {
     catalogListeners.add(listener);
     if (!catalogStream && pe.slug && typeof EventSource === "function") {
       const stream = new EventSource(
@@ -381,9 +413,10 @@
         const frame = JSON.parse(data);
         if (frame.kind !== "snapshot" && frame.kind !== "failure") return;
         const reading = frame.value ?? null;
+        watchCapabilities(targetOf(reading));
         if (JSON.stringify(catalogReading) === JSON.stringify(reading)) return;
         catalogReading = reading;
-        for (const change of catalogListeners) change();
+        catalogChanged();
       };
     }
     return () => {
@@ -391,6 +424,9 @@
       if (catalogListeners.size > 0) return;
       catalogStream?.close();
       catalogStream = undefined;
+      capabilityStream?.close();
+      capabilityStream = undefined;
+      capabilityScope = undefined;
       catalogReading = undefined;
     };
   };
@@ -398,7 +434,7 @@
   // property) checks its row still answers the current opening. Weak: an answer nobody holds is not kept.
   const answeredFor = new WeakMap();
   const readCatalog = async (query, target) => {
-    const { capabilities } = await json(
+    const answer = await json(
       await whenDiscovered(() =>
         client.response("capabilities.find", {
           query: {
@@ -409,13 +445,16 @@
         }),
       ),
     );
-    for (const row of capabilities) answeredFor.set(row, target);
-    return capabilities;
+    for (const row of answer.capabilities) answeredFor.set(row, target);
+    return answer;
   };
 
-  /** Find the host's ranked catalog rows, including their icons and availability. */
-  pe.find = async (words = "", { kind } = {}) =>
-    readCatalog({ query: words, ...(kind ? { kind } : {}) }, await currentCatalogTarget());
+  /** Find ranked catalog rows and the status and diagnostics of their sources. */
+  pe.find = async (words = "", { kind, actions = false } = {}) =>
+    readCatalog(
+      { query: words, ...(kind ? { kind } : {}), ...(actions ? { actions: "true" } : {}) },
+      await currentCatalogTarget(),
+    );
 
   /** Run a read on the bound document (`/pages/<slug>/call`). A mutation is refused here by the host; use `pe.do`. */
   pe.read = async (key, request = {}, expectedDocument) =>
@@ -924,6 +963,8 @@
   }
 
   const DO_KINDS = ["op", "script", "page", "tool", "revit"];
+  // A row runs only while the catalog says it is available now; "unknown" is not available either.
+  const unavailable = (row) => !!row.availability && row.availability.state !== "available";
   const pressKey = (key, target) =>
     JSON.stringify([
       key,
@@ -956,13 +997,17 @@
         #receipt = null; // the last run's outcome, display only: the next press replaces it
         #seed = null;
         #seen = 0;
+        #problem; // a refused read of this row: its source is not answering
         #unfollow;
         #pressChanged = (id, settledRow) => {
           if (this.#row?.id === id && this.#row !== settledRow) this.#ready();
         };
         connectedCallback() {
+          // Mounted again within the task that removed it (a move without moveBefore): it keeps its opening and
+          // pending act, and still reads its row afresh, so its availability is current.
+          if (this.#unfollow) return void this.resolve();
           pressListeners.add(this.#pressChanged);
-          this.#unfollow = followCatalogTarget(() => void this.resolve());
+          this.#unfollow = pe.followCatalog(() => void this.resolve());
           if (this.button) {
             void this.resolve();
             return;
@@ -1000,12 +1045,19 @@
           this.#seed = row;
           if (this.button && this.isConnected) void this.resolve();
         }
+        // Moving the element (moveBefore, or a remove and insert in one task) is not a removal: it keeps its row,
+        // receipt and pending act. Only an element still detached after this task forgets them.
+        connectedMoveCallback() {}
         disconnectedCallback() {
-          pressListeners.delete(this.#pressChanged);
-          this.#unfollow?.();
-          this.#seed = null;
-          this.#row = null;
-          ++this.#seen;
+          queueMicrotask(() => {
+            if (this.isConnected) return;
+            pressListeners.delete(this.#pressChanged);
+            this.#unfollow?.();
+            this.#unfollow = undefined;
+            this.#seed = null;
+            this.#row = null;
+            ++this.#seen;
+          });
         }
         attributeChangedCallback() {
           if (this.button && this.isConnected) void this.resolve();
@@ -1021,11 +1073,17 @@
         #ready() {
           const { row, id } = this.#row;
           const busy = pendingPresses.has(id);
-          const off = row.availability?.state === "unavailable";
-          this.#disable(busy || off);
-          // Availability is the current row's, every time, ahead of a run in flight; a receipt shows only while the
-          // row can run again.
-          if (off) this.#show("refused", row.availability.reason ?? "Unavailable", busy);
+          this.#disable(busy || this.#blocked(this.#row));
+          // The current reason first, every time, ahead of a run in flight: a refused read of this row (its source is
+          // not answering), then the row's availability. A receipt shows only while the row can run again.
+          if (this.#problem) this.#show("refused", this.#problem, busy);
+          else if (unavailable(row))
+            this.#show(
+              "refused",
+              row.availability.reason ??
+                (row.availability.state === "unknown" ? "Availability unknown" : "Unavailable"),
+              busy,
+            );
           else if (busy) this.#show("running", "Running…", busy);
           else if (this.#receipt) this.#show(this.#receipt.state, this.#receipt.text);
           else this.#show("ready", "");
@@ -1043,29 +1101,41 @@
             this.icon.hidden = true;
             this.#show("resolving", "");
           }
-          let rows, target;
+          let catalog, target;
           try {
             target = await currentCatalogTarget();
             if (seen !== this.#seen) return;
             // A seed read for this opening is the answer; any other opening reads the catalog.
-            rows =
+            catalog =
               seed && pressKey(key, answeredFor.get(seed)) === pressKey(key, target)
-                ? [seed]
-                : await readCatalog({ key }, target);
+                ? { capabilities: [seed] }
+                : await readCatalog({ key, actions: "true" }, target);
           } catch (error) {
             if (seen === this.#seen) this.#refuse(error.message);
             return;
           }
           if (seen !== this.#seen) return;
-          const row = rows.find((r) => r.key === key);
+          const row = catalog.capabilities.find((r) => r.key === key);
+          const sourceName = {
+            revit: "Revit commands",
+            script: "packages",
+            page: "pages",
+            op: "catalog",
+          }[key.split(":")[0]];
+          const source = catalog.sources?.[sourceName];
           if (!row || !DO_KINDS.includes(row.kind))
             return this.#refuse(
-              row ? `${key} is not an action` : `Nothing in the catalog is named ${key}`,
+              row
+                ? `${key} is not an action`
+                : source?.state === "unknown"
+                  ? source.reason
+                  : `Nothing in the catalog is named ${key}`,
             );
           this.#render(row, target);
         }
         #render(row, target) {
           const id = pressKey(row.key, target);
+          this.#problem = undefined;
           if (this.#row?.id === id) Object.assign(this.#row, { row });
           else {
             this.#row = { row, target, id };
@@ -1099,9 +1169,9 @@
           this.#ready();
         }
         #refuse(message) {
-          this.#row = null;
+          this.#problem = message;
+          if (this.#row) return this.#ready();
           this.#disable(true);
-          delete this.dataset.receipt;
           this.#show("refused", message);
         }
         /** Starts the action unless it is unresolved, unavailable or already running, and answers whether it started.
@@ -1110,8 +1180,7 @@
         press() {
           if (!this.isConnected || !this.#row) return false;
           const opening = this.#row;
-          if (opening.row.availability?.state === "unavailable" || pendingPresses.has(opening.id))
-            return false;
+          if (this.#blocked(opening) || pendingPresses.has(opening.id)) return false;
           pendingPresses.set(opening.id, opening);
           this.#receipt = null;
           notifyPress(opening.id);
@@ -1121,9 +1190,7 @@
         async #run(opening) {
           const { row, target, id } = opening;
           const isCurrent = () =>
-            this.isConnected &&
-            this.#row === pendingPresses.get(id) &&
-            opening.row.availability?.state !== "unavailable";
+            this.isConnected && this.#row === pendingPresses.get(id) && !this.#blocked(opening);
           const mode = row.kind === "script" ? (this.getAttribute("mode") ?? undefined) : undefined;
           let detail;
           try {
@@ -1164,6 +1231,10 @@
           }
           notifyPress(id, current ? opening : undefined);
           this.dispatchEvent(new CustomEvent("pe-do", { bubbles: true, detail }));
+        }
+        // Whether this opening cannot run now: its read was refused, or its row is not available.
+        #blocked(opening) {
+          return !!this.#problem || unavailable(opening.row);
         }
         #disable(off) {
           if (this.button === this) this.setAttribute("aria-disabled", String(off));

@@ -5,9 +5,10 @@ import { Effect, Schema } from "effect";
 import type { SessionObservation } from "../vendor/generated/pe-revit-contract.ts";
 import type { HostLane } from "../service-identity.ts";
 
-export const HOST_CONTRACT_VERSION = 57 as const;
-// 27: document requests, replies and invalidations carry keys.
-export const BRIDGE_CONTRACT_VERSION = 27 as const;
+// 58: host.ops.catalog answers { hostContractVersion, keys }; the generated catalog owns every row.
+export const HOST_CONTRACT_VERSION = 58 as const;
+// 28: registration also attests the exact Host operation contract.
+export const BRIDGE_CONTRACT_VERSION = 28 as const;
 /** Snapshot marker: every listed openId is the SDK's id for that open lifetime. Absent = no join. */
 export const DOCUMENT_IDENTITY_AUTHORITY = "sdk-open-v1" as const;
 export type DocumentIdentityAuthority = typeof DOCUMENT_IDENTITY_AUTHORITY;
@@ -206,6 +207,8 @@ export const bridgeRegistrationRequestSchema = Schema.Struct({
   ),
   buildStamp: nullableString,
   contractVersion: Schema.Number,
+  // Missing on older registration frames; admission returns a named refusal.
+  hostContractVersion: Schema.optional(Schema.Number),
   lane: nullableString,
   sourceRoot: nullableString,
   installedRoot: nullableString,

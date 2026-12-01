@@ -1,7 +1,7 @@
 import { makeHostPeRoutes } from "./pe-services.ts";
 import { AgentSettingsDoor, makeAgentSettingsDoor } from "./engine/agent-settings.ts";
 import { EngineUnavailable, startHostEngine } from "./engine/background.ts";
-import { Option, Stream } from "effect";
+import { Option } from "effect";
 import { HttpRouter, HttpServer } from "effect/http";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { CaptureStore } from "./observation-store.ts";
@@ -471,7 +471,6 @@ export const peRoutesLayer = (
         send,
         threadRoutes,
         routes,
-        catalog,
         machineSpec,
         register,
         plugins,
@@ -537,15 +536,6 @@ export const peRoutesLayer = (
         }),
       );
       yield* Effect.addFinalizer(() => Effect.promise(() => plugins.close()));
-      // With Revit present the op and pod rows describe the connected session, so a session
-      // arriving or leaving drops the 30 s cache; without Revit there is no bridge to watch.
-      if (bridge)
-        yield* Effect.forkScoped(
-          Stream.fromPubSub(bridge.events).pipe(
-            Stream.filter((e) => e.kind === "connected" || e.kind === "disconnected"),
-            Stream.runForEach(() => Effect.sync(() => catalog.invalidate())),
-          ),
-        );
       const handlers = {
         history: threadHistory,
         threads: threadRoutes,

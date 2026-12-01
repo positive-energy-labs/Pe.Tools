@@ -142,7 +142,7 @@ export function pageFolderCollisions(names: readonly string[]): string[][] {
 }
 
 /** The ordinary folders under the Pages root; a dot-folder is private. */
-async function scratchPageFolders(pagesRoot: string) {
+export async function scratchPageFolders(pagesRoot: string) {
   const entries = await readdir(pagesRoot, { withFileTypes: true }).catch((error) => {
     if ((error as { code?: string }).code === "ENOENT") return [];
     throw error;
@@ -192,7 +192,12 @@ async function scratchPages(pagesRoots: PagesRoots) {
     const collisions = pageFolderCollisions(folders);
     for (const folder of folders) {
       const directory = join(pagesRoot, folder);
-      const facts = await stat(join(directory, "index.html")).catch(() => null);
+      const facts = await stat(join(directory, "index.html")).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        },
+      );
       if (facts?.isFile())
         found.push({
           directory,
@@ -250,7 +255,13 @@ export async function scratchPageDescriptors(pagesRoots?: PagesRoots): Promise<P
   }
   const pages: PageDescriptor[] = [];
   for (const { directory, folder, modified, named } of await scratchPages(pagesRoots)) {
-    const bytes = await readFile(join(directory, "index.html"));
+    const bytes = await readFile(join(directory, "index.html")).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      },
+    );
+    if (bytes === null) continue;
     const html = bytes.toString("utf8");
     const openUrl = named.key ? pageOpenUrl(named.key) : null;
     pages.push({
@@ -278,7 +289,7 @@ export const pageDescriptors = async (
  * Packaged Pages, pure over one admitted snapshot (`listPackages()`): no read of its own, so every
  * consumer of that snapshot sees the same keys, URLs and hashes. Ordered by key.
  */
-async function packagePageDescriptors(
+export async function packagePageDescriptors(
   packages: readonly AdmittedPackage[],
 ): Promise<PageDescriptor[]> {
   const pages = packages

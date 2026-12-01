@@ -1,3 +1,4 @@
+import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
 import { serviceHeaders, ownedSession } from "./callers.ts";
 import { Effect, Queue, Layer, Fiber } from "effect";
 import { NodeHttpServer, NodeServices } from "@effect/platform-node";
@@ -155,6 +156,7 @@ test("real loopback HTTP and WebSocket refuse a foreign checkout before routing"
         kind: "Registration",
         registration: {
           contractVersion: BRIDGE_CONTRACT_VERSION,
+          hostContractVersion: HOST_CONTRACT_VERSION,
           processId: 42,
           processStartUtcUnixMs: 1000,
           ...ownedSession,

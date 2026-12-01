@@ -76,7 +76,7 @@ public sealed class OpRegistryTests {
         string key, string effect, string intent, bool rollsBack, bool usesTransactions, string needs) {
         OpRegistry.RegisterFrom(typeof(OpRegistryTests).Assembly);
         Assert.That(OpRegistry.TryGet(key, out var op), Is.True);
-        var entry = HostOpsCatalogEntry.FromOp(op);
+        var entry = HostOpsCatalogEntry.FromDefinition(op.Definition);
         Assert.That((entry.Effect, entry.Intent, entry.RollsBack, entry.UsesTransactions, entry.Needs),
             Is.EqualTo((effect, intent, rollsBack, usesTransactions, needs)));
     }
@@ -128,8 +128,8 @@ public sealed class OpRegistryTests {
         OpRegistry.RegisterFrom(typeof(OpRegistryTests).Assembly);
         Assert.That(OpRegistry.TryGet("test.human-verb", out var human), Is.True);
         Assert.That(OpRegistry.TryGet("test.registry.probe", out var any), Is.True);
-        Assert.That(HostOpsCatalogEntry.FromOp(human).Actor, Is.EqualTo("human"));
-        Assert.That(HostOpsCatalogEntry.FromOp(any).Actor, Is.EqualTo("any"));
+        Assert.That(HostOpsCatalogEntry.FromDefinition(human.Definition).Actor, Is.EqualTo("human"));
+        Assert.That(HostOpsCatalogEntry.FromDefinition(any.Definition).Actor, Is.EqualTo("any"));
     }
 
     [Test]
@@ -143,7 +143,7 @@ public sealed class OpRegistryTests {
         Assert.That(op.Definition.IsPublic, Is.False);
         Assert.That((op.Definition.Effect, op.Definition.UsesTransactions), Is.EqualTo((OpEffect.Read, false)));
         Assert.That(op.Definition.ArtifactMetadataType, Is.EqualTo(typeof(ProbeArtifact)));
-        Assert.That(HostOpsCatalogEntry.FromOp(op).ArtifactSchemaJson, Does.Contain("\"elements\""));
+        Assert.That(HostOpsCatalogEntry.FromDefinition(op.Definition).ArtifactSchemaJson, Does.Contain("\"elements\""));
         Assert.That(op.Thread, Is.EqualTo(OpThread.Any));
         Assert.That(OpRegistry.TryGet("test.revit-document", out var revitOp), Is.True);
         Assert.That(revitOp.Definition.Needs, Is.EqualTo(OpNeeds.Document));

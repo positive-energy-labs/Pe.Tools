@@ -1,5 +1,12 @@
+import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { createCapabilityCatalogSource } from "@pe/mcps";
+import { memoryLanding } from "@pe/runtime";
+import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { projectRevitCommandRows } from "../src/revit-command-rows.ts";
+import { createPeRoutes } from "../src/pe-routes.ts";
 import { pageLibrary } from "../src/pages-route.ts";
 
 type Answer = (url: URL, init: RequestInit) => Response | undefined | Promise<Response | undefined>;
@@ -14,6 +21,11 @@ const row = (key: string, extra: Record<string, unknown> = {}) => ({
 });
 
 /** The served pe.js in a real DOM at /pages/todo/, with the host's answers and every request recorded. */
+// The quick command's matches are a popover; JSDOM has none, so model togglePopover(force).
+const quickCommandPopover = (window: { HTMLElement: { prototype: object } }) =>
+  Reflect.set(window.HTMLElement.prototype, "togglePopover", function (force?: boolean) {
+    return !!force;
+  });
 function page(answer: Answer, { framed = false, html = "" } = {}) {
   const dom = new JSDOM(`<!doctype html><body>${html}</body>`, {
     url: "http://127.0.0.1:5180/pages/todo/",
@@ -65,6 +77,7 @@ const until = async (check: () => boolean) => {
 };
 function targetStream(window: Window) {
   let snapshot = (_value: unknown) => {};
+  let catalog = () => {};
   Reflect.set(
     window,
     "EventSource",
@@ -72,16 +85,19 @@ function targetStream(window: Window) {
       onmessage?: (event: { data: string }) => void;
       constructor(url: string) {
         expect(new URL(url).pathname).toBe("/pe/resources");
-        expect(JSON.parse(new URL(url).searchParams.get("keys")!)).toEqual([
-          { kind: "page-target", slug: "todo" },
-        ]);
-        snapshot = (value) =>
+        const keys = JSON.parse(new URL(url).searchParams.get("keys")!);
+        const send = (value: unknown) =>
           this.onmessage?.({ data: JSON.stringify({ kind: "snapshot", value }) });
+        if (keys[0].kind === "capabilities") catalog = () => send(null);
+        else {
+          expect(keys).toEqual([{ kind: "page-target", slug: "todo" }]);
+          snapshot = send;
+        }
       }
       close() {}
     },
   );
-  return (value: unknown) => snapshot(value);
+  return Object.assign((value: unknown) => snapshot(value), { catalog: () => catalog() });
 }
 
 describe("<pe-do>", () => {
@@ -323,7 +339,7 @@ describe("<pe-do>", () => {
     const { window, document, sent } = page((url) =>
       url.pathname === "/pe/capabilities" ? Response.json({ capabilities: [shared] }) : undefined,
     );
-    expect(await window.eval('pe.find("report")')).toEqual([shared]);
+    expect(await window.eval('pe.find("report")')).toMatchObject({ capabilities: [shared] });
     document.body.innerHTML = '<pe-do key="op:report"></pe-do>';
     await until(() => document.querySelector("pe-do")?.getAttribute("data-state") === "refused");
     expect(document.querySelector("pe-do svg.lucide-zap")).not.toBeNull();
@@ -331,7 +347,7 @@ describe("<pe-do>", () => {
     const queries = sent
       .filter(({ url }) => url.startsWith("/pe/capabilities?"))
       .map(({ url }) => Object.fromEntries(new URL(url, "http://h").searchParams));
-    expect(queries).toEqual([{ query: "report" }, { key: "op:report" }]);
+    expect(queries).toEqual([{ query: "report" }, { key: "op:report", actions: "true" }]);
   });
 });
 
@@ -379,4 +395,195 @@ describe("Page focus return", () => {
       ]);
     },
   );
+});
+
+it("refreshes the existing quick-command rows in place and reports an unknown source", async () => {
+  const html = readFileSync(
+    new URL(
+      "../../../../examples/pods/starter-toolbar/pages/quick-command/index.html",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const first = "script:@fixture/src/First.cs";
+  const second = "op:second";
+  let rows = [row(first), row(second)];
+  let sources = {
+    "Revit commands": { state: "ready" },
+  } as Record<string, { state: string; reason?: string }>;
+  const { document, window } = page(
+    (url) => {
+      if (url.pathname !== "/pe/capabilities") return;
+      const key = url.searchParams.get("key");
+      return Response.json({
+        capabilities: key ? rows.filter((row) => row.key === key) : rows,
+        sources,
+      });
+    },
+    { html },
+  );
+  const stream = targetStream(window as unknown as Window);
+  quickCommandPopover(window);
+  // A catalog change asks again only while the box has the keyboard; JSDOM reports no document focus.
+  Reflect.set(document, "hasFocus", () => true);
+  window.eval(document.querySelector("script:not([src])")!.textContent!);
+  try {
+    stream({ resolution: { kind: "resolved", target: { kind: "session", session: "s1" } } });
+    const input = document.querySelector<HTMLInputElement>("#cmd")!;
+    input.value = "command";
+    input.focus();
+    input.dispatchEvent(new window.Event("input"));
+    await until(() => document.querySelectorAll("pe-do[data-state=ready]").length === 2);
+    const action = document.querySelector(`pe-do[key="${second}"]`)!;
+    input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown" }));
+    const selected = input.getAttribute("aria-activedescendant");
+    rows = [row(second, { availability: { state: "unknown" } })];
+    sources = {
+      "Revit commands": { state: "unknown", reason: "Ribbon read offline" },
+      pages: { state: "unknown", reason: "Page folders could not be read" },
+    };
+    stream.catalog();
+    await until(
+      () =>
+        document.querySelector("pe-do") === action &&
+        document.querySelectorAll("pe-do").length === 1,
+    );
+    expect(action.getAttribute("aria-disabled")).toBe("true");
+    expect(input.getAttribute("aria-activedescendant")).toBe(selected);
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("command");
+    const note = document.querySelector("output")?.textContent;
+    expect(note).toMatch(/^Pages: Page folders could not be read/);
+    expect(note).toContain("Ribbon read offline");
+  } finally {
+    window.close();
+  }
+});
+
+it("cached Revit matches and their buttons render within the final keystroke budget while one ops read is pending", async () => {
+  vi.useFakeTimers();
+  const body = readFileSync(
+    new URL(
+      "../../../../examples/pods/starter-toolbar/pages/quick-command/index.html",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const key = fixtureDocumentKey("fixture/wall");
+  const target = {
+    key,
+    session: "fixture",
+    fence: { incarnationId: "i", openId: "a", keyEpoch: 0 },
+  };
+  const read = vi.fn(async () => ({
+    rows: [{ id: "ID_WALL", title: "Wall", canPost: true }],
+    page: { totalCount: 1, returnedCount: 1, isTruncated: false },
+  }));
+  const ops = vi.fn(async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
+    return Response.json({ operations: [] });
+  });
+  const transport = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.pathname === "/ops") return ops();
+    return Response.json({ result: { recents: [] } });
+  });
+  vi.stubGlobal("fetch", transport);
+  const machine = vi.fn(async () => machineFixture());
+  const source = createCapabilityCatalogSource({
+    hostBaseUrl: "http://catalog.test",
+    registrations: [],
+    machine,
+    revitCommands: async () => projectRevitCommandRows(await read(), target.session),
+  });
+  await source.search({ documentKey: key, bridgeSessionId: target.session }, "revit", true);
+  const routes = createPeRoutes({
+    registrations: [],
+    store: {
+      getState: async () => null,
+      ...memoryLanding(),
+      moveState: async () => false,
+      setState: async () => {},
+    },
+    capabilityCatalog: source,
+  });
+  const { window, document, sent } = page(
+    (url) => {
+      if (url.pathname === "/pages/todo/target") {
+        return Response.json({
+          resolution: { kind: "resolved", target: { kind: "document", ...target } },
+        });
+      }
+      if (url.pathname === "/pe/capabilities") return routes.fetch(new Request(url));
+    },
+    { html: body },
+  );
+  try {
+    // Start the slow read on the same scope the shipped Page uses for all-actions search.
+    const url = new URL("http://catalog.test/pe/capabilities");
+    url.search = new URLSearchParams({
+      target: key,
+      session: target.session,
+      actions: "true",
+      limit: "500",
+    }).toString();
+    let broad: unknown;
+    void routes
+      .fetch(new Request(url))
+      .then((reply) => reply.json())
+      .then((value) => (broad = value));
+    quickCommandPopover(window);
+    window.eval(document.querySelector("script:not([src])")!.textContent!);
+    const input = document.querySelector<HTMLInputElement>("#cmd")!;
+    for (const query of ["wa", "wal", "wall"]) {
+      const askedAt = Date.now();
+      input.value = query;
+      input.dispatchEvent(new window.Event("input"));
+      await vi.advanceTimersByTimeAsync(0);
+      // The match is the <pe-do> option itself (role=option, aria-disabled), not a nested button.
+      const button = document.querySelector<HTMLElement>('pe-do[key="revit:ID_WALL"]');
+      expect(
+        button?.getAttribute("aria-disabled"),
+        JSON.stringify({
+          query,
+          note: document.querySelector("#why")?.textContent,
+          keys: [...document.querySelectorAll("pe-do")].map((row) => row.getAttribute("key")),
+          sent: sent.map(({ url }) => url),
+          ops: ops.mock.calls.length,
+        }),
+      ).toBe("false");
+      expect(button?.textContent).toBe("Wall");
+      expect(document.querySelector("#matches pe-do")?.getAttribute("key")).toBe("revit:ID_WALL");
+      expect(Date.now() - askedAt).toBeLessThanOrEqual(150);
+      await vi.advanceTimersByTimeAsync(250);
+    }
+    let filtered: unknown;
+    void Promise.resolve(window.eval('pe.find("wall", { kind: "revit" })')).then(
+      (value) => (filtered = value),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(filtered).toMatchObject({
+      capabilities: [
+        expect.objectContaining({ key: "revit:ID_WALL", availability: { state: "available" } }),
+      ],
+      sources: { "Revit commands": { state: "ready" } },
+    });
+    expect(broad).toMatchObject({
+      sources: { catalog: { state: "unknown", reason: "Reading native operations." } },
+      capabilities: expect.arrayContaining([expect.objectContaining({ key: "revit:ID_WALL" })]),
+    });
+    expect(ops).toHaveBeenCalledTimes(1);
+    expect(machine).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(250);
+    const done = await source.search(
+      { documentKey: key, bridgeSessionId: target.session },
+      "actions",
+    );
+    expect(done.sources.catalog).toEqual({ state: "ready" });
+  } finally {
+    window.close();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
 });

@@ -109,12 +109,16 @@ test("blur closes a popover whose toggle has not arrived, and a toggle-open whil
       window.document.hasFocus = () => focused;
       window.eval(pageLibrary("/pages/pe.js")!);
       // review-popover-8 #1: a menu adopted from another frame fails this realm's instanceof but must still close.
-      const foreign = new JSDOM('<div id="menu" popover="manual"></div>').window;
+      const foreign = new JSDOM('<div id="menu" popover="manual"></div>', {
+        url: "http://127.0.0.1:5180/",
+        runScripts: "outside-only",
+      }).window;
       window.document
         .getElementById("menu")!
         .replaceWith(window.document.adoptNode(foreign.document.getElementById("menu")!));
       const menu = window.document.getElementById("menu")!;
-      if (menu instanceof window.HTMLElement)
+      // Checked through `unknown` so the guard does not narrow `menu` for the rest of the test.
+      if ((menu as unknown) instanceof window.HTMLElement)
         throw new Error("fixture: menu must come from another realm");
       // review-popover-9 #1: a form's named controls shadow the element's own methods (`<input name="hidePopover">`).
       for (const name of ["hasAttribute", "hidePopover", "getBoundingClientRect"])

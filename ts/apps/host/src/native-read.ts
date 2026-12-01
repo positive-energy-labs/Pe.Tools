@@ -11,7 +11,7 @@ import { prepareRead } from "../../../packages/host-internal/src/read-admission.
 import { assertExplicitDocumentKey, gatewayTarget } from "./gateway-catalog.ts";
 import { admitNativeCaller, admitted, readRefusal as refusal } from "./native-read-policy.ts";
 import { NativeReads } from "./native-reads.ts";
-import { ReadFreshness, readSchemas } from "./request-services.ts";
+import { ReadFreshness, createReadSchemas } from "./request-services.ts";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
 import { SdkSession } from "./sdk-session.ts";
 
@@ -21,6 +21,7 @@ export const HostNativeReadLive = Layer.effect(
     const sessions = yield* SdkSession;
     const freshness = yield* ReadFreshness;
     const reads = yield* NativeReads;
+    const readSchemas = createReadSchemas();
     // Admission is per call: a shared flight never lends one caller another's permission.
     const admit = Effect.fn("HostNativeRead.admit")(function* (request: NativeReadInput) {
       const definition = yield* admitNativeCaller(request.key);
