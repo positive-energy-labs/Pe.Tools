@@ -4,7 +4,11 @@ import { z } from "zod";
 import { createShellState } from "./shell-state.ts";
 import type { AdmittedRoutes } from "@pe/agent-contracts";
 
+/** The stored shape. `format` 2 holds field values (ADR 0063 rule 1); a file of any other format
+ *  is set aside whole and Places start empty: no migration. */
+const PLACES_FORMAT = 2;
 const storedSchema = placesFileSchema.extend({
+  format: z.literal(PLACES_FORMAT),
   delivered: z.record(z.string(), z.int().nonnegative()),
   seen: z.record(z.string(), z.int().nonnegative()),
   selected: z.string().nullable(),
@@ -32,18 +36,22 @@ export function openShellState(root: StateRoot, admittedRoutes?: AdmittedRoutes)
   // A stamp kept by the store uses the wall clock for this boot and skips the write.
   if (previous.kind !== "kept") writeState(stamp, JSON.stringify(incarnation));
   // Only the current Places format is accepted, with no migrations. An undecodable file starts with empty Places tabs and leaves Work untouched.
-  const { places, ...state } =
-    saved.kind === "ok"
-      ? saved.value
-      : {
-          places: [],
-          delivered: {},
-          seen: {},
-          selected: null,
-          lineage: {},
-          lineageThrough: {},
-          saveAs: [],
-        };
+  const {
+    places,
+    format: _format,
+    ...state
+  } = saved.kind === "ok"
+    ? saved.value
+    : {
+        format: PLACES_FORMAT,
+        places: [],
+        delivered: {},
+        seen: {},
+        selected: null,
+        lineage: {},
+        lineageThrough: {},
+        saveAs: [],
+      };
   return createShellState({
     incarnation,
     admittedRoutes,
@@ -52,6 +60,7 @@ export function openShellState(root: StateRoot, admittedRoutes?: AdmittedRoutes)
       writeState(
         file,
         JSON.stringify({
+          format: PLACES_FORMAT,
           ...state.places,
           delivered: state.delivered,
           seen: state.seen,

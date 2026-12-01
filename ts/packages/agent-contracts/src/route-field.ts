@@ -85,11 +85,17 @@ export function spellingOf(schema: z.ZodType): LinkSpelling {
   return values.length && values.every((v) => typeof v === "string") ? "text" : "json";
 }
 
-/** The one link codec a field of `schema` has unless its declaration names its own. */
-export function codecOf<S extends z.ZodType>(schema: S): Codec<z.output<S>> {
-  const spelling = spellingOf(schema);
+/** The codec that writes `spelling`, checking JSON against `schema`. */
+export function spellingCodec<S extends z.ZodType>(
+  spelling: LinkSpelling,
+  schema: S,
+): Codec<z.output<S>> {
   return (spelling === "json" ? jsonCodec(schema) : SPELLINGS[spelling]) as Codec<z.output<S>>;
 }
+
+/** The one link codec a field of `schema` has unless its declaration names its own. */
+export const codecOf = <S extends z.ZodType>(schema: S) =>
+  spellingCodec(spellingOf(schema), schema);
 
 /** Top-level collection values require a collection constructor. Objects may contain arrays. */
 export type ScalarSchema<S extends z.ZodType> =

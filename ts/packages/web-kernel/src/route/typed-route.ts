@@ -9,6 +9,7 @@ import type {
   EntryContract,
   Many,
 } from "@pe/agent-contracts";
+import { spellingOf } from "@pe/agent-contracts";
 import { subjectOf, type SubjectRefCode } from "@pe/agent-contracts/subject-ref";
 export { oneName, nameOf } from "@pe/agent-contracts/subject-ref";
 import { picturePose, type HostRead } from "@pe/agent-contracts/route";
@@ -426,6 +427,7 @@ export function route<
       agent: spec.agent === false ? "none" : "set",
       // The same declaration the builtin address table reads (`document: true`).
       ...(field.target ? { document: true as const } : {}),
+      ...(field.codec ? {} : { link: spellingOf(field.schema) }),
     };
   }
   const readIds = new Map<HostRead, string>();
@@ -448,7 +450,6 @@ export function route<
       agent: spec.agent === false ? "none" : "set",
       cardinality: "many",
       picker: { reading: subjectRead!, options: "subject" },
-      document: true,
     };
   fields.selected = { role: "selection", kinds: ["focus"] };
   const readings: Record<string, RouteGraphJson["readings"][string]> = {};

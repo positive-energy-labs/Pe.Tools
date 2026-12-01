@@ -28,6 +28,9 @@ const scalar = {
   ...policy,
   /** The document a Place is on owns the value: it resets when the Place moves (its `target`). */
   document: z.literal(true).optional(),
+  /** Its link spelling, from its declared schema, when it declares no codec of its own: the host
+   *  reads a Pod's links by it, as the page does (`spellingOf`). */
+  link: z.enum(["text", "number", "boolean", "json"]).optional(),
 };
 export const routeFieldJsonSchema = z.discriminatedUnion("role", [
   z.strictObject({

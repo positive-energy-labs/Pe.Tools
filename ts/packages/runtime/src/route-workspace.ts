@@ -2,6 +2,7 @@ import {
   captureAdmittedHostBindings,
   focusSelectionSchema,
   placeField,
+  spellingCodec,
   type AdmittedFields,
   type AdmittedRoute,
   type PlaceFieldTable,
@@ -37,6 +38,7 @@ import {
   type HistoryMetaRefusalCode,
 } from "@pe/agent-contracts";
 import type { RouteStateSpec } from "@pe/agent-contracts";
+import { INVALID } from "@pe/agent-contracts/page-keys";
 
 import { z } from "zod";
 import type { RouteFingerprint } from "../../agent-contracts/src/route-kernel-admission.ts";
@@ -235,11 +237,13 @@ export class SaveAsOccupied extends Error {
 type WorkActor = Extract<ShellTimelineActor, { kind: WorkAuthor }>;
 
 /**
- * An admitted route's Place fields: each declared field's admitted schema, default and owner. The
- * host holds a field's schema, never its owner's codec, so its link spelling is its type's.
+ * An admitted route's Place fields: each declared field's admitted schema, default, owner and the
+ * link spelling its declaration recorded (`link`), so the host reads a Pod's links as its page does.
  */
-// ponytail: a Pod field that declares its own codec links by its type's spelling here; carry the
-// codec through admission if a Pod ever needs one.
+// ponytail: a Pod field that declares its own codec records no spelling; the host then refuses a
+// link naming it. Carry the codec through admission if a Pod ever needs one.
+/** A field the host has no spelling for: its link text never reads. Its values compare as JSON. */
+const unread = { encode: JSON.stringify, decode: () => INVALID };
 function placeTable(fields: AdmittedFields, schemas: Readonly<Record<string, z.ZodType>>) {
   return Object.fromEntries(
     Object.entries(fields).map(([name, field]) => [
@@ -248,6 +252,10 @@ function placeTable(fields: AdmittedFields, schemas: Readonly<Record<string, z.Z
         ? placeField({ schema: focusSelectionSchema, document: true })
         : placeField({
             schema: schemas[field.schema]!,
+            codec:
+              "link" in field && field.link
+                ? spellingCodec(field.link, schemas[field.schema]!)
+                : unread,
             initial: field.initial,
             share: field.share,
             document: field.document,

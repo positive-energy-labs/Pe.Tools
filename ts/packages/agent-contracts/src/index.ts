@@ -15,6 +15,7 @@ export {
   field,
   codecOf,
   spellingOf,
+  spellingCodec,
   manyField,
   manyCodec,
   resolveMany,
