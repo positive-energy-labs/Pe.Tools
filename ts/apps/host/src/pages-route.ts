@@ -287,6 +287,22 @@ function resolvePageTarget(
   return resolveCallTarget({ needs: "document", target: { kind: "document", key } }, inventory);
 }
 
+/**
+ * The app's own origin framing the Page. Cookies ignore ports, so a page on another 127.0.0.1 port
+ * sends the person's cookie too (review 3 finding 2); only the app's origin is the person's surface.
+ */
+const fromAppOrigin = (request: Request) => request.headers.get("sec-fetch-site") === "same-origin";
+
+/**
+ * The one mint check (ADR 0062 rule 7): the request comes from the person's own surface. "Is this
+ * the person" has one answer, the caller `callerOf` (control.ts) resolved; nothing here reads a
+ * credential. Which surface is the second clause: today the app's origin. The toolbar run's native
+ * Revit view joins it here as an OR branch (`fromAppOrigin(request) || fromRevitView(request)`),
+ * never as a second mint path.
+ */
+const fromPersonsSurface = (caller: Caller, request: Request) =>
+  caller.kind === "human" && fromAppOrigin(request);
+
 /** A receipt whose target is not a document: what a Page loaded on no document acted on. */
 const onNoDocument = (row: unknown) =>
   !(
@@ -623,7 +639,7 @@ export function createPagesHandler(
     segments: string[],
     url: URL,
     caller: Caller,
-    fromApp: boolean,
+    mints: boolean,
   ) {
     if (!segments.every((s) => SEGMENT.test(s)))
       return problem(400, "that is not a page file path");
@@ -637,13 +653,8 @@ export function createPagesHandler(
         return problem(404, `no ${segments.join("/")} in page ${slug}`);
       const raw = await readFile(actual);
       const html = extname(path).toLowerCase() === ".html";
-      // ADR 0062 rule 7: only the person, framing the Page from the app's own origin, mints a load,
-      // and a load is enough to act as the Page. "Is this the person" has one answer, the caller
-      // `callerOf` (control.ts) resolved; nothing here reads a credential. A Revit-hosted view
-      // becomes the person there, not here (the toolbar run). `fromApp` is about the frame, not the
-      // person: cookies ignore ports, so a page on another 127.0.0.1 port sends the person's cookie
-      // too (review 3 finding 2); it gets the document unloaded, and its doors refuse. The Page
-      // itself may read its own document as data, unloaded.
+      // ADR 0062 rule 7: `mints` is `fromPersonsSurface`, the one mint check. Anyone else served
+      // the document (the Page itself, the person from another origin) gets it unloaded.
       if (html && caller.kind !== "human" && caller.kind !== "page")
         return refused({
           code: "context.missing",
@@ -655,9 +666,7 @@ export function createPagesHandler(
         ? withPageKey(
             raw.toString("utf8"),
             page,
-            caller.kind === "human" && fromApp
-              ? mintPageLoad(page, target.success ? target.data : null)
-              : undefined,
+            mints ? mintPageLoad(page, target.success ? target.data : null) : undefined,
           )
         : raw;
       return new Response(bytes, {
@@ -1266,7 +1275,7 @@ export function createPagesHandler(
       rest.length ? rest : ["index.html"],
       url,
       caller,
-      request.headers.get("sec-fetch-site") === "same-origin",
+      fromPersonsSurface(caller, request),
     );
   }
 }
