@@ -130,16 +130,27 @@ export function ProviderSettings({
     });
   };
 
-  const signInShown = new Set<string>();
-  // Updating serves every payer of the engine: offered once, in its first section that can.
-  const updateShown = new Set<string>();
+  // A sign-in in flight shows once, in the first section of its flow; updating serves every payer
+  // of the engine, so Update shows once, in its first section that can. Decided up front, never
+  // by what an earlier call drew: a list may draw a section's row more than once.
+  const providerOf = (lane: Lane) => providers.find(({ id }) => id === lane.id);
+  const firstWith = (lane: Lane, same: (other: Lane) => boolean) =>
+    (lanes ?? []).find(same)?.id === lane.id;
   const below = (lane: Lane): ReactNode => {
-    const provider = providers.find(({ id }) => id === lane.id);
+    const provider = providerOf(lane);
     const title = laneTitle(lane);
+    const flowId = provider && isProviderSigningIn(provider) ? provider.signIn!.flowId : undefined;
     const flow =
-      provider && isProviderSigningIn(provider) && !signInShown.has(provider.signIn!.flowId!)
-        ? (signInShown.add(provider.signIn!.flowId!), provider.signIn!)
+      flowId &&
+      firstWith(lane, (other) => {
+        const row = providerOf(other);
+        return !!row && isProviderSigningIn(row) && row.signIn!.flowId === flowId;
+      })
+        ? provider!.signIn!
         : undefined;
+    const update =
+      provider?.canUpdate &&
+      firstWith(lane, (other) => other.engine === lane.engine && !!providerOf(other)?.canUpdate);
     const key = lane.pays === "personal-key";
     const hasKey = key && laneNeed(lane)?.why !== "key-missing";
     const controls = [
@@ -156,14 +167,13 @@ export function ProviderSettings({
             save({ kind: "sign-out", instanceId: lane.id }),
           )
         : null,
-      provider?.canUpdate && !updateShown.has(lane.engine)
-        ? (updateShown.add(lane.engine),
-          button(
+      update
+        ? button(
             "Update",
             `Update ${engineName(lane)}`,
             () => save({ kind: "update-runtime", instanceId: lane.id }),
             isProviderUpdating(provider),
-          ))
+          )
         : null,
       lane.state.is === "ready"
         ? button("Switch off", `Switch off: ${title}`, () =>
