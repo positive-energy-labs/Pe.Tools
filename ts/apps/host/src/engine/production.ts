@@ -11,7 +11,7 @@ import { T3_CONTEXT_SECRET_VARIABLE } from "@pe/runtime/context";
 import { hostOwnership, hostState } from "../host-ownership.ts";
 import { RunRegistry } from "../run-registry.ts";
 import { ChatBrowser } from "../chat-browser.ts";
-import { assertEngineBrowserDisabled } from "./browser-policy.ts";
+import { checkEngineBrowserPolicy } from "./browser-policy.ts";
 import { codexLaneArgs, laneKeyName, registerT3ProviderHomes } from "../t3-provider-homes.ts";
 import { openEngine } from "./engine.ts";
 import { laneRoute, type LaneRoute } from "./lanes.ts";
@@ -221,7 +221,10 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         })),
       ),
   });
-  yield* assertEngineBrowserDisabled(engine.settings);
+  const browserForcedOnByMachine = yield* checkEngineBrowserPolicy(
+    engine.settings,
+    engine.browserPolicyLocks,
+  );
   const readSettings = () =>
     engine.settings
       .getSettings()
@@ -549,6 +552,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     reconcile: () => providerWrites.withPermitsIfAvailable(1)(reconcileLanes()),
     providers: {
       ...providers,
+      browserForcedOnByMachine,
       lanes: engine.providers.lanes,
       forgetSend: engine.providers.forgetSend,
       diagnostics: engine.providers.diagnostics,

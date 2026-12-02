@@ -286,6 +286,12 @@ export function MachineAgentSettings({
   }
   return (
     <>
+      {snapshot.browserForcedOnByMachine ? (
+        <OutcomeLine
+          kind="advisory"
+          label="The engine’s own browser is forced on by a machine policy."
+        />
+      ) : null}
       <ProviderSettings
         snapshot={snapshot}
         disabled={stale || error || streamStale}

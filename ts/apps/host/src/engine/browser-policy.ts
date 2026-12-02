@@ -61,11 +61,23 @@ export async function stageDisabledEngineBrowser(baseDir: string) {
   }
 }
 
-export const assertEngineBrowserDisabled = Effect.fn("T3Engine.assertBrowserDisabled")(function* (
+export const checkEngineBrowserPolicy = Effect.fn("T3Engine.checkBrowserPolicy")(function* (
   settings: SessionEngine["settings"],
+  readLocks?: SessionEngine["browserPolicyLocks"],
 ) {
   const observed = yield* settings.getSettings();
   const applied = yield* decode(observed);
-  if (applied.enableAgentBrowserAccess || enabledOverrides(applied).length)
-    return yield* new EngineBrowserPolicyRefused();
+  const overrides = enabledOverrides(applied);
+  if (!applied.enableAgentBrowserAccess && !overrides.length) return false;
+  if (readLocks) {
+    const locks = new Set(yield* readLocks());
+    const path = "enableAgentBrowserAccess";
+    if (
+      (applied.enableAgentBrowserAccess && locks.has(path)) ||
+      (!applied.enableAgentBrowserAccess &&
+        overrides.every(([id]) => locks.has(`projectSettingsOverrides.${id}.${path}`)))
+    )
+      return true;
+  }
+  return yield* new EngineBrowserPolicyRefused();
 });

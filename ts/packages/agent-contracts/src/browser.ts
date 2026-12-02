@@ -62,7 +62,7 @@ export const browserHandoffState = z.object({
   state: z.enum([personHasControl, handedBack, agentHasControl, "closed"]),
 });
 export const browserHandoffReading = z.discriminatedUnion("state", [
-  z.object({ state: z.literal("closed") }),
+  z.object({ state: z.literal("closed"), reason: z.literal("expired").optional() }),
   z.object({
     state: z.enum([personHasControl, handedBack]),
     request: browserHandoff,

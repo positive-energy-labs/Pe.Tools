@@ -122,7 +122,13 @@ export const WorkspaceProviderCatalog = Schema.Struct({
   ),
 });
 export const ConfigFrame = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("snapshot"), config: ProviderCatalog }),
+  Schema.Struct({
+    type: Schema.Literal("snapshot"),
+    config: Schema.Struct({
+      ...ProviderCatalog.fields,
+      managedPolicy: optional(Schema.Struct({ lockedSettings: Schema.Array(Schema.String) })),
+    }),
+  }),
   Schema.Struct({ type: Schema.Literal("providerStatuses"), payload: ProviderCatalog }),
   Schema.Struct({
     type: Schema.Literals(["keybindingsUpdated", "settingsUpdated"]),

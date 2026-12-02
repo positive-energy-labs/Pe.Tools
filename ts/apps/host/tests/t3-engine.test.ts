@@ -6,7 +6,7 @@ import { stateRoot, stateTree } from "@pe/host-contracts/service-identity";
 import * as Ownership from "../src/host-ownership.ts";
 import * as CodexSetup from "../src/engine/codex-setup.ts";
 import { openHostEngine } from "../src/engine/production.ts";
-import { assertEngineBrowserDisabled } from "../src/engine/browser-policy.ts";
+import { checkEngineBrowserPolicy } from "../src/engine/browser-policy.ts";
 import { execFile } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -1842,7 +1842,8 @@ effectTest(
         yield* isolatedEngine(
           (engine, binaryPath) =>
             Effect.gen(function* () {
-              yield* assertEngineBrowserDisabled(engine.settings);
+              expect(yield* checkEngineBrowserPolicy(engine.settings)).toBe(false);
+              expect(yield* engine.browserPolicyLocks()).toEqual([]);
               yield* activateFixture(engine, binaryPath);
               const fresh = yield* sendFixture(engine, "browser-policy-evidence fresh");
               const freshView = yield* settledFixture(engine, fresh);

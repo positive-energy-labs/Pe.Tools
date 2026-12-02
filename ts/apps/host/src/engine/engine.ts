@@ -1534,6 +1534,16 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     observeLanes,
     observeCommands,
     settings: rpc.settings,
+    browserPolicyLocks: () =>
+      rpc.subscribeServerConfig({ workspaceSnapshotsOnDemand: true }).pipe(
+        Stream.runHead,
+        Effect.timeout("10 seconds"),
+        Effect.map((frame) =>
+          frame._tag === "Some" && frame.value.type === "snapshot"
+            ? (frame.value.config.managedPolicy?.lockedSettings ?? [])
+            : [],
+        ),
+      ),
     providers: {
       ...providerRuntime(rpc, refreshProvider),
       diagnostics,

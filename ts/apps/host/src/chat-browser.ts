@@ -18,6 +18,8 @@ import { hostOwnership, hostState } from "./host-ownership.ts";
 import { RunRegistry } from "./run-registry.ts";
 
 const closed = { state: "closed" } as const;
+const expired = { ...closed, reason: "expired" } as const;
+const handoffLifetimeMs = 60 * 60 * 1000;
 const refuse = (text: string, state?: string) => ({ isError: true, text, state });
 const sameRun = (a: Origin, b: Origin) =>
   a.run?.thread === b.run?.thread && a.run?.turn === b.run?.turn;
@@ -41,6 +43,7 @@ type Window = {
   busy: boolean;
   closing?: Promise<void>;
   handbackPending?: Promise<void>;
+  expiresAt?: number;
 };
 
 function makeChatBrowser(
@@ -54,6 +57,7 @@ function makeChatBrowser(
   let window: Window | undefined;
   let ended = false;
   let signingOut = false;
+  const expiredHandoffs = new Map<string, string>();
 
   function close(owned: Window) {
     if (owned.closing) return owned.closing;
@@ -135,7 +139,7 @@ function makeChatBrowser(
     async handoffStatus({ thread, turn }: { thread: string; turn: string }) {
       const owned = window;
       if (owned?.thread !== thread || owned.origin.run?.turn !== turn || owned.closing)
-        return closed;
+        return expiredHandoffs.get(thread) === turn ? expired : closed;
       const control = owned.control;
       if (!control || !("request" in control)) return closed;
       if (!(await tabStillOpen(owned))) {
@@ -196,16 +200,20 @@ function makeChatBrowser(
         if (owned.handbackPending !== promise) return closed;
         owned.handbackPending = undefined;
         const current = !owned.closing && owned.control === held;
-        if (current && sent) owned.control = { ...held, state: handedBack };
+        if (current && sent) {
+          owned.control = { ...held, state: handedBack };
+          owned.expiresAt = Date.now() + handoffLifetimeMs;
+        }
         resolve();
         return current ? { state: sent ? handedBack : personHasControl } : closed;
       };
     },
     async agent(origin: Origin, command: BrowserCommand) {
       const grant = runs.browserGrant(origin);
-      if (ended || !origin.run || origin.caller.kind !== "pea" || !grant)
+      const run = origin.run;
+      if (ended || !run || origin.caller.kind !== "pea" || !grant)
         return refuse("Pea’s browser requires a turn sent by the person at this computer.");
-      const thread = origin.run.thread;
+      const { thread, turn } = run;
       let owned = window;
       if (command.kind === "open" && !owned) {
         if (!openWindow)
@@ -320,10 +328,23 @@ function makeChatBrowser(
               reason: command.input.reason,
             };
             owned.control = { state: personHasControl, request };
+            owned.expiresAt = Date.now() + handoffLifetimeMs;
+            const waitingForHandback = () =>
+              !owned.closing &&
+              owned.control &&
+              "request" in owned.control &&
+              owned.control.request === request;
             const watch = async () => {
-              if (owned.closing || !owned.control || !("request" in owned.control)) return;
-              if (await tabStillOpen(owned)) setTimeout(watch, 1000).unref();
-              else retire(owned);
+              if (!waitingForHandback()) return;
+              if (owned.expiresAt !== undefined && Date.now() >= owned.expiresAt) {
+                expiredHandoffs.set(thread, turn);
+                retire(owned);
+                return;
+              }
+              const stillOpen = await tabStillOpen(owned);
+              if (!waitingForHandback()) return;
+              if (!stillOpen) retire(owned);
+              else setTimeout(watch, 1000).unref();
             };
             void watch();
             return { state: request.state, reason: request.reason };

@@ -27,6 +27,7 @@ export function BrowserHandoffControl({ run }: { run: RunRef }) {
   const { thread, turn } = run;
   const [request, setRequest] = useState<BrowserHandoff>();
   const [state, setState] = useState<string>();
+  const [expired, setExpired] = useState(false);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const revision = useRef(0);
@@ -44,6 +45,7 @@ export function BrowserHandoffControl({ run }: { run: RunRef }) {
         if (!abort.signal.aborted) {
           if (revision.current === current) {
             setState(reading.state);
+            setExpired(reading.state === "closed" && reading.reason === "expired");
             if (reading.state !== "closed") setRequest(reading.request);
           }
           if (reading.state !== "closed") timer = setTimeout(refresh, 3000);
@@ -100,7 +102,9 @@ export function BrowserHandoffControl({ run }: { run: RunRef }) {
           : state === handedBack
             ? "Browser handed back to Pea."
             : state === "closed"
-              ? "Pea’s browser window has closed."
+              ? expired
+                ? "The browser handoff expired, and Pea closed the window."
+                : "Pea’s browser window has closed."
               : "Checking browser handoff…"}
       </span>
       {error ? <span data-tone="caution">{error}</span> : null}
