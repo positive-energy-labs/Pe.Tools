@@ -66,6 +66,7 @@ function mount({
   isNew = false,
   localKeys = ["new"],
   model = instance,
+  queued = [],
 }: {
   draft?: Pick<
     ReturnType<ReturnType<typeof createComposer>["view"]>["editor"],
@@ -78,6 +79,7 @@ function mount({
   isNew?: boolean;
   localKeys?: string[];
   model?: LaneChoice;
+  queued?: SessionView["queued"];
 } = {}) {
   vi.stubGlobal(
     "ResizeObserver",
@@ -116,7 +118,7 @@ function mount({
     items: [],
     children: [],
     background: [],
-    queued: [],
+    queued,
   };
   const agent = {
     send: vi.fn().mockResolvedValue({ ok: true, value: { session: ref } }),
@@ -473,4 +475,17 @@ test("the strip's list filters by kind, and a model mention's source turn is its
   await act(() => Promise.resolve());
   expect(screen.getByRole("button", { name: "Go to turn 1" })).toBeTruthy();
   moment.remove();
+});
+
+test("a queued message shows in the shared list and its Cancel cancels that run", async () => {
+  const later = { thread: ref, turn: "later" };
+  const { agent } = mount({
+    busy: true,
+    queued: [{ text: "After this one", attachments: [], context: {}, run: later, held: false }],
+  });
+  const list = await screen.findByRole("listbox", { name: "Queued messages" });
+  expect(list.textContent).toContain("After this one");
+  expect(list.textContent).toContain("Queued");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel queued message: After this one" }));
+  await waitFor(() => expect(agent.cancel).toHaveBeenCalledWith({ session: ref, queued: later }));
 });
