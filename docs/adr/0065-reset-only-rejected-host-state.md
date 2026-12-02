@@ -16,4 +16,4 @@ Date 2026-12-01. Accepted. This supersedes the set-aside and notice provisions o
 
 ## Consequences
 
-The journal compares the opened handle's content with the base of its pending append. On mismatch it reloads and rebuilds. A concurrent external swap after verification is an accepted limit of host-owned state. An append already in progress continues on its opened handle.
+The journal compares the opened handle's content with the base of its pending append. On mismatch it reloads and rebuilds. A concurrent external swap once the journal handle is open is an accepted limit of host-owned state. The pending append continues on that handle if its bytes match the base.

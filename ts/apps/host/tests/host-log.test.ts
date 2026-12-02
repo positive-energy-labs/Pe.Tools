@@ -90,8 +90,11 @@ test("a warm writer allocates after the cursor restored on disk", () => {
   const log = new HostLog(stateFixture(path), Date.now);
   const first = log.append(opened(1));
   const file = join(path, readdirSync(path)[0]!);
-  const restored = { ...first, id: 40, event: opened(40) };
-  writeFileSync(file, [first, restored].map((row) => JSON.stringify(row)).join("\n") + "\n");
+  const restored = { ...first, id: 40, event: { ...opened(40), lifetime: "x".repeat(5000) } };
+  writeFileSync(
+    file,
+    [first, restored].map((row) => JSON.stringify(row)).join("\n") + "\n" + "{".repeat(5000),
+  );
   expect(log.append(opened(41)).id).toBe(41);
   expect(log.read(0).entries.map(({ id }) => id)).toEqual([1, 40, 41]);
 });

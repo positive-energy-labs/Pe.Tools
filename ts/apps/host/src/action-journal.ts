@@ -725,6 +725,7 @@ export class ActionJournal implements ReceiptReader {
     typeof createStateCache<ReturnType<typeof decodeJournal>, true>
   >;
   private diskWrite?: Promise<void>;
+  private verificationBuffer?: Buffer;
   private tail: Promise<unknown> = Promise.resolve();
   /** `closing` refuses admission; `flushed` refuses every write after the final flush. */
   private closing = false;
@@ -934,7 +935,10 @@ export class ActionJournal implements ReceiptReader {
     const identity = source
       ? { id: z.uuid().parse(source.id), at: z.iso.datetime().parse(source.at) }
       : undefined;
-    return this.serial(() => this.appendFact(admitted, identity));
+    return this.serial(
+      () => this.appendFact(admitted, identity),
+      this.header && !identity ? "owned" : "refresh",
+    );
   }
   private async appendFact(
     fact: Pick<Receipt, "body" | "join" | "stamp">,
@@ -966,19 +970,21 @@ export class ActionJournal implements ReceiptReader {
     depth: number,
     waitMs?: number,
   ): Promise<Receipt> {
-    return this.serial(() =>
-      this.appendFact({
-        body: {
-          kind: "queue",
-          op,
-          phase,
-          depth,
-          ...(waitMs === undefined ? {} : { waitMs }),
-          processSessionId: this.mapped("process", session),
-        },
-        join: this.joinForRequest(requestId),
-        stamp: this.stamp(),
-      }),
+    return this.serial(
+      () =>
+        this.appendFact({
+          body: {
+            kind: "queue",
+            op,
+            phase,
+            depth,
+            ...(waitMs === undefined ? {} : { waitMs }),
+            processSessionId: this.mapped("process", session),
+          },
+          join: this.joinForRequest(requestId),
+          stamp: this.stamp(),
+        }),
+      this.header ? "owned" : "refresh",
     );
   }
 
@@ -1016,7 +1022,7 @@ export class ActionJournal implements ReceiptReader {
         },
       ]);
       this.notify();
-    });
+    }, "owned");
   }
   async dispatchRefusal(requestId: string): Promise<DispatchRefusal | null> {
     const action = this.stepAction.get(requestId);
@@ -1539,7 +1545,15 @@ export class ActionJournal implements ReceiptReader {
     const request = z.object({ id: z.string().min(1), key: z.string().min(1) }).parse(raw);
     const inputRefusal = this.inputContext?.check({ kind: "command", key: request.key });
     if (inputRefusal) throw inputRefusal;
-    await this.load();
+    // A warm new admission verifies the committed base through the handle it will append to.
+    // Replay-only decisions and cold starts still read before interpreting the retained intent.
+    if (
+      !this.header ||
+      crossing.resent ||
+      this.rows.has(request.id) ||
+      this.blockedActions.has(request.id)
+    )
+      await this.load();
     if (this.blockedActions.has(request.id))
       throw refused(
         "The saved journal has conflicting records for this action. Check its result before submitting a new action.",
@@ -1729,6 +1743,11 @@ export class ActionJournal implements ReceiptReader {
         context.basis = row.basis;
       }
       await this.gate(row, "admit");
+      if (!binding?.prepare && !binding?.preflight) {
+        const prepared = executor.prepared.safeParse(null);
+        if (prepared.success)
+          row = { ...row, prepared: { state: "ready", value: structuredClone(prepared.data) } };
+      }
     } catch (error) {
       observed = { error };
     }
@@ -2034,7 +2053,7 @@ export class ActionJournal implements ReceiptReader {
             return result as never;
           }),
       };
-      let validated = row.prepared.state === "ready";
+      let validated = false;
       // A Stop (or any close but a completed turn) of the command's run cancels it at its next step.
       const releaseRun = subscribeRunChanges(() => {
         try {
@@ -2085,6 +2104,9 @@ export class ActionJournal implements ReceiptReader {
           );
           yield* io(() => this.export(row.id, "preparation.json", value));
           yield* io(() => save((current) => ({ ...current, prepared: { state: "ready", value } })));
+        } else {
+          const value = row.prepared.value;
+          yield* io(() => this.export(row.id, "preparation.json", value));
         }
         validated = true;
         yield* io(() => this.gate(row, "prepared"));
@@ -2182,8 +2204,11 @@ export class ActionJournal implements ReceiptReader {
         ).pipe(Effect.provideService(RequestIdentity, identity)),
       );
       return structuredClone(row);
-    }, "admission").catch((error) => {
-      if (error instanceof JournalChanged) return undefined;
+    }, "admission").catch(async (error) => {
+      if (error instanceof JournalChanged) {
+        await this.load();
+        return undefined;
+      }
       throw error;
     });
     return admitted ?? this.invoke(raw, crossing, authorize);
@@ -2786,10 +2811,25 @@ export class ActionJournal implements ReceiptReader {
 
   private async append(text: string) {
     // On Windows an append-only handle cannot truncate. Use positional writes on this handle.
-    const file = await open(this.path, "r+");
+    const file = await open(this.path, "r+").catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") throw new JournalChanged("The action journal disappeared");
+      throw error;
+    });
     const attempted = Buffer.from(text);
     try {
-      if (!this.saved.matches(await file.readFile()))
+      const hash = createHash("sha256");
+      // Reuse a bounded buffer across serialized writes. The hash still reads to EOF.
+      const capacity = Math.min(4 << 20, Math.max(4096, 2 ** Math.ceil(Math.log2(this.bytes + 1))));
+      if (!this.verificationBuffer || this.verificationBuffer.length < capacity)
+        this.verificationBuffer = Buffer.allocUnsafe(capacity);
+      const buffer = this.verificationBuffer;
+      for (let position = 0; ; ) {
+        const { bytesRead } = await file.read(buffer, 0, buffer.length, position);
+        if (!bytesRead) break;
+        hash.update(buffer.subarray(0, bytesRead));
+        position += bytesRead;
+      }
+      if (!this.saved.matchesDigest(hash.digest("hex")))
         throw new JournalChanged("The action journal changed before append");
       try {
         for (let offset = 0; offset < attempted.length; ) {

@@ -1,5 +1,5 @@
 import type { Mention } from "@pe/agent-contracts";
-import type { Item, SessionView } from "@pe/agent-contracts/pea-session";
+import type { Item, RunRef, SessionView } from "@pe/agent-contracts/pea-session";
 import { DateTime, Schema } from "effect";
 
 type ToolOutcome = { result?: unknown } & (
@@ -14,6 +14,7 @@ export type ToolCall = {
   id: string;
   title: string;
   args: unknown;
+  run?: RunRef;
   target?: string;
   /** Display caption from the session item. */
   caption?: string;
@@ -85,6 +86,7 @@ function itemParts(item: Item): ChatPart[] {
             title: item.name,
             caption: item.title,
             args: item.input,
+            run: item.run,
             target: toolTarget(item.input),
             images: toolImages(result),
             ...outcome,
