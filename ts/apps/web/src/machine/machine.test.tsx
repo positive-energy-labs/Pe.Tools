@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useState, type ComponentProps } from "react";
-import type { Machine, Reading } from "@pe/agent-contracts";
+import type { Machine, Reading, ReadingRequest } from "@pe/agent-contracts";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 
@@ -15,6 +15,7 @@ import { SettingsBody } from "./body";
 import { resetAgentSettingsStoreForTests } from "./agent-settings";
 import { LaneId } from "@pe/agent-contracts/pea-session";
 import * as agentLanes from "#/host/agent-lanes";
+import * as environment from "#/host/environment-state";
 import { machineOf, shareState } from "./model";
 import { ShareSettings } from "./share";
 import { UpdateGroup } from "./update";
@@ -301,6 +302,34 @@ test("the folded Pea providers header surfaces the host's current lane state", a
       <SettingsBody reading={MACHINE_SEEDS["no-revit"]} fixture={false} shell="web" group={null} />,
     );
     await waitFor(() => expect(header("Pea providers").textContent).toContain("not installed"));
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("Settings diagnostics shows the host's missed send audit count only when positive", () => {
+  let count = 2;
+  const original = environment.useEnvironmentReading;
+  const spy = vi
+    .spyOn(environment, "useEnvironmentReading")
+    .mockImplementation(<T,>(request: ReadingRequest | null, slot?: string) =>
+      request?.kind === "host-status"
+        ? {
+            key: null,
+            remote: true,
+            reading: { state: "ready", observation: { unrecordedSends: count } as T },
+          }
+        : original<T>(request, slot),
+    );
+  try {
+    const settings = <SettingsBody reading={MACHINE_SEEDS["no-revit"]} fixture shell="web" />;
+    const { rerender } = render(settings);
+    expect(
+      screen.getByText("2 sends were sent without an audit record since the host started."),
+    ).toBeTruthy();
+    count = 0;
+    rerender(<SettingsBody reading={MACHINE_SEEDS["no-revit"]} fixture shell="web" />);
+    expect(screen.queryByText(/sent without an audit record/)).toBeNull();
   } finally {
     spy.mockRestore();
   }

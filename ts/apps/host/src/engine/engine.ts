@@ -45,7 +45,8 @@ import {
   type LaneResult,
 } from "./lanes.ts";
 import {
-  gatewayReference,
+  catalogModelForAudit,
+  countUnrecordedSend,
   makeEngineDiagnostics,
   unknownEvidence,
   versionEvidence,
@@ -673,8 +674,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     view.snapshot(title, sessionLane(view.modelSelection.instanceId));
   // A refusal's words, never a lane's: the web names the chat's setup from its own table.
   const retired = (id: string) =>
-    identities.get(id)?.pays === "firm-key"
-      ? "This chat's firm setup is no longer available. Choose a setup for a new chat."
+    identities.get(id)?.pays === "firm-key" || identities.get(id)?.via.kind === "gateway"
+      ? "This chat's setup is no longer available. Choose a setup for a new chat."
       : "This chat's setup is no longer available. Start a new chat to continue.";
   const byLane = (id: LaneId | undefined) => routes.find(({ lane }) => lane.id === id);
   function byInstance(id: string) {
@@ -748,7 +749,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       const provider = rows.get(entry.instanceId);
       const life = memberships.get(entry.instanceId)!;
       const state =
-        !entry.missingKey && provider?.enabled !== false && pending(entry.instanceId)
+        !entry.unavailable &&
+        !entry.missingKey &&
+        provider?.enabled !== false &&
+        pending(entry.instanceId)
           ? { is: "checking" as const }
           : laneState(
               entry,
@@ -773,11 +777,15 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       }
       return { ...entry.lane, state };
     });
-    const first =
-      lanes.find(({ state, via }) => state.is === "ready" && via.kind === "gateway") ??
-      lanes.find(({ state }) => state.is === "ready");
+    // A withdrawn model may pick another model on its own setup. A withdrawn setup
+    // must never silently pick another payer or route.
+    const savedChoice = defaultChoice;
+    const first = savedChoice
+      ? lanes.find(({ id }) => id === savedChoice.lane)
+      : (lanes.find(({ state, via }) => state.is === "ready" && via.kind === "gateway") ??
+        lanes.find(({ state }) => state.is === "ready"));
     const choice =
-      (defaultChoice && resolveLaneChoice(lanes, defaultChoice)?.choice) ??
+      (savedChoice && resolveLaneChoice(lanes, savedChoice)?.choice) ??
       (first?.state.is === "ready"
         ? { lane: first.id, model: first.state.models[0].model }
         : undefined);
@@ -812,7 +820,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             engine: lane.engine,
             payer: lane.pays,
             route: lane.via.kind,
-            gatewayRef: entry?.route.gateway ? gatewayReference(entry.route.gateway) : undefined,
+            gatewayRef: entry?.gatewayRef,
             from: previous?.state,
             fromCause: previous?.cause,
             to: state,
@@ -1153,7 +1161,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   const auditDispatch = <A, E>(
     facts: SendFacts,
     entry: LaneRoute,
-    model: string,
+    model: ReturnType<typeof catalogModelForAudit>,
     savedSetup: SavedSetupEvidence,
     sessionId: SessionRef,
     messageId: string,
@@ -1162,32 +1170,41 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const attemptId = randomUUID();
-        yield* diagnostics.send({
+        const recorded = yield* diagnostics.send({
           phase: "attempt",
           attemptId,
           dispatchAt: yield* Clock.currentTimeMillis,
           sessionId,
           messageId,
-          requested: { setupId: entry.instanceId, model, payer: entry.lane.pays },
+          requested: {
+            setupId: entry.instanceId,
+            model,
+            payer: entry.lane.pays,
+            engine: entry.lane.engine,
+            routeKind: entry.lane.via.kind,
+          },
           savedSetup,
         });
         facts.attempted = true;
+        if (!recorded) countUnrecordedSend();
         return yield* restore(Effect.suspend(request)).pipe(
           Effect.onExit((exit) =>
-            Effect.gen(function* () {
-              yield* diagnostics.send({
-                phase: "outcome",
-                attemptId,
-                observedAt: yield* Clock.currentTimeMillis,
-                outcome: Exit.isSuccess(exit)
-                  ? "accepted"
-                  : Option.isSome(
-                        Option.filter(Cause.findErrorOption(exit.cause), isDispatchRefusal),
-                      )
-                    ? "refused"
-                    : "unknown",
-              });
-            }),
+            recorded
+              ? Effect.gen(function* () {
+                  yield* diagnostics.send({
+                    phase: "outcome",
+                    attemptId,
+                    observedAt: yield* Clock.currentTimeMillis,
+                    outcome: Exit.isSuccess(exit)
+                      ? "accepted"
+                      : Option.isSome(
+                            Option.filter(Cause.findErrorOption(exit.cause), isDispatchRefusal),
+                          )
+                        ? "refused"
+                        : "unknown",
+                  });
+                })
+              : Effect.void,
           ),
         );
       }),
@@ -1290,6 +1307,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         memberships.get(entry.instanceId) === life
           ? checkModel(lanes, choice)
           : {
+              model: undefined,
               problem: current
                 ? retired(current.modelSelection.instanceId)
                 : "This engine choice is no longer available.",
@@ -1305,7 +1323,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       const launched = yield* auditDispatch(
         facts,
         entry,
-        choice.model,
+        catalogModelForAudit(choice.model, final.model ? [final.model] : []),
         savedSetup,
         session,
         messageId,
@@ -1345,8 +1363,14 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         threadId: session,
         modelSelection: modelSelection(entry, choice),
       });
-    yield* auditDispatch(facts, entry, choice.model, savedSetup, session, messageId, () =>
-      dispatchCommand(command),
+    yield* auditDispatch(
+      facts,
+      entry,
+      catalogModelForAudit(choice.model, final.model ? [final.model] : []),
+      savedSetup,
+      session,
+      messageId,
+      () => dispatchCommand(command),
     ).pipe(Effect.mapError(commandFailure));
     yield* watchSend(session, messageId, entry, life, model, order);
     return sent(session, messageId, yield* view(session));

@@ -526,6 +526,7 @@ export type BridgeSessionListEntry = BridgeSessionsListData["sessions"][number];
 export type HostProbeData = Schema.Schema.Type<typeof hostProbeDataSchema>;
 
 export const hostProbeDataSchema = Schema.Struct({
+  unrecordedSends: Schema.optional(Schema.Int),
   runtimeMatch: Schema.optional(
     Schema.Literals(["verified", "disconnected", "unknown", "refused"]),
   ),

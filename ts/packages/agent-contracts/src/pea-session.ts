@@ -173,6 +173,8 @@ export const LaneNeed = Schema.Literals([
   "sign-in-refused",
   "subscription-unconfirmed",
   "key-missing",
+  "saved-secret-unreadable",
+  "saved-key-unreadable",
   "key-refused",
   "out-of-credit",
   "quota-exhausted",
@@ -212,6 +214,9 @@ export function laneNeedAct(why: LaneNeed, pays: Lane["pays"]): LaneAct {
       return "sign-in";
     case "key-missing":
       return pays === "personal-key" ? "add-key" : "check-again";
+    case "saved-secret-unreadable":
+    case "saved-key-unreadable":
+      return "check-again";
     case "key-refused":
       return pays === "gateway-key"
         ? "fix-gateway"

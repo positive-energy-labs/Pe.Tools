@@ -132,6 +132,7 @@ export interface ProviderRuntime {
     installation: ProviderInstallation | undefined;
   };
   readonly inference?: {
+    readonly retryUnavailable?: () => Effect.Effect<void, unknown>;
     readonly gateway: () => Effect.Effect<{ override: string; firm: string }, unknown>;
     readonly setGateway: (value: string) => Effect.Effect<void, unknown>;
     readonly setKey: (lane: LaneRoute, key?: string) => Effect.Effect<void, unknown>;

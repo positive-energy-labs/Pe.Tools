@@ -14,6 +14,7 @@ const Editor = Schema.Struct({
   ...MessageDraft.fields,
   revision: Schema.String,
   model: Schema.optionalKey(LaneChoice),
+  chooseSetup: Schema.optionalKey(Schema.Boolean),
 });
 const Draft = Schema.Struct({
   normal: Editor,
@@ -34,7 +35,7 @@ type Intent =
   | { kind: "chooseModel"; choice: LaneChoice }
   /** Move this draft into `to` (a new chat), with `model` as that draft's own pick. `to` refuses
    *  while a send of its own is in flight; this draft clears only once `to` is durably written. */
-  | { kind: "carry"; to: DraftKey; revision: string; model?: LaneChoice }
+  | { kind: "carry"; to: DraftKey; revision: string; model?: LaneChoice; chooseSetup?: boolean }
   | { kind: "stage"; files: readonly File[] }
   | { kind: "submit"; context?: MessageDraft["context"]; model?: LaneChoice }
   | { kind: "stop"; run: RunRef };
@@ -182,7 +183,7 @@ export function createComposer(deps: {
         if (!view(key).canChooseModel) return;
         // A draft's pick stays with that draft; where new chats start is set in Settings only
         // (owner ruling 2026-11-30, the pick no longer sticks).
-        if ("local" in key) return patch(key, slot, { model: intent.choice });
+        if ("local" in key) return patch(key, slot, { model: intent.choice, chooseSetup: false });
         return run(slot, "pending", async () => {
           const { model, options } = intent.choice;
           requireAccepted(
@@ -200,12 +201,19 @@ export function createComposer(deps: {
         const target = slotOf(intent.to);
         if (target.pending || normal.revision !== intent.revision) return false;
         const into = target.draft;
+        const { model: previousModel, ...previousEditor } = into.normal;
         const carried = keyOf(key) !== keyOf(intent.to) && hasContent(normal);
         const saved = write(intent.to, target, {
-          ...into,
+          ...(intent.chooseSetup ? {} : into),
           normal: editor({
-            ...into.normal,
-            ...(intent.model && { model: intent.model }),
+            ...previousEditor,
+            ...(intent.chooseSetup
+              ? { chooseSetup: true }
+              : intent.model
+                ? { model: intent.model, chooseSetup: false }
+                : previousModel
+                  ? { model: previousModel }
+                  : {}),
             ...(carried && {
               text: [into.normal.text, normal.text].filter((text) => text.trim()).join("\n\n"),
               attachments: [...into.normal.attachments, ...normal.attachments],
@@ -255,6 +263,7 @@ export function createComposer(deps: {
           });
         return;
       case "submit": {
+        if ("local" in key && normal.chooseSetup) return;
         const face = view(key);
         if (face.primary !== "send" || face.disabled) return;
         const { text, attachments, context, revision: draftRevision } = normal;

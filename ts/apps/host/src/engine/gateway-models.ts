@@ -1,5 +1,5 @@
 import { Cache, Effect, Option, Schema } from "effect";
-import { engineDiagnostics, gatewayReference } from "./diagnostic.ts";
+import { engineDiagnostics } from "./diagnostic.ts";
 
 export type GatewayReading = {
   gateway: string;
@@ -50,7 +50,7 @@ class GatewayModelsUnavailable extends Schema.TaggedError<GatewayModelsUnavailab
 const gatewayModelListLimit = 1_000_000;
 
 const readGatewayModels = Effect.fn("GatewayModels.read")(
-  function* (gateway: string) {
+  function* (gateway: string, _reference?: string) {
     const payload = yield* Effect.tryPromise({
       try: async (signal): Promise<unknown> => {
         const response = await fetch(`${gateway}/v1/models`, {
@@ -112,18 +112,18 @@ const readGatewayModels = Effect.fn("GatewayModels.read")(
     } satisfies GatewayReading;
   },
   Effect.timeout("2 seconds"),
-  (effect, gateway) =>
+  (effect, _gateway, reference) =>
     effect.pipe(
       Effect.tap((reading) =>
         engineDiagnostics.event("gateway-reading", {
-          gatewayRef: gatewayReference(gateway),
+          gatewayRef: reference,
           outcome: "reachable",
           modelCount: reading.models.length,
         }),
       ),
       Effect.tapError((error) =>
         engineDiagnostics.event("gateway-reading", {
-          gatewayRef: gatewayReference(gateway),
+          gatewayRef: reference,
           outcome: "unavailable",
           cause:
             error instanceof GatewayModelsUnavailable
@@ -147,17 +147,19 @@ export const makeGatewayModelReader = Effect.fn("GatewayModels.makeReader")(func
       Effect.succeed(undefined),
   });
   const cache = yield* Cache.makeWith(
-    (gateway: string) =>
-      readGatewayModels(gateway).pipe(
+    (key: string) => {
+      const [gateway, reference] = JSON.parse(key) as [string, string | undefined];
+      return readGatewayModels(gateway, reference).pipe(
         Effect.tap((reading) => (reading ? Cache.set(lastGood, gateway, reading) : Effect.void)),
-      ),
+      );
+    },
     {
       capacity: 4,
       timeToLive: (exit) => (exit._tag === "Success" && exit.value ? "1 minute" : "5 seconds"),
     },
   );
-  return Effect.fn("GatewayModels.get")(function* (gateway: string) {
-    const reading = yield* Cache.get(cache, gateway);
+  return Effect.fn("GatewayModels.get")(function* (gateway: string, reference?: string) {
+    const reading = yield* Cache.get(cache, JSON.stringify([gateway, reference]));
     return reading ?? Option.getOrUndefined(yield* Cache.getOption(lastGood, gateway));
   });
 });

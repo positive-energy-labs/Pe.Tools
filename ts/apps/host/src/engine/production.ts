@@ -1,5 +1,5 @@
 import { LaneChoice, LaneIdentity, type Lane, type LaneId } from "@pe/agent-contracts/pea-session";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { Clock, Effect, FileSystem, Option, Schema, Semaphore } from "effect";
 import { z } from "zod";
@@ -12,7 +12,14 @@ import { hostOwnership, hostState } from "../host-ownership.ts";
 import { RunRegistry } from "../run-registry.ts";
 import { codexLaneArgs, laneKeyName, registerT3ProviderHomes } from "../t3-provider-homes.ts";
 import { openEngine } from "./engine.ts";
-import { isKeyedFirmSetup, laneRoute, type LaneRoute } from "./lanes.ts";
+import {
+  blockedGatewayLane,
+  isKeyedSetup,
+  laneRoute,
+  randomPersonalRevision,
+  type LaneRoute,
+  type PersonalRevision,
+} from "./lanes.ts";
 import { attachRunBinding, noteClaudeMissedConnection } from "./run-binding.ts";
 import { nativeClaudeBin, withClaudeSetup } from "./claude-setup.ts";
 import { resolveCodexBinary, withCodexSetup } from "./codex-setup.ts";
@@ -24,7 +31,7 @@ import {
 } from "./gateway-models.ts";
 import { withNativeCodexAuth } from "./provider-wire.ts";
 import {
-  gatewayReference,
+  gatewayHostForAudit,
   safeKeyFingerprint,
   unknownEvidence,
   type SavedSetupEvidence,
@@ -113,8 +120,16 @@ const inferencePolicy = (machine: ReturnType<typeof hostState>) => ({
 
 const personalLanesKind = stateKind({
   schema: z.object({
-    codex: z.string().uuid().optional(),
-    claude: z.string().uuid().optional(),
+    codex: z
+      .string()
+      .uuid()
+      .transform((value) => value as PersonalRevision)
+      .optional(),
+    claude: z
+      .string()
+      .uuid()
+      .transform((value) => value as PersonalRevision)
+      .optional(),
   }),
   place: () => "Personal inference key references",
   segments: () => ["agent-personal-lanes.json"],
@@ -124,7 +139,8 @@ const decodeObject = Schema.decodeUnknownOption(Schema.JsonObject);
 const asObject = (value: unknown) => Option.getOrUndefined(decodeObject(value)) ?? {};
 const engines = ["codex", "claude"] as const;
 const driverFor = { codex: "codex", claude: "claudeAgent" } as const;
-const managedInstance = (id: string) => isKeyedFirmSetup(id) || /^pea-[a-f0-9]{60}$/.test(id);
+const managedInstance = (id: string) => isKeyedSetup(id) || /^pea-[a-f0-9]{60}$/.test(id);
+const usesSeed = ({ pays, via }: LaneIdentity) => pays === "firm-key" || via.kind === "gateway";
 const decodeIdentity = Schema.decodeUnknownEffect(Schema.fromJsonString(LaneIdentity));
 const identityKind = stateKind<LaneIdentity, [string]>({
   schema: z.custom<LaneIdentity>(Schema.is(LaneIdentity)),
@@ -175,9 +191,10 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     (yield* fs.readDirectory(identityRoot)).filter(managedInstance),
     (id) => fs.readFileString(join(identityRoot, id)).pipe(Effect.flatMap(decodeIdentity)),
   );
-  // An older firm id is a credential verifier. Keep it for chat lookup, out of new diagnostics.
-  for (const { id, pays } of descriptions)
-    if (pays === "firm-key" && !isKeyedFirmSetup(id)) diagnosticSecrets.add(id);
+  const savedIdentities = new Map(descriptions.map((identity) => [identity.id, identity]));
+  // Old firm and gateway ids are credential verifiers. Keep them for chat lookup only.
+  for (const identity of descriptions)
+    if (usesSeed(identity) && !isKeyedSetup(identity.id)) diagnosticSecrets.add(identity.id);
   const codexHome = join(machine.state, "t3-provider-homes", "codex");
   const claudeHome = join(machine.state, "t3-provider-homes", "claude");
   const peReleases = join(machine.state, "provider-tools", "codex", "releases");
@@ -205,10 +222,12 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       operation: "read",
     });
   let personal = savedPersonal.kind === "ok" ? savedPersonal.value : {};
-  const fingerprint = yield* openKeyFingerprint(machine).pipe(
+  const openSecret = openKeyFingerprint(machine).pipe(
+    Effect.provideService(FileSystem.FileSystem, fs),
     Effect.timeout("10 seconds"),
     Effect.orElseSucceed(() => undefined),
   );
+  let fingerprint: Effect.Success<typeof openSecret>;
   const savedSettings = Schema.decodeUnknownEffect(Schema.fromJsonString(providerSettings));
   const savedKey = (instanceId: string, name: string) => {
     // The pinned T3 saves sensitive environment values outside its Settings document.
@@ -283,11 +302,6 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
                 ? Boolean(route.gateway || lane.pays !== "subscription") &&
                   asObject(saved?.config).launchArgs === codexLaneArgs(route)
                 : !!route.gateway && setting("ANTHROPIC_BASE_URL", route.gateway);
-            const baseUrl = route.gateway
-              ? lane.engine === "codex"
-                ? `${route.gateway}/${route.credential === "subscription" ? "codex" : "v1"}`
-                : route.gateway
-              : "https://api.openai.com/v1";
             const fingerprint = safeKeyFingerprint(yield* keyFingerprint(entry, saved.environment));
             const configuredGatewayAuth =
               lane.engine === "codex"
@@ -297,7 +311,14 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
               source: "saved-settings",
               observedAt,
               destination: endpointWritten
-                ? { source: "host-configured", kind: route.gateway ? "gateway" : "direct", baseUrl }
+                ? route.gateway
+                  ? {
+                      source: "host-configured",
+                      kind: "gateway",
+                      host: gatewayHostForAudit(new URL(route.gateway)),
+                      payer: "gateway-decides",
+                    }
+                  : { source: "host-configured", kind: "direct" }
                 : unknownEvidence,
               credential:
                 fingerprint !== "unknown"
@@ -414,14 +435,15 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
             ]
           : (saved.environment ?? []),
     });
-    if (lane.pays === "personal-key" && key && fingerprint)
+    const seed = fingerprint;
+    if (lane.pays === "personal-key" && key && seed)
       yield* Effect.try(() =>
         writeState(
           fingerprintKind.in(machine, lane.engine),
           JSON.stringify({
             setupId: instanceId,
-            seedId: fingerprint.seedId,
-            digest: fingerprint.digest(key),
+            seedId: seed.seedId,
+            digest: seed.digest(key),
           }),
         ),
       ).pipe(Effect.ignore);
@@ -433,7 +455,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
           engine: lane.engine,
           payer: lane.pays,
           route: lane.via.kind,
-          gatewayRef: route.gateway ? gatewayReference(route.gateway) : undefined,
+          gatewayRef: entry.gatewayRef,
           outcome: "applied",
         }) ?? Effect.void
       );
@@ -485,6 +507,8 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const lastCatalog = new Map<string, GatewayReading>();
   const pendingRetirements = new Set<string>();
   const reconcileLanes = Effect.fn("InferencePolicy.reconcile")(function* (refreshNew?: LaneId) {
+    if (!fingerprint || !(yield* fingerprint.isCurrent)) fingerprint = yield* openSecret;
+    const seed = fingerprint;
     const { providerInstances, projectSettingsOverrides } = yield* readSettings();
     const { override, firm } = yield* policy.gateway();
     const preferred = override === "direct" ? "" : override || firm;
@@ -492,14 +516,28 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     for (const address of lastCatalog.keys()) {
       if (!gateways.includes(address)) lastCatalog.delete(address);
     }
-    const readings = yield* Effect.forEach(gateways, readGatewayModels, { concurrency: 2 });
+    const readings = seed
+      ? yield* Effect.forEach(
+          gateways,
+          (gateway) => readGatewayModels(gateway, seed.gatewayReference(gateway)),
+          { concurrency: 2 },
+        )
+      : [];
     const gatewayLanes = gateways.flatMap((gateway, index) => {
       const reading = readings[index];
       if (reading) lastCatalog.set(gateway, reading);
       const known = reading ?? lastCatalog.get(gateway);
       return engines.flatMap((kind) =>
         (["subscription", "gateway-key"] as const).flatMap((credential) => {
-          const entry = laneRoute(kind, { gateway, credential });
+          if (!seed) return [];
+          const entry = {
+            ...laneRoute(
+              kind,
+              { gateway, credential },
+              seed.gatewaySetup(kind, credential, gateway),
+            ),
+            gatewayRef: seed.gatewayReference(gateway),
+          };
           return known?.models.some(
             (row) =>
               row.endpoints?.includes(entry.gatewayRoute!.endpoint) &&
@@ -532,11 +570,9 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
                 Effect.orElseSucceed(() => undefined),
               )
             : row?.value;
-          return (
-            stored === undefined
-              ? row?.valueRedacted
-              : stored.trim().length >= minimumInferenceKeyLength
-          )
+          if (row?.valueRedacted && stored === undefined)
+            return { ...entry, unavailable: "saved-key-unreadable" as const };
+          return stored && stored.trim().length >= minimumInferenceKeyLength
             ? entry
             : laneRoute(kind, { gateway: "", credential: "personal-key" });
         }),
@@ -551,29 +587,68 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
           machine,
         );
         const value = "value" in key ? key.value : undefined;
-        const revision = value
-          ? fingerprint?.firmSetup(kind, firmHome().root ?? "", value)
-          : undefined;
+        const revision = value ? seed?.firmSetup(kind, firmHome().root ?? "", value) : undefined;
         const entry = laneRoute(kind, { gateway: "", credential: "firm-key" }, revision);
         if (value && revision) {
           firmKeys.set(entry.instanceId, value);
           diagnosticSecrets.add(value);
         }
-        return entry;
+        return seed ? entry : { ...entry, unavailable: "saved-secret-unreadable" as const };
       }),
       ...gatewayLanes.filter(({ route }) => route.gateway !== preferred),
     ];
     const prior = engine.providers.lanes();
+    if (!seed) {
+      // Keep existing identities and settings while the secret cannot be read. Runtime routes
+      // are blocked until Check again can derive and reconcile the current ids.
+      const blocked = "saved-secret-unreadable" as const;
+      const keep = [...savedIdentities.values()].filter(
+        (identity) =>
+          usesSeed(identity) &&
+          (Object.hasOwn(providerInstances, identity.id) ||
+            prior.some((entry) => entry.instanceId === identity.id)),
+      );
+      for (const identity of keep) {
+        const placeholder = wanted.findIndex(
+          ({ lane }) =>
+            lane.engine === identity.engine &&
+            lane.pays === "firm-key" &&
+            !keep.some(({ id }) => id === lane.id),
+        );
+        if (identity.pays === "firm-key" && placeholder !== -1) wanted.splice(placeholder, 1);
+        const previous = prior.find((entry) => entry.instanceId === identity.id);
+        const fallback =
+          identity.via.kind === "gateway"
+            ? blockedGatewayLane(identity.engine, {
+                gateway: preferred || firm || "https://unavailable.invalid",
+                credential: identity.pays === "gateway-key" ? "gateway-key" : "subscription",
+              })
+            : laneRoute(identity.engine, { gateway: "", credential: "firm-key" });
+        const route = {
+          ...(previous ?? fallback),
+          instanceId: identity.id,
+          lane: identity,
+          unavailable: blocked,
+        };
+        const existing = wanted.findIndex(({ instanceId }) => instanceId === identity.id);
+        if (existing === -1) wanted.push(route);
+        else wanted[existing] = route;
+      }
+      for (const kind of engines) {
+        if (preferred && !keep.some(({ engine, via }) => engine === kind && via.kind === "gateway"))
+          for (const credential of ["subscription", "gateway-key"] as const)
+            wanted.push(blockedGatewayLane(kind, { gateway: preferred, credential }));
+      }
+    }
     const accepted = new Set<string>(wanted.map(({ instanceId }) => instanceId));
-    // An unreadable seed prevents identity derivation. Keep existing firm state for a later start.
-    if (!fingerprint)
-      for (const { id, pays } of descriptions) if (pays === "firm-key") accepted.add(id);
+    if (!seed)
+      for (const id of Object.keys(providerInstances)) if (managedInstance(id)) accepted.add(id);
     const kept = prior.filter(({ instanceId }) => accepted.has(instanceId));
     if (kept.length !== prior.length) engine.replaceLanes(kept);
 
     const privateHomes = (yield* fs.exists(sqliteRoot)) ? yield* fs.readDirectory(sqliteRoot) : [];
     const retiring = [...new Set([...Object.keys(providerInstances), ...privateHomes])].filter(
-      (id) => managedInstance(id) && !accepted.has(id),
+      (id) => seed && managedInstance(id) && !accepted.has(id),
     );
     const active = retiring.length ? yield* engine.activeInstances() : undefined;
     // An instance carrying admitted work belongs to the wanted set until that work drains.
@@ -612,16 +687,20 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     }
     const added: LaneRoute[] = [];
     for (const entry of wanted) {
+      if (entry.unavailable) continue;
       const saved = providerInstances[entry.instanceId];
       const changed = yield* configure(
         entry,
         saved,
         saved ? undefined : firmKeys.get(entry.instanceId),
       );
+      savedIdentities.set(entry.instanceId, entry.lane);
       if (
         (changed ||
           entry.instanceId === refreshNew ||
-          !prior.some(({ instanceId }) => instanceId === entry.instanceId)) &&
+          !prior.some(
+            ({ instanceId, unavailable }) => instanceId === entry.instanceId && !unavailable,
+          )) &&
         !entry.missingKey &&
         saved?.enabled !== false
       )
@@ -670,7 +749,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     const value = key?.trim();
     if (value && value.length < minimumInferenceKeyLength)
       return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
-    const revision = value ? randomUUID() : undefined;
+    const revision = value ? randomPersonalRevision() : undefined;
     const replacement = value
       ? laneRoute(kind, { gateway: "", credential: "personal-key" }, revision)
       : undefined;
@@ -703,6 +782,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
           ),
         setKey,
         keyFingerprint,
+        retryUnavailable: () => reconcileLanes(),
       },
     },
   };

@@ -156,7 +156,9 @@ export function PeaGuidance({
         </PeaSays>
       );
     case "ended": {
-      const chooseSetup = guidance.lane.kind === "retired" && guidance.lane.pays === "firm-key";
+      const chooseSetup =
+        guidance.lane.kind === "retired" &&
+        (guidance.lane.pays === "firm-key" || guidance.lane.via.kind === "gateway");
       const action = chooseSetup ? "Choose a setup" : "New chat";
       return (
         <PeaSays

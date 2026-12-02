@@ -6,6 +6,7 @@ import { stateRoot, stateTree } from "@pe/host-contracts/service-identity";
 import * as Ownership from "../src/host-ownership.ts";
 import * as CodexSetup from "../src/engine/codex-setup.ts";
 import { openHostEngine } from "../src/engine/production.ts";
+import { openKeyFingerprint } from "../src/engine/inference-secrets.ts";
 import { execFile } from "node:child_process";
 import { access, mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -38,6 +39,7 @@ import {
   fixtureModel,
   fixtureProvider,
   fixtureLanes,
+  fixtureGatewayLane,
 } from "./fixtures/t3-engine/provider.ts";
 import { captureLogs, detachedBridge, effectTest, sessionView } from "./effect-test.ts";
 import { bootHost } from "./real-server.ts";
@@ -698,8 +700,17 @@ effectTest(
         const firstCredential = crypto.randomUUID();
         const secondCredential = crypto.randomUUID();
         const partial = "https://half-applied.test";
-        const orphan = laneRoute("codex", { gateway: partial, credential: "subscription" });
-        const secondPartial = laneRoute("codex", { gateway: partial, credential: "gateway-key" });
+        const seed = yield* openKeyFingerprint(machine);
+        const orphan = laneRoute(
+          "codex",
+          { gateway: partial, credential: "subscription" },
+          seed.gatewaySetup("codex", "subscription", partial),
+        );
+        const secondPartial = laneRoute(
+          "codex",
+          { gateway: partial, credential: "gateway-key" },
+          seed.gatewaySetup("codex", "gateway-key", partial),
+        );
         let failSecondWrite = true;
         const machineState = vi.spyOn(Ownership, "hostState").mockReturnValue(machine);
         const firmHome = vi
@@ -939,7 +950,7 @@ effectTest(
           .toEqual({
             ok: false,
             refusal: "refused",
-            detail: "This chat's setup is no longer available. Start a new chat to continue.",
+            detail: "This chat's setup is no longer available. Choose a setup for a new chat.",
           });
         const retired = yield* engine.readSession(gatewayAnswer.session);
         expect(retired.items.length).toBeGreaterThan(0);
@@ -1248,13 +1259,13 @@ effectTest(
             }),
             expect.objectContaining({
               sessionId: gatewayAnswer.session,
+              requested: expect.objectContaining({ engine: "codex", routeKind: "gateway" }),
               savedSetup: expect.objectContaining({
                 destination: {
                   source: "host-configured",
                   kind: "gateway",
                   payer: "gateway-decides",
                   host: "lane-fixture.test",
-                  route: "https://lane-fixture.test/team-a/v1",
                 },
               }),
             }),
@@ -1263,6 +1274,65 @@ effectTest(
         expect(sendLines.join("\n")).not.toContain(firmCredential);
         expect(sendLines.join("\n")).not.toContain(firstCredential);
         expect(sendLines.join("\n")).not.toContain(swapped);
+        expect(sendLines.join("\n")).not.toContain("/team-a");
+        yield* door.act({ kind: "field", path: ["inferenceGateway"], value: gateway });
+        const beforeUnreadable = yield* lanes((catalog) =>
+          catalog.lanes.some((lane) => lane.id === routed.id && ready(lane)),
+        );
+        const fs = yield* FileSystem.FileSystem;
+        const seedPath = join(machine.state, "secrets", "inference.json");
+        const backup = `${seedPath}.fixture-backup`;
+        yield* fs.rename(seedPath, backup);
+        yield* fs.makeDirectory(seedPath);
+        yield* engine.reconcile();
+        const heldIds = beforeUnreadable.lanes
+          .filter((lane) => lane.pays === "firm-key" || lane.via.kind === "gateway")
+          .map(({ id }) => id);
+        const blocked = yield* lanes((catalog) =>
+          heldIds.every((id) =>
+            catalog.lanes.some(
+              (lane) =>
+                lane.id === id &&
+                lane.state.is === "needs" &&
+                lane.state.why === "saved-secret-unreadable",
+            ),
+          ),
+        );
+        expect(
+          blocked.lanes
+            .filter(({ id }) => heldIds.includes(id))
+            .map(({ id }) => id)
+            .sort(),
+        ).toEqual(heldIds.sort());
+        expect(settings(yield* rpc.settings.getSettings()).providerInstances).toHaveProperty(
+          routed.id,
+        );
+        yield* fs.rename(seedPath, `${seedPath}.fixture-unreadable`);
+        yield* fs.rename(backup, seedPath);
+        yield* door.act({ kind: "check-again", instanceId: routed.id });
+        yield* lanes((catalog) =>
+          catalog.lanes.some((lane) => lane.id === routed.id && ready(lane)),
+        );
+        yield* setFixtureKey(true);
+        yield* fs.rename(secretSlot, `${secretSlot}.fixture-backup`);
+        yield* engine.reconcile();
+        yield* lanes(({ lanes }) =>
+          lanes.some(
+            (lane) =>
+              lane.id === secondKey.id &&
+              lane.state.is === "needs" &&
+              lane.state.why === "saved-key-unreadable",
+          ),
+        );
+        const savedPersonal = settings(yield* rpc.settings.getSettings()).providerInstances[
+          secondKey.id
+        ];
+        expect(savedPersonal?.environment).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ name: "OPENAI_API_KEY", valueRedacted: true }),
+          ]),
+        );
+        yield* fs.rename(`${secretSlot}.fixture-backup`, secretSlot);
         const proof = process.env.PE_TEST_PAYER_RECEIPTS;
         if (proof)
           yield* Effect.tryPromise(async () => {
@@ -2214,7 +2284,9 @@ effectTest(
               workLinks: ["fixture-work"],
             };
             const gatewayChoice = {
-              lane: laneRoute("codex", { gateway, credential: "gateway-key" }).lane.id,
+              lane: engine.providers.lanes!().find(
+                ({ route }) => route.gateway === gateway && route.credential === "gateway-key",
+              )!.lane.id,
               model: fixtureModel.model,
             };
             const firstDraft = {
@@ -2328,9 +2400,7 @@ effectTest(
             );
           }),
         {
-          lanes: [
-            { ...laneRoute("codex", { gateway, credential: "gateway-key" }), reading: available },
-          ],
+          lanes: [{ ...fixtureGatewayLane("codex", gateway, "gateway-key"), reading: available }],
           bindRuns: (feed) =>
             Effect.acquireRelease(
               Effect.sync(() =>

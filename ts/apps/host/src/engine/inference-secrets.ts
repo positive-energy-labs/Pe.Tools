@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Effect, FileSystem, Option, Schema } from "effect";
 import { z } from "zod";
 import { stateKind, writeState, type StateRoot } from "@pe/host-contracts/kinds";
@@ -56,7 +56,7 @@ export type SecretDigest = string & { readonly [secretDigest]: true };
 
 function derive(
   seed: Buffer,
-  domain: "seed" | "fingerprint" | "firm-setup",
+  domain: "seed" | "fingerprint" | "firm-setup" | "gateway-setup" | "gateway-reference",
   ...material: string[]
 ) {
   const message =
@@ -68,32 +68,66 @@ function derive(
   return createHmac("sha256", seed).update(message, "utf8").digest("hex") as SecretDigest;
 }
 
+export const inferenceDerivations = (seed: Buffer) => ({
+  seedId: derive(seed, "seed"),
+  digest: (key: string) => derive(seed, "fingerprint", key),
+  firmSetup: (engine: string, root: string, key: string) =>
+    derive(seed, "firm-setup", engine, root, key),
+  gatewaySetup: (engine: string, payer: string, gateway: string) =>
+    derive(seed, "gateway-setup", engine, payer, gateway),
+  gatewayReference: (gateway: string) => derive(seed, "gateway-reference", gateway).slice(0, 16),
+});
+const decodeEnvelope = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.NonEmptyString));
+const decodeSeed = Schema.decodeUnknownOption(Schema.fromJsonString(contents));
+const decode = Effect.fn("InferenceSecrets.decode")(function* (bytes: string | undefined) {
+  const envelope = Option.getOrUndefined(decodeEnvelope(bytes));
+  return Option.getOrUndefined(
+    decodeSeed(envelope ? yield* transform("unprotect", envelope) : undefined),
+  );
+});
+
 export const openKeyFingerprint = Effect.fn("InferenceSecrets.open")(function* (
   machine: StateRoot,
 ) {
   const file = secretFile.in(machine);
   const fs = yield* FileSystem.FileSystem;
-  let bytes = yield* fs
+  const readBytes = fs
     .readFileString(file.path)
     .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
-  const saved =
-    bytes === undefined
-      ? undefined
-      : Option.getOrUndefined(
-          Schema.decodeUnknownOption(Schema.fromJsonString(Schema.NonEmptyString))(bytes),
-        );
-  const plain = saved === undefined ? undefined : yield* transform("unprotect", saved);
-  let state = Option.getOrUndefined(
-    Schema.decodeUnknownOption(Schema.fromJsonString(contents))(plain),
-  );
+  let bytes = yield* readBytes;
+  let state = yield* decode(bytes);
   if (!state) {
     state = { seed: randomBytes(32).toString("hex") };
     const encoded = JSON.stringify(yield* transform("protect", JSON.stringify(state)));
-    yield* Effect.try({
-      try: () => writeState(file, encoded),
-      catch: () => new InferenceSecretFailure({ operation: "write" }),
-    });
-    bytes = encoded;
+    if (bytes === undefined) {
+      // Publish complete bytes with an exclusive hard link. A concurrent reader can never
+      // mistake a partially written first seed for a malformed one.
+      const won = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const parent = dirname(file.path);
+          yield* fs.makeDirectory(parent, { recursive: true });
+          const staging = yield* fs.makeTempDirectoryScoped({ directory: parent });
+          const pending = join(staging, "seed");
+          yield* fs.writeFileString(pending, encoded, { mode: 0o600 });
+          return yield* fs.link(pending, file.path).pipe(
+            Effect.as(true),
+            Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.succeed(false)),
+          );
+        }),
+      );
+      bytes = won ? encoded : yield* readBytes;
+      if (!won) {
+        state = yield* decode(bytes);
+        if (!state) return yield* new InferenceSecretFailure({ operation: "write" });
+      }
+    } else {
+      yield* Effect.try({
+        try: () => writeState(file, encoded),
+        catch: () => new InferenceSecretFailure({ operation: "write" }),
+      });
+      yield* Effect.logWarning("Pea replaced the malformed saved inference secret.");
+      bytes = encoded;
+    }
   }
 
   const seed = Buffer.from(state.seed, "hex");
@@ -102,10 +136,6 @@ export const openKeyFingerprint = Effect.fn("InferenceSecrets.open")(function* (
       Effect.map((current) => current === bytes),
       Effect.orElseSucceed(() => false),
     ),
-    seedId: derive(seed, "seed"),
-    // Compare all 64 HMAC-SHA256 hex digits. Logs and Settings show the first 16.
-    digest: (key: string) => derive(seed, "fingerprint", key),
-    firmSetup: (engine: string, root: string, key: string) =>
-      derive(seed, "firm-setup", engine, root, key),
+    ...inferenceDerivations(seed),
   };
 });

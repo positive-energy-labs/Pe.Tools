@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   LaneId,
   type Lane,
@@ -28,15 +28,26 @@ export type LaneRoute = {
   gatewayRoute?: GatewayModelRoute;
   reading?: GatewayReading;
   missingKey: boolean;
+  unavailable?: "saved-secret-unreadable" | "saved-key-unreadable";
+  gatewayRef?: string;
 };
 export type AppliedLanes = readonly LaneRoute[];
-export const isKeyedFirmSetup = (id: string) => /^pea-k[a-f0-9]{59}$/.test(id);
+export const isKeyedSetup = (id: string) => /^pea-k[a-f0-9]{59}$/.test(id);
+declare const personalRevision: unique symbol;
+export type PersonalRevision = string & { readonly [personalRevision]: true };
+export const randomPersonalRevision = () => randomUUID() as PersonalRevision;
 
-const instanceIdFor = (engine: Lane["engine"], route: InferenceRoute, revision?: string) =>
+// The old hash is retained only for direct public slots and validated random personal UUIDs.
+const directInstanceId = (
+  engine: Lane["engine"],
+  payer: "subscription" | "firm-key" | "personal-key" | "gateway-key",
+  revision?: PersonalRevision,
+  blockedGateway = false,
+) =>
   LaneId.make(
     // T3 provider instance slugs have a 64-character limit.
     `pea-${createHash("sha256")
-      .update(JSON.stringify([engine, route.credential, route.gateway, revision]))
+      .update(JSON.stringify([engine, payer, blockedGateway ? "blocked-gateway" : "", revision]))
       .digest("hex")
       .slice(0, 60)}`,
   );
@@ -49,7 +60,17 @@ const gatewayName = (gateway: string) => {
   return `${url.host}${path}`;
 };
 
-export function laneRoute(engine: Lane["engine"], route: InferenceRoute): LaneRoute;
+const keyedInstanceId = (revision: SecretDigest) => LaneId.make(`pea-k${revision.slice(0, 59)}`);
+
+export function laneRoute(
+  engine: Lane["engine"],
+  route: Extract<InferenceRoute, { gateway: "" }>,
+): LaneRoute;
+export function laneRoute(
+  engine: Lane["engine"],
+  route: { gateway: string; credential: "subscription" | "gateway-key" },
+  revision: SecretDigest,
+): LaneRoute;
 export function laneRoute(
   engine: Lane["engine"],
   route: { gateway: ""; credential: "firm-key" },
@@ -58,12 +79,25 @@ export function laneRoute(
 export function laneRoute(
   engine: Lane["engine"],
   route: { gateway: ""; credential: "personal-key" },
-  keyRevision: string | undefined,
+  keyRevision: PersonalRevision | undefined,
 ): LaneRoute;
 export function laneRoute(
   engine: Lane["engine"],
   route: InferenceRoute,
-  keyRevision?: string,
+  keyRevision?: SecretDigest | PersonalRevision,
+): LaneRoute {
+  return makeLaneRoute(engine, route, keyRevision);
+}
+
+export const blockedGatewayLane = (
+  engine: Lane["engine"],
+  route: { gateway: string; credential: "subscription" | "gateway-key" },
+): LaneRoute => ({ ...makeLaneRoute(engine, route), unavailable: "saved-secret-unreadable" });
+
+function makeLaneRoute(
+  engine: Lane["engine"],
+  route: InferenceRoute,
+  keyRevision?: SecretDigest | PersonalRevision,
 ): LaneRoute {
   const { gateway, credential: pays } = route;
   const via = gateway
@@ -77,14 +111,17 @@ export function laneRoute(
     "firm-key": "Firm key",
   }[pays];
   const id =
-    pays === "firm-key"
-      ? keyRevision
-        ? LaneId.make(`pea-k${keyRevision.slice(0, 59)}`)
-        : instanceIdFor(engine, route)
-      : instanceIdFor(engine, route, keyRevision);
+    keyRevision && (gateway || pays === "firm-key")
+      ? keyedInstanceId(keyRevision as SecretDigest)
+      : directInstanceId(
+          engine,
+          pays,
+          pays === "personal-key" ? (keyRevision as PersonalRevision) : undefined,
+          !!gateway,
+        );
   return {
     instanceId: id,
-    setupInstanceId: instanceIdFor(engine, { gateway: "", credential: "subscription" }),
+    setupInstanceId: directInstanceId(engine, "subscription"),
     route,
     missingKey: (pays === "personal-key" || pays === "firm-key") && !keyRevision,
     ...(gateway && (pays === "subscription" || pays === "gateway-key")
@@ -120,12 +157,13 @@ function modelTrait(
 }
 
 export function laneState(
-  { lane, gatewayRoute, reading, missingKey }: LaneRoute,
+  { lane, gatewayRoute, reading, missingKey, unavailable }: LaneRoute,
   provider: (typeof Providers.Type)[number] | undefined,
   result: LaneResult | undefined,
   subscription: (typeof Providers.Type)[number] | undefined,
   subscriptionPending = false,
 ): Lane["state"] {
+  if (unavailable) return need(unavailable);
   if (missingKey) return need("key-missing");
   if (provider?.enabled === false) return { is: "off" };
   if (result && "is" in result) return result;

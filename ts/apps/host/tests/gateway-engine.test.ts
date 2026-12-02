@@ -7,14 +7,17 @@ import { openEngineOnSidecar, type SessionEngine } from "../src/engine/engine.ts
 import { makeGatewayModelReader, type GatewayReading } from "../src/engine/gateway-models.ts";
 import * as Rpc from "../src/engine/rpc.ts";
 import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
-import { laneRoute, type AppliedLanes } from "../src/engine/lanes.ts";
+import { laneRoute, randomPersonalRevision, type AppliedLanes } from "../src/engine/lanes.ts";
 import type { SecretDigest } from "../src/engine/inference-secrets.ts";
 import type { ModelSelection, Projection, Providers } from "../src/engine/wire.ts";
 import { captureLogs, effectTest } from "./effect-test.ts";
+import { fixtureGatewayLane } from "./fixtures/t3-engine/provider.ts";
+import { setSendAuditSink, unrecordedSendCount } from "../src/engine/diagnostic.ts";
+import { getHostStatus } from "../src/local-ops.ts";
 
 const gateway = "https://gateway.test";
 const directCodex = laneRoute("codex", { gateway: "", credential: "subscription" });
-const gatewayCodex = laneRoute("codex", { gateway, credential: "gateway-key" });
+const gatewayCodex = fixtureGatewayLane("codex", gateway, "gateway-key");
 const directClaude = laneRoute("claude", { gateway: "", credential: "subscription" });
 const choice = (
   { instanceId: _id, ...selection }: typeof ModelSelection.Type,
@@ -251,6 +254,8 @@ for (const settle of ["timeout", "scope closed", "refused"] as const) {
                     setupId: directCodex.instanceId,
                     model: original.model,
                     payer: "subscription",
+                    engine: "codex",
+                    routeKind: "direct",
                   },
                   savedSetup: { source: "unknown" },
                 }),
@@ -297,6 +302,31 @@ for (const settle of ["timeout", "scope closed", "refused"] as const) {
   });
 }
 
+effectTest("a failed send audit write is reported in host status and cannot strand the send", () =>
+  Effect.gen(function* () {
+    const touched: string[] = [];
+    const before = unrecordedSendCount();
+    setSendAuditSink((line) => {
+      touched.push(JSON.parse(line.slice(4)).phase);
+      throw Error("Fixture log failure");
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => setSendAuditSink(undefined)));
+    const { engine, launch } = yield* engineFixture();
+    yield* firstCatalog(engine);
+    const sent = yield* engine.handle.send({
+      model: choice(original, false),
+      draftRevision: "audit-write-failure",
+      text: "Fixture",
+      attachments: [],
+      context: {},
+    });
+    expect(sent.ok).toBe(true);
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(touched).toEqual(["attempt"]);
+    expect((yield* getHostStatus({ connected: false })).unrecordedSends).toBe(before + 1);
+  }),
+);
+
 effectTest(
   "a chat pinned to a missing firm setup keeps its readable transcript and asks for a setup",
   () =>
@@ -326,7 +356,7 @@ effectTest(
         }),
       ).toMatchObject({
         ok: false,
-        detail: "This chat's firm setup is no longer available. Choose a setup for a new chat.",
+        detail: "This chat's setup is no longer available. Choose a setup for a new chat.",
       });
       expect(dispatch).not.toHaveBeenCalled();
     }),
@@ -352,7 +382,7 @@ effectTest("publishes and sends the first gateway model and refuses a stale stor
       undefined,
       choice(original, false),
     );
-    expect((yield* firstCatalog(retiredDefault.engine)).default).toEqual(choice(replacement));
+    expect((yield* firstCatalog(retiredDefault.engine)).default).toBeUndefined();
     expect(modelsOf(codex(first))).toEqual([
       { model: replacement.model, label: replacement.model },
     ]);
@@ -526,7 +556,7 @@ effectTest(
       const personal = laneRoute(
         "codex",
         { gateway: "", credential: "personal-key" },
-        "fixture-key",
+        randomPersonalRevision(),
       );
       const nextRoute = yield* engineFixture(
         undefined,
@@ -810,7 +840,7 @@ effectTest("Check again asks T3 for a fresh report and reads checking while it w
 effectTest("keyless Claude uses gateway model evidence ahead of its signed-out report", () =>
   Effect.gen(function* () {
     const model = "claude-fixture";
-    const claude = laneRoute("claude", { gateway, credential: "gateway-key" });
+    const claude = fixtureGatewayLane("claude", gateway, "gateway-key");
     const lane = claude.lane.id;
     const selectedRoutes = [directCodex, claude];
     const { engine, get, launch, projection } = yield* engineFixture(
@@ -1056,19 +1086,16 @@ effectTest("a send still creating its project is refused when its lane is disabl
   }),
 );
 
-effectTest("a withdrawn saved default falls back to a ready lane", () =>
+effectTest("a retired saved default is absent and a draft cannot send without choosing", () =>
   Effect.gen(function* () {
-    const alternateGateway = laneRoute("codex", {
-      gateway: "https://alternate.test",
-      credential: "gateway-key",
-    });
+    const alternateGateway = fixtureGatewayLane("codex", "https://alternate.test", "gateway-key");
     const report = {
       instanceId: directCodex.instanceId,
       enabled: true,
       installed: true,
       models: [{ slug: original.model, name: "Fixture" }],
     };
-    const { engine } = yield* engineFixture(
+    const { engine, launch } = yield* engineFixture(
       {
         read: Effect.succeed({
           gateway: "https://alternate.test",
@@ -1090,10 +1117,17 @@ effectTest("a withdrawn saved default falls back to a ready lane", () =>
       .lanes()
       .find(({ instanceId }) => instanceId === alternateGateway.instanceId)!;
     engine.replaceLanes([directCodex, offered]);
-    expect((yield* firstCatalog(engine)).default).toEqual({
-      lane: offered.instanceId,
-      model: original.model,
-    });
+    expect((yield* firstCatalog(engine)).default).toBeUndefined();
+    expect(
+      (yield* engine.handle.send({
+        model: { lane: gatewayCodex.instanceId, model: original.model },
+        draftRevision: "retired-default",
+        text: "Fixture",
+        attachments: [],
+        context: {},
+      })).ok,
+    ).toBe(false);
+    expect(launch).not.toHaveBeenCalled();
     const direct = choice(original, false);
     expect(yield* engine.handle.setModel(direct)).toMatchObject({ ok: true });
     expect((yield* firstCatalog(engine)).default).toEqual(direct);
@@ -1160,7 +1194,7 @@ effectTest("retiring an engine choice interrupts its pending refresh", () =>
 );
 effectTest("unreported direct status does not strand a gateway lane in checking", () =>
   Effect.gen(function* () {
-    const gatewaySubscription = laneRoute("codex", { gateway, credential: "subscription" });
+    const gatewaySubscription = fixtureGatewayLane("codex", gateway, "subscription");
     const direct = yield* Deferred.make<Lanes>();
     const report = {
       instanceId: gatewaySubscription.instanceId,

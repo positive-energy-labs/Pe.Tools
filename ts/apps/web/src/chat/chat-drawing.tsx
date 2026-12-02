@@ -83,7 +83,9 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
       ? guidanceOf({
           lanes: catalog?.lanes,
           session: ref ? session : undefined,
-          choice: composer.view.editor.model ?? catalog?.default,
+          choice: composer.view.editor.chooseSetup
+            ? undefined
+            : (composer.view.editor.model ?? catalog?.default),
         })
       : undefined;
   const failed = explainedTurn(guidance);
@@ -104,7 +106,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
         kind: "carry",
         to: newDraft,
         revision: composer.view.editor.revision,
-        ...(choice && { model: choice }),
+        ...(chooseSetup ? { chooseSetup } : choice && { model: choice }),
       },
     });
     if (carried) {
@@ -241,7 +243,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
             remote={remote}
             draft={!ref}
             held={heldSend(guidance)}
-            pickerAsked={pickerRequest !== undefined && pickerRequest.session === ref}
+            pickerAsked={pickerRequest !== undefined && pickerRequest.session === ref ? 1 : 0}
             onPickerOpened={() => requestPicker(undefined)}
             openSession={open}
             prompt={typeof prompt === "string" ? prompt : undefined}

@@ -9,23 +9,28 @@ import { resolveHostVersion } from "./host-lifecycle.ts";
 import { hostOwnership } from "./host-ownership.ts";
 import { hostRedirectionTrust, relaunchOutOfGuard } from "./redirection-trust.ts";
 import { currentReceiptExport, fatalReceipt } from "./receipt-export.ts";
+import { setSendAuditSink } from "./engine/diagnostic.ts";
 
 // The installer stub and the login Run key start the installed host with no stdio anyone reads, so
 // a host that dies before bind (a refused claim, a thrown binding) leaves nothing behind. Tee every
 // console line to the shared log path on the installed lane; the dev lane keeps its launcher redirect.
 if (hostOwnership.lane === "installed") {
   const dir = join(hostOwnership.rootPath, productPathNames.logsDirectoryName);
-  mkdirSync(dir, { recursive: true });
+  try {
+    mkdirSync(dir, { recursive: true });
+  } catch (error) {
+    console.error("Host log directory is unavailable", error);
+  }
   const file = join(dir, productPathNames.hostLogFileName);
+  const appendLog = (line: string) => appendFileSync(file, `${new Date().toISOString()} ${line}`);
+  // The send recorder uses the same file and gets the write result before dispatch.
+  setSendAuditSink((line) => appendLog(`${line}\n`));
   for (const stream of [process.stdout, process.stderr] as const) {
     const write = stream.write.bind(stream);
     stream.write = ((chunk: string | Uint8Array, ...rest: never[]) => {
       try {
         // eslint-disable-next-line no-control-regex -- the logger colors its console lines
-        appendFileSync(
-          file,
-          `${new Date().toISOString()} ${String(chunk).replace(/\x1b\[[0-9;]*m/g, "")}`,
-        );
+        appendLog(String(chunk).replace(/\x1b\[[0-9;]*m/g, ""));
       } catch (error) {
         write(`Host log append failed: ${String(error)}\n`);
         // The log is a courtesy; never let it take the host down.

@@ -26,6 +26,7 @@ import { hostCapabilities, hostOwnership } from "./host-ownership.ts";
 
 import { contentHomesFound } from "./content-roots.ts";
 import { processCustody } from "./machine.ts";
+import { unrecordedSendCount } from "./engine/diagnostic.ts";
 
 /** Status must answer even when the installed manifest is unreadable; the throw belongs to boot. */
 function hostVersion(): string {
@@ -57,6 +58,7 @@ export function getHostStatus(
   found: ReturnType<typeof contentHomesFound> = contentHomesFound(),
 ) {
   return Effect.succeed({
+    unrecordedSends: unrecordedSendCount(),
     homes: found.homes.map(({ tier, root, found }) => ({ tier, path: root, found })),
     firmHomeNotice: found.firmNotice,
     runtimeMatch: bridge.connected

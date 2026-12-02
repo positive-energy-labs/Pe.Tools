@@ -23,8 +23,9 @@ export function useComposerModels(
   session: SessionView | undefined,
   isNew: boolean,
   draftModel?: LaneChoice,
+  chooseSetup?: boolean,
 ) {
-  return composerModels(useLaneReading(), session?.model, isNew, draftModel);
+  return composerModels(useLaneReading(), session?.model, isNew, draftModel, chooseSetup);
 }
 
 /** What the picker reads from one lanes reading: the chosen lane and model, resolved so options
@@ -35,6 +36,7 @@ export function composerModels(
   started: SessionView["model"] | undefined,
   isNew: boolean,
   draftModel?: LaneChoice,
+  chooseSetup?: boolean,
 ) {
   const catalog = previousOf(reading);
   const failure = "Engine choices could not be read";
@@ -42,7 +44,7 @@ export function composerModels(
     reading.state === "ready" && !catalog ? { state: "failed", message: failure } : reading,
     (value) => value?.lanes ?? [],
   );
-  const choice = status === "ready" ? (draftModel ?? catalog?.default) : undefined;
+  const choice = status === "ready" && !chooseSetup ? (draftModel ?? catalog?.default) : undefined;
   const stored = isNew
     ? choice
     : started?.lane.kind === "live"

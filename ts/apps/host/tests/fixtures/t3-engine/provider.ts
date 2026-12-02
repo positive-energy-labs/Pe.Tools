@@ -1,4 +1,5 @@
 import { laneRoute } from "../../../src/engine/lanes.ts";
+import { inferenceDerivations } from "../../../src/engine/inference-secrets.ts";
 import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -7,6 +8,19 @@ import { promisify } from "node:util";
 
 const exec = promisify(execFile);
 const fixture = (name: string) => fileURLToPath(new URL(`./${name}`, import.meta.url));
+const fixtureDerivations = inferenceDerivations(Buffer.alloc(32, 42));
+export const fixtureGatewayLane = (
+  engine: "codex" | "claude",
+  gateway: string,
+  credential: "subscription" | "gateway-key",
+) => ({
+  ...laneRoute(
+    engine,
+    { gateway, credential },
+    fixtureDerivations.gatewaySetup(engine, credential, gateway),
+  ),
+  gatewayRef: fixtureDerivations.gatewayReference(gateway),
+});
 export const fixtureLanes = [
   laneRoute("codex", { gateway: "", credential: "subscription" }),
   laneRoute("claude", { gateway: "", credential: "subscription" }),

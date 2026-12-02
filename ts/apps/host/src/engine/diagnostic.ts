@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
 import { Effect } from "effect";
 import { minimumInferenceKeyLength } from "@pe/host-contracts/shared-keys";
@@ -22,6 +21,10 @@ type LogValue = string | number | boolean | null | undefined;
 
 declare const fingerprint: unique symbol;
 type KeyFingerprint = string & { readonly [fingerprint]: true };
+declare const auditedModel: unique symbol;
+type AuditedModel = (string & { readonly [auditedModel]: true }) | "other";
+declare const gatewayHost: unique symbol;
+type GatewayHost = string & { readonly [gatewayHost]: true };
 export const safeKeyFingerprint = (value: string | undefined): KeyFingerprint | "unknown" =>
   value && /^[0-9a-f]{16}$/i.test(value) ? (value.toLowerCase() as KeyFingerprint) : "unknown";
 
@@ -41,7 +44,13 @@ export type SavedSetupEvidence =
         | { source: "host-configured"; kind: "gateway-placeholder" | "no-api-key" };
       destination:
         | typeof unknownEvidence
-        | { source: "host-configured"; kind: "direct" | "gateway"; baseUrl: string };
+        | { source: "host-configured"; kind: "direct" }
+        | {
+            source: "host-configured";
+            kind: "gateway";
+            host: GatewayHost;
+            payer: "gateway-decides";
+          };
     };
 
 export type SendOutcome = "accepted" | "refused" | "unknown";
@@ -52,19 +61,43 @@ type SendAudit =
       dispatchAt: number;
       sessionId: string;
       messageId: string;
-      requested: { setupId: LaneIdentity["id"]; model: string; payer: LaneIdentity["pays"] };
+      requested: {
+        setupId: LaneIdentity["id"];
+        model: AuditedModel;
+        engine: LaneIdentity["engine"];
+        routeKind: LaneIdentity["via"]["kind"];
+        payer: LaneIdentity["pays"];
+      };
       savedSetup: SavedSetupEvidence;
     }
   | { phase: "outcome"; attemptId: string; outcome: SendOutcome; observedAt: number }
   | { phase: "local"; sessionId: string; messageId: string; outcome: SendOutcome };
 
-export const gatewayReference = (gateway: string) =>
-  createHash("sha256").update(gateway).digest("hex").slice(0, 16);
+type SendSink = (line: string) => void;
+let sendSink: SendSink | undefined;
+let unrecordedSends = 0;
+export const setSendAuditSink = (sink: SendSink | undefined) => {
+  sendSink = sink;
+};
+export const unrecordedSendCount = () => unrecordedSends;
+export const countUnrecordedSend = () => {
+  unrecordedSends++;
+};
+
+export const catalogModelForAudit = (
+  requested: string,
+  models: readonly { model: string }[],
+): AuditedModel =>
+  models.some(({ model }) => model === requested) ? (requested as AuditedModel) : "other";
+export const gatewayHostForAudit = (gateway: URL) => gateway.hostname as GatewayHost;
+
+const safeId = (value: string) =>
+  /^(?:[a-f0-9]{64}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(value) ? value : "unknown";
 
 export const versionEvidence = (version: string | null | undefined) =>
   version?.match(/^(?:[\w-]+ )?(\d+\.\d+\.\d+)\b/)?.[1];
 
-export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => []) {
+export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => [], sink?: SendSink) {
   const knownSecrets = () =>
     [...secrets()].filter((value) => value.length >= minimumInferenceKeyLength);
   const redact = (text: string) => {
@@ -78,63 +111,22 @@ export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => []
     for (const pattern of credentials) text = text.replace(pattern, redacted);
     return text;
   };
-  // Audit values keep their exact spelling. Drop an untrusted value that fails validation instead
-  // of rewriting it. Generated ids, evidence tags and keyed fingerprints need no text scrubbing.
-  const safeLabel = (value: string) =>
-    /^[\w\[][\w.:/@%+\[\]-]{0,255}$/.test(value) &&
-    !token.test(value) &&
-    !knownSecrets().some(
-      (secret) =>
-        value.includes(secret) ||
-        value.includes(encodeURIComponent(Buffer.from(secret).toString())),
-    )
-      ? value
-      : "unknown";
-  const send = (record: SendAudit) => {
-    if (record.phase === "outcome")
-      return Effect.logInfo(`Pea ${JSON.stringify({ event: "send", ...record })}`);
-    const ids = { sessionId: safeLabel(record.sessionId), messageId: safeLabel(record.messageId) };
-    if (record.phase === "local")
-      return Effect.logInfo(`Pea ${JSON.stringify({ event: "send", ...record, ...ids })}`);
-    const saved = record.savedSetup;
-    const endpoint =
-      saved.source === "saved-settings" && saved.destination.source === "host-configured"
-        ? URL.parse(saved.destination.baseUrl)
-        : undefined;
-    const route = endpoint && safeLabel(`${endpoint.host}${endpoint.pathname}`);
-    const destination =
-      endpoint &&
-      route &&
-      route !== "unknown" &&
-      /^https?:$/.test(endpoint.protocol) &&
-      !endpoint.username &&
-      !endpoint.password &&
-      !endpoint.search &&
-      !endpoint.hash &&
-      saved.source === "saved-settings" &&
-      saved.destination.source === "host-configured"
-        ? {
-            source: "host-configured",
-            kind: saved.destination.kind,
-            host: endpoint.host,
-            route: `${endpoint.protocol}//${route}`,
-            ...(saved.destination.kind === "gateway" ? { payer: "gateway-decides" } : {}),
-          }
-        : unknownEvidence;
-    return Effect.logInfo(
-      `Pea ${JSON.stringify({
-        event: "send",
-        ...record,
-        ...ids,
-        requested: {
-          ...record.requested,
-          setupId: safeLabel(record.requested.setupId),
-          model: safeLabel(record.requested.model),
-        },
-        savedSetup: saved.source === "saved-settings" ? { ...saved, destination } : unknownEvidence,
-      })}`,
+  const send = Effect.fn("EngineDiagnostics.send")(function* (record: SendAudit) {
+    const ids =
+      record.phase === "outcome"
+        ? {}
+        : {
+            sessionId: safeId(record.sessionId),
+            messageId: safeId(record.messageId),
+          };
+    const line = `Pea ${JSON.stringify({ event: "send", ...record, ...ids })}`;
+    const write = sink ?? sendSink;
+    if (!write) return yield* Effect.logInfo(line).pipe(Effect.as(true));
+    return yield* Effect.try(() => write(line)).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
     );
-  };
+  });
   return {
     redact,
     send,

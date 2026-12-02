@@ -511,7 +511,7 @@ test("nothing ready on first run: Pea's message is the setup and the composer st
   }
 });
 
-test("a retired chat offers New chat and carries the draft into it", async () => {
+test("a retired gateway chat offers Choose a setup and carries the draft into it", async () => {
   const gone = ready("gone", "codex", "gateway-key", "gateway.test");
   const { router, box, registry } = mountChat({
     lanes: { lanes: [ready("codex", "codex", "subscription")] },
@@ -522,7 +522,7 @@ test("a retired chat offers New chat and carries the draft into it", async () =>
     expect(
       await screen.findByText(endedChatSentence({ kind: "retired", ...identity(gone) })),
     ).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Choose a setup" }));
     await waitFor(() => expect(router.state.location.search.thread).toBeUndefined());
     expect((await box()).value).toBe("Keep this");
   } finally {

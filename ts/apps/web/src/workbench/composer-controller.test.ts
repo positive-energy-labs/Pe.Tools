@@ -73,6 +73,29 @@ describe("composer controller", () => {
   const carry = (f: ReturnType<typeof fixture>) =>
     f.dispatch({ kind: "carry", to: fresh, revision: f.view().editor.revision, model: pick });
 
+  it("a carried retired-setup draft clears the target's earlier pick and requires a new pick", async () => {
+    const f = fixture();
+    await f.patch("Carried text");
+    await f.controller.dispatch({ key: fresh, intent: { kind: "chooseModel", choice: pick } });
+    expect(
+      await f.dispatch({
+        kind: "carry",
+        to: fresh,
+        revision: f.view().editor.revision,
+        chooseSetup: true,
+      }),
+    ).toBe(true);
+    expect(f.controller.view(fresh).editor).toMatchObject({
+      chooseSetup: true,
+      text: "Carried text",
+    });
+    expect(f.controller.view(fresh).editor).not.toHaveProperty("model");
+    await f.controller.dispatch({ key: fresh, intent: { kind: "submit", model: pick } });
+    expect(f.agent.send).not.toHaveBeenCalled();
+    await f.controller.dispatch({ key: fresh, intent: { kind: "chooseModel", choice: pick } });
+    expect(f.controller.view(fresh).editor).toMatchObject({ model: pick, chooseSetup: false });
+  });
+
   it("a new chat takes the draft only once it is kept; refused storage leaves it here", async () => {
     const f = fixture();
     await f.patch("Only copy");

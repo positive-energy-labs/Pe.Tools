@@ -2,13 +2,19 @@ import { laneNeedAct } from "@pe/agent-contracts/pea-session";
 import { expect, test } from "vite-plus/test";
 import {
   creditRefusal,
-  isKeyedFirmSetup,
+  isKeyedSetup,
   laneRoute,
   laneState,
+  randomPersonalRevision,
   refusedLane,
 } from "../src/engine/lanes.ts";
-import { makeEngineDiagnostics, safeKeyFingerprint } from "../src/engine/diagnostic.ts";
-import { fixtureLanes } from "./fixtures/t3-engine/provider.ts";
+import {
+  catalogModelForAudit,
+  gatewayHostForAudit,
+  makeEngineDiagnostics,
+  safeKeyFingerprint,
+} from "../src/engine/diagnostic.ts";
+import { fixtureGatewayLane, fixtureLanes } from "./fixtures/t3-engine/provider.ts";
 import { Effect, FileSystem, Logger } from "effect";
 import { NodeServices } from "@effect/platform-node";
 import { stateTree } from "@pe/host-contracts/service-identity";
@@ -18,7 +24,11 @@ import { join } from "node:path";
 import { effectTest } from "./effect-test.ts";
 
 const [codex, claude] = fixtureLanes;
-const personal = laneRoute("codex", { gateway: "", credential: "personal-key" }, "key-one");
+const personal = laneRoute(
+  "codex",
+  { gateway: "", credential: "personal-key" },
+  randomPersonalRevision(),
+);
 
 const firmRoute = { gateway: "", credential: "firm-key" } as const;
 const fixtureFirmRevision = "a".repeat(64) as SecretDigest;
@@ -40,11 +50,39 @@ effectTest("firm setup IDs defeat the old path and key guess without the seed", 
     const id = (seed: typeof first, value: string) =>
       laneRoute("codex", firmRoute, seed.firmSetup("codex", root, value)).instanceId;
     expect(id(first, key)).not.toBe(guess);
-    expect(isKeyedFirmSetup(id(first, key))).toBe(true);
+    expect(isKeyedSetup(id(first, key))).toBe(true);
     expect(id(first, key).slice(5)).not.toBe(guess.slice(4, 63));
     expect(id(first, key)).toBe(id(reopened, key));
     expect(id(first, key)).not.toBe(id(second, key));
     expect(id(first, key)).not.toBe(id(first, "fake-private-rotated"));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+effectTest("concurrent first opens agree on keyed gateway ids and the old URL guess fails", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const machine = stateTree(yield* fs.makeTempDirectoryScoped());
+    const [left, right] = yield* Effect.all(
+      [openKeyFingerprint(machine), openKeyFingerprint(machine)],
+      { concurrency: 2 },
+    );
+    const route = {
+      gateway: "https://fixture.test/opaque-fake-credential",
+      credential: "gateway-key",
+    } as const;
+    const id = (seed: typeof left) =>
+      laneRoute("codex", route, seed.gatewaySetup("codex", route.credential, route.gateway))
+        .instanceId;
+    const guess = createHash("sha256")
+      .update(JSON.stringify(["codex", route.credential, route.gateway, undefined]))
+      .digest("hex");
+    expect(id(left)).toBe(id(right));
+    expect(id(left).slice(5)).not.toBe(guess.slice(0, 59));
+    expect(left.gatewayReference(route.gateway)).not.toBe(
+      createHash("sha256").update(route.gateway).digest("hex").slice(0, 16),
+    );
+    expect(yield* left.isCurrent).toBe(true);
+    expect(yield* right.isCurrent).toBe(true);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
@@ -62,7 +100,13 @@ effectTest("a one-character key cannot corrupt a typed send fingerprint or payer
         sessionId: "chat",
         messageId: "message",
         dispatchAt: 2,
-        requested: { setupId: personal.instanceId, payer: "personal-key", model: "mini" },
+        requested: {
+          setupId: personal.instanceId,
+          payer: "personal-key",
+          engine: "codex",
+          routeKind: "direct",
+          model: catalogModelForAudit("mini", [{ model: "mini" }]),
+        },
         savedSetup: {
           source: "saved-settings",
           observedAt: 1,
@@ -75,6 +119,53 @@ effectTest("a one-character key cannot corrupt a typed send fingerprint or payer
     expect(JSON.stringify(output)).toContain("personal-key");
     expect(diagnostics.redact("data")).toBe("data");
     expect(diagnostics.redact("api_key=a")).toBe("[redacted]");
+  }),
+);
+
+effectTest("send audit omits an opaque requested model and credential-bearing gateway path", () =>
+  Effect.gen(function* () {
+    const lines: string[] = [];
+    const marker = "opaqueCredentialFixture";
+    const gateway = new URL(
+      "https://fixture.test:8443/%6FpaqueCredentialFixture?opaqueCredentialFixture",
+    );
+    const diagnostics = makeEngineDiagnostics(
+      () => [marker],
+      (line) => {
+        lines.push(line);
+      },
+    );
+    yield* diagnostics.send({
+      phase: "attempt",
+      attemptId: "attempt",
+      dispatchAt: 1,
+      sessionId: "session",
+      messageId: "msg",
+      requested: {
+        setupId: fixtureGatewayLane("codex", gateway.href, "gateway-key").instanceId,
+        payer: "gateway-key",
+        engine: "codex",
+        routeKind: "gateway",
+        model: catalogModelForAudit(marker, [{ model: "actual-model" }]),
+      },
+      savedSetup: {
+        source: "saved-settings",
+        observedAt: 0,
+        credential: { source: "unknown" },
+        destination: {
+          source: "host-configured",
+          kind: "gateway",
+          host: gatewayHostForAudit(gateway),
+          payer: "gateway-decides",
+        },
+      },
+    });
+    expect(lines.join("").includes(marker)).toBe(false);
+    expect(lines.join("").includes(gateway.pathname)).toBe(false);
+    expect(JSON.parse(lines[0]!.slice(4))).toMatchObject({
+      requested: { model: "other", engine: "codex", routeKind: "gateway" },
+      savedSetup: { destination: { host: "fixture.test" } },
+    });
   }),
 );
 
@@ -159,15 +250,14 @@ test("payer, route and key revision determine the provider instance", () => {
   const variants = [
     codex,
     personal,
-    laneRoute("codex", { gateway, credential: "subscription" }),
-    laneRoute("codex", { gateway, credential: "gateway-key" }),
-    laneRoute("codex", { gateway: "", credential: "personal-key" }, "key-two"),
+    fixtureGatewayLane("codex", gateway, "subscription"),
+    fixtureGatewayLane("codex", gateway, "gateway-key"),
+    laneRoute("codex", { gateway: "", credential: "personal-key" }, randomPersonalRevision()),
   ];
   expect(new Set(variants.map(({ instanceId }) => instanceId)).size).toBe(variants.length);
   expect(variants.every(({ lane, instanceId }) => lane.id === instanceId)).toBe(true);
   // Two gateways on one host read apart by their paths; a bare host keeps its plain name.
-  const via = (gateway: string) =>
-    laneRoute("codex", { gateway, credential: "gateway-key" }).lane.via;
+  const via = (gateway: string) => fixtureGatewayLane("codex", gateway, "gateway-key").lane.via;
   expect([
     via("https://gateway.example/team-a/"),
     via("https://gateway.example/team-b"),
@@ -240,7 +330,7 @@ test.each([
   ],
 ] as const)("%s maps to a closed cause and action", (name, failure, act) => {
   const lane = name.startsWith("Claude")
-    ? laneRoute("claude", { gateway: "", credential: "personal-key" }, "claude-key")
+    ? laneRoute("claude", { gateway: "", credential: "personal-key" }, randomPersonalRevision())
     : name === "sign-in" || name === "engine missing"
       ? claude
       : personal;

@@ -383,6 +383,11 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
     if (!entry || !port) return yield* new AgentSettingsRefusal({ problem: "missing-instance" });
     const { instanceId, lane } = entry;
     if (act.kind === "check-again") {
+      if (entry.unavailable && port.inference?.retryUnavailable) {
+        yield* port.inference.retryUnavailable().pipe(Effect.mapError(settingsFailure("update")));
+        applied();
+        return project(yield* settings);
+      }
       yield* port
         .act(
           { kind: "refresh-provider", instanceId },

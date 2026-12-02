@@ -27,6 +27,8 @@ import { ShareSettings } from "./share";
 import { UpdateGroup } from "./update";
 import { updateSaid } from "./update-state";
 import { SEED_REFUSAL } from "./use-machine";
+import { useEnvironmentReading } from "#/host/environment-state";
+import { previousOf } from "#/host/resource-state";
 
 /**
  * This window's caught faults and whether the host heard them. It reads the diagnostic owner,
@@ -48,7 +50,21 @@ function DiagnosticsLine({ state }: { state: DiagnosticsState }) {
 }
 
 function Diagnostics() {
-  return <DiagnosticsLine state={useDiagnostics()} />;
+  const state = useDiagnostics();
+  const count =
+    previousOf(useEnvironmentReading<{ unrecordedSends?: number }>({ kind: "host-status" }).reading)
+      ?.unrecordedSends ?? 0;
+  return (
+    <>
+      <DiagnosticsLine state={state} />
+      {count > 0 && (
+        <OutcomeLine
+          kind="advisory"
+          label={`${count} ${count === 1 ? "send was" : "sends were"} sent without an audit record since the host started.`}
+        />
+      )}
+    </>
+  );
 }
 
 export function SettingsBody({
