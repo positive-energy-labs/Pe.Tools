@@ -433,7 +433,13 @@ test("the strip's list filters by kind, and a model mention's source turn is its
       mimeType: "application/pdf",
       size: 9,
     },
-    { messageId: "m2", turn: 2, kind: "capture", name: "Level 1", src: "data:image/png;base64," },
+    {
+      messageId: "m2",
+      turn: 2,
+      kind: "capture",
+      name: "Level 1",
+      image: { kind: "bytes", mime: "image/png", base64: "AA==" },
+    },
   ];
   expect(assetCount(assets)).toBe("1 capture 1 file 1 model");
   // jsdom has no CSS.escape, which finds the source message.

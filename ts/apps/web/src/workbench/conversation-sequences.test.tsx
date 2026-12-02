@@ -107,7 +107,7 @@ test("a session notice appears as a status line outside the assistant transcript
 
 test("folding leaves images, diagrams, proposals and receipts visible outside details", () => {
   const image = call("image");
-  image.call.images = ["data:image/png;base64,AA=="];
+  image.call.images = [{ kind: "bytes", mime: "image/png", base64: "AA==" }];
   const diagram = call("diagram", "diagram");
   diagram.call.args = { title: "Inspect diagram", nodes: [{ id: "A", label: "A" }], edges: [] };
   diagram.call.result = { ok: true };

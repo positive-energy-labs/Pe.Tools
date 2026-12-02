@@ -1,74 +1,113 @@
 /**
- * How prose draws what `linkTarget` decided: one renderer per kind, and only `text` draws no
- * anchor. The raw href or src never reaches the DOM; each anchor's `href` is the classifier's
- * final URL, and its plain-click handler opens that same value.
+ * How prose draws what `linkTarget` decided: one renderer per kind, and only `text` and `jump`
+ * draw no address of their own. The raw href or src never reaches the DOM: each anchor's `href` is
+ * the classifier's one address, and a plain click opens that same string. No Markdown image loads.
  */
 import { createContext, useContext, type ReactNode } from "react";
 import type { ExtraProps } from "react-markdown";
+import { useRouter, useRouterState } from "@tanstack/react-router";
 import { useCopy } from "@pe/kit/lib/use-copy";
-import { useShellNavigation } from "#/shell/kernel-root";
-import { useDestination } from "#/navigation/state";
+import { commitHref } from "#/route/address-transport";
 import { openFullWindow } from "#/navigation/surface-host";
-import { useSessionAddress } from "#/chat/session-address";
-import { imageTarget, linkTarget, type LinkScope, type LinkTarget } from "./link-target";
+import { linkTarget, type LinkScope, type LinkTarget } from "./link-target";
 
 /**
  * Where the prose is drawn, provided by the surface that draws `Markdown`. A chat knows its engine
- * environment (none yet in a draft); a reply notice is a card outside the app, so every internal
- * link hands off to the full window. Prose drawn under neither is a programming error.
+ * environment (null when unknown); a reply notice is a card outside the app, so every in-app link
+ * hands off to the full window. Prose drawn under neither is a programming error.
  */
 export type ProseSurface = { kind: "chat"; environment: string | null } | { kind: "notice" };
 
 export const ProseSurfaceOf = createContext<ProseSurface | null>(null);
+/** Inside a link, an image is only its alt text: anchors never nest. */
+const InsideLink = createContext(false);
 
-function useScope(): [ProseSurface, LinkScope] {
-  const surface = useContext(ProseSurfaceOf);
-  if (!surface) throw Error("Prose links need a ProseSurfaceOf provider (chat or notice)");
-  const frontend = typeof window === "undefined" ? "http://localhost/" : window.location.href;
-  return [surface, { frontend, environment: surface.kind === "chat" ? surface.environment : null }];
+type AnchorProps = React.ComponentProps<"a"> &
+  ExtraProps & { "data-footnote-ref"?: unknown; "data-footnote-backref"?: unknown };
+
+export function ProseLink(props: AnchorProps) {
+  return <Classified href={props.href} label={props.children} anchor={props} />;
 }
 
-export function ProseLink({ node: _node, href, children }: React.ComponentProps<"a"> & ExtraProps) {
-  const [surface, scope] = useScope();
-  return (
-    <LinkOf target={linkTarget(href, scope)} surface={surface}>
-      {children}
-    </LinkOf>
+/** A Markdown image is never fetched: it is its link (or text), labelled by its alt text. */
+export function ProseImage({ src, alt }: React.ComponentProps<"img"> & ExtraProps) {
+  const label = alt || "image";
+  if (useContext(InsideLink)) return <>{label}</>;
+  return <Classified href={typeof src === "string" ? src : undefined} label={label} />;
+}
+
+function Classified(props: { href: string | undefined; label: ReactNode; anchor?: AnchorProps }) {
+  const surface = useContext(ProseSurfaceOf);
+  if (!surface) throw Error("Prose links need a ProseSurfaceOf provider (chat or notice)");
+  return surface.kind === "chat" ? (
+    <ChatLinkOf {...props} environment={surface.environment} />
+  ) : (
+    <LinkOf
+      {...props}
+      scope={{ frontend: window.location.href, environment: null, inPlace: false }}
+      open={openFullWindow}
+    />
   );
 }
 
-/** Only a same-origin Page asset loads by itself; any other image is its link, labelled by alt. */
-export function ProseImage({ node: _node, src, alt }: React.ComponentProps<"img"> & ExtraProps) {
-  const [surface, scope] = useScope();
-  const target = imageTarget(typeof src === "string" ? src : undefined, scope);
-  if (target.kind === "asset") return <img src={target.src} alt={alt ?? ""} />;
+/** In a chat, the in-place address is recomputed as the window moves, and a click commits it. */
+function ChatLinkOf(props: {
+  href: string | undefined;
+  label: ReactNode;
+  anchor?: AnchorProps;
+  environment: string | null;
+}) {
+  const router = useRouter();
+  useRouterState({ select: (state) => state.location.href });
+  const { pathname, search } = router.history.location;
+  const frontend = new URL(`${pathname}${search}`, window.location.origin).href;
   return (
-    <LinkOf target={target} surface={surface}>
-      {alt || "image"}
-    </LinkOf>
+    <LinkOf
+      {...props}
+      scope={{ frontend, environment: props.environment, inPlace: true }}
+      open={(href) => (void commitHref(router, href), true)}
+    />
   );
 }
 
 function LinkOf({
-  target,
-  surface,
-  children,
+  href,
+  label,
+  anchor,
+  scope,
+  open,
 }: {
-  target: LinkTarget;
-  surface: ProseSurface;
-  children?: ReactNode;
+  href: string | undefined;
+  label: ReactNode;
+  anchor?: AnchorProps;
+  scope: LinkScope;
+  open: (href: string) => boolean;
 }) {
+  // The back-link's marker is an empty attribute: presence, not truth, marks it.
+  const footnote =
+    anchor?.["data-footnote-ref"] !== undefined || anchor?.["data-footnote-backref"] !== undefined;
+  const target = linkTarget(href, scope, footnote);
+  const children = <InsideLink.Provider value>{label}</InsideLink.Provider>;
+  if (target.kind === "jump") return <Jump id={target.id} anchor={anchor!} label={children} />;
+  if (target.kind === "text") return <TextLink target={target}>{children}</TextLink>;
   if (target.kind === "external")
-    return (
+    return target.href.startsWith("mailto:") ? (
+      <a href={target.href}>{children}</a>
+    ) : (
       <a href={target.href} target="_blank" rel="noopener noreferrer">
         {children}
       </a>
     );
-  if (target.kind === "text") return <TextLink target={target}>{children}</TextLink>;
-  if (surface.kind === "notice") return <NoticeLink href={target.href}>{children}</NoticeLink>;
-  if (target.kind === "chat") return <ChatLink target={target}>{children}</ChatLink>;
-  if (target.kind === "page") return <PageLink target={target}>{children}</PageLink>;
-  return <RouteLink href={target.href}>{children}</RouteLink>;
+  return (
+    <a
+      href={target.href}
+      onClick={(event) => {
+        if (plainClick(event) && open(target.href)) event.preventDefault();
+      }}
+    >
+      {children}
+    </a>
+  );
 }
 
 /** A plain left click is the app's to route; any modified click keeps the browser's meaning. */
@@ -77,75 +116,22 @@ const plainClick = (event: React.MouseEvent) =>
   event.button === 0 &&
   !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
 
-/** A notice card is not the app: its internal links open the full window, as its Open does. */
-function NoticeLink({ href, children }: { href: string; children?: ReactNode }) {
+/** A footnote marker or back-link the renderer generated: it scrolls within its own message. */
+function Jump({ id, anchor, label }: { id: string; anchor: AnchorProps; label: ReactNode }) {
   return (
     <a
-      href={href}
+      href={`#${id}`}
+      id={anchor.id}
+      className={anchor.className}
+      aria-label={anchor["aria-label"]}
+      aria-describedby={anchor["aria-describedby"]}
       onClick={(event) => {
-        if (plainClick(event) && openFullWindow(href)) event.preventDefault();
-      }}
-    >
-      {children}
-    </a>
-  );
-}
-
-/** A Pea chat opens through the same navigator as the subagent dots. */
-function ChatLink({
-  target,
-  children,
-}: {
-  target: Extract<LinkTarget, { kind: "chat" }>;
-  children?: ReactNode;
-}) {
-  const { open } = useSessionAddress();
-  return (
-    <a
-      href={target.href}
-      onClick={(event) => {
-        if (!plainClick(event)) return;
         event.preventDefault();
-        open(target.session);
+        const message = event.currentTarget.closest(".prose");
+        message?.querySelector(`#${CSS.escape(id)}`)?.scrollIntoView({ block: "nearest" });
       }}
     >
-      {children}
-    </a>
-  );
-}
-
-function PageLink({
-  target,
-  children,
-}: {
-  target: Extract<LinkTarget, { kind: "page" }>;
-  children?: ReactNode;
-}) {
-  const shell = useShellNavigation();
-  return (
-    <a
-      href={target.href}
-      onClick={(event) => {
-        if (!shell || !plainClick(event)) return;
-        event.preventDefault();
-        void shell.open("page", target.page, {});
-      }}
-    >
-      {children}
-    </a>
-  );
-}
-
-function RouteLink({ href, children }: { href: string; children?: ReactNode }) {
-  const go = useDestination();
-  return (
-    <a
-      href={href}
-      onClick={(event) => {
-        if (plainClick(event) && go(href)) event.preventDefault();
-      }}
-    >
-      {children}
+      {label}
     </a>
   );
 }
@@ -157,11 +143,11 @@ function TextLink({
   children,
 }: {
   target: Extract<LinkTarget, { kind: "text" }>;
-  children?: ReactNode;
+  children: ReactNode;
 }) {
   const { copied, copy } = useCopy();
   const { text } = target;
-  if (!text) return <>{children}</>;
+  if (!text) return children;
   const label = flatText(children) !== text && <>{children} </>;
   if (!target.copy)
     return (
@@ -187,9 +173,18 @@ function TextLink({
       >
         {text}
       </code>
+      <span role="status" aria-live="polite" className="sr-only">
+        {copied ? "Copied" : ""}
+      </span>
     </>
   );
 }
 
 const flatText = (node: ReactNode): string =>
-  typeof node === "string" ? node : Array.isArray(node) ? node.map(flatText).join("") : "";
+  typeof node === "string"
+    ? node
+    : Array.isArray(node)
+      ? node.map(flatText).join("")
+      : node && typeof node === "object" && "props" in node
+        ? flatText((node.props as { children?: ReactNode }).children)
+        : "";

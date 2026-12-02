@@ -267,9 +267,7 @@ function UserMoment({ message, head }: { message: ChatMessage; head: ReactNode }
     .map((part) => (part.type === "text" ? part.text : ""))
     .join("\n")
     .trim();
-  const attachments = message.parts.flatMap((part) =>
-    part.type === "image" || part.type === "file" ? [part] : [],
-  );
+  const attachments = message.parts.flatMap((part) => (part.type === "file" ? [part] : []));
   const command = /^(\/[\w:.-]+)(?:\s+([\s\S]*))?$/.exec(text);
   return (
     <ConversationBody role="user">
@@ -377,8 +375,8 @@ function RecordsStack({ parts }: { parts: CallPart[] }) {
   // The images sit at the group's foot, below every later call's records, visible without opening
   // a call and while one still runs.
   const images = parts.flatMap(({ call }) =>
-    call.images.map((src, index) => ({
-      src,
+    call.images.map((image, index) => ({
+      image,
       name: call.target
         ? (call.target.split(/[\\/]/).at(-1) ?? call.target)
         : `${toolTitle(call.title)} image ${index + 1}`,
@@ -393,7 +391,7 @@ function RecordsStack({ parts }: { parts: CallPart[] }) {
       {images.length > 0 ? (
         <div className="flex flex-wrap gap-1.5" data-tool-images="">
           {images.map((image, index) => (
-            <Thumbnail key={index} src={image.src} name={image.name} />
+            <Thumbnail key={index} image={image.image} name={image.name} />
           ))}
         </div>
       ) : null}
@@ -508,7 +506,6 @@ const Part = memo(
       case "text":
         // Bare element ids link only through the turn's frozen, host-pinned names (turn-names.tsx).
         return <Markdown text={part.text} subjects={subjects} />;
-      case "image":
       case "file":
         return <Attachment part={part} />;
     }
@@ -516,22 +513,17 @@ const Part = memo(
   (prev, next) => prev.subjects === next.subjects && deepEqual(prev.part, next.part),
 );
 
-type AttachmentPart = Extract<ChatPart, { type: "image" | "file" }>;
-
-/** A sent file: an image is a thumbnail that opens full size; a file is a name and size chip, a PDF's name opens it. */
-function Attachment({ part }: { part: AttachmentPart }) {
-  if (part.type === "file") {
-    const { name, mimeType, data, size } = part;
-    return (
-      <FileChip
-        name={name}
-        meta={formatBytes(size)}
-        title={`${name} (${mimeType}), sent with this message`}
-        open={isPdf(mimeType, data) ? () => openPdf(data) : undefined}
-      />
-    );
-  }
-  return <Thumbnail src={part.image} name={part.name ?? "attachment"} />;
+/** A sent file: a name and size chip; a PDF's name opens it. */
+function Attachment({ part }: { part: Extract<ChatPart, { type: "file" }> }) {
+  const { name, mimeType, data, size } = part;
+  return (
+    <FileChip
+      name={name}
+      meta={formatBytes(size)}
+      title={`${name} (${mimeType}), sent with this message`}
+      open={isPdf(mimeType, data) ? () => openPdf(data) : undefined}
+    />
+  );
 }
 
 class PartsBoundary extends Component<{ children: ReactNode }, { error?: string }> {

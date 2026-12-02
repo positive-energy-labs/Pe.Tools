@@ -1652,6 +1652,26 @@ async function linkJourney() {
     await p.until(async () => !(await p.count(folded)), "the Chat pane unfolds");
   };
   const thread = async () => new URL(await p.url()).searchParams.get("thread");
+  const here = async () => {
+    const at = new URL(await p.url());
+    return `${at.pathname}${at.search}${at.hash}`;
+  };
+  // What the anchor shows now: an in-place chat link follows the window, so read it at the click.
+  const hrefOf = (text: string) =>
+    p.evaluate(
+      ([root, want]) =>
+        [...document.querySelectorAll(`${root} a`)]
+          .find((a) => a.textContent?.trim() === want)
+          ?.getAttribute("href") ?? null,
+      [transcript, text] as const,
+    );
+  // A link opens exactly the address it shows: the click reaches the anchor's href, byte for byte.
+  const follow = async (text: string, what: string) => {
+    const shown = await hrefOf(text);
+    expect(shown, text).toBeTruthy();
+    await p.click(new RegExp(`^${text}$`), transcript);
+    await p.until(async () => (await here()) === shown, `${what} reaches ${shown}`);
+  };
   const back = async () => {
     const history = await p.send("Page.getNavigationHistory");
     await p.send("Page.navigateToHistoryEntry", {
@@ -1731,9 +1751,16 @@ async function linkJourney() {
       await p.dump(dir, "links-file-anchor-followed");
       throw Error(`A file path drew as a link; following it went to ${await p.url()}`);
     }
-    const child = links.anchors.find((a) => a.text === "Child audit");
-    expect(child?.href).toMatch(/^\/pea\?thread=/);
-    const childRef = new URL(child!.href!, base).searchParams.get("thread")!;
+    // A chat link opens in place: this address with only its chat swapped.
+    const child = new URL(links.anchors.find((a) => a.text === "Child audit")!.href!, base);
+    const childRef = child.searchParams.get("thread")!;
+    expect(childRef).not.toBe(parent);
+    const inPlace = new URL(parentUrl);
+    inPlace.searchParams.set("thread", childRef);
+    expect(child.pathname).toBe(inPlace.pathname);
+    expect([...child.searchParams.keys()].sort()).toEqual(
+      [...inPlace.searchParams.keys()].filter((key) => key !== "turn" && key !== "prompt").sort(),
+    );
     const external = { target: "_blank", rel: "noopener noreferrer" };
     expect(links.anchors).toContainEqual({
       text: "External reference",
@@ -1747,13 +1774,14 @@ async function linkJourney() {
       ...external,
     });
     expect(links.images).toEqual([]);
-    // A tool link carries its path only: no draft prompt, document or fragment.
-    expect(links.anchors).toContainEqual({
-      text: "Duct systems",
-      href: "/duct-systems",
-      target: null,
-      rel: null,
-    });
+    // A tool link carries its path and the chat being read: no draft prompt, document or fragment.
+    const tool = links.anchors.find((a) => a.text === "Duct systems");
+    expect(tool).toMatchObject({ target: null, rel: null });
+    const toolHref = new URL(tool!.href!, base);
+    expect(toolHref.pathname).toBe("/duct-systems");
+    expect(toolHref.searchParams.get("thread")).toBe(parent);
+    for (const key of ["prompt", "target"]) expect(toolHref.searchParams.has(key)).toBe(false);
+    expect(toolHref.hash).toBe("");
     for (const text of ["pe_read-fixture.json", "Malformed thread", "Elsewhere", "report"])
       expect(links.anchors.map((a) => a.text)).not.toContain(text);
     // A chat link naming another engine environment is text, not this host's same-id chat.
@@ -1796,21 +1824,13 @@ async function linkJourney() {
         expect(await p.url()).toBe(before);
       }
       // A tool link opens the tool on its path alone, keeping the chat; Back returns.
-      await p.click(/^Duct systems$/, transcript);
-      await p.until(
-        async () => new URL(await p.url()).pathname === "/duct-systems",
-        "the tool link opens Duct systems",
-      );
-      const tool = new URL(await p.url());
-      expect(tool.searchParams.get("thread")).toBe(parent);
-      for (const key of ["prompt", "target"]) expect(tool.searchParams.has(key)).toBe(false);
-      expect(tool.hash).toBe("");
+      await follow("Duct systems", "the tool link");
       await back();
       await p.until(async () => (await p.url()) === before, "Back returns from the tool");
       await reveal();
       // The child opens through the chat navigator, in this window, and Back returns to the parent.
-      await p.click(/^Child audit$/, transcript);
-      await p.until(async () => (await thread()) === childRef, "the child chat is selected");
+      await follow("Child audit", "the chat link");
+      expect(await thread()).toBe(childRef);
       await p.until(
         async () => (await p.textOf(transcript)).includes("Say PEA_FIXTURE"),
         "the child's transcript draws",
@@ -1824,7 +1844,7 @@ async function linkJourney() {
         "the parent's transcript draws again",
       );
       // A Page link opens its Page Place; Back returns to the parent chat on its route.
-      await p.click(/^Readiness Page$/, transcript);
+      await follow("Readiness Page", "the Page link");
       await p.until(
         () =>
           p.evaluate(() =>

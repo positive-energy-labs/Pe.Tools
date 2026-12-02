@@ -1,105 +1,125 @@
 import { appRouteByPath, pageKeyOf, routeAddress } from "@pe/agent-contracts";
-import { SessionRef } from "@pe/agent-contracts/pea-session";
 import { oneName } from "@pe/web-kernel/route/typed-route";
+import { addressHref } from "#/route/address-transport";
 
 /**
- * What a link or image in model-written prose may do, decided before anything is drawn. Every
- * rule for Pea's prose lives here; the renderer only draws the result. Model text is untrusted:
+ * What a link in model-written prose may do, decided before anything is drawn. Model text is
+ * untrusted, and every rule for it lives here; the renderer only draws the result.
  *
- * - A chat link carries the chat id and nothing else. An engine `t3-thread://v2` link resolves
- *   only when it names this host's engine environment.
- * - A Page link carries the Page and nothing else: no query, fragment or document.
- * - An app route carries its path only, and only a route the generated directory lists at Main
- *   exposure. No route declares a field safe for links yet; a link drops query and fragment.
- * - An external site is an absolute http(s) URL on another origin, without credentials.
- * - Everything else is `text`: never an anchor, so a click cannot leave the app on a dead page.
- *   It is copyable unless it holds control, invisible or bidirectional-control characters.
+ * - `app`: a Pea chat (its id), a Page (the Page, or a pasted Place id), or an app route the
+ *   generated directory lists at Main exposure (its path). Nothing else the link wrote is kept.
+ *   In a chat, the address also keeps what the window carries, and a chat link opens in place: the
+ *   current address with only its chat swapped, as the subagent dots do. In a notice there is no
+ *   window to keep, so each is its plain address.
+ * - `external`: an absolute http(s) URL on another origin, or a `mailto:` address alone.
+ * - `jump`: a footnote marker or back-link the Markdown renderer itself generated.
+ * - `text`: anything else. Never an anchor; copyable unless it holds a control, format or
+ *   default-ignorable character, then shown as written.
  *
- * `href` is the one final URL: the anchor shows it and the plain-click handler opens it.
+ * `href` is the one address: the anchor shows it, and a click, copy and new tab all open it.
+ * Markdown images are never loaded: an image is its link (or text), labelled by its alt text.
  */
 export type LinkTarget =
-  | { kind: "chat"; session: SessionRef; href: string }
-  | { kind: "page"; page: PageValue; href: string }
-  | { kind: "route"; href: string }
+  | { kind: "app"; href: string }
   | { kind: "external"; href: string }
+  | { kind: "jump"; id: string }
   | { kind: "text"; text: string; copy: boolean };
 
-/** An image loads by itself only as a same-origin Page asset; any other is drawn as its link. */
-export type ImageTarget = { kind: "asset"; src: string } | LinkTarget;
-
-/** Where the prose is drawn: the frontend URL and this host's engine environment (null: unknown,
- * so no environment-named thread link resolves). */
 export interface LinkScope {
+  /** The address the prose is drawn under. */
   frontend: string;
+  /** This host's engine environment; null when unknown, so no environment-named link resolves. */
   environment: string | null;
+  /** Drawn in a chat beside the window's tool (true) or in a card outside it (false). */
+  inPlace: boolean;
 }
-
-type PageValue = { page: ReturnType<typeof oneName>; query: Record<string, string>; fragment: "" };
 
 // `t3-thread://v1/<thread>` or `t3-thread://v2/<environment>/<thread>`. The thread id is taken as
 // written: ids hold percent escapes of their own (a delegated child's `command%3Amcp%3A…`).
 const THREAD_LINK = /^t3-thread:\/\/(?:v1|v2\/([^/\s]+))\/(\S+)$/;
 const PAGE_ROOT = /^\/pages\/([^/]+)(?:\/(?:index\.html)?)?$/;
-// Control, format (bidi overrides, zero-width, BOM, soft hyphen) and line/paragraph separators.
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const PLACE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// By Unicode property, never a list: controls, format characters (direction controls, zero
+// widths), every default-ignorable code point (joiners, variation selectors), line separators.
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/u;
+const HIDDEN_ALL = new RegExp(HIDDEN.source, "gu");
 
-export function linkTarget(href: string | undefined, scope: LinkScope): LinkTarget {
+export function linkTarget(
+  href: string | undefined,
+  scope: LinkScope,
+  /** The Markdown renderer marked this anchor as its own footnote marker or back-link. */
+  footnote = false,
+): LinkTarget {
   const raw = href?.trim() ?? "";
+  if (footnote && /^#user-content-fn(?:ref)?-[\w-]+$/.test(raw))
+    return { kind: "jump", id: raw.slice(1) };
+  // One gate for every address, as written and as decoded (Markdown percent-encodes what it
+  // hands over): no hidden characters, no backslash, no protocol-relative form.
+  const decoded = safeDecode(raw) ?? raw;
+  if (!raw || [raw, decoded].some((form) => HIDDEN.test(form) || /^\/\/|\\/.test(form)))
+    return text(raw);
   const thread = THREAD_LINK.exec(raw);
   if (thread) {
     const [, environment, id] = thread;
-    return environment === undefined || environment === scope.environment ? chat(id!) : text(raw);
+    return environment === undefined || environment === scope.environment
+      ? chat(id!, scope)
+      : text(raw);
   }
-  const internal = internalUrl(raw, scope.frontend);
-  if (internal) {
-    const slug = PAGE_ROOT.exec(internal.pathname)?.[1];
-    const key = slug ? safeDecode(slug) : null;
-    if (key && pageKeyOf(key)) {
-      const page: PageValue = { page: oneName(key), query: {}, fragment: "" };
-      return { kind: "page", page, href: routeAddress("page").link(page, {}) };
-    }
-    if (internal.origin === new URL(scope.frontend).origin) {
-      const session = internal.searchParams.get("thread");
-      if (internal.pathname === "/pea" && session) return chat(session);
-      const route = appRouteByPath(internal.pathname);
-      if (route?.path === internal.pathname && route.exposure === "Main" && route.directory)
-        return { kind: "route", href: route.path };
-    }
-    return text(raw);
-  }
-  if (/^https?:\/\//i.test(raw) && URL.canParse(raw)) {
-    const url = new URL(raw);
-    if (url.origin !== new URL(scope.frontend).origin && !url.username && !url.password)
-      return { kind: "external", href: url.href };
-  }
-  return text(raw);
-}
-
-export function imageTarget(src: string | undefined, scope: LinkScope): ImageTarget {
-  const internal = internalUrl(src?.trim() ?? "", scope.frontend);
-  return internal?.pathname.startsWith("/pages/")
-    ? { kind: "asset", src: internal.href }
-    : linkTarget(src, scope);
-}
-
-function chat(id: string): LinkTarget {
-  const session = SessionRef.make(id);
-  return { kind: "chat", session, href: `/pea?${new URLSearchParams({ thread: session })}` };
-}
-
-/**
- * A link into this app or its runtime host: a root path, or an absolute http(s) URL on either
- * origin. Protocol-relative (`//…`) and backslash forms are refused rather than normalized.
- */
-function internalUrl(raw: string, frontend: string) {
-  if (raw.includes("\\") || HIDDEN.test(raw)) return null;
-  const rooted = raw.startsWith("/") && !raw.startsWith("//");
-  if (!rooted && !/^https?:\/\//i.test(raw)) return null;
-  if (!URL.canParse(raw, frontend)) return null;
-  const url = new URL(raw, frontend);
+  const mail = /^mailto:([^?#\s]+@[^?#\s]+)/i.exec(raw)?.[1];
+  if (mail) return { kind: "external", href: `mailto:${mail}` };
+  const rooted = raw.startsWith("/");
+  if (!rooted && !/^https?:\/\//i.test(raw)) return text(raw);
+  if (!URL.canParse(raw, scope.frontend)) return text(raw);
+  const url = new URL(raw, scope.frontend);
+  if (url.username || url.password) return text(raw);
   const runtime: string = import.meta.env.PE_RUNTIME_ORIGIN;
-  const own = [new URL(frontend).origin, ...(runtime ? [new URL(runtime).origin] : [])];
-  return own.includes(url.origin) && !url.username && !url.password ? url : null;
+  const own = new URL(scope.frontend).origin;
+  if (url.origin === own || (runtime && url.origin === new URL(runtime).origin))
+    return internal(url, url.origin === own, scope) ?? text(raw);
+  return rooted ? text(raw) : { kind: "external", href: url.href };
+}
+
+function internal(url: URL, own: boolean, scope: LinkScope): LinkTarget | null {
+  const slug = PAGE_ROOT.exec(url.pathname)?.[1];
+  const key = slug ? safeDecode(slug) : null;
+  if (key && pageKeyOf(key)) {
+    const page = { page: oneName(key), query: {}, fragment: "" as const };
+    return app(new URL(routeAddress("page").link(page, {}), url), scope);
+  }
+  if (!own) return null;
+  const place = url.searchParams.get("place");
+  if (url.pathname === "/page" && place && PLACE_ID.test(place))
+    return app(new URL(`/page?${new URLSearchParams({ place })}`, url), scope);
+  const session = url.searchParams.get("thread");
+  if (url.pathname === "/pea" && session) return chat(session, scope);
+  const route = appRouteByPath(url.pathname);
+  return route?.path === url.pathname && route.exposure === "Main" && route.directory
+    ? app(new URL(route.path, url), scope)
+    : null;
+}
+
+// What tool entry carries from the window it leaves (as `useDestination` does): the chat being
+// read, the open Work, the fixture, and the window's frame.
+const CARRIED = ["thread", "work", "fixture", "shell"] as const;
+
+/** An app address that keeps, in a chat, what the window carries. */
+function app(destination: URL, scope: LinkScope): LinkTarget {
+  const query = new URLSearchParams(destination.search);
+  const here = new URL(scope.frontend).searchParams;
+  if (scope.inPlace) for (const key of CARRIED) if (here.has(key)) query.set(key, here.get(key)!);
+  return { kind: "app", href: addressHref(destination.pathname, query) };
+}
+
+/** In a chat: this address with its chat swapped (and its turn and draft prompt dropped). */
+function chat(id: string, scope: LinkScope): LinkTarget {
+  if (!scope.inPlace)
+    return { kind: "app", href: addressHref("/pea", new URLSearchParams({ thread: id })) };
+  const here = new URL(scope.frontend);
+  const query = new URLSearchParams(here.search);
+  query.set("thread", id);
+  query.delete("turn");
+  query.delete("prompt");
+  return { kind: "app", href: addressHref(here.pathname, query) };
 }
 
 /** Text a person can copy, unless it hides characters: then it shows as written, uncopyable. */
@@ -109,7 +129,6 @@ function text(raw: string): LinkTarget {
   if (!HIDDEN.test(shown)) return { kind: "text", text: shown, copy: true };
   return { kind: "text", text: raw.replace(HIDDEN_ALL, escape), copy: false };
 }
-const HIDDEN_ALL = new RegExp(HIDDEN.source, "gu");
 const escape = (char: string) =>
   `\\u{${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}}`;
 
