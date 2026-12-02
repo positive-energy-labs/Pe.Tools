@@ -5,13 +5,15 @@ import { CATEGORIES, census, censusOf, hits, total, violations } from "./sdk-sta
 // K6/K7 (crusade sdk-unwind-20261202): reads of SDK private state and hand-copied SDK files only
 // fall. Delete the read or the copy, then `vp run ratchets:tighten`. Wave 3's end state is zero.
 describe("SDK private state and vendored copies", () => {
+  // ponytail: reads every repo file; ~1 s warm, 6.8 s seen cold (integrator, 2026-12-02), so it gets
+  // the whole-repo guards' own limit instead of the 5 s default. Cache per file stamp if it grows.
   it("do not rise above the baseline", () => {
     const { files, state } = census();
     expect(
       violations(state, baseline, files),
       `${total(state.sites)} sites; the baseline is ${total(baseline.sites)}`,
     ).toEqual([]);
-  });
+  }, 60_000);
 
   const base = censusOf({
     "ts/a.ts": 'join(home, "state", "service")\nhost-source-x',
