@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import { memoryLanding } from "@pe/runtime";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
@@ -159,7 +160,7 @@ test("the host-owned /pe surface answers without Revit", async () => {
 
     await fetch(`${base}/admin/shutdown`, {
       method: "POST",
-      headers: { "x-pe-service-token": service.token },
+      headers: { "x-pe-service-token": reveal(service.token) },
     });
     // effect-edge: island, phase 5
     await Effect.runPromise(Fiber.join(fiber));

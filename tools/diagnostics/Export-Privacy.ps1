@@ -63,25 +63,22 @@ function Test-CredentialPath([string]$path) {
 
 function Remember-Credential([string]$value, [string]$source) {
   if ([string]::IsNullOrWhiteSpace($value)) { return }
-  $frequency = @{}
-  foreach ($ch in $value.ToCharArray()) { $frequency[$ch]++ }
-  $entropy = 0.0
-  foreach ($count in $frequency.Values) {
-    $fraction = $count / $value.Length
-    $entropy -= $fraction * [Math]::Log($fraction, 2)
-  }
-  if ($value.Length -lt 12 -or $entropy -lt 2.9 -or $value -ceq '<redacted>') {
-    $null = $inventoryNotes.Add("Skipped a short or low-entropy value from $source.")
+  if ($value.Length -lt [PeDiagnostics.ExactSecrets]::MinimumLength -or $value -ceq '<redacted>') {
+    $null = $inventoryNotes.Add("Skipped a short or previously masked value from $source.")
     return
   }
   $null = $knownValues.Add($value)
 }
 
 function Mask-Known([string]$text) {
-  [PeDiagnostics.ExactSecrets]::Mask($text, [PeDiagnostics.ExactSecrets]::Find($text, [string[]]@($knownValues)), $false)
+  $hits = [PeDiagnostics.ExactSecrets]::FindJsonText($text, [string[]]@($knownValues))
+  [PeDiagnostics.ExactSecrets]::Mask($text, $hits, $false)
 }
 
-function Test-Known([string]$text) {
+function Test-Known([string]$text, [switch]$JsonNumbers) {
+  if ($JsonNumbers) {
+    return [PeDiagnostics.ExactSecrets]::FindJsonText($text, [string[]]@($knownValues)).Count -gt 0
+  }
   [PeDiagnostics.ExactSecrets]::Find($text, [string[]]@($knownValues)).Count -gt 0
 }
 
@@ -117,7 +114,7 @@ function Repair-Unknown([string]$text, [bool]$opaque = $false) {
 }
 
 function Protect-ExportText([string]$text, [switch]$Opaque) {
-  $masked = if ($Opaque) { $text } else { Redact $text }
+  $masked = if ($Opaque) { Mask-Known $text } else { Redact $text }
   $safe = Repair-Unknown $masked $Opaque
   if ($safe -cne $masked) { $null = $privacyRepairs.Add('Privacy check repaired a pattern miss before staging.') }
   $safe
@@ -185,13 +182,13 @@ function Assert-CleanContent([IO.Stream]$stream, [int]$depth = 0) {
     if (!$used) { break }
     $singleByte = $byteText.GetString($block, 0, $used)
     $utf8 = [Text.Encoding]::UTF8.GetString($block, 0, $used)
-    if ((Test-Known $singleByte) -or ($utf8 -cne $singleByte -and (Test-Known $utf8))) {
+    if ((Test-Known $singleByte -JsonNumbers) -or ($utf8 -cne $singleByte -and (Test-Known $utf8 -JsonNumbers))) {
       throw 'Diagnostics privacy check found credential material in staged content.'
     }
     $even = $used - ($used % 2)
     foreach ($encoding in [Text.Encoding]::Unicode, [Text.Encoding]::BigEndianUnicode) {
-      if ((Test-Known ($encoding.GetString($block, 0, $even))) -or
-          ($used -gt 2 -and (Test-Known ($encoding.GetString($block, 1, $even - 2))))) {
+      if ((Test-Known ($encoding.GetString($block, 0, $even)) -JsonNumbers) -or
+          ($used -gt 2 -and (Test-Known ($encoding.GetString($block, 1, $even - 2)) -JsonNumbers))) {
         throw 'Diagnostics privacy check found credential material in staged content.'
       }
     }

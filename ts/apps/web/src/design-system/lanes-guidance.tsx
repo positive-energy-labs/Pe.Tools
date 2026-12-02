@@ -3,6 +3,7 @@
  * sample lanes readings. SAMPLE DATA, ANNOUNCED: no host, no engine; every lane and chat below is a
  * stand-in. The regression surface for `chat/pea-guidance.tsx`.
  */
+import { projectGatewayOrigin } from "@pe/agent-contracts/gateway";
 import { useContext, useMemo, useState } from "react";
 import { RegistryContext } from "@effect/atom-react";
 import {
@@ -42,7 +43,9 @@ const way = (
   id: LaneId.make(id),
   engine,
   pays,
-  via: gateway ? { kind: "gateway", name: gateway } : { kind: "direct" },
+  via: gateway
+    ? { kind: "gateway", name: projectGatewayOrigin(`https://${gateway}`) }
+    : { kind: "direct" },
   state,
 });
 const works = { is: "ready", models: [fixture] } as const;

@@ -13,6 +13,7 @@ import {
   closeSync,
   fstatSync,
   fsyncSync,
+  linkSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -84,29 +85,37 @@ const readOrNull = (path: string): Buffer | null => {
     }
 };
 
+function writeOpenFile(file: number, bytes: Uint8Array | string, sync: boolean) {
+  writeFileSync(file, bytes);
+  if (sync) {
+    try {
+      fsyncSync(file);
+    } catch {
+      // Best effort: a synced drive may refuse a flush and publication is still atomic.
+    }
+  }
+}
+
 /**
  * Machine state, no compare: a temp file in the same directory, then a rename over the target. A
  * reader sees the old bytes or the new ones, never a torn file. Creates the parent directory.
  */
-function writeAtomic(path: string, bytes: Uint8Array | string): void {
+function writeAtomic(path: string, bytes: Uint8Array | string, exclusive = false): void {
   ensureParent(path);
   // A random name keeps two writers from tearing one temp file; a failed write removes its own.
   const temporary = temporaryPath(path);
   try {
     const file = openSync(temporary, "wx", 0o600);
     try {
-      writeFileSync(file, bytes);
-      try {
-        fsyncSync(file);
-      } catch {
-        // Best effort: a synced drive may refuse a flush, and the rename is still atomic.
-      }
+      writeOpenFile(file, bytes, true);
     } finally {
       closeSync(file);
     }
     for (let attempt = 0; ; attempt++) {
       try {
-        return renameSync(temporary, path);
+        if (!exclusive) return renameSync(temporary, path);
+        linkSync(temporary, path);
+        return removeFile(temporary);
       } catch (error) {
         if (attempt >= 5 || !TRANSIENT.has(errno(error))) throw error;
         pause(25 * 2 ** attempt);
@@ -321,7 +330,7 @@ function appendStoredLine(path: string, line: string): string {
     // ponytail: one write call per line, as before; two processes appending at once can still
     // interleave on a network drive. These logs are machine state on a local disk.
     const text = `${torn ? "\n" : ""}${line}\n`;
-    writeFileSync(file, text);
+    writeOpenFile(file, text, false);
     return text;
   } finally {
     closeSync(file);
@@ -550,6 +559,18 @@ export function stateMarker(path: string) {
   };
 }
 
+/** Publish complete state only if the path is absent, including across host processes. */
+export function createState<T>(file: StoredFile<T, "state">, value: T): boolean {
+  StoredFile.assert(file, ["state"]);
+  try {
+    writeAtomic(file.path, JSON.stringify(value), true);
+    return true;
+  } catch (error) {
+    if (errno(error) === "EEXIST") return false;
+    throw error;
+  }
+}
+
 /** Apply the change to a fresh read. Returning the same value avoids an unnecessary write. */
 export function updateState<T>(
   file: StoredFile<T, "state">,
@@ -651,6 +672,35 @@ export function writeRunOutput<T>(file: StoredFile<T, "state">, bytes: Uint8Arra
 }
 
 export const readLines = readStoredLines;
+/** Read one snapshot without holding the full log in memory or changing a torn file. */
+export function* scanLines<T>(log: StoredLog<T>): Generator<T> {
+  let file: number;
+  try {
+    file = openSync(log.path, "r");
+  } catch (error) {
+    if (errno(error) === "ENOENT") return;
+    throw error;
+  }
+  try {
+    const length = fstatSync(file).size;
+    const buffer = Buffer.alloc(64 * 1024);
+    let tail = Buffer.alloc(0);
+    let offset = 0;
+    while (offset < length) {
+      const count = readSync(file, buffer, 0, Math.min(buffer.length, length - offset), offset);
+      if (!count) break;
+      offset += count;
+      const bytes = Buffer.concat([tail, buffer.subarray(0, count)]);
+      const last = bytes.lastIndexOf(0x0a);
+      tail = bytes.subarray(last + 1);
+      if (tail.length >= buffer.length) throw Error("State log row exceeds the read bound");
+      if (last !== -1) yield* decodeLines(log, bytes.subarray(0, last));
+    }
+    yield* decodeLines(log, tail);
+  } finally {
+    closeSync(file);
+  }
+}
 export const appendStateLine = appendStoredLine;
 export const appendLine = <T>(log: StoredLog<T>, value: T): void => {
   appendStateLine(log.path, JSON.stringify(value));

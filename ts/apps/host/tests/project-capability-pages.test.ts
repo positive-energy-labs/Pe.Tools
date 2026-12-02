@@ -1,3 +1,4 @@
+import { findCredential } from "@pe/host-contracts/credential-read";
 import { expect, test, vi } from "vite-plus/test";
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
@@ -162,8 +163,12 @@ test.each([
         const load = /<meta name="pe-page-load" content="([^"]+)">/.exec(html)?.[1];
         expect(html).toContain(`<title>${title}</title>`);
         expect(html).toContain('rel="stylesheet" href="./style.css"');
-        expect(pageLoadOf(load)?.target).toBe(key);
-        if (surface) expect(pageLoadOf(load)?.view).toMatchObject({ surface, session: "fixture" });
+        expect(pageLoadOf(findCredential(load))?.target).toBe(key);
+        if (surface)
+          expect(pageLoadOf(findCredential(load))?.view).toMatchObject({
+            surface,
+            session: "fixture",
+          });
         expect(new URL("#details", href).href).toBe(`${href}#details`);
       }
       const free = await (

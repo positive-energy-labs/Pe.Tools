@@ -1,6 +1,7 @@
 // The composer's model picker, the production component, fed sample lane readings: four machines
 // a person really has (and one crowded one for the cap on sections that cannot answer), in a new
 // draft and in a started chat. A regression surface for /design-system/lanes-picker; sample only.
+import { projectGatewayOrigin } from "@pe/agent-contracts/gateway";
 import { useState } from "react";
 import {
   LaneId,
@@ -39,7 +40,9 @@ const lane = (
   id: LaneId.make(id),
   engine,
   pays,
-  via: gateway ? { kind: "gateway", name: gateway } : { kind: "direct" },
+  via: gateway
+    ? { kind: "gateway", name: projectGatewayOrigin(`https://${gateway}`) }
+    : { kind: "direct" },
   state,
 });
 const ready = (models: [Model, ...Model[]]) => ({ is: "ready" as const, models });

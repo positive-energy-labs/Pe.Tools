@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import { memoryLanding } from "@pe/runtime";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
@@ -15,7 +16,9 @@ import { PostHog } from "posthog-node";
 import { expect, test } from "vite-plus/test";
 import { receiptGoldenEnvelope } from "../../../packages/agent-contracts/tests/receipt-fixture.ts";
 import { receiptBuildStamp } from "../src/build-stamp.ts";
-import { mintContext } from "../src/control.ts";
+import { mintContext as registeredMintContext } from "../src/control.ts";
+const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
+  reveal(registeredMintContext(...args));
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { requestIdentityLayer } from "../src/request-identity.ts";
 

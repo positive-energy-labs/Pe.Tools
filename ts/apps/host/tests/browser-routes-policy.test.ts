@@ -2,6 +2,7 @@ import { expect, test, vi } from "vite-plus/test";
 import { createServer, request } from "node:http";
 import { connect, createServer as createTcpServer, type AddressInfo } from "node:net";
 import { once } from "node:events";
+import { reveal } from "@pe/host-contracts/credential-read";
 import { parseWindowsRoutes, specificBrowserRoutes } from "../src/browser-routes-policy.ts";
 import { openBrowserProxy } from "../src/chat-browser-proxy.ts";
 
@@ -37,7 +38,7 @@ test("public office routes are refused before dialing and the table follows netw
           path: "http://office.fixture/",
           headers: {
             "proxy-authorization":
-              "Basic " + Buffer.from("pea:" + proxy.password).toString("base64"),
+              "Basic " + Buffer.from("pea:" + reveal(proxy.password)).toString("base64"),
           },
         },
         (response) => {
@@ -174,7 +175,7 @@ test("a changed snapshot cuts an established CONNECT tunnel and HTTP response wi
     routes,
   );
   const tunnel = connect(Number(new URL(proxy.origin).port), "127.0.0.1");
-  const credential = "Basic " + Buffer.from("pea:" + proxy.password).toString("base64");
+  const credential = "Basic " + Buffer.from("pea:" + reveal(proxy.password)).toString("base64");
   try {
     const tunnelClosed = once(tunnel, "close");
     tunnel.write(
@@ -242,7 +243,7 @@ test("forwarding uses the socket opened by the generation-tagged final route dec
           path: "http://allowed.fixture/",
           headers: {
             "proxy-authorization":
-              "Basic " + Buffer.from("pea:" + proxy.password).toString("base64"),
+              "Basic " + Buffer.from("pea:" + reveal(proxy.password)).toString("base64"),
           },
         },
         (response) => {

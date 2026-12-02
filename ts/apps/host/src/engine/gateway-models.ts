@@ -1,5 +1,5 @@
 import { Cache, Clock, Effect, Option, Schema } from "effect";
-import { engineDiagnostics, gatewayReference } from "./diagnostic.ts";
+import { engineDiagnostics } from "./diagnostic.ts";
 
 export type GatewayReading = {
   gateway: string;
@@ -50,7 +50,7 @@ class GatewayModelsUnavailable extends Schema.TaggedError<GatewayModelsUnavailab
 const gatewayModelListLimit = 1_000_000;
 
 const readGatewayModels = Effect.fn("GatewayModels.read")(
-  function* (gateway: string) {
+  function* (gateway: string, _reference?: string) {
     const payload = yield* Effect.tryPromise({
       try: async (signal): Promise<unknown> => {
         const response = await fetch(`${gateway}/v1/models`, {
@@ -112,7 +112,7 @@ const readGatewayModels = Effect.fn("GatewayModels.read")(
     } satisfies GatewayReading;
   },
   Effect.timeout("2 seconds"),
-  (effect, gateway) =>
+  (effect) =>
     Effect.gen(function* () {
       const started = yield* Clock.currentTimeMillis;
       const elapsed = Clock.currentTimeMillis.pipe(Effect.map((now) => now - started));
@@ -120,7 +120,6 @@ const readGatewayModels = Effect.fn("GatewayModels.read")(
         Effect.tap((reading) =>
           Effect.flatMap(elapsed, (durationMs) =>
             engineDiagnostics.event("gateway-reading", {
-              gatewayRef: gatewayReference(gateway),
               outcome: "reachable",
               modelCount: reading.models.length,
               durationMs,
@@ -130,7 +129,6 @@ const readGatewayModels = Effect.fn("GatewayModels.read")(
         Effect.tapError((error) =>
           Effect.flatMap(elapsed, (durationMs) =>
             engineDiagnostics.event("gateway-reading", {
-              gatewayRef: gatewayReference(gateway),
               outcome: "unavailable",
               durationMs,
               cause:

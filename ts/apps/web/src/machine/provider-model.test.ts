@@ -1,3 +1,4 @@
+import { projectGatewayOrigin } from "@pe/agent-contracts/gateway";
 import { LaneId, type Lane } from "@pe/agent-contracts/pea-session";
 import { describe, expect, test } from "vite-plus/test";
 import { Schema } from "effect";
@@ -35,7 +36,7 @@ function makeProvider(overrides: Partial<ProviderReading> = {}): ProviderReading
     environment: [],
     inference: {
       credential: "gateway-key",
-      gateway: "https://aperture.firm.ts.net",
+      gateway: projectGatewayOrigin("https://aperture.firm.ts.net"),
     },
     ...overrides,
   };
@@ -122,7 +123,7 @@ describe("readGatewayState", () => {
     const overridden = readGatewayState(
       makeSnapshot([], {
         spec: withFirmSpec,
-        values: { inferenceGateway: "https://custom.ts.net" },
+        values: { inferenceGateway: projectGatewayOrigin("https://custom.ts.net") },
       }),
     );
     expect(overridden.configured).toBe("https://custom.ts.net");

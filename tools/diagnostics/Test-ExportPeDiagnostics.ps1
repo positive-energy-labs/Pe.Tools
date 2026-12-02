@@ -140,7 +140,8 @@ Put (Join-Path $state 'host\census.txt') "CommandLine: tool --password $cliPassw
 $probes = @{}
 foreach ($label in 't3-key','t3-json','t3-delivery','aps-client','aps-token','aps-refresh','claude-settings','claude-home',
     'claude-env-home','codex-env','codex-inline-env','codex-dotted-env','codex-multiline-env','codex-home','codex-shadow','codex-env-home','relative-codex',
-    'claude-oauth','cutoff','username','stderr','cookie-db','firm-home','explicit-engine','managed-claude','codex-headers','codex-root-env','claude-headers','claude-mcp-env','pea-headers','pea-env','custom-bearer','github','gitlab') {
+    'claude-oauth','cutoff','username','stderr','cookie-db','firm-home','explicit-engine','managed-claude','codex-headers','codex-root-env','claude-headers','claude-mcp-env','pea-headers','pea-env','custom-bearer','github','gitlab',
+    'codex-provider-bearer','codex-provider-env','codex-provider-header','codex-provider-env-header','codex-opaque-gateway-header','claude-header-auth','claude-header-key') {
   $probes[$label] = [Guid]::NewGuid().ToString('N')
 }
 Put (Join-Path $state 't3\userdata\secrets\api.bin') $probes['t3-key']
@@ -155,16 +156,20 @@ $protected = [Security.Cryptography.ProtectedData]::Protect(
   [Text.Encoding]::UTF8.GetBytes((@{ accessToken = $probes['aps-token']; refreshToken = $probes['aps-refresh'] } | ConvertTo-Json)),
   $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
 Put (Join-Path $state 'aps-auth\tokens.json') (@{ entries = @(@{ key = 'fixture'; protectedPayload = [Convert]::ToBase64String($protected) }) } | ConvertTo-Json -Depth 4)
+$summaryNumber = 613518729406
 Put (Join-Path $Root 'user\.claude\settings.json') (@{
   clientSecret = $fieldValue; detail = 'safe config detail'
   permissions = @{ defaultMode = 'plan'; allow = @(@{ privateArrayKey = 'private'; defaultMode = 'on-request' }) }
-  env = @{ CUSTOM_VALUE = $probes['claude-settings']; defaultMode = 'on-request' }
-  privateObjectKey = @{ defaultMode = 'on-request' }; enabled = $true; maxAttempts = 3; note = 719284653112
-  mcpServers = @{ remote = @{ headers = @{ 'X-Tenant' = $probes['claude-headers'] }; env = @{ CUSTOM = $probes['claude-mcp-env'] } } }
+  env = @{
+    ANTHROPIC_API_KEY = $probes['claude-settings']; defaultMode = 'on-request'; NODE_ENV = 'production'
+    ANTHROPIC_CUSTOM_HEADERS = "Authorization: Bearer $($probes['claude-header-auth'])`r`nx-api-key: $($probes['claude-header-key'])`r`nX-Mode: production"
+  }
+  privateObjectKey = @{ defaultMode = 'on-request' }; enabled = $true; maxAttempts = 3; note = $summaryNumber
+  mcpServers = @{ remote = @{ headers = @{ 'X-Tenant-Token' = $probes['claude-headers'] }; env = @{ CUSTOM_TOKEN = $probes['claude-mcp-env'] } } }
 } | ConvertTo-Json -Depth 8)
 Put (Join-Path $Root 'user\configured-claude\.credentials.json') (@{ accessToken = $probes['claude-home'] } | ConvertTo-Json)
 $claudeEnvironmentHome = Join-Path $Root 'user\environment-claude'
-Put (Join-Path $claudeEnvironmentHome 'settings.json') (@{ env = @{ ANOTHER_CUSTOM_VALUE = $probes['claude-env-home'] } } | ConvertTo-Json)
+Put (Join-Path $claudeEnvironmentHome 'settings.json') (@{ env = @{ ANOTHER_CUSTOM_TOKEN = $probes['claude-env-home'] } } | ConvertTo-Json)
 Put (Join-Path $state 't3\userdata\secrets\provider-env-aW5oZXJpdGVk-Q0xBVURFX0NPTkZJR19ESVI.bin') '~/environment-claude' ([Text.UTF8Encoding]::new($false))
 Put (Join-Path $Root 'user\configured-codex\auth.json') (@{ refresh_token = $probes['codex-home'] } | ConvertTo-Json)
 Put (Join-Path $Root 'user\shadow-codex\auth.json') (@{ refresh_token = $probes['codex-shadow'] } | ConvertTo-Json)
@@ -178,15 +183,21 @@ example_array = [
   2.75,
   "example",
 ]
-mcp_servers = { remote = { env = { CUSTOM = "$($probes['codex-root-env'])" }, http_headers = { "X-Tenant" = "$($probes['codex-headers'])" }, bearer_token_env_var = "SYNTHETIC_MCP_BEARER" } }
-mcp_servers."direct".env.CUSTOM = "$dottedValue"
+mcp_servers = { remote = { env = { CUSTOM_TOKEN = "$($probes['codex-root-env'])" }, http_headers = { "X-Tenant-Token" = "$($probes['codex-headers'])" }, bearer_token_env_var = "SYNTHETIC_MCP_BEARER" } }
+mcp_servers."direct".env.CUSTOM_TOKEN = "$dottedValue"
 [mcp_servers.inline]
-env = { customInline = "$($probes['codex-inline-env'])" }
+env = { customInlineToken = "$($probes['codex-inline-env'])" }
 [mcp_servers.standard.env]
-customHeader = "$($probes['codex-env'])"
-customMulti = """
+customHeaderToken = "$($probes['codex-env'])"
+customMultiToken = """
 $($multilineValue.Substring(0,12))\
   $($multilineValue.Substring(12))"""
+[model_providers.fixture]
+name = "fixture"
+experimental_bearer_token = "$($probes['codex-provider-bearer'])"
+env_key = "SYNTHETIC_PROVIDER_ENV"
+http_headers = { "X-Provider-Key" = "$($probes['codex-provider-header'])" }
+env_http_headers = { Authorization = "SYNTHETIC_PROVIDER_HEADER_ENV", "X-Company-Gateway" = "SYNTHETIC_OPAQUE_GATEWAY" }
 [[extras]]
 name = "one"
 [[extras]]
@@ -197,6 +208,9 @@ enabled = true
 $environment = @{
   ANTHROPIC_API_KEY = $environmentKey; CLAUDE_CODE_OAUTH_TOKEN = $probes['claude-oauth']
   GITHUB_TOKEN = $probes.github; GITLAB_TOKEN = $probes.gitlab; SYNTHETIC_MCP_BEARER = $probes['custom-bearer']
+  SYNTHETIC_PROVIDER_ENV = $probes['codex-provider-env']
+  SYNTHETIC_PROVIDER_HEADER_ENV = $probes['codex-provider-env-header']
+  SYNTHETIC_OPAQUE_GATEWAY = $probes['codex-opaque-gateway-header']
 }
 Put (Join-Path $Root 'engine-environment.json') (ConvertTo-Json -InputObject @(
   $environment.GetEnumerator() | ForEach-Object { @{ name = $_.Key; value = $_.Value } }
@@ -219,9 +233,9 @@ $peaClaude = Join-Path $state 't3-provider-homes\claude'
 $peaArgument = [Guid]::NewGuid().ToString('N')
 Put (Join-Path $firm 'keys.json') (@{ custom = $probes['firm-home'] } | ConvertTo-Json)
 Put (Join-Path $explicit 'auth.json') (@{ access_token = $probes['explicit-engine'] } | ConvertTo-Json)
-Put $managed (@{ env = @{ CUSTOM = $probes['managed-claude'] } } | ConvertTo-Json)
+Put $managed (@{ env = @{ CUSTOM_TOKEN = $probes['managed-claude'] } } | ConvertTo-Json)
 Put (Join-Path $peaClaude 'pea-mcp.json') (@{ mcpServers = @{ pea = @{
-  headers = @{ 'X-Tenant' = $probes['pea-headers'] }; env = @{ CUSTOM = $probes['pea-env'] }; args = @($peaArgument)
+  headers = @{ 'X-Tenant-Token' = $probes['pea-headers'] }; env = @{ CUSTOM_TOKEN = $probes['pea-env'] }; args = @($peaArgument)
 } } } | ConvertTo-Json -Depth 8)
 Put (Join-Path $state 'homes.json') (@{ firm = $firm } | ConvertTo-Json)
 $manifestPath = Join-Path $state 'diagnostics-homes.json'
@@ -254,18 +268,31 @@ New-Item -ItemType Junction -Path $junction -Target $outside | Out-Null
 $knownKeyPath = Join-Path $state 'keys.json'
 $short = 'xqz'
 $lowEntropy = 'aaaaaaaaaabaaaaaa'
+$displaySecret = 'V4q9mT2sx'
+$displayDigits = '719284657'
 $marker = '<redacted>'
 $guaranteed = @($probes.Values)
 Put $knownKeyPath (@{ 'openai.api-key' = $storeKey; testOutput = $probes.username; exception = $probes.stderr
-  cutoff = $probes.cutoff; short = $short; low = $lowEntropy; marker = $marker } | ConvertTo-Json)
+  cutoff = $probes.cutoff; short = $short; low = $lowEntropy; marker = $marker; display = $displaySecret; numeric = $displayDigits } | ConvertTo-Json)
 $foldedBlob = (Encoded ('abc' + $probes['t3-key'] + [char]1)).TrimEnd('=').Replace('+','-').Replace('/','_')
 $encodedUrl = (Encoded ('prefix:' + $probes['aps-token'] + '/~?')).TrimEnd('=').Replace('+','-').Replace('/','_')
 $folded = [regex]::Replace($foldedBlob, '.{10}(?=.)', ('$0' + " `t"))
 $shortEncoded = (Encoded $short).TrimEnd('=').Replace('+','-').Replace('/','_')
 $plainProbes = (($probes.Keys | Where-Object { $_ -ne 'cookie-db' } | ForEach-Object { "[$_] $($probes[$_])" }) -join "`r`n")
+$displayFields = @{
+  title = $displaySecret
+  assistant = @{ text = $displaySecret }
+  tool = @{ title = $displaySecret; output = $displaySecret }
+  plan = @{ steps = @($displaySecret) }
+  number = [int]$displayDigits
+} | ConvertTo-Json -Depth 4 -Compress
 Put (Join-Path $product ('logs\host-' + $probes.username + '.log')) @"
 Inventory values:
+Switching to production mode for the test.
 ! $plainProbes
+Display fields: $displayFields
+{"n":17192846570}
+{"n":719284657}
 Horizontal folding: $folded | folded complete.
 URL-safe unpadded: $encodedUrl
 password: $short
@@ -393,7 +420,7 @@ function Assert-ArchiveWindows([IO.Compression.ZipArchive]$zip, [string[]]$value
     } finally { $bytes.Dispose(); $stream.Dispose() }
   }
 }
-$windows = $guaranteed + @($foldedBlob, $encodedUrl, $folded, '719284653112', $peaArgument)
+$windows = $guaranteed + @($foldedBlob, $encodedUrl, $folded, [string]$summaryNumber, $peaArgument)
 Assert-NoCredentialWindow ($export -join [Environment]::NewLine) $windows
 foreach ($item in Get-ChildItem -LiteralPath $destination) { Assert-NoCredentialWindow $item.Name $windows }
 $publishedZip = [IO.Compression.ZipFile]::OpenRead($published.FullName)
@@ -418,14 +445,28 @@ if ($safeLog -notmatch [regex]::Escape("ordinary detail $short and $shortEncoded
     $safeLog -notmatch '\| folded complete\.' -or $safeLog -match $lowEntropy) {
   throw 'The short-value or numeric field fixture failed.'
 }
-if (!($export -match 'Skipped a short or low-entropy value from Pea keys')) { throw 'The fixture did not see the credential inventory notice.' }
+if (!($export -match 'Skipped a short or previously masked value from Pea keys')) { throw 'The fixture did not see the credential inventory notice.' }
+if (!$safeLog.Contains('Switching to production mode for the test.')) { throw 'An ordinary environment value was masked.' }
+$displayLine = ($safeLog -split '\r?\n' | Where-Object { $_.StartsWith('Display fields: ') })
+if ([regex]::Matches($displayLine, '<redacted>').Count -ne 6 -or $displayLine.Contains($displaySecret) -or $displayLine.Contains($displayDigits)) {
+  throw 'The exported display fields did not all mask the registered credential.'
+}
+if ((ConvertFrom-Json $displayLine.Substring('Display fields: '.Length)).number -cne '<redacted>') {
+  throw 'The masked number did not remain valid JSON.'
+}
+$numericLines = @($safeLog -split '\r?\n' | Where-Object { $_.StartsWith('{"n":') })
+if ($numericLines.Count -ne 2 -or
+    (ConvertFrom-Json $numericLines[0] -ErrorAction Stop).n -ne 17192846570 -or
+    (ConvertFrom-Json $numericLines[1] -ErrorAction Stop).n -cne '<redacted>') {
+  throw 'The exporter did not preserve the longer JSON number and quote the exact redaction.'
+}
 $configFiles = Get-ChildItem -LiteralPath (Join-Path $expanded 'config') -File
 $shapes = @($configFiles | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json })
 $claudeShape = $shapes | Where-Object { $_.fields.permissions } | Select-Object -First 1
 $permissions = $claudeShape.fields.permissions.fields
 if ($permissions.defaultMode.value -ne 'plan' -or $permissions.allow.type -ne 'array' -or
     $permissions.allow.length -ne 1 -or $permissions.allow.PSObject.Properties['items'] -or
-    @($claudeShape.fields.env.fields.'<key>'.shapes | Where-Object { $_.type -eq 'string' -and !$_.PSObject.Properties['value'] }).Count -ne 2 -or
+    @($claudeShape.fields.env.fields.'<key>'.shapes | Where-Object { $_.type -eq 'string' -and !$_.PSObject.Properties['value'] }).Count -ne 4 -or
     @($claudeShape.fields.'<key>'.shapes | Where-Object type -eq 'number').Count -lt 2) {
   throw 'Claude summary exposed array elements, lost scalar types, or misplaced the approved enum.'
 }

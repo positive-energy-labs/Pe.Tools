@@ -6,6 +6,13 @@
 import { z } from "zod";
 import { firmHome, noFirmHomeText } from "./product-paths.ts";
 import { homeKind, read, readHomeAsync, type StateRoot, type Stored } from "./kinds.ts";
+import {
+  minimumKnownCredentialLength,
+  readCredential,
+  releaseCredential,
+  reveal,
+  type Secret,
+} from "./credential-read.ts";
 
 /** Frozen: these are the names a firm writes into `keys.json` (homes freeze shape 9). */
 export const keyRoles = ["openai.api-key", "anthropic.api-key", "llamaparse.api-key"] as const;
@@ -17,8 +24,10 @@ export const harnessKeyRole = {
   codex: "openai.api-key",
 } as const satisfies Record<string, KeyRole>;
 
-export type KeyRefusal = "no-shared-root" | "no-shared-key" | "keys-unreadable";
-export type ResolvedKey = { value: string; from: "user" | "shared" } | { refused: KeyRefusal };
+// Eight characters excludes placeholders and is a lower bound, not a provider format check.
+export const minimumInferenceKeyLength = minimumKnownCredentialLength;
+export type KeyRefusal = "no-shared-root" | "no-shared-key" | "keys-unreadable" | "key-too-short";
+export type ResolvedKey = { value: Secret; from: "user" | "shared" } | { refused: KeyRefusal };
 
 const keysFile = z.record(z.string(), z.string().trim().min(1));
 const keysKind = homeKind({
@@ -60,10 +69,24 @@ function interpretKeys(result: Stored<Record<string, string>>): SharedKeys {
       : { refused: "keys-unreadable" };
 }
 
+const validKey = (role: KeyRole, value: Secret) =>
+  (role !== "openai.api-key" && role !== "anthropic.api-key") ||
+  reveal(value).length >= minimumInferenceKeyLength;
+
 export function keyForRole(shared: SharedKeys, role: KeyRole): ResolvedKey {
-  if ("refused" in shared) return shared;
-  const value = Object.hasOwn(shared.keys, role) ? shared.keys[role] : undefined;
-  return value ? { value, from: "shared" } : { refused: "no-shared-key" };
+  const slot = `provider:firm:${role}`;
+  if ("refused" in shared) {
+    if (shared.refused === "no-shared-root") releaseCredential(slot);
+    return shared;
+  }
+  const value = readCredential(slot, () =>
+    Object.hasOwn(shared.keys, role) ? shared.keys[role] : undefined,
+  );
+  return !value
+    ? { refused: "no-shared-key" }
+    : !validKey(role, value)
+      ? { refused: "key-too-short" }
+      : { value, from: "shared" };
 }
 
 /** The person's own key wins; else the firm key of that role; else a typed refusal. */
@@ -72,7 +95,8 @@ export function resolveKey(
   role: KeyRole,
   machine: StateRoot,
 ): ResolvedKey {
-  if (user?.trim()) return { value: user.trim(), from: "user" };
+  const own = readCredential(`provider:local:${role}`, () => user?.trim() || undefined);
+  if (own) return validKey(role, own) ? { value: own, from: "user" } : { refused: "key-too-short" };
   return keyForRole(sharedKeys(machine), role);
 }
 
@@ -82,4 +106,6 @@ export const keyRefusalText = (refused: KeyRefusal, role: KeyRole): string =>
     ? `No key '${role}': none of your own. ${noFirmHomeText(firmHome())}`
     : refused === "no-shared-key"
       ? `No key '${role}': none of your own, and the firm keys.json has no '${role}'.`
-      : `No key '${role}': the firm keys.json is unreadable or not a flat { role: value } map.`;
+      : refused === "key-too-short"
+        ? `The key for '${role}' must be at least ${minimumInferenceKeyLength} characters.`
+        : `No key '${role}': the firm keys.json is unreadable or not a flat { role: value } map.`;

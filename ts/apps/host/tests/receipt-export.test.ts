@@ -1,3 +1,4 @@
+import { readCredential, releaseCredential } from "@pe/host-contracts/credential-read";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { journalAt } from "./effect-test.ts";
@@ -477,3 +478,45 @@ test("the real fatal process exits 1 with a never-settling sink after committing
   }
   // The watchdog includes cold jiti loading. The assertion above times the exit after readiness.
 }, 60_000);
+
+test("telemetry masks registered digits in numeric properties and agent feedback", async () => {
+  const f = fixture();
+  const number = 719284657;
+  readCredential("fixture:telemetry-number", () => String(number));
+  try {
+    await f.exporter.submitAgentFeedback(
+      { surface: "fixture", expected: "safe", observed: `provider returned ${number}` },
+      "pea",
+      null,
+      null,
+    );
+    recordUpdateFact(f.exporter, {
+      kind: "settled",
+      requestId: randomUUID(),
+      state: "failed",
+      version: null,
+      detail: "",
+      automatic: true,
+      failedLeg: "msi",
+      exitCode: number,
+    });
+    await expect.poll(() => f.sent.length).toBe(2);
+    await f.exporter.close();
+    expect(f.sent).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          event: "agent_feedback",
+          properties: expect.objectContaining({ observed: "provider returned [redacted]" }),
+        }),
+        expect.objectContaining({
+          event: "update_outcome",
+          properties: expect.objectContaining({ exit_code: "[redacted]" }),
+        }),
+      ]),
+    );
+    expect(JSON.stringify(f.sent)).not.toContain(String(number));
+  } finally {
+    releaseCredential("fixture:telemetry-number");
+    await f.close();
+  }
+});

@@ -1,4 +1,4 @@
-import { fixtureLanes } from "./fixtures/t3-engine/provider.ts";
+import { fixtureGatewayLane, fixtureLanes } from "./fixtures/t3-engine/provider.ts";
 import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, Semaphore } from "effect";
 import { HttpRouter } from "effect/http";
 import { TestClock } from "effect/testing";
@@ -293,7 +293,12 @@ effectTest(
     const wire = { providerInstances: { [codexLane]: { driver: "codex", enabled: true } } };
     const updateSettings = vi.fn<T3SettingsClient["updateSettings"]>(() => Effect.succeed(wire));
     const forgetSend = vi.fn<(lane: typeof codexLane) => void>();
-    const setKey = vi.fn(() => Effect.void);
+    let savedKey: string | undefined;
+    const setKey = vi.fn((_entry: unknown, key?: Secret) =>
+      Effect.sync(() => {
+        savedKey = key && reveal(key);
+      }),
+    );
     const refresh = vi.fn(() => Effect.void);
     const port = {
       ...baseRuntime,
@@ -344,7 +349,9 @@ effectTest(
       value: "personal-fixture",
       secret: false,
     });
-    expect(setKey).toHaveBeenCalledWith(fixtureLanes[0], "personal-fixture");
+    const [entry] = setKey.mock.calls[0] ?? [];
+    expect(entry).toEqual(fixtureLanes[0]);
+    expect(savedKey).toBe("personal-fixture");
     expect(updateSettings).not.toHaveBeenCalled();
     expect(forgetSend.mock.calls).toEqual([[codexLane]]);
     yield* door.act({ kind: "check-again", instanceId: claudeLane });
@@ -446,13 +453,38 @@ effectTest("a stalled gateway read times out its save and a queued edit can retr
   }),
 );
 
-test("the settings HTTP door maps invalid input and a missing instance to 400 and 409", async () => {
-  const wire = { providerInstances: {} };
+test("the settings HTTP door projects gateway origins and maps invalid input and missing instances", async () => {
+  const marker = "fake-gateway-path-fixture";
+  const origin = "https://fixture-gateway.test:8443";
+  const gateway = `${origin}/${marker}?not-public=fixture`;
+  const lane = fixtureGatewayLane("codex", gateway, "gateway-key");
+  const wire = {
+    providerInstances: {
+      [lane.instanceId]: {
+        driver: "codex",
+        displayName: gateway,
+        config: { launchArgs: `--api ${gateway}` },
+      },
+    },
+  };
   const door = await settle(
-    makeAgentSettingsDoor({
-      getSettings: () => Effect.succeed(wire),
-      updateSettings: () => Effect.succeed(wire),
-    }),
+    makeAgentSettingsDoor(
+      { getSettings: () => Effect.succeed(wire), updateSettings: () => Effect.succeed(wire) },
+      () => ({
+        ...baseRuntime,
+        lanes: () => [lane],
+        inference: {
+          gateway: () =>
+            Effect.succeed({
+              override: gateway,
+              firm: `https://fake-user-info@firm-gateway.test/${marker}`,
+            }),
+          gatewayReading: () => Effect.succeed({ gateway, models: [] }),
+          setGateway: () => Effect.void,
+          setKey: () => Effect.void,
+        },
+      }),
+    ),
   );
   const app = HttpRouter.toWebHandler(
     HttpRouter.use((router) =>
@@ -498,6 +530,29 @@ test("the settings HTTP door maps invalid input and a missing instance to 400 an
       }),
     );
   try {
+    const returned = await app.handler(
+      new Request("http://127.0.0.1:5180/pe/agent-settings", {
+        headers: { host: "127.0.0.1:5180", ...contextHeaders() },
+      }),
+    );
+    expect(returned.status).toBe(200);
+    const body = await returned.text();
+    expect(body.includes(marker)).toBe(false);
+    expect(body.includes("fake-user-info")).toBe(false);
+    expect(body.includes("not-public")).toBe(false);
+    expect(JSON.parse(body)).toMatchObject({
+      values: { inferenceGateway: origin },
+      gatewayProbe: { gateway: origin, hasModels: false },
+      providers: [{ inference: { gateway: origin } }],
+      spec: {
+        general: expect.arrayContaining([
+          expect.objectContaining({
+            path: ["inferenceGateway"],
+            placeholder: "https://firm-gateway.test",
+          }),
+        ]),
+      },
+    });
     const malformed = await post("{");
     expect(malformed.status, await malformed.text()).toBe(400);
     expect(
@@ -527,3 +582,4 @@ test("the settings HTTP door maps invalid input and a missing instance to 400 an
     await app.dispose();
   }
 });
+import { reveal, type Secret } from "@pe/host-contracts/credential-read";

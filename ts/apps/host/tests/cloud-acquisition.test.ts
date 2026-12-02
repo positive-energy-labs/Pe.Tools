@@ -1,3 +1,4 @@
+import { readCredential } from "@pe/host-contracts/credential-read";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -101,7 +102,7 @@ test("APS download validates immutable lineage, hashes exact bytes and never sen
   const to = join(await folder(), "baseline.rvt");
   const request = apsResponses();
   const result = await downloadCloudVersion(source, version, to, {
-    token: async () => "test-bearer",
+    token: async () => readCredential("fixture:cloud-acquisition.test:0", () => "test-bearer"),
     fetch: request,
   });
   expect(await readFile(to, "utf8")).toBe("immutable-version-seven");
@@ -115,7 +116,7 @@ test("APS download validates immutable lineage, hashes exact bytes and never sen
   expect(request.calls[2]![1]!.headers).toBeUndefined();
   await expect(
     downloadCloudVersion(source, version, to, {
-      token: async () => "test-bearer",
+      token: async () => readCredential("fixture:cloud-acquisition.test:1", () => "test-bearer"),
       fetch: apsResponses(),
     }),
   ).rejects.toThrow();
@@ -128,7 +129,10 @@ test("a changed version or model identity refuses before download and allocation
     data: { ...resource.data, id: version.versionId.replace("7", "8") },
   });
   await expect(
-    downloadCloudVersion(source, version, to, { token: async () => "test-bearer", fetch: request }),
+    downloadCloudVersion(source, version, to, {
+      token: async () => readCredential("fixture:cloud-acquisition.test:2", () => "test-bearer"),
+      fetch: request,
+    }),
   ).rejects.toThrow("lineage");
   expect(request.calls).toHaveLength(1);
   await expect(readFile(to)).rejects.toMatchObject({ code: "ENOENT" });
@@ -213,7 +217,8 @@ test("recorded SDK envelopes: only the downloaded local work file crosses the ac
       peaWork,
       downloadVersion: (source, version, to) =>
         downloadCloudVersion(source, version, to, {
-          token: async () => "test-bearer",
+          token: async () =>
+            readCredential("fixture:cloud-acquisition.test:3", () => "test-bearer"),
           fetch: apsResponses(),
         }),
     },

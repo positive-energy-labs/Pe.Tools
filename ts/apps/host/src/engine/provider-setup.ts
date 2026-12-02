@@ -1,9 +1,9 @@
 import { LaneIdentity, type LaneId } from "@pe/agent-contracts/pea-session";
 import { join } from "node:path";
 import { Effect, FileSystem, Option, Schema } from "effect";
-import { readState, stateValue, updateState, type StoredFile } from "@pe/host-contracts/kinds";
+import { updateState, type StoredFile } from "@pe/host-contracts/kinds";
 import { codexLaneArgs, laneKeyName, type registerT3ProviderHomes } from "../t3-provider-homes.ts";
-import { gatewayReference } from "./diagnostic.ts";
+import { reveal, type Secret } from "@pe/host-contracts/credential-read";
 import type { openEngine } from "./engine.ts";
 import { gatewayModelConfig, type GatewayReading } from "./gateway-models.ts";
 import type { LaneRoute } from "./lanes.ts";
@@ -22,25 +22,6 @@ export function binaryPathOf(config: unknown) {
   const path = asObject(config).binaryPath;
   return typeof path === "string" ? path : undefined;
 }
-export const loadProviderIdentities = Effect.fn("InferencePolicy.loadProviderIdentities")(
-  function* (root: string, identify: (id: string) => StoredFile<LaneIdentity, "state">) {
-    const fs = yield* FileSystem.FileSystem;
-    const decode = Schema.decodeUnknownSync(Schema.fromJsonString(LaneIdentity));
-    return (yield* fs.readDirectory(root))
-      .filter((id) => /^pea-[a-f0-9]{60}$/.test(id))
-      .flatMap((id) => {
-        const record = stateValue(
-          readState(identify(id).path, (bytes) => {
-            const identity = decode(bytes.toString("utf8"));
-            if (identity.id !== id) throw Error("Engine setup identity does not match its address");
-            return identity;
-          }),
-        );
-        return record ? [record] : [];
-      });
-  },
-);
-
 export const driverFor = { codex: "codex", claude: "claudeAgent" } as const;
 
 export const makeSetupWriter = Effect.fn("InferencePolicy.makeSetupWriter")(function* ({
@@ -80,7 +61,7 @@ export const makeSetupWriter = Effect.fn("InferencePolicy.makeSetupWriter")(func
   const configure = Effect.fn("InferencePolicy.configure")(function* (
     entry: LaneRoute,
     saved: Schema.JsonObject | undefined,
-    key: string | undefined,
+    key: Secret | undefined,
     binaryPath: string,
     save: (
       instanceId: string,
@@ -95,7 +76,7 @@ export const makeSetupWriter = Effect.fn("InferencePolicy.makeSetupWriter")(func
         catch: (cause) => cause,
       });
     if (lane.pays === "firm-key") knownFirmSetups.set(lane.id, lane);
-    if (key) diagnosticSecrets.add(key);
+    if (key) diagnosticSecrets.add(reveal(key));
     const isCodex = lane.engine === "codex";
     const config = gatewayModelConfig(
       {
@@ -141,7 +122,7 @@ export const makeSetupWriter = Effect.fn("InferencePolicy.makeSetupWriter")(func
           ? [
               ...Object.entries(env).map(([name, value]) => ({ name, value })),
               ...(key !== undefined
-                ? [{ name: laneKeyName[lane.engine], value: key, sensitive: true }]
+                ? [{ name: laneKeyName[lane.engine], value: reveal(key), sensitive: true }]
                 : []),
             ]
           : (saved.environment ?? []),
@@ -154,7 +135,7 @@ export const makeSetupWriter = Effect.fn("InferencePolicy.makeSetupWriter")(func
           engine: lane.engine,
           payer: lane.pays,
           route: lane.via.kind,
-          gatewayRef: route.gateway ? gatewayReference(route.gateway) : undefined,
+          gatewayRef: entry.gatewayRef,
           outcome: "applied",
         }) ?? Effect.void
       );

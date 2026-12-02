@@ -1,3 +1,8 @@
+import {
+  readCredential,
+  reveal as revealCredential,
+  type Secret,
+} from "@pe/host-contracts/credential-read";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { NodeServices } from "@effect/platform-node";
 import * as SharedKeys from "@pe/host-contracts/shared-keys";
@@ -6,6 +11,7 @@ import { stateRoot, stateTree } from "@pe/host-contracts/service-identity";
 import * as Ownership from "../src/host-ownership.ts";
 import * as EnginePath from "../src/engine/engine-path.ts";
 import { openHostEngine } from "../src/engine/production.ts";
+import { openKeyFingerprint } from "../src/engine/inference-secrets.ts";
 import { startHostEngine } from "../src/engine/background.ts";
 import * as BrowserLaunch from "../src/chat-browser-launch.ts";
 import {
@@ -35,7 +41,7 @@ import {
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
-import { expect, vi } from "vite-plus/test";
+import { beforeEach, expect, vi } from "vite-plus/test";
 import { z } from "zod";
 import { bindWork, documentKeySchema, readingKey, threadExportSchema } from "@pe/agent-contracts";
 import { RevitBridge } from "@pe/host-internal/bridge";
@@ -46,8 +52,9 @@ import {
   fixtureModel,
   fixtureProvider,
   fixtureLanes,
+  fixtureGatewayLane,
 } from "./fixtures/t3-engine/provider.ts";
-import { detachedBridge, effectTest, sessionView } from "./effect-test.ts";
+import { captureLogs, detachedBridge, effectTest, sessionView } from "./effect-test.ts";
 import { bootHost } from "./real-server.ts";
 import {
   Lanes,
@@ -106,6 +113,16 @@ const seedFixtureT3 = (baseDir: string) =>
   });
 const fixtureSidecar = (...args: Parameters<typeof startSidecar>) =>
   seedFixtureT3(args[0]).pipe(Effect.orDie, Effect.andThen(startSidecar(...args)));
+
+beforeEach(() => {
+  // Keep firm resolution inside the fixture even on desks with the shared drive mounted.
+  const saved = process.env.PE_TOOLS_SHARED_ROOT;
+  process.env.PE_TOOLS_SHARED_ROOT = join(process.env.PE_TEST_HOME_ROOT!, "no-firm-fixture");
+  return () => {
+    if (saved === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
+    else process.env.PE_TOOLS_SHARED_ROOT = saved;
+  };
+});
 
 vi.mock("node:fs/promises", async (original) => ({
   ...(await original<typeof import("node:fs/promises")>()),
@@ -263,7 +280,12 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
         lanes: fixtureLanes,
         bindRuns: () => Effect.succeed({ closePeRunAuthority: fence }),
       },
-      { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined, environment: "fixture-env" },
+      {
+        origin: "http://127.0.0.1",
+        bearer: readCredential("fixture:t3-engine.test:0", () => "fixture"),
+        pid: undefined,
+        environment: "fixture-env",
+      },
     );
     expect(
       yield* engine.handle.cancel({
@@ -407,7 +429,12 @@ effectTest("the host refuses a pending question once with zero or two transcript
     yield* Effect.addFinalizer(() => Effect.sync(() => void stub.mockRestore()));
     const engine = yield* openEngineOnSidecar(
       { baseDir: "", workspaceRoot: "", lanes: fixtureLanes },
-      { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined, environment: "fixture-env" },
+      {
+        origin: "http://127.0.0.1",
+        bearer: readCredential("fixture:t3-engine.test:1", () => "fixture"),
+        pid: undefined,
+        environment: "fixture-env",
+      },
     );
     const refusalFor = (requestId: string) =>
       expect.objectContaining({ type: "runtime-request.respond", requestId, decision: "cancel" });
@@ -456,7 +483,12 @@ effectTest("a missing chat publishes absence once without opening a transcript s
     yield* Effect.addFinalizer(() => Effect.sync(() => void stub.mockRestore()));
     const engine = yield* openEngineOnSidecar(
       { baseDir: "", workspaceRoot: "", lanes: fixtureLanes },
-      { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined, environment: "fixture-env" },
+      {
+        origin: "http://127.0.0.1",
+        bearer: readCredential("fixture:t3-engine.test:2", () => "fixture"),
+        pid: undefined,
+        environment: "fixture-env",
+      },
     );
     const request = { kind: "agent-session", session: SessionRef.make("retired-chat") } as const;
     const publish = vi.fn();
@@ -691,53 +723,68 @@ effectTest(
 
 effectTest(
   "the pinned sidecar projects managed Codex and preserves untouched environment secrets",
-  () =>
-    isolatedEngine((engine) =>
-      Effect.gen(function* () {
-        const root = yield* Effect.tryPromise(() => mkdtemp(join(tmpdir(), "pe-managed-codex-")));
-        yield* engine.settings.updateSettings({
-          patch: {},
-          providerInstanceMutation: {
-            operation: "upsert",
-            instanceId: fixtureModel.instanceId,
-            instance: { driver: "codex", config: { setupMode: "managed", homePath: root } },
-          },
-        });
-        const door = yield* makeAgentSettingsDoor(engine.settings, () => engine.providers);
-        const codex = yield* door.read().pipe(
-          Effect.map((snapshot) => snapshot.providers?.find(({ id }) => id === fixtureChoice.lane)),
-          Effect.repeat({
-            until: (row) => row?.home === root,
-            schedule: Schedule.spaced("250 millis"),
-          }),
-          Effect.timeout("20 seconds"),
-        );
-        expect(codex).toMatchObject({ home: root, canInstall: false, canSignIn: true });
-        expect(codex?.installation?.phase).toBeDefined();
-        expect(codex?.signIn?.phase).toBeDefined();
-        const token = "isolated-fixture-secret-value";
-        const write = yield* door.act({
-          kind: "set-environment",
-          instanceId: fixtureChoice.lane,
-          name: "PE_TEST_TOKEN",
-          value: token,
-          secret: true,
-        });
-        expect(JSON.stringify(write)).not.toContain(token);
-        yield* door.act({
-          kind: "name-provider",
-          instanceId: fixtureChoice.lane,
-          name: "Isolated Codex",
-        });
-        const after = yield* door.read();
-        expect(after.providers?.find(({ id }) => id === fixtureChoice.lane)).toMatchObject({
-          displayName: "Isolated Codex",
-          environment: [{ name: "PE_TEST_TOKEN", secret: true }],
-        });
-        expect(JSON.stringify(after)).not.toContain(token);
-        expect(after.providers?.map(({ driver }) => driver)).toEqual(["codex", "claudeAgent"]);
-      }),
-    ),
+  () => {
+    const frames: string[] = [];
+    const launchArgument = "private-launch-fixture-marker";
+    return isolatedEngine(
+      (engine) =>
+        Effect.gen(function* () {
+          const root = yield* Effect.tryPromise(() => mkdtemp(join(tmpdir(), "pe-managed-codex-")));
+          yield* engine.settings.updateSettings({
+            patch: {},
+            providerInstanceMutation: {
+              operation: "upsert",
+              instanceId: fixtureModel.instanceId,
+              instance: {
+                driver: "codex",
+                config: { setupMode: "managed", homePath: root, launchArgs: launchArgument },
+              },
+            },
+          });
+          const door = yield* makeAgentSettingsDoor(engine.settings, () => engine.providers);
+          const codex = yield* door.read().pipe(
+            Effect.map((snapshot) =>
+              snapshot.providers?.find(({ id }) => id === fixtureChoice.lane),
+            ),
+            Effect.repeat({
+              until: (row) => row?.home === root,
+              schedule: Schedule.spaced("250 millis"),
+            }),
+            Effect.timeout("20 seconds"),
+          );
+          expect(codex).toMatchObject({ home: root, canInstall: false, canSignIn: true });
+          expect(codex?.installation?.phase).toBeDefined();
+          expect(codex?.signIn?.phase).toBeDefined();
+          const token = "isolated-fixture-secret-value";
+          const write = yield* door.act({
+            kind: "set-environment",
+            instanceId: fixtureChoice.lane,
+            name: "PE_TEST_TOKEN",
+            value: token,
+            secret: true,
+          });
+          expect(JSON.stringify(write)).not.toContain(token);
+          yield* door.act({
+            kind: "name-provider",
+            instanceId: fixtureChoice.lane,
+            name: "Isolated Codex",
+          });
+          const after = yield* door.read();
+          expect(after.providers?.find(({ id }) => id === fixtureChoice.lane)).toMatchObject({
+            displayName: "Isolated Codex",
+            environment: [{ name: "PE_TEST_TOKEN", secret: true }],
+          });
+          expect(JSON.stringify(after)).not.toContain(token);
+          expect(after.providers?.map(({ driver }) => driver)).toEqual(["codex", "claudeAgent"]);
+          expect(frames.some((line) => line.includes('"launchArgs":"[redacted]"'))).toBe(true);
+          expect(frames.some((line) => line.includes(launchArgument) || line.includes(token))).toBe(
+            false,
+          );
+          for (const line of frames) JSON.parse(line);
+        }),
+      { recordFrame: (line) => void frames.push(line) },
+    );
+  },
   120_000,
 );
 
@@ -1294,13 +1341,40 @@ effectTest(
 );
 effectTest(
   "production repairs partial gateway writes, fences delegation, and drains private state",
-  () =>
-    TestClock.withLive(
+  () => {
+    const logs = captureLogs();
+    return TestClock.withLive(
       Effect.gen(function* () {
         const root = yield* Effect.tryPromise(() => mkdtemp(join(tmpdir(), "pe-lanes-")));
         const { binaryPath, env } = yield* Effect.tryPromise(() => fixtureProvider(root, "codex"));
         const machine = stateTree(stateRoot("dev", root, root));
         const fs = yield* FileSystem.FileSystem;
+        const historyRoot = join(machine.state, "t3", "provider-identities");
+        yield* fs.makeDirectory(historyRoot, { recursive: true });
+        const incompatible = `pea-${"1".repeat(60)}`;
+        const compatible = `pea-${"2".repeat(60)}`;
+        const oversized = `pea-${"3".repeat(60)}`;
+        const incompatibleBytes = JSON.stringify({ id: incompatible, driver: "codex" });
+        yield* fs.writeFileString(join(historyRoot, incompatible), incompatibleBytes);
+        // A valid identity followed by JSON whitespace would load without the size check.
+        yield* fs.writeFileString(
+          join(historyRoot, oversized),
+          JSON.stringify({
+            id: oversized,
+            engine: "codex",
+            pays: "firm-key",
+            via: { kind: "direct" },
+          }) + " ".repeat(4 * 1024 * 1024),
+        );
+        yield* fs.writeFileString(
+          join(historyRoot, compatible),
+          JSON.stringify({
+            id: compatible,
+            engine: "codex",
+            pays: "gateway-key",
+            via: { kind: "gateway", name: "https://history-fixture.test/private-fixture-path" },
+          }),
+        );
         if (process.platform === "win32") {
           const launcherHome = join(root, "node_modules", "@anthropic-ai", "claude-code", "bin");
           yield* fs.makeDirectory(launcherHome, { recursive: true });
@@ -1337,14 +1411,23 @@ effectTest(
         const firstCredential = crypto.randomUUID();
         const secondCredential = crypto.randomUUID();
         const partial = "https://half-applied.test";
-        const orphan = laneRoute("codex", { gateway: partial, credential: "subscription" });
-        const secondPartial = laneRoute("codex", { gateway: partial, credential: "gateway-key" });
+        const seed = yield* openKeyFingerprint(machine);
+        const orphan = laneRoute(
+          "codex",
+          { gateway: partial, credential: "subscription" },
+          seed.gatewaySetup("codex", "subscription", partial),
+        );
+        const secondPartial = laneRoute(
+          "codex",
+          { gateway: partial, credential: "gateway-key" },
+          seed.gatewaySetup("codex", "gateway-key", partial),
+        );
         let failSecondWrite = true;
         let unreadableFirmKey = false;
         const machineState = vi.spyOn(Ownership, "hostState").mockReturnValue(machine);
         const firmHome = vi
           .spyOn(ProductPaths, "firmHome")
-          .mockReturnValue({ root: null, looked: [] });
+          .mockReturnValue({ root, looked: [root] });
         const firmKey = vi
           .spyOn(SharedKeys, "sharedKeysAsync")
           .mockImplementation(async () =>
@@ -1355,6 +1438,15 @@ effectTest(
         let sidecar: Effect.Success<ReturnType<typeof startSidecar>> | undefined;
         const open = vi.spyOn(Engine, "openEngine").mockImplementation((options) =>
           Effect.gen(function* () {
+            expect(options.retiredLanes).toEqual([
+              expect.objectContaining({
+                id: compatible,
+                via: { kind: "gateway", name: "https://history-fixture.test" },
+              }),
+            ]);
+            expect(
+              yield* fs.readFileString(join(historyRoot, incompatible)).pipe(Effect.orDie),
+            ).toBe(incompatibleBytes);
             const started = yield* fixtureSidecar(
               options.baseDir,
               { ...options.env, ...env },
@@ -1402,7 +1494,7 @@ effectTest(
             machineState.mockRestore();
           }),
         );
-        const gateway = "https://lane-fixture.test";
+        const gateway = "https://lane-fixture.test/team-a";
         const readGateway = vi.fn((address: string) =>
           Effect.succeed({
             gateway: address,
@@ -1632,7 +1724,7 @@ effectTest(
           .toEqual({
             ok: false,
             refusal: "refused",
-            detail: "This chat's setup is no longer available. Start a new chat to continue.",
+            detail: "This chat's setup is no longer available. Choose a setup for a new chat.",
           });
         const retired = yield* engine.readSession(gatewayAnswer.session);
         expect(retired.items.length).toBeGreaterThan(0);
@@ -1763,6 +1855,7 @@ effectTest(
                 lanes.find((lane) => lane.engine === "codex" && lane.pays === "personal-key")!,
             ),
           );
+        expect((yield* replaceKey(personal.id, "a").pipe(Effect.exit))._tag).toBe("Failure");
         yield* replaceKey(personal.id, firstCredential);
         const firstKey = yield* readyPersonal(personal.id);
         const personalChat = yield* start("lane-evidence", {
@@ -1772,6 +1865,24 @@ effectTest(
         expect(readEvidence(yield* completed(personalChat.session))).toMatchObject({
           key: fingerprint(firstCredential),
         });
+        const followUp = yield* engine.handle.send({
+          ...draft("lane-evidence"),
+          session: personalChat.session,
+        });
+        expect(followUp).toMatchObject({ ok: true, value: { session: personalChat.session } });
+        yield* waitView(
+          engine,
+          personalChat.session,
+          (view) => view.runs.length === 2 && view.runs.at(-1)?.phase === "completed",
+        );
+        const settingsBeforeReplacement = yield* door.read();
+        const fingerprintOf = (id: LaneId) =>
+          settingsBeforeReplacement.providers?.find((row) => row.id === id)?.keyFingerprint;
+        const firstFingerprint = fingerprintOf(firstKey.id);
+        const firmFingerprint = fingerprintOf(firm.id);
+        expect(firstFingerprint).toMatch(/^[0-9a-f]{16}$/);
+        expect(firmFingerprint).toMatch(/^[0-9a-f]{16}$/);
+        expect(firstFingerprint).not.toBe(fingerprint(firstCredential).slice(0, 16));
         yield* replaceKey(firstKey.id, secondCredential);
         const secondKey = yield* readyPersonal(firstKey.id);
         expect(
@@ -1788,9 +1899,236 @@ effectTest(
         expect(readEvidence(yield* completed(replacement.session))).toMatchObject({
           key: fingerprint(secondCredential),
         });
-      }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
-    ),
-  150_000,
+        expect((yield* engine.readSession(personalChat.session)).runs).toHaveLength(2);
+        const receipt = join(machine.state, "secrets", "inference-codex-personal-key.json");
+        const recorded = yield* Effect.tryPromise(() => readFile(receipt, "utf8"));
+        const currentFingerprint = () =>
+          door
+            .read()
+            .pipe(
+              Effect.map(
+                (state) => state.providers?.find((row) => row.id === secondKey.id)?.keyFingerprint,
+              ),
+            );
+        yield* Effect.tryPromise(() => unlink(receipt));
+        expect(yield* currentFingerprint()).toBe("unknown");
+        yield* Effect.tryPromise(() =>
+          writeFile(receipt, JSON.stringify({ ...JSON.parse(recorded), seedId: "old-seed" })),
+        );
+        expect(yield* currentFingerprint()).toBe("unknown");
+        yield* Effect.tryPromise(() => writeFile(receipt, recorded));
+        expect(yield* currentFingerprint()).toMatch(/^[0-9a-f]{16}$/);
+        const replacementView = yield* completed(replacement.session);
+        const { sqlite } = readEvidence(replacementView);
+        const swapped = crypto.randomUUID();
+        const setFixtureKey = (sensitive: boolean) =>
+          rpc.settings.updateSettings({
+            patch: {},
+            providerInstanceMutation: {
+              operation: "upsert",
+              instanceId: secondKey.id,
+              instance: {
+                driver: "codex",
+                enabled: true,
+                config: settingsConfig,
+                environment: [
+                  { name: "CODEX_SQLITE_HOME", value: sqlite },
+                  { name: "OPENAI_API_KEY", value: swapped, sensitive },
+                ],
+              },
+            },
+          });
+        const savedInstances = settings(yield* rpc.settings.getSettings()).providerInstances;
+        const settingsConfig = savedInstances[secondKey.id]?.config;
+        yield* setFixtureKey(true);
+        const secretSlot = join(
+          machine.state,
+          "t3",
+          "userdata",
+          "secrets",
+          `provider-env-${Buffer.from(secondKey.id).toString("base64url")}-${Buffer.from("OPENAI_API_KEY").toString("base64url")}.bin`,
+        );
+        expect(yield* Effect.tryPromise(() => readFile(secretSlot, "utf8"))).toBe(swapped);
+        expect(yield* currentFingerprint()).toBe("unknown");
+        // The raw T3 update bypasses the host's key-save path and its provider refresh.
+        yield* engine.providers.act(
+          { kind: "refresh-provider", instanceId: secondKey.id },
+          "codex",
+        );
+        yield* lanes(({ lanes }) => lanes.some((lane) => lane.id === secondKey.id && ready(lane)));
+        const swappedSend = yield* engine.handle.send({
+          ...draft("lane-evidence"),
+          session: replacement.session,
+        });
+        if (!swappedSend.ok)
+          throw Error(
+            `The swapped-key send was refused: ${swappedSend.refusal} (${swappedSend.detail})`,
+          );
+        const readSendLines = () =>
+          logs.lines
+            .flatMap(({ message }) => message)
+            .filter(
+              (line): line is string =>
+                typeof line === "string" && line.startsWith('Pea {"event":"send",'),
+            );
+        const readSendRecords = () => readSendLines().map((line) => JSON.parse(line.slice(4)));
+        const swapRecord = readSendRecords().findLast(
+          (row) => row.phase === "attempt" && row.sessionId === swappedSend.value.session,
+        );
+        expect(swapRecord).toMatchObject({
+          requested: { payer: "personal-key" },
+          savedSetup: { source: "saved-settings", credential: { source: "unknown" } },
+        });
+        expect(readSendRecords()).toContainEqual(
+          expect.objectContaining({
+            phase: "outcome",
+            attemptId: swapRecord.attemptId,
+            outcome: "accepted",
+          }),
+        );
+        yield* waitView(
+          engine,
+          swappedSend.value.session,
+          (view) => view.runs.length === 2 && view.runs.at(-1)?.phase === "completed",
+        );
+        yield* setFixtureKey(false);
+        expect(
+          settings(yield* rpc.settings.getSettings()).providerInstances[secondKey.id]?.environment,
+        ).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ name: "OPENAI_API_KEY", value: swapped }),
+          ]),
+        );
+        const masked = (yield* door.read()).providers?.find((row) => row.id === secondKey.id);
+        expect(masked?.environment).toContainEqual({ name: "OPENAI_API_KEY", secret: true });
+        expect(masked?.keyFingerprint).toBe("unknown");
+        expect(JSON.stringify(masked)).not.toContain(swapped);
+        const sendLines = readSendLines();
+        expect(readSendRecords()).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              sessionId: firmChat.session,
+              requested: expect.objectContaining({ payer: "firm-key" }),
+              savedSetup: expect.objectContaining({
+                source: "saved-settings",
+                credential: {
+                  source: "host-configured",
+                  kind: "OPENAI_API_KEY",
+                  fingerprint: firmFingerprint,
+                },
+              }),
+            }),
+            expect.objectContaining({
+              sessionId: personalChat.session,
+              requested: expect.objectContaining({ payer: "personal-key" }),
+              savedSetup: expect.objectContaining({
+                credential: {
+                  source: "host-configured",
+                  kind: "OPENAI_API_KEY",
+                  fingerprint: firstFingerprint,
+                },
+              }),
+            }),
+            expect.objectContaining({
+              sessionId: subscription.session,
+              requested: expect.objectContaining({ payer: "subscription" }),
+              savedSetup: expect.objectContaining({
+                credential: { source: "unknown" },
+                destination: { source: "unknown" },
+              }),
+            }),
+            expect.objectContaining({
+              sessionId: gatewayAnswer.session,
+              requested: expect.objectContaining({ engine: "codex", routeKind: "gateway" }),
+              savedSetup: expect.objectContaining({
+                destination: {
+                  source: "host-configured",
+                  kind: "gateway",
+                  payer: "gateway-decides",
+                  host: "lane-fixture.test",
+                },
+              }),
+            }),
+          ]),
+        );
+        expect(sendLines.join("\n")).not.toContain(firmCredential);
+        expect(sendLines.join("\n")).not.toContain(firstCredential);
+        expect(sendLines.join("\n")).not.toContain(swapped);
+        expect(sendLines.join("\n")).not.toContain("/team-a");
+        yield* door.act({ kind: "field", path: ["inferenceGateway"], value: gateway });
+        const beforeUnreadable = yield* lanes((catalog) =>
+          catalog.lanes.some((lane) => lane.id === routed.id && ready(lane)),
+        );
+        const seedPath = join(machine.state, "secrets", "inference.json");
+        const backup = `${seedPath}.fixture-backup`;
+        yield* fs.rename(seedPath, backup);
+        yield* fs.makeDirectory(seedPath);
+        yield* engine.reconcile();
+        const heldIds = beforeUnreadable.lanes
+          .filter((lane) => lane.pays === "firm-key" || lane.via.kind === "gateway")
+          .map(({ id }) => id);
+        const blocked = yield* lanes((catalog) =>
+          heldIds.every((id) =>
+            catalog.lanes.some(
+              (lane) =>
+                lane.id === id &&
+                lane.state.is === "needs" &&
+                lane.state.why === "saved-secret-unreadable",
+            ),
+          ),
+        );
+        expect(
+          blocked.lanes
+            .filter(({ id }) => heldIds.includes(id))
+            .map(({ id }) => id)
+            .sort(),
+        ).toEqual(heldIds.sort());
+        expect(settings(yield* rpc.settings.getSettings()).providerInstances).toHaveProperty(
+          routed.id,
+        );
+        yield* fs.rename(seedPath, `${seedPath}.fixture-unreadable`);
+        yield* fs.rename(backup, seedPath);
+        yield* door.act({ kind: "check-again", instanceId: routed.id });
+        yield* lanes((catalog) =>
+          catalog.lanes.some((lane) => lane.id === routed.id && ready(lane)),
+        );
+        yield* setFixtureKey(true);
+        yield* fs.rename(secretSlot, `${secretSlot}.fixture-backup`);
+        yield* engine.reconcile();
+        yield* lanes(({ lanes }) =>
+          lanes.some(
+            (lane) =>
+              lane.id === secondKey.id &&
+              lane.state.is === "needs" &&
+              lane.state.why === "saved-key-unreadable",
+          ),
+        );
+        const savedPersonal = settings(yield* rpc.settings.getSettings()).providerInstances[
+          secondKey.id
+        ];
+        expect(savedPersonal?.environment).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ name: "OPENAI_API_KEY", valueRedacted: true }),
+          ]),
+        );
+        yield* fs.rename(`${secretSlot}.fixture-backup`, secretSlot);
+        const proof = process.env.PE_TEST_PAYER_RECEIPTS;
+        if (proof)
+          yield* Effect.tryPromise(async () => {
+            await writeFile(proof, sendLines.join("\n"));
+            await writeFile(
+              `${proof}.settings.json`,
+              JSON.stringify({ firmFingerprint, firstFingerprint }),
+            );
+          });
+      }).pipe(
+        Effect.provide(RunRegistry.layer),
+        Effect.provide(NodeServices.layer),
+        Effect.provide(logs.layer),
+      ),
+    );
+  },
+  240_000,
 );
 
 const versionProbePath = (command: ChildProcess.StandardCommand) =>
@@ -1824,7 +2162,7 @@ effectTest(
         const machine = stateTree(stateRoot("dev", root, root));
         const ownership = vi.spyOn(Ownership, "hostState").mockReturnValue(machine);
         yield* seedFixtureT3(join(machine.state, "t3"));
-        const firm = vi.spyOn(ProductPaths, "firmHome").mockReturnValue({ root: null, looked: [] });
+        const firm = vi.spyOn(ProductPaths, "firmHome").mockReturnValue({ root, looked: [root] });
         const key = vi
           .spyOn(SharedKeys, "sharedKeysAsync")
           .mockResolvedValue({ keys: { "anthropic.api-key": "fixture-firm-only" } });
@@ -3806,7 +4144,9 @@ effectTest(
               workLinks: ["fixture-work"],
             };
             const gatewayChoice = {
-              lane: laneRoute("codex", { gateway, credential: "gateway-key" }).lane.id,
+              lane: engine.providers.lanes!().find(
+                ({ route }) => route.gateway === gateway && route.credential === "gateway-key",
+              )!.lane.id,
               model: fixtureModel.model,
             };
             const firstDraft = {
@@ -3950,9 +4290,7 @@ effectTest(
             );
           }),
         {
-          lanes: [
-            { ...laneRoute("codex", { gateway, credential: "gateway-key" }), reading: available },
-          ],
+          lanes: [{ ...fixtureGatewayLane("codex", gateway, "gateway-key"), reading: available }],
           bindRuns: (feed) =>
             Effect.acquireRelease(
               Effect.sync(() =>
@@ -3982,7 +4320,10 @@ effectTest(
     TestClock.withLive(
       Effect.gen(function* () {
         const runs = yield* RunRegistry;
-        const secret = "fixture-exchange-credential";
+        const secret = readCredential(
+          "fixture:t3-engine.test:4",
+          () => "fixture-exchange-credential",
+        );
         const fenced = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
         const closed: RunRef[] = [];
@@ -4059,9 +4400,9 @@ effectTest(
               const original = yield* delegate("original child");
               const originalEvidence = yield* evidence(original);
               const rootEvidence = yield* evidence(root);
-              const rootContext = yield* exchangeT3Context(secret, rootEvidence);
-              const admit = (context: string) =>
-                callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: context });
+              const rootContext = yield* exchangeT3Context(revealCredential(secret), rootEvidence);
+              const admit = (context: Secret) =>
+                callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: revealCredential(context) });
               expect(admit(rootContext.context)).toHaveProperty("caller");
               const stop = yield* engine.handle
                 .cancel({ session: root.thread, target: yield* activeAttempt(engine, root) })
@@ -4084,7 +4425,9 @@ effectTest(
               const laterEvidence = yield* evidence(later);
               expect(admit(rootContext.context)).toMatchObject({ refusal: { code: "run.closed" } });
               for (const captured of [rootEvidence, originalEvidence, laterEvidence])
-                expect(yield* Effect.result(exchangeT3Context(secret, captured))).toMatchObject({
+                expect(
+                  yield* Effect.result(exchangeT3Context(revealCredential(secret), captured)),
+                ).toMatchObject({
                   _tag: "Failure",
                   failure: { code: "run.closed" },
                 });

@@ -1,3 +1,4 @@
+import { readCredential, reveal } from "@pe/host-contracts/credential-read";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { request as httpRequest } from "node:http";
 import { Readable } from "node:stream";
@@ -33,19 +34,23 @@ const context = new AsyncLocalStorage<InvocationContext>();
 export const invocationContext = () => context.getStore();
 export const withInvocationContext = <T>(value: InvocationContext, run: () => T): T => {
   const headers = new Headers(value.headers);
-  const token = process.env[HOST_CONTEXT_VARIABLE]?.trim();
-  if (token && !headers.has(HOST_CONTEXT_HEADER)) headers.set(HOST_CONTEXT_HEADER, token);
+  const token = readCredential(
+    "caller:terminal",
+    () => process.env[HOST_CONTEXT_VARIABLE]?.trim() || undefined,
+  );
+  if (token && !headers.has(HOST_CONTEXT_HEADER)) headers.set(HOST_CONTEXT_HEADER, reveal(token));
   // Capture transport identity before async tool/process entry; retain live caller capabilities.
   return context.run({ ...value, headers: Object.freeze(Object.fromEntries(headers)) }, run);
 };
 
 function capturedContextHash() {
   const held = invocationContext();
-  const identity =
-    (held
-      ? new Headers(held.headers).get(HOST_CONTEXT_HEADER)
-      : process.env[HOST_CONTEXT_VARIABLE]?.trim()) || "human";
-  return createHash("sha256").update(identity).digest("hex");
+  const identity = held
+    ? new Headers(held.headers).get(HOST_CONTEXT_HEADER)
+    : process.env[HOST_CONTEXT_VARIABLE]?.trim();
+  return createHash("sha256")
+    .update(identity || "human")
+    .digest("hex");
 }
 function outboxFile(slot: string) {
   // The caller's slot already includes the host base. A new root must find old pending intent.
@@ -168,6 +173,9 @@ export const carriesCallerContext = (): boolean =>
 /** This process's caller context (a harness child's, or the owner's terminal's) rides every host call. */
 function carryContext(headers: Headers) {
   if (invocationContext()) return;
-  const token = process.env[HOST_CONTEXT_VARIABLE]?.trim();
-  if (token && !headers.has(HOST_CONTEXT_HEADER)) headers.set(HOST_CONTEXT_HEADER, token);
+  const token = readCredential(
+    "caller:terminal",
+    () => process.env[HOST_CONTEXT_VARIABLE]?.trim() || undefined,
+  );
+  if (token && !headers.has(HOST_CONTEXT_HEADER)) headers.set(HOST_CONTEXT_HEADER, reveal(token));
 }

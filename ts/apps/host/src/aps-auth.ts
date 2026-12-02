@@ -1,3 +1,9 @@
+import {
+  readCredential,
+  releaseCredential,
+  reveal,
+  type Secret,
+} from "@pe/host-contracts/credential-read";
 import { stateSegments } from "@pe/host-contracts/service-identity";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
@@ -41,7 +47,7 @@ type NormalizedApsTokenRequest = {
 
 type ApsCredentials = {
   readonly clientId: string;
-  readonly clientSecret: string | null;
+  readonly clientSecret: Secret | null;
 };
 
 const persistedTokenRecordSchema = Schema.Struct({
@@ -50,7 +56,11 @@ const persistedTokenRecordSchema = Schema.Struct({
   refreshToken: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
 });
 
-type PersistedTokenRecord = Schema.Schema.Type<typeof persistedTokenRecordSchema>;
+type PersistedTokenRecord = {
+  readonly accessToken: Secret;
+  readonly expiresAtUtc: string;
+  readonly refreshToken: Secret;
+};
 
 const tokenFileSchema = z.looseObject({
   entries: z.array(z.looseObject({ key: z.string(), protectedPayload: z.unknown() })),
@@ -166,7 +176,11 @@ export const apsAuthToken: (
       const current = yield* loadPersistedToken(tokenKey, "aps.auth.token", interactive);
       if (current && isTokenFresh(current)) return toTokenResult(request, current);
 
-      if (request.flowKind === ApsAuthFlowKind.ThreeLeggedConfidential && current?.refreshToken) {
+      if (
+        request.flowKind === ApsAuthFlowKind.ThreeLeggedConfidential &&
+        current &&
+        reveal(current.refreshToken)
+      ) {
         const refreshed = yield* Effect.result(
           refreshApsToken(credentials, request, current.refreshToken),
         );
@@ -230,7 +244,7 @@ function toPersistedTokenStatus(
     exists: token != null,
     expiresAtUtc: token?.expiresAtUtc ?? null,
     flowKind: request.flowKind,
-    hasRefreshToken: Boolean(token?.refreshToken),
+    hasRefreshToken: Boolean(token && reveal(token.refreshToken)),
     scopeProfile: request.scopeProfile,
   };
 }
@@ -240,10 +254,10 @@ function toTokenResult(
   token: PersistedTokenRecord,
 ): ApsTokenResult {
   return {
-    accessToken: token.accessToken,
+    accessToken: reveal(token.accessToken),
     expiresAtUtc: token.expiresAtUtc,
     flowKind: request.flowKind,
-    refreshToken: token.refreshToken || null,
+    refreshToken: reveal(token.refreshToken) || null,
     scopeProfile: request.scopeProfile,
   };
 }
@@ -266,11 +280,11 @@ const acquireClientCredentialsToken = Effect.fnUntraced(function* (
 const refreshApsToken = Effect.fnUntraced(function* (
   credentials: ApsCredentials,
   request: NormalizedApsTokenRequest,
-  refreshToken: string,
+  refreshToken: Secret,
 ) {
   const response = yield* requestToken("aps.auth.token", credentials, {
     grant_type: "refresh_token",
-    refresh_token: refreshToken,
+    refresh_token: reveal(refreshToken),
     scope: resolveApsScopes(request).join(" "),
   });
   return yield* parseTokenResponse("aps.auth.token", response, refreshToken);
@@ -307,16 +321,17 @@ const acquireInteractiveToken = Effect.fnUntraced(function* (
     return yield* Effect.fail(
       new LocalOpError("aps.auth.login", "APS authorization callback state did not match."),
     );
-  if (!callback.code)
+  const code = readCredential("aps:authorization-code", () => callback.code || undefined);
+  if (!code)
     return yield* Effect.fail(
       new LocalOpError("aps.auth.login", "APS authorization callback did not include a code."),
     );
 
   const response = yield* requestToken("aps.auth.login", credentials, {
-    code: callback.code,
+    code: reveal(code),
     grant_type: "authorization_code",
     redirect_uri: CALLBACK_URI,
-  });
+  }).pipe(Effect.ensuring(Effect.sync(() => releaseCredential("aps:authorization-code", code))));
   return yield* parseTokenResponse("aps.auth.login", response);
 });
 
@@ -349,7 +364,7 @@ const requestToken = Effect.fnUntraced(function* (
   const response = yield* HttpClient.post(`${APS_AUTH_BASE_URL}/token`, {
     body: HttpBody.urlParams(UrlParams.fromInput(form)),
     headers: {
-      authorization: `Basic ${Buffer.from(`${credentials.clientId}:${credentials.clientSecret}`).toString("base64")}`,
+      authorization: `Basic ${Buffer.from(`${credentials.clientId}:${reveal(credentials.clientSecret)}`).toString("base64")}`,
     },
   }).pipe(
     Effect.timeout(REQUEST_TIMEOUT_MS),
@@ -373,14 +388,19 @@ const requestToken = Effect.fnUntraced(function* (
 
 function toPersistedTokenRecord(
   response: ApsTokenResponse,
-  fallbackRefreshToken = "",
+  fallbackRefreshToken: Secret = readCredential("aps:empty-refresh", () => ""),
 ): PersistedTokenRecord {
-  if (typeof response.access_token !== "string" || !response.access_token)
-    throw new Error("APS token response did not include an access token.");
+  const accessToken = readCredential("aps:access", () =>
+    typeof response.access_token === "string" ? response.access_token || undefined : undefined,
+  );
+  if (!accessToken) throw new Error("APS token response did not include an access token.");
   return {
-    accessToken: response.access_token,
-    refreshToken:
-      typeof response.refresh_token === "string" ? response.refresh_token : fallbackRefreshToken,
+    accessToken,
+    refreshToken: readCredential("aps:refresh", () =>
+      typeof response.refresh_token === "string"
+        ? response.refresh_token
+        : reveal(fallbackRefreshToken),
+    ),
     expiresAtUtc: resolveExpiryUtc(response).toISOString(),
   };
 }
@@ -388,7 +408,7 @@ function toPersistedTokenRecord(
 const parseTokenResponse = Effect.fnUntraced(function* (
   operationKey: string,
   response: ApsTokenResponse,
-  fallbackRefreshToken = "",
+  fallbackRefreshToken: Secret = readCredential("aps:empty-refresh", () => ""),
 ) {
   return yield* Effect.try({
     try: () => toPersistedTokenRecord(response, fallbackRefreshToken),
@@ -420,11 +440,12 @@ function readApsError(text: string): string {
   }
 }
 
-const readApsCredentials = Effect.fnUntraced(function* (
+export const readApsCredentials = Effect.fnUntraced(function* (
   operationKey: string,
   requireSecret: boolean,
+  machine = hostState(),
 ) {
-  const file = credentialsKind.in(hostState());
+  const file = credentialsKind.in(machine);
   const settingsPath = file.path;
   const settings = read(file);
   if (settings.kind === "unavailable")
@@ -441,8 +462,10 @@ const readApsCredentials = Effect.fnUntraced(function* (
     );
 
   const clientId = settings.value.apswebclientid1;
-  const secret = settings.value.apswebclientsecret1;
-  const clientSecret = typeof secret === "string" ? secret.trim() || null : null;
+  const clientSecret = readCredential(
+    "aps:client",
+    () => settings.value.apswebclientsecret1?.trim() || null,
+  );
   if (requireSecret && !clientSecret)
     return yield* Effect.fail(
       new LocalOpError(
@@ -475,7 +498,12 @@ const loadPersistedToken = Effect.fnUntraced(function* (
       Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(persistedTokenRecordSchema))),
       Effect.option,
     );
-    if (token._tag === "Some") return token.value;
+    if (token._tag === "Some")
+      return {
+        accessToken: readCredential("aps:access", () => token.value.accessToken),
+        expiresAtUtc: token.value.expiresAtUtc,
+        refreshToken: readCredential("aps:refresh", () => token.value.refreshToken),
+      };
   }
   if (allowSignIn) return null;
   return yield* Effect.fail(
@@ -484,12 +512,25 @@ const loadPersistedToken = Effect.fnUntraced(function* (
 });
 
 const savePersistedToken = Effect.fnUntraced(function* (key: string, token: PersistedTokenRecord) {
-  const protectedPayload = yield* protectUserSecret(JSON.stringify(token));
+  const protectedPayload = yield* protectUserSecret(
+    JSON.stringify({
+      ...token,
+      accessToken: reveal(token.accessToken),
+      refreshToken: reveal(token.refreshToken),
+    }),
+  );
   yield* changeSignIns("aps.auth.token", ["save", key, protectedPayload]);
 });
 
 const deletePersistedTokensByClientId = (clientId: string) =>
-  changeSignIns("aps.auth.logout", ["remove", clientId + "|", ""]);
+  changeSignIns("aps.auth.logout", ["remove", clientId + "|", ""]).pipe(
+    Effect.tap(() =>
+      Effect.sync(() => {
+        releaseCredential("aps:access");
+        releaseCredential("aps:refresh");
+      }),
+    ),
+  );
 
 /** Auth writes share exclusion with Revit. They cannot default a damaged credentials file. */
 const changeSignIns = (operation: string, change: readonly string[]) =>

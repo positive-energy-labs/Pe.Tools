@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { projectGatewayOrigin } from "@pe/agent-contracts/gateway";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { RegistryContext } from "@effect/atom-react";
@@ -642,7 +643,9 @@ test("running thread and pending/failed first send keep composer and Stop when n
     if (id === "agent-settings.get") {
       return {
         spec: { source: { tag: "fixture", commit: "fixture" }, general: [], drivers: [] },
-        values: { inferenceGateway: gatewayUnreachable ? "https://bad.invalid" : "" },
+        values: {
+          inferenceGateway: gatewayUnreachable ? projectGatewayOrigin("https://bad.invalid") : "",
+        },
         instances: [],
         providers: [
           {

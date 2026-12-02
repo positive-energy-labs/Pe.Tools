@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // When a chat cannot answer, Pea says why in the transcript and the message carries its fix.
 // Pure derivation first, then the message drawn alone, then the real chat pane over fixture readings.
+import { projectGatewayOrigin } from "@pe/agent-contracts/gateway";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { RegistryContext } from "@effect/atom-react";
@@ -71,7 +72,9 @@ const lane = (
   id: LaneId.make(id),
   engine,
   pays,
-  via: gateway ? { kind: "gateway", name: gateway } : { kind: "direct" },
+  via: gateway
+    ? { kind: "gateway", name: projectGatewayOrigin(`https://${gateway}`) }
+    : { kind: "direct" },
   state,
 });
 const ready = (id: string, engine: Lane["engine"], pays: Lane["pays"], gateway?: string) =>
@@ -379,7 +382,7 @@ test("a coworker's chat names the firm, continues in a new chat on a way that wo
       await screen.findByText(`I can't answer through ${laneTitle(gatewayKey)}.`),
     ).toBeTruthy();
     expect(
-      screen.getByText("aperture offers no Claude model. Your firm must set one up."),
+      screen.getByText("https://aperture offers no Claude model. Your firm must set one up."),
     ).toBeTruthy();
     fireEvent.keyDown(message, { key: "Enter", ctrlKey: true });
     expect(door).not.toHaveBeenCalledWith("agent-session.send", expect.anything());
@@ -441,7 +444,7 @@ test("Pea's message goes when the reading changes, and only the typed text is se
       default: { lane: gatewayKey.id, model: model.model },
       lanes: [{ ...gatewayKey, state: { is: "needs", why: "gateway-unreachable" } }, firmKey],
     });
-    expect(await screen.findByText("aperture did not answer.")).toBeTruthy();
+    expect(await screen.findByText("https://aperture did not answer.")).toBeTruthy();
     expect(screen.queryByText(/Your firm must set one up/)).toBeNull();
     await emit({
       default: { lane: gatewayKey.id, model: model.model },
@@ -536,7 +539,7 @@ test("nothing ready on first run: Pea's message is the setup and the composer st
   }
 });
 
-test("a retired chat offers New chat and carries the draft into it", async () => {
+test("a retired gateway chat offers Choose a setup and carries the draft into it", async () => {
   const gone = ready("gone", "codex", "gateway-key", "gateway.test");
   const { router, box, registry } = mountChat({
     lanes: { lanes: [ready("codex", "codex", "subscription")] },
@@ -547,9 +550,28 @@ test("a retired chat offers New chat and carries the draft into it", async () =>
     expect(
       await screen.findByText(endedChatSentence({ kind: "retired", ...identity(gone) })),
     ).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Choose a setup" }));
     await waitFor(() => expect(router.state.location.search.thread).toBeUndefined());
     expect((await box()).value).toBe("Keep this");
+  } finally {
+    act(cleanup);
+    registry.dispose();
+  }
+});
+
+test("a retired firm setup opens the setup picker and carries the unsent draft", async () => {
+  const gone = ready("old-firm", "codex", "firm-key");
+  const current = ready("new-firm", "codex", "firm-key");
+  const { router, box, registry } = mountChat({
+    lanes: { lanes: [current] },
+    session: chatOn({ kind: "retired", ...identity(gone) }),
+  });
+  try {
+    fireEvent.change(await box(), { target: { value: "Keep this" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Choose a setup" }));
+    await waitFor(() => expect(router.state.location.search.thread).toBeUndefined());
+    expect((await box()).value).toBe("Keep this");
+    expect(await screen.findByRole("dialog")).toBeTruthy();
   } finally {
     act(cleanup);
     registry.dispose();

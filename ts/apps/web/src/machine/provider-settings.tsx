@@ -204,6 +204,11 @@ export function ProviderSettings({
         : null,
     ].filter(Boolean);
     const parts = [
+      provider?.keyFingerprint ? (
+        <span key="fingerprint">
+          Key fingerprint <code>{provider.keyFingerprint}</code>
+        </span>
+      ) : null,
       controls.length ? (
         <span key="controls" className="flex flex-wrap gap-1">
           {controls}

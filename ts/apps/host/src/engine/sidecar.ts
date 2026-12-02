@@ -264,6 +264,7 @@ export const startSidecar = Effect.fn("T3Sidecar.start")(
         new SidecarFailure({ operation: "authenticate", cause: "T3 session issue failed" }),
     }).pipe(
       Effect.flatMap(decodeBearer),
+
       Effect.mapError(
         () =>
           new SidecarFailure({
@@ -278,7 +279,10 @@ export const startSidecar = Effect.fn("T3Sidecar.start")(
       pid: process.child.pid,
       outcome: "ready",
     });
-    return { origin, bearer, pid: process.child.pid, environment };
+    const slot = `t3:bearer:${baseDir}`;
+    const token = readCredential(slot, () => bearer);
+    yield* Effect.addFinalizer(() => Effect.sync(() => releaseCredential(slot, token)));
+    return { origin, bearer: token, pid: process.child.pid, environment };
   },
   (effect) =>
     effect.pipe(
@@ -292,3 +296,4 @@ export const startSidecar = Effect.fn("T3Sidecar.start")(
       ),
     ),
 );
+import { readCredential, releaseCredential } from "@pe/host-contracts/credential-read";

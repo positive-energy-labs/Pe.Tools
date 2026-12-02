@@ -5,6 +5,7 @@ import { stateKind, updateState } from "@pe/host-contracts/kinds";
 import { firmHome } from "@pe/host-contracts/product-paths";
 import type { hostState } from "../host-ownership.ts";
 import { AgentSettingsRefusal } from "./agent-settings.ts";
+import { PersonalRevision } from "./lanes.ts";
 import { validPath } from "./engine-path.ts";
 import { gatewayOverrideKind, normalizeGateway, readGatewaySettings } from "./gateway-settings.ts";
 
@@ -40,7 +41,18 @@ export const programBindingsKind = stateKind({
   segments: () => ["agent-programs.json"],
 });
 export const personalLanesKind = stateKind({
-  schema: z.object({ codex: z.string().uuid().optional(), claude: z.string().uuid().optional() }),
+  schema: z.object({
+    codex: z
+      .string()
+      .uuid()
+      .transform((value) => PersonalRevision.make(value))
+      .optional(),
+    claude: z
+      .string()
+      .uuid()
+      .transform((value) => PersonalRevision.make(value))
+      .optional(),
+  }),
   place: () => "Personal inference key references",
   segments: () => ["agent-personal-lanes.json"],
   onInvalid: "keep",

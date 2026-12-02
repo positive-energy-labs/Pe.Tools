@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -18,7 +19,9 @@ import { originalProcess, sdkEnvelope } from "./native-receipt-fixture.ts";
 import { replayAnswer } from "./sdk-replay.ts";
 import { machineAcquisition, machineSessionAcquisition, unavailableShare } from "../src/machine.ts";
 import { detachedBridge, captureStore, machineOwner } from "./effect-test.ts";
-import { bindControl, mintContext } from "../src/control.ts";
+import { bindControl, mintContext as registeredMintContext } from "../src/control.ts";
+const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
+  reveal(registeredMintContext(...args));
 import { docListArgv, type SessionObservation } from "@pe/host-contracts/pe-revit-contract";
 import { unreadLeg } from "../src/update-reader.ts";
 import { crossingOf, contextHeaders } from "./callers.ts";

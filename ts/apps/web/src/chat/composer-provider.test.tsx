@@ -83,8 +83,8 @@ test("several ready sections group by engine and payer, the one that cannot answ
     "Codex · Your subscription",
     "Claude · Your subscription",
     "Codex · Your key",
-    "Codex · Your subscription through Aperture",
-    "Claude · Gateway key through Aperture",
+    "Codex · Your subscription through https://aperture",
+    "Claude · Gateway key through https://aperture",
     "Claude · Your key",
   ]);
 });
@@ -97,7 +97,7 @@ test("in a draft one press on a model chooses its engine, payer and model", () =
 
 test("a started chat lists only its own section's models, with no new-chat marker", () => {
   const { heads, options } = open(owner.lanes, { chat: owner.chat });
-  expect(heads()).toEqual(["Claude · Gateway key through Aperture"]);
+  expect(heads()).toEqual(["Claude · Gateway key through https://aperture"]);
   expect(options()).toEqual(["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"]);
 });
 
@@ -145,8 +145,8 @@ test("search finds models by their name and by their section's name", () => {
   fireEvent.change(search, { target: { value: "aperture" } });
   const heads = [...document.querySelectorAll(".dl-row-head")].map((head) => head.textContent);
   expect(heads).toEqual([
-    "Codex · Your subscription through Aperture",
-    "Claude · Gateway key through Aperture",
+    "Codex · Your subscription through https://aperture",
+    "Claude · Gateway key through https://aperture",
   ]);
   fireEvent.change(search, { target: { value: "haiku" } });
   expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual([
