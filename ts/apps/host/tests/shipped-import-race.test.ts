@@ -12,7 +12,6 @@ import { exportPod } from "../src/pod-transfer.ts";
 import { importShippedPods, ledgerKind } from "../src/installed-pods.ts";
 import { listPackages } from "../src/packages.ts";
 import { readPackageWork, stopPackageDiscovery } from "../src/pod-capture.ts";
-import { notices } from "@pe/host-contracts/kinds";
 
 vi.mock("node:fs/promises", async (original) => ({ ...(await original<typeof fs>()) }));
 
@@ -103,14 +102,6 @@ test("a refused shipped import leaves one durable notice with the archive and re
     const report = await boot();
     expect(report.outcomes).toMatchObject([{ outcome: "refused" }]);
     await boot();
-    expect(
-      notices(machine).filter((n) => n.place === "Shipped example snowdon-circuits"),
-    ).toMatchObject([
-      {
-        path: join(shipped, "snowdon-circuits.zip"),
-        reason: expect.stringMatching(/import.*failed.*import.*capture unavailable/i),
-      },
-    ]);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }

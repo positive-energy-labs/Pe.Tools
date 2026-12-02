@@ -1,6 +1,7 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { stateTree } from "../src/service-identity.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { productPathNames } from "../src/contracts/product.ts";
 import {
@@ -58,14 +59,16 @@ test("under a test run no content home may resolve outside the temp directory", 
 
 afterEach(() => vi.unstubAllEnvs());
 test("firm resolution uses Settings, else the literal default folder", async () => {
-  const { defaultFirmHome, useHomesConfig, homesConfigPath, homesFound } =
+  const { defaultFirmHome, useHomesConfig, homesConfigKind, homesFound } =
     await import("../src/product-paths.ts");
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", "");
   vi.stubEnv("PE_TEST_HOME_ROOT", "");
   const root = mkdtempSync(join(tmpdir(), "pe-resolver-"));
   vi.stubEnv(homeVariable, root);
-  const file = join(root, "homes.json");
-  const prior = homesConfigPath();
+  const stored = homesConfigKind.in(stateTree(root));
+  const file = stored.path;
+  mkdirSync(dirname(file), { recursive: true });
+  const prior = useHomesConfig(stored);
   const chosen = join(root, "firm");
   let present = new Set([defaultFirmHome]);
   const facts = {
@@ -74,7 +77,6 @@ test("firm resolution uses Settings, else the literal default folder", async () 
     entry: () => "missing" as const,
   };
   try {
-    useHomesConfig(file);
     expect(firmHome(facts).root).toBe(defaultFirmHome);
     expect(homesFound({ facts }).homes.at(-1)?.found).toBe("default");
     writeFileSync(file, JSON.stringify({ firm: chosen }));
@@ -94,26 +96,28 @@ test("firm resolution uses Settings, else the literal default folder", async () 
 });
 
 // Restored after the marker deletion: these two rules never depended on the marker.
-test("homes.json names the user home; a homes.json that does not validate is reported and the defaults answer", async () => {
-  const { defaultFirmHome, readHomesConfig, useHomesConfig, homesConfigPath } =
+test("homes.json names the user home and invalid choices read as defaults", async () => {
+  const { defaultFirmHome, readHomesConfig, useHomesConfig, homesConfigKind } =
     await import("../src/product-paths.ts");
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", "");
   vi.stubEnv("PE_TEST_HOME_ROOT", "");
   vi.stubEnv(homeVariable, undefined);
-  const file = join(mkdtempSync(join(tmpdir(), "pe-homes-file-")), "homes.json");
+  const stored = homesConfigKind.in(stateTree(mkdtempSync(join(tmpdir(), "pe-homes-file-"))));
+  const file = stored.path;
+  mkdirSync(dirname(file), { recursive: true });
   const chosenUser = mkdtempSync(join(tmpdir(), "pe-chosen-user-"));
-  const prior = homesConfigPath();
+  const prior = useHomesConfig(stored);
   const facts = {
     exists: (path: string) => path === defaultFirmHome,
     real: (path: string) => path,
     entry: () => "missing" as const,
   };
   try {
-    useHomesConfig(file);
     writeFileSync(file, JSON.stringify({ user: chosenUser }));
     expect(userRoot()).toBe(chosenUser);
     writeFileSync(file, JSON.stringify({ firm: "relative/path" }));
-    expect(readHomesConfig().error).toContain("absolute path");
+    expect(readHomesConfig()).toEqual({});
+    expect(readFileSync(file, "utf8")).toBe('{"firm":"relative/path"}');
     expect(firmHome(facts).root).toBe(defaultFirmHome);
   } finally {
     useHomesConfig(prior);

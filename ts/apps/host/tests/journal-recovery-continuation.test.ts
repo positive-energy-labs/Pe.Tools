@@ -13,14 +13,13 @@ import { RouteWorkspace } from "@pe/runtime";
 import { memberWork, settingsRouteState, type Caller, type WorkKey } from "@pe/agent-contracts";
 import { type ActionJournal } from "../src/action-journal.ts";
 import { RevitBridge } from "@pe/host-internal/bridge";
-import { RevitBridgeLive } from "../src/bridge.ts";
+import { RevitBridgeFixture as RevitBridgeLive } from "./bridge-layer.fixture.ts";
 import { bindCommandRuntime } from "../src/command-registry.ts";
 import { bindControl, currentCaller, workActorOf } from "../src/control.ts";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { captureStore, settle, testRegistry, journalAt, testOffer } from "./effect-test.ts";
 
 test.each([
-  { later: null, pea: false, crash: true, cut: "legacy" },
   { later: null, pea: false, crash: true, cut: "declaration" },
   { later: null, pea: false, crash: true, cut: null },
   { later: "human", pea: false, crash: true, cut: null },
@@ -219,60 +218,58 @@ test.each([
         expect(crashBytes).toBeDefined();
         expect(workBytes.length).toBeGreaterThan(0);
         // Exact producer bytes at the file commit, before either retirement or basis publication.
-        const bytes =
-          cut === "legacy" || partial
-            ? crashBytes
-                ?.toString()
-                .split("\n")
-                .map((line) => {
-                  if (!line) return line;
-                  const entry = JSON.parse(line);
-                  if (entry.receipt?.body?.kind === "action") {
-                    const row = entry.receipt.body.value;
-                    if (cut === "legacy") delete row.retirements;
-                    if (
-                      partial &&
-                      row.steps.some((step: { state: string }) => step.state === "succeeded")
-                    ) {
-                      row.state = "incomplete";
-                      row.error = "Interrupted while retiring";
-                      row.status = 503;
-                      row.result = null;
-                      const first = otherRoute
-                        ? { work: key, route: "other", paths: [["fields", "/height"]] }
-                        : outsideInput
-                          ? { work: key, route: "pods", paths: [["fields", "/width"]] }
-                          : {
-                              work: {
-                                ...key,
-                                work: memberWork({ pod: "design", path: "other.json" }),
-                              },
-                              route: "pods",
-                              paths: [["fields", "/width"]],
-                            };
-                      row.retirements = [
-                        first,
-                        { work: key, route: "pods", paths: [["fields", "/height"]] },
-                      ];
-                      row.steps.push({
-                        id: "retired-width",
-                        kind: "publication",
-                        key: "work.retire",
-                        state: "succeeded",
-                        input: row.retirements[0],
-                        result: {
-                          retired: first.paths,
-                          fulfilled: outsideInput
-                            ? [...first.paths, ["fields", "/height"]]
-                            : first.paths,
-                        },
-                      });
-                    }
+        const bytes = partial
+          ? crashBytes
+              ?.toString()
+              .split("\n")
+              .map((line) => {
+                if (!line) return line;
+                const entry = JSON.parse(line);
+                if (entry.receipt?.body?.kind === "action") {
+                  const row = entry.receipt.body.value;
+                  if (
+                    partial &&
+                    row.steps.some((step: { state: string }) => step.state === "succeeded")
+                  ) {
+                    row.state = "incomplete";
+                    row.error = "Interrupted while retiring";
+                    row.status = 503;
+                    row.result = null;
+                    const first = otherRoute
+                      ? { work: key, route: "other", paths: [["fields", "/height"]] }
+                      : outsideInput
+                        ? { work: key, route: "pods", paths: [["fields", "/width"]] }
+                        : {
+                            work: {
+                              ...key,
+                              work: memberWork({ pod: "design", path: "other.json" }),
+                            },
+                            route: "pods",
+                            paths: [["fields", "/width"]],
+                          };
+                    row.retirements = [
+                      first,
+                      { work: key, route: "pods", paths: [["fields", "/height"]] },
+                    ];
+                    row.steps.push({
+                      id: "retired-width",
+                      kind: "publication",
+                      key: "work.retire",
+                      state: "succeeded",
+                      input: row.retirements[0],
+                      result: {
+                        retired: first.paths,
+                        fulfilled: outsideInput
+                          ? [...first.paths, ["fields", "/height"]]
+                          : first.paths,
+                      },
+                    });
                   }
-                  return JSON.stringify(entry);
-                })
-                .join("\n")
-            : crashBytes;
+                }
+                return JSON.stringify(entry);
+              })
+              .join("\n")
+          : crashBytes;
         if (!bytes) throw Error("Missing crash journal");
         await writeFile(path, bytes);
         for (const [name, bytes] of workBytes) await writeFile(join(workDir, name), bytes);
@@ -364,19 +361,6 @@ test.each([
       // Boot finishes the interrupted row by itself: its steps all answered and succeeded, so it
       // retires its Work with no SDK read and no person pressing anything (K1b).
       // Owed is proven success without a completion fact, whoever settled the row.
-      if (cut === "legacy") {
-        expect(await restarted.recover("once")).toMatchObject({
-          state: "incomplete",
-          error: expect.stringContaining("Work retirement was not recorded"),
-          steps: [{ key: "pod.member.save", state: "succeeded" }],
-        });
-        expect(retire).not.toHaveBeenCalled();
-        const current = await restoredWork.read(key, "pods");
-        expect(settingsRouteState.schema.parse(current?.doc).fields["/width"]?.edit).toMatchObject({
-          value: 13,
-        });
-        return;
-      }
       const drains = crash || cut === "attempt";
       const recovered = drains
         ? await vi.waitFor(

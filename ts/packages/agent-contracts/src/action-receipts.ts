@@ -88,9 +88,7 @@ export const invocationOutcomeSchema = z.strictObject({
   ]),
   input: z.unknown(),
   reason: z.string().optional(),
-  // Only "retry" is produced now (K1b deleted Recover and Resume). The decoder keeps the old values
-  // because stored rows carry them, and a journal that fails to decode is discarded.
-  recovery: z.enum(["retry", "reconcile", "resume"]).optional(),
+  recovery: z.literal("retry").optional(),
   receiptId: z.string().optional(),
   snapshots: z.array(z.string()).optional(),
 });
@@ -102,9 +100,6 @@ const stepIntent = z.object({
   kind: z.enum(["native", "file", "publication"]),
   input: z.unknown(),
   process: nativeProcessSchema.optional(),
-  // Read-only since K1c: nothing writes or reads it, but stored steps carry it and steps are strict,
-  // so dropping it would fail decoding of an old journal, which is then discarded.
-  releases: z.array(z.strictObject({ action: z.string(), claim: claimSchema })).optional(),
   retired: z.literal(true).optional(),
   dispatchedAt: z.string().optional(),
 });
@@ -287,7 +282,13 @@ const retainedAttempt = actionAttempt.extend({
 });
 export const executableActionReceiptSchema = receiptStates(actionAttempt);
 export type ExecutableActionReceipt = z.infer<typeof executableActionReceiptSchema>;
-const persistedDefinition = receiptStates(retainedAttempt);
+const persistedDefinition = receiptStates(
+  retainedAttempt.extend({
+    retirements: retainedAttempt.shape.retirements.removeDefault(),
+    effects: retainedFootprintSchema,
+    consumes: z.array(retainedConsumedSchema),
+  }),
+);
 export type PersistedActionReceipt = z.infer<typeof persistedDefinition>;
 /** Storage owns this decoder. Live identity schema changes cannot discard retained evidence. */
 export const persistedActionReceiptSchema = persistedDefinition;

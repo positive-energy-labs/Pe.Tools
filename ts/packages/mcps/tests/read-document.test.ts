@@ -7,7 +7,7 @@ import http from "node:http";
 import https from "node:https";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { withInvocationContext } from "@pe/runtime/context";
-import { notices } from "@pe/host-contracts/kinds";
+import { readOutwardSends } from "@pe/host-contracts/outward-sends";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 import { runReadDocument } from "../src/shared/read-document.ts";
@@ -269,10 +269,10 @@ test("parser llamaparse sends directly, posts one notice and reuses the kept res
 
     const direct = await read({ path: file, pages: "1", parser: "llamaparse" });
     expect(direct.text).not.toContain("Held");
-    expect(notices(stateTree(runtimeRoot()))).toMatchObject([
-      { class: "sent", path: "schedule.pdf", place: "LlamaCloud" },
+    expect(readOutwardSends(stateTree(runtimeRoot()))).toMatchObject([
+      { file: "schedule.pdf", service: "LlamaCloud" },
     ]);
-    expect(JSON.stringify(notices(stateTree(runtimeRoot())))).not.toContain(secret);
+    expect(JSON.stringify(readOutwardSends(stateTree(runtimeRoot())))).not.toContain(secret);
     expect(uploads().some((call) => call.startsWith("POST /api/v2/parse/upload"))).toBe(true);
     expect(calls.some((call) => call.includes("expand=markdown"))).toBe(true);
     expect(sentKey).toBe(true);

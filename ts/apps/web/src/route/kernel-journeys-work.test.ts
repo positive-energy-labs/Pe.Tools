@@ -38,7 +38,7 @@ import { withInvocationContext } from "@pe/runtime/context";
 import { fixture, path, who, gate } from "../../../host/tests/host-read-graph.test-support";
 import { builtinEnrollments } from "../../../host/src/builtin-enrollment";
 import { nativeReadRoot } from "../../../host/src/app";
-import { RevitBridgeLive } from "../../../host/src/bridge";
+import { RevitBridgeFixture as RevitBridgeLive } from "../../../host/tests/bridge-layer.fixture.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { HostDocumentMarks } from "../../../host/src/document-marks";
 import { PictureCaptureStore } from "../../../host/src/captures-route";

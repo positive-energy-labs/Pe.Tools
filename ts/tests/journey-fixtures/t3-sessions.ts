@@ -7,7 +7,7 @@ import { stateRoot, stateTree } from "../../packages/host-contracts/src/service-
 import { connectT3 } from "../../apps/host/src/engine/rpc.ts";
 import { startSidecar } from "../../apps/host/src/engine/sidecar.ts";
 import { defaultLaneKind } from "../../apps/host/src/engine/production.ts";
-import { writeState } from "../../packages/host-contracts/src/kinds.ts";
+import { updateState } from "../../packages/host-contracts/src/kinds.ts";
 import { ThreadView } from "../../apps/host/src/engine/view.ts";
 import {
   fixtureChoice,
@@ -102,9 +102,7 @@ ${instrumented}`,
           workspaceRoot: machine.agent,
           createWorkspaceRootIfMissing: true,
         });
-        yield* Effect.sync(() =>
-          writeState(defaultLaneKind.in(machine), JSON.stringify(fixtureChoice)),
-        );
+        yield* Effect.sync(() => updateState(defaultLaneKind.in(machine), () => fixtureChoice));
         return yield* Effect.forEach(sessions, ({ id, title, prompt, retired }) =>
           Effect.gen(function* () {
             const launched = yield* rpc["orchestration.launchThread"]({
@@ -121,12 +119,13 @@ ${instrumented}`,
             });
             if (!prompt)
               return new ThreadView(launched.projection).snapshot(
+                sidecar.environment,
                 undefined,
                 retired ? undefined : { kind: "live", ...fixtureLanes[0].lane },
               );
             return yield* rpc["orchestration.getThreadProjection"]({ threadId: id }).pipe(
               Effect.map((projection) =>
-                new ThreadView(projection).snapshot(undefined, {
+                new ThreadView(projection).snapshot(sidecar.environment, undefined, {
                   kind: "live",
                   ...fixtureLanes[0].lane,
                 }),

@@ -1,11 +1,11 @@
 import { requireHostMount } from "./command-registry.ts";
 import { servePeRoute } from "@pe/mcps/product-catalog";
 import { peRoutes } from "@pe/mcps/product-catalog";
-import { execFile } from "node:child_process";
+import { execHostFile } from "@pe/host-internal/host-child";
 import { HttpRouter, HttpEffect } from "effect/http";
 import { z } from "zod";
 import type { MachineShare } from "@pe/agent-contracts";
-import { read as readFile, writeState, stateKind, type StateRoot } from "@pe/host-contracts/kinds";
+import { read as readFile, updateState, stateKind, type StateRoot } from "@pe/host-contracts/kinds";
 import type { IdentityResult } from "./request-identity.ts";
 
 const intentSchema = z.object({
@@ -18,6 +18,7 @@ export const shareKind = stateKind({
   schema: intentSchema,
   place: () => "Sharing",
   segments: () => ["share.json"],
+  empty: (): Intent => ({ desired: "off", mapping: null }),
 });
 type ServeStatus = {
   TCP?: Record<string, unknown>;
@@ -34,28 +35,26 @@ export interface ShareOptions {
 }
 
 export function tailscaleCommand(binary = "tailscale", prefix: readonly string[] = []) {
-  return (args: readonly string[]): Promise<string> =>
-    new Promise((resolve, reject) =>
-      execFile(
-        binary,
-        [...prefix, ...args],
-        { windowsHide: true, timeout: 10_000, maxBuffer: 1024 * 1024 },
-        (error, stdout) => (error ? reject(error) : resolve(stdout)),
-      ),
-    );
+  return async (args: readonly string[]): Promise<string> => {
+    const { stdout } = await execHostFile(binary, [...prefix, ...args], {
+      windowsHide: true,
+      timeout: 10_000,
+      maxBuffer: 1024 * 1024,
+    });
+    return stdout;
+  };
 }
 
 export function shareIntentFile(root: StateRoot): Pick<ShareOptions, "load" | "save"> {
   const file = shareKind.in(root);
   return {
-    // Machine state (ADR 0039): an intent that does not decode is discarded with a notice, and
-    // sharing reads as never turned on.
     async load() {
       const read = readFile(file);
+      if (read.kind === "unavailable") throw read.error;
       return read.kind === "ok" ? read.value : null;
     },
     async save(value) {
-      writeState(file, JSON.stringify(value));
+      updateState(file, () => value);
     },
   };
 }

@@ -1,6 +1,3 @@
-import { notices as storedNotices } from "@pe/host-contracts/kinds";
-import { stateMachine } from "../../../tests/isolated-home/storage.ts";
-import { dirname as storedParent } from "node:path";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { contextHeaders } from "./callers.ts";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -11,7 +8,6 @@ import { Effect, Layer } from "effect";
 import { HttpRouter } from "effect/http";
 import { createShare, shareIntentFile, tailscaleCommand, shareRoute } from "../src/share.ts";
 import { requestIdentityLayer } from "../src/request-identity.ts";
-import { sha256Hex } from "@pe/host-contracts/kinds";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { shareKind } from "../src/share.ts";
 
@@ -268,48 +264,23 @@ test("a share intent that does not decode is discarded on the request that meets
     expect(response.status, await response.clone().text()).toBe(200);
     expect(await response.json()).toMatchObject({ desired: "off", refusal: null });
     expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({ desired: "off" });
-    expect(
-      storedNotices(stateMachine(storedParent(machine.notices))).filter(
-        (notice) => notice.path === path,
-      ),
-    ).toMatchObject([{ class: "discard", place: "Sharing" }]);
   } finally {
     await app.dispose();
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-// Preservation rule (K-A1): a file is replaced only after its bytes are kept. Mutant, run red:
-// in `host-contracts/src/store.ts` `writeAtomic`, drop the `owed` block (the save then lands over
-// bytes that have no copy). The planted copy failure is a folder where this file's blob would rest.
-test("a share intent whose bytes cannot be copied aside is kept, and no save lands over it", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "pe-share-kept-"));
+test("unreadable share intent reads as off and accepts a new intent", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pe-share-reset-"));
   const machine = stateTree(dir);
   const path = shareKind.in(machine).path;
   await mkdir(machine.state, { recursive: true });
-  const torn = `{ torn ${crypto.randomUUID()}`;
-  const blob = join(machine.blobs, "sha256", sha256Hex(torn));
   try {
-    await writeFile(path, torn);
-    await mkdir(blob, { recursive: true });
+    await writeFile(path, "{ torn");
     const intent = shareIntentFile(machine);
     expect(await intent.load!()).toBeNull();
-    expect(await readFile(path, "utf8")).toBe(torn);
-    expect(
-      storedNotices(stateMachine(storedParent(machine.notices))).filter((n) => n.path === path),
-    ).toMatchObject([
-      {
-        class: "keep",
-        place: "Sharing",
-        reason: expect.stringContaining("could not be copied aside"),
-      },
-    ]);
-    await expect(intent.save!({ desired: "on", mapping: null })).rejects.toThrow();
-    expect(await readFile(path, "utf8")).toBe(torn);
-    // Once a copy can be made, the save rests the kept bytes first and then lands.
-    await rm(blob, { recursive: true });
+    expect(await readFile(path, "utf8")).toBe("{ torn");
     await intent.save!({ desired: "on", mapping: null });
-    expect(await readFile(blob, "utf8")).toBe(torn);
     expect(await intent.load!()).toEqual({ desired: "on", mapping: null });
   } finally {
     await rm(dir, { recursive: true, force: true });

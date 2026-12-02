@@ -251,6 +251,21 @@ export type MachineAttachmentDocument = z.infer<typeof machineAttachmentDocument
 export type MachineAttachment = z.infer<typeof machineAttachmentSchema>;
 export type MachineSession = z.infer<typeof machineSessionSchema>;
 export type MachineUpdate = z.infer<typeof machineUpdateSchema>;
+const durationMs = z.number().int().nonnegative();
+export const updateTimingSchema = z.object({
+  phase: z.string(),
+  status: z.enum(["measured", "failed", "skipped", "unobserved"]),
+  observedAtUtc: z.string().nullable(),
+  durationMs: durationMs.nullable(),
+  detail: z.string().nullable(),
+  fileCount: durationMs.nullable(),
+});
+export const updateTimingReportSchema = z.object({
+  requestId: z.uuid(),
+  timings: z.array(updateTimingSchema),
+  installerActions: z.array(z.object({ name: z.string(), durationMs })),
+});
+export type UpdateTimingReport = z.infer<typeof updateTimingReportSchema>;
 export type MachineShare = z.infer<typeof machineShareSchema>;
 export type Machine = z.infer<typeof machineSchema>;
 /** The tray card's drawing input, built in the browser from a `NoticeRow`; the native adapter owns its wire contract. */

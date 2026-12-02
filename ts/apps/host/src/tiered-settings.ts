@@ -8,8 +8,7 @@ import { settingOwners } from "@pe/mcps/product-contracts";
  * Tiered settings (ADR 0037 rule 8; homes MAP slice 6b): `Settings/<owner>.json` in the user home,
  * the target model's project home and the firm home. A read returns every tier's file as it stands
  * with the home it came from, so a sheet can say which tier served a value. A write goes through
- * the one home write door (`writeHome`: compare-and-swap, prior bytes kept) and posts one notice
- * that names the file, the writer and the receipt.
+ * the one home write door (`writeHome`: compare-and-swap, prior bytes kept) and records a home-write receipt.
  */
 import { existsSync, readFileSync, watch } from "node:fs";
 import { userInfo } from "node:os";
@@ -19,8 +18,7 @@ import { homeWriteRowSchema, callerSchema } from "@pe/agent-contracts";
 import { z } from "zod";
 import { projectHome, homes } from "@pe/host-contracts/product-paths";
 import { productPathNames } from "@pe/host-contracts/contracts";
-import { note, sha256Hex } from "@pe/host-contracts/kinds";
-import { SETTING_WRITE_PLACE } from "./stored-notice-facts.ts";
+import { sha256Hex } from "@pe/host-contracts/kinds";
 import { firmOwner } from "@pe/host-internal/read-graph";
 import {
   appendLine,
@@ -62,8 +60,6 @@ export interface HomeWriteSource {
 }
 const events = () => {
   const read = readLines(homeWritesKind.in(hostState()));
-  if (read.kind === "ok" && read.skipped)
-    throw Error("The home-write log has unreadable rows. Undo is unavailable; files are kept.");
   return read.kind === "ok" ? read.values : [];
 };
 const activeWrites = (log = events()) => {
@@ -313,8 +309,8 @@ export function writeSettingTier(
     };
   if (read.sha256 !== request.expectedSha256)
     return { ok: false, status: 409, message: `${read.path} changed since it was read.` };
-  const by = context.writer ?? userInfo().username;
   const at = (context.now?.() ?? new Date()).toISOString();
+  const by = context.writer ?? userInfo().username;
   const next = structuredClone((read.json ?? {}) as Record<string, unknown>);
   let node = next;
   for (const key of request.path.slice(0, -1)) {
@@ -346,17 +342,6 @@ export function writeSettingTier(
     priorSha256: wrote.priorSha256,
     by: context.caller ?? { kind: "human", via: "local" },
     at,
-  });
-  note(hostState(), {
-    class: "keep",
-    place: SETTING_WRITE_PLACE,
-    path: read.path,
-    sha256: wrote.sha256,
-    reason: `${by} ${request.value == null ? "cleared" : `set ${JSON.stringify(request.value)} at`} ${request.owner} ${request.path.join(".")} in the ${request.tier} home${read.name ? ` (${read.name})` : ""}. ${
-      wrote.priorSha256
-        ? `The bytes before it are kept: sha256 ${wrote.priorSha256}.`
-        : "The file is new."
-    }${context.receiptId ? ` Receipt ${context.receiptId}.` : ""}`,
   });
   for (const listener of listeners) listener();
   return {

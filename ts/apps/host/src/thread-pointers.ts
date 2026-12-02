@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
-  keptStateKind,
+  stateKind,
   read,
-  writeState,
+  stateValue,
+  updateState,
   type StateRoot,
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
@@ -59,10 +60,11 @@ const pointer = z.object({
   at: z.string(),
 });
 
-const pointerStore = keptStateKind({
+const pointerStore = stateKind({
   place: () => "Thread pointers",
   schema: z.record(z.string(), z.array(pointer)),
   segments: () => ["thread-pointers.json"],
+  empty: () => ({}),
 });
 
 export function openThreadPointers(
@@ -70,51 +72,52 @@ export function openThreadPointers(
   knownSession: (id: string) => boolean,
 ) {
   const file = pointerStore.in(root);
-  const saved = read(file);
-  const rows = new Map(saved.kind === "ok" ? Object.entries(saved.value) : []);
   const listeners = new Map<string, Set<(value: DemandValue<Pointers>) => void>>();
-  const current = (threadId: string): Pointers => ({
-    threadId,
-    pointers: rows.get(threadId) ?? [],
-  });
-  const checked = (id: string) => {
-    if (!knownSession(id)) throw Error("Unknown session");
-    return current(id);
+  const current = (threadId: string): Pointers => {
+    if (!knownSession(threadId)) throw Error("Unknown session");
+    return { threadId, pointers: stateValue(read(file))?.[threadId] ?? [] };
   };
-  const set = (id: string, next: z.output<typeof pointer>[]) => {
-    if (saved.kind === "kept") throw Error("Thread pointers are unreadable. Their file was kept.");
-    writeState(file, JSON.stringify(Object.fromEntries([...rows, [id, next]])));
-    rows.set(id, next);
-    const value = current(id);
-    listeners.get(id)?.forEach((listener) => listener({ value }));
+  const change = (threadId: string, edit: (rows: Pointer[]) => Pointer[]) => {
+    if (!knownSession(threadId)) throw Error("Unknown session");
+    let changed = false;
+    const state = updateState(file, (stored) => {
+      const prior = stored?.[threadId] ?? [];
+      const next = edit(prior);
+      changed = next !== prior;
+      return changed ? { ...stored, [threadId]: next } : stored;
+    });
+    const value = { threadId, pointers: state?.[threadId] ?? [] };
+    if (changed) listeners.get(threadId)?.forEach((listener) => listener({ value }));
     return value;
   };
   return {
-    read: checked,
+    read: current,
     point(id: string, input: Omit<Pointer, "id" | "at">) {
-      const value = checked(id);
-      return value.pointers.some(
-        ({ route, target, label }) =>
-          route === input.route &&
-          JSON.stringify(target) === JSON.stringify(input.target) &&
-          label === input.label,
-      )
-        ? value
-        : set(id, [
-            ...value.pointers,
-            { ...input, id: randomUUID(), at: new Date().toISOString() },
-          ]);
+      return change(id, (pointers) =>
+        pointers.some(
+          ({ route, target, label }) =>
+            route === input.route &&
+            JSON.stringify(target) === JSON.stringify(input.target) &&
+            label === input.label,
+        )
+          ? pointers
+          : [...pointers, { ...input, id: randomUUID(), at: new Date().toISOString() }],
+      );
     },
     dismiss(id: string, pointerId: string) {
-      const value = checked(id);
-      const next = value.pointers.filter(({ id }) => id !== pointerId);
-      return next.length === value.pointers.length ? value : set(id, next);
+      return change(id, (pointers) =>
+        pointers.some((pointer) => pointer.id === pointerId)
+          ? pointers.filter((pointer) => pointer.id !== pointerId)
+          : pointers,
+      );
     },
     observe(id: string, listener: (value: DemandValue<Pointers>) => void) {
+      // A chat the engine doesn't know yet has no pointers to show; only reads and writes refuse it.
+      const initial = knownSession(id) ? current(id) : { threadId: id, pointers: [] };
       const watching = listeners.get(id) ?? new Set();
       watching.add(listener);
       listeners.set(id, watching);
-      listener({ value: current(id) });
+      listener({ value: initial });
       return () => {
         watching.delete(listener);
         if (!watching.size) listeners.delete(id);

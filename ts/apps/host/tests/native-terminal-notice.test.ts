@@ -14,7 +14,7 @@ const lost = {
   status: 503,
 };
 const view = { documentKey: "model", uniqueId: "view-unique", id: 42 };
-const sources = { threads: [], works: [], machine: null, stored: [] };
+const sources = { threads: [], works: [], machine: null };
 const touchedCases: Touched[] = [
   { kind: "restoreFailed", views: [{ view, left: ["crop", "scopeBox"] }] },
   { kind: "unauthorized", transactions: ["unexpected"], added: 0, modified: 1, deleted: 0 },

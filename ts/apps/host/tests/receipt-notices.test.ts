@@ -1,8 +1,5 @@
 import { LaneId } from "@pe/agent-contracts/pea-session";
-import {
-  fixtureDocumentKey,
-  fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { SessionRow, SessionView } from "@pe/agent-contracts/pea-session";
 /**
  * The one notice feed (ADR 0035 rule 7) over the host's own stores: the rows and their words, the
@@ -45,6 +42,7 @@ const view = (row: SessionRow, reason?: string, reply?: string) => {
   return Schema.decodeUnknownSync(SessionView)({
     ref: row.ref,
     title: row.title,
+    environment: "fixture-env",
     lineage: { root: row.ref },
     model: {
       lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" },
@@ -82,7 +80,7 @@ const receipt = (
       : { error: error ?? "Outcome unknown", status: 503 }),
   }),
 });
-const none: NoticeSources = { threads: [], receipts: [], works: [], machine: null, stored: [] };
+const none: NoticeSources = { threads: [], receipts: [], works: [], machine: null };
 
 test.each([false, true])(
   "a succeeded script's held result is one notice (structured: %s)",
@@ -293,30 +291,6 @@ test("a held model act is one row that waits on the person, in held words", () =
   expect(rows[0]!.says).toMatch(/^Held, not done/);
   // Held is never worded as the person saying no.
   for (const row of rows) expect(row.says).not.toMatch(/refus|reject|declin|denied/i);
-  expect(rows[0]!.act).toBeNull();
-  registerRowSchema.array().parse(rows);
-});
-
-test("a direct send is an unread notice naming its file and destination", () => {
-  const rows = buildRuns(
-    {
-      ...none,
-      stored: [
-        {
-          class: "sent",
-          place: "LlamaCloud",
-          path: "spec.pdf",
-          sha256: "a".repeat(64),
-          reason: "Sent spec.pdf to LlamaCloud (1-5).",
-          at,
-        },
-      ],
-    },
-    NOW,
-  );
-  expect(rows).toMatchObject([
-    { group: "unread", verb: "sent", what: "spec.pdf", where: "LlamaCloud" },
-  ]);
   expect(rows[0]!.act).toBeNull();
   registerRowSchema.array().parse(rows);
 });

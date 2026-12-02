@@ -1,22 +1,22 @@
+import { refreshDiagnosticFirmHome } from "./engine/diagnostics-homes.ts";
 import { isAbsolute, relative, resolve } from "node:path";
 import {
   homesConfigPath,
-  homesConfigSchema,
+  homesConfigKind,
+  homesPatchSchema,
   knownUserRoot,
-  readHomesConfig,
+  refreshHomesConfig,
   resolveHomes,
   resolveProjectHome,
   noFirmHomeText,
-  toldHome,
+  knownToldHome,
   type FirmHome,
   type Home,
   type FoundHome,
   type HomesStatus,
 } from "@pe/host-contracts/product-paths";
-import { keptStateKind, note, read, sha256Hex, writeState } from "@pe/host-contracts/kinds";
-import { productPathNames } from "@pe/host-contracts/contracts";
+import { patchState } from "@pe/host-contracts/kinds";
 import { hostOwnership, hostState } from "./host-ownership.ts";
-import { noteNoFirmHome, noteEarlierWork } from "./stored-notice-facts.ts";
 
 export const contentRootsRefreshMs = 30_000;
 export const contentRootsResolveTimeoutMs = 5_000;
@@ -41,15 +41,12 @@ type Roots = {
   users: number;
   projects: Map<string, Attempt>;
   unavailable: boolean;
-  noticedFirm: boolean;
-  noticedWork: boolean;
   listeners: Set<() => void>;
 };
 const owners = new Map<string, Roots>();
 
 function unavailable(roots: Roots, places: readonly string[], reason: unknown) {
-  const told = toldHome("firm")?.path;
-  const path = roots.firm.root ?? told ?? places[0] ?? knownUserRoot() ?? "firm drives";
+  const told = knownToldHome("firm")?.path;
   const where =
     [
       ...new Set(
@@ -57,27 +54,9 @@ function unavailable(roots: Roots, places: readonly string[], reason: unknown) {
       ),
     ].join(", ") || "C: through Z:";
   const message = `Firm home unavailable at ${where}: ${String(reason)}. Keeping the last good homes, or the user home, while resolution continues.`;
-  note(hostState(), {
-    class: "keep",
-    place: "Firm home",
-    path,
-    sha256: sha256Hex(message),
-    reason: message,
-  });
+  if (!roots.unavailable) console.warn(message);
   roots.unavailable = true;
   roots.listeners.forEach((listener) => listener());
-}
-
-function settledNotices(roots: Roots, completed: boolean) {
-  if (completed && !roots.noticedFirm) {
-    roots.noticedFirm = true;
-    noteNoFirmHome(roots.firm, hostState());
-  }
-  const user = roots.homes.get("")?.find((home) => home.tier === "user")?.root;
-  if (user && !roots.noticedWork) {
-    roots.noticedWork = true;
-    void noteEarlierWork(user, hostState());
-  }
 }
 
 async function bounded(
@@ -132,8 +111,7 @@ function owner() {
     users: 0,
     projects: new Map(),
     unavailable: false,
-    noticedFirm: false,
-    noticedWork: false,
+
     listeners: new Set(),
   };
   current.refresh = () => {
@@ -173,7 +151,6 @@ function owner() {
           root: homes.get("")?.find((home) => home.tier === "firm")?.root ?? null,
         };
         current.unavailable = false;
-        settledNotices(current, true);
         current.listeners.forEach((listener) => listener());
       })
       .catch((error) => {
@@ -191,9 +168,7 @@ function owner() {
         unavailable(current, places, `resolution exceeded ${contentRootsResolveTimeoutMs} ms`);
       },
       attempt.stop.signal,
-    ).finally(() => {
-      if (!attempt.stop.signal.aborted) settledNotices(current, false);
-    });
+    );
     // Expiry releases waiters; this read can publish until the next tick retires it.
     return attempt.work;
   };
@@ -273,7 +248,6 @@ export async function refreshProjectContent(pointer: string) {
 
 /** Cache-only reads, including the startup notice's firm-home report. */
 export const contentFirmHome = (): FirmHome => owner().firm;
-export const contentRootsUnavailable = (): boolean => owner().unavailable;
 export function observeContentRoots(listener: () => void): () => void {
   const roots = owner();
   roots.listeners.add(listener);
@@ -289,7 +263,7 @@ export function contentHomesFound(): { homes: FoundHome[]; firmNotice: string | 
       found:
         home.tier === "project"
           ? "pointer"
-          : (toldHome(home.tier)?.found ?? (home.tier === "user" ? "documents" : "default")),
+          : (knownToldHome(home.tier)?.found ?? (home.tier === "user" ? "documents" : "default")),
     })),
     firmNotice: !roots.homes.get("")?.length
       ? new ContentHomeUnavailable().message
@@ -315,7 +289,6 @@ async function reresolveContentRoots(): Promise<void> {
   for (const project of roots.projects.values()) project.stop.abort();
   roots.projects.clear();
   roots.firm = { root: null, looked: [] };
-  roots.noticedFirm = false;
   roots.ready = roots.refresh();
   await roots.ready;
 }
@@ -344,20 +317,12 @@ export function acquireContentRoots() {
   };
 }
 
-/** `state\homes.json`: a person's choice, so an unreadable file is refused and kept, never dropped. */
-const homesConfigKind = keptStateKind({
-  place: () => "Content homes",
-  schema: homesConfigSchema,
-  segments: () => [productPathNames.homesConfigFileName],
-});
-
 /** What Settings shows: the chosen paths, and every home as resolved now with how it was found. */
-export function homesStatus(): HomesStatus {
-  const { config, error } = readHomesConfig();
+export async function homesStatus(): Promise<HomesStatus> {
+  const config = await refreshHomesConfig();
   const found = contentHomesFound();
   return {
     config,
-    configError: error,
     homes: found.homes.map((home) => ({ tier: home.tier, path: home.root, found: home.found })),
     firmNotice: found.firmNotice,
   };
@@ -369,7 +334,7 @@ export function homesStatus(): HomesStatus {
  * missing folder is accepted and answered with the Settings notice.
  */
 export async function writeHomesConfig(value: unknown): Promise<HomesStatus> {
-  const parsed = homesConfigSchema.safeParse(value);
+  const parsed = homesPatchSchema.safeParse(value);
   if (!parsed.success)
     throw Error(
       parsed.error.issues
@@ -379,6 +344,7 @@ export async function writeHomesConfig(value: unknown): Promise<HomesStatus> {
   const next = parsed.data;
   const state = resolve(hostOwnership.rootPath);
   for (const [tier, path] of Object.entries(next)) {
+    if (path == null) continue;
     const away = relative(resolve(path), state);
     if (!away.startsWith("..") && !isAbsolute(away))
       throw Error(
@@ -386,8 +352,8 @@ export async function writeHomesConfig(value: unknown): Promise<HomesStatus> {
       );
   }
   const file = homesConfigKind.in(hostState());
-  read(file);
-  writeState(file, `${JSON.stringify(next, null, 2)}\n`);
+  patchState(file, next);
   await reresolveContentRoots();
+  refreshDiagnosticFirmHome();
   return homesStatus();
 }

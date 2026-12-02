@@ -7,7 +7,7 @@ import { message, packageIdSchema, packageMemberPathSchema } from "@pe/agent-con
 import { scriptPodMemberBounds } from "@pe/host-contracts/generated";
 import {
   writeHome,
-  writeState,
+  updateState,
   homeKind,
   stateKind,
   type StateRoot,
@@ -447,9 +447,11 @@ export async function installArchive(
       if (CAPTURE_MEMBER.exec(path)?.[2] === "png") await store.adopt(bytes);
     await activateImportedPackage({ ...admitted, directory }, podsRoot);
     options.signal?.throwIfAborted();
-    writeState(
+    updateState(
       importRecordFile(id, options),
-      `${JSON.stringify({ archiveSha256, archive: basename(locator), date: new Date().toISOString() }, null, 2)}\n`,
+      () =>
+        `${JSON.stringify({ archiveSha256, archive: basename(locator), date: new Date().toISOString() }, null, 2)}\n`,
+      (bytes) => bytes,
     );
     return {
       id,

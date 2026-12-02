@@ -82,6 +82,37 @@ async function delegateFixture(threadId, retiredId) {
     await client.close();
   }
 }
+/** One message holding each kind of link Pea writes, the chat one naming a real delegated child. */
+async function linkKinds(threadId) {
+  const server = orchestration.get(threadId);
+  if (!server) return "T3 did not configure its delegation server";
+  const client = new Client({ name: "fixture-codex-links", version: "1" });
+  const transport = new StreamableHTTPClientTransport(new URL(server.url), {
+    requestInit: { headers: server.http_headers },
+  });
+  try {
+    await client.connect(transport);
+    const accepted = await client.callTool({
+      name: "delegate_task",
+      arguments: { task: "Say PEA_FIXTURE", target: { driverKind: "codex" } },
+    });
+    const child = /t3-thread:\/\/v2\/[^\s)<>"\\]+/.exec(JSON.stringify(accepted))?.[0];
+    if (!child) return `No thread link in ${JSON.stringify(accepted)}`;
+    return [
+      `- [Child audit](<${child}>)`,
+      "- [Readiness Page](/pages/chadds-duct-readiness/)",
+      "- [External reference](https://example.invalid/reference)",
+      "- [pe_read-fixture.json](</C:/Users/fixture/AppData/Local/Positive Energy/Pe.Tools/scratch/tool-output/pe_read-fixture.json>)",
+      "- [Malformed thread](t3-thread://v2/env-only)",
+      `- [Elsewhere](<${child.replace(/^t3-thread:\/\/v2\/[^/]+/, "t3-thread://v2/other-env")}>)`,
+      "- [Duct systems](/duct-systems?prompt=x&target=C%3A%2Fevil.rvt#detail)",
+      "- ![Remote chart](https://example.invalid/pixel.png)",
+      "- [report](</C:/scratch/report%E2%80%AEnosj.exe>)",
+    ].join("\n");
+  } finally {
+    await client.close();
+  }
+}
 let peaClient;
 async function connectPea() {
   const config = await readFile(join(process.env.CODEX_HOME, "config.toml"), "utf8");
@@ -507,9 +538,13 @@ for await (const line of createInterface({ input: process.stdin })) {
                           ? "Review 11001 and 11002. Example `11003`; [11004](https://example.invalid/element)."
                           : hasCommand("pid")
                             ? `PID=${process.pid}`
-                            : hasCommand("route-cutover-pages")
-                              ? "[See the readiness breakdown](/pages/chadds-duct-readiness/)\n\n[See the detail](/pages/chadds-duct-detail/?scope=all#airflow)\n\n[External reference](https://example.invalid/reference)"
-                              : "PEA_FIXTURE";
+                            : hasCommand("link-kinds")
+                              ? await linkKinds(threadId).catch(
+                                  (error) => `Link fixture failed: ${error.message}`,
+                                )
+                              : hasCommand("route-cutover-pages")
+                                ? "[See the readiness breakdown](/pages/chadds-duct-readiness/)\n\n[See the detail](/pages/chadds-duct-detail/?scope=all#airflow)\n\n[External reference](https://example.invalid/reference)"
+                                : "PEA_FIXTURE";
           const text = browserResult ?? defaultText;
           if (activeTurns.get(threadId)?.id !== turn.id) return;
           const itemId = randomUUID();

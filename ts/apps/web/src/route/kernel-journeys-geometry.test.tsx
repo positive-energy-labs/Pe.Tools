@@ -344,7 +344,7 @@ import { HostDocumentMarks } from "../../../host/src/document-marks";
 import { HostSessionInventory } from "../../../host/src/session-inventory";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { RevitBridge } from "@pe/host-internal/bridge";
-import { RevitBridgeLive } from "../../../host/src/bridge";
+import { RevitBridgeFixture as RevitBridgeLive } from "../../../host/tests/bridge-layer.fixture.ts";
 import { SdkSession } from "../../../host/src/sdk-session";
 import { ReadOwner } from "../../../host/src/builtin-inputs";
 import { makeCallRoute } from "../../../host/src/call-route";

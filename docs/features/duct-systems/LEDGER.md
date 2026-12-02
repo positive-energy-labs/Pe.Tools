@@ -2,7 +2,7 @@
 
 ## Decided
 
-- 2026-11-16, MAP D9, kaitpw: "duct-systems". Product, folder, route id and Work key use that name. Old ducts Work is set aside with one notice, without migration.
+- 2026-11-16, MAP D9, kaitpw: "duct-systems". Product, folder, route id and Work key use that name. Old ducts Work is retired.
 - 2026-11-16, MAP Q7, kaitpw: "probably the chosen fans loss". Shared trunks show each fan's own priced loss, never a sum or an invented owner; R-SHARE uses combined airflow, and selection chooses the highlighted paths.
 - 2026-11-16, MAP L2-4: network health and heal work without a fan. Unpriced systems ask the person to rule a fan to price the system; tree, bars and encodings consume fan results.
 - 2026-11-17, RULES.md owner-queue item 8, kaitpw: "yes, layer by layer through the shared base; products talk only through contract." The shared ducts base exposes declared exports, downward dependencies hold, and peers meet through contract. See ADR 0046.

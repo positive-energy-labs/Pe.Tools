@@ -93,7 +93,7 @@ import {
   appendLine,
   read as readStoredFile,
   readLines,
-  writeState,
+  updateState,
   stateKind,
   stateLog,
   type StateDirectory,
@@ -238,7 +238,7 @@ type PageForward =
   | `${typeof CATALOGUE}?${string}`
   | `/actions?${string}`;
 type PageCatalogScope = { documentKey?: DocumentKey; bridgeSessionId?: string };
-/** The catalog's own change publications for one document scope (the store behind `/pe/capabilities`). */
+/** The catalog's own change publications for one document scope (the store behind `capabilities.find`). */
 type CatalogObserver = (notify: () => void, scope: PageCatalogScope) => () => void;
 let pageCatalog: CatalogObserver | undefined;
 /** Bound at boot by the service that owns the catalog store, as `bindControl` binds its sources. */
@@ -383,9 +383,7 @@ const originOf = (caller: Caller) =>
 /**
  * One Page's log and text projection. They are machine state (ADR 0037 rule 6): `dir` is the
  * Page's folder under the state root, never the Page's own folder in a home. Appends are serial
- * per page. Page state is discard class (ADR 0039): a text projection that does not decode is
- * deleted with one notice and reads as absent. The event log is append-only and decodes per line:
- * a bad line is left out with one notice, and a read never rewrites the file.
+ * per page. Its text and event history are decoded by the saved-state store.
  */
 const pageFileKind = <T>(schema: z.ZodType<T>, name: "text.json", slug: string) =>
   stateKind({
@@ -412,16 +410,18 @@ export class PageState {
   }
   private stored<T>(file: "text.json", schema: z.ZodType<T>, missing: T) {
     const read = readStoredFile(pageFileKind(schema, file, basename(this.dir)).in(this.storage));
+    if (read.kind === "unavailable") throw read.error;
     return read.kind === "ok" ? read.value : missing;
   }
   async rows(): Promise<PageEventRow[]> {
     const read = readLines(pageEventsKind.in(this.storage, basename(this.dir)));
+    if (read.kind === "unavailable") throw read.error;
     return read.kind === "ok" ? read.values : [];
   }
   append(event: unknown, origin: string, document: DocumentKey | null): Promise<PageEventRow> {
     const job = this.queue.then(async () => {
       // After the last row that reads, not a count: a line left out must not hand its number out twice.
-      const seq = lastSeq(await this.rows()) + 1;
+      const seq = Math.max(lastSeq(await this.rows()), this.projection()?.seq ?? 0) + 1;
       const row: PageEventRow = { seq, at: new Date().toISOString(), origin, document, event };
       appendLine(pageEventsKind.in(this.storage, basename(this.dir)), row);
       for (const listen of this.listeners) listen(row);
@@ -478,9 +478,9 @@ export class PageState {
   async writeText(value: z.infer<(typeof peRoutes)["page.text"]["body"]>) {
     const seq = lastSeq(await this.rows());
     if (value.seq > seq || value.seq < (this.projection()?.seq ?? 0)) return false;
-    writeState(
+    updateState(
       pageFileKind(peRoutes["page.text"].body, "text.json", basename(this.dir)).in(this.storage),
-      JSON.stringify(value),
+      () => value,
     );
     return true;
   }
@@ -1306,14 +1306,12 @@ export function createPagesHandler(
       });
     const state = stateOf(where);
     const verb = rest.length === 1 ? rest[0] : undefined;
-    if (verb === "export" && (request.method === "GET" || request.method === "POST")) {
-      const sent: unknown =
-        request.method === "POST"
-          ? await request.json().catch((error) => {
-              console.error("pages-route: asynchronous operation failed", error);
-              return undefined;
-            })
-          : {};
+    // Export writes a file, so it is POST only: a GET (a link, an image, a prefetch) never writes.
+    if (verb === "export" && request.method === "POST") {
+      const sent: unknown = await request.json().catch((error) => {
+        console.error("pages-route: asynchronous operation failed", error);
+        return undefined;
+      });
       const parsed = peRoutes["page.export"].body.safeParse(sent);
       if (!parsed.success)
         return problem(400, "a Page export is { target? }; destination paths are host-owned");
@@ -1615,8 +1613,6 @@ export const pagesRoute = (
       // One registration claims the bare `/pages` too (a second `add` is refused at boot; see captures).
       const files = requireHostMount("*", "/pages/*", "File");
       yield* router.add(files.method, files.path, handler);
-      const legacyExport = requireHostMount("GET", peRoutes["page.export"].path, "File");
-      yield* router.add(legacyExport.method, legacyExport.path, handler);
       for (const route of Object.values(httpRoutes)) {
         if (route.owner !== "pages") continue;
         const declared = requirePeMount(
@@ -1627,7 +1623,7 @@ export const pagesRoute = (
         yield* router.add(
           declared.method,
           declared.path,
-          declared.path === "/pe/native-view" ? nativeHandler : handler,
+          declared.path === peRoutes["page.native-view.read"].path ? nativeHandler : handler,
         );
       }
     }),

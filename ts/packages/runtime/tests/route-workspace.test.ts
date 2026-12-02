@@ -13,13 +13,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { z } from "zod";
-import {
-  address,
-  draftCellSchema,
-  routeBindingsSchema,
-  workKey,
-  resolveValue,
-} from "@pe/agent-contracts";
+import { address, draftCellSchema, routeBindingsSchema, workKey } from "@pe/agent-contracts";
 import type { WorkAuthor, RouteStatePatch, RouteStateSpec, WorkKey } from "@pe/agent-contracts";
 import { RouteWorkspace } from "../src/route-workspace.ts";
 import type {
@@ -748,132 +742,6 @@ test("a legacy history row leaves the stored document and its staged edits intac
   }
 });
 
-test("refused stored Work is set aside with one reason that lists each staged row once, unstamped rows without invented provenance", async () => {
-  const { store } = memoryStore(),
-    reasons: (string | undefined)[] = [];
-  const recording: RouteDocumentStore = {
-    ...store,
-    setState: async (input) => {
-      if (input.value == null) reasons.push(input.reason);
-      return store.setState(input);
-    },
-  };
-  const routes = workspace(recording, { registration: { spec: cellSpec } });
-  await store.setState({
-    targetKey: workKey(documentA),
-    route: "test-route",
-    value: {
-      version: 1,
-      schemaVersion: 99,
-      revision: 3,
-      doc: {
-        esp: {
-          legacy: { edit: { value: { inWg: 0.4 } } },
-          cited: { edit: { value: { inWg: 1, source: "submittal p3" }, by: "pea" } },
-          torn: { edit: { value: "not a drop" } },
-          bare: {},
-        },
-        writeIntent: { edit: { value: { walk: 1 } } },
-      },
-    },
-  });
-  expect(await routes.readUncaptured(documentA, "test-route")).toBeNull();
-  expect(reasons).toHaveLength(1);
-  const reason = reasons[0]!;
-  expect(reason).toContain("Set aside 4 staged rows");
-  expect(reason).toMatch(/^Set aside 4 staged rows of test-route: /);
-  for (const row of [
-    "esp/legacy by nobody;",
-    "esp/cited by pea source submittal p3;",
-    "esp/torn by nobody;",
-    "writeIntent by nobody.",
-  ])
-    expect(reason.split(row)).toHaveLength(2);
-  expect(reason).not.toContain("bare");
-});
-
-test.each([{ value: { inWg: 0.4 } }, { value: { cfm: 100, source: "legacy" }, by: "pea" }])(
-  "one invalid cell preserves its valid neighbor, retains original bytes once, and blocks fallback: %j",
-  async (bad) => {
-    const { store } = memoryStore(),
-      reasons: (string | undefined)[] = [];
-    const recording: RouteDocumentStore = {
-      ...store,
-      setState: async (input) => {
-        if (input.value == null) reasons.push(input.reason);
-        return store.setState(input);
-      },
-    };
-    const spec = {
-      ...cellSpec,
-      schema: z.object({
-        esp: z.record(z.string(), draftCellSchema(z.object({ inWg: z.number() }))).default({}),
-      }),
-    };
-    const routes = workspace(recording, { registration: { spec } });
-    await store.setState({
-      targetKey: workKey(documentA),
-      route: "test-route",
-      value: {
-        version: 1,
-        schemaVersion: 1,
-        revision: 3,
-        doc: {
-          esp: { stamped: { edit: { value: { inWg: 1 }, by: "human" } }, legacy: { edit: bad } },
-        },
-      },
-    });
-    const original = await store.getState({ targetKey: workKey(documentA), route: "test-route" });
-    let kept: unknown;
-    recording.setState = async (input) => {
-      if (input.value == null) {
-        kept = await store.getState(input);
-        reasons.push(input.reason);
-      }
-      return store.setState(input);
-    };
-    const read = await routes.readUncaptured(documentA, "test-route");
-    expect(read).toMatchObject({
-      doc: {
-        esp: {
-          stamped: { edit: { value: { inWg: 1 }, by: "human" } },
-          legacy: { invalid: expect.any(String) },
-        },
-      },
-    });
-    expect(kept).toEqual(original);
-    expect(reasons).toHaveLength(1);
-    expect(reasons[0]!.split("esp/legacy by")).toHaveLength(2);
-    expect(reasons[0]).not.toContain("esp/stamped");
-    const cell = (read!.doc as { esp: { legacy: { invalid: string } } }).esp.legacy;
-    expect(
-      resolveValue({
-        Work: { value: cell, author: null, ref: "work:test-route/esp/legacy" },
-        firm: { value: { invalid: "fallback" }, author: null, ref: "firm" },
-      }),
-    ).toMatchObject({ status: "invalid", source: "Work" });
-    expect(
-      await workspace(recording, { registration: { spec } }).readUncaptured(
-        documentA,
-        "test-route",
-      ),
-    ).toEqual(read);
-    expect(reasons).toHaveLength(1);
-    expect(
-      await routes.apply(
-        documentA,
-        "test-route",
-        { kind: "pea", thread: "test-thread" },
-        [{ path: ["esp", "stamped", "edit"], value: { value: { inWg: 2 } } }],
-        3,
-      ),
-    ).toMatchObject({
-      ok: true,
-      doc: { esp: { legacy: cell, stamped: { edit: { value: { inWg: 2 }, by: "pea" } } } },
-    });
-  },
-);
-
 test("caller seeds, edits and trusted publication cannot forge invalid cells", async () => {
   const routes = new RouteWorkspace({
     registrations: [{ spec: cellSpec }],
@@ -917,13 +785,13 @@ test("typed caller cell patches admit a value without by and refuse host metadat
   expect(forged.value).toHaveProperty("by");
 });
 
-test("a record with more rows than one notice holds names how many it left to the kept bytes", async () => {
+test("old Work reports the format error once without listing its staged data", async () => {
   const { store } = memoryStore(),
     reasons: (string | undefined)[] = [];
   const recording: RouteDocumentStore = {
     ...store,
     setState: async (input) => {
-      if (input.value == null) reasons.push(input.reason);
+      if (input.value == null) reasons.push(input.rejected?.reason);
       return store.setState(input);
     },
   };
@@ -941,8 +809,6 @@ test("a record with more rows than one notice holds names how many it left to th
       "test-route",
     ),
   ).toBeNull();
-  expect(reasons[0]).toMatch(
-    /^Set aside 60 staged rows of test-route: esp\/unit-0 by nobody; .*; and \d+ more in the kept bytes\. /,
-  );
-  expect(reasons[0]!.indexOf("schemaVersion")).toBeLessThan(450);
+  expect(reasons).toEqual([expect.stringContaining("schemaVersion")]);
+  expect(reasons[0]).not.toContain("unit-0");
 });

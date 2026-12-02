@@ -72,6 +72,7 @@ export interface EngineOptions {
   readonly workspaceRoot: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly defaultChoice?: LaneChoice;
+  readonly readDefault?: () => import("@pe/host-contracts/kinds").StateRead<LaneChoice>;
   readonly saveDefault?: (choice: LaneChoice) => Effect.Effect<void, unknown>;
   readonly lanes: AppliedLanes;
   readonly retiredLanes?: readonly LaneIdentity[];
@@ -372,7 +373,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   }: Parameters<AgentHandle["organize"]>[0]) {
     if (act.kind === "resumeQueue") {
       const state = yield* view(session);
-      if (!state.snapshot().resumeQueue) return refuse("stale", "The queue is no longer paused.");
+      if (!state.snapshot(sidecar.environment).resumeQueue)
+        return refuse("stale", "The queue is no longer paused.");
       const entry = byInstance(state.modelSelection.instanceId);
       if (!entry)
         return refuse(
@@ -790,7 +792,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         : historicalLane(id);
   };
   const snapshotOf = (view: ThreadView, title?: string) =>
-    view.snapshot(title, sessionLane(view.modelSelection.instanceId));
+    view.snapshot(sidecar.environment, title, sessionLane(view.modelSelection.instanceId));
   // A refusal's words, never a lane's: the web names the chat's setup from its own table.
   const RETIRED = "This chat's setup is no longer available. Start a new chat to continue.";
   const byLane = (id: LaneId | undefined) => routes.find(({ lane }) => lane.id === id);
@@ -900,8 +902,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const first =
       lanes.find(({ state, via }) => state.is === "ready" && via.kind === "gateway") ??
       lanes.find(({ state }) => state.is === "ready");
+    const stored = options.readDefault?.();
+    if (stored?.kind === "unavailable") return { lanes };
+    const configured = stored?.kind === "ok" ? stored.value : defaultChoice;
     const choice =
-      (defaultChoice && resolveLaneChoice(lanes, defaultChoice)?.choice) ??
+      (configured && resolveLaneChoice(lanes, configured)?.choice) ??
       (first?.state.is === "ready"
         ? { lane: first.id, model: first.state.models[0].model }
         : undefined);

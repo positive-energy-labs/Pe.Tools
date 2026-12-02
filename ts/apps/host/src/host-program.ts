@@ -26,7 +26,7 @@ import {
 } from "./pe-routes.ts";
 
 import { createHash } from "node:crypto";
-import { note, type StateDirectory } from "@pe/host-contracts/kinds";
+import { type StateDirectory } from "@pe/host-contracts/kinds";
 import type { ReceiptStamp } from "@pe/agent-contracts";
 import { HostInputContext } from "./input-context.ts";
 import {
@@ -38,9 +38,8 @@ import { type HostInputLane } from "@pe/host-internal/input-recording";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 
 import { linkedCatalog } from "@pe/mcps/product-catalog";
-import { execFile, spawn } from "node:child_process";
+import { execHostFile, spawnHostChild } from "@pe/host-internal/host-child";
 import { dirname, join, resolve } from "node:path";
-import { promisify } from "node:util";
 import { Context, Deferred, Effect, Layer, type Scope } from "effect";
 import { ReceiptExport, admittedReceiptStamps, recordUpdateFact } from "./receipt-export.ts";
 import { serviceFilePath, type ServiceFile } from "@pe/host-contracts/pe-service";
@@ -146,23 +145,14 @@ export const hostInputs = (stamp: ReceiptStamp | null, selection: HostInputSelec
       "history",
     );
     const directory = storage.path;
-    // Automatic capture is ancillary to live input: a store that cannot open stops recording before
-    // its first taking, not the host. That now covers every writer error, so a `takings.jsonl` line
-    // torn by a crash (`recording.tamper`) no longer fails host start (ADR 0039: nothing stops the
-    // host). The bundle is never opened for writing and its bytes stay, so tamper stays strict as
-    // evidence; the stop is one notice, de-duplicated by the bundle's path. An explicit
-    // `--recording` read above still fails on the same problems, because that is what was asked for.
+    // Recording is ancillary to live input. A store that cannot open must leave the host usable.
     const lane = yield* openRecordingWriter(storage, identity, bounds).pipe(
       Effect.map((writer): HostInputLane => ({ kind: "live", captureStore: writer })),
       Effect.catch((error) =>
         Effect.sync((): HostInputLane => {
-          note(hostState(), {
-            class: "keep",
-            place: "Recording history",
-            path: directory,
-            sha256: null,
-            reason: `Recording is off for this build (${error.problem}): ${error.message}`,
-          });
+          console.warn(
+            `Recording is off for this build (${error.problem}) at ${directory}: ${error.message}`,
+          );
           return {
             kind: "live",
             captureSetup: {
@@ -213,16 +203,6 @@ export const hostProgram = (
         ),
         ReceiptExport,
       );
-      yield* Effect.promise(() =>
-        telemetry.record({
-          kind: "usage",
-          event: "app_boot",
-          counters:
-            inputs.lane.kind === "live" && hostOwnership.lane === "installed"
-              ? installedForeignAddins()
-              : {},
-        }),
-      );
       const open = process.argv.includes("--open");
       const showTray = process.argv.includes("--show-tray");
       if (showTray && hostOwnership.lane !== "installed")
@@ -233,14 +213,10 @@ export const hostProgram = (
         );
         if (open) await openWindow(incumbent.port);
         if (showTray)
-          await promisify(execFile)(
-            installedTrayExecutable(),
-            installedTrayArguments(incumbent, true),
-            {
-              windowsHide: true,
-              timeout: 10_000,
-            },
-          );
+          await execHostFile(installedTrayExecutable(), installedTrayArguments(incumbent, true), {
+            windowsHide: true,
+            timeout: 10_000,
+          });
       };
       // A historical launch never reuses or retires an incumbent with an unknown input graph.
       // It requests its own ephemeral listener; the existing service claim still refuses another owner.
@@ -277,6 +253,26 @@ export const hostProgram = (
 
       const latch = yield* Deferred.make<void>();
       const handle = yield* Deferred.make<ServiceHostHandle>();
+      yield* Effect.forkScoped(
+        Deferred.await(handle).pipe(
+          Effect.andThen(
+            Effect.tryPromise({
+              try: () =>
+                telemetry.record({
+                  kind: "usage",
+                  event: "app_boot",
+                  counters:
+                    inputs.lane.kind === "live" && hostOwnership.lane === "installed"
+                      ? installedForeignAddins()
+                      : {},
+                }),
+              catch: String,
+            }).pipe(
+              Effect.catch((error) => Effect.logWarning(`Could not record host startup: ${error}`)),
+            ),
+          ),
+        ),
+      );
       const webUrl =
         web && inputs.lane.kind === "live" ? yield* Deferred.make<string>() : undefined;
       // The update reader's handoff is a Promise-world callback: it only settles this signal, and
@@ -404,7 +400,7 @@ async function startInstalledTray(
   let stopping = false;
   let retries = 0;
   let recovery: ReturnType<typeof setTimeout> | undefined;
-  let current: { child: ReturnType<typeof spawn>; exited: Promise<void> };
+  let current: { child: ReturnType<typeof spawnHostChild>; exited: Promise<void> };
   const recover = () => {
     if (stopping || recovery) return;
     if (retries >= 3) {
@@ -424,12 +420,12 @@ async function startInstalledTray(
     );
   };
   const launch = async () => {
-    const child = spawn(
+    const child = spawnHostChild(
+      "Tray",
       installedTrayExecutable(),
       installedTrayArguments(handle.serviceFile, show, recoveryRequestId),
       { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] },
     );
-    child.stdin?.on("error", (error) => console.warn(`pe-host tray pipe: ${String(error)}`));
     const exited = new Promise<void>((resolve) => {
       child.once("close", (code, signal) => {
         if (code !== 0) console.warn(`pe-host tray exited: ${code ?? signal}`);

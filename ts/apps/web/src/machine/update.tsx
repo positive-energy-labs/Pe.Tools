@@ -1,12 +1,18 @@
 /** Settings shares the host?s update evidence and result copy with the root banner. */
-import type { Machine, Reading } from "@pe/agent-contracts";
+import type { Machine, Reading, UpdateTimingReport } from "@pe/agent-contracts";
+import { useEffect, useState } from "react";
 
 import { Button } from "@pe/kit/lang/button";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
 import { SwitchRow } from "@pe/kit/lang/switch-row";
 import { dirty } from "#/host/resource-stream";
 import { useAction } from "#/actions/use-action";
-import { recheckUpdate, respondToUpdate, resumeAutomaticUpdate } from "#/host/install";
+import {
+  readSavedUpdateTimings,
+  recheckUpdate,
+  respondToUpdate,
+  resumeAutomaticUpdate,
+} from "#/host/install";
 import { automaticUpdatesRpc } from "../../../../packages/mcps/src/shared/rpc-client";
 
 import {
@@ -156,10 +162,30 @@ export function UpdateResultLine({
   );
 }
 
-function Receipt({ machine, gap }: { machine: Machine; gap: boolean }) {
+function Receipt({
+  machine,
+  gap,
+  timings,
+}: {
+  machine: Machine;
+  gap: boolean;
+  timings: UpdateTimingReport | null;
+}) {
   const { lifecycle, applyRefusal } = machine.update;
   const abandon = useAction<string, void>((requestId) => respondToUpdate(requestId, "abandon"));
   const mayAbandon = "dialog" in lifecycle && lifecycle.dialog !== "blocking";
+  const requestId = machine.update.requestId;
+  const report = timings?.requestId === requestId ? timings : null;
+  const timingDetails = report?.timings.map((time) => {
+    const phase = time.phase
+      .replaceAll("-", " ")
+      .replace(/^tray window ready$/, "Tray window ready")
+      .replace(/^revit sdk/, "Revit SDK")
+      .replace(/^revit add in/, "Pe.Tools add-in");
+    const seconds =
+      time.durationMs === null ? "" : " " + (time.durationMs / 1_000).toFixed(3) + " s";
+    return [phase, time.status + seconds, time.detail].filter(Boolean).join(" · ");
+  });
   return (
     <div className="flex flex-col gap-1 pt-1" aria-label="Update progress">
       {gap ? <p>This window lost its connection. The update may still be running.</p> : null}
@@ -167,6 +193,7 @@ function Receipt({ machine, gap }: { machine: Machine; gap: boolean }) {
       {!gap && "outcome" in lifecycle && lifecycle.outcome.evidence ? (
         <UpdateResultLine outcome={lifecycle.outcome} version={lifecycle.version} />
       ) : null}
+      {timingDetails?.length ? <OutcomeDetails detail={timingDetails.join("\n")} /> : null}
       {!gap && applyRefusal && lifecycle.state !== "unavailable" ? <p>{applyRefusal}</p> : null}
       {!gap && mayAbandon ? (
         <div>
@@ -200,7 +227,10 @@ export function UpdateGroup({
   checking?: boolean;
 }) {
   const machine = machineOf(reading);
+  const receipt = machine?.update.receipt;
+  const gap = disconnected(reading);
   const consent = useUpdateConsent(reading, fixture);
+  const [timings, setTimings] = useState<UpdateTimingReport | null>(null);
   const check = useAction<void, void>(async () => {
     try {
       await recheckUpdate();
@@ -208,8 +238,17 @@ export function UpdateGroup({
       dirty({ kind: "machine" });
     }
   });
+  useEffect(() => {
+    if (!receipt || fixture || gap || check.isPending) return;
+    const controller = new AbortController();
+    void readSavedUpdateTimings(controller.signal)
+      .then((report) => {
+        if (report && !controller.signal.aborted) setTimings(report);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [receipt, fixture, gap, check.isPending]);
   if (!machine) return null;
-  const gap = disconnected(reading);
   const status = updateStatus(machine, check.isPending || checking);
   const recheck = (
     <>
@@ -267,7 +306,7 @@ export function UpdateGroup({
           <OutcomeLine kind="error" label="The last update check failed." />
         ) : null}
         <AutomaticUpdates reading={reading} fixture={fixture} />
-        <Receipt machine={machine} gap={gap} />
+        <Receipt machine={machine} gap={gap} timings={timings} />
       </div>
     );
   }
@@ -279,7 +318,7 @@ export function UpdateGroup({
           <span className="ml-auto">{recheck}</span>
         </span>
         <AutomaticUpdates reading={reading} fixture={fixture} />
-        <Receipt machine={machine} gap={gap} />
+        <Receipt machine={machine} gap={gap} timings={timings} />
       </div>
     );
   const plan = status.plan;
@@ -360,7 +399,7 @@ export function UpdateGroup({
         <span data-tone="caution">Consent waits for the blocker above.</span>
       ) : null}
       <AutomaticUpdates reading={reading} fixture={fixture} />
-      <Receipt machine={machine} gap={gap} />
+      <Receipt machine={machine} gap={gap} timings={timings} />
     </div>
   );
 }

@@ -47,7 +47,7 @@ Dependencies point down from web or host to domain to contract. Products consume
 
 Route generation discovers each product by the path of its declaration, `contract/src/product.ts` with `host/src/product.ts`. The generated imports use each package's `./product` export, so a missing export fails `tsc`. A home has one owner, the product that declares it. Another product uses that home from the owner's `homes`, and only the owner's host registers its reader. The generated assembly projects commands, readings, guides and host bodies from those declarations. The registry rejects duplicate keys. The shared sheet dispatcher uses each product's write declaration for its Work owner, so Fans can write model losses while Duct Systems saves the shared record.
 
-Products declare retired route and Page vocabulary explicitly (`retired` in host route admission and `retiredPage` on the typed route). Old Work is set aside with one notice instead of acquiring aliases or a migration reader. Generated route tables project declarations rather than creating a second writable registry.
+Products declare retired route and Page vocabulary explicitly (`retired` in host route admission and `retiredPage` on the typed route). Old Work opens empty through the host’s saved-state decoder. Generated route tables project declarations rather than creating a second writable registry.
 
 The durable direction is library authority first, adapter surfaces second:
 

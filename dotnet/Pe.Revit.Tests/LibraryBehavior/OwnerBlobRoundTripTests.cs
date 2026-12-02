@@ -18,7 +18,7 @@ namespace Pe.Revit.Tests;
 /// <summary>
 ///     The homes slice 2 falsifier (docs/features/homes/MAP.md): on a real model every owner's blob round-trips
 ///     through the one envelope, and a model that carries an enveloped blob this build cannot read opens, refuses the
-///     blob until an apply preserves its bytes and posts a notice (ADR 0057). An old un-enveloped blob reads as
+///     blob until an apply preserves its bytes (ADR 0057). An old un-enveloped blob reads as
 ///     absent and the first write replaces it. The codec itself is proven in Pe.Shared.Tests' OwnerBlobTests.
 ///     Not covered here: the duct per-fitting results entity needs a fitting on the Pe loss server; its text is the
 ///     same codec, and the duct apply proofs write and read it.
@@ -164,8 +164,6 @@ public sealed class OwnerBlobRoundTripTests {
             Assert.That(Rooms.Snapshot(document, viewId).Regions.Single().Name, Is.EqualTo("Recovered"));
             var backup = Path.Combine(isolated.Root, "model-recovery", "owner-rooms-regions", evidence.RawUtf8Sha256 + ".txt");
             Assert.That(File.ReadAllBytes(backup), Is.EqualTo(Encoding.UTF8.GetBytes(planted)));
-            var notices = Path.Combine(isolated.Root, ProductPathNames.StoredNoticesFileName);
-            Assert.That(File.ReadLines(notices).Single(), Does.Contain(evidence.RawUtf8Sha256));
         } finally {
             RevitFamilyFixtureHarness.CloseDocument(document);
             if (path != null) File.Delete(path);
@@ -207,10 +205,6 @@ public sealed class OwnerBlobRoundTripTests {
             Assert.That(TakeoffRecords.ReadRegistry(document).Systems.Single().Tag, Is.EqualTo("FC-8"));
             var backup = Path.Combine(isolated.Root, "model-recovery", "owner-takeoff-systems", evidence.RawUtf8Sha256 + ".txt");
             Assert.That(File.ReadAllBytes(backup), Is.EqualTo(Encoding.UTF8.GetBytes(raw)));
-            var notices = Path.Combine(isolated.Root, ProductPathNames.StoredNoticesFileName);
-            var notice = JObject.Parse(File.ReadLines(notices).Single());
-            Assert.That(notice.Value<string>("sha256"), Is.EqualTo(evidence.RawUtf8Sha256));
-            Assert.That(notice.Value<string>("documentKey"), Is.EqualTo(PeDocumentIdentity.KeyOf(document).Value));
         } finally {
             RevitFamilyFixtureHarness.CloseDocument(document);
         }
@@ -390,7 +384,7 @@ public sealed class OwnerBlobRoundTripTests {
     }
 
     [Test]
-    public void A_v2_duct_record_previews_without_writing_and_apply_keeps_one_copy_and_notice(UIApplication uiApplication) {
+    public void A_v2_duct_record_previews_without_writing_and_apply_keeps_one_copy(UIApplication uiApplication) {
         // No operation runs in a test, so it names the homes it writes for the write door.
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
@@ -410,12 +404,10 @@ public sealed class OwnerBlobRoundTripTests {
 
             using var isolated = new OwnerBlobRecoveryFixture();
             var state = isolated.Root;
-            var notices = Path.Combine(state, ProductPathNames.StoredNoticesFileName);
             var replacement = OwnerBlob.Decode(owner, raw).Replacement!;
             var recovery = Path.Combine(state, "model-recovery", "owner-duct-losses");
             var backup = Path.Combine(recovery, replacement.RawUtf8Sha256 + ".txt");
-            int NoticeCount() => File.Exists(notices) ? File.ReadLines(notices).Count(line =>
-                line.Contains(replacement.RawUtf8Sha256, StringComparison.Ordinal)) : 0;
+
             var request = new DuctApplyRequest(null, [], [], [], [], [], [], new DuctLossStore {
                 Roles = new() { [target.UniqueId] = new DuctRoleRecord("passive", DateTimeOffset.UnixEpoch) }
             });
@@ -427,7 +419,6 @@ public sealed class OwnerBlobRoundTripTests {
                 Assert.That(preview.Writes.Single(w => w.Kind == "store").Outcome, Is.EqualTo("planned"));
                 Assert.That(Raw(document, owner), Is.EqualTo(raw));
                 Assert.That(File.Exists(backup), Is.False);
-                Assert.That(NoticeCount(), Is.Zero);
             });
 
             Assert.That(DuctApplier.Apply(document, request, false).Writes.Single(w => w.Kind == "store").Reason,
@@ -439,22 +430,13 @@ public sealed class OwnerBlobRoundTripTests {
             Assert.That(Raw(document, owner), Is.EqualTo(changed));
             Assert.That(Directory.GetFileSystemEntries(state), Is.Empty);
             Plant(document, raw);
-            Directory.CreateDirectory(notices);
-            using (var transaction = new Transaction(document, "Force a recovery notice failure")) {
-                _ = transaction.Start();
-                Assert.That(() => OwnerBlobStore.Write(document, owner, request.Store.ToData(), replacement), Throws.Exception);
-                Assert.That(Raw(document, owner), Is.EqualTo(raw));
-                _ = transaction.RollBack();
-            }
-            Directory.Delete(notices);
-            Assert.That(File.ReadAllBytes(backup), Is.EqualTo(Encoding.UTF8.GetBytes(raw)));
-            using (var transaction = new Transaction(document, "A replacement posts its notice before it can commit")) {
+            using (var transaction = new Transaction(document, "Keep a backup before replacement commits")) {
                 _ = transaction.Start();
                 Assert.That(OwnerBlobStore.Write(document, owner, request.Store.ToData(), replacement), Is.True);
-                Assert.That(NoticeCount(), Is.EqualTo(1), "ADR 0057 rule 3: no replacement stands without its notice");
                 _ = transaction.RollBack();
             }
             Assert.That(Raw(document, owner), Is.EqualTo(raw));
+            Assert.That(File.ReadAllBytes(backup), Is.EqualTo(Encoding.UTF8.GetBytes(raw)));
 
             foreach (var retry in new[] { false, true }) {
                 if (retry) Plant(document, raw);
@@ -466,7 +448,6 @@ public sealed class OwnerBlobRoundTripTests {
                     Assert.That(DuctApplier.ReadStore(document).Store!.Roles.Keys, Is.EqualTo(new[] { target.UniqueId }));
                     Assert.That(File.ReadAllBytes(backup), Is.EqualTo(Encoding.UTF8.GetBytes(raw)));
                     Assert.That(Directory.GetFiles(recovery, replacement.RawUtf8Sha256 + "*"), Is.EqualTo(new[] { backup }));
-                    Assert.That(NoticeCount(), Is.EqualTo(1));
                 });
             }
             var other = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
@@ -476,9 +457,6 @@ public sealed class OwnerBlobRoundTripTests {
                 var otherPreview = DuctApplier.Apply(other, otherRequest, true);
                 var applied = DuctApplier.Apply(other, otherRequest with { Replacement = otherPreview.Replacement }, false);
                 Assert.That(applied.Writes.Single(w => w.Kind == "store").Outcome, Is.EqualTo("written"));
-                Assert.That(NoticeCount(), Is.EqualTo(2));
-                var places = File.ReadLines(notices).Select(line => (string?)JObject.Parse(line)["place"]).ToList();
-                Assert.That(places, Is.EquivalentTo(new[] { $"{PeDocumentIdentity.KeyOf(document).Value} / {owner.Owner}", $"{PeDocumentIdentity.KeyOf(other).Value} / {owner.Owner}" }));
                 Assert.That(Directory.GetFiles(recovery), Is.EqualTo(new[] { backup }));
             } finally {
                 RevitFamilyFixtureHarness.CloseDocument(other);
@@ -518,8 +496,6 @@ public sealed class OwnerBlobRoundTripTests {
             AutoTagService.Instance.SaveSettingsForDocument(document, settings);
             var recovery = Path.Combine(isolated.Root, "model-recovery", "owner-autotag");
             Assert.That(File.ReadAllBytes(Directory.GetFiles(recovery).Single()), Is.EqualTo(Encoding.UTF8.GetBytes(raw)));
-            var notices = Path.Combine(isolated.Root, ProductPathNames.StoredNoticesFileName);
-            Assert.That(File.ReadAllLines(notices), Has.Length.EqualTo(1));
             var readable = OwnerBlobStore.Read(anchor, owner);
             Assert.That(readable.Status, Is.EqualTo(OwnerBlobStatus.Ok));
             Assert.That(AutoTagSettings.Read(readable).Value?.Enabled, Is.False);
@@ -531,7 +507,6 @@ public sealed class OwnerBlobRoundTripTests {
                 Throws.InvalidOperationException.With.Message.Contains("is readable"));
             Assert.That(anchor.get_Parameter(owner.Guid).Set(raw), Is.True);
             Assert.That(OwnerBlobStore.Write(anchor, owner, settings.ToData(), evidence), Is.True);
-            Assert.That(File.ReadAllLines(notices), Has.Length.EqualTo(1));
             _ = edit.RollBack();
         } finally {
             RevitFamilyFixtureHarness.CloseDocument(document);

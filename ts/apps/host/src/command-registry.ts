@@ -117,7 +117,6 @@ function localMounts() {
     { method: "*", path: "/family/readings", kind: "Reading" },
     { method: "POST", path: "/schedules/readings", kind: "Reading" },
     { ...nativeReadResolveEndpoint, kind: "Reading" },
-    { method: "GET", path: peRoutes["page.export"].path, kind: "File" },
     { method: "*", path: "/pages/*", kind: "File" },
     { method: "GET", path: "/captures/*", kind: "File" },
     { method: "GET", path: "/captures/:asset", kind: "File" },
@@ -458,8 +457,16 @@ export function bindCommandRuntime(
     ),
   });
   // K1b: recover has no door, so the journal calls it itself: once at boot, then on each connect.
-  void owner.reconcile();
+  const reconcile = (session?: string) => {
+    void owner.reconcile(session).catch((error) => {
+      console.warn(
+        "Action journal reconciliation deferred:",
+        error instanceof Error ? error.message : String(error),
+      );
+    });
+  };
+  reconcile();
   bridge.subscribe((event) => {
-    if (event.kind === "connected") void owner.reconcile(event.sessionId);
+    if (event.kind === "connected") reconcile(event.sessionId);
   });
 }

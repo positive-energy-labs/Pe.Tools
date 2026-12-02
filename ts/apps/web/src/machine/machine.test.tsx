@@ -4,7 +4,7 @@ import type { Machine, Reading } from "@pe/agent-contracts";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 
-import { acknowledgeUpdate } from "#/host/install";
+import { acknowledgeUpdate, readSavedUpdateTimings, recheckUpdate } from "#/host/install";
 import { alignRevitBootstrap, switchRemoteAdministration, switchShare } from "#/host/machine";
 import { BAY_YOURS_25, MACHINE_SEEDS } from "./open-examples";
 import { GENERATED_FROM } from "@pe/host-contracts/pe-revit-contract";
@@ -39,6 +39,7 @@ vi.mock("#/host/install", () => ({
   acknowledgeUpdate: vi.fn(async () => {}),
   resumeAutomaticUpdate: vi.fn(async () => {}),
   recheckUpdate: vi.fn(async () => {}),
+  readSavedUpdateTimings: vi.fn(async () => null),
 }));
 vi.mock("#/components/feedback-picker", () => ({
   FeedbackPicker: () => <Button label="feedback">feedback</Button>,
@@ -196,6 +197,49 @@ test("a failed download never reads as current or starting beside the original p
 });
 
 describe("consent", () => {
+  test("Settings loads saved timings on arrival and keeps them through a failed recheck", async () => {
+    const machine = machineOf(MACHINE_SEEDS["receipt-handoff"])!;
+    const requestId = machine.update.requestId!;
+    vi.mocked(readSavedUpdateTimings)
+      .mockResolvedValueOnce({
+        requestId,
+        installerActions: [],
+        timings: [
+          {
+            phase: "tray-window-ready",
+            status: "measured",
+            durationMs: 450,
+            observedAtUtc: null,
+            detail: null,
+            fileCount: null,
+          },
+        ],
+      })
+      .mockResolvedValueOnce(null);
+    vi.mocked(recheckUpdate).mockRejectedValueOnce(Error("feed unavailable"));
+    render(
+      <UpdateGroup
+        reading={{
+          state: "ready",
+          observation: {
+            ...machine,
+            update: { ...machine.update, receipt: { ...machine.update.receipt!, state: "ok" } },
+          },
+        }}
+        fixture={false}
+      />,
+    );
+    const details = () =>
+      within(screen.getByLabelText("Update progress"))
+        .getByText("Technical details")
+        .closest("details");
+    await waitFor(() => expect(details()?.textContent).toContain("Tray window ready"));
+    expect(recheckUpdate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "recheck" }));
+    await screen.findByText("The update check failed.");
+    expect(details()?.textContent).toContain("Tray window ready");
+  });
+
   test("receipt recovery failure retains request identity without a confirmed receipt", () => {
     const machine = machineOf(MACHINE_SEEDS["no-revit"])!;
     render(

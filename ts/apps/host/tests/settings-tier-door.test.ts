@@ -3,9 +3,6 @@ import {
   fixtureDocumentKey,
   fixtureFence,
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
-import { notices as storedNotices } from "@pe/host-contracts/kinds";
-import { stateMachine } from "../../../tests/isolated-home/storage.ts";
-import { dirname as storedParent } from "node:path";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -226,7 +223,6 @@ test.each(["firm", "project"] as const)(
           threads: [],
           works: [],
           machine: null,
-          stored: [],
           receipts: [{ revision: 1, action: refused }],
         },
         Date.now(),
@@ -246,23 +242,6 @@ test.each(["firm", "project"] as const)(
       });
       expect(receipt.result.sha256).toBe(sha256Hex(bytes));
       expect(readFileSync(join(hostState().blobs, "sha256", sha256Hex(prior)))).toEqual(prior);
-      // Mutant H9-notice: omit the action receipt id from the saved-setting notice.
-      expect(
-        storedNotices(stateMachine(storedParent(hostState().notices))).find(
-          (notice) => notice.path === path,
-        )?.reason,
-      ).toContain(receipt.id);
-      expect(
-        storedNotices(stateMachine(storedParent(hostState().notices))).filter(
-          (notice) => notice.path === path,
-        ),
-      ).toMatchObject([
-        {
-          class: "keep",
-          sha256: sha256Hex(bytes),
-          reason: expect.stringContaining(sha256Hex(prior)),
-        },
-      ]);
       const works = [bindWork("duct-systems", documentKey, documentKey ? undefined : "tier-proof")];
       const timeline = async () => {
         const response = await fetch(`${host.base}/pe/reads/value`, {

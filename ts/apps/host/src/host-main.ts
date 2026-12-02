@@ -1,7 +1,7 @@
 import { NodeRuntime } from "@effect/platform-node";
 import { setRuntimeTraceSink } from "@pe/runtime/trace-port";
 import { productPathNames } from "@pe/host-contracts/contracts";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { hostProgram, recordingInputSelection } from "./host-program.ts";
@@ -9,6 +9,7 @@ import { resolveHostVersion } from "./host-lifecycle.ts";
 import { hostOwnership } from "./host-ownership.ts";
 import { hostRedirectionTrust, relaunchOutOfGuard } from "./redirection-trust.ts";
 import { currentReceiptExport, fatalReceipt } from "./receipt-export.ts";
+import { appendConsoleLog } from "./console-log.ts";
 
 // The installer stub and the login Run key start the installed host with no stdio anyone reads, so
 // a host that dies before bind (a refused claim, a thrown binding) leaves nothing behind. Tee every
@@ -22,10 +23,10 @@ if (hostOwnership.lane === "installed") {
     stream.write = ((chunk: string | Uint8Array, ...rest: never[]) => {
       try {
         // eslint-disable-next-line no-control-regex -- the logger colors its console lines
-        appendFileSync(
-          file,
-          `${new Date().toISOString()} ${String(chunk).replace(/\x1b\[[0-9;]*m/g, "")}`,
-        );
+        const text = Buffer.from(chunk)
+          .toString()
+          .replace(/\x1b\[[0-9;]*m/g, "");
+        appendConsoleLog(file, `${new Date().toISOString()} ${text}`);
       } catch (error) {
         write(`Host log append failed: ${String(error)}\n`);
         // The log is a courtesy; never let it take the host down.
