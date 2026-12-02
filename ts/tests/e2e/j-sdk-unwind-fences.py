@@ -29,8 +29,9 @@ def check(observe):
     effect(closed, "effect-observed")
     require(not matching_docs(observe("j1-after-close"), path), "Document still open in Revit")
     require(witness["document"] == current["key"], "The browser saw a different document")
-    require(witness["visible"] == [True, True, False], "The browser did not retain and then remove the document")
-    require(witness["subscriptions"] == 1 and witness["inventoryRemovedDocument"]
+    require(witness["visible"] == [True, False, True, True, False],
+            "The browser did not show the open, retain the document on refusal, and show the close")
+    require(witness["subscriptions"] == 1 and witness["inventoryChanges"] == [False, True, False]
             and witness["rosterReadsAfterBaseline"] == 0 and witness["reloadsAfterBaseline"] == 0,
             "The browser did not show the close on the existing subscription")
 
@@ -71,15 +72,17 @@ def native(args, verify):
     drive.save("j1-model", path)
     drive.open("j1-initial-open", path)
     previous, = matching_docs(drive.sdk("j1-previous", "doc", "list"), path)
-    initial_close = pea_result(drive.close("j1-initial-close", previous), "instances.close", caller="pea")
-    effect(initial_close, "effect-observed")
-    require(not matching_docs(drive.sdk("j1-between", "doc", "list"), path), "Setup close failed")
-    drive.open("j1-open", path)
-    current, = matching_docs(drive.sdk("j1-live", "doc", "list"), path)
-    require(previous["key"] == current["key"] and previous["fence"] != current["fence"],
-            "No real stale fence was produced")
-    with browser_witness(drive, current["key"]) as step:
+    with browser_witness(drive, previous["key"]) as step:
         step("before")
+        initial_close = pea_result(drive.close("j1-initial-close", previous), "instances.close", caller="pea")
+        effect(initial_close, "effect-observed")
+        require(not matching_docs(drive.sdk("j1-between", "doc", "list"), path), "Setup close failed")
+        step("between")
+        drive.open("j1-open", path)
+        current, = matching_docs(drive.sdk("j1-live", "doc", "list"), path)
+        require(previous["key"] == current["key"] and previous["fence"] != current["fence"],
+                "No real stale fence was produced")
+        step("after-open")
         stale = pea_result(drive.close("j1-stale-close", previous), "instances.close", caller="pea")
         require(stale["state"] == "refused", "The stale fence did not refuse")
         effect(stale, "not-sent")
@@ -110,7 +113,7 @@ if __name__ == "__main__":
         "j1-live-close": pea_reply("instances.close", "ok", "effect-observed"),
         "j1-after-close": envelope([]),
         "j1-subscription": {
-            "document": after["key"], "visible": [True, True, False], "subscriptions": 1,
-            "inventoryRemovedDocument": True, "rosterReadsAfterBaseline": 0, "reloadsAfterBaseline": 0,
+            "document": after["key"], "visible": [True, False, True, True, False], "subscriptions": 1,
+            "inventoryChanges": [False, True, False], "rosterReadsAfterBaseline": 0, "reloadsAfterBaseline": 0,
         },
     }, native, configure)

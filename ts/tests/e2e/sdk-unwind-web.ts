@@ -98,7 +98,19 @@ const hasChip = () =>
   );
 let initialRequests = 0;
 let initialLoads = 0;
-let beforeClose = 0;
+let changeStart = 0;
+const inventoryChanges: boolean[] = [];
+const expectChange = async (expected: boolean, label: string) => {
+  await page.until(async () => (await hasChip()) === expected, `the document chip after ${label}`);
+  await page.until(
+    async () => inventory.slice(changeStart).includes(expected),
+    `the pushed inventory after ${label}`,
+  );
+  assert(!wireError, String(wireError));
+  changeStart = inventory.length;
+  visible.push(expected);
+  inventoryChanges.push(expected);
+};
 const input = createInterface({ input: process.stdin });
 try {
   for await (const step of input) {
@@ -110,6 +122,11 @@ try {
       initialRequests = rosterReads.size;
       initialLoads = loads;
       visible.push(true);
+      changeStart = inventory.length;
+    } else if (step === "between") {
+      await expectChange(false, "the setup close");
+    } else if (step === "after-open") {
+      await expectChange(true, "the reopen");
     } else if (step === "after-refusal") {
       assert(await hasChip(), "The stale close removed the document chip");
       assert.equal(
@@ -118,22 +135,16 @@ try {
         "The stale close removed the document from the inventory",
       );
       visible.push(true);
-      beforeClose = inventory.length;
+      changeStart = inventory.length;
     } else if (step === "after-close") {
-      await page.until(async () => !(await hasChip()), "the closed document to leave the chip");
-      await page.until(
-        async () => inventory.slice(beforeClose).includes(false),
-        "the pushed inventory removal",
-      );
-      assert(!wireError, String(wireError));
-      visible.push(false);
+      await expectChange(false, "the live close");
       writeFileSync(
         join(evidence, "j1-subscription.json"),
         JSON.stringify({
           document: key,
           visible,
           subscriptions: subscriptions.size,
-          inventoryRemovedDocument: true,
+          inventoryChanges,
           rosterReadsAfterBaseline: rosterReads.size - initialRequests,
           reloadsAfterBaseline: loads - initialLoads,
         }),
