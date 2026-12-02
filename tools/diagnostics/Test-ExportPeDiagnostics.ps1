@@ -141,7 +141,7 @@ $probes = @{}
 foreach ($label in 't3-key','t3-json','t3-delivery','aps-client','aps-token','aps-refresh','claude-settings','claude-home',
     'claude-env-home','codex-env','codex-inline-env','codex-dotted-env','codex-multiline-env','codex-home','codex-shadow','codex-env-home','relative-codex',
     'claude-oauth','cutoff','username','stderr','cookie-db','firm-home','explicit-engine','managed-claude','codex-headers','codex-root-env','claude-headers','claude-mcp-env','pea-headers','pea-env','custom-bearer','github','gitlab',
-    'codex-provider-bearer','codex-provider-env','codex-provider-header','codex-provider-env-header','claude-header-auth','claude-header-key') {
+    'codex-provider-bearer','codex-provider-env','codex-provider-header','codex-provider-env-header','codex-opaque-gateway-header','claude-header-auth','claude-header-key') {
   $probes[$label] = [Guid]::NewGuid().ToString('N')
 }
 Put (Join-Path $state 't3\userdata\secrets\api.bin') $probes['t3-key']
@@ -156,6 +156,7 @@ $protected = [Security.Cryptography.ProtectedData]::Protect(
   [Text.Encoding]::UTF8.GetBytes((@{ accessToken = $probes['aps-token']; refreshToken = $probes['aps-refresh'] } | ConvertTo-Json)),
   $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
 Put (Join-Path $state 'aps-auth\tokens.json') (@{ entries = @(@{ key = 'fixture'; protectedPayload = [Convert]::ToBase64String($protected) }) } | ConvertTo-Json -Depth 4)
+$summaryNumber = 613518729406
 Put (Join-Path $Root 'user\.claude\settings.json') (@{
   clientSecret = $fieldValue; detail = 'safe config detail'
   permissions = @{ defaultMode = 'plan'; allow = @(@{ privateArrayKey = 'private'; defaultMode = 'on-request' }) }
@@ -163,7 +164,7 @@ Put (Join-Path $Root 'user\.claude\settings.json') (@{
     ANTHROPIC_API_KEY = $probes['claude-settings']; defaultMode = 'on-request'; NODE_ENV = 'production'
     ANTHROPIC_CUSTOM_HEADERS = "Authorization: Bearer $($probes['claude-header-auth'])`r`nx-api-key: $($probes['claude-header-key'])`r`nX-Mode: production"
   }
-  privateObjectKey = @{ defaultMode = 'on-request' }; enabled = $true; maxAttempts = 3; note = 719284653112
+  privateObjectKey = @{ defaultMode = 'on-request' }; enabled = $true; maxAttempts = 3; note = $summaryNumber
   mcpServers = @{ remote = @{ headers = @{ 'X-Tenant-Token' = $probes['claude-headers'] }; env = @{ CUSTOM_TOKEN = $probes['claude-mcp-env'] } } }
 } | ConvertTo-Json -Depth 8)
 Put (Join-Path $Root 'user\configured-claude\.credentials.json') (@{ accessToken = $probes['claude-home'] } | ConvertTo-Json)
@@ -196,7 +197,7 @@ name = "fixture"
 experimental_bearer_token = "$($probes['codex-provider-bearer'])"
 env_key = "SYNTHETIC_PROVIDER_ENV"
 http_headers = { "X-Provider-Key" = "$($probes['codex-provider-header'])" }
-env_http_headers = { Authorization = "SYNTHETIC_PROVIDER_HEADER_ENV" }
+env_http_headers = { Authorization = "SYNTHETIC_PROVIDER_HEADER_ENV", "X-Company-Gateway" = "SYNTHETIC_OPAQUE_GATEWAY" }
 [[extras]]
 name = "one"
 [[extras]]
@@ -209,6 +210,7 @@ $environment = @{
   GITHUB_TOKEN = $probes.github; GITLAB_TOKEN = $probes.gitlab; SYNTHETIC_MCP_BEARER = $probes['custom-bearer']
   SYNTHETIC_PROVIDER_ENV = $probes['codex-provider-env']
   SYNTHETIC_PROVIDER_HEADER_ENV = $probes['codex-provider-env-header']
+  SYNTHETIC_OPAQUE_GATEWAY = $probes['codex-opaque-gateway-header']
 }
 Put (Join-Path $Root 'engine-environment.json') (ConvertTo-Json -InputObject @(
   $environment.GetEnumerator() | ForEach-Object { @{ name = $_.Key; value = $_.Value } }
@@ -289,6 +291,8 @@ Inventory values:
 Switching to production mode for the test.
 ! $plainProbes
 Display fields: $displayFields
+{"n":17192846570}
+{"n":719284657}
 Horizontal folding: $folded | folded complete.
 URL-safe unpadded: $encodedUrl
 password: $short
@@ -416,7 +420,7 @@ function Assert-ArchiveWindows([IO.Compression.ZipArchive]$zip, [string[]]$value
     } finally { $bytes.Dispose(); $stream.Dispose() }
   }
 }
-$windows = $guaranteed + @($foldedBlob, $encodedUrl, $folded, '719284653112', $peaArgument)
+$windows = $guaranteed + @($foldedBlob, $encodedUrl, $folded, [string]$summaryNumber, $peaArgument)
 Assert-NoCredentialWindow ($export -join [Environment]::NewLine) $windows
 foreach ($item in Get-ChildItem -LiteralPath $destination) { Assert-NoCredentialWindow $item.Name $windows }
 $publishedZip = [IO.Compression.ZipFile]::OpenRead($published.FullName)
@@ -449,6 +453,12 @@ if ([regex]::Matches($displayLine, '<redacted>').Count -ne 6 -or $displayLine.Co
 }
 if ((ConvertFrom-Json $displayLine.Substring('Display fields: '.Length)).number -cne '<redacted>') {
   throw 'The masked number did not remain valid JSON.'
+}
+$numericLines = @($safeLog -split '\r?\n' | Where-Object { $_.StartsWith('{"n":') })
+if ($numericLines.Count -ne 2 -or
+    (ConvertFrom-Json $numericLines[0] -ErrorAction Stop).n -ne 17192846570 -or
+    (ConvertFrom-Json $numericLines[1] -ErrorAction Stop).n -cne '<redacted>') {
+  throw 'The exporter did not preserve the longer JSON number and quote the exact redaction.'
 }
 $configFiles = Get-ChildItem -LiteralPath (Join-Path $expanded 'config') -File
 $shapes = @($configFiles | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json })

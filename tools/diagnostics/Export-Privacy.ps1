@@ -71,21 +71,14 @@ function Remember-Credential([string]$value, [string]$source) {
 }
 
 function Mask-Known([string]$text) {
-  # Keep JSON numbers valid when replacing an exact registered value with a string.
-  if ($knownValues | Where-Object { $_ -match '^-?\d' } | Select-Object -First 1) {
-    $text = [regex]::Replace($text, '"(?:\\.|[^"\\])*"|(?<prefix>[\[,:]\s*)(?<number>-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s*[,}\]])', [Text.RegularExpressions.MatchEvaluator]{
-      param($match)
-      $number = $match.Groups['number']
-      if ($number.Success -and $knownValues.Contains($number.Value)) {
-        return $match.Groups['prefix'].Value + '"<redacted>"'
-      }
-      return $match.Value
-    })
-  }
-  [PeDiagnostics.ExactSecrets]::Mask($text, [PeDiagnostics.ExactSecrets]::Find($text, [string[]]@($knownValues)), $false)
+  $hits = [PeDiagnostics.ExactSecrets]::FindJsonText($text, [string[]]@($knownValues))
+  [PeDiagnostics.ExactSecrets]::Mask($text, $hits, $false)
 }
 
-function Test-Known([string]$text) {
+function Test-Known([string]$text, [switch]$JsonNumbers) {
+  if ($JsonNumbers) {
+    return [PeDiagnostics.ExactSecrets]::FindJsonText($text, [string[]]@($knownValues)).Count -gt 0
+  }
   [PeDiagnostics.ExactSecrets]::Find($text, [string[]]@($knownValues)).Count -gt 0
 }
 
@@ -189,13 +182,13 @@ function Assert-CleanContent([IO.Stream]$stream, [int]$depth = 0) {
     if (!$used) { break }
     $singleByte = $byteText.GetString($block, 0, $used)
     $utf8 = [Text.Encoding]::UTF8.GetString($block, 0, $used)
-    if ((Test-Known $singleByte) -or ($utf8 -cne $singleByte -and (Test-Known $utf8))) {
+    if ((Test-Known $singleByte -JsonNumbers) -or ($utf8 -cne $singleByte -and (Test-Known $utf8 -JsonNumbers))) {
       throw 'Diagnostics privacy check found credential material in staged content.'
     }
     $even = $used - ($used % 2)
     foreach ($encoding in [Text.Encoding]::Unicode, [Text.Encoding]::BigEndianUnicode) {
-      if ((Test-Known ($encoding.GetString($block, 0, $even))) -or
-          ($used -gt 2 -and (Test-Known ($encoding.GetString($block, 1, $even - 2))))) {
+      if ((Test-Known ($encoding.GetString($block, 0, $even)) -JsonNumbers) -or
+          ($used -gt 2 -and (Test-Known ($encoding.GetString($block, 1, $even - 2)) -JsonNumbers))) {
         throw 'Diagnostics privacy check found credential material in staged content.'
       }
     }

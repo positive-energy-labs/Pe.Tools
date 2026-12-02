@@ -177,7 +177,7 @@ export function settingsReading<E>(
                   : (saved?.displayName ?? actual?.displayName ?? label),
               mark: lane.engine,
               lockedFields: port.inference
-                ? (definition?.fields.map(({ path }) => path[0]!) ?? [])
+                ? (definition?.fields.map(({ path: [field] }) => field) ?? [])
                 : [],
               values: projectValues(
                 definition?.fields ?? [],

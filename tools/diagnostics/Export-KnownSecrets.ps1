@@ -312,7 +312,7 @@ function Import-DiagnosticSecrets([string]$state, [string]$user, $manifest, [str
     if ($node -is [string]) {
       if ($name -in 'env_key','bearer_token_env_var','bearerTokenEnvVar','secret_env_var' -or
           ($name -eq 'env_var' -and (Test-CredentialName $parent)) -or
-          ($parent -eq 'env_http_headers' -and (Test-CredentialName $name)) -or
+          $parent -eq 'env_http_headers' -or
           ($name -eq 'env' -and $grandparent -eq 'credentials')) {
         if ($node -match '^[A-Za-z_][A-Za-z0-9_]*$') { $null = $credentialVariables.Add($node) }
       } elseif ($name -eq 'ANTHROPIC_CUSTOM_HEADERS' -and $parent -eq 'env') {
@@ -515,7 +515,43 @@ namespace PeDiagnostics {
 
         public struct Hit {
             public int Start, End;
-            public Hit(int start, int end) { Start = start; End = end; }
+            public bool JsonNumber;
+            public Hit(int start, int end, bool jsonNumber = false) { Start = start; End = end; JsonNumber = jsonNumber; }
+        }
+
+        static readonly Regex JsonNumber = new Regex(
+            @"""(?:\\.|[^""\\\r\n])*""|[\[,:]\s*(?<number>-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s*[,}\]])");
+
+        public static List<Hit> FindJsonText(string text, string[] known) {
+            var hits = Find(text, known);
+            if (hits.Count == 0) return hits;
+            var numbers = new List<Group>();
+            foreach (Match match in JsonNumber.Matches(text)) {
+                var number = match.Groups["number"];
+                if (number.Success) numbers.Add(number);
+            }
+            if (numbers.Count == 0) return hits;
+
+            // Exclude bare JSON numbers from literal and encoded hits. Only a whole
+            // token can be a numeric credential, and its replacement is a JSON string.
+            hits.Sort((a, b) => a.Start.CompareTo(b.Start));
+            var projected = new List<Hit>();
+            int first = 0;
+            foreach (var hit in hits) {
+                while (first < numbers.Count && numbers[first].Index + numbers[first].Length <= hit.Start) first++;
+                int cursor = hit.Start;
+                for (int i = first; i < numbers.Count && numbers[i].Index < hit.End; i++) {
+                    var number = numbers[i];
+                    if (cursor < number.Index) projected.Add(new Hit(cursor, number.Index));
+                    cursor = number.Index + number.Length;
+                }
+                if (cursor < hit.End) projected.Add(new Hit(cursor, hit.End));
+            }
+            var exact = new HashSet<string>(known, StringComparer.Ordinal);
+            foreach (var number in numbers)
+                if (exact.Contains(number.Value))
+                    projected.Add(new Hit(number.Index, number.Index + number.Length, true));
+            return projected;
         }
 
         sealed class View {
@@ -667,9 +703,11 @@ namespace PeDiagnostics {
             int cursor = 0;
             for (int i = 0; i < hits.Count; i++) {
                 int start = hits[i].Start, end = hits[i].End;
+                bool jsonNumber = hits[i].JsonNumber;
                 while (i + 1 < hits.Count && hits[i + 1].Start < end) end = Math.Max(end, hits[++i].End);
                 result.Append(text, cursor, start - cursor);
                 if (fixedWidth) result.Append('*', end - start);
+                else if (jsonNumber) result.Append("\"<redacted>\"");
                 else result.Append("<redacted>");
                 cursor = end;
             }
