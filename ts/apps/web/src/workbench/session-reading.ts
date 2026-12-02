@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import type { Reading } from "@pe/agent-contracts";
 import {
-  SessionEvent,
+  SessionItemUpdate,
   SessionRow,
   SessionView,
   type SessionRef,
@@ -12,12 +12,10 @@ import * as Atom from "effect/reactivity/Atom";
 import { useEnvironmentReading } from "#/host/environment-state";
 import { previousOf } from "#/host/resource-state";
 import { peReadings } from "#/host/resource-stream";
-import { applyPageUpdate, mergePageRuns, withReread } from "./page-cards";
-import { loadSessionItems } from "./session-ports";
 
 const decodeRoster = Schema.decodeUnknownOption(Schema.Array(SessionRow));
 const decodeSession = Schema.decodeUnknownOption(SessionView);
-const decodeEvent = Schema.decodeUnknownOption(SessionEvent);
+const decodeItem = Schema.decodeUnknownOption(SessionItemUpdate);
 
 export function useSessionRoster() {
   const { reading, remote } = useEnvironmentReading({ kind: "agent-sessions" });
@@ -51,17 +49,6 @@ const family = Atom.family((session: SessionRef) =>
     const failure = (message: string) =>
       publish({ state: "failed", message, previous: previousOf(reading) });
     const timeout = setTimeout(() => failure("The session reading timed out"), 30_000);
-    // A failed re-read leaves the kept rows' cards as they were; the next snapshot reads again.
-    const reread = (observation: SessionView, before: string) =>
-      void loadSessionItems(session, before).then(
-        (page) => {
-          if (reading.state !== "ready" || reading.observation.pageStamp !== observation.pageStamp)
-            return;
-          const pages = withReread(reading.observation.pages ?? [], page);
-          publish({ state: "ready", observation: { ...reading.observation, pages } });
-        },
-        () => undefined,
-      );
     const release = peReadings.subscribe(request, (frame) => {
       switch (frame.kind) {
         case "snapshot": {
@@ -85,40 +72,28 @@ const family = Atom.family((session: SessionRef) =>
             const first = snapshot.items[0];
             const overlap = first ? previous?.items.findIndex(({ ref }) => ref === first.ref) : -1;
             const prefix = Math.min(snapshot.olderItems ?? 0, overlap ?? 0);
-            const kept =
-              prefix > 0 ? (previous?.items.slice((overlap ?? 0) - prefix, overlap) ?? []) : [];
-            const observation = kept.length
-              ? {
-                  ...snapshot,
-                  olderItems: (snapshot.olderItems ?? 0) - prefix,
-                  items: [...kept, ...snapshot.items],
-                  // Kept rows keep their runs' cards from before the snapshot until a re-read of
-                  // the page before it answers; the snapshot's own runs take its copy.
-                  pages: mergePageRuns(
-                    previous?.pages?.filter(({ run }) =>
-                      kept.some(
-                        (item) => item.run?.turn === run.turn && item.run.thread === run.thread,
-                      ),
-                    ),
-                    snapshot.pages,
-                  ),
-                }
-              : snapshot;
-            publish({ state: "ready", observation });
-            if (kept.length && first && snapshot.pageStamp) reread(observation, first.ref);
+            publish({
+              state: "ready",
+              observation:
+                prefix > 0
+                  ? {
+                      ...snapshot,
+                      olderItems: (snapshot.olderItems ?? 0) - prefix,
+                      items: [
+                        ...previous!.items.slice(overlap! - prefix, overlap),
+                        ...snapshot.items,
+                      ],
+                    }
+                  : snapshot,
+            });
           }
           return;
         }
         case "event": {
           if (reading.state !== "ready") return;
-          const decoded = decodeEvent(frame.value);
+          const decoded = decodeItem(frame.value);
           if (decoded._tag === "None") {
             peReadings.dirty(request, "subject");
-            return;
-          }
-          if (decoded.value.kind === "pages") {
-            const { kind: _, ...update } = decoded.value;
-            publish({ state: "ready", observation: applyPageUpdate(reading.observation, update) });
             return;
           }
           const { item, ordinal } = decoded.value;

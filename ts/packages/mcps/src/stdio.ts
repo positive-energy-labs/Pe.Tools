@@ -2,7 +2,11 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { createPeaMcpServer, type T3ContextRequest } from "./server.ts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { Server } from "@modelcontextprotocol/server";
-import { HOST_CONTEXT_HEADER, HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
+import {
+  HOST_CONTEXT_HEADER,
+  HOST_CONTEXT_VARIABLE,
+  HOST_ENGINE_CALL_HEADER,
+} from "@pe/host-contracts/contracts";
 import { resolveHostBaseUrl } from "./shared/host-config.ts";
 import { PE_AGENT_SHELL_VARIABLE, T3_PROVIDER_VARIABLE, contextFetch } from "@pe/runtime/context";
 import { Effect, Schema } from "effect";
@@ -41,6 +45,8 @@ const codexMeta = Schema.Struct({
     thread_id: Schema.NonEmptyString,
     turn_id: Schema.NonEmptyString,
   }),
+  // Codex 0.162 and later name the call (`codex-rs/core/src/mcp_tool_call.rs`); earlier ones do not.
+  callId: Schema.optional(Schema.NonEmptyString),
 });
 const claudeMeta = Schema.Struct({ "claudecode/toolUseId": Schema.NonEmptyString });
 const t3CallBinding = Effect.fn("PeaMcp.t3CallBinding")(function* (base: string, provider: string) {
@@ -71,6 +77,7 @@ const t3CallBinding = Effect.fn("PeaMcp.t3CallBinding")(function* (base: string,
           { kind: "claude", thread, toolUse, toolName },
           credential,
         ),
+        [HOST_ENGINE_CALL_HEADER]: toolUse,
       };
     });
   }
@@ -83,6 +90,7 @@ const t3CallBinding = Effect.fn("PeaMcp.t3CallBinding")(function* (base: string,
     const { thread_id: thread, turn_id: turn } = decoded["x-codex-turn-metadata"];
     return {
       [HOST_CONTEXT_HEADER]: yield* exchange({ kind: "codex", thread, turn, toolName }, secret),
+      ...(decoded.callId ? { [HOST_ENGINE_CALL_HEADER]: decoded.callId } : {}),
     };
   });
 });

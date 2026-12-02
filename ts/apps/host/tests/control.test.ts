@@ -16,13 +16,21 @@ import {
   callerOf,
   admitScript,
   mintPageDoor,
+  mintContext,
+  mintT3RunContext,
+  retireContext,
   consentedRead,
   readsOnly,
   validateFootprintCaller,
   writeTerminalContext,
 } from "../src/control.ts";
 import { Refused } from "@pe/host-internal/refused";
-import { HOST_CONTEXT_HEADER, productPathNames } from "@pe/host-contracts/contracts";
+import {
+  HOST_CONTEXT_HEADER,
+  HOST_ENGINE_CALL_HEADER,
+  productPathNames,
+} from "@pe/host-contracts/contracts";
+import type { RunRegistry } from "../src/run-registry.ts";
 import { hostContextTokenPath } from "@pe/host-contracts/service-identity";
 import { hostOwnership } from "../src/host-ownership.ts";
 
@@ -154,6 +162,28 @@ test("a retiring host leaves the terminal context another host wrote since", asy
     if (prior === undefined) delete process.env[productPathNames.productHomeVariable];
     else process.env[productPathNames.productHomeVariable] = prior;
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("an engine's call id names a call only inside a T3 run's own context", () => {
+  const run = { thread: "t1", turn: "r1" };
+  const open = { isOpen: () => true } as unknown as RunRegistry["Service"];
+  const t3 = mintT3RunContext({ kind: "pea", thread: "t1", run }, open);
+  const other = mintContext({ kind: "pea", thread: "t1", run });
+  try {
+    const call = (token: string) =>
+      callerOf(
+        { kind: "local" },
+        { [HOST_CONTEXT_HEADER]: token, [HOST_ENGINE_CALL_HEADER]: "c9" },
+      );
+    expect(call(t3)).toMatchObject({ caller: { kind: "pea", run, engineCallId: "c9" } });
+    expect(call(other)).not.toHaveProperty("caller.engineCallId");
+    expect(callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: t3 })).not.toHaveProperty(
+      "caller.engineCallId",
+    );
+  } finally {
+    retireContext(t3);
+    retireContext(other);
   }
 });
 

@@ -1217,7 +1217,7 @@ export function createPagesHandler(
       const seen = peRoutes["page.seen"].body.safeParse(await request.json().catch(() => null));
       if (!seen.success) return problem(400, seen.error.message);
       const { code, ...report } = seen.data;
-      const known = (pageSeenCodes as readonly string[]).includes(code ?? "");
+      const known = pageSeenCodes.some((seenCode) => seenCode === code);
       Effect.runFork(
         engineDiagnostics.event("page", {
           ...report,

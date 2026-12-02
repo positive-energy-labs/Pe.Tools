@@ -74,6 +74,59 @@ export type SessionRow = typeof SessionRow.Type;
 const itemBase = { ref: ItemRef, run: RunRef };
 const streamingItem = { ...itemBase, text: Schema.String, streaming: Schema.Boolean };
 const ToolOutput = Schema.Json;
+/**
+ * How a Page publication stands, as the host's action journal recorded it: the card's only
+ * authority, and only about this one publication. `refused` and `stopped` ended before anything
+ * was written; `conflict` was refused at the save, for the `reason` the journal recorded (`changed`:
+ * the Page's file changed since it was read; `claimed`: more than one place claims its name;
+ * `other`: a reason the journal does not name); `failed` is a save the journal saw fail;
+ * `uncertain` is a write the journal cannot confirm either way; `unconfirmed` is a publish still
+ * open when its turn ended.
+ */
+export const PageOutcome = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("publishing") }),
+  Schema.Struct({
+    state: Schema.Literal("published"),
+    capture: Schema.Struct({
+      sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+      width: Schema.Number,
+      height: Schema.Number,
+    }),
+  }),
+  Schema.Struct({
+    state: Schema.Literal("refused"),
+    phase: optional(Schema.Literals(["check", "capture"])),
+    detail: Schema.String,
+  }),
+  Schema.Struct({
+    state: Schema.Literal("conflict"),
+    reason: Schema.Literals(["changed", "claimed", "other"]),
+    detail: Schema.String,
+  }),
+  Schema.Struct({ state: Schema.Literal("failed"), detail: Schema.String }),
+  Schema.Struct({ state: Schema.Literal("stopped") }),
+  Schema.Struct({ state: Schema.Literal("uncertain"), detail: Schema.String }),
+  Schema.Struct({ state: Schema.Literal("unconfirmed") }),
+]);
+export type PageOutcome = typeof PageOutcome.Type;
+/** One Page publication: its journal row, the Page it named, and its outcome. */
+export const PageCard = Schema.Struct({
+  id: Schema.NonEmptyString,
+  slug: Schema.NonEmptyString,
+  title: Schema.String,
+  outcome: PageOutcome,
+});
+export type PageCard = typeof PageCard.Type;
+/**
+ * What the host says about the Page publication a tool call made: its card, or that the action
+ * journal could not be read just now, so no card can be vouched for.
+ */
+export const PageRecord = Schema.Union([
+  PageCard,
+  Schema.Struct({ unreadable: Schema.Literal(true) }),
+]);
+export type PageRecord = typeof PageRecord.Type;
+
 export const Item = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("user"),
@@ -94,6 +147,13 @@ export const Item = Schema.Union([
     phase: Schema.Literals(["running", "done", "failed"]),
     input: optional(Schema.Unknown),
     output: optional(ToolOutput),
+    /**
+     * The engine's own id for this call (Claude's tool use, Codex's call id), as T3 reports it.
+     * A Page publication's journal row records the same id, and only an exact match joins them.
+     */
+    engineCallId: optional(Schema.NonEmptyString),
+    /** The Page publication this call made, as the host's action journal holds it now. */
+    page: optional(PageRecord),
   }),
   Schema.Struct({
     kind: Schema.Literal("plan"),
@@ -275,76 +335,9 @@ export const ComposerCommands = Schema.Array(
 );
 export type ComposerCommands = typeof ComposerCommands.Type;
 
-/**
- * How a Page publication stands, as the host's action journal recorded it: the card's only
- * authority, and only about this one publication. `refused` and `stopped` ended before anything
- * was written; `conflict` was refused at the save, for the `reason` the journal recorded (`changed`:
- * the Page's file changed since it was read; `claimed`: more than one place claims its name;
- * `other`: a reason the journal does not name); `failed` is a save the journal saw fail;
- * `uncertain` is a write the journal cannot confirm either way; `unconfirmed` is a publish still
- * open when its turn ended.
- */
-export const PageOutcome = Schema.Union([
-  Schema.Struct({ state: Schema.Literal("publishing") }),
-  Schema.Struct({
-    state: Schema.Literal("published"),
-    capture: Schema.Struct({
-      sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
-      width: Schema.Number,
-      height: Schema.Number,
-    }),
-  }),
-  Schema.Struct({
-    state: Schema.Literal("refused"),
-    phase: optional(Schema.Literals(["check", "capture"])),
-    detail: Schema.String,
-  }),
-  Schema.Struct({
-    state: Schema.Literal("conflict"),
-    reason: Schema.Literals(["changed", "claimed", "other"]),
-    detail: Schema.String,
-  }),
-  Schema.Struct({ state: Schema.Literal("failed"), detail: Schema.String }),
-  Schema.Struct({ state: Schema.Literal("stopped") }),
-  Schema.Struct({ state: Schema.Literal("uncertain"), detail: Schema.String }),
-  Schema.Struct({ state: Schema.Literal("unconfirmed") }),
-]);
-export type PageOutcome = typeof PageOutcome.Type;
-/** One Page publication in a turn: its journal row, the run it came from, and its outcome. */
-export const PageCard = Schema.Struct({
-  id: Schema.NonEmptyString,
-  run: RunRef,
-  slug: Schema.NonEmptyString,
-  title: Schema.String,
-  outcome: PageOutcome,
-});
-export type PageCard = typeof PageCard.Type;
-/**
- * When the host computed a run's cards: `epoch` names one host start and `seq` only grows within
- * it, on every card update and snapshot the host sends. It orders copies of a run's cards and is never derived
- * from the cards themselves.
- */
-export const PageStamp = Schema.Struct({ epoch: Schema.NonEmptyString, seq: Schema.Int });
-export type PageStamp = typeof PageStamp.Type;
-/**
- * One run's Page cards: its newest `PAGE_CARDS_PER_RUN` in journal order, and how many earlier
- * ones it holds. A run with no cards left is sent empty, so a reader drops what it held.
- */
-export const PageRun = Schema.Struct({
-  run: RunRef,
-  stamp: PageStamp,
-  cards: Schema.Array(PageCard),
-  more: Schema.Int,
-});
-export type PageRun = typeof PageRun.Type;
-export const PAGE_CARDS_PER_RUN = 20;
-
 export const SessionItemsPage = Schema.Struct({
   items: Schema.Array(Item),
   olderItems: Schema.Int,
-  /** The Page cards of the runs these items belong to, stamped when the host read them. */
-  pages: Schema.Array(PageRun),
-  pageStamp: PageStamp,
 });
 
 export const SessionView = Schema.Struct({
@@ -393,17 +386,6 @@ export const SessionView = Schema.Struct({
     Schema.Struct({ id: Schema.String, title: Schema.String, phase: RunPhase }),
   ),
   usage: optional(Schema.Struct({ used: Schema.Number, window: optional(Schema.Number) })),
-  /**
-   * Page publications by run, for the runs whose items this reading carries. The host's
-   * live reading joins them from its action journal; the engine never produces them, so a reading
-   * without that journal (another machine's) has none.
-   */
-  pages: optional(Schema.Array(PageRun)),
-  /**
-   * When the host sent this reading's snapshot: every (re)subscribe takes a new one. It is the
-   * floor for every run's updates after it, and updates from another host start are ignored.
-   */
-  pageStamp: optional(PageStamp),
 });
 export type SessionView = typeof SessionView.Type;
 
@@ -520,12 +502,6 @@ export const SessionItemUpdate = Schema.Struct({
   ordinal: Schema.Int,
   item: Item,
 });
-/** One run's Page cards changed: they replace that run's cards, and no other run's. */
-export const SessionPagesUpdate = Schema.Struct({
-  kind: Schema.Literal("pages"),
-  ...PageRun.fields,
-});
-export const SessionEvent = Schema.Union([SessionItemUpdate, SessionPagesUpdate]);
 
 export interface AgentHandle {
   send(input: typeof SendInput.Type): Effect.Effect<typeof SendOutcome.Type>;

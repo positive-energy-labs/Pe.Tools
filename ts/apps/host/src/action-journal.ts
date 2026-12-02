@@ -780,6 +780,7 @@ export class ActionJournal implements ReceiptReader {
    * reset, a first commit, a compaction) writes it again.
    */
   private discarded: string | null = null;
+  private unreadable = false;
   private blockedActions = new Set<string>();
   private headerLine(): string {
     return `${JSON.stringify({ version: 8, ...(this.discarded ? { discarded: this.discarded } : {}), ...(this.blockedActions.size ? { blocked: [...this.blockedActions] } : {}) })}\n`;
@@ -1082,11 +1083,13 @@ export class ActionJournal implements ReceiptReader {
   /**
    * Each committed row through `project`, in journal (append) order, again after every change. No
    * row is copied: `project` reads the live row and must build a value that shares none of it, so
-   * a reader that wants a few fields never pays for a row's results (a Page capture's bytes).
+   * a reader that wants a few fields never pays for a row's results (a Page capture's bytes). While
+   * the journal on disk cannot be read, the listener is told `undefined`: the rows held are not
+   * ones it can vouch for.
    */
   observeProjected<T>(
     project: (row: Readonly<ActionReceipt>) => T | undefined,
-    listener: (values: T[]) => void,
+    listener: (values: T[] | undefined) => void,
   ): () => void {
     let live = true;
     let loaded = false;
@@ -1095,12 +1098,12 @@ export class ActionJournal implements ReceiptReader {
     // install the file again before the first install finished. Nothing is told before the first
     // load settles, so a listener is never called before its subscriber holds the release.
     const emit = () => {
-      if (live && loaded) listener(this.projected(project));
+      if (live && loaded) listener(this.unreadable ? undefined : this.projected(project));
     };
     this.listeners.add(emit);
     void this.load()
       .catch((error) =>
-        // An unreadable journal keeps the projection it had; the journal's own readers report it.
+        // An unreadable journal is told as such below; the journal's own readers report why.
         console.error("Action journal projection could not read the journal", error),
       )
       .finally(() => {
@@ -2700,14 +2703,25 @@ export class ActionJournal implements ReceiptReader {
   private async load(): Promise<void> {
     if (this.diskWrite) await this.diskWrite.catch(() => {});
     const read = this.saved.read();
+    if (read.kind === "unavailable" && !(read.error instanceof StateRejected)) {
+      this.readable(false);
+      throw read.error;
+    }
+    this.readable(true);
     if (read.kind === "ok") return;
-    if (read.kind === "unavailable" && !(read.error instanceof StateRejected)) throw read.error;
     if (this.header || (read.kind === "unavailable" && !this.discarded))
       this.discarded = new Date(this.now()).toISOString();
     // A journal that is gone takes its rows with it: readers hear so, as they hear any change.
     const held = this.rows.size > 0;
     this.clearProjection();
     if (held) this.notify();
+  }
+
+  /** Whether the journal on disk could be read at its last load; projection readers hear a change. */
+  private readable(now: boolean): void {
+    if (this.unreadable !== now) return;
+    this.unreadable = !now;
+    this.notify();
   }
 
   private clearProjection(): void {

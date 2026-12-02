@@ -13,42 +13,44 @@ import {
 } from "@pe/agent-contracts";
 import {
   CallRef,
+  Item,
   ItemRef,
   LaneId,
-  PAGE_CARDS_PER_RUN,
-  PageRun,
-  SessionPagesUpdate,
+  SessionItemUpdate,
   SessionRef,
   SessionView,
   type PageCard,
 } from "@pe/agent-contracts/pea-session";
 import { resourceResponse } from "@pe/runtime/resource-stream";
-import {
-  observeEngine,
-  readSessionItems,
-  readSessionPage,
-  sessionCards,
-} from "../src/engine/host.ts";
+import { observeEngine, readSessionItems, readSessionPage } from "../src/engine/host.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import type { SessionEnginePort } from "../src/engine/background.ts";
-import { observePageCards, pageCardOf, type PageCardSource } from "../src/page-cards.ts";
+import {
+  callKey,
+  observePageCards,
+  pageCardOf,
+  type CallCards,
+  type PageCardSource,
+} from "../src/page-cards.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { settle } from "./effect-test.ts";
 
 const sha = "a".repeat(64);
 const input = { kind: "page", slug: "field-card", title: "Field card", html: "<!doctype html>" };
-// Codex binds a call to its turn, Claude to its tool use; either way the row carries the run.
+// Each engine names its own call: Codex's call id, Claude's tool use. The row records it.
 const codex = {
   kind: "pea",
   context: "c",
   thread: "t-codex",
   run: { thread: "t-codex", turn: "run-1" },
+  engineCallId: "call_publish",
 };
 const claude = {
   kind: "pea",
   context: "c",
   thread: "t-claude",
   run: { thread: "t-claude", turn: "run-1" },
+  engineCallId: "toolu_publish",
 };
 const row = (fields: object) =>
   actionReceiptSchema.parse({
@@ -167,63 +169,79 @@ test.each([
     { state: "uncertain", detail: "partial" },
   ],
 ])("%s says only what its journal row proves", (_name, fields, outcome) => {
-  expect(pageCardOf(row(fields))?.outcome).toEqual(outcome);
+  expect(pageCardOf(row(fields))?.card.outcome).toEqual(outcome);
 });
 
-test("a card comes only from a Page publish Pea made inside a run, from either provider", () => {
-  expect(pageCardOf(row({ caller: codex }))?.run).toEqual({ thread: "t-codex", turn: "run-1" });
-  expect(pageCardOf(row({ caller: claude }))?.run).toEqual({ thread: "t-claude", turn: "run-1" });
+test("a card's call is its run and the engine's id; a row without one has no card", () => {
+  expect(pageCardOf(row({ caller: codex }))?.call).toBe(
+    callKey({ thread: "t-codex", turn: "run-1" }, "call_publish"),
+  );
+  expect(pageCardOf(row({ caller: claude }))?.call).toBe(
+    callKey({ thread: "t-claude", turn: "run-1" }, "toolu_publish"),
+  );
+  // An engine that sent no call id, a CLI or external caller, or a row from before the id.
+  expect(pageCardOf(row({ caller: { ...codex, engineCallId: undefined } }))).toBeUndefined();
   expect(pageCardOf(row({ caller: { ...codex, run: undefined } }))).toBeUndefined();
   expect(pageCardOf(row({ caller: { kind: "human", via: "local" } }))).toBeUndefined();
   expect(pageCardOf(row({ key: "page.export" }))).toBeUndefined();
 });
 
 const session = SessionRef.make("t-codex");
-const source = SessionRef.make("t-source");
 const run = (turn: string, thread = session) => ({ thread, turn });
-const tool = (ref: string, turn: string, name: string, thread = session) => ({
-  kind: "tool" as const,
+/** A Page publish call as T3 reports it: the engine's own call id on the tool item. */
+const publishCall = (
+  ref: string,
+  turn: string,
+  engineCallId: string | undefined,
+  thread = session,
+  name = "pea.pe_do",
+): Item => ({
+  kind: "tool",
   ref: ItemRef.make(ref),
   run: run(turn, thread),
   call: CallRef.make(ref),
   name,
   title: name,
-  phase: "done" as const,
+  phase: "done",
+  input,
+  ...(engineCallId ? { engineCallId } : {}),
+});
+const reply = (ref: string, turn: string): Item => ({
+  kind: "assistant",
+  ref: ItemRef.make(ref),
+  run: run(turn),
+  text: "Done.",
+  streaming: false,
 });
 const view = (
-  phase: "running" | "completed",
-  items: SessionView["items"] = [
-    // A row a fork inherited keeps its source run.
-    tool("inherited", "source-run", "pea.pe_do", source),
-    // The engine withheld this call's output: the card does not need it.
-    tool("publish", "run-1", "pea.pe_do"),
-    tool("other", "run-1", "mcp__unrelated__pe_do"),
-    tool("again", "run-2", "pea.pe_do"),
-  ],
+  items: Item[],
+  phase: "running" | "completed" = "completed",
+  thread = session,
 ): SessionView => ({
-  ref: session,
+  ref: thread,
   title: "Pages",
-  lineage: { root: session },
+  lineage: { root: thread },
   model: { lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" }, model: "fixture" },
-  runs: [{ ref: run("run-1"), phase }],
-  delivery: phase === "running" ? { busy: true, run: run("run-1") } : { busy: false },
+  runs: [{ ref: run("run-1", thread), phase }],
+  delivery: phase === "running" ? { busy: true, run: run("run-1", thread) } : { busy: false },
   items,
   children: [],
   background: [],
   queued: [],
   environment: null,
 });
-const card = (
-  id: string,
-  turn: string,
-  outcome: PageCard["outcome"],
-  thread = session,
-  title = "Field card",
-): PageCard => ({ id, run: run(turn, thread), slug: "field-card", title, outcome });
+const card = (id: string, outcome: PageCard["outcome"]): PageCard => ({
+  id,
+  slug: "field-card",
+  title: "Field card",
+  outcome,
+});
 const published = {
   state: "published",
   capture: { sha256: sha, width: 1, height: 1 },
 } as const;
+const cardsOf = (...entries: [string, string, string, PageCard][]): CallCards =>
+  new Map(entries.map(([thread, turn, call, value]) => [callKey({ thread, turn }, call), value]));
 
 /** The host's session reading, driven by a fake engine and a fake journal or a real one. */
 function reader(source?: PageCardSource) {
@@ -232,10 +250,12 @@ function reader(source?: PageCardSource) {
   url.searchParams.set("keys", JSON.stringify([request]));
   const emit: {
     view?: (view: SessionView) => void;
-    cards?: (cards: readonly PageCard[]) => void;
+    item?: (item: Item, ordinal: number) => void;
+    cards?: (cards: CallCards) => void;
   } = {};
   const observeSession: SessionEnginePort["observeSession"] = (_ref, listener) => {
     emit.view = (snapshot) => listener({ snapshot });
+    emit.item = (item, ordinal) => listener({ kind: "item", item, ordinal });
     return () => {};
   };
   const idle = () => () => {};
@@ -269,82 +289,89 @@ function reader(source?: PageCardSource) {
   };
   return { emit, read, quiet, stream };
 }
-const pageEvent = Schema.decodeUnknownSync(Schema.Struct({ value: SessionPagesUpdate }));
-const pageSnapshot = Schema.decodeUnknownSync(
-  Schema.Struct({ value: Schema.Struct({ pages: Schema.Array(PageRun) }) }),
-);
+const snapshotOf = (frame: unknown) =>
+  Schema.decodeUnknownSync(Schema.Struct({ kind: Schema.Literal("snapshot"), value: SessionView }))(
+    frame,
+  ).value;
+const updateOf = (frame: unknown) =>
+  Schema.decodeUnknownSync(
+    Schema.Struct({ kind: Schema.Literal("event"), value: SessionItemUpdate }),
+  )(frame).value.item;
+/** Each tool item's ref with the id of the card it carries (or its unreadable note). */
+const cardsOn = (items: readonly Item[]) =>
+  items.flatMap((item) =>
+    item.kind === "tool"
+      ? [[item.ref, item.page && ("unreadable" in item.page ? "unreadable" : item.page.id)]]
+      : [],
+  );
 
-test("the transcript carries its runs' cards, and a republish changes only its own run", async () => {
-  const { emit, read, quiet, stream } = reader();
-  try {
-    // A fork's inherited publish, two in one turn, and one from a run this chat never shows.
-    const shown = [
-      card("forked", "source-run", published, source),
-      card("first", "run-1", { state: "publishing" }),
-      card("second", "run-1", published),
-      card("elsewhere", "run-9", published),
-    ];
-    emit.cards?.(shown);
-    emit.view?.(view("running"));
-    const opened = await read();
-    expect(opened.frame).toMatchObject({
-      kind: "snapshot",
-      value: {
-        pages: [
-          { run: { turn: "source-run" }, cards: [{ id: "forked" }], more: 0 },
-          {
-            run: { turn: "run-1" },
-            cards: [{ id: "first", outcome: { state: "publishing" } }, { id: "second" }],
-            more: 0,
-          },
-        ],
-      },
-    });
-    // The same Page published again in a later turn: that turn's cards, and nothing else.
-    emit.cards?.([...shown, card("again", "run-2", published)]);
-    const update = await read();
-    expect(update.frame).toMatchObject({
-      kind: "event",
-      value: { kind: "pages", run: { turn: "run-2" }, cards: [{ id: "again" }] },
-    });
-    // Stamped by this host start, later than the snapshot.
-    const before = pageSnapshot(opened.frame).value.pages[0]!.stamp;
-    const after = pageEvent(update.frame).value.stamp;
-    expect(after.epoch).toBe(before.epoch);
-    expect(after.seq).toBeGreaterThan(before.seq);
-    expect(await quiet()).toBe(true);
-  } finally {
-    await stream.cancel();
+test("each engine's card joins only the tool item its own call id names", () => {
+  const codexRow = pageCardOf(row({ id: "codex-row", caller: codex }))!;
+  const claudeRow = pageCardOf(row({ id: "claude-row", caller: claude }))!;
+  const cards: CallCards = new Map([
+    [codexRow.call, codexRow.card],
+    [claudeRow.call, claudeRow.card],
+  ]);
+  const claudeThread = SessionRef.make("t-claude");
+  for (const [thread, items, expected] of [
+    [
+      session,
+      [
+        publishCall("codex-pub", "run-1", "call_publish"),
+        // The same run, another call: no card. Another run, the same id: no card.
+        publishCall("codex-other", "run-1", "call_other"),
+        publishCall("codex-elsewhere", "run-2", "call_publish"),
+        // A call the engine did not name.
+        publishCall("codex-unnamed", "run-1", undefined),
+      ],
+      [
+        ["codex-pub", "codex-row"],
+        ["codex-other", undefined],
+        ["codex-elsewhere", undefined],
+        ["codex-unnamed", undefined],
+      ],
+    ],
+    [
+      claudeThread,
+      [publishCall("claude-pub", "run-1", "toolu_publish", claudeThread, "mcp__pea__pe_do")],
+      [["claude-pub", "claude-row"]],
+    ],
+  ] as const) {
+    const page = readSessionItems(view([...items], "completed", thread), null, cards);
+    expect(cardsOn(Schema.decodeUnknownSync(Schema.Array(Item))(page.items))).toEqual(expected);
   }
 });
 
-test("a run that loses its last card is sent empty, and a row that moves updates both runs", async () => {
-  const { emit, read, stream } = reader();
+test("a card rides on its publishing call; a republish and a refusal each ride on their own", async () => {
+  const { emit, read, quiet, stream } = reader();
   try {
-    const moved = card("moved", "run-1", published);
-    emit.cards?.([moved]);
-    emit.view?.(view("completed"));
-    expect((await read()).frame).toMatchObject({
-      value: { pages: [{ cards: [{ id: "moved" }] }] },
-    });
-    // The row now belongs to another run: the run it left is emptied, the run it joined shows it.
-    emit.cards?.([{ ...moved, run: run("run-2") }]);
-    const updates = [(await read()).frame, (await read()).frame];
-    expect(updates).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          value: expect.objectContaining({ run: run("run-1"), cards: [], more: 0 }),
-        }),
-        expect.objectContaining({
-          value: expect.objectContaining({ run: run("run-2"), cards: [expect.anything()] }),
-        }),
-      ]),
+    emit.cards?.(cardsOf(["t-codex", "run-1", "call_first", card("first", published)]));
+    emit.view?.(view([publishCall("first", "run-1", "call_first"), reply("said", "run-1")]));
+    expect(cardsOn(snapshotOf((await read()).frame).items)).toEqual([["first", "first"]]);
+    // The same slug again in a later call, then a refused one: each its own item and card.
+    emit.item?.(publishCall("again", "run-2", "call_again"), 2);
+    expect(updateOf((await read()).frame)).not.toHaveProperty("page");
+    emit.cards?.(
+      cardsOf(
+        ["t-codex", "run-1", "call_first", card("first", published)],
+        ["t-codex", "run-2", "call_again", card("again", published)],
+        [
+          "t-codex",
+          "run-2",
+          "call_refused",
+          card("refused", { state: "refused", phase: "check", detail: "bad" }),
+        ],
+      ),
     );
-    // And when the last card leaves the journal, its run is cleared.
-    emit.cards?.([]);
-    expect((await read()).frame).toMatchObject({
-      value: { kind: "pages", run: { turn: "run-2" }, cards: [], more: 0 },
+    expect(cardsOn([updateOf((await read()).frame)])).toEqual([["again", "again"]]);
+    emit.item?.(publishCall("refused", "run-2", "call_refused"), 3);
+    const refused = updateOf((await read()).frame);
+    expect(refused).toMatchObject({
+      ref: "refused",
+      page: { id: "refused", outcome: { state: "refused", phase: "check" } },
     });
+    // The first call's item never went out again: its card did not change.
+    expect(await quiet()).toBe(true);
   } finally {
     await stream.cancel();
   }
@@ -353,103 +380,89 @@ test("a run that loses its last card is sent empty, and a row that moves updates
 test("a publish still open when its turn ends reads unconfirmed", async () => {
   const { emit, read, stream } = reader();
   try {
-    emit.cards?.([card("first", "run-1", { state: "publishing" })]);
-    emit.view?.(view("running"));
-    expect((await read()).frame).toMatchObject({
-      value: { pages: [{ cards: [{ outcome: { state: "publishing" } }] }] },
-    });
-    emit.view?.(view("completed"));
-    expect((await read()).frame).toMatchObject({
-      value: { pages: [{ cards: [{ outcome: { state: "unconfirmed" } }] }] },
-    });
-  } finally {
-    await stream.cancel();
-  }
-});
-
-test("a 10,000-card chat reopens within one frame and sends one card's change alone", async () => {
-  const runs = Array.from({ length: 10_000 }, (_, n) => `run-${n}`);
-  const items = runs.map((turn) => tool(`t-${turn}`, turn, "pea.pe_do"));
-  const cards = runs.map((turn) => card(turn, turn, published));
-  const { emit, read, stream } = reader();
-  try {
-    emit.cards?.(cards);
-    emit.view?.(view("completed", items));
-    const opened = await read();
-    expect(opened.frame).toMatchObject({ kind: "snapshot" });
-    expect(opened.bytes).toBeLessThanOrEqual(READING_MAX_FRAME_BYTES);
-    const changed = cards.map((each) =>
-      each.id === "run-4321"
-        ? { ...each, outcome: { state: "failed", detail: "EACCES" } as const }
-        : each,
-    );
-    const started = performance.now();
-    emit.cards?.(changed);
-    const update = await read();
-    process.stderr.write(
-      `10,000-card chat: reopen ${opened.bytes} B, one-card change ${update.bytes} B in ${Math.round(performance.now() - started)} ms\n`,
-    );
-    expect(update.frame).toMatchObject({
-      kind: "event",
-      value: { kind: "pages", run: { turn: "run-4321" }, cards: [{ id: "run-4321" }] },
-    });
-    expect(update.bytes).toBeLessThan(1_024);
-    // Earlier messages bring their own runs' cards, and only those.
-    const all = view("completed", items);
-    const older = readSessionItems(all, "t-run-5000", sessionCards(all, cards));
-    expect(older.items.at(-1)?.ref).toBe("t-run-4999");
-    expect(older.pages.map(({ run }) => run.turn)).toEqual(older.items.map(({ run }) => run?.turn));
-  } finally {
-    await stream.cancel();
-  }
-});
-
-test("one reply with 10,000 long-title publications shows its newest 20 and counts the rest", async () => {
-  const title = "A long Page title ".repeat(20);
-  const cards = Array.from({ length: 10_000 }, (_, n) =>
-    card(`p-${n}`, "run-1", published, session, `${title}${n}`),
-  );
-  const newest = Array.from({ length: PAGE_CARDS_PER_RUN }, (_, n) => ({
-    id: `p-${10_000 - PAGE_CARDS_PER_RUN + n}`,
-  }));
-  const items = [tool("asked", "run-1", "pea.pe_do"), tool("after", "run-2", "pea.pe_do")];
-  const { emit, read, stream } = reader();
-  try {
-    emit.cards?.(cards);
-    emit.view?.(view("completed", items));
-    const opened = await read();
-    expect(opened.bytes).toBeLessThanOrEqual(READING_MAX_FRAME_BYTES);
-    expect(opened.frame).toMatchObject({
-      kind: "snapshot",
-      value: {
-        olderItems: 0,
-        items: [{ ref: "asked" }, { ref: "after" }],
-        pages: [{ run: { turn: "run-1" }, cards: newest, more: 10_000 - PAGE_CARDS_PER_RUN }],
-      },
-    });
-    // The page that admits one item whatever its size still bounds that item's run.
-    const older = readSessionItems(
-      view("completed", items),
-      "after",
-      sessionCards(view("completed", items), cards),
-    );
-    expect(older.pages).toMatchObject([{ cards: newest, more: 10_000 - PAGE_CARDS_PER_RUN }]);
-    expect(JSON.stringify(older).length).toBeLessThan(READING_MAX_FRAME_BYTES);
-    // A retry's final outcome is among the shown: one event, not a gap.
     emit.cards?.(
-      cards.map((each, n) =>
-        n === 9_999 ? { ...each, outcome: { state: "failed", detail: "EACCES" } as const } : each,
+      cardsOf(["t-codex", "run-1", "call_first", card("first", { state: "publishing" })]),
+    );
+    emit.view?.(view([publishCall("first", "run-1", "call_first")], "running"));
+    expect(snapshotOf((await read()).frame).items[0]).toMatchObject({
+      page: { outcome: { state: "publishing" } },
+    });
+    emit.view?.(view([publishCall("first", "run-1", "call_first")], "completed"));
+    expect(snapshotOf((await read()).frame).items[0]).toMatchObject({
+      page: { outcome: { state: "unconfirmed" } },
+    });
+  } finally {
+    await stream.cancel();
+  }
+});
+
+test("the first snapshot waits for the journal, so it never shows a call without its card", async () => {
+  const { emit, read, quiet, stream } = reader();
+  try {
+    emit.view?.(view([publishCall("first", "run-1", "call_first")]));
+    expect(await quiet()).toBe(true);
+    emit.cards?.(cardsOf(["t-codex", "run-1", "call_first", card("first", published)]));
+    expect(cardsOn(snapshotOf((await read()).frame).items)).toEqual([["first", "first"]]);
+    expect(await quiet()).toBe(true);
+  } finally {
+    await stream.cancel();
+  }
+});
+
+test("a 10,000-call chat reopens within one frame and sends one card's change as its item", async () => {
+  const calls = Array.from({ length: 10_000 }, (_, n) => `run-${n}`);
+  const items = calls.map((turn) => publishCall(`t-${turn}`, turn, `call-${turn}`));
+  const entries = calls.map((turn): [string, string, string, PageCard] => [
+    "t-codex",
+    turn,
+    `call-${turn}`,
+    card(turn, published),
+  ]);
+  const { emit, read, stream } = reader();
+  try {
+    emit.cards?.(cardsOf(...entries));
+    emit.view?.(view(items));
+    const opened = await read();
+    expect(opened.bytes).toBeLessThanOrEqual(READING_MAX_FRAME_BYTES);
+    const sent = snapshotOf(opened.frame);
+    const started = performance.now();
+    emit.cards?.(
+      cardsOf(
+        ...entries.map(([thread, turn, call, value]): [string, string, string, PageCard] =>
+          turn === "run-9999"
+            ? [thread, turn, call, { ...value, outcome: { state: "failed", detail: "EACCES" } }]
+            : [thread, turn, call, value],
+        ),
       ),
     );
     const update = await read();
-    expect(update.frame).toMatchObject({ kind: "event", value: { kind: "pages" } });
-    expect(update.bytes).toBeLessThan(READING_MAX_FRAME_BYTES);
+    process.stderr.write(
+      `10,000-call chat: reopen ${opened.bytes} B carrying ${sent.items.length} items, one-card change ${update.bytes} B in ${Math.round(performance.now() - started)} ms\n`,
+    );
+    expect(updateOf(update.frame)).toMatchObject({
+      ref: "t-run-9999",
+      page: { outcome: { state: "failed" } },
+    });
+    expect(update.bytes).toBeLessThan(1_024);
+    // Earlier messages carry their own calls' cards.
+    const earlier = readSessionItems(
+      view(items),
+      "t-run-5000",
+      new Map(
+        entries.map(([thread, turn, call, value]) => [callKey({ thread, turn }, call), value]),
+      ),
+    );
+    expect(cardsOn(Schema.decodeUnknownSync(Schema.Array(Item))(earlier.items)).at(-1)).toEqual([
+      "t-run-4999",
+      "run-4999",
+    ]);
   } finally {
     await stream.cancel();
   }
 });
 
 /** A journal file holding these rows, as the host writes one. */
+
 function journalText(rows: object[]) {
   const uuid = (n: number) => `30000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
   const lines = [JSON.stringify({ version: 8 })];
@@ -509,14 +522,16 @@ async function journalOf(rows: object[]) {
 const cardsOnce = (journal: Parameters<typeof observePageCards>[0], count: number) =>
   new Promise<readonly PageCard[]>((resolve) => {
     const release = observePageCards(journal)((next) => {
-      if (next.length === count) {
+      if (next?.size === count) {
         release();
-        resolve(next);
+        resolve([...next.values()]);
       }
     });
   });
+/** A publication that succeeded, made by the call named for it. */
 const saved = (id: string) => ({
   id,
+  caller: { ...codex, engineCallId: id },
   state: "succeeded",
   prepared: { state: "ready", value: null },
   steps: [],
@@ -526,10 +541,17 @@ const saved = (id: string) => ({
 test("after a restart the journal on disk gives each open publish its true reading", async () => {
   const { journal, close } = await journalOf([
     // The host stopped while this one was still checking or capturing.
-    { id: "capturing", state: "running", prepared: { state: "unprepared" }, steps: [] },
+    {
+      id: "capturing",
+      caller: { ...codex, engineCallId: "capturing" },
+      state: "running",
+      prepared: { state: "unprepared" },
+      steps: [],
+    },
     // And this one inside its write.
     {
       id: "saving",
+      caller: { ...codex, engineCallId: "saving" },
       state: "running",
       prepared: { state: "ready", value: null },
       steps: [{ id: "s1", key: "page.publish", kind: "publication", input: {}, state: "running" }],
@@ -548,93 +570,57 @@ test("after a restart the journal on disk gives each open publish its true readi
   await close();
 });
 
-// The verifier's repro (2026-12-01): a reload that removes a row must reach the reader as fewer
-// cards with a later stamp, though the rows left were written before the one removed.
-test("a reloaded journal without a row sends its run's remaining cards, stamped later", async () => {
+/** A turn for the journal to answer new readers, so a test isolates what follows. */
+const answered = () => new Promise((resolve) => setTimeout(resolve, 0));
+const chat = () =>
+  view([publishCall("kept", "run-1", "kept"), publishCall("removed", "run-1", "removed")]);
+
+test("a removed Page's card leaves its item on the next update, and nothing else is re-sent", async () => {
   const { journal, rewrite, close } = await journalOf([saved("kept"), saved("removed")]);
-  const { emit, read, stream } = reader(observePageCards(journal));
+  const { emit, read, quiet, stream } = reader(observePageCards(journal));
   try {
-    await cardsOnce(journal, 2);
-    emit.view?.(view("completed"));
-    const opened = await read();
-    expect(opened.frame).toMatchObject({
-      value: { pages: [{ cards: [{ id: "kept" }, { id: "removed" }] }] },
-    });
+    await answered();
+    emit.view?.(chat());
+    expect(cardsOn(snapshotOf((await read()).frame).items)).toEqual([
+      ["kept", "kept"],
+      ["removed", "removed"],
+    ]);
     await rewrite([saved("kept")]);
     await journal.list();
-    const update = await read();
-    expect(update.frame).toMatchObject({
-      value: { kind: "pages", run: { turn: "run-1" }, cards: [{ id: "kept" }] },
-    });
-    expect(pageEvent(update.frame).value.stamp.seq).toBeGreaterThan(
-      pageSnapshot(opened.frame).value.pages[0]!.stamp.seq,
-    );
+    expect(cardsOn([updateOf((await read()).frame)])).toEqual([["removed", undefined]]);
+    expect(await quiet()).toBe(true);
   } finally {
     await stream.cancel();
     await close();
   }
 });
 
-/** A turn for the journal to answer new readers, so a test isolates what follows. */
-const answered = () => new Promise((resolve) => setTimeout(resolve, 0));
-const snapshotOf = Schema.decodeUnknownSync(
-  Schema.Struct({ value: Schema.Struct({ ...SessionView.fields }) }),
-);
-const turnsOf = (
-  pages: readonly { run: { turn: string }; cards: readonly { id: string }[] }[] | undefined,
-) => pages?.map(({ run, cards }) => [run.turn, cards.map(({ id }) => id)]);
-
-// The reconnect gap (2026-12-01): a browser that loaded earlier messages, lost its stream, and came
-// back within one host start kept a card removed while it was away. A snapshot speaks only for its
-// own rows' runs; its stamp tells the browser which earlier pages to read again.
-test("a reconnect snapshot is later than every page read before it, and a re-read is current", async () => {
-  const later = { ...codex, run: run("run-2") };
-  const assistant = (ref: string, turn: string, size: number) => ({
-    kind: "assistant" as const,
-    ref: ItemRef.make(ref),
-    run: run(turn),
-    text: "x".repeat(size),
-    streaming: false,
-  });
-  // run-1 sits only in earlier messages: run-2's long reply fills the snapshot's rows.
-  const chat = view("completed", [
-    tool("publish", "run-1", "pea.pe_do"),
-    assistant("one", "run-1", 400_000),
-    tool("again", "run-2", "pea.pe_do"),
-    assistant("two", "run-2", 1_800_000),
-  ]);
-  const { journal, rewrite, close } = await journalOf([
-    saved("old"),
-    { ...saved("new"), caller: later },
-  ]);
+test("a reconnect and an earlier page each show the journal's cards as they stand", async () => {
+  const { journal, rewrite, close } = await journalOf([saved("kept"), saved("removed")]);
   const subscribe = async () => {
     const { emit, read, stream } = reader(observePageCards(journal));
     await answered();
-    emit.view?.(chat);
-    const { frame, bytes } = await read();
-    expect(bytes).toBeLessThanOrEqual(READING_MAX_FRAME_BYTES);
+    emit.view?.(chat());
+    const { frame } = await read();
     await stream.cancel();
-    return snapshotOf(frame).value;
+    return cardsOn(snapshotOf(frame).items);
   };
   try {
-    // 1. Subscribe: the snapshot carries its own rows' run, and no other.
-    const first = await subscribe();
-    expect(first.items.map(({ ref }) => ref)).toEqual(["again", "two"]);
-    expect(turnsOf(first.pages)).toEqual([["run-2", ["new"]]]);
-    // 2. Load earlier messages: run-1's card.
-    const earlier = await readSessionPage(chat, "again", journal);
-    expect(turnsOf(earlier.pages)).toEqual([["run-1", ["old"]]]);
-    // 3. Disconnect (the stream above is cancelled); 4. run-1's last card leaves the journal.
-    await rewrite([{ ...saved("new"), caller: later }]);
+    expect(await subscribe()).toEqual([
+      ["kept", "kept"],
+      ["removed", "removed"],
+    ]);
+    // Away from the stream, a card leaves the journal; coming back needs nothing re-read.
+    await rewrite([saved("kept")]);
     await journal.list();
-    // 5. Reconnect within the same host start: the snapshot is later than the page read before it,
-    // so the browser reads that page again, and the re-read no longer has the card.
-    const second = await subscribe();
-    expect(second.pageStamp?.epoch).toBe(earlier.pageStamp.epoch);
-    expect(second.pageStamp!.seq).toBeGreaterThan(earlier.pageStamp.seq);
-    const again = await readSessionPage(chat, "again", journal);
-    expect(again.pages).toEqual([]);
-    expect(again.pageStamp.seq).toBeGreaterThanOrEqual(second.pageStamp!.seq);
+    expect(await subscribe()).toEqual([
+      ["kept", "kept"],
+      ["removed", undefined],
+    ]);
+    const earlier = await readSessionPage(chat(), "removed", journal);
+    expect(cardsOn(Schema.decodeUnknownSync(Schema.Array(Item))(earlier.items))).toEqual([
+      ["kept", "kept"],
+    ]);
   } finally {
     await close();
   }
@@ -642,26 +628,22 @@ test("a reconnect snapshot is later than every page read before it, and a re-rea
 
 // The verifier's repro (2026-12-02): a journal file that went away cleared the host's rows and
 // told no open reader.
-test("a journal that goes away clears its cards in every open reader and every later snapshot", async () => {
-  const { journal, file, close } = await journalOf([saved("gone")]);
+test("a journal that goes away takes each open reader's cards with it", async () => {
+  const { journal, file, close } = await journalOf([saved("kept")]);
   const readers = [reader(observePageCards(journal)), reader(observePageCards(journal))];
   try {
     await answered();
     for (const { emit, read } of readers) {
-      emit.view?.(view("completed"));
-      expect(turnsOf(snapshotOf((await read()).frame).value.pages)).toEqual([["run-1", ["gone"]]]);
+      emit.view?.(chat());
+      expect(cardsOn(snapshotOf((await read()).frame).items)).toEqual([
+        ["kept", "kept"],
+        ["removed", undefined],
+      ]);
     }
     await rm(file);
     await journal.list();
-    for (const { emit, read, quiet } of readers) {
-      expect(await quiet()).toBe(false);
-      expect((await read()).frame).toMatchObject({
-        kind: "event",
-        value: { kind: "pages", run: { turn: "run-1" }, cards: [], more: 0 },
-      });
-      emit.view?.(view("completed"));
-      expect(snapshotOf((await read()).frame).value.pages).toEqual([]);
-    }
+    for (const { read } of readers)
+      expect(cardsOn([updateOf((await read()).frame)])).toEqual([["kept", undefined]]);
   } finally {
     for (const { stream } of readers) await stream.cancel();
     await writeFile(file, journalText([]));
@@ -669,38 +651,28 @@ test("a journal that goes away clears its cards in every open reader and every l
   }
 });
 
-// The verifier's repro (2026-12-02): the engine's view came before the journal's first answer, so
-// the snapshot said no run had cards, and the 20 updates after it overran the stream.
-test("the first snapshot waits for the journal, so it holds every run's cards and nothing follows", async () => {
-  const runs = Array.from({ length: 20 }, (_, n) => `run-${n}`);
-  const { emit, read, quiet, stream } = reader();
-  try {
-    emit.view?.(
-      view(
-        "completed",
-        runs.map((turn) => tool(`t-${turn}`, turn, "pea.pe_do")),
-      ),
-    );
-    expect(await quiet()).toBe(true);
-    emit.cards?.(runs.map((turn) => card(turn, turn, { state: "publishing" })));
-    const opened = await read();
-    expect(opened.frame).toMatchObject({ kind: "snapshot" });
-    expect(snapshotOf(opened.frame).value.pages?.map(({ run }) => run.turn)).toEqual(runs);
-    expect(await quiet()).toBe(true);
-  } finally {
-    await stream.cancel();
-  }
-});
-
-test("older messages answer a failure, not a wait, when the journal cannot be read", async () => {
+test("a journal that cannot be read shows a Page publish without a card and says so", async () => {
   const { journal, file, close } = await journalOf([saved("kept")]);
+  const { emit, read, stream } = reader(observePageCards(journal));
   try {
-    await cardsOnce(journal, 1);
+    await answered();
+    emit.view?.(chat());
+    expect(cardsOn(snapshotOf((await read()).frame).items)).toEqual([
+      ["kept", "kept"],
+      ["removed", undefined],
+    ]);
     // The journal's path now names a folder: every read of it fails.
     await rm(file);
     await mkdir(file);
+    await journal.list().catch(() => {});
+    const shown = [updateOf((await read()).frame), updateOf((await read()).frame)];
+    expect(cardsOn(shown)).toEqual([
+      ["kept", "unreadable"],
+      ["removed", "unreadable"],
+    ]);
+    // Older messages answer a failure, not a wait and never a stale card.
     const outcome = await Promise.race([
-      readSessionPage(view("completed"), null, journal).then(
+      readSessionPage(chat(), null, journal).then(
         () => "answered",
         (error: unknown) => error,
       ),
@@ -709,6 +681,7 @@ test("older messages answer a failure, not a wait, when the journal cannot be re
     expect(outcome).toBeInstanceOf(InvalidRead);
     expect(outcome).toMatchObject({ status: 503, problem: "session.pages" });
   } finally {
+    await stream.cancel();
     // Closing the journal reads it too: give it back a file first.
     await rm(file, { recursive: true, force: true });
     await writeFile(file, journalText([saved("kept")]));

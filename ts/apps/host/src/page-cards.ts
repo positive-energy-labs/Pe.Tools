@@ -1,12 +1,5 @@
 import type { ActionReceipt } from "@pe/agent-contracts";
-import {
-  PAGE_CARDS_PER_RUN,
-  SessionRef,
-  type PageCard,
-  type PageOutcome,
-  type PageRun,
-  type RunRef,
-} from "@pe/agent-contracts/pea-session";
+import type { Item, PageCard, PageOutcome } from "@pe/agent-contracts/pea-session";
 import { pagePublicationSchema, pageRefusalCodes } from "@pe/host-contracts/pe-api";
 import { z } from "zod";
 import type { ActionJournal } from "./action-journal.ts";
@@ -20,20 +13,28 @@ const published = z.object({
   }),
 });
 
+/** A tool call's place: its run and the engine's own id for it. Nothing else joins a card. */
+export const callKey = (run: { thread: string; turn: string }, engineCallId: string) =>
+  JSON.stringify([run.thread, run.turn, engineCallId]);
+export const runKey = (run: { thread: string; turn: string }) =>
+  JSON.stringify([run.thread, run.turn]);
+
 /**
- * A Page publication's card, read from its own journal row and nothing else. Only a publish Pea
- * made inside a run has one: the run is where the transcript draws it.
+ * A Page publication's card, read from its own journal row and nothing else, under the call that
+ * made it. A row with no engine call id (a CLI or external caller, an engine that sent none, a row
+ * written before the id was recorded) has no card: its tool item shows as a plain tool.
  */
-export function pageCardOf(row: Readonly<ActionReceipt>): PageCard | undefined {
-  if (row.key !== "page.publish" || row.caller.kind !== "pea" || !row.caller.run) return;
+export function pageCardOf(
+  row: Readonly<ActionReceipt>,
+): { call: string; card: PageCard } | undefined {
+  if (row.key !== "page.publish" || row.caller.kind !== "pea") return;
+  const { run, engineCallId } = row.caller;
+  if (!run || !engineCallId) return;
   const input = pagePublicationSchema.safeParse(row.input);
   if (!input.success) return;
   return {
-    id: row.id,
-    run: { thread: SessionRef.make(row.caller.run.thread), turn: row.caller.run.turn },
-    slug: input.data.slug,
-    title: input.data.title,
-    outcome: outcomeOf(row),
+    call: callKey(run, engineCallId),
+    card: { id: row.id, slug: input.data.slug, title: input.data.title, outcome: outcomeOf(row) },
   };
 }
 
@@ -86,65 +87,45 @@ function outcomeOf(row: Readonly<ActionReceipt>): PageOutcome {
   }
 }
 
-export const runKey = (run: { thread: string; turn: string }) =>
-  JSON.stringify([run.thread, run.turn]);
-
-/** A Page publication's card from a journal row, or nothing for any other row. */
-const projectCard = (row: Readonly<ActionReceipt>) =>
-  row.key === "page.publish" ? pageCardOf(row) : undefined;
+/** The journal's cards by call, or `undefined` while the journal on disk cannot be read. */
+export type CallCards = ReadonlyMap<string, PageCard> | undefined;
+/** A re-send of one call is one row; were there two, the later in journal order speaks. */
+const byCall = (rows: { call: string; card: PageCard }[]) =>
+  new Map(rows.map(({ call, card }) => [call, card]));
 
 /**
- * Every Page card the journal holds, in journal (append) order, again on each journal change.
- * Projected from the live rows, so a capture's bytes are never copied. Action rows outlive the
- * journal's compaction, so this reads every Page publication ever recorded.
+ * The journal's cards by call, again on each journal change. Projected from the live rows, so a
+ * capture's bytes are never copied. Action rows outlive the journal's compaction.
  */
 export const observePageCards =
-  (journal: Pick<ActionJournal, "observeProjected">) =>
-  (listener: (cards: readonly PageCard[]) => void) =>
-    journal.observeProjected(projectCard, listener);
+  (journal: Pick<ActionJournal, "observeProjected">) => (listener: (cards: CallCards) => void) =>
+    journal.observeProjected(pageCardOf, (rows) => listener(rows && byCall(rows)));
 export type PageCardSource = ReturnType<typeof observePageCards>;
 
 /** The journal's cards once, as the journal on disk stands; rejects when it cannot be read. */
-export const readPageCards = (journal: Pick<ActionJournal, "readProjected">) =>
-  journal.readProjected(projectCard);
+export const readPageCards = async (journal: Pick<ActionJournal, "readProjected">) =>
+  byCall(await journal.readProjected(pageCardOf));
 
-/** One run's cards before the host stamps them for a reader. */
-export type RunCards = Omit<PageRun, "stamp">;
+const pageAsk = z.object({ kind: z.literal("page") });
+/** A tool call that asked to publish a Page, by its own input: where an unreadable journal says so. */
+const publishesPage = (item: Extract<Item, { kind: "tool" }>) =>
+  /pe_do$/.test(item.name) && pageAsk.safeParse(item.input).success;
 
 /**
- * One chat's cards, by run: only the runs it shows, each its newest `PAGE_CARDS_PER_RUN` cards in
- * journal order and a count of the earlier ones, so a reply's retries and final outcomes show. A
- * card speaks only of its own publication, so a change to one run never changes another's. One
- * still publishing when its run is no longer active is one the journal never settled.
+ * A transcript item with the Page card its call made, joined only on the run and the engine's
+ * call id. A publish still open when its run is no longer active is one the journal never settled.
+ * While the journal cannot be read, a Page publish says so instead of showing any card.
  */
-export function chatCards(
-  cards: readonly PageCard[],
-  runs: ReadonlySet<string>,
-  active: ReadonlySet<string>,
-) {
-  const byRun = new Map<string, { run: RunRef; all: PageCard[] }>();
-  for (const card of cards) {
-    const key = runKey(card.run);
-    if (!runs.has(key)) continue;
-    const group = byRun.get(key);
-    if (group) group.all.push(card);
-    else byRun.set(key, { run: card.run, all: [card] });
-  }
-  return new Map(
-    [...byRun].map(([key, { run, all }]): [string, RunCards] => {
-      const shown = all.slice(-PAGE_CARDS_PER_RUN);
-      return [
-        key,
-        {
-          run,
-          cards: shown.map((card) =>
-            card.outcome.state === "publishing" && !active.has(key)
-              ? { ...card, outcome: { state: "unconfirmed" } }
-              : card,
-          ),
-          more: all.length - shown.length,
-        },
-      ];
-    }),
-  );
+export function withPage(item: Item, cards: CallCards, active: ReadonlySet<string>): Item {
+  if (item.kind !== "tool" || !item.engineCallId) return item;
+  if (!cards) return publishesPage(item) ? { ...item, page: { unreadable: true } } : item;
+  const card = cards.get(callKey(item.run, item.engineCallId));
+  if (!card) return item;
+  return {
+    ...item,
+    page:
+      card.outcome.state === "publishing" && !active.has(runKey(item.run))
+        ? { ...card, outcome: { state: "unconfirmed" } }
+        : card,
+  };
 }

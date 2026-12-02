@@ -5,6 +5,7 @@ import { dirname } from "node:path";
 import { hostContextTokenPath } from "@pe/host-contracts/service-identity";
 import {
   HOST_CONTEXT_HEADER,
+  HOST_ENGINE_CALL_HEADER,
   HOST_CONTEXT_VARIABLE,
   HOST_RUNTIME_SERVICE_HEADER,
 } from "@pe/host-contracts/contracts";
@@ -258,8 +259,11 @@ export function callerOf(
     const runs = t3Runs.get(token);
     if (caller && runs && !runs.isOpen(originOf(caller)))
       return { refusal: { code: "run.closed", detail: "This T3 run has ended." } };
+    // A T3 run's token proves the run; the engine's call id only names a call inside it.
+    const engineCallId =
+      runs && caller?.kind === "pea" ? headers[HOST_ENGINE_CALL_HEADER] : undefined;
     return caller
-      ? { caller }
+      ? { caller: engineCallId ? Object.freeze({ ...caller, engineCallId }) : caller }
       : {
           refusal: {
             code: "context.unknown",

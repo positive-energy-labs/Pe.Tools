@@ -1,8 +1,7 @@
 import { captureUrl, type Mention } from "@pe/agent-contracts";
 import { pagePublicationResultSchema } from "@pe/host-contracts/pe-api";
-import type { Item, PageCard, RunRef, SessionView } from "@pe/agent-contracts/pea-session";
+import type { Item, PageRecord, RunRef, SessionView } from "@pe/agent-contracts/pea-session";
 import { DateTime, Schema } from "effect";
-import { withPageCards } from "./page-cards";
 
 type ToolOutcome = { result?: unknown } & (
   | { status: "in_progress" }
@@ -42,9 +41,8 @@ export type ChatPart =
   | { type: "plan"; steps: Extract<Item, { kind: "plan" }>["steps"] }
   | { type: "file"; name: string; mimeType: string; size: number; data?: string }
   | { type: "tool-call"; call: ToolCall }
-  /** A Page publication from the host's journal, and how many more a run held back. */
-  | { type: "page"; card: PageCard }
-  | { type: "page-more"; count: number };
+  /** The Page publication a tool call made, as the host's action journal holds it. */
+  | { type: "page"; page: PageRecord };
 
 /** One row of the chat transcript. `system` is a quiet line the host wrote, never a speaker. */
 export interface ChatMessage {
@@ -67,9 +65,9 @@ export interface ChatMessage {
 export function sessionMessages(session: SessionView | undefined): ChatMessage[] {
   if (!session) return [];
   const runs = new Map(session.runs.map((run) => [run.ref.turn, run]));
-  const messages: ChatMessage[] = session.items.map((item) => {
+  return session.items.flatMap((item) => {
     const run = item.run ? runs.get(item.run.turn) : undefined;
-    return {
+    const message: ChatMessage = {
       id: item.ref,
       role: item.kind === "user" ? "user" : item.kind === "notice" ? "system" : "assistant",
       parts: itemParts(item),
@@ -82,8 +80,17 @@ export function sessionMessages(session: SessionView | undefined): ChatMessage[]
         attachmentCount: item.attachments.length,
       }),
     };
+    // A Page publication's card is its own row, right after the call that made it.
+    if (item.kind !== "tool" || !item.page) return [message];
+    const card: ChatMessage = {
+      id: `page:${item.ref}`,
+      role: "assistant",
+      parts: [{ type: "page", page: item.page }],
+      turnId: item.run.turn,
+      running: false,
+    };
+    return [message, card];
   });
-  return withPageCards(session, messages);
 }
 
 function itemParts(item: Item): ChatPart[] {

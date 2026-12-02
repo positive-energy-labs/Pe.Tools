@@ -1,5 +1,9 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { HOST_CONTEXT_HEADER, HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
+import {
+  HOST_CONTEXT_HEADER,
+  HOST_CONTEXT_VARIABLE,
+  HOST_ENGINE_CALL_HEADER,
+} from "@pe/host-contracts/contracts";
 import {
   PE_AGENT_SHELL_VARIABLE,
   T3_CONTEXT_PATH,
@@ -46,8 +50,9 @@ const connect = async (provider?: "codex" | "claude") => {
   await client.connect(transport);
   return client;
 };
-const meta = (thread_id: string, turn_id: string) => ({
+const meta = (thread_id: string, turn_id: string, callId?: string) => ({
   "x-codex-turn-metadata": { thread_id, turn_id },
+  ...(callId ? { callId } : {}),
 });
 const deferred = <T>() => Promise.withResolvers<T>();
 
@@ -110,14 +115,16 @@ test("Codex calls bind both native IDs and concurrent calls keep their own conte
       return Response.json({ context: evidence.turn });
     }
     expect(headers.has(T3_CONTEXT_SECRET_HEADER)).toBe(false);
-    return Response.json({ context: headers.get(HOST_CONTEXT_HEADER) });
+    const call = headers.get(HOST_ENGINE_CALL_HEADER);
+    return Response.json({ context: headers.get(HOST_CONTEXT_HEADER), ...(call ? { call } : {}) });
   });
   const client = await connect("codex");
   try {
     const first = client.callTool({ name: "probe", _meta: meta("T", "R1") });
     await observed.promise;
-    const second = await client.callTool({ name: "probe", _meta: meta("T", "R2") });
-    expect(second.content).toEqual([{ type: "text", text: '{"context":"R2"}' }]);
+    // Codex 0.162.1 names the call; the host hears that name. A call without one has none.
+    const second = await client.callTool({ name: "probe", _meta: meta("T", "R2", "call_R2") });
+    expect(second.content).toEqual([{ type: "text", text: '{"context":"R2","call":"call_R2"}' }]);
     release.resolve();
     expect((await first).content).toEqual([{ type: "text", text: '{"context":"R1"}' }]);
     expect(await client.callTool({ name: "probe" })).toMatchObject({ isError: true });
@@ -154,6 +161,7 @@ test("Claude exchanges its startup identity and MCP cancellation aborts the boun
     return new Promise((_resolve, reject) => {
       const signal = init!.signal!;
       expect(new Headers(init?.headers).get(HOST_CONTEXT_HEADER)).toBe("R1");
+      expect(new Headers(init?.headers).get(HOST_ENGINE_CALL_HEADER)).toBe("toolu_fixture");
       signal.addEventListener(
         "abort",
         () => {

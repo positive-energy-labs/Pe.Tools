@@ -35,6 +35,12 @@ export const callerSchema = z.discriminatedUnion("kind", [
     thread: z.string(),
     run: callerRunRefSchema.optional(),
     root: callerRunRefSchema.optional(),
+    /**
+     * The engine's own id for the tool call this request belongs to (Claude's tool use, Codex's
+     * call id), when the engine sent one. A transcript tool item carries the same id, and it is the
+     * only join from a journal row to the call that made it.
+     */
+    engineCallId: z.string().min(1).optional(),
   }),
   z.strictObject({
     kind: z.literal("external-mcp"),

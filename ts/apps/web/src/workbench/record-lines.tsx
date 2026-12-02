@@ -5,7 +5,7 @@
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import type { ActionReceipt } from "@pe/agent-contracts";
-import type { PageCard } from "@pe/agent-contracts/pea-session";
+import type { PageRecord } from "@pe/agent-contracts/pea-session";
 import { oneName } from "@pe/web-kernel/route/typed-route";
 
 import { Button } from "@pe/kit/lang/button";
@@ -152,25 +152,22 @@ function Detail({ text }: { text: string }) {
   );
 }
 
-/** A run's earlier Page publications, before the newest ones its reply shows. */
-export function PageMoreLine({ count }: { count: number }) {
-  return (
-    <div className={line} data-page-more={count}>
-      {count.toLocaleString()} earlier Page publication{count === 1 ? "" : "s"} in this reply
-    </div>
-  );
-}
-
 /**
  * A Page publication, from the host's action journal alone: `Pea published {title} · open ›` over
  * its capture. `open ›` is the Page opener every Page link uses, and the Page shows its own current
  * version. Each sentence says only what the journal's row for this publication proves; a changed
  * state is announced politely.
  */
-export function PageLine({ card }: { card: PageCard }) {
+export function PageLine({ page }: { page: PageRecord }) {
   const navigation = useShellNavigation();
-  const { slug, outcome } = card;
-  const title = visibleText(card.title);
+  if ("unreadable" in page)
+    return (
+      <div role="status" className={line} data-page-state="unreadable">
+        The host can't read its record of this Page publication right now, so no outcome is shown.
+      </div>
+    );
+  const { slug, outcome } = page;
+  const title = visibleText(page.title);
   const open = (
     <Button
       kind="quiet"

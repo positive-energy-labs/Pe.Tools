@@ -1361,6 +1361,36 @@ effectTest("provider diagnostics cannot enter the reading, transcript or refusal
   }),
 );
 
+effectTest("a tool call carries the engine's own call id, and none when T3 has none", () =>
+  Effect.gen(function* () {
+    const { engine, get, projection } = yield* engineFixture(undefined, original);
+    const call = (id: string, nativeId: string | null) => ({
+      id,
+      ordinal: 1,
+      threadId: session,
+      runId: "run-1",
+      type: "mcp_tool_call",
+      status: "completed" as const,
+      title: "pe_do",
+      toolName: "pe_do",
+      nativeItemRef: { driver: "codex", nativeId },
+    });
+    const items = [call("named", "call_publish"), call("unnamed", null)];
+    get.mockReturnValue(
+      Effect.succeed({
+        ...projection,
+        turnItems: items,
+        visibleTurnItems: items.map((item, position) => ({ position, visibility: "local", item })),
+      }),
+    );
+    const chat = yield* engine.readSession(session);
+    expect(chat.items.map((item) => item.kind === "tool" && item.engineCallId)).toEqual([
+      "call_publish",
+      undefined,
+    ]);
+  }),
+);
+
 effectTest("a refresh reply cannot replace a provider row from the config stream", () =>
   Effect.gen(function* () {
     const installed = {

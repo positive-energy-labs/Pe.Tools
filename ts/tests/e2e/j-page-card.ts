@@ -1,6 +1,7 @@
 /**
  * A published Page opens from its transcript card, with no link in the reply, across a host
- * restart; a republish keeps one current card; a refused publish says where it stopped. Owns an
+ * restart; each publish call has its own card, a republish and a refusal included; a call the
+ * engine did not name publishes with no card. Owns an
  * isolated home, the substituted engine (`tests/fixtures/t3-engine`), two host runs and a headless
  * browser. Never starts Revit. Run from `ts`: `node --import jiti/register tests/e2e/j-page-card.ts`.
  */
@@ -106,14 +107,16 @@ async function stopHost(host: Host) {
 }
 
 const card = (slug: string, state: string) => `[data-page="${slug}"][data-page-state="${state}"]`;
-const publish = (html: string) =>
-  `fixture-pe-do ${JSON.stringify({ kind: "page", slug: "field-card", title: "Field card", html })}`;
+const publish = (html: string, verb = "fixture-pe-do") =>
+  `${verb} ${JSON.stringify({ kind: "page", slug: "field-card", title: "Field card", html })}`;
 const frame = 'iframe[title="Page field-card"]';
 const composer = 'textarea[aria-label="Message"]';
 
 const settledRecords = '[data-page]:not([data-page-state="publishing"])';
+const replies = () =>
+  p.read<number>(`document.body.innerText.split("PEA_FIXTURE_PAGE").length - 1`);
 /** Type and Send as a person does; the turn is over when its publication's record settles. */
-async function send(p: Page, text: string) {
+async function send(p: Page, text: string, settled?: () => Promise<boolean>) {
   const before = await p.count(settledRecords);
   await p.clickAt(composer);
   const typed = await p.gestures.type(composer, text);
@@ -121,7 +124,7 @@ async function send(p: Page, text: string) {
   await p.click(/^send$/i);
   // Capture runs a real headless Edge; a loaded machine takes tens of seconds.
   await p.until(
-    async () => (await p.count(settledRecords)) > before,
+    settled ?? (async () => (await p.count(settledRecords)) > before),
     "the publication's record settles",
     180_000,
   );
@@ -241,7 +244,7 @@ try {
   await step("restart-opened");
   await writeFile(join(dir, "origins.json"), JSON.stringify({ before, after: host.web }));
 
-  // 3. Republish the same Page: one current card, the earlier one folds to a line.
+  // 3. Republish the same Page in a later call: that call gets its own card.
   await p.open(new URL(`/pea?thread=${thread}`, host.web).href);
   await p.until(
     () => p.count(card("field-card", "published")).then((n) => n === 1),
@@ -259,7 +262,7 @@ try {
   await reveal();
   await step("republished");
 
-  // 4. Refused publishes: the HTML check, then the preview render. Visible, not folded.
+  // 4. Refused publishes: the HTML check, then the preview render, each on its own call.
   await send(p, publish("<!doctype html><script>const = ;</script>"));
   await p.until(
     async () =>
@@ -274,8 +277,10 @@ try {
     "the capture refusal",
   );
   await p.until(
-    () => p.count(card("field-card", "published")).then((n) => n === 1),
-    "the second version is still the card",
+    async () =>
+      (await p.count(card("field-card", "published"))) === 2 &&
+      (await p.count(card("field-card", "refused"))) === 2,
+    "each call keeps its own card",
   );
   await reveal();
   await step("failed-wide");
@@ -283,6 +288,25 @@ try {
   await reveal();
   await step("failed-narrow");
   await resize(1366);
+
+  // 5. A Codex that does not name its calls: the Page publishes, and its call shows no card.
+  const publications = () => host!.log().split('"stage":"published"').length - 1;
+  const before5 = {
+    cards: await p.count("[data-page]"),
+    replies: await replies(),
+    published: publications(),
+  };
+  await send(
+    p,
+    publish(
+      "<!doctype html><title>Field card</title><h1>Field card, third version</h1>",
+      "fixture-pe-do-unnamed",
+    ),
+    async () => (await replies()) > before5.replies,
+  );
+  assert.equal(await p.count("[data-page]"), before5.cards, "an unnamed call shows no card");
+  assert.equal(publications(), before5.published + 1, "the unnamed call still published");
+  await step("unnamed");
 
   const lines = [host.log(), await readFile(join(dir, "host-1.log"), "utf8")]
     .join("\n")
