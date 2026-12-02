@@ -6,13 +6,18 @@ import { stateRoot, stateTree } from "@pe/host-contracts/service-identity";
 import * as Ownership from "../src/host-ownership.ts";
 import * as CodexSetup from "../src/engine/codex-setup.ts";
 import { openHostEngine } from "../src/engine/production.ts";
+import * as BrowserLaunch from "../src/chat-browser-launch.ts";
+import {
+  checkEngineBrowserPolicy,
+  stageDisabledEngineBrowser,
+} from "../src/engine/browser-policy.ts";
 import { execFile } from "node:child_process";
-import { access, mkdtemp, readdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import * as filesystem from "node:fs/promises";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, normalize } from "node:path";
 import { promisify } from "node:util";
 import {
   Clock,
@@ -33,7 +38,7 @@ import { expect, vi } from "vite-plus/test";
 import { z } from "zod";
 import { bindWork, documentKeySchema, readingKey, threadExportSchema } from "@pe/agent-contracts";
 import { RevitBridge } from "@pe/host-internal/bridge";
-import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
+import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { T3_CONTEXT_SECRET_VARIABLE } from "@pe/runtime/context";
 import {
   fixtureChoice,
@@ -64,7 +69,7 @@ import {
 import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
 import { ReadOwner } from "../src/builtin-inputs.ts";
 import { makeCallRoute } from "../src/call-route.ts";
-import { callerOf, exchangeT3Context } from "../src/control.ts";
+import { callerOf, exchangeT3Context, mintBrowserContext } from "../src/control.ts";
 import { attachRunBinding, type RunBindingEvent } from "../src/engine/run-binding.ts";
 import { RunRegistry } from "../src/run-registry.ts";
 import {
@@ -576,6 +581,7 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
     sidecar: Effect.Success<ReturnType<typeof startSidecar>>,
   ) => Effect.Effect<void, unknown, import("effect/Scope").Scope>,
   options?: Partial<EngineOptions>,
+  initialSettings?: object | ((workspaceRoot: string) => object),
 ) {
   const root = yield* Effect.tryPromise(() => mkdtemp(join(tmpdir(), "pe-t3-engine-")));
   const { binaryPath, ...provider } = yield* Effect.tryPromise(() => fixtureProvider(root));
@@ -590,7 +596,25 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
         lanes: fixtureLanes,
         ...options,
       };
-      const sidecar = yield* startSidecar(engineOptions.baseDir, engineOptions.env);
+      if (initialSettings) {
+        const userdata = join(engineOptions.baseDir, "userdata");
+        yield* Effect.tryPromise(async () => {
+          await mkdir(userdata, { recursive: true });
+          await writeFile(
+            join(userdata, "settings.json"),
+            JSON.stringify(
+              typeof initialSettings === "function"
+                ? initialSettings(engineOptions.workspaceRoot)
+                : initialSettings,
+            ),
+          );
+        });
+      }
+      const sidecar = yield* startSidecar(
+        engineOptions.baseDir,
+        engineOptions.env,
+        engineOptions.browserPolicy,
+      );
       const engine = yield* openEngineOnSidecar(engineOptions, sidecar);
       expect(engine.pid).toBeTypeOf("number");
       origin = engine.origin;
@@ -1264,7 +1288,11 @@ effectTest(
         let sidecar: Effect.Success<ReturnType<typeof startSidecar>> | undefined;
         const open = vi.spyOn(Engine, "openEngine").mockImplementation((options) =>
           Effect.gen(function* () {
-            const started = yield* startSidecar(options.baseDir, { ...options.env, ...env });
+            const started = yield* startSidecar(
+              options.baseDir,
+              { ...options.env, ...env },
+              options.browserPolicy,
+            );
             sidecar = started;
             const rpc = yield* connectT3(started);
             yield* rpc.settings
@@ -2161,7 +2189,11 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
           PE_TEST_CODEX_PRODUCT_HOME: productHome,
         },
       };
-      const sidecar = yield* startSidecar(configured.baseDir, configured.env);
+      const sidecar = yield* startSidecar(
+        configured.baseDir,
+        configured.env,
+        configured.browserPolicy,
+      );
       const engine = yield* openEngineOnSidecar(configured, sidecar);
       yield* Deferred.succeed(ready, {
         engine,
@@ -2269,6 +2301,254 @@ const toolReply = (view: SessionView, run: RunRef) => {
   );
   return item?.kind === "assistant" ? item.text : undefined;
 };
+
+effectTest(
+  "local browser authority is tied to the sender and Settings clears an idle profile",
+  () =>
+    TestClock.withLive(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { engine, host } = yield* hostFixture();
+          const request = (path: string, body?: object, cookie?: string) =>
+            Effect.tryPromise(() =>
+              fetch(host.base + path, {
+                method: body ? "POST" : "GET",
+                headers:
+                  body || cookie
+                    ? {
+                        "content-type": "application/json",
+                        "sec-fetch-site": "same-origin",
+                        referer: host.base + "/",
+                        origin: host.base,
+                        [HOST_RUNTIME_SERVICE_HEADER]: Ownership.hostOwnership.serviceName,
+                        ...(cookie && { cookie }),
+                      }
+                    : {
+                        accept: "text/html",
+                        "sec-fetch-mode": "navigate",
+                        "sec-fetch-site": "none",
+                      },
+                body: body ? JSON.stringify(body) : undefined,
+                signal: AbortSignal.timeout(15_000),
+              }),
+            );
+          const parse = (response: Response) => Effect.tryPromise(() => response.json());
+          const local = mintBrowserContext({ kind: "local" }).split(";", 1)[0];
+          const pairing = yield* request("/pe/share/pair", { audience: "browser" }, local);
+          expect(pairing.status).toBe(200);
+          const { code } = yield* parse(pairing);
+          const claimed = yield* request("/pe/pair", { code, label: "Paired fixture" });
+          expect(claimed.status).toBe(200);
+          const paired = claimed.headers.get("set-cookie")?.split(";", 1)[0];
+          expect(paired).toBeTruthy();
+          const text = "fixture-browser snapshot";
+          for (const [source, cookie, result] of [
+            ["local", local, "Open Pea's browser first"],
+            ["paired", paired, "requires a turn sent by the person at this computer"],
+          ]) {
+            const response = yield* request(
+              "/pe/agent-sessions/send",
+              {
+                model: fixtureChoice,
+                delivery: { kind: "send" },
+                draftRevision: `browser-${source}`,
+                text,
+                attachments: [],
+                context: {},
+              },
+              cookie,
+            );
+            expect(response.status).toBe(200);
+            const sent = Schema.decodeUnknownSync(SendOutcome)(yield* parse(response));
+            if (!sent.ok) throw Error(sent.detail);
+            const view = yield* waitView(engine, sent.value.session, (view) =>
+              view.items.some((item) => item.kind === "assistant" && item.text.includes(result!)),
+            );
+            expect(
+              view.items.some((item) => item.kind === "assistant" && item.text.includes(result!)),
+            ).toBe(true);
+          }
+          const profile = Ownership.hostState().directory("browser", "pea-profile").path;
+          const fixture = join(profile, "fixture-profile");
+          yield* Effect.tryPromise(async () => {
+            await mkdir(profile, { recursive: true });
+            await writeFile(fixture, "fixture data");
+            await writeFile(profile + ".pe-browser.lock", "fixture lease", { flag: "wx" });
+          });
+          const signOut = (cookie?: string) => request("/pe/browser/sign-out", {}, cookie);
+          expect((yield* signOut(paired)).status).toBe(403);
+          expect(yield* parse(yield* signOut(local))).toMatchObject({
+            ok: false,
+            text: expect.stringContaining("Close"),
+          });
+          yield* Effect.tryPromise(() => access(fixture));
+          yield* Effect.tryPromise(() => rm(profile + ".pe-browser.lock"));
+          expect(yield* parse(yield* signOut(local))).toMatchObject({ ok: true });
+          const removal = yield* Effect.result(Effect.tryPromise(() => access(profile)));
+          expect(removal._tag).toBe("Failure");
+
+          const page = {
+            targetId: "fixture-tab",
+            send: vi.fn(async () => ({})),
+            release: vi.fn(async () => {}),
+          };
+          const browser = {
+            page: vi.fn(async () => page),
+            targets: vi.fn(async () => [{ id: page.targetId, url: "http://browser.fixture/" }]),
+            close: vi.fn(async () => {}),
+          };
+          const launch = vi
+            .spyOn(BrowserLaunch, "launchContentBrowser")
+            .mockResolvedValue({ browser, page } as unknown as Awaited<
+              ReturnType<typeof BrowserLaunch.launchContentBrowser>
+            >);
+          yield* Effect.addFinalizer(() => Effect.sync(() => launch.mockRestore()));
+          const response = yield* request(
+            "/pe/agent-sessions/send",
+            {
+              model: fixtureChoice,
+              delivery: { kind: "send" },
+              draftRevision: "handoff-fixture",
+              text: "fixture-browser takeover",
+              attachments: [],
+              context: {},
+            },
+            local,
+          );
+          const sent = Schema.decodeUnknownSync(SendOutcome)(yield* parse(response));
+          if (!sent.ok) throw Error(sent.detail);
+          const { session: thread } = sent.value;
+          const first = yield* waitView(
+            engine,
+            thread,
+            (view) =>
+              view.items.some(
+                (item) => item.kind === "assistant" && item.text.includes("the person has control"),
+              ) && view.runs.some((run) => run.endedAt !== undefined),
+          );
+          const turn = first.runs[0]?.ref.turn;
+          expect(turn).toBeTruthy();
+          const discover = yield* parse(
+            yield* request(`/pe/browser/handoff?thread=${thread}&turn=${turn}`, undefined, local),
+          );
+          expect(discover.state).toBe("the person has control");
+          const handoff = discover.request.handoff;
+          expect(
+            yield* parse(yield* request("/pe/browser/handback", { thread, handoff }, local)),
+          ).toEqual({ state: "handed back" });
+          yield* waitView(engine, thread, (view) =>
+            view.items.some(
+              (item) => item.kind === "assistant" && item.text.includes("the agent has control"),
+            ),
+          );
+          expect(
+            yield* parse(
+              yield* request(
+                `/pe/browser/handoff?thread=${thread}&handoff=${handoff}`,
+                undefined,
+                local,
+              ),
+            ),
+          ).toMatchObject({ state: "handed back", request: { handoff } });
+        }),
+      ),
+    ),
+  120_000,
+);
+
+const legacyBrowserSettings = (workspaceRoot: string) => ({
+  enableAgentBrowserAccess: true,
+  projectAgentBrowserAccessOverrides: {
+    [createHash("sha256")
+      .update(JSON.stringify(["Pea workspace", normalize(workspaceRoot)]))
+      .digest("hex")]: true,
+  },
+});
+
+effectTest(
+  "the pinned engine reads Pea browser policy at startup and refuses exact browser calls",
+  () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        yield* isolatedEngine(
+          (engine, binaryPath) =>
+            Effect.gen(function* () {
+              yield* activateFixture(engine, binaryPath);
+              const first = yield* sendFixture(engine, "browser-policy-evidence enabled");
+              const baseline = toolReply(yield* settledFixture(engine, first), first);
+              expect(JSON.parse(baseline!).results).toContainEqual(
+                expect.objectContaining({ name: "t3_preview_list", refused: false }),
+              );
+            }),
+          undefined,
+          { enableAgentBrowserAccess: true },
+        );
+        yield* isolatedEngine(
+          (engine, binaryPath) =>
+            Effect.gen(function* () {
+              expect(yield* checkEngineBrowserPolicy(engine.settings)).toBe(false);
+              expect(yield* engine.browserPolicyLocks()).toEqual([]);
+              yield* activateFixture(engine, binaryPath);
+              const fresh = yield* sendFixture(engine, "browser-policy-evidence fresh");
+              const freshView = yield* settledFixture(engine, fresh);
+              const warm = yield* sendFixture(
+                engine,
+                "browser-policy-evidence resumed",
+                fresh.thread,
+              );
+              const warmView = yield* settledFixture(engine, warm);
+              for (const [run, view] of [
+                [fresh, freshView],
+                [warm, warmView],
+              ] as const) {
+                const reply = toolReply(view, run);
+                const evidence = JSON.parse(reply!);
+                expect(evidence.results).toMatchObject([
+                  { name: "preview_open", refused: true },
+                  { name: "t3_preview_list", refused: true },
+                ]);
+                expect(JSON.stringify(evidence.results[0].content)).toContain(
+                  "browser preview tools are off",
+                );
+                expect(JSON.stringify(evidence.results[1].content)).toContain(
+                  "PreviewAutomationUnavailableError",
+                );
+              }
+            }),
+          { browserPolicy: "disable-browser" },
+          legacyBrowserSettings,
+        );
+      }),
+    ),
+  180_000,
+);
+
+effectTest("staging clears both saved browser formats when the global setting is already off", () =>
+  Effect.tryPromise(async () => {
+    const root = await mkdtemp(join(tmpdir(), "pe-t3-browser-policy-"));
+    const userdata = join(root, "userdata");
+    const path = join(userdata, "settings.json");
+    await mkdir(userdata);
+    await writeFile(
+      path,
+      JSON.stringify({
+        enableAgentBrowserAccess: false,
+        projectAgentBrowserAccessOverrides: { legacy: true },
+        projectSettingsOverrides: {
+          current: { enableAgentBrowserAccess: true, defaultAutoPull: true },
+        },
+      }),
+    );
+    await stageDisabledEngineBrowser(root);
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
+      enableAgentBrowserAccess: false,
+      projectAgentBrowserAccessOverrides: { legacy: false },
+      projectSettingsOverrides: {
+        current: { enableAgentBrowserAccess: false, defaultAutoPull: true },
+      },
+    });
+  }),
+);
 const firstAttemptOf = (ref: RunRef) => ({
   ...ref,
   attempt: `run-attempt:run:${encodeURIComponent(ref.turn)}:attempt:1`,
@@ -3034,73 +3314,75 @@ effectTest(
   "pinned T3 preserves project settings when Pe disables unmanaged providers at startup",
   () =>
     TestClock.withLive(
-      isolatedEngine((engine, binaryPath) =>
-        Effect.gen(function* () {
-          yield* engine.settings.updateSettings({
-            patch: {
+      isolatedEngine(
+        (engine, binaryPath) =>
+          Effect.gen(function* () {
+            yield* engine.settings.updateSettings({
+              patch: {
+                projectSettingsOverrides: {
+                  affected: {
+                    defaultAutoPull: true,
+                    providerInstances: { office: { enabled: true }, codex: { enabled: true } },
+                  },
+                  untouched: {
+                    defaultAutoPull: false,
+                    providerInstances: { codex: { enabled: false } },
+                  },
+                },
+              },
+              providerInstanceMutation: {
+                operation: "upsert",
+                instanceId: "office",
+                instance: { driver: "cursor", enabled: true },
+              },
+            });
+            const updateSettings = vi.fn(engine.settings.updateSettings);
+            const open = vi
+              .spyOn(Engine, "openEngine")
+              .mockReturnValue(
+                Effect.succeed({ ...engine, settings: { ...engine.settings, updateSettings } }),
+              );
+            const root = yield* Effect.tryPromise(() =>
+              mkdtemp(join(tmpdir(), "pe-lane-overrides-")),
+            );
+            const machine = vi
+              .spyOn(Ownership, "hostState")
+              .mockReturnValue(stateTree(stateRoot("dev", root, root)));
+            const firmHome = vi
+              .spyOn(ProductPaths, "firmHome")
+              .mockReturnValue({ root: null, looked: [] });
+            const binary = vi
+              .spyOn(CodexSetup, "resolveCodexBinary")
+              .mockReturnValue(Effect.succeed({ path: binaryPath, source: "path" as const }));
+            yield* Effect.addFinalizer(() =>
+              Effect.sync(() => {
+                binary.mockRestore();
+                firmHome.mockRestore();
+                machine.mockRestore();
+                open.mockRestore();
+              }),
+            );
+            const start = () =>
+              openHostEngine("http://127.0.0.1", () => Effect.die("Unexpected gateway read"));
+            yield* start();
+            expect(yield* engine.settings.getSettings()).toMatchObject({
+              providerInstances: { office: { enabled: false } },
               projectSettingsOverrides: {
                 affected: {
                   defaultAutoPull: true,
-                  providerInstances: { office: { enabled: true }, codex: { enabled: true } },
+                  providerInstances: { office: { enabled: false }, codex: { enabled: false } },
                 },
                 untouched: {
                   defaultAutoPull: false,
                   providerInstances: { codex: { enabled: false } },
                 },
               },
-            },
-            providerInstanceMutation: {
-              operation: "upsert",
-              instanceId: "office",
-              instance: { driver: "cursor", enabled: true },
-            },
-          });
-          const updateSettings = vi.fn(engine.settings.updateSettings);
-          const open = vi
-            .spyOn(Engine, "openEngine")
-            .mockReturnValue(
-              Effect.succeed({ ...engine, settings: { ...engine.settings, updateSettings } }),
-            );
-          const root = yield* Effect.tryPromise(() =>
-            mkdtemp(join(tmpdir(), "pe-lane-overrides-")),
-          );
-          const machine = vi
-            .spyOn(Ownership, "hostState")
-            .mockReturnValue(stateTree(stateRoot("dev", root, root)));
-          const firmHome = vi
-            .spyOn(ProductPaths, "firmHome")
-            .mockReturnValue({ root: null, looked: [] });
-          const binary = vi
-            .spyOn(CodexSetup, "resolveCodexBinary")
-            .mockReturnValue(Effect.succeed({ path: binaryPath, source: "path" as const }));
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              binary.mockRestore();
-              firmHome.mockRestore();
-              machine.mockRestore();
-              open.mockRestore();
-            }),
-          );
-          const start = () =>
-            openHostEngine("http://127.0.0.1", () => Effect.die("Unexpected gateway read"));
-          yield* start();
-          expect(yield* engine.settings.getSettings()).toMatchObject({
-            providerInstances: { office: { enabled: false } },
-            projectSettingsOverrides: {
-              affected: {
-                defaultAutoPull: true,
-                providerInstances: { office: { enabled: false }, codex: { enabled: false } },
-              },
-              untouched: {
-                defaultAutoPull: false,
-                providerInstances: { codex: { enabled: false } },
-              },
-            },
-          });
-          updateSettings.mockClear();
-          yield* start();
-          expect(updateSettings).not.toHaveBeenCalled();
-        }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
+            });
+            updateSettings.mockClear();
+            yield* start();
+            expect(updateSettings).not.toHaveBeenCalled();
+          }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
+        { browserPolicy: "disable-browser" },
       ),
     ),
   90_000,
