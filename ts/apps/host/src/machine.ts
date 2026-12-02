@@ -49,7 +49,7 @@ import {
 } from "@pe/host-contracts/pe-revit-contract";
 import { discoverService, readServiceFile } from "@pe/host-contracts/pe-service";
 import { runPeRevitCli } from "./session-route.ts";
-import { hostOwnership } from "./host-ownership.ts";
+import { hostOwnership, hostRevitState } from "./host-ownership.ts";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { unreadLeg, type UpdateReader } from "./update-reader.ts";
 import type { ActionJournal } from "./action-journal.ts";
@@ -1154,6 +1154,7 @@ export function machineSources(
     }),
     peers: () => attempt(() => readMachinePeers(hostOwnership.rootPath, hostOwnership.serviceName)),
     sessions: Effect.fn("machine.sessions")(function* (pid?: number) {
+      if (hostRevitState.kind === "isolated" && pid === undefined) return [];
       const { result } = yield* sdk<SessionListResult>(
         sessionListArgv(pid === undefined ? { all: true } : { pid }),
       );
@@ -1232,6 +1233,7 @@ export function machineSources(
     attachments: () => bridgeAttachments(bridge),
     // Doctor can report unrelated wiring refusals while still identifying installed years.
     years: Effect.fn("machine.years")(function* () {
+      if (hostRevitState.kind === "isolated") return [];
       // Doctor names skipped checks in `partial`, but its tool probes have their own timeouts.
       // A 5 s budget avoids starting optional work; the 15 s Machine leg still owns cancellation.
       const { result } = yield* sdk<DoctorResult>(doctorArgv({ timeoutSeconds: 5 }), [0, 1, 3]);

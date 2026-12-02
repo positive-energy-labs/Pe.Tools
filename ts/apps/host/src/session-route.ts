@@ -4,12 +4,14 @@ import { Effect, Option } from "effect";
 import { NodeServices } from "@effect/platform-node";
 import { Demand, type DemandValue } from "@pe/runtime";
 import {
+  capabilityRecentSchema,
   canonicalRouteInput,
   type SdkSessionSelection,
   type SdkReading,
   type Machine,
 } from "@pe/agent-contracts";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   docListArgv,
@@ -20,7 +22,7 @@ import {
   opListArgv,
 } from "@pe/host-contracts/pe-revit-contract";
 import { checkoutLayout } from "@pe/host-contracts/service-identity";
-import { type HostLane } from "./host-ownership.ts";
+import { hostRevitState, type HostLane } from "./host-ownership.ts";
 import { peRevitLauncher, validatePeRevitEnvelope, withStderr } from "./pe-revit-launch.ts";
 import { runHostChild } from "@pe/host-internal/host-child";
 
@@ -160,6 +162,22 @@ function sdkReadingArgs(request: SdkReading): string[] {
 
 /** One SDK observation owner; the browser's former fleet timer lives here. */
 const sdkReads = new Demand();
+
+async function readIsolatedRecents(path: string, year?: string) {
+  const text = await readFile(path, "utf8").catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return "[]";
+    throw error;
+  });
+  const recents = capabilityRecentSchema.array().parse(JSON.parse(text.replace(/^\uFEFF/, "")));
+  const requestedYear = year === undefined ? undefined : Number(year);
+  const fullYear = requestedYear && requestedYear < 100 ? 2000 + requestedYear : requestedYear;
+  return {
+    result: {
+      recents: fullYear === undefined ? recents : recents.filter((row) => row.year === fullYear),
+    },
+  };
+}
+
 export function observeSdkReading(
   request: SdkReading,
   readMachine: () => Machine,
@@ -171,6 +189,11 @@ export function observeSdkReading(
     async () => {
       if (request.read === "holdings") {
         return readHoldings(readMachine(), request);
+      }
+      if (hostRevitState.kind === "isolated") {
+        if (request.read === "recents")
+          return readIsolatedRecents(hostRevitState.recentsFile, request.year);
+        throw Error("This isolated home has no SDK observation for " + request.read);
       }
       const args = sdkReadingArgs(request);
       // effect-edge: island, phase 5

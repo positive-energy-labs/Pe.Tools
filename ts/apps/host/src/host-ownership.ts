@@ -1,4 +1,6 @@
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
+import { toldHome } from "@pe/host-contracts/product-paths";
+import { join } from "node:path";
 import {
   checkoutRootFrom,
   hostServiceName,
@@ -29,6 +31,13 @@ export type HostOwnership = {
 const NO_REVIT_ARGUMENT = "--no-revit";
 export const hostCapabilities = resolveHostCapabilities();
 export const hostOwnership = resolveHostOwnership();
+
+/** A home override supplies its own Revit observations. The SDK reads Windows known folders. */
+const userHome = toldHome("user");
+export const hostRevitState =
+  userHome?.found === "override"
+    ? { kind: "isolated" as const, recentsFile: join(userHome.path, "Revit", "recents.json") }
+    : { kind: "machine" as const };
 /**
  * The one offer every product body takes. Every site hands a value this makes, so none assembles a
  * subset of its own.
