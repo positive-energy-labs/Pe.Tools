@@ -113,16 +113,17 @@ namespace PeDiagnostics {
         if (Test-CredentialPath $row.Table) { continue }
         $cells = [ordered]@{}
         foreach ($cell in $row.Values.GetEnumerator()) {
+          $safeKey = Protect-ExportText $cell.Key
           $fieldName = if ($cell.Key -eq 'value' -and $row.Values.ContainsKey('key')) {
             $row.Values['key']
           } else { $cell.Key }
           if ($fieldName -match ('^' + $credentialKey + '$') -and (Test-SecretValue $fieldName $cell.Value $true)) {
-            $cells[$cell.Key] = '<redacted>'
+            $cells[$safeKey] = '<redacted>'
           } else {
-            $cells[(Redact $cell.Key)] = if ($null -ne $cell.Value) { Redact $cell.Value } else { $null }
+            $cells[$safeKey] = if ($null -ne $cell.Value) { Protect-ExportText $cell.Value } else { $null }
           }
         }
-        $line = @{ table = (Redact $row.Table); values = $cells } | ConvertTo-Json -Depth 5 -Compress
+        $line = @{ table = (Protect-ExportText $row.Table); values = $cells } | ConvertTo-Json -Depth 5 -Compress
         $written += [Text.Encoding]::UTF8.GetByteCount($line) + 2
         if ($written -gt $MaxBinaryBytes) {
           return 'Read-only table export reached the archive size limit.'

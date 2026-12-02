@@ -1,25 +1,132 @@
-# Source inventory. Credential files are parsed in memory and never included as archive entries.
-function Import-DiagnosticSecrets([string]$state, [string]$user, [string]$firm, [string]$fixture) {
-  $engineVariables = 'OPENAI_API_KEY','ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','LLAMA_CLOUD_API_KEY',
-    'PE_GATEWAY_API_KEY','PE_GATEWAY_TOKEN','GATEWAY_API_KEY','GATEWAY_TOKEN'
-  $files = @(
-    (Join-Path $state 'keys.json'), (Join-Path $state 'Agent\keys.json'), (Join-Path $firm 'keys.json'),
-    (Join-Path $state 'agent-inference.json'), (Join-Path $firm 'Settings\agent-inference.json'),
-    (Join-Path $state 'inference-endpoint.json'), (Join-Path $state 't3\userdata\settings.json'),
-    (Join-Path $state 'service\host.json'),
-    (Join-Path $user '.codex\auth.json'), (Join-Path $user '.claude\.credentials.json')
-  )
-  foreach ($directory in 't3-provider-homes','codex-endpoints','t3\codex','t3\claude') {
-    $files += @(Get-ChildItem -LiteralPath (Join-Path $state $directory) -File -Recurse -Force -ErrorAction SilentlyContinue |
-      Where-Object Name -in 'auth.json','.credentials.json','pea-settings.json' | ForEach-Object FullName)
+# Credential source inventory. Values stay in memory; the source files are never staged.
+$engineConfigs = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+function Resolve-DiagnosticPath([string]$path, [string[]]$roots) {
+  if (!$path) { return }
+  try { $full = [IO.Path]::GetFullPath($path) }
+  catch { throw 'Could not resolve a diagnostic source path.' }
+  $verified = $null
+  foreach ($root in $roots) {
+    $base = [IO.Path]::GetFullPath($root).TrimEnd('\')
+    if ($full -ine $base -and !$full.StartsWith($base + '\', [StringComparison]::OrdinalIgnoreCase)) { continue }
+    if (!$verified) {
+      try { $verified = [PeDiagnostics.ExactSecrets]::RealPath($full) }
+      catch { throw 'Could not verify a diagnostic source path.' }
+    }
+    if (!$verified) { return }
+    # Also check the lexical root so a junction replacing the root itself cannot widen scope.
+    if ($verified -ieq $base -or $verified.StartsWith($base + '\', [StringComparison]::OrdinalIgnoreCase)) { return $verified }
   }
-  function Read-SecretFields($node, [bool]$everything = $false) {
-    if ($node -is [array]) {
-      foreach ($entry in $node) { Read-SecretFields $entry $everything }
+  $null = $inventoryNotes.Add('Refused a credential source outside the exported home.')
+}
+
+function Get-DiagnosticFiles([string]$directory, [string[]]$roots, [string[]]$names) {
+  $pending = [Collections.Generic.Queue[string]]::new()
+  $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  $pending.Enqueue($directory)
+  while ($pending.Count) {
+    $safe = Resolve-DiagnosticPath $pending.Dequeue() $roots
+    if (!$safe -or ![IO.Directory]::Exists($safe) -or !$seen.Add($safe)) { continue }
+    foreach ($item in Get-ChildItem -LiteralPath $safe -Force) {
+      if ($item.PSIsContainer) { $pending.Enqueue($item.FullName); continue }
+      if (!$names -or $item.Name -in $names) { Resolve-DiagnosticPath $item.FullName $roots }
+    }
+  }
+}
+
+function Read-DiagnosticJson([string]$path, [string]$source) {
+  try { [IO.File]::ReadAllText($path) | ConvertFrom-Json -ErrorAction Stop }
+  catch { throw "Could not read the $source credential source as JSON." }
+}
+
+function Remember-EncodedCredential([string]$encoded, [string]$source) {
+  Remember-Credential $encoded $source
+  Remember-Credential ($encoded.TrimEnd('=')) $source
+  Remember-Credential ($encoded.TrimEnd('=').Replace('+','-').Replace('/','_')) $source
+}
+
+$tomlKeyPart = '[\w-]+|"(?:\\.|[^"\\])*"|''[^'']*'''
+$tomlKey = "(?:$tomlKeyPart)(?:[ \t]*\.[ \t]*(?:$tomlKeyPart))*"
+$tomlText = @'
+"""(?:\\[\s\S]|(?!""")[\s\S])*"""|'''(?:(?!''')[\s\S])*'''|"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'
+'@
+
+function Get-CodexTomlSettings([string]$text) {
+  $table = ''
+  $rows = '(?m)^[ \t]*(?:\[\[?[ \t]*(?<table>' + $tomlKey + ')[ \t]*\]\]?[ \t]*(?:#[^\r\n]*)?|(?<name>' +
+    $tomlKey + ')[ \t]*=[ \t]*(?<value>(?:' + $tomlText + ')[^\r\n]*|[^\r\n]*))'
+  foreach ($row in [regex]::Matches($text, $rows)) {
+    if ($row.Groups['table'].Success) {
+      $table = $row.Groups['table'].Value
+    } else {
+      [pscustomobject]@{ table = $table; name = $row.Groups['name'].Value; value = $row.Groups['value'].Value }
+    }
+  }
+}
+
+function Get-CodexTomlStrings([string]$text) {
+  foreach ($match in [regex]::Matches($text, "(?<string>$tomlText)|#[^\r\n]*")) {
+    if (!$match.Groups['string'].Success -or $text.Substring($match.Index + $match.Length) -match '^[ \t]*=') { continue }
+    $value = $match.Value
+    $multiline = $value.StartsWith('"""') -or $value.StartsWith("'''")
+    $quoteSize = if ($multiline) { 3 } else { 1 }
+    $content = $value.Substring($quoteSize, $value.Length - 2 * $quoteSize)
+    if ($multiline) { $content = $content -replace '^\r?\n', '' }
+    if ($value.StartsWith("'")) { $content; continue }
+    $content = [regex]::Replace($content, '\\(?:[ \t]*\r?\n[ \t\r\n]*|U[0-9a-fA-F]{8}|u[0-9a-fA-F]{4}|[btnfr"\\])', {
+      param($escape)
+      switch ($escape.Value[1]) {
+        { $_ -cin 'U','u' } { [char]::ConvertFromUtf32([Convert]::ToInt32($escape.Value.Substring(2),16)); break }
+        'b' { [string][char]8; break }
+        't' { [string][char]9; break }
+        'n' { [string][char]10; break }
+        'f' { [string][char]12; break }
+        'r' { [string][char]13; break }
+        '"' { '"'; break }
+        '\' { '\'; break }
+        default { '' }
+      }
+    })
+    $content
+  }
+}
+
+function Expand-DiagnosticEngineHome([string]$value, [string]$user, [string]$cwd, [switch]$ExpandTilde) {
+  $value = $value.Trim()
+  if (!$value) { return }
+  if ($ExpandTilde -and $value -eq '~') { return $user }
+  if ($ExpandTilde -and $value -match '^~[/\\]') { return (Join-Path $user $value.Substring(2)) }
+  if ([IO.Path]::IsPathRooted($value)) { return $value }
+  Join-Path $cwd $value
+}
+
+function Get-Base64Url([string]$text) {
+  [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text)).TrimEnd('=').Replace('+','-').Replace('/','_')
+}
+
+function Get-ProviderHomeVariable($provider, [string]$id, [string]$name, $storedVariables) {
+  $variable = $provider.environment | Where-Object { $_.name -eq $name -and $_.value -is [string] } | Select-Object -Last 1
+  if ($variable.sensitive -and $variable.valueRedacted) {
+    # settingsSecrets.ts uses the original instance id and environment variable spelling.
+    $storedVariables[('provider-env-{0}-{1}.bin' -f (Get-Base64Url $id), (Get-Base64Url $variable.name))]
+  } else { $variable.value }
+}
+
+function Import-DiagnosticSecrets([string]$state, [string]$user, [string]$firm, [string]$fixture) {
+  $engineVariables = 'OPENAI_API_KEY','ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_CODE_OAUTH_TOKEN',
+    'LLAMA_CLOUD_API_KEY','PE_GATEWAY_API_KEY','PE_GATEWAY_TOKEN','GATEWAY_API_KEY','GATEWAY_TOKEN'
+  $product = Split-Path $state
+  $roots = @($product, $user, $firm)
+  $t3 = Join-Path $state 't3'
+  $settings = $null
+
+  function Read-SecretFields($node, [string]$source, [bool]$everything = $false) {
+    if ($node -is [string]) {
+      if ($everything) { Remember-Credential $node $source }
+    } elseif ($node -is [array]) {
+      foreach ($entry in $node) { Read-SecretFields $entry $source $everything }
     } elseif ($node -is [pscustomobject]) {
       if ($node.sensitive -eq $true -or $node.name -in $engineVariables) {
-        # The gateway route writes this public placeholder for Claude.
-        if (!($node.name -eq 'ANTHROPIC_AUTH_TOKEN' -and $node.value -ceq 'x')) { Remember-Credential $node.value }
+        if (!($node.name -eq 'ANTHROPIC_AUTH_TOKEN' -and $node.value -ceq 'x')) { Remember-Credential $node.value $source }
       }
       foreach ($property in $node.PSObject.Properties) {
         $private = $everything -or $property.Name -in $engineVariables -or
@@ -28,55 +135,191 @@ function Import-DiagnosticSecrets([string]$state, [string]$user, [string]$firm, 
         if ($property.Value -is [string]) {
           if (!$everything -and $property.Name -eq 'credential' -and $property.Value -in 'subscription','gateway-key','personal-key','firm-key') { continue }
           if ($private -and !($property.Name -eq 'ANTHROPIC_AUTH_TOKEN' -and $property.Value -ceq 'x')) {
-            Remember-Credential $property.Value
-            if ($property.Name -eq 'authorization' -and $property.Value -match '^Bearer\s+(.+)$') {
-              Remember-Credential $Matches[1]
-            }
+            Remember-Credential $property.Value $source
+            if ($property.Name -eq 'authorization' -and $property.Value -match '^Bearer\s+(.+)$') { Remember-Credential $Matches[1] $source }
           } elseif ($property.Name -in 'gateway','url','baseUrl') {
             $uri = $null
             if ([uri]::TryCreate($property.Value, [UriKind]::Absolute, [ref]$uri) -and $uri.UserInfo.Contains(':')) {
-              Remember-Credential ([uri]::UnescapeDataString(($uri.UserInfo -split ':',2)[1]))
+              Remember-Credential ([uri]::UnescapeDataString(($uri.UserInfo -split ':',2)[1])) $source
             }
           }
-        } else { Read-SecretFields $property.Value $private }
+        } else { Read-SecretFields $property.Value $source $private }
       }
     }
   }
-  foreach ($path in $files | Select-Object -Unique) {
-    if (![IO.File]::Exists($path)) { continue }
-    try { $document = [IO.File]::ReadAllText($path) | ConvertFrom-Json -ErrorAction Stop }
-    catch { throw 'A diagnostic credential source could not be read as JSON.' }
-    Read-SecretFields $document ([IO.Path]::GetFileName($path) -eq 'keys.json')
+
+  $jsonSources = @(
+    @($state, 'keys.json', 'Pea keys'),
+    @($state, 'Agent\keys.json', 'Pea Agent keys'),
+    @($firm, 'keys.json', 'firm keys'),
+    @($state, 'agent-inference.json', 'gateway settings'),
+    @($firm, 'Settings\agent-inference.json', 'firm gateway settings'),
+    @($state, 'inference-endpoint.json', 'inference endpoint'),
+    @($t3, 'userdata\settings.json', 'T3 settings'),
+    @($state, 'service\host.json', 'host service'),
+    @($state, 'aps-auth\credentials.json', 'APS credentials')
+  )
+  foreach ($entry in $jsonSources) {
+    $path = Resolve-DiagnosticPath (Join-Path $entry[0] $entry[1]) $roots
+    if (!$path) { continue }
+    $document = Read-DiagnosticJson $path $entry[2]
+    Read-SecretFields $document $entry[2] ([IO.Path]::GetFileName($path) -eq 'keys.json')
+    if ($entry[2] -eq 'T3 settings') { $settings = $document }
   }
-  foreach ($path in Get-ChildItem -LiteralPath (Join-Path $state 'service') -Filter '*.context' -File -Force -ErrorAction SilentlyContinue) {
-    Remember-Credential ([IO.File]::ReadAllText($path.FullName).Trim())
+
+  $service = Resolve-DiagnosticPath (Join-Path $state 'service') $roots
+  if ($service) {
+    foreach ($item in Get-ChildItem -LiteralPath $service -Filter '*.context' -File -Force) {
+      $path = Resolve-DiagnosticPath $item.FullName $roots
+      if ($path) { Remember-Credential ([IO.File]::ReadAllText($path).Trim()) 'host context' }
+    }
+  }
+
+  $secretDirectory = Join-Path $t3 'userdata\secrets'
+  $storedVariables = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  foreach ($path in Get-DiagnosticFiles $secretDirectory $roots) {
+    try { $bytes = [IO.File]::ReadAllBytes($path) }
+    catch { throw 'Could not read a file in the T3 secret store.' }
+    try {
+      $raw = try { $utf8Strict.GetString($bytes).TrimStart([char]0xFEFF) } catch { $null }
+      if ($raw -and $raw -notmatch '[\x00-\x08\x0E-\x1F]') {
+        $filename = [IO.Path]::GetFileName($path)
+        if ($filename -clike 'provider-env-*.bin') { $storedVariables[$filename] = $raw }
+        Remember-Credential $raw 'T3 secret store'
+        Remember-Credential $raw.Trim() 'T3 secret store'
+        if ($raw.TrimStart() -match '^[\[{"]') {
+          # T3 also delivers arbitrary user files. JSON structure is a source of additional values.
+          $document = try { ConvertFrom-Json -InputObject $raw -ErrorAction Stop } catch { $null }
+          Read-SecretFields $document 'T3 secret store' $true
+        }
+      } else {
+        Remember-Credential ($byteText.GetString($bytes)) 'T3 binary secret store'
+        Remember-EncodedCredential ([Convert]::ToBase64String($bytes)) 'T3 binary secret store'
+        $hex = [BitConverter]::ToString($bytes).Replace('-', '')
+        Remember-Credential $hex 'T3 binary secret store'
+        Remember-Credential $hex.ToLowerInvariant() 'T3 binary secret store'
+      }
+    } finally { [Array]::Clear($bytes, 0, $bytes.Length) }
+  }
+
+  $aps = Resolve-DiagnosticPath (Join-Path $state 'aps-auth\tokens.json') $roots
+  if ($aps) {
+    Add-Type -AssemblyName System.Security
+    foreach ($entry in (Read-DiagnosticJson $aps 'APS tokens').entries) {
+      if (!$entry.protectedPayload) { continue }
+      Remember-EncodedCredential $entry.protectedPayload 'APS protected token'
+      $clear = $null
+      try {
+        $clear = [Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($entry.protectedPayload),
+          $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+        Read-SecretFields ($utf8Strict.GetString($clear) | ConvertFrom-Json -ErrorAction Stop) 'APS tokens'
+      } catch { throw 'Could not decrypt or parse the APS tokens for the current Windows user.' }
+      finally { if ($clear) { [Array]::Clear($clear, 0, $clear.Length) } }
+    }
+  }
+
+  # Follow the pinned engine's CodexHomeLayout and ClaudeHome loader. Sidecar sets both isolated defaults.
+  $codexHomes = @((Join-Path $user '.codex'), (Join-Path $t3 'codex'))
+  $claudeHomes = @((Join-Path $user '.claude'), (Join-Path $t3 'claude'))
+  # The installed supervisor starts Pe.Host in the executable's directory. T3 inherits that cwd.
+  $engineCwd = Join-Path $product 'bin\host'
+  foreach ($entry in $settings.providerInstances.PSObject.Properties) {
+    $provider = $entry.Value
+    $engineHome = Expand-DiagnosticEngineHome ([string]$provider.config.homePath) $user $engineCwd -ExpandTilde
+    # T3 merges instance env first, expanding its home variables and ignoring unresolved references.
+    if ($provider.driver -eq 'codex') {
+      if (!$engineHome) {
+        $configured = Get-ProviderHomeVariable $provider $entry.Name 'CODEX_HOME' $storedVariables
+        $engineHome = Expand-DiagnosticEngineHome ([string]$configured) $user $engineCwd -ExpandTilde
+      }
+      if ($engineHome) { $codexHomes += $engineHome }
+      $shadow = Expand-DiagnosticEngineHome ([string]$provider.config.shadowHomePath) $user $engineCwd -ExpandTilde
+      if ($shadow) { $codexHomes += $shadow }
+    }
+    if ($provider.driver -eq 'claudeAgent') {
+      if (!$engineHome) {
+        $configured = Get-ProviderHomeVariable $provider $entry.Name 'CLAUDE_CONFIG_DIR' $storedVariables
+        $engineHome = Expand-DiagnosticEngineHome ([string]$configured) $user $engineCwd -ExpandTilde
+      }
+      if ($engineHome) { $claudeHomes += $engineHome }
+    }
+  }
+
+  $engineFiles = 'auth.json','.credentials.json','pea-settings.json','settings.json','settings.local.json','config.toml'
+  $paths = @(
+    foreach ($engineHome in $codexHomes + $claudeHomes) {
+      foreach ($name in $engineFiles) { Resolve-DiagnosticPath ([IO.Path]::Combine($engineHome, $name)) $roots }
+    }
+    foreach ($directory in 't3-provider-homes','codex-endpoints') {
+      Get-DiagnosticFiles (Join-Path $state $directory) $roots $engineFiles
+    }
+    Resolve-DiagnosticPath (Join-Path $user '.claude.json') $roots
+  )
+  foreach ($path in $paths | Select-Object -Unique) {
+    if ([IO.Path]::GetFileName($path) -notin 'auth.json','.credentials.json') { $null = $engineConfigs.Add($path) }
+    if ([IO.Path]::GetExtension($path) -eq '.toml') {
+      foreach ($entry in Get-CodexTomlSettings ([IO.File]::ReadAllText($path))) {
+        $qualifiedName = (@($entry.table, $entry.name) | Where-Object { $_ }) -join '.'
+        if ($qualifiedName -cmatch '^(?:mcp_servers|"mcp_servers"|''mcp_servers'')[ \t]*\..+?\.[ \t]*(?:env|"env"|''env'')(?:[ \t]*\.|$)') {
+          foreach ($value in Get-CodexTomlStrings $entry.value) { Remember-Credential $value 'Codex MCP environment' }
+        }
+      }
+    } else {
+      $document = Read-DiagnosticJson $path 'engine settings or auth'
+      Read-SecretFields $document 'engine settings or auth'
+      Read-SecretFields $document.env 'Claude settings environment' $true
+    }
   }
   if ($fixture) {
-    $path = Join-Path $fixture 'engine-environment.json'
-    if ([IO.File]::Exists($path)) {
-      Read-SecretFields ([IO.File]::ReadAllText($path) | ConvertFrom-Json -ErrorAction Stop)
-    }
+    $path = Resolve-DiagnosticPath (Join-Path $fixture 'engine-environment.json') @($fixture)
+    if ($path) { Read-SecretFields (Read-DiagnosticJson $path 'engine environment fixture') 'engine environment' }
   } else {
     foreach ($name in $engineVariables) {
       foreach ($scope in 'Process','User','Machine') {
         $value = [Environment]::GetEnvironmentVariable($name, $scope)
-        if (!($name -eq 'ANTHROPIC_AUTH_TOKEN' -and $value -ceq 'x')) { Remember-Credential $value }
+        if (!($name -eq 'ANTHROPIC_AUTH_TOKEN' -and $value -ceq 'x')) { Remember-Credential $value "engine variable $name" }
       }
     }
   }
 }
 
+
 if (!('PeDiagnostics.ExactSecrets' -as [type])) {
   Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
 
 namespace PeDiagnostics {
     public static class ExactSecrets {
         static readonly Regex Escape = new Regex(@"(?:%[0-9a-fA-F]{2})+|\\(?:u[0-9a-fA-F]{4}|[\\/""rntbf])");
-        static readonly Regex Base64 = new Regex(@"[A-Za-z0-9+/_-]{8,}(?:[ \t]*\r?\n[ \t]*[A-Za-z0-9+/_-]{2,})*={0,2}");
+        static readonly Regex Base64 = new Regex(@"[A-Za-z0-9+/_-]{8,}={0,2}");
+        static readonly Regex FoldedBase64 = new Regex(@"[A-Za-z0-9+/_-]+(?:[ \t\r\n]+[A-Za-z0-9+/_-]+)+[ \t\r\n]*={0,2}");
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern uint GetFinalPathNameByHandle(SafeFileHandle file, StringBuilder path, uint length, uint flags);
+
+        public static string RealPath(string path) {
+            using (var file = CreateFile(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+                if (file.IsInvalid) {
+                    int error = Marshal.GetLastWin32Error();
+                    if (error == 2 || error == 3) return null;
+                    throw new Win32Exception(error);
+                }
+                var output = new StringBuilder(32768);
+                uint size = GetFinalPathNameByHandle(file, output, (uint)output.Capacity, 0);
+                if (size == 0 || size >= output.Capacity) throw new Win32Exception(Marshal.GetLastWin32Error());
+                string resolved = output.ToString();
+                if (resolved.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) return @"\\" + resolved.Substring(8);
+                return resolved.StartsWith(@"\\?\", StringComparison.Ordinal) ? resolved.Substring(4) : resolved;
+            }
+        }
 
         static string Unescape(string value) {
             if (value[0] == '%') return Uri.UnescapeDataString(value);
@@ -133,18 +376,21 @@ namespace PeDiagnostics {
             return false;
         }
 
-        static bool EncodedContains(string source, string[] known) {
+        static bool EncodedContains(string source, string[] known, int minimum) {
             string token = Regex.Replace(source, @"\s+", "").Replace('-', '+').Replace('_', '/').TrimEnd('=');
+            if (token.Length * 3 / 4 < minimum) return false;
             // Decode the whole token. This finds a key at every byte alignment, including Basic user:key.
             // Try character offsets too, for excerpts of a larger encoded value.
             for (int offset = 0; offset < 4 && token.Length - offset >= 8; offset++) {
                 string part = token.Substring(offset);
                 if (part.Length % 4 == 1) part = part.Substring(0, part.Length - 1);
                 try {
-                    var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(part.PadRight((part.Length + 3) / 4 * 4, '=')));
+                    var bytes = Convert.FromBase64String(part.PadRight((part.Length + 3) / 4 * 4, '='));
+                    var decoded = Encoding.UTF8.GetString(bytes);
                     string expanded = Escape.Replace(decoded, m => Unescape(m.Value));
                     if (ContainsKnown(decoded, known) || ContainsKnown(expanded, known) ||
-                        ContainsKnown(Regex.Replace(expanded, @"\s+", ""), known))
+                        ContainsKnown(Regex.Replace(expanded, @"\s+", ""), known) ||
+                        (decoded.IndexOf('\uFFFD') >= 0 && ContainsKnown(Encoding.GetEncoding(28591).GetString(bytes), known)))
                         return true;
                 } catch (FormatException) { }
             }
@@ -180,17 +426,24 @@ namespace PeDiagnostics {
             var compact = twice.Project(true);
             string[] stripped = Array.ConvertAll(known, value => Regex.Replace(value, @"\s+", ""));
             search(compact, stripped);
-            string[] shortEncoded = Array.ConvertAll(
-                Array.FindAll(known, value => Encoding.UTF8.GetByteCount(value) < 6),
-                value => Convert.ToBase64String(Encoding.UTF8.GetBytes(value)));
-            search(compact, shortEncoded);
-            foreach (Match token in Base64.Matches(twice.Text)) {
-                if (EncodedContains(token.Value, known)) hits.Add(twice.Span(token.Index, token.Index + token.Length));
-                else if (token.Value.IndexOf('\n') >= 0)
-                    foreach (Match line in Regex.Matches(token.Value, @"[A-Za-z0-9+/_-]{8,}={0,2}"))
-                        if (EncodedContains(line.Value, known))
-                            hits.Add(twice.Span(token.Index + line.Index, token.Index + line.Index + line.Length));
-            }
+            int minimum = int.MaxValue;
+            foreach (string value in known) minimum = Math.Min(minimum, value.Length);
+            var unfolded = FindUnfolded(twice.Text, known, minimum);
+            foreach (var hit in unfolded) hits.Add(twice.Span(hit.Start, hit.End));
+            // Run the folded detector on a view that already masks exact hits. A neighboring
+            // ordinary word cannot make a standalone hit swallow the entire paragraph.
+            var separated = new View(Mask(twice.Text, unfolded, true), twice.Map);
+            foreach (Match token in FoldedBase64.Matches(separated.Text))
+                if (token.Length * 3 / 4 >= minimum && EncodedContains(token.Value, known, minimum))
+                    hits.Add(separated.Span(token.Index, token.Index + token.Length));
+            return hits;
+        }
+
+        static List<Hit> FindUnfolded(string text, string[] known, int minimum) {
+            var hits = new List<Hit>();
+            foreach (Match token in Base64.Matches(text))
+                if (token.Length * 3 / 4 >= minimum && EncodedContains(token.Value, known, minimum))
+                    hits.Add(new Hit(token.Index, token.Index + token.Length));
             return hits;
         }
 

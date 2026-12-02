@@ -137,8 +137,95 @@ Put (Join-Path $inner 'host.context') $context
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($inner, (Join-Path $product 'logs\attachment.zip'), 'Optimal', $false)
 Put (Join-Path $state 'host\census.txt') "CommandLine: tool --password $cliPassword --version"
-Put (Join-Path $Root 'user\.claude\settings.json') (@{ clientSecret = $fieldValue; detail = 'safe config detail' } | ConvertTo-Json)
-Put (Join-Path $state 't3\userdata\settings.json') (@{ env = @(@{ name = 'MY_SETTING'; value = $fieldValue }) } | ConvertTo-Json -Depth 4)
+$probes = @{}
+foreach ($label in 't3-key','t3-json','t3-delivery','aps-client','aps-token','aps-refresh','claude-settings','claude-home',
+    'claude-env-home','codex-env','codex-inline-env','codex-dotted-env','codex-multiline-env','codex-home','codex-shadow','codex-env-home','relative-codex',
+    'claude-oauth','cutoff','username','stderr') {
+  $probes[$label] = [Guid]::NewGuid().ToString('N')
+}
+Put (Join-Path $state 't3\userdata\secrets\api.bin') $probes['t3-key']
+$signingBytes = [Guid]::NewGuid().ToByteArray()
+$probes['t3-signing'] = [Convert]::ToBase64String($signingBytes).TrimEnd('=').Replace('+','-').Replace('/','_')
+[IO.File]::WriteAllBytes((Join-Path $state 't3\userdata\secrets\session-signing-key.bin'), $signingBytes)
+Put (Join-Path $state 't3\userdata\secrets\sign-in.bin') (@{ delegated = $probes['t3-json'] } | ConvertTo-Json)
+Put (Join-Path $state 't3\userdata\secrets\requests\secret.txt') $probes['t3-delivery']
+Put (Join-Path $state 'aps-auth\credentials.json') (@{ clientSecret = $probes['aps-client'] } | ConvertTo-Json)
+Add-Type -AssemblyName System.Security
+$protected = [Security.Cryptography.ProtectedData]::Protect(
+  [Text.Encoding]::UTF8.GetBytes((@{ accessToken = $probes['aps-token']; refreshToken = $probes['aps-refresh'] } | ConvertTo-Json)),
+  $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+Put (Join-Path $state 'aps-auth\tokens.json') (@{ entries = @(@{ key = 'fixture'; protectedPayload = [Convert]::ToBase64String($protected) }) } | ConvertTo-Json -Depth 4)
+Put (Join-Path $Root 'user\.claude\settings.json') (@{
+  env = @{ CUSTOM_VALUE = $probes['claude-settings'] }; clientSecret = $fieldValue; detail = 'safe config detail'
+  defaultMode = 'plan'; enabled = $true; maxAttempts = 3
+} | ConvertTo-Json)
+Put (Join-Path $Root 'user\configured-claude\.credentials.json') (@{ accessToken = $probes['claude-home'] } | ConvertTo-Json)
+$claudeEnvironmentHome = Join-Path $Root 'user\environment-claude'
+Put (Join-Path $claudeEnvironmentHome 'settings.json') (@{ env = @{ ANOTHER_CUSTOM_VALUE = $probes['claude-env-home'] } } | ConvertTo-Json)
+Put (Join-Path $state 't3\userdata\secrets\provider-env-aW5oZXJpdGVk-Q0xBVURFX0NPTkZJR19ESVI.bin') '~/environment-claude' ([Text.UTF8Encoding]::new($false))
+Put (Join-Path $Root 'user\configured-codex\auth.json') (@{ refresh_token = $probes['codex-home'] } | ConvertTo-Json)
+Put (Join-Path $Root 'user\shadow-codex\auth.json') (@{ refresh_token = $probes['codex-shadow'] } | ConvertTo-Json)
+Put (Join-Path $Root 'user\environment-codex\auth.json') (@{ refresh_token = $probes['codex-env-home'] } | ConvertTo-Json)
+Put (Join-Path $state 'relative-codex\auth.json') (@{ refresh_token = $probes['relative-codex'] } | ConvertTo-Json)
+$dottedValue = -join ($probes['codex-dotted-env'].ToCharArray() | ForEach-Object { '\U{0:X8}' -f [int]$_ })
+$multilineValue = $probes['codex-multiline-env']
+Put (Join-Path $Root 'user\.codex\config.toml') @"
+approval_policy = "on-request"
+mcp_servers."direct".env.CUSTOM = "$dottedValue"
+[mcp_servers.inline]
+env = { customInline = "$($probes['codex-inline-env'])" }
+[mcp_servers.standard.env]
+customHeader = "$($probes['codex-env'])"
+customMulti = """
+$($multilineValue.Substring(0,12))\
+  $($multilineValue.Substring(12))"""
+"@
+Put (Join-Path $Root 'engine-environment.json') (@{
+  ANTHROPIC_API_KEY = $environmentKey; CLAUDE_CODE_OAUTH_TOKEN = $probes['claude-oauth']
+} | ConvertTo-Json)
+Put (Join-Path $state 't3\userdata\settings.json') (@{
+  env = @(@{ name = 'MY_SETTING'; value = $fieldValue })
+  providerInstances = @{
+    claude = @{ driver = 'claudeAgent'; config = @{ homePath = '~/configured-claude' } }
+    inherited = @{ driver = 'claudeAgent'; config = @{}; environment = @(@{ name = 'CLAUDE_CONFIG_DIR'; value = ''; sensitive = $true; valueRedacted = $true }) }
+    codex = @{ driver = 'codex'; config = @{ homePath = '~/configured-codex'; shadowHomePath = '~/shadow-codex' } }
+    codexEnv = @{ driver = 'codex'; config = @{}; environment = @(@{ name = 'CODEX_HOME'; value = '~/environment-codex' }) }
+    relative = @{ driver = 'codex'; config = @{ homePath = '..\..\state\relative-codex' } }
+    excluded = @{ driver = 'codex'; config = @{ homePath = '~/external-codex' } }
+  }
+} | ConvertTo-Json -Depth 8)
+$outside = $Root + '-outside'
+Put (Join-Path $outside 'auth.json') 'Deliberately malformed. A credential read would abort the export.'
+$junction = Join-Path $Root 'user\external-codex'
+New-Item -ItemType Junction -Path $junction -Target $outside | Out-Null
+$knownKeyPath = Join-Path $state 'keys.json'
+$short = 'xqz'
+$lowEntropy = 'aaaaaaaaaabaaaaaa'
+$marker = '<redacted>'
+$guaranteed = @($probes.Values)
+Put $knownKeyPath (@{ 'openai.api-key' = $storeKey; testOutput = $probes.username; exception = $probes.stderr
+  cutoff = $probes.cutoff; short = $short; low = $lowEntropy; marker = $marker } | ConvertTo-Json)
+$foldedBlob = (Encoded ('abc' + $probes['t3-key'] + [char]1)).TrimEnd('=').Replace('+','-').Replace('/','_')
+$encodedUrl = (Encoded ('prefix:' + $probes['aps-token'] + '/~?')).TrimEnd('=').Replace('+','-').Replace('/','_')
+$folded = [regex]::Replace($foldedBlob, '.{10}(?=.)', ('$0' + " `t"))
+$shortEncoded = (Encoded $short).TrimEnd('=').Replace('+','-').Replace('/','_')
+$plainProbes = ($guaranteed -join "`r`n! ")
+Put (Join-Path $product ('logs\' + $probes.username + '.log')) @"
+Inventory values:
+! $plainProbes
+Horizontal folding: $folded | folded complete.
+URL-safe unpadded: $encodedUrl
+password: $short
+token: $lowEntropy
+markers are normal: $marker
+ordinary detail $short and $shortEncoded stays.
+"@
+$cutoff = $probes.cutoff
+Put (Join-Path $product 'logs\tail.log') (
+  ('early log line!' + "`r`n") * 100 +
+  $cutoff.Substring(0, 12) + "`r`n" + $cutoff.Substring(12, 10) + "`r`n" + $cutoff.Substring(22) + "`r`n" +
+  ('fresh log row!' + "`r`n") * 61 + "cutoff tail survived."
+)
 $db = Join-Path $state 't3\userdata\statev2.sqlite'
 $fixtureScript = Join-Path $Root 'database.py'
 Put $fixtureScript @'
@@ -156,7 +243,11 @@ $update = Join-Path $Root "local\Pe.Revit.Sdk\sessions\receipts\_update\$request
 Put ($update + '.timings.json') (@{ requestId = $request } | ConvertTo-Json)
 Put ($update + '.legs.jsonl') '{"name":"done","status":"ok"}'
 Put ($update + '.msi.log') (('fixture log row' + [Environment]::NewLine) * 500 + "safe final log line $providerKey")
-$export = @(& $exporter -FixtureRoot $Root -Destination $destination -MaxFullTextBytes 4096)
+$previousUserName = $env:USERNAME
+try {
+  $env:USERNAME = $probes.username
+  $export = @(& $exporter -FixtureRoot $Root -Destination $destination -MaxFullTextBytes 4096 *>&1)
+} finally { $env:USERNAME = $previousUserName; [IO.Directory]::Delete($junction) }
 if (!($export -match '^DONE:')) { throw 'Fixture export did not publish.' }
 $archive = Get-ChildItem -LiteralPath $destination -Filter '*.zip'
 $expanded = Join-Path $Root 'expanded'
@@ -225,7 +316,7 @@ foreach ($test in @(
   @{ path = 'product\logs\host.log.4'; text = 'after thumbnail' },
   @{ path = '_export-log.txt'; text = 'Privacy check repaired a pattern miss' },
   @{ path = 'product\logs\host.log.3'; text = "correlation $guid sha256 $hash" },
-  @{ path = 'user\claude-settings.json'; text = 'safe config detail' },
+  @{ path = 'user\claude-settings.json'; text = '"detail"' },
   @{ path = 'state\host\census.txt'; text = '--version' },
   @{ path = 'state\t3\statev2.sqlite.jsonl'; text = 'fixture transcript' },
   @{ path = "update-receipts\dir\$request.1-1.started.json.timings.json"; text = $request },
@@ -246,6 +337,96 @@ if ($nested.password -ne '<redacted>' -or $nested.phase -ne 'host-start') {
 $MaxBinaryBytes = 250MB
 Import-DiagnosticSecrets $state (Join-Path $Root 'user') (Join-Path $Root 'firm') $Root
 $published = Get-ChildItem -LiteralPath $destination -Filter '*.zip'
+function Assert-NoCredentialWindow([string]$text, [string[]]$values) {
+  foreach ($value in $values) {
+    for ($i = 0; $i -le $value.Length - 8; $i++) {
+      if ($text.Contains($value.Substring($i,8))) { throw 'A credential fragment escaped the diagnostic export.' }
+    }
+  }
+}
+function Assert-ArchiveWindows([IO.Compression.ZipArchive]$zip, [string[]]$values) {
+  foreach ($entry in $zip.Entries) {
+    Assert-NoCredentialWindow $entry.FullName $values
+    $stream = $entry.Open()
+    $bytes = [IO.MemoryStream]::new()
+    try {
+      $stream.CopyTo($bytes)
+      $bytes.Position = 0
+      if ($entry.Name -like '*.zip') {
+        $nested = [IO.Compression.ZipArchive]::new($bytes)
+        try { Assert-ArchiveWindows $nested $values } finally { $nested.Dispose() }
+      } else {
+        Assert-NoCredentialWindow ([Text.Encoding]::UTF8.GetString($bytes.ToArray())) $values
+      }
+    } finally { $bytes.Dispose(); $stream.Dispose() }
+  }
+}
+$windows = $guaranteed + @($foldedBlob, $encodedUrl, $folded)
+Assert-NoCredentialWindow ($export -join [Environment]::NewLine) $windows
+foreach ($item in Get-ChildItem -LiteralPath $destination) { Assert-NoCredentialWindow $item.Name $windows }
+$publishedZip = [IO.Compression.ZipFile]::OpenRead($published.FullName)
+try { Assert-ArchiveWindows $publishedZip $windows } finally { $publishedZip.Dispose() }
+$safeLog = [IO.File]::ReadAllText((Join-Path $expanded 'product\logs\_redacted_.log'))
+if ($safeLog -notmatch [regex]::Escape("ordinary detail $short and $shortEncoded stays.") -or
+    $safeLog -notmatch 'password: <redacted>' -or $safeLog -notmatch 'token: <redacted>' -or
+    $safeLog -notmatch '\| folded complete\.' -or $safeLog -match $lowEntropy) {
+  throw 'The short-value fixture either lost ordinary text or missed a sensitive field.'
+}
+if (!($export -match 'Refused a credential source outside the exported home') -or
+    !($export -match 'Skipped a short or low-entropy value from Pea keys')) { throw 'The fixture did not see both credential inventory notices.' }
+$shape = Get-Content -LiteralPath (Join-Path $expanded 'user\claude-settings.json') -Raw | ConvertFrom-Json
+if ($shape.fields.detail.length -ne 18 -or $null -ne $shape.fields.detail.value -or
+    $shape.fields.defaultMode.value -ne 'plan' -or $shape.fields.enabled.value -ne $true -or $shape.fields.maxAttempts.value -ne 3) {
+  throw 'The Claude configuration structure did not preserve safe detail.'
+}
+$toml = Get-Content -LiteralPath (Join-Path $expanded 'user\codex-config.summary.json') -Raw | ConvertFrom-Json
+if (!($toml | Where-Object { $_.key -eq 'customHeader' -and $_.shape.type -eq 'string' -and $_.shape.length -eq 32 }) -or
+    !($toml | Where-Object { $_.key -eq 'approval_policy' -and $_.shape.value -eq 'on-request' })) {
+  throw 'The Codex configuration structure did not preserve safe detail.'
+}
+$cutoffDestination = Join-Path $Root 'cutoff'
+$cutoffOutput = @(& $exporter -FixtureRoot $Root -Destination $cutoffDestination -MaxFileBytes 1024 *>&1)
+$cutZip = [IO.Compression.ZipFile]::OpenRead((Get-ChildItem -LiteralPath $cutoffDestination -Filter '*.zip').FullName)
+try {
+  Assert-ArchiveWindows $cutZip $windows
+  $tailEntry = $cutZip.Entries | Where-Object { $_.FullName -match '^product[/\\]logs[/\\]tail\.log\.tail$' } | Select-Object -First 1
+  if (!$tailEntry) { throw 'The export did not truncate the cutoff fixture.' }
+  $reader = [IO.StreamReader]::new($tailEntry.Open())
+  try {
+    if (!$reader.ReadToEnd().Contains('cutoff tail survived.')) { throw 'The cutoff fixture lost its newest safe line.' }
+  } finally { $reader.Dispose() }
+} finally { $cutZip.Dispose() }
+Assert-NoCredentialWindow ($cutoffOutput -join [Environment]::NewLine) $windows
+
+# Make Copy-Item report both a provider error and a failure containing a credential.
+function Copy-Item {
+  param([string]$LiteralPath, [string]$Destination, [switch]$Force)
+  Write-Error -Message ('Synthetic copy warning ' + $probes.stderr) -ErrorAction Continue
+  throw ('Synthetic publication failure ' + $probes.stderr)
+}
+try {
+  $failed = $false
+  $copyMessages = [Collections.Generic.List[string]]::new()
+  try {
+    & $exporter -FixtureRoot $Root -Destination (Join-Path $Root 'copy-failure') *>&1 |
+      ForEach-Object { $copyMessages.Add(($_ | Out-String)) }
+  }
+  catch {
+    $failed = $_.Exception.Message -match 'Synthetic publication failure <redacted>'
+    Assert-NoCredentialWindow ($_ | Out-String) $windows
+  }
+  Assert-NoCredentialWindow ($copyMessages -join [Environment]::NewLine) $windows
+  if (!$failed -or !($copyMessages -match 'Synthetic copy warning <redacted>') -or
+      ($copyMessages -match '^DONE:')) { throw 'The copy failure was not surfaced safely.' }
+} finally { Remove-Item Function:Copy-Item }
+Put (Join-Path $Root 'engine-environment.json') ('{ "bad": "' + $probes.stderr)
+$parserFailed = $false
+try { & $exporter -FixtureRoot $Root -Destination (Join-Path $Root 'parser-failure') *>&1 | Out-Null }
+catch {
+  $parserFailed = $_.Exception.Message -match 'Could not read the engine environment fixture credential source as JSON'
+  Assert-NoCredentialWindow ($_ | Out-String) $windows
+}
+if (!$parserFailed) { throw 'The parser failure was not surfaced safely.' }
 Assert-CleanArchive $published.FullName
 $nestedArchive = [IO.Compression.ZipFile]::OpenRead((Join-Path $expanded 'product\logs\attachment.zip'))
 try {
@@ -265,8 +446,15 @@ $blocked = $false
 try { Assert-CleanArchive $bad }
 catch { $blocked = $_.Exception.Message -like 'Diagnostics privacy check found credential material*' }
 if (!$blocked) { throw 'The final audit missed a planted known value in a wrapped base64 payload.' }
+Put $miss ("horizontally folded: $folded")
+$badFolded = Join-Path $Root 'audit-known-horizontal.zip'
+[IO.Compression.ZipFile]::CreateFromDirectory($probe, $badFolded, 'Optimal', $false)
+$blocked = $false
+try { Assert-CleanArchive $badFolded }
+catch { $blocked = $_.Exception.Message -like 'Diagnostics privacy check found credential material*' }
+if (!$blocked) { throw 'The final audit missed a planted known value folded with spaces and tabs.' }
 Put $miss 'unrecognized pattern only: sk-proj-UnknownSynthetic1234567890'
 $unknown = Join-Path $Root 'audit-pattern-only.zip'
 [IO.Compression.ZipFile]::CreateFromDirectory($probe, $unknown, 'Optimal', $false)
 Assert-CleanArchive $unknown
-Write-Output "Published ZIP passed exact-value, wrapping, thumbnail, pattern repair and must-survive fixtures. Evidence: $Root"
+Write-Output "Published ZIP and console passed credential inventory, folded encodings, cutoff, names, junction, error, thumbnail, and must-survive fixtures. Evidence: $Root"

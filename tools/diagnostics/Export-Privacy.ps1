@@ -8,7 +8,7 @@ $credentialPatterns = @(
   ('(?im)' + $wrappedPrefix + '[a-z0-9_-]{0,15}[ \t]*\r?\n[ \t]+[a-z0-9_-]+(?:[ \t]*\r?\n[ \t]+[a-z0-9_-]+(?=[ \t]*(?:\||\r?$)))*'),
   ('(?im)' + $providerPrefix + '[a-z0-9_-]{16,}(?:[ \t]*\r?\n[ \t]+[a-z0-9_-]+(?=[ \t]*(?:\||\r?$)))*'),
   '(?i)(?<=\bAuthorization:[ \t]*(?:\r?\n[ \t]+)?(?:Basic|Bearer)(?:[ \t]+|\r?\n[ \t]+))[A-Za-z0-9+/_.=-]+',
-  '(?m)(?:iVBORw0KGgo|/9j/|R0lGOD)[A-Za-z0-9+/=]*(?:[ \t]*\r?\n[ \t]*[A-Za-z0-9+/=]{8,})*',
+  '(?m)(?:iVBORw0KGgo|/9j/|R0lGOD)[A-Za-z0-9+/]*(?:(?:[ \t]+|[ \t]*\r?\n[ \t]+)[A-Za-z0-9+/]{8,})*={0,2}',
   '(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])',
   '\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}',
   '(?s)-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY)-----.*?-----END (?:[A-Z0-9 ]*PRIVATE KEY)-----',
@@ -52,6 +52,7 @@ function Test-HighEntropy([string]$value) {
   return $entropy -ge 4.3
 }
 $knownValues = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$inventoryNotes = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 $utf8Strict = [Text.UTF8Encoding]::new($false, $true)
 $byteText = [Text.Encoding]::GetEncoding(28591)
 
@@ -60,10 +61,20 @@ function Test-CredentialPath([string]$path) {
   return $false
 }
 
-function Remember-Credential([string]$value) {
-  if (![string]::IsNullOrWhiteSpace($value) -and $value -ne '<redacted>') {
-    $null = $knownValues.Add($value)
+function Remember-Credential([string]$value, [string]$source) {
+  if ([string]::IsNullOrWhiteSpace($value)) { return }
+  $frequency = @{}
+  foreach ($ch in $value.ToCharArray()) { $frequency[$ch]++ }
+  $entropy = 0.0
+  foreach ($count in $frequency.Values) {
+    $fraction = $count / $value.Length
+    $entropy -= $fraction * [Math]::Log($fraction, 2)
   }
+  if ($value.Length -lt 12 -or $entropy -lt 2.9 -or $value -ceq '<redacted>') {
+    $null = $inventoryNotes.Add("Skipped a short or low-entropy value from $source.")
+    return
+  }
+  $null = $knownValues.Add($value)
 }
 
 function Mask-Known([string]$text) {
@@ -104,6 +115,14 @@ function Repair-Unknown([string]$text, [bool]$opaque = $false) {
     })
   [PeDiagnostics.ExactSecrets]::Mask($text, $hits, $opaque)
 }
+
+function Protect-ExportText([string]$text, [switch]$Opaque) {
+  $masked = if ($Opaque) { $text } else { Redact $text }
+  $safe = Repair-Unknown $masked $Opaque
+  if ($safe -cne $masked) { $null = $privacyRepairs.Add('Privacy check repaired a pattern miss before staging.') }
+  $safe
+}
+$privacyRepairs = [Collections.Generic.HashSet[string]]::new()
 
 function Read-Chunk([IO.Stream]$stream, [byte[]]$bytes, [int]$offset, [int]$count) {
   $total = 0
@@ -164,8 +183,9 @@ function Assert-CleanContent([IO.Stream]$stream, [int]$depth = 0) {
     $read = Read-Chunk $stream $block $carry ($block.Length - $carry)
     $used = $carry + $read
     if (!$used) { break }
-    if ((Test-Known ($byteText.GetString($block, 0, $used))) -or
-        (Test-Known ([Text.Encoding]::UTF8.GetString($block, 0, $used)))) {
+    $singleByte = $byteText.GetString($block, 0, $used)
+    $utf8 = [Text.Encoding]::UTF8.GetString($block, 0, $used)
+    if ((Test-Known $singleByte) -or ($utf8 -cne $singleByte -and (Test-Known $utf8))) {
       throw 'Diagnostics privacy check found credential material in staged content.'
     }
     $even = $used - ($used % 2)

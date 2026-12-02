@@ -29,11 +29,67 @@ $ProgressPreference = 'SilentlyContinue'
 . (Join-Path $PSScriptRoot 'Export-Privacy.ps1')
 . (Join-Path $PSScriptRoot 'Export-KnownSecrets.ps1')
 . (Join-Path $PSScriptRoot 'Export-Sqlite.ps1')
+
+function Protect-ExportName([string]$name) {
+  (Protect-ExportText $name) -replace '<redacted>', '_redacted_'
+}
+function Protect-ExportPath([string]$path) {
+  Join-Path $stage (Protect-ExportName $path.Substring($stage.Length + 1))
+}
+function Get-ConfigShape($node, [string]$key) {
+  if ($null -eq $node) { return @{ type = 'null' } }
+  if ($node -is [string]) {
+    $result = @{ type = 'string'; length = $node.Length }
+    if ($key -in 'defaultMode','approval_policy','sandbox_mode','model_reasoning_effort' -and
+        $node -cin 'default','plan','acceptEdits','dontAsk','bypassPermissions','untrusted','on-request','never',
+          'read-only','workspace-write','danger-full-access','none','low','medium','high','xhigh') { $result.value = $node }
+    return $result
+  }
+  if ($node -is [array]) {
+    $items = foreach ($item in $node) { Get-ConfigShape $item }
+    return @{ type = 'array'; length = $node.Length; items = @($items) }
+  }
+  if ($node -is [pscustomobject]) {
+    $fields = [ordered]@{}
+    foreach ($property in $node.PSObject.Properties) { $fields[$property.Name] = Get-ConfigShape $property.Value $property.Name }
+    return @{ type = 'object'; fields = $fields }
+  }
+  if ($node -is [bool] -or $node -is [ValueType]) {
+    return @{ type = $(if ($node -is [bool]) { 'boolean' } else { 'number' }); value = $node }
+  }
+  @{ type = 'literal' }
+}
+function ConvertTo-ConfigSummary([string]$text, [string]$extension) {
+  if ($extension -eq '.toml') {
+    $rows = foreach ($entry in Get-CodexTomlSettings $text) {
+      $raw = $entry.value.Trim()
+      $shape = switch -Regex ($raw) {
+        '^(true|false)(?:\s*#.*)?$' { Get-ConfigShape ($Matches[1] -ceq 'true'); break }
+        '^([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)(?:\s*#.*)?$' {
+          Get-ConfigShape ([double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture)); break
+        }
+        '^\{' { @{ type = 'table'; length = $raw.Length }; break }
+        '^\[' { @{ type = 'array'; length = $raw.Length }; break }
+        '^["'']' {
+          $value = Get-CodexTomlStrings $raw | Select-Object -First 1
+          if ($null -eq $value) { @{ type = 'string'; length = $raw.Length } } else { Get-ConfigShape ([string]$value) $entry.name }
+          break
+        }
+        default { @{ type = 'literal'; length = $raw.Length } }
+      }
+      @{ table = $entry.table; key = $entry.name; shape = $shape }
+    }
+    return (ConvertTo-Json -InputObject @($rows) -Depth 8)
+  }
+  try { $document = ConvertFrom-Json -InputObject $text -ErrorAction Stop }
+  catch { return '{"status":"Could not parse configuration as JSON."}' }
+  ConvertTo-Json -InputObject (Get-ConfigShape $document) -Depth 80
+}
+
+function Invoke-DiagnosticsExport {
 $started = Get-Date
 $since = $started.AddDays(-$Days)
 $stamp = $started.ToString('yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
-$who = ($env:USERNAME + '-' + $env:COMPUTERNAME) -replace '[^A-Za-z0-9_.-]', '_'
-$name = "pe-diagnostics-$who-$stamp"
 $local = $env:LOCALAPPDATA
 $user = $env:USERPROFILE
 $temp = $env:TEMP
@@ -46,29 +102,32 @@ if ($FixtureRoot) {
   $firmHome = Join-Path $fixture 'firm'
   if (!$Destination) { throw 'Supply an explicit destination for a fixture export.' }
 }
+$product = Join-Path $local 'Positive Energy\Pe.Tools'
+$state = Join-Path $product 'state'
+Import-DiagnosticSecrets $state $user $firmHome $fixture
+$who = (Protect-ExportName ($env:USERNAME + '-' + $env:COMPUTERNAME)) -replace '[^A-Za-z0-9_.-]', '_'
+$name = Protect-ExportName "pe-diagnostics-$who-$stamp"
+$collectionRoots = if ($fixture) { @($fixture) } else { @($local, $user, $firmHome, $temp, $env:APPDATA, $env:ProgramData) }
 # A unique short path leaves room for long Codex session paths, including simultaneous exports.
 $temp = (New-Item -ItemType Directory -Path $temp -Force).FullName
+$zip = Join-Path $temp "ped-$stamp.zip"
 $stage = (New-Item -ItemType Directory -Path (Join-Path $temp "ped-$stamp")).FullName
-$zip = Join-Path $temp "$name.zip"
 try {
 $log = Join-Path $stage '_export-log.txt'
 function Note([string]$text) {
-  $line = '[' + (Get-Date).ToString('HH:mm:ss') + '] ' + (Redact $text)
+  $line = Protect-ExportText ('[' + (Get-Date).ToString('HH:mm:ss') + '] ' + $text)
   Add-Content -LiteralPath $log -Value $line -Encoding UTF8
   Write-Output $line
 }
 
-$product = Join-Path $local 'Positive Energy\Pe.Tools'
-$state = Join-Path $product 'state'
-Import-DiagnosticSecrets $state $user $firmHome $FixtureRoot
 $serviceRoot = Join-Path $state 'service'
 $hostUrl = $null
 $hostHeaders = @{}
 $liveHost = !$FixtureRoot -and [bool](Get-CimInstance Win32_Process -Filter "Name = 'Pe.Host.exe'" |
   Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($product + '\', [StringComparison]::OrdinalIgnoreCase) } |
   Select-Object -First 1)
-$serviceFile = Join-Path $serviceRoot 'host.json'
-if (Test-Path -LiteralPath $serviceFile) {
+$serviceFile = Resolve-DiagnosticPath (Join-Path $serviceRoot 'host.json') $collectionRoots
+if ($serviceFile) {
   $service = try { Get-Content -LiteralPath $serviceFile -Raw | ConvertFrom-Json } catch { $null }
   $port = 0
   if ([int]::TryParse([string]$service.port, [ref]$port) -and $port -ge 1 -and $port -le 65535 -and
@@ -106,10 +165,10 @@ function Copy-PrivateStream([IO.Stream]$inputStream, [IO.Stream]$outputStream, [
             $expanded += $entry.Length
             if ($expanded -gt $MaxBinaryBytes) { throw 'Expanded attachment exceeds the collection limit.' }
             if (Test-CredentialPath $entry.FullName) { continue }
-            if (Test-Known $entry.FullName) { throw 'A diagnostic attachment name contains credential material.' }
+            $safeName = Protect-ExportName $entry.FullName
             $member = $entry.Open()
             try {
-              $safe = $safeZip.CreateEntry($entry.FullName).Open()
+              $safe = $safeZip.CreateEntry($safeName).Open()
               try { Copy-PrivateStream $member $safe ($depth + 1) } finally { $safe.Dispose() }
             } finally { $member.Dispose() }
           }
@@ -119,31 +178,26 @@ function Copy-PrivateStream([IO.Stream]$inputStream, [IO.Stream]$outputStream, [
     }
     $encoding = Get-TextEncoding $bytes ([int][Math]::Min(4096, $buffer.Length))
     if ($encoding) {
-      $masked = Redact ($encoding.GetString($bytes, 0, [int]$buffer.Length).TrimStart([char]0xFEFF))
-      $repaired = Repair-Unknown $masked
-      $safeBytes = [Text.Encoding]::UTF8.GetBytes($repaired)
+      $safeBytes = [Text.Encoding]::UTF8.GetBytes((Protect-ExportText ($encoding.GetString($bytes, 0, [int]$buffer.Length).TrimStart([char]0xFEFF))))
     } else {
       [PeDiagnostics.ExactSecrets]::MaskBytes($bytes, [int]$buffer.Length, [string[]]@($knownValues))
-      $masked = $byteText.GetString($bytes, 0, [int]$buffer.Length)
-      $repaired = Repair-Unknown $masked $true
-      $safeBytes = $byteText.GetBytes($repaired)
+      $safeBytes = $byteText.GetBytes((Protect-ExportText ($byteText.GetString($bytes, 0, [int]$buffer.Length)) -Opaque))
     }
-    if ($repaired -cne $masked) { Note 'Privacy check repaired a pattern miss in an attachment.' }
     $outputStream.Write($safeBytes, 0, $safeBytes.Length)
   } finally { $buffer.Dispose() }
 }
 
-function Copy-One([string]$source, [string]$target, [switch]$FullText, [switch]$HideValues) {
+function Copy-One([string]$source, [string]$target, [switch]$FullText, [switch]$HideValues, [switch]$ConfigSummary) {
   if ((Test-CredentialPath $source) -or (Test-CredentialPath $target)) { return }
-  try { $item = Get-Item -LiteralPath $source -Force -ErrorAction Stop }
-  catch [Management.Automation.ItemNotFoundException] { return }
-  if (Test-Known $target) { throw 'A diagnostic file path contains credential material.' }
+  $safeSource = Resolve-DiagnosticPath $source $collectionRoots
+  if (!$safeSource -or (Test-CredentialPath $safeSource)) { return }
+  $item = Get-Item -LiteralPath $safeSource -Force
+  $target = Protect-ExportPath $target
   if ($item.Name -match '\.(?:sqlite3?|db)-(?:wal|shm|journal)$') { return }
   if ($item.Name -match '\.(?:sqlite3?|db)$') {
     Note (Export-OfflineSqlite $item.FullName ($target + '.jsonl') $liveHost)
     return
   }
-  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { Note 'Skipped a reparse point.'; return }
   $fs = [IO.File]::Open($item.FullName, 'Open', 'Read', 'ReadWrite, Delete')
   try {
     $sample = New-Object byte[] 4096
@@ -157,25 +211,34 @@ function Copy-One([string]$source, [string]$target, [switch]$FullText, [switch]$
     }
     New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
     if ($encoding) {
-      $max = if ($FullText) { $MaxFullTextBytes } else { $MaxFileBytes }
-      $tail = $length -gt $max
-      if ($tail) {
-        $fs.Position = $length - $max
-        if ($encoding.CodePage -in 1200,1201) { $fs.Position += $fs.Position % 2 }
-        $target += '.tail'
-      }
-      $bytes = New-Object byte[] ([int][Math]::Min($max, $length - $fs.Position))
+      $isConfig = $ConfigSummary -or $engineConfigs.Contains($safeSource)
+      $max = if ($FullText -or $isConfig) { $MaxFullTextBytes } else { $MaxFileBytes }
+      $bytes = New-Object byte[] ([int]$length)
       $count = Read-Chunk $fs $bytes 0 $bytes.Length
       $text = $encoding.GetString($bytes, 0, $count).TrimStart([char]0xFEFF)
-      if ($tail) {
-        $newline = $text.IndexOf([char]10)
-        $text = if ($newline -ge 0) { $text.Substring($newline + 1) } else { '' }
-        Note ("Kept the newest text (up to {0:N0} bytes of {1:N0}): {2}" -f $max, $length, $source)
+      if ($isConfig) {
+        $text = ConvertTo-ConfigSummary $text $item.Extension
       }
       if ($HideValues) {
         $text = [regex]::Replace($text, '("value"\s*:\s*")(?:\\.|[^"\\])*(")', '$1<redacted>$2')
       }
-      [IO.File]::WriteAllText($target, (Redact $text))
+      $safeBytes = [Text.Encoding]::UTF8.GetBytes((Protect-ExportText $text))
+      $offset = 0
+      if ($isConfig -and $safeBytes.Length -gt $max) {
+        Note 'A structural configuration summary exceeded the collection limit.'
+        $safeBytes = [Text.Encoding]::UTF8.GetBytes((Protect-ExportText '{"status":"Configuration structure exceeds the collection limit."}'))
+      }
+      if ($safeBytes.Length -gt $max) {
+        $target += '.tail'
+        $offset = [int]($safeBytes.Length - $max)
+        if ($offset -gt 0 -and $safeBytes[$offset - 1] -ne 10) {
+          $newline = [Array]::IndexOf($safeBytes, [byte]10, $offset)
+          $offset = if ($newline -ge 0) { $newline + 1 } else { $safeBytes.Length }
+        }
+        Note ("Kept the newest redacted text (up to {0:N0} bytes): {1}" -f $max, $source)
+      }
+      $out = [IO.File]::Create($target)
+      try { $out.Write($safeBytes, $offset, $safeBytes.Length - $offset) } finally { $out.Dispose() }
     } else {
       $out = [IO.File]::Create($target)
       try { Copy-PrivateStream $fs $out } finally { $out.Dispose() }
@@ -184,17 +247,22 @@ function Copy-One([string]$source, [string]$target, [switch]$FullText, [switch]$
 }
 function Copy-Tree([string]$source, [string]$target, [switch]$Recent, [string]$Filter = '*', [string]$Skip = '', [switch]$FullText) {
   if (Test-CredentialPath $source) { return }; if (-not (Test-Path -LiteralPath $source)) { Note "absent: $source"; return }
-  $root = (Get-Item -LiteralPath $source -Force).FullName.TrimEnd('\')
+  $root = Resolve-DiagnosticPath $source $collectionRoots
+  if (!$root -or (Test-CredentialPath $root)) { return }
   Get-ChildItem -LiteralPath $root -Recurse -File -Force -Filter $Filter |
     Where-Object { (-not $Recent -or $_.LastWriteTime -ge $since) -and (-not $Skip -or $_.FullName.Substring($root.Length) -notmatch $Skip) } |
     ForEach-Object { Copy-One $_.FullName (Join-Path $target $_.FullName.Substring($root.Length).TrimStart('\')) -FullText:$FullText }
 }
 
 function Save-Text([string]$relative, [scriptblock]$produce) {
-  $target = Join-Path $stage $relative
+  $target = Protect-ExportPath (Join-Path $stage $relative)
   New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
-  try { $text = (& $produce | Out-String -Width 400) } catch { $text = "FAILED: $($_.Exception.Message)" }
-  [IO.File]::WriteAllText($target, (Redact $text))
+  try {
+    $text = (& $produce *>&1 | ForEach-Object {
+      if ($_ -is [Management.Automation.ErrorRecord]) { 'FAILED: ' + (Protect-ExportText $_.Exception.Message) } else { $_ }
+    } | Out-String -Width 400)
+  } catch { $text = "FAILED: $($_.Exception.Message)" }
+  [IO.File]::WriteAllText($target, (Protect-ExportText $text))
 }
 
 function Save-Http([string]$route, [string]$file, [int]$timeout = 20) {
@@ -210,9 +278,11 @@ function Save-Http([string]$route, [string]$file, [int]$timeout = 20) {
 
 function Listing([string]$path, [string]$file) {
   Save-Text "listings\$file" {
-    if (Test-Path -LiteralPath $path) {
-      Get-ChildItem -LiteralPath $path -Recurse -Force | Where-Object { !(Test-CredentialPath $_.FullName) } |
-        Select-Object @{n='LastWrite';e={$_.LastWriteTime.ToString('s')}}, @{n='Bytes';e={if ($_.PSIsContainer) {''} else {$_.Length}}}, FullName |
+    $safeSource = Resolve-DiagnosticPath $path $collectionRoots
+    if ($safeSource) {
+      Get-ChildItem -LiteralPath $safeSource -Recurse -Force | Where-Object { !(Test-CredentialPath $_.FullName) } |
+        Select-Object @{n='LastWrite';e={$_.LastWriteTime.ToString('s')}}, @{n='Bytes';e={if ($_.PSIsContainer) {''} else {$_.Length}}},
+          @{n='FullName';e={Protect-ExportText $_.FullName}} |
         Format-Table -AutoSize
     } else { "absent: $path" }
   }
@@ -263,8 +333,8 @@ Copy-Tree (Join-Path $t3 'logs') (Join-Path $stage 'state\t3\logs') -Recent
 foreach ($f in 'settings.json','server-runtime.json','model-manifest.json') {
   Copy-One (Join-Path $t3 $f) (Join-Path $stage "state\t3\$f") -HideValues:($f -eq 'settings.json')
 }
-$db = Join-Path $t3 'statev2.sqlite'
-$sqliteStatus = Export-OfflineSqlite $db (Join-Path $stage 'state\t3\statev2.sqlite.jsonl') $liveHost
+$db = Resolve-DiagnosticPath (Join-Path $t3 'statev2.sqlite') $collectionRoots
+$sqliteStatus = if ($db) { Export-OfflineSqlite $db (Join-Path $stage 'state\t3\statev2.sqlite.jsonl') $liveHost } else { 'Database absent.' }
 Copy-Tree (Join-Path $state 't3-provider-homes') (Join-Path $stage 'state\t3-provider-homes') -Recent -Skip $harnessCaches
 Listing (Join-Path $state 't3') 't3.txt'
 Listing (Join-Path $state 't3-provider-homes') 't3-provider-homes.txt'
@@ -272,8 +342,8 @@ Listing (Join-Path $state 't3-provider-homes') 't3-provider-homes.txt'
 $firmGateway = Join-Path $firmHome 'Settings\agent-inference.json'
 if (Test-Path -LiteralPath $firmGateway) { Copy-One $firmGateway (Join-Path $stage 'firm\agent-inference.json') }
 # What the gateway tells THIS machine: proves the address is reachable from here and what it offers.
-$gateways = @((Join-Path $state 'agent-inference.json'), $firmGateway) | Where-Object { Test-Path -LiteralPath $_ } |
-  ForEach-Object { try { (Get-Content -LiteralPath $_ -Raw | ConvertFrom-Json).gateway } catch { } } |
+$gatewayFiles = @((Join-Path $state 'agent-inference.json'), $firmGateway) | ForEach-Object { Resolve-DiagnosticPath $_ $collectionRoots }
+$gateways = $gatewayFiles | ForEach-Object { try { (Get-Content -LiteralPath $_ -Raw | ConvertFrom-Json).gateway } catch { } } |
   Where-Object { $_ -match '^https?://' } | Select-Object -Unique
 foreach ($g in $gateways | Where-Object { !$FixtureRoot }) {
   Save-Text ("gateway\" + (([uri]$g).Host) + '-models.json') {
@@ -281,13 +351,11 @@ foreach ($g in $gateways | Where-Object { !$FixtureRoot }) {
     catch { "REQUEST FAILED $g/v1/models :: $($_.Exception.Message)" }
   }
 }
-# One line per engine saying which road and credential Pea last applied. Presence only, never a value.
-$codexLane = (Select-String -LiteralPath (Join-Path $state 't3-provider-homes\codex\config.toml') -Pattern '^(model_provider|base_url|env_key|requires_openai_auth)\s*=' -ErrorAction SilentlyContinue | ForEach-Object { $_.Line }) -join '; '
-$claudeLane = (Select-String -LiteralPath (Join-Path $state 't3-provider-homes\claude\pea-settings.json') -Pattern 'ANTHROPIC_(BASE_URL|API_KEY|AUTH_TOKEN)' -ErrorAction SilentlyContinue | ForEach-Object { ($_.Line.Trim() -replace '(?i)("ANTHROPIC_(API_KEY|AUTH_TOKEN)"\s*:\s*")[^"]+', '$1<set>') }) -join ' '
-if (-not $claudeLane) { $claudeLane = 'direct to Anthropic; no route or key line in pea-settings.json, so the key (if any) comes from the engine process environment' }
+# Describe setup without publishing raw configuration values.
 $present = { param($p) if (Test-Path -LiteralPath $p) { 'present' } else { 'absent' } }
 $instances = try {
-  ((Get-Content -LiteralPath (Join-Path $state 't3\userdata\settings.json') -Raw -ErrorAction Stop | ConvertFrom-Json).providerInstances.PSObject.Properties |
+  $engineSettings = Resolve-DiagnosticPath (Join-Path $state 't3\userdata\settings.json') $collectionRoots
+  ((Get-Content -LiteralPath $engineSettings -Raw -ErrorAction Stop | ConvertFrom-Json).providerInstances.PSObject.Properties |
     ForEach-Object { '{0} ({1}, {2})' -f $_.Name, $_.Value.driver, $(if ($_.Value.enabled) { 'on' } else { 'off' }) }) -join ', '
 } catch { '(settings.json unreadable)' }
 $found = foreach ($exe in 'codex', 'claude', 'git', 'gh', 'node') {
@@ -295,10 +363,7 @@ $found = foreach ($exe in 'codex', 'claude', 'git', 'gh', 'node') {
   '{0}: {1}' -f $exe, $(if ($hit.Count) { $hit -join ' | ' } else { 'NOT FOUND on this PATH' })
 }
 $lanes = @(
-  "- Codex: $codexLane",
-  "- Claude: $claudeLane",
-  ('- Gateway override: ' + $(try { $g0 = (Get-Content -LiteralPath (Join-Path $state 'agent-inference.json') -Raw -ErrorAction Stop | ConvertFrom-Json).gateway; if ($g0) { $g0 } else { '(empty: follows the firm file)' } } catch { '(no file)' })),
-  ('- Firm gateway file: ' + $(try { (Get-Content -LiteralPath $firmGateway -Raw -ErrorAction Stop | ConvertFrom-Json).gateway } catch { '(none)' })),
+  "- Codex and Claude configuration shapes: see user/ and state/t3-provider-homes/.",
   "- Engine instances: $instances",
   ('- Codex sign-in file: ' + (& $present (Join-Path $state 't3-provider-homes\codex\auth.json')) + '; Claude sign-in file: ' + (& $present (Join-Path $state 't3-provider-homes\claude\.credentials.json')) + '; firm keys file: ' + (& $present (Join-Path $firmHome 'keys.json'))),
   '- Programs on the PATH this export ran with (the engine may see a different PATH):'
@@ -312,10 +377,10 @@ $updateReceipts = Join-Path $local 'Pe.Revit.Sdk\sessions\receipts\_update'
 Copy-Tree $updateReceipts (Join-Path $stage 'update-receipts\dir') -Recent -Skip '\.msi\.log$'
 Copy-Tree $updateReceipts (Join-Path $stage 'installer\update') -Recent -Filter '*.msi.log' -FullText
 
-# The user's own harness configs (MCP servers matter for Codex), redacted.
-Copy-One (Join-Path $user '.codex\config.toml') (Join-Path $stage 'user\codex-config.toml')
-Copy-One (Join-Path $user '.claude\settings.json') (Join-Path $stage 'user\claude-settings.json')
-Copy-One (Join-Path $user '.claude.json') (Join-Path $stage 'user\claude.json')
+# The user's own harness configuration is represented by its structure.
+Copy-One (Join-Path $user '.codex\config.toml') (Join-Path $stage 'user\codex-config.summary.json') -ConfigSummary
+Copy-One (Join-Path $user '.claude\settings.json') (Join-Path $stage 'user\claude-settings.json') -ConfigSummary
+Copy-One (Join-Path $user '.claude.json') (Join-Path $stage 'user\claude.json') -ConfigSummary
 
 if (!$FixtureRoot) {
 # --- 3. Installer evidence ---------------------------------------------------------------------
@@ -329,7 +394,9 @@ Save-Text 'installer\uninstall-entries.txt' {
   'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' |
     ForEach-Object { Get-ItemProperty $_ -ErrorAction SilentlyContinue } |
     Where-Object { $_.DisplayName -match '(?i)pe\.tools|positive energy|visual c\+\+|\.net|revit|google drive' } |
-    Select-Object DisplayName, DisplayVersion, Publisher, InstallDate, InstallLocation | Sort-Object DisplayName | Format-Table -AutoSize
+    Select-Object @{n='DisplayName';e={Protect-ExportText $_.DisplayName}}, DisplayVersion,
+      @{n='Publisher';e={Protect-ExportText $_.Publisher}}, InstallDate,
+      @{n='InstallLocation';e={Protect-ExportText $_.InstallLocation}} | Sort-Object DisplayName | Format-Table -AutoSize
 }
 Save-Text 'installer\pending-reboot.txt' {
   'RebootPending: ' + (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending')
@@ -359,15 +426,16 @@ Save-Text 'machine\os.txt' {
   'Culture ' + (Get-Culture).Name + ' / UI ' + (Get-UICulture).Name
 }
 Save-Text 'machine\drives.txt' {
-  Get-PSDrive -PSProvider FileSystem | Select-Object Name, Root, Used, Free, DisplayRoot | Format-Table -AutoSize
-  Get-ChildItem 'G:\Shared drives' -Directory -ErrorAction SilentlyContinue | Select-Object Name
-  Get-Process GoogleDriveFS -ErrorAction SilentlyContinue | Select-Object Id, Path, StartTime
+  Get-PSDrive -PSProvider FileSystem | Select-Object Name, @{n='Root';e={Protect-ExportText $_.Root}}, Used, Free,
+    @{n='DisplayRoot';e={Protect-ExportText $_.DisplayRoot}} | Format-Table -AutoSize
+  Get-ChildItem 'G:\Shared drives' -Directory -ErrorAction SilentlyContinue | ForEach-Object { Protect-ExportText $_.Name }
+  Get-Process GoogleDriveFS -ErrorAction SilentlyContinue | Select-Object Id, @{n='Path';e={Protect-ExportText $_.Path}}, StartTime
 }
 Save-Text 'machine\processes.txt' {
   Get-CimInstance Win32_Process |
     Where-Object { $_.Name -match '(?i)^(pe\.|pea|t3|revit|msiexec|pe-revit|codex|claude|node|dotnet|powershell|pwsh|cmd|conhost|googledrive)' } |
-    Select-Object ProcessId, ParentProcessId, Name, CreationDate, ExecutablePath,
-      @{ Name = 'CommandLine'; Expression = { Redact $_.CommandLine } } | Format-List
+    Select-Object ProcessId, ParentProcessId, Name, CreationDate, @{n='ExecutablePath';e={Protect-ExportText $_.ExecutablePath}},
+      @{ Name = 'CommandLine'; Expression = { Protect-ExportText $_.CommandLine } } | Format-List
 }
 Save-Text 'machine\dotnet.txt' { & dotnet --list-runtimes 2>&1; & dotnet --list-sdks 2>&1 }
 Save-Text 'machine\environment.txt' {
@@ -384,26 +452,13 @@ Save-Text 'machine\network.txt' {
 Save-Text 'machine\eventlog-application.txt' {
   Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $since } -ErrorAction SilentlyContinue |
     Where-Object { $_.ProviderName -match '(?i)MsiInstaller|Application Error|\.NET Runtime|Windows Error Reporting|Application Hang|SideBySide' -or $_.Message -match '(?i)Pe\.Host|pea\.exe|Pe\.Tools|Revit|pe-revit' } |
-    Select-Object -First 400 TimeCreated, ProviderName, Id, LevelDisplayName, Message | Format-List
+    Select-Object -First 400 TimeCreated, ProviderName, Id, LevelDisplayName, @{n='Message';e={Protect-ExportText $_.Message}} | Format-List
 }
 Listing (Join-Path $local 'CrashDumps') 'crashdumps.txt'
 
 }
 # --- 6. Package and publish ---------------------------------------------------------------------
-foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File) {
-  $stream = [IO.File]::OpenRead($file.FullName)
-  try {
-    $sample = New-Object byte[] 4096
-    $encoding = Get-TextEncoding $sample (Read-Chunk $stream $sample 0 $sample.Length)
-  } finally { $stream.Dispose() }
-  if (!$encoding -or $file.Length -gt $MaxFullTextBytes) { continue }
-  $original = $encoding.GetString([IO.File]::ReadAllBytes($file.FullName)).TrimStart([char]0xFEFF)
-  $repaired = Repair-Unknown $original
-  if ($repaired -cne $original) {
-    [IO.File]::WriteAllText($file.FullName, $repaired)
-    if ($file.FullName -ne $log) { Note 'Privacy check repaired a pattern miss in staged text.' }
-  }
-}
+foreach ($message in @($inventoryNotes) + @($privacyRepairs)) { Note $message }
 Note ("collected in {0:N0}s" -f ((Get-Date) - $started).TotalSeconds)
 $summary = @(
   "# Pe.Tools diagnostics: $who", '',
@@ -418,11 +473,13 @@ $summary = @(
   "- Known credential values are masked and checked before publication. Detection of unknown secrets is best-effort.",
   '', '## Export log', '', (Get-Content -LiteralPath $log -Raw)
 ) -join "`r`n"
-[IO.File]::WriteAllText((Join-Path $stage 'SUMMARY.md'), (Repair-Unknown (Redact $summary)))
+$summary = Protect-ExportText $summary
+[IO.File]::WriteAllText((Join-Path $stage 'SUMMARY.md'), $summary)
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, 'Optimal', $false)
 Assert-CleanArchive $zip
+if ((Test-Known "$name.zip") -or (Test-Known "$name.SUMMARY.md")) { throw 'A publication name failed the diagnostic privacy audit.' }
 $zipBytes = (Get-Item -LiteralPath $zip).Length
 
 if (-not $Destination) {
@@ -436,11 +493,33 @@ if (-not $Destination) {
 New-Item -ItemType Directory -Force -Path $Destination | Out-Null
 Copy-Item -LiteralPath $zip -Destination (Join-Path $Destination "$name.zip") -Force
 Copy-Item -LiteralPath (Join-Path $stage 'SUMMARY.md') -Destination (Join-Path $Destination "$name.SUMMARY.md") -Force
-Write-Output (Redact ("DONE: {0} ({1:N1} MB) -> {2}" -f "$name.zip", ($zipBytes / 1MB), $Destination))
+Write-Output ("DONE: {0} ({1:N1} MB) -> {2}" -f "$name.zip", ($zipBytes / 1MB), $Destination)
 } finally {
-  # A refused archive may contain unredacted material in staging. Remove only this export's paths.
+  # Remove only this export's paths.
   if ([IO.Path]::GetDirectoryName($stage) -eq $temp -and [IO.Path]::GetFileName($stage) -eq "ped-$stamp") {
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
   }
   Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+}
+}
+
+# Never let PowerShell print an ErrorRecord's invocation text or raw exception past this boundary.
+function Protect-ExportOutput([string]$text) {
+  try {
+    $safe = Protect-ExportText $text
+    if (!(Test-Known $safe)) { return $safe }
+  } catch { }
+  'A diagnostic message was withheld by the privacy check.'
+}
+try {
+  Invoke-DiagnosticsExport *>&1 | ForEach-Object {
+    if ($_ -is [Management.Automation.ErrorRecord]) {
+      Write-Error -Message (Protect-ExportOutput $_.Exception.Message) -ErrorAction Continue
+    } else {
+      Protect-ExportOutput ([string]$_)
+    }
+  }
+} catch {
+  $message = Protect-ExportOutput $_.Exception.Message
+  throw "Diagnostics export failed. $message"
 }
