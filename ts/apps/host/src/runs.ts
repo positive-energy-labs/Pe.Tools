@@ -1,6 +1,7 @@
 import {
   attention,
   invocationOutcome,
+  replyPreview,
   routeAddress,
   scriptHoldResultSchema,
   type ActionReceipt,
@@ -88,16 +89,17 @@ function threadRow(
   };
 }
 
-/** The words of one run's reply: what Pea said in it, or null. */
+/** The opening of one run's reply (`replyPreview`): what Pea said in it, or null. */
 const replyText = (view: SessionView, turn: string) =>
-  view.items
-    .flatMap((item) => (item.kind === "assistant" && item.run.turn === turn ? [item.text] : []))
-    .join("\n")
-    .trim() || null;
+  replyPreview(
+    view.items
+      .flatMap((item) => (item.kind === "assistant" && item.run.turn === turn ? [item.text] : []))
+      .join("\n"),
+  ) || null;
 
 /**
- * Each chat's completed replies as the host can see them now, for its unread set (`replies.ts`).
- * A chat whose view the host has not read is left out, so it keeps what it had.
+ * Each chat's runs as the host can see them now, for its unread set (`replies.ts`). A chat whose
+ * view the host has not read is left out, so it keeps what it had.
  */
 export function chatReplies(
   threads: readonly SessionRow[],
@@ -109,19 +111,16 @@ export function chatReplies(
     return [
       {
         threadId: session.ref,
-        what: session.title,
+        what: session.title.slice(0, 300),
         url: routeAddress("chat").link({}, { thread: session.ref }),
-        runs: view.runs.flatMap(({ ref, phase, endedAt }) =>
-          phase === "completed" && endedAt
-            ? [
-                {
-                  id: ref.turn,
-                  at: DateTime.toEpochMillis(endedAt),
-                  says: replyText(view, ref.turn),
-                },
-              ]
-            : [],
-        ),
+        runs: view.runs.map(({ ref, ordinal, phase, endedAt }) => ({
+          id: ref.turn,
+          ordinal,
+          reply:
+            phase === "completed" && endedAt
+              ? { at: DateTime.toEpochMillis(endedAt), says: replyText(view, ref.turn) }
+              : null,
+        })),
       },
     ];
   });

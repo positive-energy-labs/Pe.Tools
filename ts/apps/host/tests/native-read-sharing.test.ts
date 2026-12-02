@@ -87,7 +87,6 @@ for (const stale of s3Cases)
           lineage: {},
           selected: null,
           replies: {},
-          since: 0,
           seen: {},
         },
         persist: () => {},

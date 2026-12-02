@@ -348,23 +348,25 @@ const project = (shell: ReturnType<typeof openShellState>, chats?: ChatReplyView
     rows: [row],
     ...(chats ? { chats } : {}),
   });
-/** Chat t with these completed runs, at times after this machine began keeping replies. */
-const chat = (start: number, ...runs: [id: string, after: number][]): ChatReplyView[] => [
-  {
-    threadId: "t",
-    what: "Size the risers",
-    url: "/chat?thread=t",
-    runs: runs.map(([id, after]) => ({ id, at: start + after, says: `${id} done` })),
-  },
+type Run = ChatReplyView["runs"][number];
+const done = (id: string, ordinal: number, at = 100): Run => ({
+  id,
+  ordinal,
+  reply: { at, says: `${id} done` },
+});
+const going = (id: string, ordinal: number): Run => ({ id, ordinal, reply: null });
+/** Chat t as the engine holds it. A chat met with no runs complete takes every later reply. */
+const chat = (...runs: Run[]): ChatReplyView[] => [
+  { threadId: "t", what: "Size the risers", url: "/chat?thread=t", runs },
 ];
 const unread = (shell: ReturnType<typeof openShellState>) =>
   (shell.read().Runs.outcome as { value: { replies: { run: string }[] } }).value.replies.map(
     ({ run }) => run,
   );
-const since = (root: ReturnType<typeof machine>) => {
+const saved = (root: ReturnType<typeof machine>) => {
   const stored = read(noticesKind.in(root));
   if (stored.kind !== "ok") throw Error(`notices file is ${stored.kind}`);
-  return stored.value.since;
+  return Object.keys(stored.value.replies.t?.unread ?? {});
 };
 
 test("a row's read revision persists apart from the saved tabs", () => {
@@ -387,15 +389,14 @@ test("a row's read revision persists apart from the saved tabs", () => {
 
 // Required: run A's completion delayed past run B's. Both are unread; reading B leaves A.
 test("a run whose completion arrives after a later run's still joins the unread set", () => {
-  const root = machine();
-  const shell = openShellState(root);
-  const start = since(root);
-  project(shell, chat(start, ["b", 200]));
+  const shell = openShellState(machine());
+  project(shell, chat());
+  project(shell, chat(going("a", 1), done("b", 2, 200)));
   expect(unread(shell)).toEqual(["b"]);
   expect(shell.act({ kind: "read-replies", reads: {}, thread: "t", runs: ["b"] }).kind).toBe(
     "committed",
   );
-  project(shell, chat(start, ["a", 100], ["b", 200]));
+  project(shell, chat(done("a", 1, 300), done("b", 2, 200)));
   expect(unread(shell)).toEqual(["a"]);
   expect(shell.read().Runs.outcome).toMatchObject({
     value: { replies: [{ threadId: "t", run: "a", what: "Size the risers", says: "a done" }] },
@@ -407,7 +408,8 @@ test("a run whose completion arrives after a later run's still joins the unread 
 test("an unread reply survives a host restart and projections that omit its chat", () => {
   const root = machine();
   const first = openShellState(root);
-  project(first, chat(since(root), ["a", 100]));
+  project(first, chat());
+  project(first, chat(done("a", 1)));
   const restarted = openShellState(root);
   expect(unread(restarted)).toEqual(["a"]);
   project(restarted);
@@ -418,7 +420,8 @@ test("an unread reply survives a host restart and projections that omit its chat
 test("reading replies removes exactly the named runs, and only once", () => {
   const root = machine();
   const shell = openShellState(root);
-  project(shell, chat(since(root), ["a", 100], ["b", 200], ["c", 300]));
+  project(shell, chat());
+  project(shell, chat(done("a", 1), done("b", 2), done("c", 3)));
   const read = (runs: string[]) =>
     shell.act({ kind: "read-replies", reads: {}, thread: "t", runs });
   expect(read(["a", "c"]).kind).toBe("committed");
@@ -429,9 +432,50 @@ test("reading replies removes exactly the named runs, and only once", () => {
   expect(unread(openShellState(root))).toEqual(["b"]);
 });
 
-test("replies that completed before this machine kept them never join", () => {
+// Review (31aa3915): the first sight excluded every run by the clock, so a run in flight when the
+// host first started never became unread. Only runs already complete at first sight are history.
+test("a chat's history stays read at first sight, and a run then in flight joins after a restart", () => {
+  const root = machine();
+  project(openShellState(root), chat(done("old", 1), going("new", 2)));
+  const restarted = openShellState(root);
+  expect(unread(restarted)).toEqual([]);
+  project(restarted, chat(done("old", 1), done("new", 2)));
+  expect(unread(restarted)).toEqual(["new"]);
+});
+
+// Review (31aa3915): a rolled-back run stayed unread with nothing left to open.
+test("a run the engine no longer holds leaves the unread set, on disk too", () => {
   const root = machine();
   const shell = openShellState(root);
-  project(shell, chat(since(root), ["old", 0], ["new", 1]));
-  expect(unread(shell)).toEqual(["new"]);
+  project(shell, chat());
+  project(shell, chat(done("a", 1), done("b", 2)));
+  expect(saved(root)).toEqual(["a", "b"]);
+  project(shell, chat(done("a", 1)));
+  expect(unread(shell)).toEqual(["a"]);
+  expect(saved(root)).toEqual(["a"]);
+});
+
+// Review (31aa3915): a failed write of the read state threw out of the register timer and the host
+// exited. The state is kept in memory, warned once, and saved once the file can be written.
+test("an unwritable notices file keeps replies in memory and saves them once writable", () => {
+  const root = machine();
+  const shell = openShellState(root);
+  project(shell, chat());
+  const file = noticesKind.in(root).path;
+  const locked = process.platform === "win32" ? [file] : [file, root.state];
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  for (const path of locked) chmodSync(path, path === file ? 0o444 : 0o555);
+  try {
+    expect(() => project(shell, chat(done("a", 1)))).not.toThrow();
+    expect(() => project(shell, chat(done("a", 1), done("b", 2)))).not.toThrow();
+    expect(unread(shell)).toEqual(["a", "b"]);
+    expect(saved(root)).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+  } finally {
+    for (const path of locked) chmodSync(path, path === file ? 0o644 : 0o755);
+    warn.mockRestore();
+  }
+  expect(unread(shell)).toEqual(["a", "b"]);
+  expect(saved(root)).toEqual(["a", "b"]);
+  expect(unread(openShellState(root))).toEqual(["a", "b"]);
 });

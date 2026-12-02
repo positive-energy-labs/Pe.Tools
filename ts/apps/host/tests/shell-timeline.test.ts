@@ -276,8 +276,10 @@ it("refreshes both subscribers through the read door and replays to a new subscr
 
 describe("the Pea lane", () => {
   const thread = "thread-a";
+  let ordinal = 0;
   const run = (turn: string, phase: string, startedAt?: string, endedAt?: string) => ({
     ref: { thread, turn },
+    ordinal: ++ordinal,
     phase,
     ...(startedAt ? { startedAt } : {}),
     ...(endedAt ? { endedAt } : {}),

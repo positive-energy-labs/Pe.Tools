@@ -81,8 +81,8 @@ const chat = (started: SessionLane, extra: Partial<SessionView> = {}): SessionVi
   lineage: { root: ref },
   model: { model: fixture.model, lane: started },
   runs: [
-    { ref: run("t1"), phase: "completed" },
-    { ref: run("t2"), phase: "completed" },
+    { ref: run("t1"), ordinal: 1, phase: "completed" },
+    { ref: run("t2"), ordinal: 2, phase: "completed" },
   ],
   delivery: { busy: false },
   items: DUCTS,
@@ -137,8 +137,8 @@ export const GUIDANCE_CASES = {
     lanes: { lanes: [broke, way("codex-sub", "codex", "subscription", works)] },
     session: chat(live(broke), {
       runs: [
-        { ref: run("t1"), phase: "completed" },
-        { ref: run("t2"), phase: "failed" },
+        { ref: run("t1"), ordinal: 3, phase: "completed" },
+        { ref: run("t2"), ordinal: 4, phase: "failed" },
       ],
       items: [
         ...DUCTS,

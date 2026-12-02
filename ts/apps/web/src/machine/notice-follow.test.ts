@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vite-plus/test";
 import type { RegisterRow } from "@pe/agent-contracts";
 import type { ChatReplyView } from "../../../host/src/replies.ts";
-import { noticeRegister } from "./notice-register.test-support";
+import { chatView, noticeRegister, run } from "./notice-register.test-support";
 import { followNotices, type Due } from "./notice-follow";
 
 let shell: ReturnType<typeof noticeRegister>;
@@ -31,12 +31,8 @@ const row: RegisterRow = {
   basis: null,
   target: null,
 };
-const chat = (runs: ChatReplyView["runs"]): ChatReplyView => ({
-  threadId: "chat",
-  what: "Size the risers",
-  url: "/chat?thread=chat",
-  runs,
-});
+const chat = (runs: ChatReplyView["runs"]) =>
+  chatView("chat", runs, "Size the risers", "/chat?thread=chat");
 const ids = (spy: { mock: { calls: [Due][] } }) => spy.mock.calls.map(([due]) => due.notice.id);
 const unread = () =>
   (shell.read().Runs.outcome as { value: { replies: { run: string }[] } }).value.replies.map(
@@ -72,18 +68,9 @@ test("a run whose completion arrives after a later run's is still unread and sti
   const shown = vi.fn<(due: Due) => void>();
   const stop = followNotices("tray", shown);
   try {
-    shell.publish([], true, [], [chat([{ id: "b", at: 200, says: "B done" }])]);
-    shell.publish(
-      [],
-      true,
-      [],
-      [
-        chat([
-          { id: "a", at: 100, says: "A done" },
-          { id: "b", at: 200, says: "B done" },
-        ]),
-      ],
-    );
+    shell.publish([], true, [], [chat([run("a", 1), run("b", 2)])]);
+    shell.publish([], true, [], [chat([run("a", 1), run("b", 2, 200, "B done")])]);
+    shell.publish([], true, [], [chat([run("a", 1, 100, "A done"), run("b", 2, 200, "B done")])]);
     expect(ids(shown)).toEqual(["thread:chat#b", "thread:chat#a"]);
     expect(unread()).toEqual(["a", "b"]);
   } finally {
@@ -98,18 +85,10 @@ test("two surfaces see the same unread set, and a card reads only its own run", 
   const tray = vi.fn<(due: Due) => void>();
   const panel = vi.fn<(due: Due) => void>();
   const stops = [followNotices("tray", tray), followNotices("tray", panel)];
+  const both = chat([run("a", 1, 100, "A done"), run("b", 2, 200, "B done")]);
   try {
-    shell.publish(
-      [],
-      true,
-      [],
-      [
-        chat([
-          { id: "a", at: 100, says: "A done" },
-          { id: "b", at: 200, says: "B done" },
-        ]),
-      ],
-    );
+    shell.publish([], true, [], [chat([])]);
+    shell.publish([], true, [], [both]);
     expect(ids(tray)).toEqual(["thread:chat#a", "thread:chat#b"]);
     expect(ids(panel)).toEqual(ids(tray));
     expect(tray.mock.calls[1]![0].notice).toEqual({
@@ -123,10 +102,31 @@ test("two surfaces see the same unread set, and a card reads only its own run", 
     await tray.mock.calls[1]![0].see();
     expect(unread()).toEqual(["a"]);
     // Republishing the read run neither restores it nor pops it again.
-    shell.publish([], true, [], [chat([{ id: "b", at: 200, says: "B done" }])]);
+    shell.publish([], true, [], [both]);
     expect(unread()).toEqual(["a"]);
     expect(tray).toHaveBeenCalledTimes(2);
   } finally {
     stops.forEach((stop) => stop());
+  }
+});
+
+// Review (31aa3915): a memory of 2,000 entries forgot the oldest of a longer list on every update
+// and popped them again. The memory is now exactly the current list.
+test("a list longer than any fixed memory, read again and again, pops each entry once", () => {
+  shell = noticeRegister();
+  const shown = vi.fn<(due: Due) => void>();
+  const stop = followNotices("tray", shown);
+  const rows = Array.from({ length: 2_001 }, (_, i) => ({ ...row, key: `action:${i}` }));
+  try {
+    shell.publish(rows, true);
+    expect(shown).toHaveBeenCalledTimes(2_001);
+    for (let i = 0; i < 5; i++) shell.publish([...rows].reverse(), true);
+    expect(shown).toHaveBeenCalledTimes(2_001);
+    // An entry that leaves the list is forgotten; when it comes back it is new again.
+    shell.publish(rows.slice(1), true);
+    shell.publish(rows, true);
+    expect(ids(shown).filter((id) => id === "action:0")).toHaveLength(2);
+  } finally {
+    stop();
   }
 });

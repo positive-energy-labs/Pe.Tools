@@ -5,7 +5,7 @@ import { shellActSchema } from "@pe/agent-contracts";
 import { createMemoryHistory } from "@tanstack/react-router";
 
 import { OsNotices, setOsNotices, useThreadPresence } from "./os-notices";
-import { noticeRegister } from "./notice-register.test-support";
+import { chatView, noticeRegister, run } from "./notice-register.test-support";
 
 let register: ReturnType<typeof noticeRegister>;
 vi.mock("#/host/resource-stream", async (actual) => ({
@@ -15,6 +15,8 @@ vi.mock("#/host/resource-stream", async (actual) => ({
 }));
 beforeEach(() => {
   register = noticeRegister();
+  // The host meets chat t1 before any of its runs completes.
+  register.publish([], false, [], [chatView("t1", [])]);
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
 });
 afterEach(() => {
@@ -106,12 +108,10 @@ const reply = (tray: boolean, looking: string[], ...runs: string[]) =>
   act(
     async () =>
       void register.publish([], tray, looking, [
-        {
-          threadId: "t1",
-          what: "Pipes",
-          url: "/pea?thread=t1",
-          runs: runs.map((id, at) => ({ id, at: at + 1, says: `${id} finished.` })),
-        },
+        chatView(
+          "t1",
+          runs.map((id, at) => run(id, at + 1, at + 1)),
+        ),
       ]),
   );
 
@@ -216,12 +216,9 @@ test("a second notification click retires the first before either read finishes"
   render(<OsNotices history={history} />);
   const path = window.location.pathname + window.location.search;
   window.history.replaceState(null, "", path);
-  const chat = (threadId: string, hash: string) => ({
-    threadId,
-    what: "Pipes",
-    url: path + hash,
-    runs: [{ id: "r1", at: 1, says: "Finished." }],
-  });
+  const chat = (threadId: string, hash: string, runs = [run("r1", 1, 1, "Finished.")]) =>
+    chatView(threadId, runs, "Pipes", path + hash);
+  register.publish([], false, [], [chat("t1", "#old", []), chat("t2", "#new", [])]);
   await act(
     async () => void register.publish([], false, [], [chat("t1", "#old"), chat("t2", "#new")]),
   );

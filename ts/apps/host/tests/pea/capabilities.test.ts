@@ -1441,7 +1441,6 @@ test("route:duct-systems.set opens and patches a Place without a mounted view", 
       selected: null,
       seen: {},
       replies: {},
-      since: 0,
     },
     persist: () => {},
   });

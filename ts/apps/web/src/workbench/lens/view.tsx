@@ -9,7 +9,6 @@ import { toTurns } from "./moments";
 import { TurnPeek } from "./peek";
 import { useLensModel } from "./model";
 import {
-  isActiveRun,
   sessionLaneEngine,
   type SessionItemsPage,
   type SessionView,
@@ -79,8 +78,9 @@ export function Lens({
     awayFromTail,
   } = useLensModel(displayed);
   const laneRef = useRef<HTMLDivElement>(null);
-  const last = session?.runs.at(-1);
-  const finished = last && !isActiveRun(last.phase) && last.phase !== "queued" ? last : undefined;
+  // The run whose items the transcript drew last: never taken from run metadata, so a run with
+  // nothing drawn yet is never read.
+  const tail = displayed.findLast(({ turnId }) => turnId)?.turnId;
   const runEnd = useAcknowledgeShown(session?.ref);
   const turns = toTurns(moments);
   return (
@@ -129,8 +129,8 @@ export function Lens({
             />
           </ProseSurfaceOf>
           {said}
-          {/* After the last thing the transcript rendered: in view, the latest finished run is read. */}
-          <div ref={runEnd} data-run-end={finished?.ref.turn} aria-hidden className="h-px" />
+          {/* After the last thing the transcript rendered: in view, the run drawn last is read. */}
+          <div ref={runEnd} data-run-end={tail} aria-hidden className="h-px" />
         </div>
       </div>
       {/* The lane: outside the scroller, so only the transcript scrolls. It spans the chat's

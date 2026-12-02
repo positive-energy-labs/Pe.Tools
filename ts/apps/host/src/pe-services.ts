@@ -295,11 +295,20 @@ function* hostPeRoutes(
     if (census) committedMachine = census;
   }
 
+  let registerFailing = false;
   function changed() {
     if (!following) return;
     timer ??= setTimeout(() => {
       timer = undefined;
-      commitRegister();
+      // A Register that cannot commit this time keeps what it shows and tries again on the next
+      // change; it never takes the host down.
+      try {
+        commitRegister();
+        registerFailing = false;
+      } catch (error) {
+        if (!registerFailing) console.warn("Register: could not commit", error);
+        registerFailing = true;
+      }
     }, 50);
   }
 

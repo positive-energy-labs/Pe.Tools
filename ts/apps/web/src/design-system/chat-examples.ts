@@ -86,6 +86,7 @@ const view = (items: Item[], running = false): SessionView => ({
   runs: [
     {
       ref: run,
+      ordinal: 1,
       phase: running ? "running" : "completed",
       startedAt: DateTime.makeUnsafe(at(30)),
     },

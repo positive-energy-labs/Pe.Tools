@@ -15,6 +15,8 @@ import {
   routeAddress,
 } from "@pe/agent-contracts";
 import { buildRuns, chatReplies, type NoticeSources } from "../src/runs.ts";
+import { createShellState } from "../src/shell-state.ts";
+import { READING_MAX_FRAME_BYTES } from "../../../packages/agent-contracts/src/reading.ts";
 import { Effect, Schema } from "effect";
 import { gatewayExecutor } from "../src/gateway-actions.ts";
 import { detachedBridge, testJournal } from "./effect-test.ts";
@@ -51,6 +53,7 @@ const view = (row: SessionRow, reason?: string, reply?: string) => {
     runs: [
       {
         ref: run,
+        ordinal: 1,
         phase: row.phase,
         ...(reason ? { reason } : {}),
         ...(row.phase === "running" ? {} : { endedAt: at }),
@@ -261,15 +264,16 @@ test("every source speaks in its own words, grouped waits, working, interrupted,
     // Its notice is the chat's unread reply below, so the row itself never pops.
     delivery: "quiet",
   });
-  // Only a completed run is a reply; a chat the host has no view of is left out, keeping its own.
+  // Only a completed run carries a reply; a chat the host has no view of is left out, keeping its own.
+  const ended = { id: "u1", ordinal: 1, reply: null };
   expect(chatReplies(threads, views)).toEqual([
-    { threadId: "cut", what: "thread cut", url: "/pea?thread=cut", runs: [] },
-    { threadId: "died", what: "thread died", url: "/pea?thread=died", runs: [] },
+    { threadId: "cut", what: "thread cut", url: "/pea?thread=cut", runs: [ended] },
+    { threadId: "died", what: "thread died", url: "/pea?thread=died", runs: [ended] },
     {
       threadId: "done",
       what: "thread done",
       url: "/pea?thread=done",
-      runs: [{ id: "u1", at: Date.parse(at), says: "Resized 41 of 43." }],
+      runs: [{ ...ended, reply: { at: Date.parse(at), says: "Resized 41 of 43." } }],
     },
   ]);
   expect(by["action:a1"]).toMatchObject({ group: "failed", revision: 3, where: "Pea" });
@@ -277,6 +281,34 @@ test("every source speaks in its own words, grouped waits, working, interrupted,
   expect(by["action:a3"]).toBeUndefined();
   // Every row is the contract's.
   registerRowSchema.array().parse(rows);
+});
+
+// Review (31aa3915): each unread reply carried its whole text, so 120 long replies outgrew one
+// reading frame. A reply now carries a bounded opening, cut on a word.
+test("a large unread set carries bounded previews and stays well inside one reading frame", () => {
+  const text = "Resized the riser and rechecked every branch. ".repeat(400).slice(0, 18_000);
+  const threads = Array.from({ length: 120 }, (_, i) => thread(`t${i}`, "completed"));
+  const views = new Map(threads.map((row) => [row.ref, view(row, undefined, text)] as const));
+  const chats = chatReplies(threads, views);
+  const shell = createShellState({
+    incarnation: 1,
+    initial: { places: { places: [] }, seen: {}, replies: {}, selected: null, lineage: {} },
+    persist() {},
+  });
+  const project = (seen: typeof chats) =>
+    shell.project({ rows: [], directory: [], delivery: { tray: false, looking: [] }, chats: seen });
+  project(chats.map((chat) => ({ ...chat, runs: [] })));
+  project(chats);
+  const reading = shell.read().Runs;
+  const replies = (reading.outcome as { value: { replies: { says: string | null }[] } }).value
+    .replies;
+  expect(replies).toHaveLength(120);
+  for (const { says } of replies) {
+    expect(says!.length).toBeLessThanOrEqual(281);
+    expect(says).toMatch(/\S…$/);
+    expect(text.startsWith(says!.slice(0, -1))).toBe(true);
+  }
+  expect(Buffer.byteLength(JSON.stringify(reading))).toBeLessThan(READING_MAX_FRAME_BYTES / 8);
 });
 
 test("a held model act is one row that waits on the person, in held words", () => {

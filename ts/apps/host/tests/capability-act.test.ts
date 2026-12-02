@@ -138,7 +138,6 @@ function host(
       selected: null,
       seen: {},
       replies: {},
-      since: 0,
     },
     persist: () => {},
   });

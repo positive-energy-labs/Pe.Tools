@@ -15,11 +15,9 @@ export type Due = { notice: MachineNotice; see: () => Promise<unknown> };
  */
 export function followNotices(surface: "tray" | "browser", onDue: (due: Due) => void) {
   const readings = shellReadings();
-  // Everything this surface has met, popped or not, so a row or reply that leaves the list and
-  // comes back never pops twice.
-  // ponytail: oldest forgotten past KNOWN; a long-lived surface could pop a very old row again.
-  const known = new Set<string>();
-  let baseline = true;
+  // Exactly the candidates in the last list, popped or not: bounded by that list, and an identical
+  // reading pops nothing. A candidate is forgotten only when it leaves the list.
+  let known: ReadonlySet<string> | undefined;
   return readings.subscribe(() => {
     const current = currentRegister(readings.read());
     if (!current) return;
@@ -30,23 +28,17 @@ export function followNotices(surface: "tray" | "browser", onDue: (due: Due) => 
       ...rows.map((row) => ({ key: `${row.key}@${row.revision}`, row })),
       ...current.replies.map((reply) => ({ key: `${reply.threadId}#${reply.run}`, reply })),
     ];
-    const pops = !baseline && current.delivery.tray === (surface === "tray");
-    baseline = false;
+    const before = known;
+    known = new Set(candidates.map(({ key }) => key));
+    if (!before || current.delivery.tray !== (surface === "tray")) return;
     for (const candidate of candidates) {
-      if (known.has(candidate.key)) continue;
-      known.add(candidate.key);
+      if (before.has(candidate.key)) continue;
       const thread = "row" in candidate ? candidate.row.threadId : candidate.reply.threadId;
-      if (pops && !(thread && current.delivery.looking.includes(thread)))
+      if (!(thread && current.delivery.looking.includes(thread)))
         onDue("row" in candidate ? rowDue(candidate.row) : replyDue(candidate.reply));
-    }
-    for (const key of known) {
-      if (known.size <= KNOWN) break;
-      known.delete(key);
     }
   });
 }
-
-const KNOWN = 2_000;
 
 /** A reply's card is keyed by chat plus run; reading it reads that run and nothing else. */
 const replyDue = ({ threadId, run, at, what, says, url }: UnreadReply): Due => ({

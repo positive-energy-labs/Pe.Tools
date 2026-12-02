@@ -18,7 +18,7 @@ import {
 } from "@pe/host-contracts/kinds";
 import { z } from "zod";
 import { createShellState } from "./shell-state.ts";
-import { chatRepliesSchema } from "./replies.ts";
+import { chatRepliesSchema, mergeReplies } from "./replies.ts";
 
 /** Places format 2 holds field values (ADR 0063 rule 1). */
 const PLACES_FORMAT = 2;
@@ -48,11 +48,18 @@ export const placesKind = stateKind({
 });
 /** What the person has read: Register rows by revision, and each chat's replies (`replies.ts`). */
 const noticesSchema = z.strictObject({
-  since: z.int().nonnegative(),
   seen: z.record(z.string(), z.int().nonnegative()),
   replies: z.record(z.string(), chatRepliesSchema),
 });
 type Notices = z.infer<typeof noticesSchema>;
+const noNotices = (): Notices => ({ seen: {}, replies: {} });
+/** Two writers' read state as one; reading only grows, so nothing read or unread is lost. */
+const mergeNotices = (a: Notices, b: Notices): Notices => {
+  const seen = { ...a.seen };
+  for (const [key, revision] of Object.entries(b.seen))
+    seen[key] = Math.max(seen[key] ?? revision, revision);
+  return { seen, replies: mergeReplies(a.replies, b.replies) };
+};
 export const noticesKind = stateKind({
   place: () => "Read replies",
   schema: noticesSchema,
@@ -112,32 +119,47 @@ export function openShellState(
     // Reads still project the valid rows when the file cannot be rewritten.
   }
 
-  // The first open on this machine records when replies began to be kept; none before it join.
-  let fresh: Notices = { since: Date.now(), seen: {}, replies: {} };
-  try {
-    fresh = updateState(notices, (stored) => stored ?? fresh) ?? fresh;
-  } catch {
-    // The in-memory start still keeps this boot's replies during a filesystem failure.
-  }
-  const unpack = (
-    stored = emptyPlaces(),
-    { since, seen, replies }: Notices = stateValue(read(notices)) ?? fresh,
-  ) => {
+  // Read state is never worth stopping the host for. A write that fails keeps the state here,
+  // warns once, and is merged into every reload and retried until it lands; another writer's state
+  // is merged, never refused.
+  let unsaved: Notices | undefined;
+  let warned = false;
+  const save = (next: Notices, base: Notices | undefined) => {
+    try {
+      updateState(notices, (stored) =>
+        stored && !isDeepStrictEqual(stored, base) ? mergeNotices(stored, next) : next,
+      );
+      unsaved = undefined;
+      warned = false;
+    } catch (error) {
+      unsaved = next;
+      if (!warned) console.warn("Read replies are kept in memory until they can be saved", error);
+      warned = true;
+    }
+  };
+  const currentNotices = () => {
+    const stored = stateValue(read(notices));
+    if (!unsaved) return stored ?? noNotices();
+    const merged = stored ? mergeNotices(stored, unsaved) : unsaved;
+    save(merged, stored);
+    return merged;
+  };
+  const unpack = (stored = emptyPlaces(), { seen, replies }: Notices = currentNotices()) => {
     const { places, format: _format, ...state } = normalized(stored);
-    return { ...state, places: { places }, since, seen, replies };
+    return { ...state, places: { places }, seen, replies };
   };
   type Shared = Parameters<typeof createShellState>[0]["initial"];
-  const placesOf = ({ since: _since, seen: _seen, replies: _replies, ...state }: Shared) => state;
-  const noticesOf = ({ since, seen, replies }: Shared): Notices => ({ since, seen, replies });
+  const placesOf = ({ seen: _seen, replies: _replies, ...state }: Shared) => state;
+  const noticesOf = ({ seen, replies }: Shared): Notices => ({ seen, replies });
   return createShellState({
     incarnation,
     admittedRoutes,
-    initial: unpack(undefined, fresh),
+    initial: unpack(),
     load: () => unpack(stateValue(read(file))),
     persist: (state, previous) => {
       if (!isDeepStrictEqual(placesOf(state), placesOf(previous)))
         updateState(file, (stored) => {
-          if (!isDeepStrictEqual(placesOf(unpack(stored, fresh)), placesOf(previous)))
+          if (!isDeepStrictEqual(placesOf(unpack(stored, noNotices())), placesOf(previous)))
             throw new StateUnavailable(
               file.path,
               Error("Saved tabs changed since the last reading"),
@@ -152,14 +174,7 @@ export function openShellState(
           };
         });
       if (!isDeepStrictEqual(noticesOf(state), noticesOf(previous)))
-        updateState(notices, (stored) => {
-          if (stored && !isDeepStrictEqual(stored, noticesOf(previous)))
-            throw new StateUnavailable(
-              notices.path,
-              Error("Read replies changed since the last reading"),
-            );
-          return noticesOf(state);
-        });
+        save(noticesOf(state), noticesOf(previous));
     },
   });
 }

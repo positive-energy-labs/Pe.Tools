@@ -100,7 +100,6 @@ beforeEach(() => {
       places: { places: [] },
       seen: {},
       replies: {},
-      since: 0,
       selected: null,
       lineage: {},
     },

@@ -367,7 +367,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
         };
       publish({
         delivery: { busy: true, run, attempt: "attempt" },
-        runs: [{ ref: run, phase: "running" }],
+        runs: [{ ref: run, ordinal: 1, phase: "running" }],
         children,
         background: [{ id: "task", title: "Review", phase: "waiting" }],
       });
@@ -392,7 +392,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
       expect(body).toEqual({ session: parent, target: { run, attempt: "attempt" } });
       publish({
         delivery: { busy: false },
-        runs: [{ ref: run, phase: "interrupted" }],
+        runs: [{ ref: run, ordinal: 2, phase: "interrupted" }],
       });
       return { ok: true, value: { stopped: [run] } };
     }
@@ -602,7 +602,7 @@ test("running thread and pending/failed first send keep composer and Stop when n
     lineage: { root: runningThread },
     model: { ...initialModel, lane: { kind: "live", ...identity } },
     delivery: { busy: true, run, attempt: "attempt" },
-    runs: [{ ref: run, phase: "running" }],
+    runs: [{ ref: run, ordinal: 3, phase: "running" }],
     items: [],
     children: [],
     background: [],

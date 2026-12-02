@@ -18,6 +18,18 @@ export const shellVectorSchema = z.record(domain, shellBasisSchema);
 export type ShellVector = z.infer<typeof shellVectorSchema>;
 const reads = z.partialRecord(domain, shellBasisSchema);
 
+/** The most of a reply's words the Runs reading carries; the chat holds the rest. */
+export const REPLY_PREVIEW = 280;
+
+/** A reply's opening words, at most `REPLY_PREVIEW` characters cut at a word, then an ellipsis. */
+export function replyPreview(text: string) {
+  const words = text.trim();
+  if (words.length <= REPLY_PREVIEW) return words;
+  const cut = words.slice(0, REPLY_PREVIEW);
+  const space = cut.search(/\s\S*$/);
+  return `${(space > 0 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
 /**
  * A finished reply nobody has opened yet. The host holds the set per chat: a run joins when its
  * reply completes and leaves when the person opens the chat at that reply or dismisses its card.
@@ -28,9 +40,12 @@ export const unreadReplySchema = z.strictObject({
   run: z.string().min(1),
   /** When the reply completed (epoch ms). */
   at: counter,
-  /** The chat's title and the reply's own words, as the host last read them. */
-  what: z.string(),
-  says: z.string().nullable(),
+  /** The chat's title and the opening of the reply (`replyPreview`), as the host last read them. */
+  what: z.string().max(300),
+  says: z
+    .string()
+    .max(REPLY_PREVIEW + 1)
+    .nullable(),
   url: z.string().nullable(),
 });
 export type UnreadReply = z.infer<typeof unreadReplySchema>;

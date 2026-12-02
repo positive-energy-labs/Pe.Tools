@@ -43,9 +43,8 @@ type Threads = {
 type Shared = {
   places: PlacesFile;
   seen: ShellRuns["seen"];
-  /** Each chat's unread and read replies (`replies.ts`), and when this machine began keeping them. */
+  /** Each chat's unread and read replies (`replies.ts`). */
   replies: unread.Replies;
-  since: number;
   selected: string | null;
   lineage: Readonly<Record<string, number>>;
   lineageThrough?: Readonly<Record<string, number>>;
@@ -519,7 +518,7 @@ export function createShellState({
     ) {
       refresh();
       const { Machine, Work, rows, delivery, directory } = projection;
-      const replies = book.join(shared.replies, projection.chats ?? [], shared.since);
+      const replies = book.join(shared.replies, projection.chats ?? []);
       const Threads = ok({ selected: shared.selected, directory });
       const Runs = ok({ rows, ...marks(replies), delivery });
       const next = replies === shared.replies ? shared : { ...shared, replies };

@@ -53,6 +53,7 @@ import {
   fixtureProvider,
   fixtureLanes,
   fixtureGatewayLane,
+  fixtureHome,
 } from "./fixtures/t3-engine/provider.ts";
 import { captureLogs, detachedBridge, effectTest, sessionView } from "./effect-test.ts";
 import { bootHost } from "./real-server.ts";
@@ -657,7 +658,7 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
         env: {
           ...provider.env,
           HOME: root,
-          USERPROFILE: root,
+          USERPROFILE: fixtureHome(root),
           PATH: [
             root,
             process.env.SystemRoot,
@@ -1387,7 +1388,7 @@ effectTest(
             join(root, "claude.cmd"),
             '@echo off\r\n"%~dp0node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe" %*\r\n',
           );
-          vi.stubEnv("USERPROFILE", root);
+          vi.stubEnv("USERPROFILE", fixtureHome(root));
           vi.stubEnv("HOME", root);
           yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
         }
@@ -2171,7 +2172,7 @@ effectTest(
           .spyOn(SharedKeys, "sharedKeysAsync")
           .mockResolvedValue({ keys: { "anthropic.api-key": "fixture-firm-only" } });
         vi.stubEnv("HOME", root);
-        vi.stubEnv("USERPROFILE", root);
+        vi.stubEnv("USERPROFILE", fixtureHome(root));
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             path.mockRestore();
@@ -2521,7 +2522,7 @@ effectTest(
         const firm = vi.spyOn(ProductPaths, "firmHome").mockReturnValue({ root: null, looked: [] });
         const keys = vi.spyOn(SharedKeys, "sharedKeysAsync").mockResolvedValue({ keys: {} });
         vi.stubEnv("HOME", root);
-        vi.stubEnv("USERPROFILE", root);
+        vi.stubEnv("USERPROFILE", fixtureHome(root));
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             discovery.mockRestore();
@@ -2718,7 +2719,7 @@ effectTest(
         const firm = vi.spyOn(ProductPaths, "firmHome").mockReturnValue({ root: null, looked: [] });
         const keys = vi.spyOn(SharedKeys, "sharedKeysAsync").mockResolvedValue({ keys: {} });
         vi.stubEnv("HOME", root);
-        vi.stubEnv("USERPROFILE", root);
+        vi.stubEnv("USERPROFILE", fixtureHome(root));
         const [codexRoute, claudeRoute] = fixtureLanes;
         const open = vi.spyOn(Engine, "openEngine").mockImplementation((options) =>
           Effect.gen(function* () {
@@ -4589,7 +4590,7 @@ effectTest(
           ),
         );
         vi.stubEnv("PATH", root);
-        vi.stubEnv("USERPROFILE", root);
+        vi.stubEnv("USERPROFILE", fixtureHome(root));
         vi.stubEnv("HOME", root);
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {

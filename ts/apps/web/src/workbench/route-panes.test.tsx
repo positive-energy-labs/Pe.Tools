@@ -753,7 +753,6 @@ test.each(["restart", "stale ticket"])(
           places: { places: [tabA] },
           seen: {},
           replies: {},
-          since: 0,
           selected: null,
           lineage: {},
         },

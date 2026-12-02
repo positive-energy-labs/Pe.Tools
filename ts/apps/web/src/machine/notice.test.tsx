@@ -11,7 +11,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { MACHINE_SEEDS } from "./open-examples";
 
 import { NoticeCard } from "./notice";
-import { noticeRegister } from "./notice-register.test-support";
+import { chatView, noticeRegister, run } from "./notice-register.test-support";
 
 const { send, cancel, publishReply } = vi.hoisted(() => ({
   send: vi.fn(),
@@ -47,7 +47,7 @@ vi.mock(import("#/workbench/session-reading"), async (original) => {
       observation: {
         ...observation,
         delivery: running ? { busy: true, run, attempt: "reply-attempt" } : { busy: false },
-        runs: [{ ref: run, phase: running ? "running" : "interrupted" }],
+        runs: [{ ref: run, ordinal: 1, phase: running ? "running" : "interrupted" }],
       },
     });
   });
@@ -106,12 +106,11 @@ const replies = (...runs: string[]) =>
       true,
       [],
       [
-        {
-          threadId: "t1",
-          what: "pipes",
-          url: "/pea?thread=t1",
-          runs: runs.map((id) => ({ id, at: 100, says: "Resized **41 of 43** pipes." })),
-        },
+        chatView(
+          "t1",
+          runs.map((id, i) => run(id, i + 1, 100, "Resized **41 of 43** pipes.")),
+          "pipes",
+        ),
       ],
     );
   });
@@ -123,6 +122,8 @@ const card = () => screen.queryByRole("status", { name: "notice" });
 beforeEach(() => {
   sessionStorage.clear();
   register = noticeRegister();
+  // The host meets chat t1 before any of its runs completes.
+  register.publish([], true, [], [chatView("t1", [], "pipes")]);
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -166,7 +167,8 @@ test("the tray sizes the native card, dismisses without seeing, and ignores deli
   fireEvent.click(screen.getByRole("button", { name: "dismiss" }));
   expect(card()).toBeNull();
   expect(postMessage).toHaveBeenCalledWith(JSON.stringify({ type: "notice-hide" }));
-  await show();
+  // The same reading again (a replay, or any unrelated update) puts up nothing new.
+  await show(revit);
   await show(revit);
   expect(card()).toBeNull();
   expect(register.read().Runs.outcome).toMatchObject({
