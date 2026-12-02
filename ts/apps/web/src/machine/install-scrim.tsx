@@ -153,7 +153,7 @@ function ResultBanner({ result, abandoned }: { result: UpdateResult; abandoned: 
         {abandoned ? (
           <p>Result of the abandoned update{result.version ? ` to ${result.version}` : ""}.</p>
         ) : null}
-        <UpdateResultLine evidence={result.evidence} version={result.version} />
+        <UpdateResultLine outcome={result.outcome} version={result.version} />
       </div>
     </aside>
   );

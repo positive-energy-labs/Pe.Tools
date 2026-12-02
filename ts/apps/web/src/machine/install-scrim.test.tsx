@@ -41,7 +41,7 @@ test("two surfaces block as soon as the host admits an update, before an install
           state: "preparing" as const,
           dialog: "blocking" as const,
           deadlineAtUtc: "",
-          evidence: null,
+          outcome: { status: "pending" as const, evidence: null },
         },
       },
     },
@@ -134,9 +134,9 @@ test("a late handoff warns a surface after the shared dialog was dismissed", () 
                     state,
                     dialog: dismissed ? "dismissed" : "dismissible",
                     deadlineAtUtc: "",
-                    evidence: null,
+                    outcome: { status: "pending", evidence: null },
                   }
-                : { ...lifecycle, state },
+                : { ...lifecycle, state, outcome: { status: "pending", evidence: null } },
           },
         },
       }}
@@ -171,15 +171,32 @@ test.each(["succeeded", "failed"] as const)(
             ...lifecycle,
             state: "result" as const,
             finishedAtUtc: new Date().toISOString(),
-            evidence: {
-              kind: "attempted" as const,
-              installation,
-              revitStart: "not-attempted" as const,
-              reopening: { verdict: "not-attempted" as const },
-              restart: "not-attempted" as const,
-              reason: null,
-              closure: [],
-            },
+            outcome:
+              installation === "failed"
+                ? {
+                    status: "failed" as const,
+                    evidence: {
+                      kind: "attempted" as const,
+                      installation,
+                      revitStart: "not-attempted" as const,
+                      reopening: { verdict: "not-attempted" as const },
+                      restart: "not-attempted" as const,
+                      reason: "The installer could not install the update.",
+                      closure: [],
+                    },
+                  }
+                : {
+                    status: "ok" as const,
+                    evidence: {
+                      kind: "attempted" as const,
+                      installation,
+                      revitStart: "not-attempted" as const,
+                      reopening: { verdict: "not-attempted" as const },
+                      restart: "not-attempted" as const,
+                      reason: null,
+                      closure: [],
+                    },
+                  },
           },
         },
       },

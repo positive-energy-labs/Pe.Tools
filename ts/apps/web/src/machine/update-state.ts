@@ -48,10 +48,10 @@ export function updateStatus(machine: Machine, checking: boolean): UpdateStatus 
       ? { state: "available", plan: waiting }
       : { state: "ready", plan: waiting };
   if (lifecycle.state === "result") {
-    const message = updateFailure(lifecycle.evidence);
+    const message = updateFailure(lifecycle.outcome);
     return message
       ? { state: "failed", during: "apply", message }
-      : { state: "result", evidence: lifecycle.evidence };
+      : { state: "result", evidence: lifecycle.outcome.evidence };
   }
   if (!plan && planLeg.error) return { state: "failed", during: "check", message: planLeg.error };
   return { state: "idle", current: plan?.current ?? null, checkError: planLeg.error };

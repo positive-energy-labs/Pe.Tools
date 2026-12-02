@@ -210,25 +210,21 @@ export const updateRoutes = Layer.mergeAll(
 
       if ("error" in outcome) return Response.jsonUnsafe(outcome, { status: 409 });
       const receipt = outcome.receipt;
-      const result = outcome.lifecycle.state === "result" ? outcome.lifecycle.evidence : null;
-      const error = result ? updateFailure(result) : null;
+      const decision = "outcome" in outcome.lifecycle ? outcome.lifecycle.outcome : null;
+      const error = decision ? updateFailure(decision) : null;
+      const status = decision?.status ?? "pending";
+      const accepted = status !== "failed" && status !== "refused";
       return Response.jsonUnsafe(
         {
-          accepted: !error,
-          status: error
-            ? receipt?.state === "refused"
-              ? "refused"
-              : "failed"
-            : result
-              ? "ok"
-              : (receipt?.state ?? "pending"),
+          accepted,
+          status,
           requestId: outcome.requestId,
           planId,
           receiptPath: receipt?.receiptPath ?? null,
           receipt,
           error,
         },
-        { status: error ? 409 : 202 },
+        { status: accepted ? 202 : 409 },
       );
     }),
   ),

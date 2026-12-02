@@ -110,6 +110,10 @@ export function runtimeIdentity(reading: Reading<Machine>, fixture = false) {
 export function chipText(reading: Reading<Machine>, fixture = false): string {
   const identity = runtimeIdentity(reading, fixture);
   const waiting = reading.state === "ready" && planWaits(reading.observation);
+  const lifecycle = reading.state === "ready" ? reading.observation.update.lifecycle : null;
+  const status = lifecycle && "outcome" in lifecycle ? lifecycle.outcome.status : null;
+  if (status === "failed" || status === "refused")
+    return identity.text + (status === "failed" ? " ? Update stopped" : " ? Update refused");
   return identity.text + (waiting ? ` · ${waiting.latest} ready` : "");
 }
 

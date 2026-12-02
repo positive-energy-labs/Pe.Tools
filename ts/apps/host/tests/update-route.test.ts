@@ -11,7 +11,6 @@ import { HttpRouter } from "effect/http";
 import { expect, test, vi } from "vite-plus/test";
 import type { Envelope, UpdatePlan, UpdateReceipt } from "@pe/host-contracts/pe-revit-contract";
 import type { ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
-import { sha256Hex } from "@pe/host-contracts/kinds";
 
 import {
   createUpdateReader,
@@ -262,29 +261,35 @@ test("a failed MSI does not stop recovery of later restoration evidence", async 
     f.confirm({
       ...initial,
       state: "failed",
-      legs: [...initial.legs, { ...leg, name: "install", status: "failed" }],
+      legs: [...initial.legs, { ...leg, name: "install", status: "failed", exitCode: 1603 }],
     });
     const successor = f.make();
     expect((await successor.refresh(false)).lifecycle).toMatchObject({
       state: "host-starting",
-      evidence: { installation: "failed", restart: "not-confirmed" },
+      outcome: {
+        status: "pending",
+        evidence: { installation: "failed", restart: "not-confirmed" },
+      },
     });
     f.confirm({
       ...initial,
       state: "failed",
       legs: [
         ...initial.legs,
-        { ...leg, name: "install", status: "failed" },
+        { ...leg, name: "install", status: "failed", exitCode: 1603 },
         { ...leg, name: "reopen:C:/saved.rvt", status: "failed" },
         { ...leg, name: "successor", status: "failed" },
       ],
     });
     expect((await successor.refresh(false)).lifecycle).toMatchObject({
       state: "result",
-      evidence: {
-        installation: "failed",
-        reopening: { verdict: "failed", documents: ["saved.rvt"] },
-        restart: "failed",
+      outcome: {
+        status: "failed",
+        evidence: {
+          installation: "failed",
+          reopening: { verdict: "failed", documents: ["saved.rvt"] },
+          restart: "failed",
+        },
       },
     });
   } finally {
@@ -337,7 +342,13 @@ test("a later apply handoff beats an earlier journal download, and a refusal set
       showUpdateResult: true,
       lifecycle: {
         state: "result",
-        evidence: { kind: "not-attempted", reason: "The installer declined to start the update." },
+        outcome: {
+          status: "refused",
+          evidence: {
+            kind: "not-attempted",
+            reason: "The installer declined to start the update.",
+          },
+        },
       },
     });
   } finally {
@@ -438,9 +449,17 @@ test("an outstanding HTTP apply answers with its own abandoned id and its late r
     const result = (await reader.refresh(false)).previousResults?.[0];
     expect(result).toMatchObject({ result: { requestId: id }, abandoned: true });
     await reader.respond(id, "shown");
+    const restarted = f.make(f.run, { now: () => new Date(clock).toISOString() });
+    expect((await restarted.refresh(false)).previousResults?.[0]).toMatchObject({
+      abandoned: true,
+      result: { requestId: id },
+    });
     clock += 120_000;
     expect(reader.current().previousResults).toEqual([]);
-    expect((await f.make().refresh(false)).previousResults).toEqual([]);
+    expect(
+      (await f.make(f.run, { now: () => new Date(clock).toISOString() }).refresh(false))
+        .previousResults,
+    ).toEqual([]);
   } finally {
     await web.dispose();
     await f.close();
@@ -462,7 +481,12 @@ test.each(["failed", "running"])(
         state,
         legs: [
           ...running.legs,
-          { ...leg, name: "install", status: state === "failed" ? "failed" : "ok" },
+          {
+            ...leg,
+            name: "install",
+            status: state === "failed" ? "failed" : "ok",
+            exitCode: state === "failed" ? 1603 : 0,
+          },
           { ...leg, name: "relaunch", status: "failed" },
           { ...leg, name: "relaunch", status: "ok" },
           { ...leg, name: "reopen:C:/saved.rvt", status: "ok" },
@@ -475,11 +499,14 @@ test.each(["failed", "running"])(
         showUpdateResult: true,
         lifecycle: {
           state: "result",
-          evidence: {
-            installation: state === "failed" ? "failed" : "succeeded",
-            revitStart: "failed",
-            reopening: { verdict: "succeeded" },
-            restart: "succeeded",
+          outcome: {
+            status: state === "failed" ? "failed" : "ok",
+            evidence: {
+              installation: state === "failed" ? "failed" : "succeeded",
+              revitStart: "failed",
+              reopening: { verdict: "succeeded" },
+              restart: "succeeded",
+            },
           },
         },
       });
@@ -551,10 +578,13 @@ test("installer success retains both document reopen and app restart failures", 
     f.confirm(complete);
     expect((await f.make().refresh(false)).lifecycle).toMatchObject({
       state: "result",
-      evidence: {
-        installation: "succeeded",
-        reopening: { verdict: "failed", documents: ["Tower.rvt", "Cloud Tower"] },
-        restart: "failed",
+      outcome: {
+        status: "ok",
+        evidence: {
+          installation: "succeeded",
+          reopening: { verdict: "failed", documents: ["Tower.rvt", "Cloud Tower"] },
+          restart: "failed",
+        },
       },
     });
   } finally {
@@ -610,11 +640,14 @@ test("a partial Revit closure identifies the sessions in the admitted plan", asy
     await reader.refresh();
     expect((await reader.apply(plan.planId, "web")).lifecycle).toMatchObject({
       state: "result",
-      evidence: {
-        closure: [
-          { session: "Revit 2025", verdict: "succeeded" },
-          { session: "Revit 2026", verdict: "not-confirmed" },
-        ],
+      outcome: {
+        status: "failed",
+        evidence: {
+          closure: [
+            { session: "Revit 2025", verdict: "succeeded" },
+            { session: "Revit 2026", verdict: "not-confirmed" },
+          ],
+        },
       },
     });
   } finally {
@@ -789,7 +822,7 @@ test("successor keeps last confirmed handoff through disconnect and confirms com
     const confirmed = await successor.refresh();
     expect(confirmed.lifecycle).toMatchObject({
       state: "result",
-      evidence: { kind: "up-to-date" },
+      outcome: { status: "ok", evidence: { kind: "up-to-date" } },
       requestId: admitted.requestId,
       version: "0.8.0",
     });
@@ -879,7 +912,7 @@ test("admission publishes before the SDK runs, and a successor does not repeat h
     f.confirm(receipt(requestId, "abandoned"));
     expect((await successor.refresh(false)).lifecycle).toMatchObject({
       state: "result",
-      evidence: { installation: "not-confirmed" },
+      outcome: { status: "failed", evidence: { installation: "not-confirmed" } },
       requestId,
     });
   } finally {
@@ -938,7 +971,7 @@ test("a confirmed failure to launch the updater is durable without a fabricated 
     const { lifecycle } = await reader.apply(plan.planId, "web");
     expect(lifecycle).toMatchObject({
       state: "result",
-      evidence: { reason: "Tools could not start the updater." },
+      outcome: { status: "failed", evidence: { reason: "Tools could not start the updater." } },
     });
     expect((await f.make().refresh(false)).lifecycle).toEqual(lifecycle);
     expect(f.calls.some(({ args }) => args[0] === "op")).toBe(false);
@@ -946,6 +979,63 @@ test("a confirmed failure to launch the updater is durable without a fabricated 
     await f.close();
   }
 });
+
+test.each(["failed", "refused"] as const)(
+  "the installer %s before MSI runs and settles in HTTP and after restart",
+  async (status) => {
+    const f = await fixture();
+    const run: UpdateRunner = async (args) => {
+      if (args[1] === "check") return envelope(plan);
+      const current = receipt(args[args.indexOf("--request-id") + 1]!);
+      const base = current.legs[0]!;
+      return envelope({
+        ...current,
+        state: "failed",
+        legs: [
+          ...current.legs,
+          ...(status === "failed" ? [{ ...base, name: "install", status: "started" }] : []),
+          { ...base, name: "install", status, exitCode: null },
+        ],
+      });
+    };
+    const reader = f.make(run);
+    const web = HttpRouter.toWebHandler(
+      updateRoutes.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(UpdateReader, reader),
+            Layer.succeed(HostLifecycle, await hostLifecycle()),
+          ),
+        ),
+      ),
+      { disableLogger: true },
+    );
+    try {
+      await reader.refresh();
+      const reply = await web.handler(
+        new Request("http://host/host/update", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ planId: plan.planId, surface: "web" }),
+        }),
+        Context.empty() as never,
+      );
+      expect(reply.status).toBe(409);
+      const reason =
+        status === "failed"
+          ? "The installer could not start."
+          : "The installer declined to start the update.";
+      expect(await reply.json()).toMatchObject({ accepted: false, status, error: reason });
+      expect((await f.make().refresh(false)).lifecycle).toMatchObject({
+        state: "result",
+        outcome: { status, evidence: { reason } },
+      });
+    } finally {
+      await web.dispose();
+      await f.close();
+    }
+  },
+);
 
 test("a disconnected admission stays pending across restart and blocks a second plan's apply", async () => {
   const f = await fixture();
@@ -989,25 +1079,22 @@ test("wrong request or plan cannot overwrite a confirmed receipt; a corrupt admi
       args[0] === "op" ? recovered(receipt("different-request")) : envelope(plan),
     );
     expect((await wrongRequest.refresh()).receiptLeg.error).toContain("different update request");
-    // ADR 0039: the admission is machine state. One that does not decode is discarded with one
-    // notice. The replay guard: the reader no longer knows whether the plan was applied, so a
+    // The replay guard: rejected bytes cannot establish whether the plan was applied, so a
     // re-sent apply of it is refused with the reason and never reaches the installer. The record
     // of the discard rides the file itself, so the next start refuses too.
-    await writeFile(f.path, "{}");
+    const oldSchema = JSON.parse(await readFile(f.path, "utf8"));
+    delete oldSchema.bannerShownAtUtc;
+    await writeFile(f.path, JSON.stringify(oldSchema));
     for (const start of ["the start that discards", "the next start"])
       await expect(f.make().apply(plan.planId), start).rejects.toThrow(
         /was discarded, so whether this plan was already applied is unknown\. It is not applied again/,
       );
-    expect(JSON.parse(await readFile(f.path, "utf8"))).toEqual({
+    expect(JSON.parse(await readFile(f.path, "utf8"))).toMatchObject({
       discardedAtUtc: expect.any(String),
     });
-    expect(
-      storedNotices(stateMachine(f.path)).filter((notice) => notice.path === f.path),
-    ).toMatchObject([{ class: "discard", place: "Update status", sha256: sha256Hex("{}") }]);
-    // Nothing is lost: the discarded bytes rest in the blob store under the hash the notice names.
-    expect(
-      await readFile(join(stateMachine(f.path).blobs, "sha256", sha256Hex("{}")), "utf8"),
-    ).toBe("{}");
+    expect(storedNotices(stateMachine(f.path)).filter((notice) => notice.path === f.path)).toEqual(
+      [],
+    );
     expect(f.calls.filter(({ args }) => args[1] === "apply")).toHaveLength(1);
     // A plan this host checks after the discard is a new decision: it is admitted, and its record
     // carries the discard forward.
@@ -1190,12 +1277,9 @@ test("an admission that does not decode is discarded on the request that meets i
     expect(admitted.status, said).toBe(409);
     expect(said).toContain("was discarded, so whether this plan was already applied is unknown");
     expect(f.calls.filter(({ args }) => args[1] === "apply")).toHaveLength(0);
-    expect(
-      storedNotices(stateMachine(f.path)).filter((notice) => notice.path === f.path),
-    ).toMatchObject([{ class: "discard", place: "Update status", sha256: sha256Hex(corrupt) }]);
-    expect(
-      await readFile(join(stateMachine(f.path).blobs, "sha256", sha256Hex(corrupt)), "utf8"),
-    ).toBe(corrupt);
+    expect(storedNotices(stateMachine(f.path)).filter((notice) => notice.path === f.path)).toEqual(
+      [],
+    );
   } finally {
     await web.dispose();
     await f.close();

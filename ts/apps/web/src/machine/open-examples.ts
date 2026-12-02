@@ -400,6 +400,7 @@ const HANDOFF = withUpdate(
     receiptLeg: read,
     lifecycle: {
       state: "handing-off",
+      outcome: { status: "pending", evidence: null },
       revitWindows: 3,
       requestId: RECEIPT.requestId,
       version: "0.7.1",
@@ -437,7 +438,7 @@ const DOWNLOADING = receiptAt(
     ...exampleAttempt,
     state: "preparing",
     dialog: "blocking",
-    evidence: null,
+    outcome: { status: "pending", evidence: null },
     deadlineAtUtc: "2026-10-08T17:35:00.000Z",
     revitWindows: 3,
   },
@@ -455,10 +456,13 @@ const FAILED = receiptAt(
   {
     ...exampleAttempt,
     state: "result",
-    evidence: {
-      kind: "not-attempted",
-      closure: [],
-      reason: "Tools could not download or verify the update.",
+    outcome: {
+      status: "failed",
+      evidence: {
+        kind: "not-attempted",
+        closure: [],
+        reason: "Tools could not download or verify the update.",
+      },
     },
     finishedAtUtc: "2026-10-08T17:20:19.000Z",
   },

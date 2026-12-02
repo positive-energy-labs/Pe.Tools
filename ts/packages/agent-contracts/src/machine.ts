@@ -152,22 +152,38 @@ const updateEvidence = z.discriminatedUnion("kind", [
     restart: z.union([updateVerdictSchema, z.literal("not-ready")]),
   }),
 ]);
+const waitingOutcome = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("pending"), evidence: updateEvidence.nullable() }),
+  z.object({ status: z.literal("handoff"), evidence: updateEvidence }),
+]);
+const failureEvidence = z.intersection(updateEvidence, z.object({ reason: z.string() }));
+const finalOutcome = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("ok"),
+    evidence: z.intersection(updateEvidence, z.object({ reason: z.null() })),
+  }),
+  z.object({ status: z.literal("failed"), evidence: failureEvidence }),
+  z.object({ status: z.literal("refused"), evidence: failureEvidence }),
+]);
+const updateOutcome = z.union([waitingOutcome, finalOutcome]);
+export type UpdateOutcome = z.infer<typeof updateOutcome>;
+export type UpdateEvidence = z.infer<typeof updateEvidence>;
+export type FinalUpdateOutcome = z.infer<typeof finalOutcome>;
 const updateResult = updateAttempt.extend({
   state: z.literal("result"),
   finishedAtUtc: z.string(),
-  evidence: updateEvidence,
+  outcome: finalOutcome,
 });
 const updateLifecycleSchema = z.discriminatedUnion("state", [
   z.object({ state: z.literal("idle") }),
   z.object({ state: z.literal("unavailable"), reason: z.string() }),
-  wait.extend({ evidence: updateEvidence.nullable() }),
-  handoff,
+  wait.extend({ outcome: waitingOutcome }),
+  handoff.extend({ outcome: waitingOutcome }),
   updateResult,
 ]);
 export type UpdateLifecycle = z.infer<typeof updateLifecycleSchema>;
 export type UpdateProgress = Extract<UpdateLifecycle, { revitWindows: number }>;
 export type UpdateResult = z.infer<typeof updateResult>;
-export type UpdateEvidence = UpdateResult["evidence"];
 export const updateInProgress = (state: UpdateLifecycle): state is UpdateProgress =>
   state.state === "preparing" ||
   state.state === "host-starting" ||
@@ -294,11 +310,10 @@ export function isOfferedUpdate(plan: UpdatePlan): plan is OfferedUpdatePlan {
 }
 
 export const INSTALL_FAILED = "The installer could not install the update.";
-export function updateFailure(evidence: UpdateEvidence): string | null {
-  return (
-    evidence.reason ??
-    (evidence.kind === "attempted" && evidence.installation === "failed" ? INSTALL_FAILED : null)
-  );
+export function updateFailure(outcome: UpdateOutcome): string | null {
+  return outcome.status === "failed" || outcome.status === "refused"
+    ? outcome.evidence.reason
+    : null;
 }
 
 /** A plan that waits on this person: available, not yet admitted, nothing applying. */
@@ -343,7 +358,7 @@ export function attention(machine: Machine): string[] {
   else if (plan) out.push(`Update ${plan.latest} waits for you`);
   else if (
     machine.update.lifecycle.state === "result" &&
-    updateFailure(machine.update.lifecycle.evidence)
+    updateFailure(machine.update.lifecycle.outcome)
   )
     out.push("Update failed");
   for (const session of machine.revit.sessions ?? [])

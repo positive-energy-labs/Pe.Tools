@@ -16,6 +16,8 @@ import { resetAgentSettingsStoreForTests } from "./agent-settings";
 import { LaneId } from "@pe/agent-contracts/pea-session";
 import * as agentLanes from "#/host/agent-lanes";
 import { machineOf, shareState } from "./model";
+import { SettingsHelpTrigger } from "./navigation";
+import * as machineHooks from "./use-machine";
 import { ShareSettings } from "./share";
 import { updateSaid } from "./update-state";
 import { UpdateGroup, UpdateResultLine } from "./update";
@@ -125,6 +127,42 @@ test("frozen Settings does not open a host transport for lifecycle controls", as
   expect(fetch).not.toHaveBeenCalled();
 });
 
+test.each([
+  ["failed", "Tools could not download or verify the update.", "Update stopped"],
+  ["failed", "The installer could not start.", "Update stopped"],
+  ["refused", "The installer declined to start the update.", "Update refused"],
+] as const)("the runtime chip renders the recorded %s outcome (%s)", (status, reason, label) => {
+  const machine = machineOf(MACHINE_SEEDS["waiting-plan"])!;
+  const reading: Reading<Machine> = {
+    state: "ready",
+    observation: {
+      ...machine,
+      update: {
+        ...machine.update,
+        admittedPlanId: machine.update.plan!.planId,
+        lifecycle: {
+          state: "result",
+          requestId: "chip-outcome",
+          version: "0.7.38",
+          source: "web",
+          startedAtUtc: "2026-10-10T00:00:00Z",
+          finishedAtUtc: "2026-10-10T00:01:00Z",
+          outcome: { status, evidence: { kind: "not-attempted", closure: [], reason } },
+        },
+      },
+    },
+  };
+  const useMachine = vi
+    .spyOn(machineHooks, "useMachine")
+    .mockReturnValue({ reading, fixture: false });
+  const trigger = render(<SettingsHelpTrigger />);
+  expect(screen.getByRole("button", { name: "Settings" }).textContent).toContain(label);
+  expect(screen.getByRole("button", { name: "Settings" }).textContent).not.toContain(" ready");
+  trigger.unmount();
+  useMachine.mockRestore();
+  render(<UpdateGroup fixture={false} reading={reading} />);
+  expect(screen.getByText(reason)).toBeTruthy();
+});
 test("a failed download never reads as current or starting beside the original plan", () => {
   const machine = machineOf(MACHINE_SEEDS["waiting-plan"])!;
   const update = machine.update;
@@ -140,10 +178,13 @@ test("a failed download never reads as current or starting beside the original p
         source: "web",
         startedAtUtc: "2026-10-10T00:00:00Z",
         finishedAtUtc: "2026-10-10T00:01:00Z",
-        evidence: {
-          kind: "not-attempted",
-          closure: [],
-          reason: "Tools could not download or verify the update.",
+        outcome: {
+          status: "failed",
+          evidence: {
+            kind: "not-attempted",
+            closure: [],
+            reason: "Tools could not download or verify the update.",
+          },
         },
       },
     },
@@ -170,7 +211,7 @@ describe("consent", () => {
               lifecycle: {
                 state: "host-starting",
                 dialog: "dismissible",
-                evidence: null,
+                outcome: { status: "pending", evidence: null },
                 deadlineAtUtc: "2026-10-10T00:00:30Z",
                 requestId: "exact-request",
                 version: "0.7.1",
@@ -209,14 +250,17 @@ describe("consent", () => {
               ...machine.update,
               lifecycle: {
                 state: "result",
-                evidence: {
-                  kind: "attempted",
-                  installation: "succeeded",
-                  reopening: { verdict: "failed", documents: ["cloud"] },
-                  revitStart: "not-attempted",
-                  restart: "failed",
-                  closure: [],
-                  reason: null,
+                outcome: {
+                  status: "ok",
+                  evidence: {
+                    kind: "attempted",
+                    installation: "succeeded",
+                    reopening: { verdict: "failed", documents: ["cloud"] },
+                    revitStart: "not-attempted",
+                    restart: "failed",
+                    closure: [],
+                    reason: null,
+                  },
                 },
                 requestId: "restore-warning",
                 version: "0.7.1",
@@ -423,7 +467,12 @@ test.each([
   evidence: import("@pe/agent-contracts").UpdateEvidence;
   sentences: string[];
 }[])("update copy says only the evidence for $name", ({ evidence, sentences }) => {
-  render(<UpdateResultLine version="0.7.38" evidence={evidence} />);
+  render(
+    <UpdateResultLine
+      version="0.7.38"
+      outcome={{ status: "ok", evidence: { ...evidence, reason: null } }}
+    />,
+  );
   for (const line of sentences) expect(screen.getByText(line)).toBeTruthy();
   expect(screen.queryByText(/stayed open/i)).toBeNull();
 });

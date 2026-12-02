@@ -12,8 +12,7 @@ import { automaticUpdatesRpc } from "../../../../packages/mcps/src/shared/rpc-cl
 import {
   blockersOf,
   INSTALL_FAILED,
-  updateFailure,
-  type UpdateEvidence,
+  type UpdateOutcome,
   type UpdateVerdict,
 } from "@pe/agent-contracts";
 import { disconnected, hhmm, machineOf } from "./model";
@@ -83,12 +82,14 @@ const closureWords: Record<UpdateVerdict, string> = {
 };
 
 export function UpdateResultLine({
-  evidence,
+  outcome,
   version,
 }: {
-  evidence: UpdateEvidence;
+  outcome: UpdateOutcome;
   version: string | null;
 }) {
+  const evidence = outcome.evidence;
+  if (!evidence) return null;
   const installation =
     evidence.kind === "up-to-date"
       ? "Pe.Tools is up to date."
@@ -130,7 +131,7 @@ export function UpdateResultLine({
     <div role="status">
       <OutcomeLine
         kind={
-          updateFailure(evidence)
+          outcome.status === "failed" || outcome.status === "refused"
             ? "error"
             : evidence.kind === "up-to-date" || recovery?.installation === "succeeded"
               ? "receipt"
@@ -138,7 +139,7 @@ export function UpdateResultLine({
         }
         label={installation}
       />
-      {evidence.reason ? <p>{evidence.reason}</p> : null}
+      {evidence.reason && evidence.reason !== installation ? <p>{evidence.reason}</p> : null}
       {recovery ? (
         <>
           <p>{revitStart}</p>
@@ -163,8 +164,8 @@ function Receipt({ machine, gap }: { machine: Machine; gap: boolean }) {
     <div className="flex flex-col gap-1 pt-1" aria-label="Update progress">
       {gap ? <p>This window lost its connection. The update may still be running.</p> : null}
       {!gap && lifecycle.state === "unavailable" ? <p>{lifecycle.reason}</p> : null}
-      {!gap && "evidence" in lifecycle && lifecycle.evidence ? (
-        <UpdateResultLine evidence={lifecycle.evidence} version={lifecycle.version} />
+      {!gap && "outcome" in lifecycle && lifecycle.outcome.evidence ? (
+        <UpdateResultLine outcome={lifecycle.outcome} version={lifecycle.version} />
       ) : null}
       {!gap && applyRefusal && lifecycle.state !== "unavailable" ? <p>{applyRefusal}</p> : null}
       {!gap && mayAbandon ? (
