@@ -1,4 +1,5 @@
 import { LaneId } from "@pe/agent-contracts/pea-session";
+import { notices } from "@pe/host-contracts/kinds";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,13 +19,14 @@ import { threadExportSchema } from "@pe/agent-contracts";
 import { bindControl, callerOf, exchangeT3Context, originOf } from "../src/control.ts";
 import {
   attachRunBinding,
+  noteClaudeMissedConnection,
   type RunBindingEvent,
   type RunBindingFeed,
 } from "../src/engine/run-binding.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { requestIdentityLayer } from "../src/request-identity.ts";
 import { RunRegistry } from "../src/run-registry.ts";
-import { effectTest } from "./effect-test.ts";
+import { captureLogs, effectTest } from "./effect-test.ts";
 import { journalFixture } from "./storage.ts";
 import { createReceiptExport } from "../src/receipt-export.ts";
 import { exportThread } from "../src/thread-export.ts";
@@ -61,6 +63,30 @@ const fakeFeed = (...snapshot: RunBindingEvent[]) => {
     publish: (event: RunBindingEvent) => listeners.forEach((listener) => listener(event)),
   };
 };
+
+effectTest("Claude startup notices validate thread ids before logging or persisting", () => {
+  const logs = captureLogs();
+  return Effect.gen(function* () {
+    const fake = "sk-fake-startup-thread-marker";
+    const thread = "5f5a40b0-98ea-4f8a-a915-7c041f00c467";
+    const machine = stateFixture(mkdtempSync(join(tmpdir(), "pe-notice-probe-"))).machine;
+    const source = fakeFeed(
+      { kind: "claude-session", thread: fake },
+      { kind: "claude-session", thread },
+    );
+    yield* attachRunBinding(source.feed, secret);
+    yield* TestClock.adjust("15 seconds");
+    noteClaudeMissedConnection(machine, fake);
+    noteClaudeMissedConnection(machine, thread);
+    const warning = JSON.stringify(logs.lines);
+    const saved = notices(machine);
+    expect(warning.includes(fake)).toBe(false);
+    expect(JSON.stringify(saved).includes(fake)).toBe(false);
+    expect(warning).toContain("claude-startup-timeout");
+    expect(warning).toContain(thread);
+    expect(saved.map(({ path }) => path).sort()).toEqual([thread, "unknown"].sort());
+  }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(logs.layer));
+});
 
 effectTest("Claude startup proves connection for its own thread or records one notice", () =>
   Effect.gen(function* () {

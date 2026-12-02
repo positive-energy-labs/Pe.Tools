@@ -1,9 +1,10 @@
 import { stripVTControlCharacters } from "node:util";
 import { Effect, Option, Schema } from "effect";
-import { minimumInferenceKeyLength } from "@pe/host-contracts/shared-keys";
 import type { Lane, LaneIdentity, LaneNeed } from "@pe/agent-contracts/pea-session";
 import type { AgentSettingsAct, ProviderInstallation } from "@pe/agent-contracts/agent-settings";
 import {
+  boundDiagnosticText,
+  currentDiagnosticSecrets,
   isCredentialName,
   redactDiagnosticText,
   redactTranscriptText,
@@ -28,6 +29,7 @@ type DiagnosticReason =
   | "authenticate"
   | "busy"
   | "checksum"
+  | "claude-startup-timeout"
   | "closed"
   | "engine-unavailable"
   | "http"
@@ -109,6 +111,8 @@ type DiagnosticFields = {
   signal?: NodeJS.Signals | null;
 };
 type DiagnosticEvent =
+  | "claude-startup"
+  | "settings-debug"
   | "settings-act"
   | "setup-state"
   | "provider-diagnostic"
@@ -251,17 +255,15 @@ const logDiagnostic = (line: ProjectedDiagnostic<"event">) => Effect.logInfo(lin
 
 export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => [], sink?: SendSink) {
   const knownSecrets = () =>
-    Array.from(secrets())
-      .filter((value) => value.length >= minimumInferenceKeyLength)
+    Array.from(new Set([...currentDiagnosticSecrets(), ...secrets()]))
+      .filter((value) => value.length >= 12)
       .sort((a, b) => b.length - a.length);
   const redact = (text: string) =>
     redactTranscriptText(stripVTControlCharacters(text), knownSecrets());
   const projectText = (text: string, secrets: readonly string[]) =>
-    redactDiagnosticText(
-      stripVTControlCharacters(text).replace(urlDetails, (url) =>
-        projectGatewayOrigin(url, secrets),
-      ),
-      secrets,
+    redactDiagnosticText(stripVTControlCharacters(boundDiagnosticText(text)), secrets).replace(
+      urlDetails,
+      (url) => projectGatewayOrigin(url, secrets),
     );
   const publicText = (text: string) => projectText(text, knownSecrets());
 
@@ -275,7 +277,7 @@ export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => []
     const visit = (value: unknown): unknown => {
       if (typeof value === "string") {
         const text = projectText(value, secrets);
-        return kind === "event" ? text.slice(0, 300) : text;
+        return kind === "event" ? boundDiagnosticText(text, 300) : text;
       }
       if (Array.isArray(value)) return value.map(visit);
       if (!value || typeof value !== "object") return value;
@@ -336,7 +338,24 @@ export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => []
     publicText,
     recordFrame,
     send,
-    log: (text: string) => Effect.logDebug("Engine diagnostic", publicText(text).slice(0, 300)),
+    log: (text: string) =>
+      Effect.logDebug(project("event", { event: "settings-debug", diagnostic: text })),
+    claudeStartupNotice: (thread: string) => {
+      const sessionId = validateId(engineId, thread, knownSecrets());
+      const reason = "Claude did not connect to Pea within 15 seconds.";
+      return {
+        sessionId,
+        reason,
+        warning: Effect.logWarning(
+          project("event", {
+            event: "claude-startup",
+            sessionId,
+            cause: "claude-startup-timeout",
+            diagnostic: reason,
+          }),
+        ),
+      };
+    },
     event: (name: DiagnosticEvent, fields: DiagnosticFields) => event(name, fields),
     unavailable: (
       kind: "send" | "set-default",

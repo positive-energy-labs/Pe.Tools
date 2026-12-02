@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { redactDiagnosticLines } from "@pe/agent-contracts/diagnostic-redaction";
 import { join } from "node:path";
 import { z } from "zod";
 import { resolveKey } from "@pe/host-contracts/shared-keys";
@@ -84,7 +85,7 @@ export function readOrCreateInstallId(): string | null {
   }
 }
 
-/** Raw fault evidence is local, including failures before the host's module graph can load. */
+/** Keep local stack evidence, including failures before the host's module graph can load. */
 export function writeFatalEvidence(
   code: "process.uncaught" | "process.unhandled-rejection",
   error: unknown,
@@ -94,9 +95,9 @@ export function writeFatalEvidence(
     mkdirSync(path, { recursive: true });
     appendFileSync(
       join(path, "host-fatal.jsonl"),
-      `${JSON.stringify({ at: new Date().toISOString(), code, error: error instanceof Error ? error.stack : String(error) })}\n`,
+      `${JSON.stringify({ at: new Date().toISOString(), code, error: redactDiagnosticLines(error instanceof Error ? (error.stack ?? error.message) : String(error)) })}\n`,
     );
   } catch {
-    console.error("Host fatal local record failed", error);
+    console.error("Host fatal local record failed", redactDiagnosticLines(String(error)));
   }
 }

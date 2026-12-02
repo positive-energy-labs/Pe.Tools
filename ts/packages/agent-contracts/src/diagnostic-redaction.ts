@@ -1,4 +1,23 @@
 export const redacted = "[redacted]";
+const fieldLimit = 8 * 1024;
+const cut = " [truncated]";
+
+const secretSources = new Set<() => Iterable<string>>();
+export function registerDiagnosticSecrets(source: () => Iterable<string>) {
+  secretSources.add(source);
+  return () => {
+    secretSources.delete(source);
+  };
+}
+export const currentDiagnosticSecrets = () =>
+  new Set(Array.from(secretSources).flatMap((source) => [...source()]));
+
+export function boundDiagnosticText(text: string, limit = fieldLimit): string {
+  if (text.length <= limit) return text;
+  let end = limit;
+  while (end > 0 && !/\s/.test(text[end]!)) end--;
+  return text.slice(0, end).trimEnd() + cut;
+}
 
 // Mirrors the credential value matchers in tools/diagnostics/Export-Privacy.ps1.
 const credentialName =
@@ -9,14 +28,17 @@ const tokens = [
   /(?:sk-(?:ant-|proj-|svcacct-)?|llx-|phc_|gh[pousr]_|github_pat_|xox[baprs]-|AIza|npm_|glpat-|pypi-)[a-z0-9_-]{4,}/gi,
   /(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])/gi,
   /\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/gi,
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----/gs,
-  /(?<=\bBearer[ \t]+)[A-Za-z0-9._+/=-]+/gi,
-  /(?<=\b(?:credential|api[ -]?key|access token)[ \t]+)[\w.+/=-]{8,}/gi,
-  /(?<=https?:\/\/)[^/\s:@]+:[^/\s@]+(?=@)/gi,
-  /(?<=\b(?:encodedcommand|encodedarguments|timinginput)[ \t]+["']?)[A-Za-z0-9+/=]+/gi,
+];
+const labeledTokens = [
+  /(\bBearer[ \t]+)[A-Za-z0-9._+/=-]+/gi,
+  /(\b(?:credential|api[ -]?key|access token)[ \t]+)[\w.+/=-]{8,}/gi,
+  /(https?:\/\/)[^/\s:@]+:[^/\s@]+(?=@)/gi,
+  /(\b(?:encodedcommand|encodedarguments|timinginput)[ \t]+["']?)[A-Za-z0-9+/=]+/gi,
 ];
 const pair =
-  /(?<![\w.-])(?:([\w.-]+)(["']?)[ \t]*[:=][ \t]*|--?([\w.-]+)[ \t]+)("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\[redacted\]|(?:(?:Basic|Bearer)[ \t]+)?[^\s"'<>,;}\]]+)/gi;
+  /(?<![\w.-])([\w.-]+)(["']?)[ \t]*[:=][ \t]*("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\[redacted\]|[^\s"'<>\[{},;\]}]+)/gi;
+const secretFlag = /(?<!\S)(--?([\w.-]+)[ \t]+)("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\S+)/g;
+const percentRun = /%[\da-f]{2}(?:%[\da-f]{2}|[\w.~-])*/gi;
 const entropyRun = /[A-Za-z0-9_+/-]{32,}={0,2}/g;
 const hexOrGuid = /^(?:[0-9a-f]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 
@@ -32,23 +54,68 @@ function redactRun(run: string) {
   return entropy >= 4.3 ? redacted : run;
 }
 
-function redactKnownValues(text: string, knownValues: readonly string[]) {
+function redactKnownValues(text: string, knownValues: Iterable<string>, encoded = false) {
   for (const value of knownValues) {
-    if (!value) continue;
+    if (value.length < 12) continue;
     text = text
       .replaceAll(value, redacted)
       .replaceAll(JSON.stringify(value).slice(1, -1), redacted);
     try {
-      text = text.replaceAll(encodeURIComponent(value), redacted);
+      const uri = encodeURIComponent(value);
+      text = text.replaceAll(encodeURIComponent(uri), redacted).replaceAll(uri, redacted);
     } catch {
       // An unpaired surrogate has no URI representation. The literal was already masked.
+    }
+    if (encoded) {
+      const bytes = new TextEncoder().encode(value);
+      const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join("");
+      const packed = btoa(binary);
+      const forms = [packed, packed.replace(/=+$/, "")];
+      for (const form of forms.flatMap((part) => [part, base64url(part)]))
+        text = text.replaceAll(form, redacted);
+      // An enclosing base64 value may start the secret after one or two bytes of a group.
+      // Match the complete interior groups, then mask the adjacent characters sharing its bytes.
+      for (const prefix of [0, 1, 2]) {
+        const aligned = btoa("\0".repeat(prefix) + binary);
+        const end = Math.floor((prefix + binary.length) / 3) * 4;
+        const before = prefix ? 4 - prefix : 0;
+        const after = Math.ceil((((prefix + binary.length) % 3) * 8) / 6);
+        const interior = aligned.slice(prefix ? 4 : 0, end);
+        for (const core of [interior, base64url(interior)]) {
+          let index = text.indexOf(core);
+          while (index !== -1) {
+            let start = index;
+            let finish = index + core.length;
+            while (start > index - before && /[\w+/-]/.test(text[start - 1] ?? "")) start--;
+            while (finish < index + core.length + after && /[\w+/-]/.test(text[finish] ?? ""))
+              finish++;
+            text = text.slice(0, start) + redacted + text.slice(finish);
+            index = text.indexOf(core, start + redacted.length);
+          }
+        }
+      }
     }
   }
   return text;
 }
+const base64url = (value: string) => value.replaceAll("+", "-").replaceAll("/", "_");
 
 function redactTokens(text: string) {
   for (const pattern of tokens) text = text.replace(pattern, redacted);
+  for (const pattern of labeledTokens) text = text.replace(pattern, `$1${redacted}`);
+  const privateKeyStart = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g;
+  const privateKeyEnd = /-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+  let start: RegExpExecArray | null;
+  let offset = 0;
+  let projected = "";
+  while ((start = privateKeyStart.exec(text))) {
+    privateKeyEnd.lastIndex = privateKeyStart.lastIndex;
+    const end = privateKeyEnd.exec(text);
+    projected += text.slice(offset, start.index) + redacted;
+    if (!end) return projected;
+    offset = privateKeyStart.lastIndex = privateKeyEnd.lastIndex;
+  }
+  if (offset) return projected + text.slice(offset);
   return text;
 }
 
@@ -62,18 +129,37 @@ export function redactTranscriptText(text: string, knownValues: readonly string[
   return redactTokens(text);
 }
 
-function redactValues(text: string, knownValues: readonly string[]) {
-  text = redactKnownValues(text, knownValues);
+function redactValues(text: string, knownValues: Iterable<string>) {
+  text = redactTokens(redactKnownValues(text, knownValues, true));
   text = text.replace(/(\b(?:Set-Cookie|Cookie)[ \t]*:[ \t]*).*$/gim, `$1${redacted}`);
-  text = text.replace(pair, (match, name, _quote, flag, value: string) => {
-    if (!isCredentialName(name ?? flag)) return match;
+  text = text.replace(pair, (match, name, _quote, value: string) => {
+    if (!isCredentialName(name)) return match;
     const quote = /^["']/.test(value) ? value[0] : "";
     return `${match.slice(0, -value.length)}${quote}${redacted}${quote}`;
   });
-  return redactTokens(text).replace(entropyRun, redactRun);
+  return text
+    .replace(secretFlag, (match, prefix, name) =>
+      isCredentialName(name) ? prefix + redacted : match,
+    )
+    .replace(entropyRun, redactRun);
 }
 
-export function redactDiagnosticText(text: string, knownValues: readonly string[] = []): string {
+export function redactDiagnosticText(
+  text: string,
+  knownValues: Iterable<string> = currentDiagnosticSecrets(),
+): string {
+  text = boundDiagnosticText(text).replace(percentRun, (encoded) => {
+    let decoded = encoded;
+    for (let pass = 0; pass < 2; pass++) {
+      try {
+        decoded = decodeURIComponent(decoded);
+      } catch {
+        break;
+      }
+      if (redactValues(decoded, knownValues) !== decoded) return redacted;
+    }
+    return encoded;
+  });
   // Mask well-formed quoted pairs before decoding escaped text embedded in a provider message.
   const masked = redactValues(text, knownValues);
   const decoded = masked.replace(/\\u([0-9a-f]{4})|\\(["/])/gi, (_, code, character) =>
@@ -83,3 +169,11 @@ export function redactDiagnosticText(text: string, knownValues: readonly string[
   const result = redactValues(decoded, knownValues);
   return result === decoded ? masked : result;
 }
+
+export const redactDiagnosticLines = (text: string) => {
+  const known = currentDiagnosticSecrets();
+  return text
+    .split("\n")
+    .map((line) => redactDiagnosticText(line, known))
+    .join("\n");
+};

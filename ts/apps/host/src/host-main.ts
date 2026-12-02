@@ -10,6 +10,7 @@ import { hostOwnership } from "./host-ownership.ts";
 import { hostRedirectionTrust, relaunchOutOfGuard } from "./redirection-trust.ts";
 import { currentReceiptExport, fatalReceipt } from "./receipt-export.ts";
 import { setSendAuditSink } from "./engine/diagnostic.ts";
+import { redactDiagnosticLines } from "@pe/agent-contracts/diagnostic-redaction";
 
 // The installer stub and the login Run key start the installed host with no stdio anyone reads, so
 // a host that dies before bind (a refused claim, a thrown binding) leaves nothing behind. Tee every
@@ -30,9 +31,9 @@ if (hostOwnership.lane === "installed") {
     stream.write = ((chunk: string | Uint8Array, ...rest: never[]) => {
       try {
         // eslint-disable-next-line no-control-regex -- the logger colors its console lines
-        appendLog(String(chunk).replace(/\x1b\[[0-9;]*m/g, ""));
+        appendLog(redactDiagnosticLines(String(chunk).replace(/\x1b\[[0-9;]*m/g, "")));
       } catch (error) {
-        write(`Host log append failed: ${String(error)}\n`);
+        write(`Host log append failed: ${redactDiagnosticLines(String(error))}\n`);
         // The log is a courtesy; never let it take the host down.
       }
       return write(chunk, ...rest);

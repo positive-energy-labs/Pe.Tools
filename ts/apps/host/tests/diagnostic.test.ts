@@ -1,5 +1,10 @@
-import { Effect } from "effect";
-import { expect, expectTypeOf } from "vite-plus/test";
+import { Effect, References } from "effect";
+import { expect, expectTypeOf, test } from "vite-plus/test";
+import {
+  redactDiagnosticLines,
+  redactDiagnosticText,
+  registerDiagnosticSecrets,
+} from "@pe/agent-contracts/diagnostic-redaction";
 import {
   catalogModelForAudit,
   makeEngineDiagnostics,
@@ -10,6 +15,55 @@ import {
 import { gatewayHostForAudit } from "@pe/agent-contracts/gateway";
 import { LaneId } from "@pe/agent-contracts/pea-session";
 import { captureLogs, effectTest } from "./effect-test.ts";
+
+effectTest("event, debug and raw log lines mask encoded credentials already in memory", () => {
+  const logs = captureLogs();
+  return Effect.gen(function* () {
+    const known = "aaaaabaaaaabaaaaabaaaa";
+    const escaped = 'fixture-escaped"credential';
+    const token = "sk-fake-unknown-encoding-marker";
+    const percent = [...token].map((char) => `%${char.charCodeAt(0).toString(16)}`).join("");
+    const forms = [
+      known,
+      JSON.stringify(escaped).slice(1, -1),
+      percent,
+      encodeURIComponent(percent),
+      encodeURIComponent(escaped),
+      encodeURIComponent(encodeURIComponent(escaped)),
+      ...["", "x", "xy"].flatMap((prefix) =>
+        ["base64", "base64url"].map((format) =>
+          Buffer.from(`${prefix}${known}tail`).toString(format as "base64" | "base64url"),
+        ),
+      ),
+    ];
+    const forget = registerDiagnosticSecrets(() => [known, escaped, "abc"]);
+    yield* Effect.addFinalizer(() => Effect.sync(forget));
+    const diagnostics = makeEngineDiagnostics();
+    const line = `Fixture 403 ${forms.join(" ")}`;
+    yield* diagnostics.event("provider-diagnostic", { diagnostic: line });
+    yield* diagnostics.log(line);
+    const output = JSON.stringify(logs.lines);
+    const raw = redactDiagnosticLines(`${line}\n    at fixture (source.ts:3:4)`);
+    for (const value of forms) {
+      expect(output.includes(value)).toBe(false);
+      expect(raw.includes(value)).toBe(false);
+    }
+    expect(output).toContain("Fixture 403");
+    expect(output).toContain("settings-debug");
+    expect(raw).toContain("\n    at fixture (source.ts:3:4)");
+    expect(redactDiagnosticText("abc remains")).toBe("abc remains");
+  }).pipe(Effect.provide(logs.layer), Effect.provideService(References.MinimumLogLevel, "Debug"));
+});
+
+test("a one MiB adversarial Bearer field is redacted within 50 ms", () => {
+  const input = `Bearer${" ".repeat(1024 * 1024 - 7)}x`;
+  const start = performance.now();
+  const output = redactDiagnosticText(input);
+  const duration = performance.now() - start;
+  expect(duration).toBeLessThan(50);
+  expect(output.endsWith("[truncated]")).toBe(true);
+  expect(output.length).toBeLessThan(8_300);
+});
 
 effectTest("each diagnostic writer projects credentials out before writing", () => {
   const logs = captureLogs();

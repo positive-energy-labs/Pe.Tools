@@ -32,6 +32,10 @@ import {
 import { withNativeCodexAuth } from "./provider-wire.ts";
 import { safeKeyFingerprint, unknownEvidence, type SavedSetupEvidence } from "./diagnostic.ts";
 import { gatewayHostForAudit, projectGatewayOrigin } from "@pe/agent-contracts/gateway";
+import {
+  isCredentialName,
+  registerDiagnosticSecrets,
+} from "@pe/agent-contracts/diagnostic-redaction";
 import { openKeyFingerprint } from "./inference-secrets.ts";
 
 const providerSettings = Schema.Struct({
@@ -195,6 +199,8 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const exchangeSecret = randomBytes(32).toString("base64url");
   // Keep retired credentials in the filter while their old engine processes may still report.
   const diagnosticSecrets = new Set([exchangeSecret]);
+  const unregisterSecrets = registerDiagnosticSecrets(() => diagnosticSecrets);
+  yield* Effect.addFinalizer(() => Effect.sync(unregisterSecrets));
   yield* fs.makeDirectory(identityRoot, { recursive: true });
   const history = yield* Effect.forEach(
     (yield* fs.readDirectory(identityRoot)).filter(managedInstance),
@@ -280,6 +286,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       if (!(yield* fingerprint.isCurrent)) return;
       const key = yield* savedKey(instanceId, name);
       if (key.length < minimumInferenceKeyLength) return;
+      diagnosticSecrets.add(key);
       const digest = fingerprint.digest(key);
       if (pays === "firm-key") {
         const current = resolveKey(
@@ -540,6 +547,12 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     if (!fingerprint || !(yield* fingerprint.isCurrent)) fingerprint = yield* openSecret;
     const seed = fingerprint;
     const { providerInstances, projectSettingsOverrides } = yield* readSettings();
+    for (const [id, instance] of Object.entries(providerInstances)) {
+      if (!managedInstance(id)) continue;
+      for (const row of Option.getOrUndefined(instanceEnvironment(instance.environment)) ?? [])
+        if (row.value && row.value.length >= 12 && isCredentialName(row.name))
+          diagnosticSecrets.add(row.value);
+    }
     const { override, firm } = yield* policy.gateway();
     const preferred = override === "direct" ? "" : override || firm;
     const gateways = [...new Set([preferred, firm].filter(Boolean))];
@@ -602,6 +615,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
             : row?.value;
           if (row?.valueRedacted && stored === undefined)
             return { ...entry, unavailable: "saved-key-unreadable" as const };
+          if (stored && stored.length >= 12) diagnosticSecrets.add(stored);
           return stored && stored.trim().length >= minimumInferenceKeyLength
             ? entry
             : laneRoute(kind, { gateway: "", credential: "personal-key" });

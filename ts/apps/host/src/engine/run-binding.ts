@@ -11,14 +11,16 @@ import {
 } from "../control.ts";
 import { RunRegistry } from "../run-registry.ts";
 import { note, sha256Hex, type StateRoot } from "@pe/host-contracts/kinds";
+import { engineDiagnostics } from "./diagnostic.ts";
 
 export const noteClaudeMissedConnection = (machine: StateRoot, thread: string) => {
-  const reason = "Claude did not connect to Pea within 15 seconds.";
+  const { reason, sessionId } = engineDiagnostics.claudeStartupNotice(thread);
+  const path = sessionId ?? "unknown";
   note(machine, {
     class: "keep",
     place: "Pea Claude",
-    path: thread,
-    sha256: sha256Hex(`${thread}:${reason}`),
+    path,
+    sha256: sha256Hex(`${path}:${reason}`),
     reason,
   });
 };
@@ -71,7 +73,7 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
   feed: RunBindingFeed,
   exchangeSecret: string,
   startupNotice: (thread: string) => Effect.Effect<void> = (thread) =>
-    Effect.logWarning("Claude did not connect to Pea within 15 seconds", { thread }),
+    engineDiagnostics.claudeStartupNotice(thread).warning,
 ) {
   const registry = yield* RunRegistry;
   const startupChecks = yield* FiberSet.make();
