@@ -363,11 +363,14 @@ const unread = (shell: ReturnType<typeof openShellState>) =>
   (shell.read().Runs.outcome as { value: { replies: { run: string }[] } }).value.replies.map(
     ({ run }) => run,
   );
+/** The chat's read number as the file holds it. */
 const saved = (root: ReturnType<typeof machine>) => {
   const stored = read(noticesKind.in(root));
   if (stored.kind !== "ok") throw Error(`notices file is ${stored.kind}`);
-  return Object.keys(stored.value.replies.t?.unread ?? {});
+  return stored.value.replies.t;
 };
+const readThrough = (shell: ReturnType<typeof openShellState>, through: number) =>
+  shell.act({ kind: "read-replies", reads: {}, thread: "t", through });
 
 test("a row's read revision persists apart from the saved tabs", () => {
   const root = machine();
@@ -387,20 +390,27 @@ test("a row's read revision persists apart from the saved tabs", () => {
   });
 });
 
-// Required: run A's completion delayed past run B's. Both are unread; reading B leaves A.
-test("a run whose completion arrives after a later run's still joins the unread set", () => {
-  const shell = openShellState(machine());
+// A chat is one unread entry, its latest reply; reading it reads the chat through that run.
+test("a chat's latest reply is its one unread entry, and reading it reads the chat", () => {
+  const root = machine();
+  const shell = openShellState(root);
   project(shell, chat());
-  project(shell, chat(going("a", 1), done("b", 2, 200)));
+  project(shell, chat(done("a", 1, 100), done("b", 2, 200)));
   expect(unread(shell)).toEqual(["b"]);
-  expect(shell.act({ kind: "read-replies", reads: {}, thread: "t", runs: ["b"] }).kind).toBe(
-    "committed",
-  );
-  project(shell, chat(done("a", 1, 300), done("b", 2, 200)));
-  expect(unread(shell)).toEqual(["a"]);
   expect(shell.read().Runs.outcome).toMatchObject({
-    value: { replies: [{ threadId: "t", run: "a", what: "Size the risers", says: "a done" }] },
+    value: {
+      unreadChats: 1,
+      replies: [{ threadId: "t", run: "b", ordinal: 2, what: "Size the risers", says: "b done" }],
+    },
   });
+  expect(readThrough(shell, 2).kind).toBe("committed");
+  expect(unread(shell)).toEqual([]);
+  expect(saved(root)).toBe(2);
+  const frames = shell.read().Runs.basis;
+  expect(readThrough(shell, 1).kind).toBe("committed");
+  expect(shell.read().Runs.basis, "already read that far: nothing committed").toEqual(frames);
+  project(shell, chat(done("a", 1), done("b", 2), done("c", 3)));
+  expect(unread(shell)).toEqual(["c"]);
 });
 
 // Required: a surface closed mid-notice loses nothing; the reply is still unread after a restart,
@@ -411,53 +421,42 @@ test("an unread reply survives a host restart and projections that omit its chat
   project(first, chat());
   project(first, chat(done("a", 1)));
   const restarted = openShellState(root);
+  project(restarted, chat(done("a", 1)));
   expect(unread(restarted)).toEqual(["a"]);
   project(restarted);
-  expect(unread(openShellState(root))).toEqual(["a"]);
+  expect(unread(restarted)).toEqual(["a"]);
 });
 
-// Required: opening the chat clears exactly the runs seen.
-test("reading replies removes exactly the named runs, and only once", () => {
-  const root = machine();
-  const shell = openShellState(root);
-  project(shell, chat());
-  project(shell, chat(done("a", 1), done("b", 2), done("c", 3)));
-  const read = (runs: string[]) =>
-    shell.act({ kind: "read-replies", reads: {}, thread: "t", runs });
-  expect(read(["a", "c"]).kind).toBe("committed");
-  expect(unread(shell)).toEqual(["b"]);
-  const frames = shell.read().Runs.basis;
-  expect(read(["a"]).kind).toBe("committed");
-  expect(shell.read().Runs.basis, "nothing to read: nothing committed").toEqual(frames);
-  expect(unread(openShellState(root))).toEqual(["b"]);
-});
-
-// Review (31aa3915): the first sight excluded every run by the clock, so a run in flight when the
-// host first started never became unread. Only runs already complete at first sight are history.
+// A run in flight when the host first meets a chat has the highest number (T3 runs a chat's runs
+// one at a time), so the first sight reads through the completed history and the run joins later.
 test("a chat's history stays read at first sight, and a run then in flight joins after a restart", () => {
   const root = machine();
   project(openShellState(root), chat(done("old", 1), going("new", 2)));
+  expect(saved(root)).toBe(1);
   const restarted = openShellState(root);
+  project(restarted, chat(done("old", 1), going("new", 2)));
   expect(unread(restarted)).toEqual([]);
   project(restarted, chat(done("old", 1), done("new", 2)));
   expect(unread(restarted)).toEqual(["new"]);
 });
 
-// Review (31aa3915): a rolled-back run stayed unread with nothing left to open.
-test("a run the engine no longer holds leaves the unread set, on disk too", () => {
-  const root = machine();
-  const shell = openShellState(root);
+// A rolled-back run is simply no longer the latest; the reply before it is unread only if unread.
+test("a rolled-back reply stops being unread, and the one before it shows only if unread", () => {
+  const shell = openShellState(machine());
   project(shell, chat());
   project(shell, chat(done("a", 1), done("b", 2)));
-  expect(saved(root)).toEqual(["a", "b"]);
   project(shell, chat(done("a", 1)));
   expect(unread(shell)).toEqual(["a"]);
-  expect(saved(root)).toEqual(["a"]);
+  expect(readThrough(shell, 1).kind).toBe("committed");
+  project(shell, chat(done("a", 1), done("b", 2)));
+  project(shell, chat(done("a", 1)));
+  expect(unread(shell)).toEqual([]);
 });
 
-// Review (31aa3915): a failed write of the read state threw out of the register timer and the host
-// exited. The state is kept in memory, warned once, and saved once the file can be written.
-test("an unwritable notices file keeps replies in memory and saves them once writable", () => {
+// Review (bb09bfa2): with the file read-only, a rolled-back reply came back: each reload merged the
+// stale file into memory and the retry saved it. The file is now read once, at start; memory owns
+// the read state and the file only follows it.
+test("an unwritable notices file never feeds back: memory owns read state and the file follows", () => {
   const root = machine();
   const shell = openShellState(root);
   project(shell, chat());
@@ -466,16 +465,20 @@ test("an unwritable notices file keeps replies in memory and saves them once wri
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   for (const path of locked) chmodSync(path, path === file ? 0o444 : 0o555);
   try {
-    expect(() => project(shell, chat(done("a", 1)))).not.toThrow();
     expect(() => project(shell, chat(done("a", 1), done("b", 2)))).not.toThrow();
-    expect(unread(shell)).toEqual(["a", "b"]);
-    expect(saved(root)).toEqual([]);
+    expect(readThrough(shell, 1).kind).toBe("committed");
+    project(shell, chat(done("a", 1)));
+    expect(unread(shell)).toEqual([]);
+    expect(saved(root), "the file still holds the first sight").toBe(0);
     expect(warn).toHaveBeenCalledTimes(1);
   } finally {
     for (const path of locked) chmodSync(path, path === file ? 0o644 : 0o755);
     warn.mockRestore();
   }
-  expect(unread(shell)).toEqual(["a", "b"]);
-  expect(saved(root)).toEqual(["a", "b"]);
-  expect(unread(openShellState(root))).toEqual(["a", "b"]);
+  expect(unread(shell)).toEqual([]);
+  expect(saved(root)).toBe(1);
+  // Another writer's file is never read back while the host runs.
+  writeFileSync(file, JSON.stringify({ seen: {}, replies: { t: 0 } }));
+  project(shell, chat(done("a", 1)));
+  expect(unread(shell)).toEqual([]);
 });

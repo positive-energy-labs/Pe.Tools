@@ -183,7 +183,9 @@ test("the tray sizes the native card, dismisses without seeing, and ignores deli
 // Verifier repro (b75ddff5): the tray matched cards by chat and end time, so a chat's second run
 // ending at the same moment replaced the first. Each run is its own card, and dismissing the shown
 // card reads that run alone.
-test("two runs of one chat with the same end time put up two tray cards", async () => {
+// Cards are keyed by chat and run number, so a later reply ending at the same moment still gets
+// its own card, and dismissing it reads the chat through that reply.
+test("a later reply of one chat with the same end time puts up its own card", async () => {
   render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture={false} />);
   await replies("u1");
   expect(await screen.findByText("1/1")).toBeTruthy();
@@ -192,7 +194,7 @@ test("two runs of one chat with the same end time put up two tray cards", async 
   fireEvent.click(screen.getByRole("button", { name: "next" }));
   expect(await screen.findByText("2/2")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "dismiss" }));
-  await waitFor(() => expect(unread()).toEqual(["u1"]));
+  await waitFor(() => expect(unread()).toEqual([]));
   expect(card()).toBeNull();
 });
 

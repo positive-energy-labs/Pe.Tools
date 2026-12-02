@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 // The transcript's one writer of read replies. The page as it is at the moment of writing decides
-// (geometry, visibility, cover), and only the runs whose ends were seen leave the unread set.
+// (geometry, visibility, cover), and a chat is read through its unread reply only once that
+// reply's end was seen.
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { useAcknowledgeShown } from "./notice-feed";
 
-const calls: { body: { kind: string; thread: string; runs: string[] } }[] = [];
+const calls: { body: { kind: string; thread: string; through: number } }[] = [];
 let answer: () => Promise<unknown> = async () => ({ kind: "committed" });
 vi.mock("#/host/pe-client", () => ({
   peClient: {
@@ -29,8 +30,8 @@ vi.mock("#/host/resource-stream", () => ({
   }),
 }));
 
-/** The host's reading: chat t's unread replies, by run. */
-const publish = (...runs: string[]) => {
+/** The host's reading: chat t's unread reply, if any: its run and the engine's number for it. */
+const publish = (run?: string, ordinal = 2) => {
   cut = {
     Runs: {
       basis: { incarnation: 1, epoch: 1, rev: calls.length + 1 },
@@ -39,14 +40,10 @@ const publish = (...runs: string[]) => {
         value: {
           rows: [],
           seen: {},
-          replies: runs.map((run) => ({
-            threadId: "t",
-            run,
-            at: 1,
-            what: "Chat",
-            says: null,
-            url: null,
-          })),
+          replies: run
+            ? [{ threadId: "t", run, ordinal, at: 1, what: "Chat", says: null, url: null }]
+            : [],
+          unreadChats: run ? 1 : 0,
           delivery: { tray: false, looking: [] },
         },
       },
@@ -117,45 +114,44 @@ afterEach(() => {
 });
 
 const settle = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-const runs = () => calls.map(({ body }) => body.runs);
+const throughs = () => calls.map(({ body }) => body.through);
 const scroll = () => document.querySelector("[data-scroller]")!.dispatchEvent(new Event("scroll"));
 
-// Required: opening the chat clears exactly the runs seen.
-test("opening the chat reads exactly the replies whose ends are in view", async () => {
-  publish("run-a", "run-b");
+// Required: opening the chat reads it through the reply seen, and nothing it has not seen.
+test("opening the chat reads it through the reply whose end is in view", async () => {
+  publish("run-b", 2);
   render(<Transcript />);
   await settle();
-  expect(calls[0]?.body).toEqual({
-    kind: "read-replies",
-    reads: {},
-    thread: "t",
-    runs: ["run-b"],
-  });
-  publish("run-a");
+  expect(calls[0]?.body).toEqual({ kind: "read-replies", reads: {}, thread: "t", through: 2 });
+});
+
+test("a reply that ends at an earlier moment is read once that moment's end is in view", async () => {
+  publish("run-a", 1);
+  render(<Transcript />);
   await settle(3_000);
-  expect(runs(), "run-a's end is below the scroller: still unread").toEqual([["run-b"]]);
+  expect(calls, "run-a's end is below the scroller: still unread").toHaveLength(0);
   earlierBottom = 500;
   scroll();
   await settle();
-  expect(runs()).toEqual([["run-b"], ["run-a"]]);
+  expect(throughs()).toEqual([1]);
 });
 
 test("a reply the transcript has not drawn is never read", async () => {
-  publish("run-x");
+  publish("run-x", 3);
   render(<Transcript />);
   await settle(3_000);
   expect(calls).toHaveLength(0);
 });
 
 test("a modal over the reply holds the write until it closes; the poll then writes once", async () => {
-  publish("run-b");
+  publish("run-b", 2);
   const close = modal();
   render(<Transcript />);
   await settle(3_000);
   expect(calls, "nothing is written while the modal covers the reply").toHaveLength(0);
   close();
   await settle(1_000);
-  expect(runs()).toEqual([["run-b"]]);
+  expect(throughs()).toEqual([2]);
   // The host's reading has not dropped it yet: this mount does not send it again.
   await settle(5_000);
   expect(calls).toHaveLength(1);
@@ -163,20 +159,20 @@ test("a modal over the reply holds the write until it closes; the poll then writ
 
 test("a reply scrolled out of view is not written; scrolling it in writes it", async () => {
   markTop = 900;
-  publish("run-b");
+  publish("run-b", 2);
   render(<Transcript />);
   await settle(3_000);
   expect(calls).toHaveLength(0);
   markTop = 300;
   scroll();
   await settle();
-  expect(runs()).toEqual([["run-b"]]);
+  expect(throughs()).toEqual([2]);
 });
 
 test("a failed write retries on the next check; closing the chat stops it", async () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   answer = async () => Promise.reject(Error("transport closed"));
-  publish("run-b");
+  publish("run-b", 2);
   const view = render(<Transcript />);
   await settle();
   await settle(1_000);
@@ -193,7 +189,7 @@ test.each([
   { width: 0, height: 1 },
 ])("a %o marker is never read", async (size) => {
   markSize = size;
-  publish("run-b");
+  publish("run-b", 2);
   render(<Transcript />);
   await settle(3_000);
   expect(calls).toHaveLength(0);
@@ -204,7 +200,7 @@ test.each([
 test("a marker under the scroller's scrollbar is not read", async () => {
   client = { height: 584, width: 400 };
   markTop = 590;
-  publish("run-b");
+  publish("run-b", 2);
   render(<Transcript />);
   await settle(3_000);
   expect(calls).toHaveLength(0);

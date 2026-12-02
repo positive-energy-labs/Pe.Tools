@@ -98,8 +98,8 @@ const replyText = (view: SessionView, turn: string) =>
   ) || null;
 
 /**
- * Each chat's runs as the host can see them now, for its unread set (`replies.ts`). A chat whose
- * view the host has not read is left out, so it keeps what it had.
+ * Each chat's runs as the host can see them now, for what is unread of it (`replies.ts`). A chat
+ * whose view the host has not read is left out, so it keeps what it had.
  */
 export function chatReplies(
   threads: readonly SessionRow[],

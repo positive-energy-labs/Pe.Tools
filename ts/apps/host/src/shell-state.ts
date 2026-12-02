@@ -43,7 +43,7 @@ type Threads = {
 type Shared = {
   places: PlacesFile;
   seen: ShellRuns["seen"];
-  /** Each chat's unread and read replies (`replies.ts`). */
+  /** Each chat's highest read run (`replies.ts`). */
   replies: unread.Replies;
   selected: string | null;
   lineage: Readonly<Record<string, number>>;
@@ -167,7 +167,7 @@ export function createShellState({
   let shared = immutable(initial);
   const book = unread.replyBook();
   /** What the person has read, as the Runs reading carries it. */
-  const marks = (replies = shared.replies) => ({ seen: shared.seen, replies: book.list(replies) });
+  const marks = (replies = shared.replies) => ({ seen: shared.seen, ...book.list(replies) });
   let sequence = 0;
   let applyingLineage = false;
   /** Settles when the Save As store move in flight ends, committed or aborted. */
@@ -458,7 +458,7 @@ export function createShellState({
       }
       case "read-replies": {
         // Reading a reply is always right to record, whatever else moved: no basis to check.
-        const replies = unread.readReplies(shared.replies, act.thread, act.runs);
+        const replies = unread.readReplies(shared.replies, act.thread, act.through);
         const Runs = replies && ok({ ...value(cut.Runs.outcome), ...marks(replies) });
         const next = Runs ? commit({ Runs }, { ...shared, replies }) : bases;
         return { kind: "committed", bases: next };
@@ -512,7 +512,7 @@ export function createShellState({
         rows: ShellRuns["rows"];
         delivery: ShellRuns["delivery"];
         directory: readonly NavigationThread[];
-        /** Every chat the host can see, with its completed replies; omitted chats keep theirs. */
+        /** Every chat the host can see, with its runs; omitted chats keep their last view. */
         chats?: readonly unread.ChatReplyView[];
       },
     ) {

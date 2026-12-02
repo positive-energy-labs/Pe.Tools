@@ -26,7 +26,7 @@ export function followNotices(surface: "tray" | "browser", onDue: (due: Due) => 
       .sort((a, b) => Number(b.delivery === "ask") - Number(a.delivery === "ask"));
     const candidates = [
       ...rows.map((row) => ({ key: `${row.key}@${row.revision}`, row })),
-      ...current.replies.map((reply) => ({ key: `${reply.threadId}#${reply.run}`, reply })),
+      ...current.replies.map((reply) => ({ key: `${reply.threadId}#${reply.ordinal}`, reply })),
     ];
     const before = known;
     known = new Set(candidates.map(({ key }) => key));
@@ -40,8 +40,8 @@ export function followNotices(surface: "tray" | "browser", onDue: (due: Due) => 
   });
 }
 
-/** A reply's card is keyed by chat plus run; reading it reads that run and nothing else. */
-const replyDue = ({ threadId, run, at, what, says, url }: UnreadReply): Due => ({
+/** A reply's card is keyed by chat plus run; reading it reads the chat through that run. */
+const replyDue = ({ threadId, run, ordinal, at, what, says, url }: UnreadReply): Due => ({
   notice: {
     id: `thread:${threadId}#${run}`,
     revision: at,
@@ -50,7 +50,7 @@ const replyDue = ({ threadId, run, at, what, says, url }: UnreadReply): Due => (
     ...(url ? { href: url } : {}),
     act: { kind: "reply", threadId },
   },
-  see: () => readReplies(threadId, [run]),
+  see: () => readReplies(threadId, ordinal),
 });
 
 const rowDue = (row: RegisterRow): Due => ({ notice: cardOf(row), see: () => markSeen(row) });

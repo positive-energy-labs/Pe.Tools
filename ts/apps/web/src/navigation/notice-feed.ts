@@ -18,12 +18,12 @@ export function currentRegister(cut: ShellCut | null) {
 
 type Row = Pick<RegisterRow, "key" | "revision" | "threadId" | "group">;
 
-/** A finished chat's row: what it says is the chat's unread replies, held by the host per run. */
+/** A finished chat's row: whether it is unread is the host's per-chat read number. */
 const isReplyRow = (row: Row) =>
   row.threadId !== null && row.key === `thread:${row.threadId}` && row.group === "unread";
 
-/** Unread by the host's one record: a finished chat while any reply of it is unread, any other row
- *  until the revision a person last read. */
+/** Unread by the host's one record: a finished chat while its latest reply is unread, any other
+ *  row until the revision a person last read. */
 export const isUnseen = (runs: Pick<ShellRuns, "seen" | "replies">, row: Row) =>
   isReplyRow(row)
     ? runs.replies.some((reply) => reply.threadId === row.threadId)
@@ -33,11 +33,9 @@ export const isUnseen = (runs: Pick<ShellRuns, "seen" | "replies">, row: Row) =>
  *  (`useAcknowledgeShown`) or by its own card (`readReplies`), never by a press on the chat's row. */
 export const markSeen = (row: Row) => (isReplyRow(row) ? Promise.resolve() : see(row));
 
-/** These replies of one chat leave its unread set. Reading is always right, so there is no basis. */
-export const readReplies = (thread: string, runs: readonly string[]) =>
-  peClient.call("places.put", {
-    body: { kind: "read-replies", reads: {}, thread, runs: [...runs] },
-  });
+/** Reads one chat through run `through`. Reading is always right, so there is no basis. */
+export const readReplies = (thread: string, through: number) =>
+  peClient.call("places.put", { body: { kind: "read-replies", reads: {}, thread, through } });
 
 type Register = NonNullable<ReturnType<typeof currentRegister>>;
 
@@ -114,10 +112,10 @@ const replyEnd = (mark: HTMLElement, run: string) =>
 
 /**
  * The transcript's one writer of read replies. `mark` is drawn after the last thing the transcript
- * renders; each of this chat's unread replies is read once the end of its run is seen
- * (`isReplySeen`) at the moment of writing, and only those runs leave the unread set. Checks run on
- * a fresh reading, any scroll, the page becoming visible, and once a second while this chat has
- * unread replies (closing an app dialog moves nothing else). Focus plays no part. Not seen: another
+ * renders; this chat's unread reply is read once the end of its run is seen (`isReplySeen`) at the
+ * moment of writing, which reads the chat through that run. Checks run on a fresh reading, any
+ * scroll, the page becoming visible, and once a second while this chat is unread (closing an app
+ * dialog moves nothing else). Focus plays no part. Not seen: another
  * program's window over the browser; a shell that hides its window without the page going hidden
  * (tray and Revit pane are expected to report hidden, unverified).
  */
@@ -127,22 +125,19 @@ export function useAcknowledgeShown(thread: string | undefined) {
     if (!mark || !thread) return;
     const readings = shellReadings();
     let sending = false;
-    // Runs this mount has read; the host's next reading drops them, so they are never sent twice.
-    const sent = new Set<string>();
+    // The furthest run this mount has read; the host's next reading drops it, so it is sent once.
+    let sent = -1;
     const attempt = () => {
       if (sending) return;
-      const runs = (currentRegister(readings.read())?.replies ?? [])
-        .filter((reply) => reply.threadId === thread)
-        .map((reply) => reply.run)
-        .filter((run) => {
-          if (sent.has(run)) return false;
-          const end = replyEnd(mark, run);
-          return end !== undefined && isReplySeen(end);
-        });
-      if (!runs.length) return;
+      const reply = currentRegister(readings.read())?.replies.find(
+        (unread) => unread.threadId === thread,
+      );
+      if (!reply || reply.ordinal <= sent) return;
+      const end = replyEnd(mark, reply.run);
+      if (!end || !isReplySeen(end)) return;
       sending = true;
-      void readReplies(thread, runs)
-        .then(() => runs.forEach((run) => sent.add(run)), console.error)
+      void readReplies(thread, reply.ordinal)
+        .then(() => (sent = Math.max(sent, reply.ordinal)), console.error)
         .finally(() => (sending = false));
     };
     const timer = setInterval(attempt, 1_000);

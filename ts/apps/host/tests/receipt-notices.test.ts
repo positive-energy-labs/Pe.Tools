@@ -13,6 +13,7 @@ import {
   registerRowSchema,
   persistedActionReceiptSchema,
   routeAddress,
+  UNREAD_CHATS_SHOWN,
 } from "@pe/agent-contracts";
 import { buildRuns, chatReplies, type NoticeSources } from "../src/runs.ts";
 import { createShellState } from "../src/shell-state.ts";
@@ -283,11 +284,12 @@ test("every source speaks in its own words, grouped waits, working, interrupted,
   registerRowSchema.array().parse(rows);
 });
 
-// Review (31aa3915): each unread reply carried its whole text, so 120 long replies outgrew one
-// reading frame. A reply now carries a bounded opening, cut on a word.
-test("a large unread set carries bounded previews and stays well inside one reading frame", () => {
-  const text = "Resized the riser and rechecked every branch. ".repeat(400).slice(0, 18_000);
-  const threads = Array.from({ length: 120 }, (_, i) => thread(`t${i}`, "completed"));
+// Reviews (31aa3915, bb09bfa2): whole reply texts, then thousands of unread replies, outgrew one
+// reading frame. A reading carries one bounded opening per unread chat, for the most recent
+// `UNREAD_CHATS_SHOWN` chats, and the count of all of them.
+test("5,000 unread chats stay well inside one reading frame", () => {
+  const text = "Resized the riser and rechecked every branch. ".repeat(40);
+  const threads = Array.from({ length: 5_000 }, (_, i) => thread(`t${i}`, "completed"));
   const views = new Map(threads.map((row) => [row.ref, view(row, undefined, text)] as const));
   const chats = chatReplies(threads, views);
   const shell = createShellState({
@@ -300,9 +302,11 @@ test("a large unread set carries bounded previews and stays well inside one read
   project(chats.map((chat) => ({ ...chat, runs: [] })));
   project(chats);
   const reading = shell.read().Runs;
-  const replies = (reading.outcome as { value: { replies: { says: string | null }[] } }).value
-    .replies;
-  expect(replies).toHaveLength(120);
+  const { replies, unreadChats } = (
+    reading.outcome as { value: { replies: { says: string | null }[]; unreadChats: number } }
+  ).value;
+  expect(unreadChats).toBe(5_000);
+  expect(replies).toHaveLength(UNREAD_CHATS_SHOWN);
   for (const { says } of replies) {
     expect(says!.length).toBeLessThanOrEqual(281);
     expect(says).toMatch(/\S…$/);

@@ -183,9 +183,9 @@ test("OS followers defer to the tray and attended chats, and each raises a new r
   );
   await reply(false, [], "r1", "r2", "r3");
   expect(raised).toHaveBeenCalledTimes(2);
-  // Raising writes nothing: every reply is still unread.
+  // Raising writes nothing: the chat is still unread at its latest reply.
   expect(register.read().Runs.outcome).toMatchObject({
-    value: { replies: [{ run: "r1" }, { run: "r2" }, { run: "r3" }] },
+    value: { replies: [{ run: "r3", ordinal: 3 }], unreadChats: 1 },
   });
 });
 

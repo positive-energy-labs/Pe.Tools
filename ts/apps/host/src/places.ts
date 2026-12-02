@@ -18,7 +18,7 @@ import {
 } from "@pe/host-contracts/kinds";
 import { z } from "zod";
 import { createShellState } from "./shell-state.ts";
-import { chatRepliesSchema, mergeReplies } from "./replies.ts";
+import { readThroughSchema } from "./replies.ts";
 
 /** Places format 2 holds field values (ADR 0063 rule 1). */
 const PLACES_FORMAT = 2;
@@ -46,20 +46,12 @@ export const placesKind = stateKind({
   segments: () => ["places.json"],
   empty: emptyPlaces,
 });
-/** What the person has read: Register rows by revision, and each chat's replies (`replies.ts`). */
+/** What the person has read: Register rows by revision, and each chat's highest read run. */
 const noticesSchema = z.strictObject({
   seen: z.record(z.string(), z.int().nonnegative()),
-  replies: z.record(z.string(), chatRepliesSchema),
+  replies: readThroughSchema,
 });
 type Notices = z.infer<typeof noticesSchema>;
-const noNotices = (): Notices => ({ seen: {}, replies: {} });
-/** Two writers' read state as one; reading only grows, so nothing read or unread is lost. */
-const mergeNotices = (a: Notices, b: Notices): Notices => {
-  const seen = { ...a.seen };
-  for (const [key, revision] of Object.entries(b.seen))
-    seen[key] = Math.max(seen[key] ?? revision, revision);
-  return { seen, replies: mergeReplies(a.replies, b.replies) };
-};
 export const noticesKind = stateKind({
   place: () => "Read replies",
   schema: noticesSchema,
@@ -119,34 +111,25 @@ export function openShellState(
     // Reads still project the valid rows when the file cannot be rewritten.
   }
 
-  // Read state is never worth stopping the host for. A write that fails keeps the state here,
-  // warns once, and is merged into every reload and retried until it lands; another writer's state
-  // is merged, never refused.
-  let unsaved: Notices | undefined;
+  // Read state is read from disk once, here; after that memory is its one owner and the file only
+  // follows it. A write that fails is never worth stopping the host for: it warns once and the
+  // latest state is written again on the next reload or commit, and the file is never read back.
+  let held: Notices = stateValue(read(notices)) ?? { seen: {}, replies: {} };
+  let unsaved = false;
   let warned = false;
-  const save = (next: Notices, base: Notices | undefined) => {
+  const save = () => {
     try {
-      updateState(notices, (stored) =>
-        stored && !isDeepStrictEqual(stored, base) ? mergeNotices(stored, next) : next,
-      );
-      unsaved = undefined;
-      warned = false;
+      updateState(notices, () => held);
+      unsaved = warned = false;
     } catch (error) {
-      unsaved = next;
+      unsaved = true;
       if (!warned) console.warn("Read replies are kept in memory until they can be saved", error);
       warned = true;
     }
   };
-  const currentNotices = () => {
-    const stored = stateValue(read(notices));
-    if (!unsaved) return stored ?? noNotices();
-    const merged = stored ? mergeNotices(stored, unsaved) : unsaved;
-    save(merged, stored);
-    return merged;
-  };
-  const unpack = (stored = emptyPlaces(), { seen, replies }: Notices = currentNotices()) => {
+  const unpack = (stored = emptyPlaces()) => {
     const { places, format: _format, ...state } = normalized(stored);
-    return { ...state, places: { places }, seen, replies };
+    return { ...state, places: { places }, ...held };
   };
   type Shared = Parameters<typeof createShellState>[0]["initial"];
   const placesOf = ({ seen: _seen, replies: _replies, ...state }: Shared) => state;
@@ -155,11 +138,14 @@ export function openShellState(
     incarnation,
     admittedRoutes,
     initial: unpack(),
-    load: () => unpack(stateValue(read(file))),
+    load: () => {
+      if (unsaved) save();
+      return unpack(stateValue(read(file)));
+    },
     persist: (state, previous) => {
       if (!isDeepStrictEqual(placesOf(state), placesOf(previous)))
         updateState(file, (stored) => {
-          if (!isDeepStrictEqual(placesOf(unpack(stored, noNotices())), placesOf(previous)))
+          if (!isDeepStrictEqual(placesOf(unpack(stored)), placesOf(previous)))
             throw new StateUnavailable(
               file.path,
               Error("Saved tabs changed since the last reading"),
@@ -173,8 +159,10 @@ export function openShellState(
             saveAs: [...(state.saveAs ?? [])],
           };
         });
-      if (!isDeepStrictEqual(noticesOf(state), noticesOf(previous)))
-        save(noticesOf(state), noticesOf(previous));
+      if (!isDeepStrictEqual(noticesOf(state), held)) {
+        held = noticesOf(state);
+        save();
+      }
     },
   });
 }

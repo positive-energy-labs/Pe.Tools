@@ -61,18 +61,19 @@ test("a surface pops what appears while it is connected, once, and writes nothin
   }
 });
 
-// Repro (held b75ddff5 and earlier): run A's completion reached the host after run B's, and a mark
-// ordered by run hid A. Unread is a set per chat, so both stay unread and both pop.
-test("a run whose completion arrives after a later run's is still unread and still pops", () => {
+// A chat is one unread entry, its latest reply, keyed by chat and run number: each new reply pops
+// once, and the reply it replaces never pops again.
+test("each new reply of a chat pops once, keyed by the chat and its run number", () => {
   shell = noticeRegister();
   const shown = vi.fn<(due: Due) => void>();
   const stop = followNotices("tray", shown);
   try {
-    shell.publish([], true, [], [chat([run("a", 1), run("b", 2)])]);
-    shell.publish([], true, [], [chat([run("a", 1), run("b", 2, 200, "B done")])]);
+    shell.publish([], true, [], [chat([run("a", 1)])]);
+    shell.publish([], true, [], [chat([run("a", 1, 100, "A done")])]);
     shell.publish([], true, [], [chat([run("a", 1, 100, "A done"), run("b", 2, 200, "B done")])]);
-    expect(ids(shown)).toEqual(["thread:chat#b", "thread:chat#a"]);
-    expect(unread()).toEqual(["a", "b"]);
+    shell.publish([], true, [], [chat([run("a", 1, 100, "A done"), run("b", 2, 200, "B done")])]);
+    expect(ids(shown)).toEqual(["thread:chat#a", "thread:chat#b"]);
+    expect(unread()).toEqual(["b"]);
   } finally {
     stop();
   }
@@ -80,7 +81,7 @@ test("a run whose completion arrives after a later run's is still unread and sti
 
 // Repro: two surfaces raced one delivered mark, so whichever lost showed nothing. Now each reads
 // the same host list; each may pop once, and reading on one clears it for both.
-test("two surfaces see the same unread set, and a card reads only its own run", async () => {
+test("two surfaces see the same unread chat, and a card reads the chat through its run", async () => {
   shell = noticeRegister();
   const tray = vi.fn<(due: Due) => void>();
   const panel = vi.fn<(due: Due) => void>();
@@ -89,9 +90,9 @@ test("two surfaces see the same unread set, and a card reads only its own run", 
   try {
     shell.publish([], true, [], [chat([])]);
     shell.publish([], true, [], [both]);
-    expect(ids(tray)).toEqual(["thread:chat#a", "thread:chat#b"]);
+    expect(ids(tray)).toEqual(["thread:chat#b"]);
     expect(ids(panel)).toEqual(ids(tray));
-    expect(tray.mock.calls[1]![0].notice).toEqual({
+    expect(tray.mock.calls[0]![0].notice).toEqual({
       id: "thread:chat#b",
       revision: 200,
       title: "Size the risers",
@@ -99,12 +100,12 @@ test("two surfaces see the same unread set, and a card reads only its own run", 
       href: "/chat?thread=chat",
       act: { kind: "reply", threadId: "chat" },
     });
-    await tray.mock.calls[1]![0].see();
-    expect(unread()).toEqual(["a"]);
+    await tray.mock.calls[0]![0].see();
+    expect(unread()).toEqual([]);
     // Republishing the read run neither restores it nor pops it again.
     shell.publish([], true, [], [both]);
-    expect(unread()).toEqual(["a"]);
-    expect(tray).toHaveBeenCalledTimes(2);
+    expect(unread()).toEqual([]);
+    expect(tray).toHaveBeenCalledTimes(1);
   } finally {
     stops.forEach((stop) => stop());
   }
