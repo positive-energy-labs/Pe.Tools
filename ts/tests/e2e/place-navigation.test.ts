@@ -480,9 +480,12 @@ test("an abandoned open is not renewed after Back", async () => {
   const instrument = await p.send("Page.addScriptToEvaluateOnNewDocument", {
     source: `{
       window.opsRequests = 0;
+      window.renewalReads = 0;
       const nativeFetch = fetch;
       window.fetch = async (input, init) => {
-        const act = init?.method === "PUT" && new URL(input, location.href).pathname === "/pe/places"
+        const places = new URL(input, location.href).pathname === "/pe/places";
+        if (places && (!init?.method || init.method === "GET")) window.renewalReads++;
+        const act = init?.method === "PUT" && places
           ? JSON.parse(init.body) : null;
         if (act?.kind !== "open-place" || act.destination?.route !== "ops") return nativeFetch(input, init);
         if (++window.opsRequests !== 1) return nativeFetch(input, init);
@@ -507,9 +510,10 @@ test("an abandoned open is not renewed after Back", async () => {
     await at(p, settings);
     await p.evaluate(() => {
       (window as unknown as { releaseOpsReply(): void }).releaseOpsReply();
-      return new Promise((resolve) => setTimeout(resolve, 300));
+      return new Promise((resolve) => setTimeout(() => resolve(true), 300));
     });
     expect(await p.read("window.opsRequests")).toBe(1);
+    expect(await p.read("window.renewalReads")).toBe(0);
     expect((await savedRows()).filter(({ route }) => route === "ops")).toEqual([]);
     await at(p, settings);
     await p.dump(evidence, "abandoned-open");
