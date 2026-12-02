@@ -108,6 +108,9 @@ const HELD_REFRESH_MS = 5_000;
 // poll: a model change marks it due at the next poll, and an unchanged model re-reads it this often.
 // Postability is advisory here; Revit decides at the press (`revit.apply.command.execute`).
 const REVIT_REFRESH_MS = 15_000;
+// Model edits make the list due this long after the first of a burst, for every reader: a search
+// prompted by the edit's own catalog change finds it not yet due.
+const REVIT_EDIT_SETTLE_MS = 5_000;
 
 export interface CapabilityCatalogSource {
   read(scope?: HostSessionScope, revalidateRevit?: boolean): Promise<CapabilityCatalog>;
@@ -571,10 +574,12 @@ export function createCapabilityCatalogSource(options: {
         } else {
           tasks.push(invalidateSource(entry, native, reads.native));
           if (options.revitCommands) {
-            // A model edit makes the list due at the next poll instead of read now: a burst of edits
-            // costs one read on Revit's UI thread. Another opening withdraws the old rows first.
+            // A model edit makes the list due REVIT_EDIT_SETTLE_MS after the first edit of a burst, not
+            // now: a burst costs one read on Revit's UI thread. Another opening withdraws the old rows first.
             if (event.kind === "edits") {
-              if (revit.sample) revit.sample = { ...revit.sample, at: 0 };
+              const settled = Date.now() - REVIT_REFRESH_MS + REVIT_EDIT_SETTLE_MS;
+              if (revit.sample && revit.sample.at > settled)
+                revit.sample = { ...revit.sample, at: settled };
             } else
               tasks.push(
                 invalidateSource(

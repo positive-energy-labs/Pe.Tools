@@ -248,3 +248,49 @@ test("a script key of a Pod whose re-read fails serves its last good bytes at th
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+// Review 65b5d841 #2: a kept last-good Pod runs and reads, but a write needs a read that completed,
+// since its folder may now hold another Pod whose file bytes happen to match.
+test("a member save refuses a Pod kept from a failed re-read and writes once the read completes", async () => {
+  const { saveMember } = await import("../src/settings.ts");
+  const { Effect } = await import("effect");
+  const { NodeServices } = await import("@effect/platform-node");
+  const { createHash } = await import("node:crypto");
+  const root = await fs.mkdtemp(join(tmpdir(), "pe-kept-write-"));
+  try {
+    const folder = join(root, "probe"),
+      file = join(folder, "settings", "file.json"),
+      script = join(folder, "Run.csx");
+    await fs.mkdir(join(folder, "settings"), { recursive: true });
+    await fs.writeFile(join(folder, "pod.json"), '{"id":"probe"}');
+    await fs.writeFile(file, '{"a":1}');
+    await fs.writeFile(script, "1");
+    await listPackages({ podsRoots: root });
+    await fs.writeFile(script, "2");
+    const original = fs.open;
+    const busy = vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      if (String(args[0]) === script) throw Object.assign(Error("Locked"), { code: "EBUSY" });
+      return original(...args);
+    });
+    expect((await capturePackage("probe", root)).rereadFailure).toBeTruthy();
+    const save = () =>
+      Effect.runPromise(
+        saveMember(
+          {
+            pod: "probe",
+            path: "settings/file.json",
+            content: '{"a":2}',
+            expectedSha256: createHash("sha256").update('{"a":1}').digest("hex"),
+          },
+          { podsRoot: root },
+        ).pipe(Effect.provide(NodeServices.layer)),
+      );
+    await expect(save()).rejects.toMatchObject({ statusCode: 503 });
+    expect(await fs.readFile(file, "utf8")).toBe('{"a":1}');
+    busy.mockRestore();
+    await save();
+    expect(await fs.readFile(file, "utf8")).toBe('{"a":2}');
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

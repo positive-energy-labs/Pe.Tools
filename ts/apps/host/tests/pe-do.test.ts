@@ -119,6 +119,50 @@ const until = async (check: () => boolean) => {
   expect(check()).toBe(true);
 };
 describe("<pe-do>", () => {
+  // Review 65b5d841 #1: a held press keeps what was clicked; a different act on the re-read runs nothing.
+  it.each(["key", "opening"])(
+    "a held press does not run when its %s changed before the re-read",
+    async (change) => {
+      const key = "script:@witness/src/Witness.cs";
+      const other = "script:@witness/src/Other.cs";
+      let fence = { incarnationId: "s1", openId: "open", keyEpoch: 0 };
+      let reread: PromiseWithResolvers<void> | undefined;
+      const { document, sent, catalog } = page(
+        async (url) => {
+          if (url.pathname === "/pages/todo/find") {
+            await reread?.promise;
+            const reply = openingReply({ key: "C:/model.rvt", fence });
+            return Response.json(
+              {
+                capabilities: [row(key, { needs: "document" }), row(other, { needs: "document" })],
+              },
+              { headers: reply.headers },
+            );
+          }
+          if (url.pathname === "/pages/todo/act")
+            return Response.json({
+              kind: "executed",
+              result: { kind: "receipt", receipt: { id: "r1", state: "running" } },
+            });
+        },
+        { document: "C:/model.rvt" },
+      );
+      document.body.innerHTML = `<pe-do key="${key}"></pe-do>`;
+      const element = document.querySelector<HTMLElement>("pe-do")!;
+      await until(() => element.dataset.state === "ready");
+      reread = Promise.withResolvers<void>();
+      catalog();
+      await settle();
+      element.querySelector("button")!.click();
+      expect(element.dataset.state).toBe("running");
+      if (change === "key") element.setAttribute("key", other);
+      else fence = { ...fence, openId: "reopened" };
+      reread.resolve();
+      await until(() => element.dataset.state !== "running");
+      await settle();
+      expect(sent.filter(({ url }) => url === "/pages/todo/act")).toHaveLength(0);
+    },
+  );
   // 2026-12-01 field run: a press between a catalog change and its re-read did nothing, and every
   // change read the Page's opening from Revit (`revit.context.summary`) once per button.
   it("holds a press made while its row re-reads and runs it once on the new answer, reading no opening from Revit", async () => {

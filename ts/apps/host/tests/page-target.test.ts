@@ -404,3 +404,18 @@ test("a Page's catalogue answer names the exact opening it was read for, from th
   // On no document there is no opening to name.
   expect((await find(null)).headers.get("x-pe-resolved-fence")).toBeNull();
 });
+
+// Review 65b5d841 #4: the answer names an opening only in the session its catalog was searched in.
+test("a strip Page's catalogue answer names no opening from another Revit session", async () => {
+  const f = await fixture();
+  const find = (session: string) =>
+    asCaller(
+      {
+        ...loadedOn(first),
+        load: { ...loadedOn(first).load!, view: { id: "v", surface: "revit-strip", session } },
+      } as Caller,
+      f.handle,
+    )(new Request("http://host/pages/probe/find?key=x"));
+  expect((await find("a")).headers.get("x-pe-resolved-fence")).not.toBeNull();
+  expect((await find("b")).headers.get("x-pe-resolved-fence")).toBeNull();
+});

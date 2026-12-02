@@ -210,8 +210,12 @@ test("model edits keep the ribbon rows on screen and cost one read at the next p
   try {
     await vi.advanceTimersByTimeAsync(0);
     const hash = iconHash((await catalog.search(selected, "revit")).capabilities[0]!);
-    for (let i = 0; i < 20; i++) void catalog.changed({ kind: "edits", sessionId: "a" });
-    await vi.advanceTimersByTimeAsync(0);
+    // Each edit is followed by the Page's own search, as a catalog change prompts it to.
+    for (let i = 0; i < 20; i++) {
+      void catalog.changed({ kind: "edits", sessionId: "a" });
+      await catalog.search(selected, "revit");
+      await vi.advanceTimersByTimeAsync(100);
+    }
     // No read on Revit's UI thread per edit, and the row and its icon stay while the list is due.
     expect(read).toHaveBeenCalledTimes(1);
     expect((await catalog.search(selected, "revit")).capabilities[0]).toMatchObject({
@@ -219,6 +223,7 @@ test("model edits keep the ribbon rows on screen and cost one read at the next p
     });
     expect(catalog.revitCommandIcon(hash)).toEqual(png);
     await vi.advanceTimersByTimeAsync(5_000);
+    await catalog.search(selected, "revit");
     expect(read).toHaveBeenCalledTimes(2);
     expect((await catalog.search(selected, "revit")).capabilities[0]?.availability?.state).not.toBe(
       "available",

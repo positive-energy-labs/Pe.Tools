@@ -948,8 +948,18 @@ export function createPagesHandler(
       if (scope.bridgeSessionId) query.set("session", scope.bridgeSessionId);
       // The answer names the exact opening it was read for, from the host's own inventory, as
       // `/call` does: a Page's buttons then need no Revit read (`revit.context.summary`) per change.
-      const opening =
-        document && lifetimeOf(resolvePageTarget(document, await sessionsFor(caller)));
+      // Only an opening in the searched session that stood before and after the search is named;
+      // otherwise the Page reads its opening itself.
+      const openingIn = async () => {
+        if (!document) return null;
+        const resolution = resolvePageTarget(document, await sessionsFor(caller));
+        const session =
+          resolution.kind === "resolved" && resolution.target.kind === "document"
+            ? resolution.target.session
+            : undefined;
+        return session && session === scope.bridgeSessionId ? lifetimeOf(resolution) : null;
+      };
+      const before = await openingIn();
       const response = await cross(
         page,
         at,
@@ -958,7 +968,8 @@ export function createPagesHandler(
         undefined,
         caller.load.view?.session,
       );
-      if (!opening || !response.ok) return response;
+      const opening = before && response.ok ? await openingIn() : null;
+      if (!opening || !sameAct(before ?? undefined, opening)) return response;
       const headers = new Headers(response.headers);
       headers.set("x-pe-resolved-document-key", encodeURIComponent(opening.key));
       headers.set("x-pe-resolved-fence", encodeURIComponent(JSON.stringify(opening.fence)));

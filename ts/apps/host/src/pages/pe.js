@@ -959,7 +959,9 @@
         #seed = null;
         #seen = 0;
         #problem; // a refused read of this row: its source is not answering
-        #queued = false; // pressed between a catalog change and its re-read: runs on the re-read row
+        // A press between a catalog change and its re-read: what was clicked (row id = key and exact opening, input,
+        // mode), run only if the re-read answers that same act.
+        #queued = null;
         #unfollow;
         #pressChanged = (id, settledRow) => {
           if (this.#row?.id === id && this.#row !== settledRow) this.#ready();
@@ -1019,7 +1021,7 @@
             this.#unfollow = undefined;
             this.#seed = null;
             this.#row = null;
-            this.#queued = false;
+            this.#queued = null;
             ++this.#seen;
           });
         }
@@ -1079,7 +1081,7 @@
             catalog = seed ? { capabilities: [seed] } : await readCatalog({ key, actions: "true" });
           } catch (error) {
             if (seen !== this.#seen) return;
-            this.#queued = false;
+            this.#queued = null;
             this.#refuse(error.message);
             return;
           }
@@ -1087,7 +1089,7 @@
           const row = catalog.capabilities.find((r) => r.key === key);
           const target = row && answeredFor.get(row);
           const queued = this.#queued;
-          this.#queued = false;
+          this.#queued = null;
           const sourceName = {
             revit: "Revit commands",
             script: "packages",
@@ -1104,8 +1106,16 @@
                   : `Nothing in the catalog is named ${key}`,
             );
           this.#render(row, target);
-          // The held press runs now, on the current row, unless that row cannot run.
-          if (queued) this.press();
+          if (!queued) return;
+          // The held press runs only as clicked: the same key on the same opening, with the input it had then.
+          if (this.#row.id === queued.id) this.#start(queued);
+          else {
+            this.#receipt = {
+              state: "refused",
+              text: "Not run: the action changed before it could start.",
+            };
+            this.#ready();
+          }
         }
         #render(row, target) {
           const id = pressKey(row.key, target);
@@ -1156,26 +1166,37 @@
           if (!this.isConnected || !this.#row) return undefined;
           const opening = this.#row;
           if (this.#blocked(opening) || pendingPresses.has(opening.id)) return undefined;
+          const clicked = {
+            id: opening.id,
+            input: this.input,
+            inputText: this.getAttribute("input"),
+            mode: this.getAttribute("mode"),
+          };
           // Only a row from the catalog's current answer runs. A press on a row read before the last change is held
-          // (shown busy at once) and runs when the re-read lands, instead of being dropped.
+          // (shown busy at once) and runs when the re-read lands, if it still answers the act that was clicked.
           if (!answeredFor.has(opening.row)) {
-            this.#queued = true;
+            this.#queued ??= clicked;
             this.#show("running", "Running…", true);
             return undefined;
           }
+          return this.#start(clicked);
+        }
+        #start(clicked) {
+          const opening = this.#row;
+          if (this.#blocked(opening) || pendingPresses.has(opening.id)) return undefined;
           pendingPresses.set(opening.id, opening);
           this.#receipt = null;
           notifyPress(opening.id);
-          return { key: opening.row.key, settled: this.#run(opening) };
+          return { key: opening.row.key, settled: this.#run(opening, clicked) };
         }
-        async #run(opening) {
+        async #run(opening, clicked) {
           const { row, target, id } = opening;
           const isCurrent = () =>
             this.isConnected && this.#row === pendingPresses.get(id) && !this.#blocked(opening);
-          const mode = row.kind === "script" ? (this.getAttribute("mode") ?? undefined) : undefined;
+          const mode = row.kind === "script" ? (clicked.mode ?? undefined) : undefined;
           let detail;
           try {
-            const input = this.input ?? JSON.parse(this.getAttribute("input") ?? "{}");
+            const input = clicked.input ?? JSON.parse(clicked.inputText ?? "{}");
             let expectedDocument;
             if (row.needs !== "nothing") {
               if (target?.kind === "document" && target.fence)

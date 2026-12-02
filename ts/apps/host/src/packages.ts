@@ -373,7 +373,9 @@ async function listPodsFolder(
     notePodOperation(signal);
   } catch (error) {
     notePodOperation(signal);
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return result;
+    // A missing root, or one that is now a file, is an answer, not a slow read: its Pods go.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return result;
     logPodFailure(podsRoot, "capture", undefined, "list-children", error, started);
     const previous = [...admitted.values()].filter(
       (pod) => resolve(dirname(pod.directory)) === resolve(podsRoot),
