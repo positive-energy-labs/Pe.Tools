@@ -7,7 +7,6 @@ import { expect, test } from "vite-plus/test";
 import { receiptBuildStamp } from "../../apps/host/src/build-stamp.ts";
 import { connect, CTRL, type Page } from "./cdp.ts";
 import { savedPlace } from "./saved-place.ts";
-import { windowKeys } from "../../packages/agent-contracts/src/route-address.ts";
 import {
   workEvidence,
   CONVERSATION_THREADS,
@@ -1666,28 +1665,26 @@ async function linkJourney() {
           ?.getAttribute("href") ?? null,
       [transcript, text] as const,
     );
-  // A link opens exactly the address it shows: the click reaches the anchor's href, byte for byte.
-  // The shell may then stamp its own window keys (a reused tab's `place`): those name the window,
-  // not the destination, so they are set aside, and every reached address is kept as evidence.
-  const followed: { text: string; shown: string; reached: string }[] = [];
-  const destination = (address: string) => {
-    const at = new URL(address, base);
-    for (const key of windowKeys) at.searchParams.delete(key);
-    return `${at.pathname}${at.search}${at.hash}`;
-  };
+  // A link opens exactly the address it shows: the click's first history push is the anchor's href,
+  // byte for byte. The shell may then rewrite the entry for a tab already open (a reused tab's
+  // `place`); the recorder keeps every push and replace, so the order is evidence, not inference.
+  type Entry = { kind: "push" | "replace"; url: string };
+  const followed: { text: string; shown: string; entries: Entry[]; reached: string }[] = [];
+  const entries = () => p.evaluate(() => (window as { __peHistory?: Entry[] }).__peHistory ?? []);
   const follow = async (text: string, what: string) => {
     const shown = (await hrefOf(text))!;
     expect(shown, text).toBeTruthy();
+    await p.evaluate(() => void ((window as { __peHistory?: Entry[] }).__peHistory = []));
     await p.click(new RegExp(`^${text}$`), transcript);
-    await p
-      .until(
-        async () => destination(await here()) === destination(shown),
-        `${what} reaches ${shown}`,
-      )
-      .catch(async (error) => {
-        throw Error(`${error.message}; the window is at ${await here()}`);
-      });
-    followed.push({ text, shown, reached: await here() });
+    const pushed = await p.until(
+      async () => (await entries()).find((entry) => entry.kind === "push"),
+      `${what} pushes an address`,
+    );
+    // Settled: the window shows the last entry the history recorded.
+    await p.until(async () => (await here()) === (await entries()).at(-1)?.url, `${what} settles`);
+    const record = { text, shown, entries: await entries(), reached: await here() };
+    followed.push(record);
+    expect(pushed.url, `${what}: ${JSON.stringify(record)}`).toBe(shown);
   };
   const back = async () => {
     const history = await p.send("Page.getNavigationHistory");
@@ -1744,6 +1741,20 @@ async function linkJourney() {
   };
   const file =
     "C:/Users/fixture/AppData/Local/Positive Energy/Pe.Tools/scratch/tool-output/pe_read-fixture.json";
+  // Installed before any app script, so the router's history writes go through it.
+  await p.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(() => {
+      const record = (kind, original) => function (state, title, url) {
+        if (url !== undefined && url !== null) {
+          const at = new URL(String(url), location.href);
+          (window.__peHistory ??= []).push({ kind, url: at.pathname + at.search + at.hash });
+        }
+        return original.apply(this, arguments);
+      };
+      history.pushState = record("push", history.pushState);
+      history.replaceState = record("replace", history.replaceState);
+    })();`,
+  });
   try {
     await p.open(new URL(seed.workUrl, base).href);
     await reveal();
