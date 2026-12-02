@@ -241,7 +241,7 @@ type PageForward =
   | `${typeof CATALOGUE}?${string}`
   | `/actions?${string}`;
 type PageCatalogScope = { documentKey?: DocumentKey; bridgeSessionId?: string };
-/** The catalog's own change publications for one document scope (the store behind `/pe/capabilities`). */
+/** The catalog's own change publications for one document scope (the store behind `capabilities.find`). */
 type CatalogObserver = (notify: () => void, scope: PageCatalogScope) => () => void;
 let pageCatalog: CatalogObserver | undefined;
 /** Bound at boot by the service that owns the catalog store, as `bindControl` binds its sources. */
@@ -1583,7 +1583,7 @@ export const pagesRoute = (
         yield* router.add(
           declared.method,
           declared.path,
-          declared.path === "/pe/native-view" ? nativeHandler : handler,
+          declared.path === peRoutes["page.native-view.read"].path ? nativeHandler : handler,
         );
       }
     }),

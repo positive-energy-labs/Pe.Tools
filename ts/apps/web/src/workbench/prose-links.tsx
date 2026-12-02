@@ -9,7 +9,7 @@ import { useRouter, useRouterState } from "@tanstack/react-router";
 import { useCopy } from "@pe/kit/lib/use-copy";
 import { commitHref } from "#/route/address-transport";
 import { openFullWindow } from "#/navigation/surface-host";
-import { linkTarget, type LinkScope, type LinkTarget } from "./link-target";
+import { linkTarget, misleadingLabel, type LinkScope, type LinkTarget } from "./link-target";
 
 /**
  * Where the prose is drawn, provided by the surface that draws `Markdown`. A chat knows its engine
@@ -87,7 +87,11 @@ function LinkOf({
   const footnote =
     anchor?.["data-footnote-ref"] !== undefined || anchor?.["data-footnote-backref"] !== undefined;
   const target = linkTarget(href, scope, footnote);
-  const children = <InsideLink.Provider value>{label}</InsideLink.Provider>;
+  // Words that read as another address than the link's own are replaced by the address it opens.
+  const honest =
+    (target.kind === "app" || target.kind === "external") &&
+    misleadingLabel(flatText(label), target.href, scope.frontend);
+  const children = <InsideLink.Provider value>{honest || label}</InsideLink.Provider>;
   if (target.kind === "jump") return <Jump id={target.id} anchor={anchor!} label={children} />;
   if (target.kind === "text") return <TextLink target={target}>{children}</TextLink>;
   if (target.kind === "external")
@@ -186,5 +190,8 @@ const flatText = (node: ReactNode): string =>
     : Array.isArray(node)
       ? node.map(flatText).join("")
       : node && typeof node === "object" && "props" in node
-        ? flatText((node.props as { children?: ReactNode }).children)
+        ? flatText(
+            (node.props as { children?: ReactNode; alt?: string }).alt ??
+              (node.props as { children?: ReactNode }).children,
+          )
         : "";

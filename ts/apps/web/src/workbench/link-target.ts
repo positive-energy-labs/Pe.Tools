@@ -122,6 +122,39 @@ function chat(id: string, scope: LinkScope): LinkTarget {
   return { kind: "app", href: addressHref(here.pathname, query) };
 }
 
+// A label that reads as an address: a scheme URL, `www.`, `mailto:`, an email address, or a bare
+// domain or IPv4 host.
+const ADDRESS_LABEL =
+  /^(?:[a-z][a-z\d+.-]*:\/\/\S+|www\.\S+|mailto:\S+|[^\s@/]+@\S+|(?:(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+[a-z]{2,}|(?:\d{1,3}\.){3}\d{1,3})(?::\d+)?(?:[/?#]\S*)?)$/i;
+
+/**
+ * A link's words must not name another address than the one it opens. When the label reads as an
+ * address and is not this link's own, answers what to show instead: the address the link opens.
+ * Null when the label may stand (prose, or the link's own address however it is spelled).
+ */
+export function misleadingLabel(label: string, href: string, frontend: string): string | null {
+  const words = label.trim();
+  if (!ADDRESS_LABEL.test(words)) return null;
+  const opens = new URL(href, frontend);
+  if (opens.protocol === "mailto:")
+    return words.toLowerCase().replace(/^mailto:/, "") === opens.pathname.toLowerCase()
+      ? null
+      : href;
+  const bare = !/^[a-z][a-z\d+.-]*:/i.test(words);
+  const said = URL.canParse(bare ? `https://${words}` : words)
+    ? new URL(bare ? `https://${words}` : words)
+    : null;
+  const path = (url: URL) => url.pathname.replace(/\/$/, "");
+  const same =
+    said !== null &&
+    said.host === opens.host &&
+    (bare || said.protocol === opens.protocol) &&
+    path(said) === path(opens) &&
+    said.search === opens.search &&
+    said.hash === opens.hash;
+  return same ? null : href;
+}
+
 /** Text a person can copy, unless it hides characters: then it shows as written, uncopyable. */
 function text(raw: string): LinkTarget {
   const path = /^(?:file:\/\/)?\/?([A-Za-z]:[\\/].*)$/i.exec(raw)?.[1];

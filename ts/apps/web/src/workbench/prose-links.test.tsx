@@ -132,3 +132,33 @@ test("footnotes jump within their message; other fragments are text", async () =
   expect((scroll.mock.contexts[0] as Element).id).toBe("user-content-fn-1");
   expect(history.location.href).toBe(HERE);
 });
+
+test("a link's words never name another address than the one it opens", async () => {
+  const { anchors } = await draw(
+    [
+      "[https://a.example](https://b.example/x)",
+      "[a.example](https://b.example)",
+      "[www.a.example/login](https://b.example/login)",
+      "[ops@a.example](mailto:ops@b.example)",
+      "[![https://a.example](https://p.example/i.png)](https://b.example)",
+      "[http://127.0.0.1:5180/fans](/duct-systems)",
+      // Its own address, however spelled, and ordinary words, stay.
+      "<https://same.example>",
+      "[same.example/docs/](https://same.example/docs)",
+      "[www.same.example](https://www.same.example/)",
+      "[Duct systems](/duct-systems)",
+    ].join("\n\n"),
+  );
+  expect(anchors().map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+    ["https://b.example/x", "https://b.example/x"],
+    ["https://b.example/", "https://b.example/"],
+    ["https://b.example/login", "https://b.example/login"],
+    ["mailto:ops@b.example", "mailto:ops@b.example"],
+    ["https://b.example/", "https://b.example/"],
+    ["/duct-systems?thread=parent", "/duct-systems?thread=parent"],
+    ["https://same.example", "https://same.example/"],
+    ["same.example/docs/", "https://same.example/docs"],
+    ["www.same.example", "https://www.same.example/"],
+    ["Duct systems", "/duct-systems?thread=parent"],
+  ]);
+});
