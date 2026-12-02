@@ -24,7 +24,7 @@ SessionRow {   // one roster entry
   kind: "thread" | "fork" | "delegated" | "subagent"
   phase: RunPhase | "idle"; updatedAt: DateTime; archived: boolean
   pinned: boolean; shelf: "active" | "snoozed" | "settled"; snoozedUntil?: DateTime
-  autoSettle: boolean; archiveBlocked?: boolean; regeneratingTitle?: boolean
+  autoSettle: boolean; archiveBlocked?: boolean
 }
 
 SessionView {  // one open conversation
@@ -51,7 +51,8 @@ AgentHandle {  // host acts; each returns one typed outcome, never throws across
   send(input: ({ session: SessionRef; model?: never } | { model: ModelChoice; session?: never })
               & { draftRevision: string; text: string; attachments: ReadonlyArray<AssetRef>;
                   context: PeContext }): Outcome<{ session: SessionRef; run?: RunRef }>
-  cancel(input: { session: SessionRef; run?: RunRef }): Outcome<{ stopped: ReadonlyArray<RunRef> }>  // stops the run and its subtree
+  cancel(input: { session: SessionRef; target?: { run: RunRef; attempt: string } }
+                | { session: SessionRef; queued: RunRef }): Outcome<{ stopped: ReadonlyArray<RunRef> }>
   fork(input: { session: SessionRef; at?: MessageRef }): Outcome<{ session: SessionRef }>
   setModel(input: { session: SessionRef; model: string; options?: ModelChoice["options"] }
                 | ModelChoice): Outcome<ModelChoice>
@@ -61,7 +62,7 @@ RosterAct =
   | { kind: "pin" } | { kind: "unpin" }
   | { kind: "settle" } | { kind: "unsettle" }
   | { kind: "snooze"; until: DateTime } | { kind: "unsnooze" }
-  | { kind: "rename"; title: string } | { kind: "regenerateTitle" }
+  | { kind: "rename"; title: string } | { kind: "resumeQueue" }
   | { kind: "autoSettle"; enabled: boolean }
   | { kind: "archive" } | { kind: "restore" }
 ModelChoice = { instanceId: string; model: string; options?: ReadonlyArray<{ id: string; value: string | boolean }> }
@@ -78,15 +79,17 @@ Outcome<A> = { ok: true; value: A } | { ok: false; refusal: "stale" | "missing" 
 - `autoSettle` on a row says whether the session follows T3's settings. T3's server runs auto-settlement even with Pea as the only client. The settings form exposes the age threshold and merge toggle. A blank age threshold turns off age-based auto-settlement.
 - Export uses `GET /pe/threads/:id/export` to download the session and its Pe receipts as JSON.
 - `PeContext` carries mentions, Work links, the selected skill, and the viewer location captured when the person presses Send. The engine appends a read-only viewer note to the provider message and strips it from the displayed transcript. Chat has no pinned document. Each Revit document call requires an explicit `documentKey`.
-- `cancel` requires the observed run while delivery is busy. A request without a run can stop background or child work while delivery is idle. The host checks the observed state before closing Pe write authority and interrupting T3 (F5).
+- `cancel` requires the observed attempt while delivery is busy. A request without a target can stop background or child work while delivery is idle. The host checks the observed state before closing Pe write authority and interrupting T3 (F5).
 - There is no `answer`. The question tool is deleted on every harness (shell ledger, 2026-11-22). A T3 runtime request that asks the person something is refused by the adapter, with a reply telling the model to stop and say what blocks it.
 - `ItemRef`, `MessageRef`, `CallRef` and `AssetRef` are opaque branded strings.
 
 ### Composer
 
-The host publishes delivery as `{ busy: false }` or `{ busy: true; run: RunRef }`. A busy composer offers Stop. The host refuses another send while a run or Stop is settling. Drafts stay editable, and a retry of an accepted submission returns its original receipt.
+The host publishes the observed active run and attempt and projects queued human messages from T3. Interrupt dispatches the draft in one engine command. The engine's attempt events retire the old Pe tool authority and give the replacement its own. Cancel and Resume act on T3's queue. An unconfirmed submission exposes its last delivery choice and retry. The draft revision, text and attachment IDs identify a message across delivery choices. Each dispatch has a fresh command ID. The host retains delivery receipts independently of the transcript window.
 
-One headless controller in `ts/apps/web/src/workbench/composer-controller.ts` with a thin React binding (`use-composer.ts`). The UI sees only `view(key, alternate)` and `dispatch(intent)`. The controller owns per-session drafts with revisions in `sessionStorage`, compare-and-clear on the acknowledged revision, the primary action (Send or Stop). It reads `SessionView` and calls `AgentHandle`.
+One headless controller in `ts/apps/web/src/workbench/composer-controller.ts` with a thin React binding (`use-composer.ts`). The controller reads `SessionView` and calls `AgentHandle`. It owns per-session drafts with revisions in `sessionStorage`, compare-and-clear on the acknowledged revision, and the primary action.
+
+New chats use the first 100 trimmed characters as the title. Rename edits it directly. Pe does not request generated titles. The pinned engine can still generate one after maintenance-only history or through the agent tool `t3_thread_update` with action `regenerate_title`. Either path may charge a different setup. Pe would need the engine to enforce the chat's exact provider and model with both fallbacks disabled before it could request generated titles.
 
 The new-thread composer shows the project default from `agent-models`, saves picker changes through `setModel` and waits for acknowledgement. The first Send carries the displayed choice. When a saved model is unavailable, the composer asks for a choice. An existing thread's picker opens at Model and names the engine in its header. The picker footer opens Settings at Pea.
 

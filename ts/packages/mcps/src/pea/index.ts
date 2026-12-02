@@ -13,6 +13,7 @@ import {
   peaHostBaseUrl,
 } from "./capability-tools.ts";
 import { resolveDocumentScope } from "../shared/admission.ts";
+import { browserTools } from "./browser-tools.ts";
 export { peDo, peFind, peRead } from "./capability-tools.ts";
 export {
   buildCapabilities,
@@ -64,6 +65,7 @@ const readDocument = createReadDocumentTool((documentKey) => documentProjectHome
  * Document calls require an explicit key. Writes follow the user's access setting (ADR 0021).
  */
 export const peaProductTools = {
+  ...browserTools,
   [peFind.id]: peFind,
   [peRead.id]: peRead,
   [peDo.id]: peDo,

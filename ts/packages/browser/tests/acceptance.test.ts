@@ -524,6 +524,59 @@ test("A2 real headless and visible owned launch with target provenance", async (
   receipts.A2 = results;
 });
 
+test("private control uses inherited pipes for a visible owned browser", async () => {
+  const browser = await launch({ mode: "visible", privateControl: true });
+  try {
+    const { id, pid, keeperPid, endpoint, profile } = browser.info;
+    expect(endpoint).toBe("");
+    await expect(connectBrowser(id, { home })).rejects.toMatchObject({ code: "PrivateControl" });
+    await expect(access(join(profile!, "DevToolsActivePort"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    const page = await browser.page({ url: server.url });
+    await until(
+      async () => (await page.evaluate(() => document.title)) === "Pe browser native acceptance",
+      "fixture loads over pipe control",
+    );
+    await page.release();
+    const held = await browser.targets();
+    expect(held.map((target) => target.id)).toContain(page.targetId);
+    const resumed = await browser.page({ targetId: page.targetId });
+    expect(await resumed.evaluate(() => document.title)).toBe("Pe browser native acceptance");
+    if (process.platform === "win32") {
+      const { stdout } = await exec(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-Command",
+          `
+        $ownedIds = @(${pid},${keeperPid})
+        $processes = Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -in $ownedIds } | Select-Object ProcessId, CommandLine
+        $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -in $ownedIds } | Select-Object OwningProcess, LocalAddress, LocalPort)
+        @{ processes = @($processes); listeners = $listeners } | ConvertTo-Json -Compress
+      `,
+        ],
+        { windowsHide: true },
+      );
+      const evidence = JSON.parse(stdout);
+      expect(evidence.processes).toHaveLength(2);
+      expect(
+        evidence.processes.find((item: { ProcessId: number }) => item.ProcessId === pid)
+          .CommandLine,
+      ).toContain("--remote-debugging-pipe");
+      expect(
+        evidence.processes.find((item: { ProcessId: number }) => item.ProcessId === pid)
+          .CommandLine,
+      ).not.toContain("--remote-debugging-port");
+      expect(evidence.listeners).toEqual([]);
+      receipts.privateControl = evidence;
+    }
+  } finally {
+    await browser.close();
+  }
+  await until(() => !alive(browser.info.pid), "private browser process closed");
+}, 60_000);
+
 test("A3 four independent workers and two attached clients with target contention", async () => {
   const workers = Array.from({ length: 4 }, () => worker("owned"));
   const ready = await Promise.all(workers.map((item) => item.message("ready")));

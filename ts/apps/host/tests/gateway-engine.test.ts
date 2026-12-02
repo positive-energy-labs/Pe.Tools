@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import { DateTime, Deferred, Effect, Exit, Fiber, Queue, Schema, Stream } from "effect";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
+import { DateTime, Deferred, Effect, Fiber, Queue, Schema, Stream } from "effect";
+import { Exit } from "effect";
 import { TestClock } from "effect/testing";
 import { expect, vi, type Mock } from "vite-plus/test";
 import { SessionRef, type Lane, type Lanes } from "@pe/agent-contracts/pea-session";
@@ -46,6 +50,7 @@ const engineFixture = (
     ): Effect.Effect<{ providers: typeof Providers.Type }>;
   },
   createProject?: Mock,
+  fence?: Mock,
 ) =>
   Effect.gen(function* () {
     const reading = gatewayCatalog ? yield* gatewayCatalog.read : undefined;
@@ -187,9 +192,10 @@ const engineFixture = (
     yield* Effect.addFinalizer(() => Effect.sync(() => connection.mockRestore()));
     const engine = yield* openEngineOnSidecar(
       {
-        baseDir: "",
+        baseDir: mkdtempSync(join(tmpdir(), "pe-gateway-engine-")),
         workspaceRoot,
         lanes,
+        ...(fence ? { bindRuns: () => Effect.succeed({ closePeRunAuthority: fence }) } : {}),
         ...(defaultChoice
           ? { defaultChoice }
           : saved
@@ -200,6 +206,153 @@ const engineFixture = (
     );
     return { engine, dispatch, get, launch, projection, thread };
   });
+
+for (const finishes of [true, false]) {
+  effectTest(
+    finishes
+      ? "a turn that finishes during interrupt admission never loses authority"
+      : "an engine refusal of the atomic interrupt never closes authority",
+    () =>
+      Effect.gen(function* () {
+        const fence = vi.fn(() => Effect.void);
+        const { engine, dispatch, get, projection } = yield* engineFixture(
+          undefined,
+          original,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          fence,
+        );
+        yield* firstCatalog(engine);
+        const attempt = "observed-attempt";
+        const run = { thread: session, turn: "observed-run" };
+        const active = {
+          id: run.turn,
+          ordinal: 1,
+          status: "running" as const,
+          userMessageId: "original-message",
+          startedAt: updatedAt,
+          completedAt: null,
+          providerThreadId: "native",
+          activeAttemptId: attempt,
+          rootNodeId: "root",
+        };
+        get.mockReturnValue(
+          Effect.succeed({
+            ...projection,
+            runs: [active],
+            providerTurns: [
+              {
+                id: "provider-turn",
+                providerThreadId: "native",
+                runAttemptId: attempt,
+                nativeTurnRef: null,
+                status: "running",
+              },
+            ],
+          }),
+        );
+        if (finishes) {
+          get.mockReturnValueOnce(get.getMockImplementation()!({ threadId: session }));
+          get.mockReturnValueOnce(
+            Effect.succeed({
+              ...projection,
+              runs: [
+                {
+                  ...active,
+                  status: "completed",
+                  completedAt: updatedAt,
+                },
+              ],
+            }),
+          );
+        }
+        dispatch.mockReturnValue(Effect.fail({ _tag: "OrchestrationV2DispatchCommandError" }));
+        const draft = {
+          session,
+          draftRevision: "replacement",
+          text: "Follow up",
+          attachments: [],
+          context: {},
+        };
+        const outcome = yield* engine.handle.send({
+          ...draft,
+          delivery: { kind: "interrupt", run, attempt },
+        });
+        expect(outcome).toMatchObject({ ok: false, refusal: finishes ? "stale" : "refused" });
+        expect(fence).not.toHaveBeenCalled();
+        if (finishes) expect(dispatch).not.toHaveBeenCalled();
+        else {
+          expect(dispatch).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+              type: "message.dispatch",
+              dispatchMode: { type: "restart_active", targetRunId: run.turn },
+            }),
+          );
+          dispatch.mockReturnValueOnce(Effect.succeed({ sequence: 2 }));
+          expect(
+            yield* engine.handle.send({ ...draft, delivery: { kind: "queue" } }),
+          ).toMatchObject({
+            ok: true,
+          });
+          expect(dispatch).toHaveBeenCalledTimes(2);
+          const [restart, queue] = dispatch.mock.calls.map(([command]) => command);
+          expect(queue).toMatchObject({
+            dispatchMode: { type: "queue_after_active" },
+            messageId: restart.messageId,
+          });
+          expect(queue.commandId).not.toBe(restart.commandId);
+        }
+      }),
+  );
+}
+
+effectTest("Resume reports an unavailable setup and leaves the held message queued", () =>
+  Effect.gen(function* () {
+    const { engine, dispatch, get, projection } = yield* engineFixture(undefined, original);
+    const queued = {
+      id: "held-queue-run",
+      ordinal: 1,
+      status: "queued" as const,
+      queueHeld: true,
+      userMessageId: "held-message",
+      startedAt: null,
+      completedAt: null,
+      providerThreadId: null,
+      activeAttemptId: null,
+      rootNodeId: null,
+    };
+    get.mockReturnValue(
+      Effect.succeed({
+        ...projection,
+        runs: [queued],
+        messages: [
+          {
+            id: queued.userMessageId,
+            runId: queued.id,
+            role: "user",
+            createdBy: "user",
+            text: "Keep me queued",
+            attachments: [],
+          },
+        ],
+      }),
+    );
+    engine.replaceLanes([]);
+    expect(yield* engine.handle.organize({ session, act: { kind: "resumeQueue" } })).toMatchObject({
+      ok: false,
+      refusal: "refused",
+      detail: expect.stringContaining("setup is unavailable"),
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect((yield* engine.readSession(session)).queued).toMatchObject([
+      { run: { thread: session, turn: queued.id }, held: true, text: "Keep me queued" },
+    ]);
+  }),
+);
 
 const storeRows = (models: readonly string[]) =>
   Response.json({
@@ -249,6 +402,7 @@ effectTest("publishes and sends the first gateway model and refuses a stale stor
     ]);
     const draft = {
       draftRevision: "first",
+      delivery: { kind: "send" as const },
       text: "Hello",
       attachments: [],
       context: {},
@@ -288,6 +442,7 @@ effectTest("no applied gateway publishes the saved choice and launches the reque
       yield* engine.handle.send({
         text: "Hello",
         draftRevision: "direct",
+        delivery: { kind: "send" as const },
         model: choice(original, false),
         attachments: [],
         context: {},
@@ -402,6 +557,7 @@ effectTest(
           const outcome = yield* engine.handle.send({
             model: choice(original, false),
             draftRevision: revision,
+            delivery: { kind: "send" as const },
             text: revision,
             context: {},
             attachments: [],
@@ -499,6 +655,7 @@ effectTest("recovers an accepted first send after a lost reply and a failed gate
     const draft = {
       text: "First prompt",
       draftRevision: "retry",
+      delivery: { kind: "send" as const },
       model: choice(replacement),
       attachments: [],
       context: {},
@@ -532,7 +689,7 @@ effectTest("recovers an accepted first send after a lost reply and a failed gate
     expect(yield* engine.handle.send(draft)).toMatchObject({ ok: false, refusal: "unavailable" });
     const hash = (...parts: string[]) =>
       createHash("sha256").update(JSON.stringify(parts)).digest("hex");
-    const thread = hash("session", hash("send", "", draft.draftRevision));
+    const thread = hash("session", draft.draftRevision);
     reading = undefined;
     engine.replaceLanes([gatewayCodex, directClaude]);
     read.mockClear();
@@ -544,7 +701,7 @@ effectTest("recovers an accepted first send after a lost reply and a failed gate
     expect(launch).toHaveBeenCalledTimes(1);
     expect(yield* engine.handle.send({ ...draft, text: "Other prompt" })).toMatchObject({
       ok: false,
-      refusal: "stale",
+      refusal: "refused",
     });
   }),
 );
@@ -570,6 +727,7 @@ effectTest(
         yield* engine.handle.send({
           text: "Hello",
           draftRevision: "saved",
+          delivery: { kind: "send" as const },
           model: choice(saved),
           attachments: [],
           context: {},
@@ -595,7 +753,13 @@ effectTest("a missing program blocks launch and unmanaged engines never offer mo
     expect(reading.lanes.map(({ engine }) => engine)).toEqual(["codex", "claude"]);
     const state = codex(reading).state;
     expect(state).toEqual({ is: "needs", why: "not-installed" });
-    const draft = { draftRevision: "missing", text: "Hello", attachments: [], context: {} };
+    const draft = {
+      delivery: { kind: "send" as const },
+      draftRevision: "missing",
+      text: "Hello",
+      attachments: [],
+      context: {},
+    };
     expect(yield* engine.handle.send({ ...draft, model: choice(original, false) })).toEqual({
       ok: false,
       refusal: "refused",
@@ -607,18 +771,27 @@ effectTest("a missing program blocks launch and unmanaged engines never offer mo
 
 effectTest("an existing chat explains why it cannot send during the first check", () =>
   Effect.gen(function* () {
-    const { engine, dispatch } = yield* engineFixture(undefined, original, [
-      {
-        instanceId: directCodex.instanceId,
-        enabled: true,
-        installed: false,
-        message: "Codex provider status has not been checked in this session yet.",
-        models: [],
-      },
-    ]);
+    const { engine, dispatch } = yield* engineFixture(
+      undefined,
+      original,
+      [
+        {
+          instanceId: directCodex.instanceId,
+          enabled: true,
+          installed: false,
+          message: "Codex provider status has not been checked in this session yet.",
+          models: [],
+        },
+      ],
+      undefined,
+      undefined,
+      undefined,
+      () => Effect.never,
+    );
     const outcome = yield* engine.handle.send({
       session,
       draftRevision: "first-check",
+      delivery: { kind: "send" as const },
       text: "Hello",
       attachments: [],
       context: {},
@@ -771,6 +944,7 @@ effectTest("keyless Claude uses gateway model evidence ahead of its signed-out r
     });
     const result = yield* engine.handle.send({
       draftRevision: "claude-gateway",
+      delivery: { kind: "send" as const },
       text: "Hello",
       attachments: [],
       context: {},
@@ -1046,6 +1220,7 @@ effectTest("a send still creating its project is refused when its lane is disabl
       engine.handle.send({
         model: choice(original, false),
         draftRevision: "project",
+        delivery: { kind: "send" as const },
         text: "Hello",
         context: {},
         attachments: [],
@@ -1237,6 +1412,7 @@ effectTest("a saved model drops stale options and can send", () =>
       model: catalog.default,
       text: "fixture",
       draftRevision: "review2-stale-default",
+      delivery: { kind: "send" as const },
       attachments: [],
       context: {},
     });
@@ -1291,6 +1467,7 @@ effectTest("provider diagnostics cannot enter the reading, transcript or refusal
     const refused = yield* engine.handle.send({
       session,
       draftRevision: "blocked",
+      delivery: { kind: "send" as const },
       text: "Hello",
       attachments: [],
       context: {},
@@ -1348,6 +1525,7 @@ effectTest("a started chat drops options its model stopped offering before it se
     const sent = yield* engine.handle.send({
       session,
       draftRevision: "stale-option",
+      delivery: { kind: "send" as const },
       text: "fixture",
       attachments: [],
       context: {},

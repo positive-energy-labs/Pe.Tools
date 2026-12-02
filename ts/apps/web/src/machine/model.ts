@@ -7,10 +7,11 @@ import { SETTINGS_SECTIONS } from "../../../../packages/agent-contracts/src/sett
  */
 import {
   planWaits,
-  receiptRunning,
+  updateInProgress,
   type Machine,
   type MachineSession,
   type Reading,
+  type UpdateProgress,
 } from "@pe/agent-contracts";
 
 import { unsavedOf } from "./session";
@@ -34,57 +35,21 @@ export const machineOf = (reading: Reading<Machine>): Machine | null =>
 export const disconnected = (reading: Reading<Machine>) =>
   reading.state === "stale" && reading.reason === "disconnected";
 
-/** What the install scrim says: the version going in, the current leg in words, and the baseline host. */
-export interface Installing {
-  readonly to: string | null;
-  readonly leg: string;
-  /** The host stopped answering: the successor is not up yet. */
-  readonly gone: boolean;
-  /** The version of the host this page was served by; a different answer means the successor. */
-  readonly version: string | null;
-}
-
-export const legWords = (leg: string, to: string | null) => {
-  switch (leg.split(":")[0]) {
-    case "download":
-      return `Downloading ${to ?? "the update"}`;
-    case "stop":
-      return "Closing Revit";
-    case "handoff":
-    case "install":
-      return `Installing ${to ?? "the update"}`;
-    case "reopen":
-      return "Reopening documents";
-    case "relaunch":
-      return "Relaunching Revit";
-    default:
-      return "Installing the update";
+export function updateProgressWords(state: UpdateProgress) {
+  if ("dialog" in state && state.dialog !== "blocking")
+    return "The update has not reported yet. Pe.Tools is still checking.";
+  switch (state.state) {
+    case "preparing":
+      return state.revitWindows
+        ? `Preparing ${state.version ?? "the update"}. Tools will close ${state.revitWindows} Revit ${state.revitWindows === 1 ? "window" : "windows"} before installing.`
+        : `Preparing ${state.version ?? "the update"}`;
+    case "handing-off":
+      return "Pe.Tools will close shortly so the installer can run.";
+    case "host-stopping":
+      return "Tools is closing so the installer can run";
+    case "host-starting":
+      return "Tools is back. Checking the update result";
   }
-};
-
-/**
- * An install is in progress while its receipt runs (or its consent is still being admitted), read
- * from the host's state, never a timer. A stale reading keeps it: the host going away is part of it.
- */
-export function installing(reading: Reading<Machine>, accepting: boolean): Installing | null {
-  const machine = machineOf(reading);
-  if (!accepting && !(machine && receiptRunning(machine))) return null;
-  const to = machine?.update.plan?.latest ?? null;
-  const last = machine?.update.receipt?.legs.at(-1);
-  const gone = disconnected(reading);
-  return {
-    to,
-    gone,
-    version: machine?.host?.version ?? null,
-    // A leg waiting on this person (the SDK stub's Load Once prompt) says its own words.
-    leg: gone
-      ? "Waiting for Tools to restart"
-      : last?.status === "waiting" && last.detail
-        ? last.detail
-        : last
-          ? legWords(last.name, to)
-          : "Starting the update",
-  };
 }
 
 export function runtimeIdentity(reading: Reading<Machine>, fixture = false) {
@@ -142,13 +107,17 @@ export function runtimeIdentity(reading: Reading<Machine>, fixture = false) {
 export function chipText(reading: Reading<Machine>, fixture = false): string {
   const identity = runtimeIdentity(reading, fixture);
   const waiting = reading.state === "ready" && planWaits(reading.observation);
+  const lifecycle = reading.state === "ready" ? reading.observation.update.lifecycle : null;
+  const status = lifecycle && "outcome" in lifecycle ? lifecycle.outcome.status : null;
+  if (status === "failed" || status === "refused")
+    return identity.text + (status === "failed" ? " ? Update stopped" : " ? Update refused");
   return identity.text + (waiting ? ` · ${waiting.latest} ready` : "");
 }
 
 /** The group that opens by itself: Update while a plan waits or a receipt runs (ruling). */
 export function autoOpen(machine: Machine | null): GroupKey | null {
   if (!machine) return null;
-  if (planWaits(machine) || receiptRunning(machine)) return "update";
+  if (planWaits(machine) || updateInProgress(machine.update.lifecycle)) return "update";
   if (
     (machine.revit.sessions ?? []).some(
       (session) => session.row.case === "controlled-active" && session.row.dialogs,

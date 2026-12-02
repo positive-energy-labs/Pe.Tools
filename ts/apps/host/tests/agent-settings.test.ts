@@ -5,6 +5,7 @@ import { TestClock } from "effect/testing";
 import { expect, test, vi } from "vite-plus/test";
 import { makeAgentSettingsDoor, type T3SettingsClient } from "../src/engine/agent-settings.ts";
 import { makeGatewayModelReader } from "../src/engine/gateway-models.ts";
+import { checkEngineBrowserPolicy } from "../src/engine/browser-policy.ts";
 import type { ProviderRuntime } from "../src/engine/provider-wire.ts";
 import type { ProviderInstallation } from "@pe/agent-contracts/agent-settings";
 import { addPeHttpRoutes, peApiErrorsLayer } from "../src/pe-routes.ts";
@@ -25,6 +26,30 @@ const baseRuntime = {
   installation: () => Effect.succeed(undefined),
   signIn: () => Effect.succeed(undefined),
 } satisfies ProviderRuntime;
+
+effectTest("Settings surfaces the engine's browser only when a machine lock forces it on", () =>
+  Effect.gen(function* () {
+    const getSettings = () =>
+      Effect.succeed({
+        enableAgentBrowserAccess: true,
+        providerInstances: {},
+      });
+    const client = { getSettings, updateSettings: () => Effect.die("Unexpected policy write") };
+    const locked = yield* checkEngineBrowserPolicy(client, () =>
+      Effect.succeed(["enableAgentBrowserAccess"]),
+    );
+    expect(locked).toBe(true);
+    const door = yield* makeAgentSettingsDoor(client, () => ({
+      ...baseRuntime,
+      browserForcedOnByMachine: locked,
+    }));
+    expect((yield* door.read()).browserForcedOnByMachine).toBe(true);
+    const unlocked = yield* Effect.result(
+      checkEngineBrowserPolicy(client, () => Effect.succeed([])),
+    );
+    expect(unlocked._tag).toBe("Failure");
+  }),
+);
 
 effectTest("settings diagnostics keep credentials out of thrown failures and logs", () => {
   const marker = ["settings", "diagnostic", "credential", "canary"].join("-");

@@ -215,6 +215,7 @@ effectTest("Codex's exact T3 run and delegated root reach the receipt through ho
         items: [],
         children: [],
         background: [],
+        queued: [],
         runs: [
           { ref: root, phase: "completed" },
           { ref: later, phase: "running" },

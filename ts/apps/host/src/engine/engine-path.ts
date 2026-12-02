@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, dirname, extname, join, normalize } from "node:path";
+import { delimiter, dirname, extname, join, normalize, resolve } from "node:path";
 import { promisify } from "node:util";
 import { Effect, Schema } from "effect";
 import { ChildProcess } from "effect/process";
@@ -131,56 +131,33 @@ export const freshWindowsPath = Effect.fn("EnginePath.read")(function* () {
   );
 });
 
-/** Mirrors T3's shell.ts PATHEXT lookup and ClaudeExecutable.ts package entry order. */
+class AuthProgramMissing extends Schema.TaggedError<AuthProgramMissing>()(
+  "AuthProgramMissing",
+  {},
+) {}
+
 export const programCommand = Effect.fn("EnginePath.authCommand")(function* (
   name: "claude" | "codex",
   configured: string | undefined,
   args: readonly string[],
   env: NodeJS.ProcessEnv,
 ) {
-  const value = configured || name;
-  const command =
-    value === "~" ? homedir() : /^~[/\\]/.test(value) ? join(homedir(), value.slice(2)) : value;
+  if (!configured || !/[/\\]/.test(configured)) return yield* new AuthProgramMissing();
+  const resolved = /^~[/\\]/.test(configured)
+    ? join(homedir(), configured.slice(2))
+    : resolve(configured);
   const options = { stdin: "ignore" as const, env };
-  if (process.platform !== "win32") return ChildProcess.make(command, args, options);
+  if (process.platform !== "win32") return ChildProcess.make(resolved, args, options);
   const isFile = (file: string) =>
     stat(file).then(
       (info) => info.isFile(),
       () => false,
     );
-  const explicit = /[/\\]/.test(command);
-  const resolved = yield* Effect.promise(async () => {
-    const pathExt = Object.entries(env).find(([key]) => key.toUpperCase() === "PATHEXT")?.[1];
-    const extensions = (
-      pathExt
-        ?.split(";")
-        .map((ext) => ext.trim())
-        .filter(Boolean) ?? []
-    ).map((ext) => (ext.startsWith(".") ? ext : "." + ext).toUpperCase());
-    const allowed = extensions.length ? extensions : [".COM", ".EXE", ".BAT", ".CMD"];
-    const candidates = allowed.includes(extname(command).toUpperCase())
-      ? [command]
-      : allowed.map((ext) => command + ext);
-    const dirs = explicit
-      ? [""]
-      : (env.PATH ?? "")
-          .split(delimiter)
-          .map((dir) => dir.trim().replaceAll('"', ""))
-          .filter(Boolean);
-    for (const dir of dirs) {
-      for (const candidate of candidates) {
-        const file = dir ? join(dir, candidate) : candidate;
-        if (await isFile(file)) return file;
-      }
-    }
-    return command;
-  });
   const extension = extname(resolved).toLowerCase();
   if (name === "claude" && [".cmd", ".bat", ".ps1"].includes(extension)) {
     const folder = dirname(resolved);
     const npm = join(folder, "node_modules", "@anthropic-ai", "claude-code");
     const native = join(npm, "bin", "claude.exe");
-    const js = join(npm, "cli.js");
     const winget = join(
       folder,
       "..",
@@ -190,11 +167,8 @@ export const programCommand = Effect.fn("EnginePath.authCommand")(function* (
     );
     if (yield* Effect.promise(() => isFile(native)))
       return ChildProcess.make(native, args, options);
-    if (yield* Effect.promise(() => isFile(js)))
-      return ChildProcess.make("node", [js, ...args], options);
     if (yield* Effect.promise(() => isFile(winget)))
       return ChildProcess.make(winget, args, options);
-    return ChildProcess.make(command, args, options);
   }
   if (extension === ".cmd" || extension === ".bat") {
     // T3 escapes batch commands for cmd and the target's argv parser.

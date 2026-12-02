@@ -150,6 +150,7 @@ export type ProviderInstallation = typeof providerInstallation.Type;
 export const agentSettingsSnapshotSchema = Schema.Struct({
   startup: optional(Schema.Literal("checking")),
   spec: agentSettingsSpecSchema,
+  browserForcedOnByMachine: optional(Schema.Literal(true)),
   values,
   instances: Schema.Array(
     Schema.Struct({

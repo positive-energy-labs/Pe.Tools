@@ -5,7 +5,6 @@ import { Clock, Effect, FileSystem, Option, Schedule, Schema, Semaphore } from "
 import { z } from "zod";
 import { keyForRole, sharedKeysAsync } from "@pe/host-contracts/shared-keys";
 import {
-  homeKind,
   note,
   read,
   readHomeAsync,
@@ -14,10 +13,12 @@ import {
   writeState,
 } from "@pe/host-contracts/kinds";
 import { firmHomeAsync } from "@pe/host-contracts/product-paths";
-import { productPathNames } from "@pe/host-contracts/contracts";
+import { firmGatewayKind, gatewayOverrideKind, normalizeGateway } from "./gateway-settings.ts";
 import { T3_CONTEXT_SECRET_VARIABLE } from "@pe/runtime/context";
 import { hostOwnership, hostState } from "../host-ownership.ts";
 import { RunRegistry } from "../run-registry.ts";
+import { ChatBrowser } from "../chat-browser.ts";
+import { checkEngineBrowserPolicy } from "./browser-policy.ts";
 import { codexLaneArgs, laneKeyName, registerT3ProviderHomes } from "../t3-provider-homes.ts";
 import { openEngine } from "./engine.ts";
 import { laneRoute, subscriptionSource, type LaneRoute } from "./lanes.ts";
@@ -40,37 +41,6 @@ const providerSettings = Schema.Struct({
   projectSettingsOverrides: Schema.optionalKey(Schema.Record(Schema.String, Schema.JsonObject)),
 });
 
-function normalizeGateway(value: string) {
-  const url = URL.parse(value.trim());
-  if (
-    !url ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    (url.protocol !== "https:" &&
-      !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
-  )
-    return undefined;
-  return url.href.replace(/\/+$/, "");
-}
-const gatewayOverrideSchema = z.object({
-  gateway: z
-    .string()
-    .refine((value) => value === "" || value === "direct" || normalizeGateway(value) !== undefined),
-});
-const gatewayOverrideKind = stateKind({
-  schema: gatewayOverrideSchema,
-  place: () => "Inference gateway override",
-  segments: () => ["agent-inference.json"],
-});
-const firmGatewayKind = homeKind({
-  schema: z.object({
-    gateway: z.string().refine((value) => normalizeGateway(value) !== undefined),
-  }),
-  place: () => "Firm inference gateway",
-  segments: () => [productPathNames.homeSettingsDirectoryName, "agent-inference.json"],
-});
 export const defaultLaneKind = stateKind({
   schema: z.custom<LaneChoice>(Schema.is(LaneChoice)),
   place: () => "Default for new chats",
@@ -150,6 +120,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
 ) {
   const machine = hostState();
   const runs = yield* RunRegistry;
+  const browser = Option.getOrUndefined(yield* Effect.serviceOption(ChatBrowser));
   const fs = yield* FileSystem.FileSystem;
   const scope = yield* Effect.scope;
   const providerWrites = yield* Semaphore.make(1);
@@ -208,6 +179,8 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     });
   let personal = savedPersonal.kind === "ok" ? savedPersonal.value : {};
   const engine = yield* openEngine({
+    browserPolicy: "disable-browser",
+    browserSend: runs,
     baseDir,
     lanes: [],
     gatewayReading,
@@ -220,6 +193,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         catch: () => new InferencePolicyFailure({ operation: "write" }),
       }),
     workspaceRoot: machine.agent,
+    closeBrowser: browser && ((thread) => Effect.tryPromise(() => browser.closeThread(thread))),
     env: {
       PATH: path,
       [T3_CONTEXT_SECRET_VARIABLE]: exchangeSecret,
@@ -243,6 +217,10 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         })),
       ),
   });
+  const browserForcedOnByMachine = yield* checkEngineBrowserPolicy(
+    engine.settings,
+    engine.browserPolicyLocks,
+  );
   const readSettings = () =>
     engine.settings
       .getSettings()
@@ -546,11 +524,12 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         }) ?? Effect.void
       );
     }
-    const redirectCodex =
-      wanted.some(
-        ({ lane, instanceId }) =>
-          lane.engine === "codex" && ownedCodexPath(providerInstances[instanceId]),
-      ) && (yield* managedCodex.ensureActive());
+    const ownsCodexPath = wanted.some(
+      ({ lane, instanceId }) =>
+        lane.engine === "codex" && ownedCodexPath(providerInstances[instanceId]),
+    );
+    const managedReading = yield* managedCodex.ensureActive(ownsCodexPath);
+    const redirectCodex = ownsCodexPath && managedReading !== undefined;
     const added: LaneRoute[] = [];
     for (const entry of wanted) {
       const saved = providerInstances[entry.instanceId];
@@ -670,6 +649,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       refreshAccounts().pipe(Effect.andThen(withSettingsWrite(providerWrites, reconcileLanes()))),
     providers: {
       ...providers,
+      browserForcedOnByMachine,
       lanes: engine.providers.lanes,
       subscriptionAccount: engine.providers.subscriptionAccount,
       forgetSend: engine.providers.forgetSend,

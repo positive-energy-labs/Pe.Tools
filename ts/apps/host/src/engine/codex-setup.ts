@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { ProviderInstallation } from "@pe/agent-contracts/agent-settings";
-import { Cause, Effect, Fiber, FileSystem, Option, Schema, Semaphore, Stream } from "effect";
+import { Cause, Effect, Fiber, FileSystem, Option, Schedule, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { ProviderRuntime } from "./provider-wire.ts";
 import { engineDiagnostics, versionEvidence } from "./diagnostic.ts";
@@ -46,12 +47,54 @@ const packageBinary = (directory: string) => join(directory, "bin", "codex.exe")
 export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const publication = yield* Semaphore.make(1);
   const destination = join(root, "current");
   const binary = packageBinary(destination);
-  const activate = Effect.fn("CodexSetup.activate")(function* (staged: string, replace: boolean) {
-    yield* publication.withPermit(
+  // The service claim is per service name. Dev and dev-no-revit can share this home.
+  // SQLite's exclusive writer lock is released by the OS even if a host exits mid-publication.
+  const lock = Effect.try(() => {
+    const db = new DatabaseSync(join(root, ".activation.sqlite"));
+    try {
+      db.exec("BEGIN IMMEDIATE");
+      return db;
+    } catch (cause) {
+      db.close();
+      throw cause;
+    }
+  }).pipe(
+    Effect.retry({
+      schedule: Schedule.spaced("100 millis"),
+      times: 40,
+      while: ({ cause }) =>
+        typeof cause === "object" && cause !== null && "errcode" in cause && cause.errcode === 5,
+    }),
+    Effect.timeout("5 seconds"),
+  );
+  const withPublication = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+    Effect.scoped(
       Effect.gen(function* () {
+        yield* Effect.acquireRelease(lock, (db) => Effect.sync(() => db.close()));
+        return yield* work;
+      }),
+    );
+  const recover = Effect.fn("CodexSetup.recoverPublication")(function* () {
+    const leftovers = (yield* fs.readDirectory(root)).filter((name) =>
+      /^\.previous-[0-9a-f-]{36}$/i.test(name),
+    );
+    if (!(yield* fs.exists(destination))) {
+      for (const name of leftovers) {
+        const backup = join(root, name);
+        if (!(yield* fs.exists(packageBinary(backup)))) continue;
+        yield* fs.rename(backup, destination);
+        break;
+      }
+    }
+    for (const name of leftovers)
+      yield* fs.remove(join(root, name), { recursive: true, force: true });
+  });
+  const activate = Effect.fn("CodexSetup.activate")(function* (staged: string, replace: boolean) {
+    yield* withPublication(
+      Effect.gen(function* () {
+        yield* recover();
         if (!replace && (yield* fs.exists(binary))) return;
         const backup = join(root, `.previous-${randomUUID()}`);
         const exists = yield* fs.exists(destination);
@@ -70,6 +113,7 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
   const verify = Effect.fn("CodexSetup.verifyRelease")(
     function* (file: string, release: string) {
       if (!(yield* fs.exists(file))) return false;
+      // The installer checks the archive digest when supplied, so old packages have no per-file hash.
       const child = yield* spawner.spawn(
         ChildProcess.make(file, ["--version"], {
           stdin: "ignore",
@@ -84,11 +128,16 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
     },
     Effect.scoped,
     Effect.timeout("5 seconds"),
-    Effect.orElseSucceed(() => false),
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.succeed(false),
+    ),
   );
   const ensureActive = Effect.fn("CodexSetup.ensureActive")(
-    function* () {
+    function* (promote: boolean) {
+      if (!(yield* fs.exists(root))) return false;
+      yield* withPublication(recover().pipe(Effect.uninterruptible));
       if (yield* fs.exists(binary)) return true;
+      if (!promote) return false;
       const releases = join(root, "releases");
       if (!(yield* fs.exists(releases))) return false;
       const candidates = (yield* fs.readDirectory(releases))
@@ -111,7 +160,7 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
     Effect.catch(() =>
       engineDiagnostics
         .event("engine-installation", { engine: "codex", outcome: "promotion-unavailable" })
-        .pipe(Effect.as(false)),
+        .pipe(Effect.as(undefined)),
     ),
   );
   return { root, binary, ensureActive, activate };

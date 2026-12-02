@@ -152,6 +152,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
   );
   const project = (current: typeof serverSettings.Type): AgentSettingsSnapshot => ({
     spec,
+    ...(runtime?.()?.browserForcedOnByMachine && { browserForcedOnByMachine: true as const }),
     values: projectValues(spec.general, current),
     instances: (runtime?.()?.lanes?.() ?? []).flatMap(({ instanceId, lane }) => {
       const instance = current.providerInstances[instanceId];
