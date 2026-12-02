@@ -64,6 +64,7 @@ describe("SDK private state and vendored copies", () => {
         'readFileSync(hostContextTokenPath(runtimeRoot(), name), "utf8")',
         "$row = Get-Content $pair.serviceFile | ConvertFrom-Json",
         "using var json = JsonDocument.Parse(File.ReadAllText(ServiceFile));",
+        "    service = accept.service(j.state)",
       ],
       "update-receipts": [
         'const p = receiptPath + ".timings.json";',
