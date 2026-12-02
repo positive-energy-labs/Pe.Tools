@@ -5,6 +5,7 @@ control plane (`/open`, `/machine`, the tray, update, share), and `/settings`. D
 design-system ledger, not restated here.
 
 ## Decided
+- 2026-12-02, owner: build update reuse of unchanged payloads (the chat engine first, by digest), but never ahead of product work. Field 0.7.36: 85% of the 9,441 files each update deletes and recopies were byte-identical; the engine alone cost 29 s of a 178 s installer on the owner's machine (`.artifacts/runs/field-0736-20261201/FINDINGS-install-speed.md`).
 - 2026-12-01, connected surfaces block from the same persisted update request on the Machine stream. Hidden tabs reacquire it on show. Disconnected windows say the update may still be running and keep checking. After 15 minutes, beyond the nine-minute normal update observed in the field, they name the Pe.Tools Tray Start menu entry that can find the new address. An elapsed host deadline makes the shared dialog dismissible and leaves the request unresolved.
 - 2026-12-01, after a failed MSI the host keeps reading the request until the successor step confirms Revit restoration is over, then shows each recorded outcome.
 

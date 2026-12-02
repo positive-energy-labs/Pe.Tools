@@ -14,6 +14,9 @@ import {
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
+import { emptyListState, useList } from "@pe/kit/lang/collection";
+import { PlainList } from "@pe/kit/lang/list-view";
+import { Scroll } from "@pe/kit/lang/scroll";
 import { chordLabel, invokeAction, type ActionDefinition } from "@pe/kit/keys";
 import { ShedWords } from "@pe/kit/lang/shed-words";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
@@ -339,34 +342,14 @@ export function ComposerDrawing({
                 </div>
               ) : null}
               {view.queued.length > 0 ? (
-                <ul className="hairline-t max-h-32 overflow-y-auto" aria-label="Queued messages">
-                  {view.queued.map(({ run, text, attachments, context, held }) => {
-                    const label =
-                      text.trim() ||
-                      context.mentions?.map(({ title }) => title).join(", ") ||
-                      (attachments.length
-                        ? `${attachments.length} attachment${attachments.length === 1 ? "" : "s"}`
-                        : "Message");
-                    return (
-                      <li key={run.turn} className="flex min-h-(--item-h) items-center gap-2">
-                        <span className="shrink-0">{held ? "Paused" : "Queued"}</span>
-                        <span className="min-w-0 flex-1 truncate" title={label}>
-                          {label}
-                        </span>
-                        <Button
-                          kind="quiet"
-                          icon={X}
-                          label={`Cancel queued message: ${label.slice(0, 80)}`}
-                          refusal={view.pending ? "Waiting for the host" : undefined}
-                          onClick={() => {
-                            dispatch({ kind: "cancelQueued", run });
-                            area?.focus();
-                          }}
-                        />
-                      </li>
-                    );
-                  })}
-                </ul>
+                <QueuedMessages
+                  queued={view.queued}
+                  pending={view.pending}
+                  cancel={(run) => {
+                    dispatch({ kind: "cancelQueued", run });
+                    area?.focus();
+                  }}
+                />
               ) : null}
               {session && remote && view.resumeQueue ? (
                 <Button
@@ -561,5 +544,58 @@ export function ComposerDrawing({
         onOpenChange={toggle("captures")}
       />
     </ComposerFrame>
+  );
+}
+
+type Queued = ReturnType<typeof useComposer>["view"]["queued"][number];
+
+const queuedLabel = ({ text, attachments, context }: Queued) =>
+  text.trim() ||
+  context.mentions?.map(({ title }) => title).join(", ") ||
+  (attachments.length
+    ? `${attachments.length} attachment${attachments.length === 1 ? "" : "s"}`
+    : "Message");
+
+/** Messages waiting behind the running reply; each can be cancelled before it sends. */
+function QueuedMessages({
+  queued,
+  pending,
+  cancel,
+}: {
+  queued: readonly Queued[];
+  pending: boolean;
+  cancel: (run: Queued["run"]) => void;
+}) {
+  const list = useList({
+    items: queued,
+    keyOf: ({ run }) => String(run.turn),
+    search: (item) => ({ text: [queuedLabel(item)] }),
+    state: emptyListState(),
+  });
+  return (
+    <Scroll maxHeight="calc(var(--item-h) * 4)" className="hairline-t">
+      <PlainList
+        list={list}
+        aria-label="Queued messages"
+        empty={{ message: "No queued messages", exit: "Send while Pea is running to queue one" }}
+        row={(item) => {
+          const label = queuedLabel(item);
+          return {
+            label,
+            meta: item.held ? "Paused" : "Queued",
+            persistentActions: true,
+            actions: (
+              <Button
+                kind="quiet"
+                icon={X}
+                label={`Cancel queued message: ${label.slice(0, 80)}`}
+                refusal={pending ? "Waiting for the host" : undefined}
+                onClick={() => cancel(item.run)}
+              />
+            ),
+          };
+        }}
+      />
+    </Scroll>
   );
 }
