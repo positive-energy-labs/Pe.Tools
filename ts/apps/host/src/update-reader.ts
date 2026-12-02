@@ -14,6 +14,7 @@ import {
   type FinalUpdateOutcome,
   INSTALL_FAILED,
   type UpdateResult,
+  updateAppReady,
   updateInProgress,
   isOfferedUpdate,
   type UpdateVerdict,
@@ -236,7 +237,7 @@ export type UpdateFact =
   | {
       readonly kind: "settled";
       readonly requestId: string;
-      readonly state: "ok" | "failed" | "refused";
+      readonly state: FinalUpdateOutcome["status"];
       readonly version: string | null;
       readonly detail: string | null;
       readonly automatic: boolean;
@@ -311,7 +312,24 @@ export function createUpdateReader(options: {
 
   const bannerVisible = (shownAt: string | null | undefined, at: number) =>
     !shownAt || at - Date.parse(shownAt) < RESULT_MS;
+  function announceSettlements(before: StoredUpdate | undefined, after: StoredUpdate | undefined) {
+    if (!options.fact || !after) return;
+    const records = (state: StoredUpdate | undefined) => [
+      ...(state && "requestId" in state ? [state] : []),
+      ...(state?.previous ?? []).map(({ record }) => record),
+    ];
+    const prior = new Map(
+      records(before).map((record) => [record.requestId, settledState(record)]),
+    );
+    // Loading after a restart can replay a fact. Receipt export deduplicates by request ID.
+    for (const record of records(after)) {
+      const status = settledState(record);
+      if (status && status !== prior.get(record.requestId))
+        options.fact(settledFact(record, status));
+    }
+  }
   function save(change: (fresh: StoredUpdate | undefined) => StoredUpdate, newAdmission = false) {
+    const before = stored;
     let written!: StoredUpdate;
     updateFence(options.file, (read): StoredUpdate => {
       if (read.kind === "unavailable") {
@@ -335,6 +353,7 @@ export function createUpdateReader(options: {
     pausedVersion = written.pausedVersion ?? null;
     rejected = false;
     saved.committed(written, JSON.stringify(written));
+    announceSettlements(before, written);
   }
   const snapshot = (): MachineUpdate => {
     const at = Date.parse(now());
@@ -373,6 +392,7 @@ export function createUpdateReader(options: {
     const read = saved.read();
     if (read.kind === "ok" && read.value === stored) return;
     const prior = admission;
+    const before = stored;
     const wasStored = stored !== undefined;
     const wasUnavailable = unavailable;
     const wasRejected = rejected;
@@ -407,14 +427,7 @@ export function createUpdateReader(options: {
           error: admission?.receiptError ?? null,
         },
       };
-      // A restart may repeat an already recorded terminal fact. The journal dedupes by request.
-      const settled = admission && settledState(admission);
-      if (
-        admission &&
-        settled &&
-        (!prior || prior.requestId !== admission.requestId || settled !== settledState(prior))
-      )
-        options.fact?.(settledFact(admission, settled));
+      announceSettlements(before, stored);
       publish();
     }
   }
@@ -437,11 +450,8 @@ export function createUpdateReader(options: {
             : history,
       };
     }, !prior);
-    const before = admission?.requestId === record.requestId ? settledState(admission) : null;
     admission = record;
-    const after = settledState(record);
-    if (after) automaticPending = false;
-    if (after && after !== before) options.fact?.(settledFact(record, after));
+    if (settledState(record)) automaticPending = false;
     const handingOff = phase === "preparing" && interpretUpdate(record).status === "handoff";
     const late = Date.parse(now()) >= Date.parse(record.deadlineAtUtc);
     if (handingOff) {
@@ -819,10 +829,13 @@ export function createUpdateReader(options: {
     },
     automaticPending() {
       if (options.installed) load();
-      return admission?.source === "automatic" &&
-        Date.parse(now()) < Date.parse(admission.deadlineAtUtc)
-        ? updateInProgress(snapshot().lifecycle)
-        : automaticPending && !admission;
+      if (admission?.source !== "automatic") return automaticPending && !admission;
+      const state = snapshot().lifecycle;
+      return (
+        Date.parse(now()) < Date.parse(admission.deadlineAtUtc) &&
+        updateInProgress(state) &&
+        !updateAppReady(state)
+      );
     },
   };
 }
@@ -851,11 +864,10 @@ function legStage(name: z.infer<typeof leg>["name"]): number {
     case "install":
       return 5;
     case "relaunch":
-      return 6;
     case "successor":
-      return 7;
+      return 6; // Restoration and successor health are observed independently.
     case "done":
-      return 8;
+      return 7;
     default: {
       // Template names were assigned above. All literal names must be handled here.
       const qualified: `stop:${number}` | `reopen:${string}` = name;
@@ -874,18 +886,11 @@ function mergeReceipt(
   at: string,
   receiptError: string | null,
 ): Admission {
+  if (settledState(record)) return record;
   const held = record.receipt;
-  if (held) {
-    const incoming = { ...record, receipt };
-    const final = settledState(record);
-    const incomingFinal = settledState(incoming);
-    if (final && !incomingFinal) return record;
+  if (held && receipt.state === "running") {
     const stage = receiptStage(receipt) - receiptStage(held);
-    if (
-      stage < 0 ||
-      (stage === 0 && receipt.legs.length < held.legs.length && (!incomingFinal || final))
-    )
-      return record;
+    if (stage < 0 || (stage === 0 && receipt.legs.length < held.legs.length)) return record;
     if (JSON.stringify(held) === JSON.stringify(receipt) && record.receiptError === receiptError)
       return record;
   }
@@ -959,50 +964,36 @@ function interpretUpdate(record: Admission): UpdateOutcome {
           status,
           evidence: { ...details, reason: reason ?? "Pe.Tools could not prepare the update." },
         };
-  if (record.launchFailure) return finish("failed", record.launchFailure);
-  if (!receipt) return { status: "pending", evidence: null };
-  if (receipt.legs.some(({ name }) => name === "failure"))
-    return finish("failed", "Pe.Tools could not prepare the update.");
+  if (!receipt)
+    return record.launchFailure
+      ? finish("failed", record.launchFailure)
+      : { status: "pending", evidence: null };
   const install = receipt.legs.findLast(
     (entry): entry is Extract<z.infer<typeof leg>, { name: "install" }> => entry.name === "install",
   );
-  const recoveryEnded = receipt.legs.some(({ name }) => name === "successor" || name === "done");
+  if (receipt.state === "running") {
+    return receipt.legs.some(({ name }) => name === "handoff") && !install
+      ? { status: "handoff", evidence: details }
+      : { status: "pending", evidence: details };
+  }
+  if (receipt.state === "abandoned")
+    return finish("failed", "The installer stopped before reporting all results.");
   if (receipt.state === "refused" || receipt.legs.some(({ name }) => name === "admission"))
     return finish("refused", "The installer declined to start the update.");
-  if (install) {
-    switch (install.status) {
-      case "refused":
-        return finish("refused", "The installer declined to start the update.");
-      case "failed":
-        if (install.exitCode === null) return finish("failed", "The installer could not start.");
-        if (recoveryEnded) return finish("failed", INSTALL_FAILED);
-        if (receipt.state !== "abandoned") return { status: "pending", evidence: details };
-        break;
-      case "ok":
-        if (recoveryEnded) return finish("ok");
-        break;
-      case "started":
-        break;
-      default: {
-        const unexpected: never = install.status;
-        return unexpected;
-      }
-    }
-  } else if (details.reason && receipt.state !== "abandoned") {
-    return finish("failed", details.reason);
+  if (install?.status === "refused")
+    return finish("refused", "The installer declined to start the update.");
+  if (install?.status === "failed") {
+    return finish(
+      "failed",
+      install.exitCode === null ? "The installer could not start." : INSTALL_FAILED,
+    );
   }
-  switch (receipt.state) {
-    case "abandoned":
-      return finish("failed", "The installer stopped before reporting all results.");
-    case "ok":
-      return finish("ok");
-    case "failed":
-      return finish("failed");
-    case "running":
-      return receipt.legs.some(({ name }) => name === "handoff") && !install
-        ? { status: "handoff", evidence: details }
-        : { status: "pending", evidence: details };
+  if (receipt.state === "ok") {
+    return receipt.legs.findLast(({ name }) => name === "done")?.status === "warning"
+      ? finish("warning", "Pe.Tools installed the update, but recovery was incomplete.")
+      : finish("ok");
   }
+  return finish("failed");
 }
 
 function evidence(record: Admission): UpdateEvidence {
@@ -1081,9 +1072,7 @@ function evidence(record: Admission): UpdateEvidence {
             ? "not-attempted"
             : reopenVerdicts.every((verdict) => verdict === "succeeded")
               ? "succeeded"
-              : reopenVerdicts.every((verdict) => verdict === "not-attempted") && !!successor
-                ? "not-attempted"
-                : "not-confirmed",
+              : "not-confirmed",
         },
     restart,
   };
@@ -1100,7 +1089,7 @@ function attemptOf(record: Admission) {
 
 function resultOf(record: Admission): UpdateResult {
   const finishedAtUtc =
-    record.receipt?.legs.at(-1)?.observedAtUtc ??
+    (record.receipt?.state === "abandoned" ? null : record.receipt?.legs.at(-1)?.observedAtUtc) ??
     record.receiptObservedAtUtc ??
     record.admittedAtUtc;
   const outcome = interpretUpdate(record);
@@ -1130,8 +1119,13 @@ function lifecycle(
   };
 }
 
-function settledFact(record: Admission, state: "ok" | "failed" | "refused"): UpdateFact {
-  const failed = state === "ok" ? undefined : record.receipt?.legs.find((l) => l.status !== "ok");
+function settledFact(record: Admission, state: FinalUpdateOutcome["status"]): UpdateFact {
+  const failed =
+    state === "ok"
+      ? undefined
+      : record.receipt?.legs.find(
+          ({ status }) => status === "failed" || status === "refused" || status === "warning",
+        );
   return {
     kind: "settled",
     requestId: record.requestId,

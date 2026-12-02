@@ -154,6 +154,68 @@ test("a late handoff warns a surface after the shared dialog was dismissed", () 
   );
 });
 
+test("a late abandoned result appears while the next update is recovering Revit", () => {
+  const machine = MACHINE_SEEDS.disconnected.previous;
+  const lifecycle = machine.update.lifecycle;
+  if (!updateInProgress(lifecycle)) throw Error("Expected an in-progress fixture");
+  const draw = (previousResults: typeof machine.update.previousResults) => (
+    <InstallGate
+      fixture={false}
+      reading={{
+        state: "ready",
+        observation: {
+          ...machine,
+          update: {
+            ...machine.update,
+            previousResults,
+            lifecycle: {
+              ...lifecycle,
+              state: "host-starting",
+              dialog: "blocking",
+              deadlineAtUtc: "",
+              outcome: {
+                status: "pending",
+                evidence: {
+                  kind: "attempted",
+                  installation: "succeeded",
+                  revitStart: "not-confirmed",
+                  reopening: { verdict: "not-confirmed" },
+                  restart: "succeeded",
+                  reason: null,
+                  closure: [],
+                },
+              },
+            },
+          },
+        },
+      }}
+    />
+  );
+  const { rerender } = render(draw([]));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("status").textContent).toContain(
+    "Pe.Tools is updated and ready. Checking Revit recovery.",
+  );
+  rerender(
+    draw([
+      {
+        abandoned: true,
+        result: {
+          requestId: "earlier-update",
+          version: "0.7.0",
+          startedAtUtc: "",
+          finishedAtUtc: "",
+          source: "web",
+          state: "result",
+          outcome: { status: "ok", evidence: { kind: "up-to-date", closure: [], reason: null } },
+        },
+      },
+    ]),
+  );
+  expect(screen.getByText("Result of the abandoned update to 0.7.0.")).toBeTruthy();
+  expect(screen.getByText("Pe.Tools is updated and ready. Checking Revit recovery.")).toBeTruthy();
+});
+
 test.each(["succeeded", "failed"] as const)(
   "a fresh or reconnected surface sees %s installation evidence",
   async (installation) => {

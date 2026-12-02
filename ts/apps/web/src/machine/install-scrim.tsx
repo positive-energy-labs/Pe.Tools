@@ -1,6 +1,7 @@
 import { reloadSystemAddress } from "#/route/address-transport";
 import { useEffect, useState } from "react";
 import {
+  updateAppReady,
   updateInProgress,
   type Machine,
   type Reading,
@@ -85,9 +86,24 @@ export function InstallGate({
   const results = machine?.update.previousResults ?? [];
   const currentResult =
     lifecycle?.state === "result" && machine?.update.showUpdateResult ? lifecycle : null;
-  const notice = currentResult ? { result: currentResult, abandoned: false } : results[0];
-  if (!blocked && notice && reading.state === "ready")
-    return <ResultBanner key={notice.result.requestId} {...notice} />;
+  const notices =
+    reading.state === "ready"
+      ? [...(currentResult ? [{ result: currentResult, abandoned: false }] : []), ...results].map(
+          (notice) => <ResultBanner key={notice.result.requestId} {...notice} />,
+        )
+      : [];
+  const ready = state && reading.state === "ready" && updateAppReady(state);
+  if (ready || (!blocked && notices.length))
+    return (
+      <aside className="pointer-events-none fixed inset-x-3 bottom-3 z-50 flex flex-col items-center gap-2">
+        {notices}
+        {ready ? (
+          <p role="status" data-surface="artifact" className="hairline-x hairline-y px-3 py-2">
+            {updateProgressWords(state)}
+          </p>
+        ) : null}
+      </aside>
+    );
   return (
     <Dialog open={blocked} onOpenChange={() => {}} disablePointerDismissal>
       <DialogContent showCloseButton={false}>
@@ -109,6 +125,7 @@ export function InstallGate({
           {dismiss.error && !gone ? (
             <OutcomeLine kind="error" label={dismiss.error.message} />
           ) : null}
+          {notices}
           {gone || mayDismiss ? (
             <Button
               label="Dismiss"
@@ -149,14 +166,12 @@ function ResultBanner({ result, abandoned }: { result: UpdateResult; abandoned: 
     };
   }, [result.requestId]);
   return (
-    <aside className="pointer-events-none fixed inset-x-3 bottom-3 z-50 flex justify-center">
-      <div data-surface="artifact" className="hairline-x hairline-y px-3 py-2">
-        {abandoned ? (
-          <p>Result of the abandoned update{result.version ? ` to ${result.version}` : ""}.</p>
-        ) : null}
-        <UpdateResultLine outcome={result.outcome} version={result.version} />
-      </div>
-    </aside>
+    <div data-surface="artifact" className="hairline-x hairline-y px-3 py-2">
+      {abandoned ? (
+        <p>Result of the abandoned update{result.version ? ` to ${result.version}` : ""}.</p>
+      ) : null}
+      <UpdateResultLine outcome={result.outcome} version={result.version} />
+    </div>
   );
 }
 
