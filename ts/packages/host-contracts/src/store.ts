@@ -25,6 +25,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import {
   derivedStoreOf,
@@ -422,6 +423,31 @@ export async function readAsync<T>(file: StoredFile<T, "state">) {
     file.kind.onInvalid,
   );
   return result.kind === "ok" ? result.value : result;
+}
+
+/** Authored files can live on a shared drive. Read their bytes without blocking the caller. */
+export async function readHomeAsync<T>(file: StoredFile<T, "home">, signal?: AbortSignal) {
+  StoredFile.assert(file, ["home"]);
+  const { path } = file;
+  for (let attempt = 0; ; attempt++) {
+    let bytes: Buffer;
+    try {
+      bytes = await readFile(path, { signal });
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (errno(error) === "ENOENT") return { kind: "missing" } as const;
+      if (attempt >= 3 || !TRANSIENT.has(errno(error)))
+        return { kind: "kept", reason: message(error) } as const;
+      await delay(25 * 2 ** attempt, undefined, { signal });
+      continue;
+    }
+    signal?.throwIfAborted();
+    try {
+      return decodeStored(file, bytes);
+    } catch (error) {
+      return { kind: "kept", reason: message(error) } as const;
+    }
+  }
 }
 
 /** The one way to write into a home: a compare-and-swap on the hash the writer read (`null`: the file must not exist). */

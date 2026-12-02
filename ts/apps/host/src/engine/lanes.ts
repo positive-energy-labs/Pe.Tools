@@ -17,6 +17,15 @@ import type { ProviderModel, Providers, TurnItem } from "./wire.ts";
 type Needs = Extract<Lane["state"], { is: "needs" }>;
 const need = (why: LaneNeed): Needs => ({ is: "needs", why });
 export type LaneResult = { model: Model } | Needs;
+export type ProviderReport = (typeof Providers.Type)[number];
+
+export type EngineInstallation =
+  | { state: "missing" | "checking" | "unchecked" }
+  | { state: "installed"; version?: string };
+export type SubscriptionAccount = ProviderReport["auth"];
+export const accountNeedsSignIn = (account: SubscriptionAccount) =>
+  account?.status === "unauthenticated" ||
+  ["apiKey", "bedrock", "amazonBedrock", "customEndpoint"].includes(account?.type ?? "");
 export type LaneRoute = {
   instanceId: LaneId;
   setupInstanceId: LaneId;
@@ -27,8 +36,22 @@ export type LaneRoute = {
   gatewayRoute?: GatewayModelRoute;
   reading?: GatewayReading;
   missingKey: boolean;
+  firmKeyUnreadable?: true;
+  subscriptionHome?: string;
 };
 export type AppliedLanes = readonly LaneRoute[];
+
+export function subscriptionSource(entry: LaneRoute, routes: AppliedLanes) {
+  if (entry.lane.pays !== "subscription") return undefined;
+  if (entry.subscriptionHome === undefined) return entry.setupInstanceId;
+  return routes.find(
+    (route) =>
+      route.lane.pays === "subscription" &&
+      route.lane.engine === entry.lane.engine &&
+      route.subscriptionHome === entry.subscriptionHome &&
+      route.lane.via.kind === "direct",
+  )?.instanceId;
+}
 
 const instanceIdFor = (engine: Lane["engine"], route: InferenceRoute, revision?: string) =>
   LaneId.make(
@@ -102,14 +125,32 @@ function modelTrait(
 }
 
 export function laneState(
-  { lane, gatewayRoute, reading, missingKey }: LaneRoute,
-  provider: (typeof Providers.Type)[number] | undefined,
+  { lane, gatewayRoute, reading, missingKey, firmKeyUnreadable }: LaneRoute,
+  provider: ProviderReport | undefined,
   result: LaneResult | undefined,
-  subscription: (typeof Providers.Type)[number] | undefined,
+  subscription: ProviderReport | undefined,
+  installation: EngineInstallation,
+  probe: "pending" | "settled" | "failed" = "settled",
   subscriptionPending = false,
 ): Lane["state"] {
+  if (firmKeyUnreadable) return need("firm-key-unreadable");
   if (missingKey) return need("key-missing");
   if (provider?.enabled === false) return { is: "off" };
+  if (installation.state === "checking" || probe === "pending") return { is: "checking" };
+  if (installation.state === "missing") return need("not-installed");
+  if (
+    installation.state === "unchecked" ||
+    probe === "failed" ||
+    !provider ||
+    awaitingProviderProbe(provider)
+  )
+    return need("could-not-check");
+  const account = (gatewayRoute ? subscription : provider)?.auth;
+  if (lane.pays === "subscription" && accountNeedsSignIn(account)) return need("not-signed-in");
+  if (lane.pays === "subscription" && gatewayRoute && account?.status !== "authenticated")
+    return subscriptionPending ? { is: "checking" } : need("subscription-unconfirmed");
+  const gatewayMatch = gatewayRoute ? gatewayModelMatch(gatewayRoute, reading) : undefined;
+  if (typeof gatewayMatch === "string") return need(gatewayMatch);
   if (result && "is" in result) return result;
 
   const models = (provider?.models ?? []).map(({ slug, name, capabilities }): Model => {
@@ -118,46 +159,20 @@ export function laneState(
   });
   const ready = ([first, ...rest]: readonly Model[]): Lane["state"] | undefined =>
     first ? { is: "ready", models: [first, ...rest] } : undefined;
-  if (result) {
+  if (result && (!gatewayMatch || gatewayMatch.has(result.model.model))) {
     const confirmed = models.find(({ model }) => model === result.model.model) ?? result.model;
-    // The proven model survives a failed catalog refresh. Other gateway offerings still require
-    // matching gateway evidence.
-    const match = gatewayRoute ? gatewayModelMatch(gatewayRoute, reading) : undefined;
     return {
       is: "ready",
       models: [
         confirmed,
         ...models.filter(
-          ({ model }) =>
-            model !== confirmed.model &&
-            (!gatewayRoute || (typeof match !== "string" && match?.has(model))),
+          ({ model }) => model !== confirmed.model && (!gatewayMatch || gatewayMatch.has(model)),
         ),
       ],
     };
   }
-  if (!provider || awaitingProviderProbe(provider)) return need("did-not-start");
-  if (provider.installed === false) return need("not-installed");
-  const account = (gatewayRoute ? subscription : provider)?.auth;
-  if (
-    lane.pays === "subscription" &&
-    (account?.status === "unauthenticated" ||
-      (account?.type &&
-        ["apiKey", "bedrock", "amazonBedrock", "customEndpoint"].includes(account.type)))
-  )
-    return need("not-signed-in");
-  if (gatewayRoute) {
-    if (lane.pays === "subscription" && account?.status !== "authenticated") {
-      if (subscriptionPending) return { is: "checking" };
-      return need("subscription-unconfirmed");
-    }
-    const match = gatewayModelMatch(
-      gatewayRoute,
-      reading,
-      new Set(models.map(({ model }) => model)),
-    );
-    if (typeof match === "string") return need(match);
-    return ready(models.filter(({ model }) => match.has(model))) ?? need("gateway-no-model");
-  }
+  if (gatewayMatch)
+    return ready(models.filter(({ model }) => gatewayMatch.has(model))) ?? need("gateway-no-model");
   if (provider.auth?.status === "unauthenticated") return need("key-refused");
 
   if (
@@ -207,7 +222,7 @@ export function refusedLane(
     "i",
   );
   if ((generic || code === "queued_start_failed" || code === "enoent") && missing.test(what))
-    return need("not-installed");
+    return need("did-not-start");
 
   const status =
     /^api_error_(\d{3})$/.exec(code ?? "")?.[1] ??

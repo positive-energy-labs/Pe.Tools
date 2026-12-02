@@ -127,6 +127,7 @@ export const providerReading = Schema.Struct({
     }),
   ),
   home: optional(Schema.String),
+  binaryPath: optional(Schema.NullOr(Schema.String)),
   canSignIn: Schema.Boolean,
   canSignOut: Schema.Boolean,
   canInstall: Schema.Boolean,
@@ -148,6 +149,7 @@ export type ProviderReading = typeof providerReading.Type;
 export type ProviderSignIn = typeof providerSignIn.Type;
 export type ProviderInstallation = typeof providerInstallation.Type;
 export const agentSettingsSnapshotSchema = Schema.Struct({
+  startup: optional(Schema.Literal("checking")),
   spec: agentSettingsSpecSchema,
   browserForcedOnByMachine: optional(Schema.Literal(true)),
   values,

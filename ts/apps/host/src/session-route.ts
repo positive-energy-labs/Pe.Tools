@@ -129,9 +129,8 @@ export const runPeRevitCli: SessionCliRunner = (args) =>
   Effect.gen(function* () {
     const launch = peRevitLauncher();
     const request = yield* Effect.tryPromise({
-      try: () => {
-        if (hostRevitState.kind === "machine")
-          return Promise.resolve({ kind: "sdk" as const, args });
+      try: async () => {
+        if (hostRevitState.kind === "machine") return { kind: "sdk" as const, args };
         if (args[0] === "bootstrap")
           throw Error(
             "Align Revit add-ins from the machine host. This home's census is scoped to its own sessions.",

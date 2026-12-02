@@ -34,7 +34,7 @@ export async function fixtureProvider(root: string, binary = "fixture-codex") {
       binaryPath,
       [
         "#!/bin/sh",
-        'if [ "$1" = --version ]; then echo "codex-cli 0.159.0"; exit 0; fi',
+        'if [ "$1" = --version ]; then version=0.159.0; if [ -f "$0.fixture-version" ]; then version=$(cat "$0.fixture-version"); fi; echo "codex-cli $version"; exit 0; fi',
         'if [ "$1" = app-server ]; then PE_TEST_CODEX_ARGV="$*" exec "$PE_TEST_CODEX_NODE" "$PE_TEST_CODEX_SCRIPT"; fi',
         'case " $* " in *" mcp list --json "*) echo "[]"; exit 0;; esac',
         'if [ "$1" = exec ]; then',

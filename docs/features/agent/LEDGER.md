@@ -11,6 +11,10 @@ restated here.
 
 ## Decided
 
+- 2026-12-01, Pea saves one executable path and its source per engine. Paths discovered in the sidecar environment follow the program when it moves. A path chosen in Settings stays where the person put it, including inside the managed Codex directory. Pea discards saved paths without a source under ADR 0065. Launch and auth use the same applied path.
+- 2026-12-02, an executable can disappear after verification. The next Settings read checks its file identity and withdraws the shared installed reading if it is gone.
+- 2026-12-01, all setups share the newest settled T3 installation report in host receipt order. The direct subscription setup wins ties within a report frame. Retiring the setup that supplied the reading preserves it while another enabled setup still reports installation status. A gateway outage withdraws model choices and retains setups while this host has the last good catalog in memory.
+- 2026-12-01, Install, Sign in, Check again and Switch on stay where the person pressed them. Add key and Fix gateway focus the form in the existing compatible Settings tab.
 - 2026-12-01, thread pointers, Work links and chat setup use [ADR 0065](../../adr/0065-reset-only-rejected-host-state.md). Rejected state reads as absent and saves start from a fresh read.
 
 - 2026-12-01, Pea lists and admits Pe-owned setups. Keep the engine's existing disable and retirement paths for other saved instances.
@@ -284,6 +288,10 @@ restated here.
 
 ## Owed
 
+- 2026-12-01, a program installed outside the running engine's PATH needs an engine restart. A new engine gets fresh Machine and User PATH values from the Windows registry.
+- 2026-12-01, the store rework owns synchronous local state I/O on an unresponsive drive. An OS call that stalls the host also stalls its deadlines.
+
+- 2026-12-01, verify external sign-out against the shared subscription reading. Check again and the one-minute poll request a fresh account report. A cold start during a gateway outage can still retire gateway setups because the last good catalog is in memory.
 - 2026-12-01, built-in instances remain reachable through engine-managed delegation. The pinned engine [synthesizes built-in rows](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/provider/ProviderInstanceRegistryHydration.ts#L50-L60) and [chooses delegated targets itself](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/mcp/OrchestratorMcpService.ts#L1620-L1695). Own that admission upstream before changing instance cleanup.
 - 2026-12-01, a tool result over the cap is cited by its scratch path (`ts/packages/mcps/src/shared/spill.ts`), and the chat can only show that path as copyable text. Serve the spilled file through an artifact or attachment the chat can open (T3's `attachments.createUploadUrl` exists in `ts/apps/host/src/engine/rpc.ts`, but Pe draws attachments only on the person's own messages).
 - 2026-12-01, a hosted T3 thread link (`https://…/threads/<environment>/<thread>`) opens as an external site; resolve it as a Pea chat if Pe ever turns on T3's shareable links.

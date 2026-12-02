@@ -10,6 +10,20 @@ import { composerModels, ProviderControl } from "./composer-provider";
 
 afterEach(cleanup);
 
+test("the cold provider snapshot reads as waiting", () => {
+  const { lanes } = PICKER_MACHINES.owner.lanes;
+  expect(
+    composerModels(
+      {
+        state: "ready",
+        observation: { lanes: lanes.map((lane) => ({ ...lane, state: { is: "checking" } })) },
+      },
+      undefined,
+      true,
+    ).status,
+  ).toBe("pending");
+});
+
 function open(lanes: Lanes, { chat, draft }: { chat?: LaneChoice; draft?: LaneChoice } = {}) {
   vi.stubGlobal(
     "ResizeObserver",

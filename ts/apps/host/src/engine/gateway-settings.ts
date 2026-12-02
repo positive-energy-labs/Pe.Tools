@@ -30,7 +30,7 @@ export const gatewayOverrideKind = stateKind({
   segments: () => ["agent-inference.json"],
 });
 
-const firmGatewayKind = homeKind({
+export const firmGatewayKind = homeKind({
   schema: z.object({
     gateway: z.string().refine((value) => normalizeGateway(value) !== undefined),
   }),
@@ -38,9 +38,8 @@ const firmGatewayKind = homeKind({
   segments: () => [productPathNames.homeSettingsDirectoryName, "agent-inference.json"],
 });
 
-export function readGatewaySettings(machine: StateRoot) {
+export function readGatewaySettings(machine: StateRoot, root = firmHome().root) {
   const override = read(gatewayOverrideKind.in(machine));
-  const root = firmHome().root;
   const firm = root ? read(firmGatewayKind.in({ root, tier: "firm", machine })) : undefined;
   if (
     (override.kind !== "ok" && override.kind !== "missing") ||

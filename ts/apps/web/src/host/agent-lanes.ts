@@ -33,6 +33,7 @@ const needCopy = {
   "subscription-unconfirmed": () => "Pea could not confirm your subscription.",
   "key-missing": (lane) =>
     firmPays(lane) ? "Your firm must add its API key." : "Add your API key.",
+  "firm-key-unreadable": () => "The firm key file could not be read.",
   "key-refused": (lane) =>
     lane.pays === "firm-key"
       ? "Your firm must check its API key."
@@ -55,6 +56,7 @@ const needCopy = {
       ? `${gatewayName(lane)} offers no ${engineName(lane)} model. Your firm must set one up.`
       : `${gatewayName(lane)} offers no usable model.`,
   "did-not-start": (lane) => `${laneTitle(lane)} did not start.`,
+  "could-not-check": (lane) => `Pea could not check ${engineName(lane)}.`,
   unavailable: (lane) => `${engineName(lane)} is unavailable.`,
 } satisfies Record<LaneNeed, (lane: Lane) => string>;
 

@@ -24,9 +24,6 @@ export const settingsDestination = (section?: GroupKey, session?: string) =>
     ...(section === "revit" && session ? { session } : {}),
   });
 
-export const providerSettingsDestination = (lane: string) =>
-  routeAddress("settings").link({ section: "pea", lane });
-
 export const machineOf = (reading: Reading<Machine>): Machine | null =>
   reading.state === "ready"
     ? reading.observation

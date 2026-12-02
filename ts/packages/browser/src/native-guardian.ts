@@ -3,6 +3,7 @@ import { access, copyFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isSea } from "node:sea";
 import { fileURLToPath } from "node:url";
+import { Effect, FileSystem, Scope } from "effect";
 import { BrowserError } from "./errors.ts";
 
 export const guardianFileName = "Pe.Browser.Guardian.exe";
@@ -67,6 +68,21 @@ export async function windowsGuardianExecutable(sourceDirectory: string): Promis
   }
   return executable;
 }
+
+export const prepareWindowsProcessGuardian = Effect.fn("NativeGuardian.prepareProcessGuardian")(
+  function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const scope = yield* Effect.scope;
+    return yield* Effect.cached(
+      (isSea() ? Effect.succeed("") : fs.makeTempDirectoryScoped({ prefix: "pe-probe-job-" })).pipe(
+        Effect.flatMap((directory) =>
+          Effect.tryPromise(() => windowsGuardianExecutable(directory)),
+        ),
+        Effect.provideService(Scope.Scope, scope),
+      ),
+    );
+  },
+);
 
 export async function assertPackagedProfileAvailable(profile: string): Promise<void> {
   const executable = await windowsGuardianExecutable("");
