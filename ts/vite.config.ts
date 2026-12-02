@@ -102,9 +102,15 @@ const config = {
         },
       },
       {
-        // The address adapter owns browser access. Tests simulate native browser events.
+        files: ["packages/web-kernel/src/shell/browser-address.ts"],
+        rules: {
+          "no-restricted-globals": ["error", "history", "navigation"],
+          "browser-address/window-member": "off",
+        },
+      },
+      {
+        // Tests simulate native browser events.
         files: [
-          "packages/web-kernel/src/shell/browser-address.ts",
           "packages/web-kernel/src/test-setup.ts",
           "**/*.{test,test-support,test.fixture}.{ts,tsx}",
         ],

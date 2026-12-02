@@ -1,5 +1,4 @@
 import {
-  createBrowserHistory,
   createHistory,
   createMemoryHistory,
   type HistoryLocation,
@@ -61,10 +60,11 @@ function guardWrites(
   const { enqueue, cancel } = addressQueue();
   // Observe landings before router subscribers can enqueue writes based on the new address.
   let reached = history.location;
+  let repairing = false;
   const unsubscribe = history.subscribe(({ location }) => {
     if (location === reached) return;
     reached = location;
-    owner.landed++;
+    if (!repairing) owner.landed++;
   });
   const destroy = history.destroy;
   history.destroy = () => {
@@ -108,7 +108,13 @@ function guardWrites(
     stillDrawn,
     replace: (repair, current) =>
       apply("REPLACE", repair.href, repair.state, repair.ignoreBlocker, current, () => {
-        rawReplace(repair.href, repair.state, { ignoreBlocker: true });
+        // A repair corrects the current entry without superseding a queued person navigation.
+        repairing = true;
+        try {
+          rawReplace(repair.href, repair.state, { ignoreBlocker: true });
+        } finally {
+          repairing = false;
+        }
         repair.applied?.();
       }),
   });
@@ -118,8 +124,10 @@ function guardWrites(
   ] as const) {
     const write = history[method];
     history[method] = (href, state, options) => {
-      const expected = owner.requested ?? owner.value;
+      const requested = owner.requested;
+      const expected = requested ?? owner.value;
       const landed = owner.landed;
+      const basis = history.location;
       owner.requested = undefined;
       enqueue(() =>
         apply(
@@ -127,7 +135,11 @@ function guardWrites(
           href,
           state,
           options?.ignoreBlocker,
-          () => !owner.destroyed && owner.value === expected && owner.landed === landed,
+          () =>
+            !owner.destroyed &&
+            owner.value === expected &&
+            owner.landed === landed &&
+            (requested !== undefined || history.location === basis),
           () => write(href, state, { ...options, ignoreBlocker: true }),
         ),
       );
@@ -165,35 +177,39 @@ export function createRouterEntryHistory(
   win: Window = window,
   trace?: (event: EntryEvent) => void,
 ): RouterHistory {
-  const native = win.history;
-  const readNativeState = (): EntryState | null => native.state;
-  const previousState = readNativeState();
-  // Use TanStack's bootstrap for its scroll-restoration metadata.
-  const bootstrap = createBrowserHistory({ window: win });
-  let current = bootstrap.location;
-  bootstrap.destroy();
-  Object.assign(current.state, { ...previousState, ...current.state });
+  const readNativeState = (): EntryState | null => win.history.state;
   const nativeIndex = () => win.navigation?.currentEntry?.index;
-  current.state.__TSR_index = previousState?.__TSR_index ?? nativeIndex() ?? 0;
+  const locationAt = (href: string, state: EntryState): HistoryLocation => {
+    const { pathname, search, hash } = new URL(href, win.location.href);
+    return { href: pathname + search + hash, pathname, search, hash, state };
+  };
+  const previousState = readNativeState();
+  let current = locationAt(win.location.href, {
+    ...previousState,
+    __TSR_index: previousState?.__TSR_index ?? nativeIndex() ?? 0,
+  });
   const nativeState = (location: HistoryLocation, token = routerEntryToken(location.state)) => ({
     ...location.state,
     peRouterEntry: token,
   });
-  native.replaceState(nativeState(current, claim(current)), "");
+  function stampEntry(location: HistoryLocation) {
+    const token = claim(location);
+    // TanStack uses this key for scroll restoration, including entries it did not create.
+    location.state.__TSR_key ??= location.state.key ?? token.id;
+    location.state.key ??= location.state.__TSR_key;
+    win.history.replaceState(nativeState(location, token), "");
+  }
+  stampEntry(current);
 
   let blockers: Blocker[] = [];
   const index = () => current.state.__TSR_index;
   const emit = (kind: EntryEvent["kind"]) =>
     trace?.({ kind, href: current.href, token: routerEntryToken(current.state) });
-  const locationAt = (href: string, state: EntryState): HistoryLocation => {
-    const { pathname, search, hash } = new URL(href, win.location.href);
-    return { href: pathname + search + hash, pathname, search, hash, state };
-  };
   const write = (href: string, state: EntryState, push: boolean) => {
     const next = locationAt(href, { ...state, __TSR_index: index() + Number(push) });
     const token = publish(next, push ? mint() : routerEntryToken(current.state));
-    if (push) native.pushState(nativeState(next, token), "", href);
-    else native.replaceState(nativeState(next, token), "", href);
+    if (push) win.history.pushState(nativeState(next, token), "", href);
+    else win.history.replaceState(nativeState(next, token), "", href);
     current = next;
     emit(push ? "PUSH" : "REPLACE");
   };
@@ -202,7 +218,7 @@ export function createRouterEntryHistory(
     readNativeState()?.peRouterEntry?.id === routerEntryToken(current.state).id;
   const history = createHistory({
     getLocation: () => current,
-    getLength: () => native.length,
+    getLength: () => win.history.length,
     pushState: (href, state) => write(href, state, true),
     replaceState: (href, state) => write(href, state, false),
     // RouterHistory requires these hooks. Browser traversal belongs to the person.
@@ -236,8 +252,8 @@ export function createRouterEntryHistory(
     const nextIndex = nativeEntry?.__TSR_index ?? nativeIndex() ?? index();
     const delta = nextIndex - index();
     const next = locationAt(win.location.href, { ...nativeEntry, __TSR_index: nextIndex });
-    const token = claim(next);
-    if (!nativeEntry?.peRouterEntry) native.replaceState(nativeState(next, token), "");
+    if (nativeEntry?.peRouterEntry && nativeEntry.__TSR_key) claim(next);
+    else stampEntry(next);
     current = next;
     const type = delta === -1 ? "BACK" : delta === 1 ? "FORWARD" : "GO";
     emit(type);

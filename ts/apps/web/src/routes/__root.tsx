@@ -29,10 +29,9 @@ import { appAtomRegistry, routeSearch } from "#/shell/owner";
 import { AppUtilities } from "../route/app-chrome";
 import { NoticeShell } from "#/machine/notice-shell";
 import { RouteControlsProvider } from "#/navigation/route-controls";
-import { SurfaceHostProvider } from "#/navigation/surface-host";
+import { surfaceMountsPath, SurfaceHostProvider, useSurfaceHost } from "#/navigation/surface-host";
 import { SettingsProvider } from "../navigation/options";
-import { useSurfaceHost } from "#/navigation/surface-host";
-import { appRouteMount, appRouteByPath } from "@pe/agent-contracts";
+import { appRouteByPath } from "@pe/agent-contracts";
 import { Button } from "@pe/kit/lang/button";
 import { RemoteDeviceGate } from "#/machine/devices";
 
@@ -127,7 +126,7 @@ function SurfaceOutlet({ children }: { children?: React.ReactNode }) {
   const pathnameNow = useRouterState({ select: (state) => state.location.pathname });
   const scope = useRouteActivity();
   const pathname = scope?.pathname ?? pathnameNow;
-  if (host.shell.routes === "all" || appRouteMount(pathname, host.surface))
+  if (surfaceMountsPath(host.surface, pathname))
     return (
       <TeachPage value={pathname}>
         {/* The route's work owner: a flex column, so a route root that fills by `flex-1` still fills. */}
@@ -174,9 +173,9 @@ function RootDocument({ children }: { children: React.ReactNode }) {
                 {card ? (
                   <TooltipProvider>{children}</TooltipProvider>
                 ) : (
-                  <SurfaceHostProvider>
-                    <OpenControlsFactory value={OpenControls}>
-                      <ShellKernelRoot>
+                  <ShellKernelRoot>
+                    <SurfaceHostProvider>
+                      <OpenControlsFactory value={OpenControls}>
                         <TooltipProvider>
                           <TeachTarget value={pathname}>
                             <TeachReference value={reference}>
@@ -195,9 +194,9 @@ function RootDocument({ children }: { children: React.ReactNode }) {
                             </TeachReference>
                           </TeachTarget>
                         </TooltipProvider>
-                      </ShellKernelRoot>
-                    </OpenControlsFactory>
-                  </SurfaceHostProvider>
+                      </OpenControlsFactory>
+                    </SurfaceHostProvider>
+                  </ShellKernelRoot>
                 )}
               </WorkOwner>
             </ElementActionSubmission>

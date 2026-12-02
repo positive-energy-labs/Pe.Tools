@@ -34,6 +34,7 @@ import {
   type NativeMessageEvent,
 } from "@pe/host-contracts/native-adapter";
 import { useTitlebarArea } from "#/frame/measure";
+import { useKernelFrame } from "#/shell/kernel-scope";
 
 export interface SurfaceHost {
   surface: AppSurface;
@@ -51,6 +52,10 @@ export interface SurfaceHost {
   navigationRefusal: string | null;
 }
 
+export function surfaceMountsPath(surface: AppSurface, pathname: string): boolean {
+  return SURFACE_SHELLS[surface].routes === "all" || !!appRouteMount(pathname, surface);
+}
+
 /** One destination policy for router changes, ordinary links and native document navigation. */
 function surfaceDestination(
   surface: AppSurface,
@@ -59,7 +64,7 @@ function surfaceDestination(
 ): "local" | "window" | null {
   const admitted = admittedDestination(destination, origin);
   if (!admitted) return null;
-  return appRouteMount(new URL(admitted, origin).pathname, surface) ? "local" : "window";
+  return surfaceMountsPath(surface, new URL(admitted, origin).pathname) ? "local" : "window";
 }
 
 /** Presentation state never changes the resource address handed to another surface. */
@@ -107,11 +112,13 @@ function hidePanel(unpinnedOnly = false) {
 
 export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
+  const kernel = useKernelFrame();
+  const frame = kernel?.frame;
   const shell = useRouterState({ select: (state) => state.location.search.shell });
   const navigationRequest = useRef<(destination: string, visit: Visit | "system") => void>(
     () => {},
   );
-  const lastTrayLocation = useRef("/?shell=tray");
+  const lastTrayLocation = useRef("/pea?shell=tray");
   const [navigationRefusal, setNavigationRefusal] = useState<string | null>(null);
   const [standalone, setStandalone] = useState(false);
   const browserArea = useTitlebarArea();
@@ -231,10 +238,16 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
     }
     navigationRequest.current(localHref, "system");
     correctAddress(historyOf(router), (at) => {
-      if (surfaceDestination(surface, at.href, browserAddress().origin) !== "local")
-        return lastTrayLocation.current;
+      if (surfaceDestination(surface, at.href, browserAddress().origin) === "local") return;
+      const remembered = lastTrayLocation.current;
+      const id = new URL(remembered, browserAddress().origin).searchParams.get("place");
+      if (!id) return remembered;
+      const snapshot = frame?.read(frame.view());
+      return snapshot?.ready && snapshot.places.some((row) => row.id === id)
+        ? remembered
+        : "/pea?shell=tray";
     });
-  }, [surface, local, localHref, router]);
+  }, [surface, local, localHref, router, frame]);
   const value = useMemo<SurfaceHost>(
     () => ({
       surface,

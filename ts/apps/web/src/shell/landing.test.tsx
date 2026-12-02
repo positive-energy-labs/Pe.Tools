@@ -13,6 +13,8 @@ import { placesFileSchema, type Place } from "@pe/agent-contracts";
 import { compareBasis } from "@pe/runtime/basis";
 import { createShellState } from "../../../host/src/shell-state";
 import { shellReadings } from "#/host/resource-stream";
+import { peClient } from "#/host/pe-client";
+import { SurfaceHostProvider } from "#/navigation/surface-host";
 import { captureVisit, searchCodec } from "#/route/address-transport";
 import { ShellKernelRoot, ShellNavigation, useShellNavigation } from "./kernel-root";
 import {
@@ -54,7 +56,7 @@ const saved = (host: Host) => {
 };
 
 /** One window; `log` records every commit a sibling of the shell drew and every settled landing. */
-function mountWindow(host: Host, entry: string | RouterHistory) {
+function mountWindow(host: Host, entry: string | RouterHistory, tray = false) {
   let hold = false;
   const held: (() => void)[] = [];
   const readings = shellReadings({
@@ -80,6 +82,11 @@ function mountWindow(host: Host, entry: string | RouterHistory) {
     }, [picture]);
     return null;
   }
+  const navigation = (
+    <ShellNavigation>
+      <Sibling />
+    </ShellNavigation>
+  );
   const routeTree = createRootRoute({
     component: () => (
       <ShellKernelRoot
@@ -90,9 +97,7 @@ function mountWindow(host: Host, entry: string | RouterHistory) {
           return result;
         }}
       >
-        <ShellNavigation>
-          <Sibling />
-        </ShellNavigation>
+        {tray ? <SurfaceHostProvider>{navigation}</SurfaceHostProvider> : navigation}
       </ShellKernelRoot>
     ),
   });
@@ -123,8 +128,57 @@ function mountWindow(host: Host, entry: string | RouterHistory) {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   sessionStorage.clear();
 });
+
+test.each(["while the tray shows Settings", "while the tray restores its last URL"])(
+  "closing Settings in the full window settles in one tray replace %s",
+  async (scenario) => {
+    const settings = { ...tab, route: "settings" };
+    const href = `/settings?place=${settings.id}&shell=tray`;
+    const host = owner([settings, other]);
+    const full = mountWindow(host, `/settings?place=${settings.id}`);
+    await waitFor(() => expect(full.read().ready).toBe(true));
+    const posted = vi.fn();
+    vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: false }));
+    vi.stubGlobal("chrome", { webview: Object.assign(new EventTarget(), { postMessage: posted }) });
+    vi.spyOn(peClient, "call").mockRejectedValue(Error("Fixture has no native session"));
+    window.history.replaceState({}, "", href);
+    const history = createRouterEntryHistory();
+    const tray = mountWindow(host, history, true);
+    await waitFor(() => expect(tray.read().ready).toBe(true));
+    const replace = vi.spyOn(window.history, "replaceState");
+    try {
+      const restoring = scenario === "while the tray restores its last URL";
+      if (restoring) tray.hold();
+      let closing!: Promise<Landing>;
+      await act(async () => {
+        closing = full.read().close(settings);
+      });
+      expect(await closing).toMatchObject({ kind: "landed", href: fansHref });
+      if (restoring) {
+        expect(history.location.href).toBe(href);
+        await act(async () => {
+          // The tray learns of the close as the browser lands on a nonlocal entry.
+          history.push(fansHref + "&shell=tray", {}, { ignoreBlocker: true });
+          tray.resume();
+        });
+      }
+      await waitFor(() => expect(history.location.href).toBe("/pea?shell=tray"));
+      expect(replace.mock.calls.map(([, , url]) => url)).toEqual(["/pea?shell=tray"]);
+      const handoffs = posted.mock.calls.filter(
+        ([payload]) => JSON.parse(payload).type === "open-window",
+      );
+      expect(handoffs).toHaveLength(restoring ? 1 : 0);
+    } finally {
+      replace.mockRestore();
+      cleanup();
+      history.destroy();
+    }
+  },
+);
 
 test("a verb settles in the commit whose sibling layout effect first reads its address", async () => {
   const window = mountWindow(owner([tab, other]), "/pea");

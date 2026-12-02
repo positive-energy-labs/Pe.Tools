@@ -61,7 +61,7 @@ import { usePageNeed, usePageOpening } from "#/page/opening";
 import { peClient } from "#/host/pe-client";
 import { reportNavigation } from "#/host/diagnostics";
 import { peReadings, READING_DEADLINE_MS, useHostEvents } from "#/host/resource-stream";
-import { useSurfaceHost } from "#/navigation/surface-host";
+import { surfaceMountsPath, useSurfaceHost } from "#/navigation/surface-host";
 import { publicRoutes } from "#/route/route-discovery";
 import { parseTarget } from "#/route/target-codec";
 import { useRouteViewBridge } from "#/route/view-bridge";
@@ -756,7 +756,10 @@ function useNavigationInput() {
       const missing = () => !rowOf(id);
       if (query.get("place") !== id || !missing()) return;
       const keep = carryWindow(query);
-      const row = stream().rows.at(-1);
+      const row = stream().rows.findLast((candidate) => {
+        const path = placePath(candidate.route);
+        return !!path && surfaceMountsPath(surface, path);
+      });
       const fallback = row
         ? addressOf(row, keep)
         : { pathname: String(routeAddress("chat").path), query: keep };

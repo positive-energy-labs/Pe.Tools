@@ -16,6 +16,5 @@ export function useStageKeys(
       .filter((key) => key.available?.() !== false)
       .map((key) => ({ keys: [chordLabel(key.hotkey)], label: key.says ?? key.label })),
     { keys: ["Esc"], label: escape.label },
-    { keys: ["Alt", "← / →"], label: "back / forward (also mouse buttons 3 / 4)" },
   ];
 }

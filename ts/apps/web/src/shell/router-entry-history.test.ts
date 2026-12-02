@@ -166,50 +166,61 @@ test.each([
   },
 );
 
-test("the queue drains a closed-Place replacement and a later write without a popstate", async () => {
-  window.history.replaceState({ __TSR_index: 0 }, "", "/?thread=U");
-  const history = createRouterEntryHistory();
-  history.push("/?thread=U&place=closed", {}, { ignoreBlocker: true });
-  const router = createRouter({ routeTree: createRootRoute(), history });
-  await router.load();
-  const entered = Promise.withResolvers<void>();
-  const held = Promise.withResolvers<boolean>();
-  const unblock = history.block({
-    enableBeforeUnload: false,
-    blockerFn: ({ action }) => {
-      if (action !== "PUSH") return false;
-      entered.resolve();
-      return held.promise;
-    },
-  });
-  const cleanup = new AbortController();
-  try {
-    const visit = captureVisit(history);
-    void commitAddress(visit, router, "/", new URLSearchParams("thread=person"));
-    await entered.promise;
-    const draft = vi.fn((at: { search: string }) => ({
-      href: "/?thread=" + new URLSearchParams(at.search).get("thread"),
-      state: {},
-      ignoreBlocker: true,
-    }));
-    repairAddress(history, draft);
-    const moved = vi.fn();
-    window.addEventListener("popstate", moved, { signal: cleanup.signal });
-    expect(draft).not.toHaveBeenCalled();
-    expect(history.location.href).toBe("/?thread=U&place=closed");
-    held.resolve(true);
-    await vi.waitFor(() => expect(history.location.href).toBe("/?thread=U"));
-    expect(draft).toHaveBeenCalledWith(
-      expect.objectContaining({ search: "?thread=U&place=closed" }),
-    );
-    expect(visit.current()).toBe(true);
-    history.push("/?thread=next", {}, { ignoreBlocker: true });
-    await vi.waitFor(() => expect(window.location.search).toBe("?thread=next"));
-    expect(moved).not.toHaveBeenCalled();
-  } finally {
-    cleanup.abort();
-    held.resolve(false);
-    unblock();
-    history.destroy();
-  }
-});
+test.each(["person's push", "router's replace"])(
+  "a closed-Place repair keeps a queued %s only if it still applies, without a popstate",
+  async (source) => {
+    window.history.replaceState({ __TSR_index: 0 }, "", "/?thread=U");
+    const history = createRouterEntryHistory();
+    history.push("/?thread=U&place=closed", {}, { ignoreBlocker: true });
+    const router = createRouter({ routeTree: createRootRoute(), history });
+    await router.load();
+    const entered = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<boolean>();
+    const unblock = history.block({
+      enableBeforeUnload: false,
+      blockerFn: ({ action }) => {
+        if (action !== "PUSH") return false;
+        entered.resolve();
+        return held.promise;
+      },
+    });
+    const cleanup = new AbortController();
+    const landings: string[] = [];
+    history.subscribe(({ location }) => landings.push(location.href));
+    try {
+      const visit = captureVisit(history);
+      void commitAddress(visit, router, "/", new URLSearchParams("thread=person"));
+      await entered.promise;
+      const draft = vi.fn((at: { search: string }) => ({
+        href: "/?thread=" + new URLSearchParams(at.search).get("thread"),
+        state: {},
+        ignoreBlocker: true,
+      }));
+      repairAddress(history, draft);
+      const moved = vi.fn();
+      window.addEventListener("popstate", moved, { signal: cleanup.signal });
+      expect(draft).not.toHaveBeenCalled();
+      expect(history.location.href).toBe("/?thread=U&place=closed");
+      const person = source === "person's push";
+      if (person)
+        void commitAddress(captureVisit(history), router, "/", new URLSearchParams("thread=next"), {
+          ignoreBlocker: true,
+        });
+      else history.replace("/?thread=canonical&place=closed", {}, { ignoreBlocker: true });
+      held.resolve(true);
+      await vi.waitFor(() =>
+        expect(window.location.search).toBe(person ? "?thread=next" : "?thread=U"),
+      );
+      expect(landings).toEqual(person ? ["/?thread=U", "/?thread=next"] : ["/?thread=U"]);
+      expect(draft).toHaveBeenCalledWith(
+        expect.objectContaining({ search: "?thread=U&place=closed" }),
+      );
+      expect(moved).not.toHaveBeenCalled();
+    } finally {
+      cleanup.abort();
+      held.resolve(false);
+      unblock();
+      history.destroy();
+    }
+  },
+);
