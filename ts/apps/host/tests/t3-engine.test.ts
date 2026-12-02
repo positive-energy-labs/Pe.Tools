@@ -601,7 +601,8 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
   ).pipe(
     Effect.ensuring(
       Effect.promise(async () => {
-        expect([...pids].filter(running)).toEqual([]);
+        // On Windows a provider child can still be exiting when its parent exits.
+        await expect.poll(() => [...pids].filter(running), { timeout: 5_000 }).toEqual([]);
         if (origin)
           await expect(fetch(origin, { signal: AbortSignal.timeout(1_000) })).rejects.toThrow();
       }),
@@ -944,20 +945,13 @@ effectTest(
               attachments: [],
               context: {},
             });
+          yield* settledFixture(engine, accepted.value.run);
           for (let index = 0; index < 13; index++) {
-            const sent = yield* enqueue(`Follow-up ${index}`);
-            expect(sent.ok).toBe(true);
+            const run = yield* sendFixture(engine, `Follow-up ${index}`, session);
+            yield* settledFixture(engine, run);
           }
           const rpc = yield* connectT3(sidecar);
           const snapshot = () => rpc["orchestration.getThreadProjection"]({ threadId: session });
-          yield* waitView(
-            engine,
-            session,
-            (v) =>
-              !v.delivery.busy &&
-              !v.queued.length &&
-              v.items.some((item) => item.kind === "user" && item.text === "Follow-up 12"),
-          );
           const before = yield* snapshot();
           expect(before.messages.some(({ text }) => text.includes("First saved draft"))).toBe(
             false,
