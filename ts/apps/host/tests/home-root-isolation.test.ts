@@ -4,7 +4,11 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { capturePackage, listPackages, onePackage } from "../src/packages.ts";
-import { packageDiscoveryTimeoutMs, stopPackageDiscovery } from "../src/pod-capture.ts";
+import {
+  packageDiscoveryTimeoutMs,
+  packagePodWorkTimeoutMs,
+  stopPackageDiscovery,
+} from "../src/pod-capture.ts";
 import { requireIndexedPackageAvailable, rememberPackageCensus } from "../src/pod-capture.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
 import { stateTree } from "@pe/host-contracts/service-identity";
@@ -83,7 +87,11 @@ async function withinBudget<T>(work: Promise<T>, entered: Promise<void>, release
   await entered;
   // Let native filesystem promises drain before advancing virtual deadline time.
   await new Promise((resolve) => realSetTimeout(resolve, 50));
-  await vi.advanceTimersByTimeAsync(packageDiscoveryTimeoutMs);
+  // The home budget fires first; what follows it (a kept Pod's answer) is real IO, which a single
+  // jump of virtual time would skip past straight to the outer Page deadline.
+  await vi.advanceTimersByTimeAsync(packageDiscoveryTimeoutMs - packagePodWorkTimeoutMs);
+  await new Promise((resolve) => realSetTimeout(resolve, 50));
+  await vi.advanceTimersByTimeAsync(packagePodWorkTimeoutMs);
   await new Promise((resolve) => realSetTimeout(resolve, 50));
   return {
     result,
