@@ -5,6 +5,7 @@ import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { updateFailure, updateSurfaceSchema } from "@pe/agent-contracts";
 import { hostOwnership, hostState } from "./host-ownership.ts";
+import { serviceFilePath } from "@pe/host-contracts/pe-service";
 import { parsePeRevitEnvelope, peRevitLauncher, withStderr } from "./pe-revit-launch.ts";
 import {
   createUpdateReader,
@@ -91,20 +92,26 @@ export const makeInstalledUpdateReader = (
     pid: process.pid,
     boundPort,
     manifest: join(hostOwnership.rootPath, "product.payloads.json"),
+    serviceFile: serviceFilePath(hostOwnership.rootPath, hostOwnership.serviceName),
   });
 
 export const updateRoutes = Layer.mergeAll(
   HttpRouter.add(...requireHostMount("GET", "/host/update", "Reading").address, (request) =>
     Effect.gen(function* () {
       const reader = yield* UpdateReader;
+      const query = new URL(request.url, "http://host").searchParams;
+      if (query.has("timings")) {
+        const updateTimings = yield* Effect.promise(() => reader.timings());
+        return Response.jsonUnsafe({ updateTimings });
+      }
       // Ordinary readers share Machine's clock; Recheck explicitly reads the feed and plan.
       const current = reader.current();
-      return Response.jsonUnsafe(
-        !new URL(request.url, "http://host").searchParams.has("recheck") &&
-          current.planLeg.attemptedAtUtc
+      const status =
+        !query.has("recheck") && current.planLeg.attemptedAtUtc
           ? current
-          : yield* Effect.promise(() => reader.refresh()),
-      );
+          : yield* Effect.promise(() => reader.refresh());
+      const updateTimings = yield* Effect.promise(() => reader.timings());
+      return Response.jsonUnsafe({ ...status, updateTimings });
     }),
   ),
   HttpRouter.add(...requireHostMount("POST", "/host/update/automatic", "Act").address, (request) =>

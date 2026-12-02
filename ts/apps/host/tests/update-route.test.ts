@@ -850,6 +850,122 @@ test("successor keeps last confirmed handoff through disconnect and confirms com
   }
 });
 
+test("timings and successor observations can arrive after an old-format receipt settles", async () => {
+  const f = await fixture();
+  try {
+    await f.reader.refresh();
+    const admitted = await f.reader.apply(plan.planId);
+    const id = admitted.requestId!;
+    const receiptPath = join(f.dir, `${id}.123-456.started.json`);
+    const serviceFile = join(f.dir, "host.json");
+    const terminal = { ...receipt(id, "ok"), receiptPath };
+    f.confirm(terminal);
+    const reader = f.make(f.run, { serviceFile });
+    expect((await reader.refresh()).receipt).toEqual(terminal);
+    expect(await reader.timings()).toBeNull();
+
+    const instanceId = "16cc23d7-4ac3-4889-925d-634cc7eb64fd";
+    const timingPath = receiptPath + ".timings.json";
+    const record = {
+      requestId: id,
+      timings: [],
+      installerActions: [{ name: "InstallFiles", durationMs: 10 }],
+      successor: {
+        pid: 321,
+        instanceId,
+        hostStartedUtc: "2026-12-01T00:00:00Z",
+        hostStartedTicks: "1000000",
+        frequency: 1000,
+        pageRequested: true,
+        revitSessions: ["test-revit"],
+      },
+    };
+    await writeFile(timingPath, JSON.stringify({ ...record, requestId: instanceId }));
+    expect(await reader.timings()).toBeNull();
+    await writeFile(timingPath, JSON.stringify(record));
+    expect((await reader.timings())?.timings.map((time) => time.status)).toEqual([
+      "unobserved",
+      "unobserved",
+      "unobserved",
+    ]);
+    await Promise.all([
+      writeFile(
+        serviceFile + ".321.unpack.json",
+        JSON.stringify({
+          pid: 321,
+          status: "skipped",
+          observedAtUtc: "2026-12-01T00:00:00.100Z",
+          durationMs: null,
+          detail: null,
+        }),
+      ),
+      writeFile(
+        serviceFile + `.${instanceId}.renderer.json`,
+        JSON.stringify({
+          instanceId,
+          status: "ready",
+          timestamp: "1000450",
+          detail: null,
+        }),
+      ),
+      writeFile(
+        serviceFile + ".321.revit.json",
+        JSON.stringify({
+          pid: 321,
+          connections: { "test-revit": "2026-12-01T00:00:00.620Z" },
+        }),
+      ),
+    ]);
+    expect((await reader.timings())?.timings).toMatchObject([
+      { phase: "first-run-unpack", status: "skipped", durationMs: null },
+      { phase: "tray-window-ready", status: "measured", durationMs: 450 },
+      { phase: "revit-add-in-ready", status: "measured", durationMs: 620 },
+    ]);
+    expect(reader.current().receipt).toEqual(terminal);
+    const lifecycle = await hostLifecycle();
+    const cold = f.make(
+      async () => {
+        throw Error("the feed is unavailable");
+      },
+      { serviceFile },
+    );
+    const web = HttpRouter.toWebHandler(
+      updateRoutes.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(UpdateReader, cold),
+            Layer.succeed(HostLifecycle, lifecycle),
+          ),
+        ),
+      ),
+      { disableLogger: true },
+    );
+    try {
+      const response = await web.handler(
+        new Request("http://host/host/update?timings=1"),
+        Context.empty() as never,
+      );
+      expect(await response.json()).toMatchObject({
+        updateTimings: { requestId: id, installerActions: record.installerActions },
+      });
+      expect(cold.current().planLeg.attemptedAtUtc).toBeNull();
+      const saved = await readFile(f.path, "utf8");
+      await rm(f.path);
+      expect(await cold.timings()).toBeNull();
+      await expect(readFile(f.path, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      await writeFile(f.path, "unreadable saved update");
+      expect(await cold.timings()).toBeNull();
+      expect(await readFile(f.path, "utf8")).toBe("unreadable saved update");
+      await writeFile(f.path, saved);
+      expect((await cold.timings())?.requestId).toBe(id);
+    } finally {
+      await web.dispose();
+    }
+  } finally {
+    await f.close();
+  }
+});
+
 test("admission publishes before the SDK runs, and a successor does not repeat handoff", async () => {
   const f = await fixture();
   const exited = vi.fn();

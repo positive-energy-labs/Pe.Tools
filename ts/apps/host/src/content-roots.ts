@@ -1,3 +1,4 @@
+import { refreshDiagnosticFirmHome } from "./engine/diagnostics-homes.ts";
 import { isAbsolute, relative, resolve } from "node:path";
 import {
   homesConfigPath,
@@ -353,5 +354,6 @@ export async function writeHomesConfig(value: unknown): Promise<HomesStatus> {
   const file = homesConfigKind.in(hostState());
   patchState(file, next);
   await reresolveContentRoots();
+  refreshDiagnosticFirmHome();
   return homesStatus();
 }

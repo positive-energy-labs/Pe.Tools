@@ -145,6 +145,7 @@ function fixture(options?: import("../src/machine.ts").MachineOptions) {
     years: vi.fn(async () => [2025]),
     update: {
       automaticPending: () => false,
+      timings: async () => null,
       observe: () => () => {},
       stopping: () => {},
       announce: vi.fn(),

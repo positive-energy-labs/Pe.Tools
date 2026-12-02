@@ -361,6 +361,7 @@ async function setup(
       refresh: async () => update,
       apply: async () => update,
       automaticPending: () => false,
+      timings: async () => null,
       observe: () => () => {},
       stopping: () => {},
       announce: () => {},
