@@ -11,7 +11,7 @@ import {
   readState,
   sha256Hex,
   stateKind,
-  writeState,
+  updateState,
 } from "@pe/host-contracts/kinds";
 import { firmHome } from "@pe/host-contracts/product-paths";
 import { productPathNames } from "@pe/host-contracts/contracts";
@@ -104,7 +104,7 @@ const inferencePolicy = (machine: ReturnType<typeof hostState>) => ({
     const gateway = value === "direct" || value === "" ? value : normalizeGateway(value);
     if (gateway === undefined) return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
     yield* Effect.try({
-      try: () => writeState(gatewayOverrideKind.in(machine), JSON.stringify({ gateway })),
+      try: () => updateState(gatewayOverrideKind.in(machine), () => ({ gateway })),
       catch: () => new InferencePolicyFailure({ operation: "write" }),
     });
   }),
@@ -188,23 +188,18 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const direct = (engine: Lane["engine"]) =>
     laneRoute(engine, { gateway: "", credential: "subscription" });
   const defaultLane = defaultLaneKind.in(machine);
-  const savedDefault = yield* Effect.sync(() => read(defaultLane));
   const personalLanes = personalLanesKind.in(machine);
-  const savedPersonal = yield* Effect.sync(() => read(personalLanes));
-  if (savedPersonal.kind === "unavailable" || savedDefault.kind === "unavailable")
-    return yield* new InferencePolicyFailure({ operation: "read" });
-  let personal = savedPersonal.kind === "ok" ? savedPersonal.value : {};
   const engine = yield* openEngine({
     baseDir,
     lanes: [],
     retiredLanes: descriptions,
     diagnosticSecrets: () => diagnosticSecrets,
-    ...(savedDefault.kind === "ok" ? { defaultChoice: savedDefault.value } : {}),
+    readDefault: () => read(defaultLane),
     saveDefault: (choice) =>
       Effect.try({
-        try: () => writeState(defaultLane, JSON.stringify(choice)),
+        try: () => updateState(defaultLane, () => choice),
         catch: () => new InferencePolicyFailure({ operation: "write" }),
-      }),
+      }).pipe(Effect.asVoid),
     workspaceRoot: machine.agent,
     env: {
       PATH: [process.env.PATH, nativeClaudeBin()].filter(Boolean).join(delimiter),
@@ -251,7 +246,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     const identity = identityKind.in(machine, instanceId);
     if (!(yield* fs.exists(identity.path)))
       yield* Effect.try({
-        try: () => writeState(identity, JSON.stringify(lane)),
+        try: () => updateState(identity, () => lane),
         catch: () => new InferencePolicyFailure({ operation: "write" }),
       });
     if (key) diagnosticSecrets.add(key);
@@ -360,8 +355,14 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const lastCatalog = new Map<string, GatewayReading>();
   const pendingRetirements = new Set<string>();
   const reconcileLanes = Effect.fn("InferencePolicy.reconcile")(function* (refreshNew?: LaneId) {
+    const savedPersonal = read(personalLanes);
+    // Never retire a setup while the file that identifies its current key is unavailable.
+    if (savedPersonal.kind === "unavailable") return;
+    const personal = savedPersonal.kind === "ok" ? savedPersonal.value : {};
+    const gateway = yield* Effect.result(policy.gateway());
+    if (gateway._tag === "Failure") return;
+    const { override, firm } = gateway.success;
     const { providerInstances, projectSettingsOverrides } = yield* readSettings();
-    const { override, firm } = yield* policy.gateway();
     const preferred = override === "direct" ? "" : override || firm;
     const gateways = [...new Set([preferred, firm].filter(Boolean))];
     for (const address of lastCatalog.keys()) {
@@ -532,15 +533,15 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     const replacement = value
       ? laneRoute(kind, { gateway: "", credential: "personal-key" }, revision)
       : undefined;
+    if (read(personalLanes).kind === "unavailable")
+      return yield* new InferencePolicyFailure({ operation: "read" });
     if (replacement && value) {
       yield* configure(replacement, undefined, value);
     }
-    const next = { ...personal, [kind]: revision };
     yield* Effect.try({
-      try: () => writeState(personalLanes, JSON.stringify(next)),
+      try: () => updateState(personalLanes, (current) => ({ ...current, [kind]: revision })),
       catch: () => new InferencePolicyFailure({ operation: "write" }),
     });
-    personal = next;
     yield* reconcileLanes(replacement?.instanceId);
   });
 

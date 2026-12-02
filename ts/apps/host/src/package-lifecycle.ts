@@ -12,8 +12,8 @@ import {
   type PodsRoots,
 } from "./packages.ts";
 import {
-  read as readFile,
-  writeState,
+  readAsync,
+  updateState,
   stateKind,
   type StateRoot,
   type StoredFile,
@@ -68,7 +68,7 @@ export async function activateImportedPackage(pod: string | AdmittedPackage, pod
   await lifecycle.setEnabled(`pod:${pod}`, true);
 }
 const readDecisions = async (file: DecisionsFile) => {
-  const read = readFile(file);
+  const read = await readAsync(file);
   if (read.kind === "unavailable") throw read.error;
   return read.kind === "ok" ? read.value : {};
 };
@@ -151,7 +151,7 @@ export function createPackageLifecycle(
   let inFlight: Promise<Awaited<ReturnType<typeof listPackages>>> | undefined;
   let closed = false;
   const decisionsFile = decisionsKind.in(options.machine ?? hostState());
-  let decisions: Record<string, boolean> = {};
+  let installedSkills = false;
   let initialized = false;
   const signatures = new Map<string, string>();
   const installations = new Map<string, Promise<void>>();
@@ -168,9 +168,7 @@ export function createPackageLifecycle(
   };
   const runtime = createPluginRuntime<Contribution>({
     persist: async (id, enabled) => {
-      const next = { ...decisions, [id]: enabled };
-      writeState(decisionsFile, JSON.stringify(next));
-      decisions = next;
+      updateState(decisionsFile, (current) => ({ ...current, [id]: enabled }));
     },
   });
   const ready = initialize().catch((error) => {
@@ -184,8 +182,10 @@ export function createPackageLifecycle(
   let settled: Promise<unknown> = ready;
   async function initialize() {
     await rootsOwner?.ready;
-    decisions = await readDecisions(decisionsFile);
-    if (closed) return;
+    if (!closed) await synchronize();
+  }
+  async function installSkills(decisions: Record<string, boolean>) {
+    if (installedSkills) return;
     await runtime.install(
       {
         id: "product:skills",
@@ -196,7 +196,7 @@ export function createPackageLifecycle(
       },
       decisions["product:skills"] !== false,
     );
-    await synchronize();
+    installedSkills = true;
   }
   async function synchronize(packageId?: string, imported?: AdmittedPackage) {
     const previousListing = initialListing;
@@ -243,6 +243,9 @@ export function createPackageLifecycle(
           ? options.packages({ packageId })
           : listPackages({ podsRoots: roots, wait: "background", packageId }));
     if (closed) return initialListing;
+    const decisions = await readDecisions(decisionsFile);
+    if (closed) return initialListing;
+    await installSkills(decisions);
     const current = new Set(listing.packages.map((p) => `pod:${p.id}`));
     for (const id of signatures.keys())
       if (!current.has(id)) {
@@ -366,6 +369,7 @@ export function createPackageLifecycle(
         ? { revision, state: "ready" as const }
         : { revision, state: "unknown" as const, reason: listingProblem },
     inventory: runtime.inventory,
+    requireReadableChoices: () => readDecisions(decisionsFile),
     active: (id: string) => runtime.active(`pod:${id}`),
     setEnabled: async (id: string, enabled: boolean) => {
       await ready;

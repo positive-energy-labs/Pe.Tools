@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { StateUnavailable } from "@pe/host-contracts/kinds";
 import type {
   DocumentActTarget,
   DocumentKey,
@@ -64,7 +65,8 @@ type HostCut = { readonly [D in ShellDomain]: HostFrame<D> };
 type Options = {
   incarnation: number;
   initial: Shared;
-  persist: (state: Shared) => void;
+  load?: () => Shared;
+  persist: (state: Shared, previous: Shared) => void;
   admittedRoutes?: AdmittedRoutes;
 };
 
@@ -136,7 +138,7 @@ type Subscriber = {
   pending: ShellTransfer[];
 };
 
-export function createShellState({ incarnation, initial, persist, admittedRoutes }: Options) {
+export function createShellState({ incarnation, initial, load, persist, admittedRoutes }: Options) {
   let shared = immutable(initial);
   let sequence = 0;
   let applyingLineage = false;
@@ -239,7 +241,7 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
     );
     if (next !== shared) {
       next = immutable(next);
-      persist(next);
+      persist(next, shared);
       shared = next;
     }
     if (applyingLineage && events.length) {
@@ -266,7 +268,30 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
     return committedBases;
   }
 
+  const refresh = () => {
+    if (!load || applyingLineage) return;
+    let stored;
+    try {
+      stored = load();
+    } catch (error) {
+      if (!(error instanceof StateUnavailable)) throw error;
+      commit({
+        Places: { kind: "failure", error: "Could not read your saved tabs. Trying again." },
+      });
+      return error;
+    }
+    if (isDeepStrictEqual(stored, shared) && cut.Places.outcome.kind === "success") return;
+    shared = immutable(stored);
+    commit({
+      Places: ok(shared.places),
+      Threads: ok({ ...value(cut.Threads.outcome), selected: shared.selected }),
+      Runs: ok({ ...value(cut.Runs.outcome), delivered: shared.delivered, seen: shared.seen }),
+    });
+  };
+
   function act(request: ShellAct) {
+    const unavailable = refresh();
+    if (unavailable) throw unavailable;
     const before = bases;
     const result = apply(request);
     if (result.kind !== "held")
@@ -362,10 +387,20 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
     }
   }
   return {
-    full,
-    read: () => cut,
+    full: () => {
+      refresh();
+      return full();
+    },
+    read: () => {
+      refresh();
+      return cut;
+    },
     /** The stored Place `id`, or undefined. */
-    place: (id: string) => shared.places.places.find((place) => place.id === id),
+    place: (id: string) => {
+      const unavailable = refresh();
+      if (unavailable) throw unavailable;
+      return shared.places.places.find((place) => place.id === id);
+    },
     /** The Save As journal's length: the basis a patch made now names (`patch-place`). */
     journal: () => (shared.saveAs ?? []).length,
     matches(reads: Partial<ShellVector>) {
@@ -375,6 +410,7 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
       });
     },
     subscribe(send: Subscriber["send"]) {
+      refresh();
       const subscriber: Subscriber = { send, ready: true, pending: [full()] };
       subscribers.add(subscriber);
       try {
@@ -397,6 +433,7 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
         directory: readonly NavigationThread[];
       },
     ) {
+      refresh();
       const { Machine, Work, rows, delivery, directory } = projection;
       commit({
         Machine,
@@ -416,6 +453,8 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
       roll = false,
     ) {
       if (applyingLineage) throw Error("A Save As lineage move is already pending");
+      const unavailable = refresh();
+      if (unavailable) throw unavailable;
       let places = shared.places;
       const watermark = new Map(Object.entries(shared.lineage));
       const through = new Map(Object.entries(shared.lineageThrough ?? {}));

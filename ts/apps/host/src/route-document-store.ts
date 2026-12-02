@@ -4,12 +4,11 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import {
-  removeState,
   readState,
   stateValue,
   StateUnavailable,
   read as readStoredFile,
-  writeState,
+  updateState,
   stateKind,
   type StateDirectory,
   type StoredFile,
@@ -49,7 +48,7 @@ const isMissing = (error: unknown) =>
 const filename = (targetKey: string, route: string) =>
   `${createHash("sha256").update(`${route}:${targetKey}`).digest("hex")}.json`;
 const MISPLACED = "Stored Work identity does not match its address";
-// The owner's 2026-12-01 ruling clears Work that fails its current decoder. This policy applies
+// The owner's 2026-12-01 ruling treats Work that fails its current decoder as absent. This policy applies
 // to drafts and both move records. Unavailable files always stay in place.
 const invalidWork = "discard";
 
@@ -59,16 +58,19 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
   const trace = {};
   const workFile = (name: string) =>
     stateKind({
-      schema: recordSchema.refine((r) => filename(r.targetKey, r.route) === name, MISPLACED),
+      schema: recordSchema
+        .refine((r) => filename(r.targetKey, r.route) === name, MISPLACED)
+        .nullable(),
       place: () => "Work",
       segments: () => [name],
       onInvalid: invalidWork,
     }).in(root);
   const work = (targetKey: string, route: string) => workFile(filename(targetKey, route));
-  const valueOf = <T>(file: StoredFile<T, "state">) => stateValue(readStoredFile(file));
+  const valueOf = <T>(file: StoredFile<T, "state">) =>
+    stateValue(readStoredFile(file)) ?? undefined;
   const pendingMove = stateKind({
     place: () => "Committed Work move",
-    schema: movesSchema,
+    schema: movesSchema.nullable(),
     segments: () => ["pending-work-moves.json"],
     onInvalid: invalidWork,
   }).in(root);
@@ -79,7 +81,9 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
   const landedMove = (name: string) =>
     stateKind({
       place: () => "Landed Work move",
-      schema: landedSchema.refine(({ lineage }) => landedName(lineage) === name, MISPLACED),
+      schema: landedSchema
+        .refine(({ lineage }) => landedName(lineage) === name, MISPLACED)
+        .nullable(),
       segments: () => [name],
       onInvalid: invalidWork,
     }).in(root);
@@ -133,14 +137,14 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       );
     }
     for (const { source, destination, to, before, after } of writes) {
-      if (after === undefined) writeState(destination, JSON.stringify(to));
-      if (before !== undefined) removeState(source.path);
+      if (after === undefined) updateState(destination, () => to);
+      if (before !== undefined) updateState(source, () => null);
       emitRuntimeTrace(trace, () => ({ kind: "work-move", phase: "replay", route: to.route }));
     }
     // The landed marker is durable before the record goes, so no crash forgets the move landed.
     for (const lineage of lineages)
-      writeState(landedMove(landedName(lineage)), JSON.stringify({ lineage }));
-    removeState(pendingMove.path);
+      updateState(landedMove(landedName(lineage)), () => ({ lineage }));
+    updateState(pendingMove, (current) => (current == null ? undefined : null));
     emitRuntimeTrace(trace, () => ({ kind: "work-move", phase: "drained" }));
   };
   return {
@@ -157,7 +161,8 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
         if ((statSync(account.path, { throwIfNoEntry: false })?.size ?? 0) > 16 * 1024 * 1024)
           continue;
         const stored = readStoredFile(account);
-        if (stored.kind === "ok" && routes.has(stored.value.route)) removeState(account.path);
+        if (stored.kind === "ok" && stored.value && routes.has(stored.value.route))
+          updateState(account, () => null);
       }
     },
     getState: async ({ targetKey, route }) => {
@@ -179,7 +184,9 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       });
     },
     settleMove: async (lineage) => {
-      removeState(landedMove(landedName(lineage)).path);
+      updateState(landedMove(landedName(lineage)), (current) =>
+        current == null ? undefined : null,
+      );
     },
     moveState: async ({ lineages, moves }) => {
       recoverMove();
@@ -200,16 +207,13 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       // This rename is the commit point for every route at once. A move is custody transfer, so
       // source removal is part of recovery, which runs before any API can expose the
       // intermediate files, so no reader sees one route moved and another not.
-      writeState(
-        pendingMove,
-        JSON.stringify({
-          lineages,
-          moves: moves.map(({ route, fromTargetKey, toTargetKey, expectedSource }) => ({
-            fromTargetKey,
-            to: record(toTargetKey, route, expectedSource),
-          })),
-        }),
-      );
+      updateState(pendingMove, () => ({
+        lineages: [...lineages],
+        moves: moves.map(({ route, fromTargetKey, toTargetKey, expectedSource }) => ({
+          fromTargetKey,
+          to: record(toTargetKey, route, expectedSource),
+        })),
+      }));
       emitRuntimeTrace(trace, () => ({
         kind: "work-move",
         phase: "commit",
@@ -230,16 +234,15 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
                 const current = file.kind.schema.parse(
                   JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, "")),
                 );
-                if (isDeepStrictEqual(current.value, rejected.value)) throw Error(rejected.reason);
+                if (isDeepStrictEqual(current?.value, rejected.value)) throw Error(rejected.reason);
               },
-              undefined,
               invalidWork,
             ),
           );
-        else removeState(file.path);
+        else updateState(file, (current) => (current == null ? undefined : null));
         return;
       }
-      writeState(file, JSON.stringify(record(targetKey, route, value)));
+      updateState(file, () => record(targetKey, route, value));
     },
     // After settling committed moves, list Work through the same decoder as the addressed read.
     listState: async () => {

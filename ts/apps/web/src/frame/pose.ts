@@ -39,18 +39,28 @@ const poseSchema = z.object({
 });
 const posesSchema = z.record(z.string(), poseSchema.nullable().catch(null));
 
-function poses() {
-  const local = storage();
-  if (saved) return saved;
+function readPoses(local: Storage): Record<string, Pose> {
+  const text = local.getItem(STORAGE);
   try {
-    const parsed = posesSchema.safeParse(JSON.parse(local?.getItem(STORAGE) ?? "{}"));
-    saved = Object.fromEntries(
+    const parsed = posesSchema.safeParse(JSON.parse(text ?? "{}"));
+    return Object.fromEntries(
       Object.entries(parsed.data ?? {}).flatMap(([key, pose]) => (pose ? [[key, pose]] : [])),
     );
   } catch {
-    saved = {};
+    return {};
   }
-  return saved;
+}
+
+function poses() {
+  const local = storage();
+  if (!local) return {};
+  if (saved) return saved;
+  try {
+    return (saved = readPoses(local));
+  } catch {
+    // Retry storage after a denied read. Only explicit changes update the in-memory pose.
+    return {};
+  }
 }
 
 /** `initial` is the pose a key declares before the person has chosen one. */
@@ -63,7 +73,18 @@ function readPose(key: string, initial: Pose = NO_POSE): Entry {
 
 /** Pointer drags, rail presses and focus land here; the solve renders what results. */
 function dispatchPose(key: string, act: GraphFrameAct, initial?: Pose) {
-  const { pose, history } = readPose(key, initial);
+  const observed = readPose(key, initial);
+  const { history } = observed;
+  const local = storage();
+  let current: Record<string, Pose> | undefined;
+  if (local && act.kind !== "focus") {
+    try {
+      current = readPoses(local);
+    } catch {
+      /* Keep the gesture local while storage is unavailable. */
+    }
+  }
+  const pose = current ? (current[key] ?? initial ?? NO_POSE) : observed.pose;
   const folded = new Set(pose.folded);
   if (act.kind === "focus" && history.focused === act.leaf) return;
   if (act.kind === "fold") folded.add(act.leaf);
@@ -86,10 +107,11 @@ function dispatchPose(key: string, act: GraphFrameAct, initial?: Pose) {
     },
   };
   entries.set(key, next);
-  if (next.pose !== pose) {
-    saved = { ...poses(), [key]: next.pose };
+  if (next.pose !== pose && current && local) {
     try {
-      store?.setItem(STORAGE, JSON.stringify(saved));
+      const stored = { ...current, [key]: next.pose };
+      local.setItem(STORAGE, JSON.stringify(stored));
+      saved = stored;
     } catch (error) {
       console.warn("ts/apps/web/src/frame/pose.ts: pose not saved", error);
     }

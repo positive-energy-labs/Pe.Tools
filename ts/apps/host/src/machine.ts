@@ -8,7 +8,7 @@ import { DOCUMENT_IDENTITY_AUTHORITY, productIdentity } from "@pe/host-contracts
 import {
   read as readState,
   stateKind,
-  writeState,
+  updateState,
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
 import {
@@ -391,7 +391,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
         years = value;
         if (yearsFile)
           try {
-            writeState(yearsFile, JSON.stringify({ years, observedAtUtc }));
+            updateState(yearsFile, () => ({ years, observedAtUtc }));
           } catch (error) {
             console.warn("Could not keep installed Revit versions for the next host start", error);
           }

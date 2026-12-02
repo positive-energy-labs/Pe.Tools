@@ -16,7 +16,12 @@ test("installed console keeps bounded segments and intact Pea records through ro
     expect(readFileSync(file, "utf8")).toContain(event(0));
     for (let id = 2; id < 8; id++) appendConsoleLog(file, filler + event(id));
     const files = readdirSync(dir);
-    expect(files).toHaveLength(4);
+    expect(files.sort()).toEqual([
+      "host.log.1.txt",
+      "host.log.2.txt",
+      "host.log.3.txt",
+      "host.log.txt",
+    ]);
     expect(files.every((name) => statSync(join(dir, name)).size <= limit)).toBe(true);
     expect(
       files

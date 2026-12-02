@@ -22,7 +22,6 @@ afterAll(captureWorkTrace());
 const interleave = vi.hoisted(() => ({
   afterWrite: null as (() => void) | null,
   failRename: false,
-  failRemove: null as string | null,
   failPublish: null as string | null,
   // Fail the Nth publish of a Save As record file, counting down at each one.
   failRecord: 0,
@@ -49,13 +48,6 @@ vi.mock("node:fs", async (load) => {
       if (interleave.failRename)
         throw Object.assign(new Error("EBUSY: share locked"), { code: "EBUSY" });
       real.renameSync(...args);
-    },
-    rmSync: (...args: Parameters<typeof real.rmSync>) => {
-      if (args[0] === interleave.failRemove) {
-        interleave.failRemove = null;
-        throw new Error("interrupted source removal");
-      }
-      real.rmSync(...args);
     },
   };
 });
@@ -95,24 +87,24 @@ async function saveAsFixture(dir: string) {
   return { store, workspace, from, to, destination, registrations, move };
 }
 
-test("Save As recovers its only Work journal after interrupted source removal", async () => {
+test("Save As recovers its only Work journal after interrupted publication", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pe-work-move-recovery-"));
   try {
     const { store, workspace, from, to, move } = await saveAsFixture(dir);
     const prior = await store.getState(from);
     const [sourceFile] = readdirSync(dir);
-    interleave.failRemove = join(dir, sourceFile!);
+    interleave.failPublish = sourceFile!;
     await expect(workspace.applyDocumentLineage([move], () => {})).rejects.toThrow(
-      "interrupted source removal",
+      "interrupted publication",
     );
-    expect(interleave.failRemove).toBeNull();
+    expect(interleave.failPublish).toBeNull();
 
     const recovered = fileRouteDocumentStore(stateFixture(dir));
     expect((await recovered.listState!()).records).toMatchObject([{ ...to, value: prior }]);
     expect(await recovered.getState(from)).toBeNull();
     expect(await recovered.getState(to)).toEqual(prior);
   } finally {
-    interleave.failRemove = null;
+    interleave.failPublish = null;
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -140,14 +132,12 @@ test.each(["before", "after"] as const)(
       expect(await recovered.getState(absent)).toBeNull();
       expect((await recovered.listState!()).records).toMatchObject([{ ...owner, value: prior }]);
       // A drained move keeps its landed marker until a shell install settles it.
-      expect(readdirSync(dir).toSorted()).toEqual(
-        point === "before"
-          ? [expect.stringMatching(/^[a-f0-9]{64}\.json$/)]
-          : [
-              expect.stringMatching(/^[a-f0-9]{64}\.json$/),
-              expect.stringMatching(/^landed-[a-f0-9]{64}\.json$/),
-            ],
+      const names = readdirSync(dir);
+      expect(names.filter((name) => /^landed-[a-f0-9]{64}\.json$/.test(name))).toHaveLength(
+        point === "before" ? 0 : 1,
       );
+      if (point === "after")
+        expect(readFileSync(join(dir, "pending-work-moves.json"), "utf8")).toBe("null");
     } finally {
       interleave.failPublish = null;
       rmSync(dir, { recursive: true, force: true });
@@ -577,28 +567,27 @@ effectTest("admitted startup retires old Work when product registration is defer
   }),
 );
 
-test("two interleaved Work writers publish complete records without sharing staging files", async () => {
+test("one host serializes Work updates at the same path", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pe-work-writers-"));
   try {
     const first = fileRouteDocumentStore(stateFixture(dir));
     const second = fileRouteDocumentStore(stateFixture(dir));
     const address = { targetKey: "same-work", route: "fans" };
     const value = { author: "first", body: "a".repeat(4096) };
-    let competing: Promise<void> | undefined;
-    // Finish another machine's write after the first stages bytes, before its rename.
+    const next = { author: "second", body: "b".repeat(4096) };
+    let competing: PromiseLike<unknown> | undefined;
     interleave.afterWrite = () => {
-      competing = second.setState({
-        ...address,
-        value: { author: "second", body: "b".repeat(4096) },
-      });
+      competing = expect(second.setState({ ...address, value: next })).rejects.toThrow(
+        "Nested state update",
+      );
     };
-    const writing = first.setState({ ...address, value });
+    await first.setState({ ...address, value });
     expect(competing).toBeDefined();
-    await Promise.all([writing, competing]);
-    const files = readdirSync(dir);
-    expect(files).toHaveLength(1);
-    expect(JSON.parse(readFileSync(join(dir, files[0]!), "utf8")).value).toEqual(value);
+    await competing;
     expect(await first.getState(address)).toEqual(value);
+    await second.setState({ ...address, value: next });
+    expect(await first.getState(address)).toEqual(next);
+    expect(readdirSync(dir)).toHaveLength(1);
   } finally {
     interleave.afterWrite = null;
     rmSync(dir, { recursive: true, force: true });

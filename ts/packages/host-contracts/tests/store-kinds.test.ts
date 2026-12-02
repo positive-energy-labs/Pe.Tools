@@ -33,7 +33,6 @@ import {
   read,
   readDerivedIn,
   readLines,
-  refuseDerived,
   rest,
   rested,
   sha256Hex,
@@ -42,7 +41,7 @@ import {
   writeDerivedIn,
   writeGenerated,
   writeHome,
-  writeState,
+  updateState,
   type StatePath,
   type DerivedDir,
   type StoredFile,
@@ -125,7 +124,7 @@ test("stored I/O rejects structural and spread forgeries at runtime", () => {
     file.path,
     new Proxy(file, {}),
   ]) {
-    expect(() => Reflect.apply(writeState, undefined, [invalid, "forged"])).toThrow(/kind-minted/);
+    expect(() => Reflect.apply(updateState, undefined, [invalid, "forged"])).toThrow(/kind-minted/);
     expect(() => Reflect.apply(read, undefined, [invalid])).toThrow(/kind-minted/);
   }
   expect(existsSync(machine.apsTokens)).toBe(false);
@@ -217,10 +216,8 @@ test("a state log decodes per line, and a derived folder is read and written by 
     expect(readDerivedIn(dir, key)).toBeNull();
     const written = writeDerivedIn(dir, key, "pages");
     expect(readDerivedIn(dir, key)).toMatchObject({ path: written.path });
-    refuseDerived(dir, written, "does not decode");
   }
-  // In machine state a refused derived file is removed; in a home it stays for its writer.
-  expect(readDerivedIn(here, key)).toBeNull();
+  expect(readDerivedIn(here, key)?.bytes.toString()).toBe("pages");
   expect(existsSync(blob("pages"))).toBe(false);
   expect(readDerivedIn(shared, key)?.bytes.toString()).toBe("pages");
 });
@@ -257,9 +254,9 @@ export function witness(bare: string): readonly unknown[] {
   // @ts-expect-error a home is not a stored file
   read(home);
   // @ts-expect-error a branded path is not a stored file
-  writeState(state.path, "{}");
+  updateState(state.path, () => ({ name: "forged" }));
   // @ts-expect-error a generated file is not a stored file
-  writeState(generated, "{}");
+  updateState(generated, () => ({ name: "forged" }));
   // @ts-expect-error only Kind.in can mint a stored file
   const forgedStored: StoredFile<unknown, "state"> = {
     path: machine.apsTokens,
@@ -268,7 +265,7 @@ export function witness(bare: string): readonly unknown[] {
     kind: { at: "state", schema: z.unknown() },
   };
   // @ts-expect-error spread cannot copy a stored file's private brand
-  writeState({ ...state, path: machine.apsTokens }, "{}");
+  updateState({ ...state, path: machine.apsTokens }, () => ({ name: "forged" }));
   // @ts-expect-error generated output needs a kind, not an arbitrary path
   writeGenerated(bare, "{}");
   // @ts-expect-error product state cannot enter the disposable build-output writer
@@ -288,7 +285,7 @@ export function witness(bare: string): readonly unknown[] {
   // @ts-expect-error a home kind takes a home, never the state root
   settingsKind.in(machine, "pipes");
   // @ts-expect-error a home file never reaches the state writer
-  writeState(authored, "{}");
+  updateState(authored, () => ({ name: "forged" }));
   // @ts-expect-error a state file never reaches the home write door
   writeHome(state, "{}", null);
   // @ts-expect-error a kind and a separately made path cannot be paired by hand

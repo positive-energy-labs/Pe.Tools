@@ -124,11 +124,12 @@ import {
   readState,
   stateValue,
   StateUnavailable,
-  writeState,
+  updateState,
   type StoredFile,
 } from "@pe/host-contracts/kinds";
 export const journalKind = stateKind({
   schema: z.unknown(),
+  parse: (text) => readJournalSnapshot(Buffer.from(text)),
   place: (_name: string) => "Action journal",
   segments: (name: string) => [name],
 });
@@ -711,6 +712,8 @@ export class ActionJournal implements ReceiptReader {
   private factCount = 0;
   private header = false;
   private appendFailed = false;
+  private needsNewline = false;
+  private pendingRecovery: readonly ActionReceipt[] = [];
   private committed: Receipt[] = [];
   private readonly subscribers = new Set<(receipt: Receipt) => void>();
   private loaded?: Promise<void>;
@@ -1135,9 +1138,10 @@ export class ActionJournal implements ReceiptReader {
     );
   }
   private async export(id: string, name: string, value: unknown) {
-    writeState(
+    updateState(
       outputKind.in(this.storage, id, ...name.split(/[\\\\/]/)),
-      JSON.stringify(this.seal(id, value), null, 2),
+      () => JSON.stringify(this.seal(id, value), null, 2),
+      (bytes) => bytes,
     );
   }
   private seal(id: string, value: unknown) {
@@ -1146,7 +1150,11 @@ export class ActionJournal implements ReceiptReader {
       const sha256 = bundleHash(bundle);
       const file = outputKind.in(this.storage, id, "bundles", `${sha256}.json`);
       // Written before any line names it: a crash leaves bytes no line names, never the reverse.
-      if (!existsSync(file.path)) writeState(file, JSON.stringify(bundle));
+      updateState(file, (current) =>
+        isRecord(current) && Array.isArray(current.files) && bundleHash(current) === sha256
+          ? current
+          : bundle,
+      );
       return { sha256 };
     });
   }
@@ -2571,28 +2579,25 @@ export class ActionJournal implements ReceiptReader {
   }
   private async load(): Promise<void> {
     const discarded = new Date(this.now()).toISOString();
-    const read = readState(
-      this.file.path,
-      (bytes) => {
-        const snapshot = readJournalSnapshot(bytes);
-        if (!snapshot) throw Error("Unsupported journal version");
-        if (snapshot.dropped && !snapshot.receipts.length && !snapshot.mappings.length)
-          throw Error("Action journal contains no current-format rows");
-        return { snapshot, size: bytes.length };
-      },
-      () => {
-        const bytes = `${JSON.stringify({ version: 8, discarded })}\n`;
-        const snapshot = readJournalSnapshot(Buffer.from(bytes));
-        if (!snapshot) throw Error("Invalid empty journal");
-        return { bytes, value: { snapshot, size: Buffer.byteLength(bytes) } };
-      },
-    );
+    let rejected = false;
+    const read = readState(this.file.path, (bytes) => {
+      const snapshot = readJournalSnapshot(bytes);
+      if (
+        !snapshot ||
+        (snapshot.dropped && !snapshot.receipts.length && !snapshot.mappings.length)
+      ) {
+        rejected = true;
+        throw Error("Action journal contains no current-format rows");
+      }
+      return { snapshot, size: bytes.length, needsNewline: bytes.at(-1) !== 0x0a };
+    });
     const held = stateValue(read);
-    if (!held) return;
-    const folded = this.fold(held.snapshot, held.size);
-    if (held.snapshot.dropped) this.discarded = discarded;
-    if (folded.needsCompaction) await this.compact(held.snapshot.dropped > 0);
-    if (folded.changed.length) await this.commit(folded.changed);
+    if (!held) {
+      if (rejected) this.discarded = discarded;
+      return;
+    }
+    this.needsNewline = held.needsNewline;
+    this.pendingRecovery = this.fold(held.snapshot, held.size);
     this.notify();
   }
   /** Replay validated rows, preserving their recorded identities and revisions. */
@@ -2605,8 +2610,7 @@ export class ActionJournal implements ReceiptReader {
     for (const [key, id] of mappings) this.mappings.set(key, id);
     for (const r of receipts) {
       const previous = this.receipts.get(r.id);
-      if (previous && previous.revision >= r.revision)
-        throw Error("Duplicate receipt id in action journal");
+      if (previous && previous.revision >= r.revision) continue;
       this.keep(r);
     }
     for (const [id, r] of this.receipts)
@@ -2627,7 +2631,7 @@ export class ActionJournal implements ReceiptReader {
               r.body.value.id,
               r.join.threadId ? r.body.value.caller : undefined,
               // A torn index row can lose a mapping. A valid action receipt still holds its IDs.
-              snapshot.dropped ? r.join : undefined,
+              r.join,
             ),
           )
       )
@@ -2636,7 +2640,6 @@ export class ActionJournal implements ReceiptReader {
       throw Error("Duplicate opaque identity in action journal");
     if (new Set(current.map((r) => r.id)).size !== current.length)
       throw Error("Duplicate action id in action journal");
-    this.fresh = [];
     const changed: ActionReceipt[] = [];
     for (const row of current) {
       let next = row;
@@ -2666,11 +2669,16 @@ export class ActionJournal implements ReceiptReader {
       this.index(next);
       if (canonicalRouteInput(next) !== canonicalRouteInput(row)) changed.push(next);
     }
-    return { changed, needsCompaction: snapshot.needsCompaction };
+    return changed;
   }
 
   /** Append the revisions these rows and facts make, and any freshly minted mappings. */
   private async commit(rows: readonly ActionReceipt[] = [], facts: readonly Receipt[] = []) {
+    if (this.pendingRecovery.length) {
+      const changes = new Map(this.pendingRecovery.map((row) => [row.id, row]));
+      for (const row of rows) changes.set(row.id, row);
+      rows = [...changes.values()];
+    }
     // File checkpoints in the same append as the confirmed receipt, including recovery.
     rows = rows.map((row) => {
       if (row.state !== "succeeded" || !row.steps.some((step) => step.state === "succeeded"))
@@ -2732,7 +2740,7 @@ export class ActionJournal implements ReceiptReader {
       ...receipts.map((receipt) => this.line(receipt)),
     ];
     if (lines.length) {
-      const text = `${this.header ? "" : this.headerLine()}${lines
+      const text = `${this.header ? (this.needsNewline ? "\n" : "") : this.headerLine()}${lines
         .map((line) => `${JSON.stringify(line)}\n`)
         .join("")}`;
       // Even a complete write that threw was never published to the journal's indexes.
@@ -2753,16 +2761,23 @@ export class ActionJournal implements ReceiptReader {
       }
       try {
         if (this.header) await appendFile(this.path, text, "utf8");
-        else writeState(this.file, text);
+        else
+          updateState(
+            this.file,
+            () => text,
+            (bytes) => bytes,
+          );
       } catch (error) {
         this.appendFailed = true;
         throw error;
       }
       this.header = true;
+      this.needsNewline = false;
       this.appendFailed = false;
       this.lines += lines.length;
       this.bytes += Buffer.byteLength(text);
     }
+    this.pendingRecovery = [];
     this.fresh = [];
     for (const row of rows) this.index(row);
     for (const receipt of receipts) this.keep(receipt);
@@ -2806,7 +2821,11 @@ export class ActionJournal implements ReceiptReader {
       ...[...this.receipts.values()].map((receipt) => this.line(receipt)),
     ];
     const text = `${this.headerLine()}${lines.map((line) => `${JSON.stringify(line)}\n`).join("")}`;
-    writeState(this.file, text);
+    updateState(
+      this.file,
+      () => text,
+      (bytes) => bytes,
+    );
     this.bytes = this.compacted = Buffer.byteLength(text);
     this.header = true;
     this.appendFailed = false;

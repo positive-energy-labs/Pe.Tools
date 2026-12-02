@@ -10,8 +10,21 @@ const defaultRefusal: Readonly<Record<number, string>> = {
   410: "gone",
 };
 
-export const logHttpResponse = HttpMiddleware.make((handler) =>
-  Effect.gen(function* () {
+let healthyPolls = 0;
+let slowestHealthyPollMs = 0;
+
+function recordHealthyPoll(durationMs: number) {
+  if (healthyPolls++ === 0)
+    setTimeout(() => {
+      console.log(`Healthy host polls count=${healthyPolls} slowestMs=${slowestHealthyPollMs}`);
+      healthyPolls = 0;
+      slowestHealthyPollMs = 0;
+    }, 60_000).unref();
+  slowestHealthyPollMs = Math.max(slowestHealthyPollMs, durationMs);
+}
+
+export const logHttpResponse = HttpMiddleware.make((handler) => {
+  return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const started = yield* Clock.currentTimeMillis;
     return yield* handler.pipe(
@@ -29,8 +42,10 @@ export const logHttpResponse = HttpMiddleware.make((handler) =>
             response.status === 200 &&
             durationMs < SLOW_MS &&
             exit._tag === "Success"
-          )
+          ) {
+            recordHealthyPoll(durationMs);
             return;
+          }
           const refusal = defaultRefusal[response.status];
           const message =
             Option.isSome(cause) &&
@@ -53,5 +68,5 @@ export const logHttpResponse = HttpMiddleware.make((handler) =>
         }),
       ),
     );
-  }),
-);
+  });
+});

@@ -4,17 +4,17 @@ import {
   homesConfigKind,
   homesConfigSchema,
   knownUserRoot,
-  readHomesConfig,
+  refreshHomesConfig,
   resolveHomes,
   resolveProjectHome,
   noFirmHomeText,
-  toldHome,
+  knownToldHome,
   type FirmHome,
   type Home,
   type FoundHome,
   type HomesStatus,
 } from "@pe/host-contracts/product-paths";
-import { writeState } from "@pe/host-contracts/kinds";
+import { updateState } from "@pe/host-contracts/kinds";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 
 export const contentRootsRefreshMs = 30_000;
@@ -45,7 +45,7 @@ type Roots = {
 const owners = new Map<string, Roots>();
 
 function unavailable(roots: Roots, places: readonly string[], reason: unknown) {
-  const told = toldHome("firm")?.path;
+  const told = knownToldHome("firm")?.path;
   const where =
     [
       ...new Set(
@@ -262,7 +262,7 @@ export function contentHomesFound(): { homes: FoundHome[]; firmNotice: string | 
       found:
         home.tier === "project"
           ? "pointer"
-          : (toldHome(home.tier)?.found ?? (home.tier === "user" ? "documents" : "default")),
+          : (knownToldHome(home.tier)?.found ?? (home.tier === "user" ? "documents" : "default")),
     })),
     firmNotice: !roots.homes.get("")?.length
       ? new ContentHomeUnavailable().message
@@ -317,8 +317,8 @@ export function acquireContentRoots() {
 }
 
 /** What Settings shows: the chosen paths, and every home as resolved now with how it was found. */
-export function homesStatus(): HomesStatus {
-  const config = readHomesConfig();
+export async function homesStatus(): Promise<HomesStatus> {
+  const config = await refreshHomesConfig();
   const found = contentHomesFound();
   return {
     config,
@@ -350,7 +350,11 @@ export async function writeHomesConfig(value: unknown): Promise<HomesStatus> {
       );
   }
   const file = homesConfigKind.in(hostState());
-  writeState(file, `${JSON.stringify(next, null, 2)}\n`);
+  updateState(
+    file,
+    () => next,
+    (config) => `${JSON.stringify(config, null, 2)}\n`,
+  );
   await reresolveContentRoots();
   return homesStatus();
 }

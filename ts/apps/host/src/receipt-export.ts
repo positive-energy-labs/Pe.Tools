@@ -528,7 +528,7 @@ export function createReceiptExport(options: {
       return {
         feedbackId: id,
         delivery: "failed",
-        error: "The host kept the feedback. Delivery failed; try deliver again.",
+        error: "The host could not prepare this feedback for delivery.",
       };
     }
     try {
@@ -596,23 +596,19 @@ export function createReceiptExport(options: {
     );
   };
   if (stamps.host && send) {
-    const delivered = readState(
-      deliveredLog,
-      (bytes) => {
-        const ids = new Set<string>();
-        const id = z.uuid();
-        let invalid = false;
-        for (const line of bytes.toString("utf8").split("\n")) {
-          if (!line.trim()) continue;
-          const decoded = id.safeParse(line.trim());
-          if (decoded.success) ids.add(decoded.data);
-          else invalid = true;
-        }
-        if (invalid && !ids.size) throw Error("No current-format feedback delivery records");
-        return ids;
-      },
-      () => ({ bytes: "", value: new Set<string>() }),
-    );
+    const delivered = readState(deliveredLog, (bytes) => {
+      const ids = new Set<string>();
+      const id = z.uuid();
+      let invalid = false;
+      for (const line of bytes.toString("utf8").split("\n")) {
+        if (!line.trim()) continue;
+        const decoded = id.safeParse(line.trim());
+        if (decoded.success) ids.add(decoded.data);
+        else invalid = true;
+      }
+      if (invalid && !ids.size) throw Error("No current-format feedback delivery records");
+      return ids;
+    });
     const feedback = readLines(agentFeedbackLog);
     if (feedback.kind === "ok" && delivered.kind !== "unavailable")
       for (const row of feedback.values)

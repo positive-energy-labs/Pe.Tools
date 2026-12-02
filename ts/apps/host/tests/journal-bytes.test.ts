@@ -1,5 +1,6 @@
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -11,7 +12,6 @@ import { markDispatched } from "../src/action-dispatch.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { freezeScript, scriptMemberFacts } from "../src/operation-script.ts";
 import { settle } from "./effect-test.ts";
-import { executableActionReceiptSchema } from "@pe/agent-contracts";
 
 // A compaction that dies before its rename: the journal's own write throws, as a crash would.
 const crash = vi.hoisted(() => ({
@@ -37,12 +37,18 @@ vi.mock("@pe/host-contracts/kinds", async (original) => {
   const kinds = await original<typeof import("@pe/host-contracts/kinds")>();
   return {
     ...kinds,
-    writeState: (file: { path: string }, bytes: string) => {
-      if (crash.compaction && file.path.endsWith("partition-operations.json")) {
+    updateState: (...args: Parameters<typeof kinds.updateState>) => {
+      const [file] = args;
+      if (
+        crash.compaction &&
+        file.path.endsWith("partition-operations.json") &&
+        statSync(file.path, { throwIfNoEntry: false })?.size &&
+        statSync(file.path).size > 1 << 20
+      ) {
         crash.hit++;
         throw Error("crash before rename");
       }
-      return kinds.writeState(file as never, bytes);
+      return kinds.updateState(...args);
     },
   };
 });
@@ -391,7 +397,7 @@ test("a byte-triggered compaction that dies leaves the appended journal, every r
   }
 }, 120_000);
 
-test("a journal line from before K2 with inline member bytes loads, and its row re-parses without them", async () => {
+test("obsolete inline member rows stay on disk and do not enter the current journal", async () => {
   const m = await measure("pod-real", 1);
   try {
     await m.close();
@@ -401,11 +407,8 @@ test("a journal line from before K2 with inline member bytes loads, and its row 
     await writeFile(m.path, old);
     const reopened = await open(m.dir);
     try {
-      const [row] = await reopened.journal.list();
-      expect(row!.consumes.filter((fact) => fact.kind === "member")).toHaveLength(podFiles.length);
-      expect(JSON.stringify(row!.consumes)).not.toContain("bytesBase64");
-      // The gate's strict live parse (`action-journal.ts` gate) accepts the recovered row.
-      expect(executableActionReceiptSchema.safeParse(row).success).toBe(true);
+      expect(await reopened.journal.list()).toEqual([]);
+      expect(await readFile(m.path, "utf8")).toBe(old);
       expect(
         await run(reopened.journal, "after-old", { scriptContent: "return 1;" }),
       ).toMatchObject({ state: "succeeded" });

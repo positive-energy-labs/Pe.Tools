@@ -82,8 +82,8 @@ test.each([
   });
   expect(shell.read().Runs.outcome).toMatchObject({ value: { delivered: {}, seen: {} } });
 
-  writeFileSync(file.path, bytes);
-  expect(read(file)).toMatchObject({ kind: "ok", value: { ...current, places: [] } });
+  expect(read(file)).toMatchObject({ kind: "missing" });
+  expect(readFileSync(file.path, "utf8")).toBe(bytes);
   expect(shell.act(open).kind).toBe("place-saved");
   expect(JSON.parse(readFileSync(file.path, "utf8"))).toEqual(current);
 });
@@ -120,7 +120,10 @@ test("unreadable Places and incarnation files do not prevent startup", () => {
   mkdirSync(join(root.state, "shell-incarnation.json"));
   expect(read(file)).toMatchObject({ kind: "unavailable" });
   const shell = openShellState(root);
-  expect(shell.read().Places.outcome).toMatchObject({ value: { places: [] } });
+  expect(shell.read().Places.outcome).toMatchObject({
+    kind: "failure",
+    error: expect.stringContaining("saved tabs"),
+  });
   expect(shell.read().Places.basis.incarnation).toBeGreaterThan(0);
 });
 
@@ -177,7 +180,7 @@ test("the Register persists delivery and opening separately across host restarts
   });
 });
 
-test("undecodable Places reset to the current empty file", () => {
+test("undecodable Places read as empty without changing the file", () => {
   const root = machine();
   const shell = openShellState(root);
   shell.act(open);
@@ -188,6 +191,6 @@ test("undecodable Places reset to the current empty file", () => {
     kind: "success",
     value: { places: [] },
   });
-  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ ...current, places: [] });
+  expect(readFileSync(file)).toEqual(bytes);
   expect(existsSync(root.blobs)).toBe(false);
 });

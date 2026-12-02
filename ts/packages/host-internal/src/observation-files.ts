@@ -1,6 +1,6 @@
 import {
   read as readStoredFile,
-  writeState,
+  updateState,
   stateKind,
   type StateDirectory,
   type StoredFile,
@@ -451,7 +451,11 @@ export class ObservationFiles {
         captureKind(familiesObservationSchema).in(this.storage, ["families", `${id}.json`]),
         JSON.stringify(observation),
       );
-      writeState(pointerKind.in(this.storage, ["families", `${key}.latest`]), id);
+      updateState(
+        pointerKind.in(this.storage, ["families", `${key}.latest`]),
+        () => id,
+        (bytes) => bytes,
+      );
       await this.displayPointer(value.work, id);
     };
     const pending = (this.familiesSaves.get(key) ?? Promise.resolve())
@@ -561,7 +565,11 @@ export class ObservationFiles {
 
   private async displayPointer(work: WorkKey, id: string) {
     const key = createHash("sha256").update(workKey(work)).digest("hex");
-    writeState(pointerKind.in(this.storage, ["families", `${key}.display`]), id);
+    updateState(
+      pointerKind.in(this.storage, ["families", `${key}.display`]),
+      () => id,
+      (bytes) => bytes,
+    );
     this.notify(`families-reading:${workKey(work)}`);
   }
 
@@ -651,13 +659,14 @@ export class ObservationFiles {
       captureKind(progressManifestSchema).in(this.storage, ["families", "progress", `${id}.json`]),
       JSON.stringify({ observation, records }),
     );
-    writeState(
+    updateState(
       pointerKind.in(this.storage, [
         "families",
         "progress",
         `${this.progressKey(value.document, value.filter)}.latest`,
       ]),
-      id,
+      () => id,
+      (bytes) => bytes,
     );
     await this.displayPointer(value.work, id);
     this.notify(`families-matrix:${keyOf(value.document)}`);

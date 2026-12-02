@@ -96,7 +96,7 @@ import {
   appendLine,
   read as readStoredFile,
   readLines,
-  writeState,
+  updateState,
   stateKind,
   stateLog,
   type StateDirectory,
@@ -481,9 +481,9 @@ export class PageState {
   async writeText(value: z.infer<(typeof peRoutes)["page.text"]["body"]>) {
     const seq = lastSeq(await this.rows());
     if (value.seq > seq || value.seq < (this.projection()?.seq ?? 0)) return false;
-    writeState(
+    updateState(
       pageFileKind(peRoutes["page.text"].body, "text.json", basename(this.dir)).in(this.storage),
-      JSON.stringify(value),
+      () => value,
     );
     return true;
   }

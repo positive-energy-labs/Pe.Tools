@@ -9,19 +9,20 @@ export {
   sha256Hex,
   read,
   writeHome,
-  writeState,
+  updateState,
   readState,
+  readAsync,
   stateValue,
   StateUnavailable,
+  type StateRead,
   writeRunOutput,
-  removeState,
+  publishStateArtifact,
   readLines,
   appendLine,
   appendStateLine,
   appendLinesBounded,
   readDerivedIn,
   writeDerivedIn,
-  refuseDerived,
   rest,
   rested,
   type HomeWrite,
@@ -183,7 +184,7 @@ export const homeKind = <T, Args extends readonly unknown[] = []>(spec: KindSpec
     path: mintHomePath(under(root.root, segments)),
     machine: root.machine,
   }));
-/** Machine state. An optional file is empty when absent. A file with an empty value resets to it. */
+/** Machine state. An optional file is empty when absent. Updates to an absent or rejected file begin with its empty value. */
 export const stateKind = <T, Args extends readonly unknown[] = []>(
   spec: KindSpec<T, Args> & { empty?: () => NoInfer<T>; onInvalid?: "discard" | "keep" },
 ) =>

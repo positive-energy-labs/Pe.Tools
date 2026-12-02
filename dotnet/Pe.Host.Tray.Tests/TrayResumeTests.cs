@@ -17,7 +17,7 @@ public class TrayResumeTests {
     public void TheRouteTheWindowShowedComesBackOnceAndTheFileIsConsumed() {
         TrayResume.Save(_path, "/pea?thread=abc123", Now);
         Assert.That(TrayResume.Take(_path, Now.AddSeconds(90)), Is.EqualTo("/pea?thread=abc123"));
-        Assert.That(File.Exists(_path), Is.False);
+        Assert.That(File.ReadAllText(_path), Is.EqualTo("null"));
         Assert.That(TrayResume.Take(_path, Now.AddSeconds(91)), Is.Null);
     }
 
@@ -25,15 +25,17 @@ public class TrayResumeTests {
     public void AMemoryOlderThanAnUpdateTakesIsStaleAndStillConsumed() {
         TrayResume.Save(_path, "/machine", Now);
         Assert.That(TrayResume.Take(_path, Now.AddMinutes(6)), Is.Null);
-        Assert.That(File.Exists(_path), Is.False);
+        Assert.That(File.ReadAllText(_path), Is.EqualTo("null"));
     }
 
     [Test]
     public void ARouteThatIsNotACanonicalWindowPathIsNeverShown() {
         File.WriteAllText(_path, """{"route":"//evil.example/x","savedAtUtc":"2026-10-13T12:00:00Z"}""");
         Assert.That(TrayResume.Take(_path, Now), Is.Null);
+        Assert.That(File.ReadAllText(_path), Does.Contain("evil.example"));
         File.WriteAllText(_path, "not json");
         Assert.That(TrayResume.Take(_path, Now), Is.Null);
+        Assert.That(File.ReadAllText(_path), Is.EqualTo("not json"));
         Assert.That(TrayResume.Take(Path.Combine(Path.GetTempPath(), "absent-" + Guid.NewGuid().ToString("N")), Now), Is.Null);
     }
 

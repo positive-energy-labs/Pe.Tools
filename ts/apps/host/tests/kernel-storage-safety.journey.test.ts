@@ -103,9 +103,9 @@ test("E8 cold HTTP reentry keeps a running write through torn rows and does not 
   }
 });
 
-// ADR 0065 resets a journal whose header cannot admit the current epoch. The journey above
+// ADR 0065 leaves a rejected journal untouched until the first real save. The journey above
 // proves recovery of a running write from a current journal with damaged rows.
-test("E8 corrupt journal resets and a real action then runs", async () => {
+test("E8 a real action can save over a rejected journal", async () => {
   const admission = memberWrite();
   const dir = await mkdtemp(join(tmpdir(), "pe-corrupt-journal-"));
   const path = join(dir, "partition-operations.json");
@@ -113,6 +113,7 @@ test("E8 corrupt journal resets and a real action then runs", async () => {
   await writeFile(path, corrupt);
   const cold = await fixtureNative(dir);
   try {
+    expect(await readFile(path)).toEqual(corrupt);
     const response = await cold.actions()(admission);
     expect(response.status, await response.clone().text()).toBeLessThan(400);
     expect(JSON.parse((await readFile(path, "utf8")).split("\n")[0]!)).toEqual({
@@ -129,8 +130,7 @@ test("E8 corrupt journal resets and a real action then runs", async () => {
 // The replay guard (MAP decision log 2026-11-12). A discarded journal knows nothing, so an
 // admission that is re-sent to it (`ADMISSION_RESEND_HEADER`: an earlier send may have arrived)
 // may already have run. It is refused with the reason and never dispatched as a new action. The
-// refusal holds across a restart with the notice file gone, because the discard rides the
-// journal's own header.
+// refusal holds across a restart because the rejected header remains until a save.
 test("E8 a re-sent admission that a discarded journal does not know is refused, and nothing dispatches", async () => {
   const admission = memberWrite();
   const resend = () =>
@@ -164,8 +164,8 @@ test("E8 a re-sent admission that a discarded journal does not know is refused, 
       expect(said, start).toContain(admission.id);
       expect(cold.calls, start).toEqual([]);
       expect(await cold.journal.list(undefined, admission.id), start).toEqual([]);
-      const header = JSON.parse((await readFile(path, "utf8")).split("\n")[0]!);
-      for (const sentAt of [header.discarded, "", "1", "not-a-time"]) {
+      expect(await readFile(path, "utf8")).toBe("corrupt journal header\n");
+      for (const sentAt of ["2000-01-01T00:00:00.000Z", "", "1", "not-a-time"]) {
         const request = resend();
         request.headers.set(ADMISSION_RESEND_HEADER, sentAt);
         const invalid = await post.request(request);
@@ -197,10 +197,7 @@ test("E8 a new admission first sent after discard survives a lost first POST", a
   const cold = await fixtureNative(dir);
   try {
     await cold.journal.list();
-    const header = JSON.parse(
-      (await readFile(join(dir, "partition-operations.json"), "utf8")).split("\n")[0]!,
-    );
-    const sentAt = new Date(Date.parse(header.discarded) + 1).toISOString();
+    const sentAt = new Date(Date.now() + 1000).toISOString();
     const response = await cold.actions().request(
       new Request("http://host/actions", {
         method: "POST",

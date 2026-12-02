@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { writeState, stateKind, type StateDirectory } from "@pe/host-contracts/kinds";
+import { updateState, stateKind, type StateDirectory } from "@pe/host-contracts/kinds";
 import { z } from "zod";
 type PublicationName = "session.json" | "terminal.json" | "closing.json" | "attached-cleanup.json";
 const receiptKind = stateKind({
@@ -95,7 +95,11 @@ export async function publishJson(
   name: PublicationName,
   value: unknown,
 ): Promise<void> {
-  writeState(receiptKind.in(storage, name), JSON.stringify(value, null, 2));
+  updateState(
+    receiptKind.in(storage, name),
+    () => JSON.stringify(value, null, 2),
+    (bytes) => bytes,
+  );
 }
 export async function publishSessionReceipt(
   storage: StateDirectory,

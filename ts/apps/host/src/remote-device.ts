@@ -1,7 +1,13 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { deviceSessionSchema, type DeviceTransport, type Pairing } from "@pe/host-contracts/pe-api";
-import { read as readFile, writeState, stateKind, type StoredFile } from "@pe/host-contracts/kinds";
+import {
+  read as readFile,
+  stateValue,
+  updateState,
+  stateKind,
+  type StoredFile,
+} from "@pe/host-contracts/kinds";
 import { Refused } from "@pe/host-internal/refused";
 import { hostOwnership } from "./host-ownership.ts";
 
@@ -17,7 +23,6 @@ export const devicesKind = stateKind({
   schema: persistedSchema,
   place: (_service: string) => "Paired devices",
   segments: (service: string) => [service, "devices.json"],
-  onInvalid: "keep",
 });
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -35,38 +40,35 @@ export function createDevices(
   file?: StoredFile<z.infer<typeof persistedSchema>, "state">,
   now = () => Date.now(),
 ) {
-  const read = file ? readFile(file) : null;
-  let state = read?.kind === "ok" ? read.value : emptyDevices();
+  type State = z.infer<typeof persistedSchema>;
+  const defaults = emptyDevices();
+  let memory = defaults;
+  const current = (): State => (file ? (stateValue(readFile(file)) ?? defaults) : memory);
   let pending: (Pairing & { digest: string; attempts: number }) | undefined;
-  const save = (next: typeof state) => {
-    if (read?.kind === "unavailable") throw read.error;
-    if (file) writeState(file, JSON.stringify(next));
-    state = next;
-  };
-  if (file && read?.kind === "missing") save(state);
+  const save = (change: (state: State) => State) =>
+    file ? updateState(file, (stored) => change(stored ?? defaults))! : (memory = change(memory));
   const active = (id: string) => {
-    const session = state.sessions.find((row) => row.id === id);
+    const session = current().sessions.find((row) => row.id === id);
     if (!session)
       throw denied("device.unpaired", "This device is not paired with this environment.");
     if (session.revokedAt || Date.parse(session.expiresAt) <= now())
       throw denied("device.revoked", "This device session was revoked or expired.");
     return session;
   };
-  const publicSession = ({ digest: _secret, ...session }: (typeof state.sessions)[number]) =>
-    session;
+  const publicSession = ({ digest: _secret, ...session }: State["sessions"][number]) => session;
   return {
     active,
-    list: () => ({
-      environmentId: state.environmentId,
-      sessions: state.sessions.map(publicSession),
-    }),
+    list: () => {
+      const { environmentId, sessions } = current();
+      return { environmentId, sessions: sessions.map(publicSession) };
+    },
     pair(audience: "browser" | "mcp"): Pairing {
       const code = Array.from(
         { length: 8 },
         () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)],
       ).join("");
       const pairing = {
-        environmentId: state.environmentId,
+        environmentId: current().environmentId,
         code,
         audience,
         expiresAt: new Date(now() + 2 * 60_000).toISOString(),
@@ -101,12 +103,16 @@ export function createDevices(
         transports: [transport],
         login,
       });
-      save({ ...state, sessions: [...state.sessions, { ...session, digest: digest(token) }] });
+      const saved = save((state) => {
+        if (pending?.environmentId !== state.environmentId)
+          throw denied("device.pairing", "The host changed. Ask for a new pairing code.");
+        return { ...state, sessions: [...state.sessions, { ...session, digest: digest(token) }] };
+      });
       pending = undefined;
-      return { environmentId: state.environmentId, session, token };
+      return { environmentId: saved.environmentId, session, token };
     },
     authenticate(token: string, transport: DeviceTransport, login?: string) {
-      const found = state.sessions.find((row) => row.digest === digest(token));
+      const found = current().sessions.find((row) => row.digest === digest(token));
       if (!found)
         throw denied("device.unpaired", "The device credential is unknown to this environment.");
       const session = active(found.id);
@@ -123,21 +129,21 @@ export function createDevices(
         !session.lastSeenAt ||
         now() - Date.parse(session.lastSeenAt) >= 60_000
       )
-        save({
+        save((state) => ({
           ...state,
           sessions: state.sessions.map((row) => (row.id === session.id ? updated : row)),
-        });
+        }));
       return publicSession(updated);
     },
     revoke(id: string) {
-      const session = state.sessions.find((row) => row.id === id);
+      const session = current().sessions.find((row) => row.id === id);
       if (!session) throw denied("device.unpaired", "Unknown device session.");
-      save({
+      save((state) => ({
         ...state,
         sessions: state.sessions.map((row) =>
           row.id === id ? { ...row, revokedAt: new Date(now()).toISOString() } : row,
         ),
-      });
+      }));
     },
   };
 }

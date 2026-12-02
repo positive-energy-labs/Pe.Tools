@@ -17,7 +17,7 @@ import { dirname, join, relative, resolve, isAbsolute, sep } from "node:path";
 import { productIdentity, productPathNames } from "./contracts/product.ts";
 import manifest from "../../../../product.payloads.json" with { type: "json" };
 import { homesConfigSchema, type HomesConfig } from "./homes-config.ts";
-import { read, stateKind, type StoredFile } from "./kinds.ts";
+import { read, readAsync, stateValue, stateKind, type StoredFile } from "./kinds.ts";
 export {
   homesConfigSchema,
   homesStatusSchema,
@@ -60,6 +60,7 @@ export const homesConfigKind = stateKind({
   empty: () => ({}),
 });
 let homesConfigFile: StoredFile<HomesConfig, "state"> | undefined;
+let resolvedConfig: HomesConfig = {};
 
 /**
  * Name this process's `state\homes.json`. `productRoot` calls it once it knows the state root, so
@@ -69,6 +70,7 @@ export function useHomesConfig(file: typeof homesConfigFile): typeof homesConfig
   if (file) insideTestRoot(file.path);
   const previous = homesConfigFile;
   homesConfigFile = file;
+  if (previous !== file) resolvedConfig = {};
   return previous;
 }
 export const homesConfigPath = (): string | undefined => homesConfigFile?.path;
@@ -77,20 +79,33 @@ export const homesConfigPath = (): string | undefined => homesConfigFile?.path;
  * The file's current values, read on every call so a write from Settings applies at the next read.
  */
 export function readHomesConfig(): HomesConfig {
-  const stored = homesConfigFile && read(homesConfigFile);
-  return stored?.kind === "ok" ? stored.value : {};
+  return homesConfigFile ? (stateValue(read(homesConfigFile)) ?? {}) : {};
+}
+
+export async function refreshHomesConfig(): Promise<HomesConfig> {
+  const file = homesConfigFile;
+  if (!file) return {};
+  const config = stateValue(await readAsync(file)) ?? {};
+  if (file === homesConfigFile) resolvedConfig = config;
+  return config;
 }
 
 /** The path a dev run or a person named for a tier, and how: the override, then homes.json. Null: use the default. */
 export function toldHome(
   tier: "user" | "firm",
 ): { path: string; found: "override" | "config" } | null {
+  return toldHomeFrom(tier, readHomesConfig);
+}
+
+export const knownToldHome = (tier: "user" | "firm") => toldHomeFrom(tier, () => resolvedConfig);
+
+function toldHomeFrom(tier: "user" | "firm", config: () => HomesConfig) {
   const variable =
     tier === "user" ? productPathNames.productHomeVariable : productPathNames.sharedRootVariable;
   const env = process.env[variable]?.trim();
-  if (env) return { path: resolve(env), found: "override" };
-  const chosen = readHomesConfig()[tier];
-  return chosen ? { path: resolve(chosen), found: "config" } : null;
+  if (env) return { path: resolve(env), found: "override" as const };
+  const chosen = config()[tier];
+  return chosen ? { path: resolve(chosen), found: "config" as const } : null;
 }
 
 /** The user home: always present. The Documents lookup is cached per process. */
@@ -100,7 +115,7 @@ export function userRoot(): string {
 
 /** Cache-only user identity for a degraded async resolver; never guesses a Documents folder. */
 export function knownUserRoot(): string | undefined {
-  const root = toldHome("user")?.path ?? (cached && join(cached, productIdentity.productName));
+  const root = knownToldHome("user")?.path ?? (cached && join(cached, productIdentity.productName));
   if (root && process.env[testHomeRootVariable]) {
     const away = relative(resolve(tmpdir()), root);
     if (away.startsWith("..") || isAbsolute(away))
@@ -463,7 +478,12 @@ export async function resolveHomes(
     }
     return path;
   };
-  const override = toldHome("user")?.path;
+  const config =
+    process.env[productPathNames.productHomeVariable]?.trim() &&
+    process.env[productPathNames.sharedRootVariable]?.trim()
+      ? {}
+      : await refreshHomesConfig();
+  const override = toldHomeFrom("user", () => config)?.path;
   if (!override && !cached) {
     cached =
       process.platform === "win32"
@@ -485,7 +505,7 @@ export async function resolveHomes(
   if (!userPath) throw Error("Documents known folder unreadable");
   const user = await check(userPath);
   options.onUser?.(user);
-  const root = toldHome("firm")?.path ?? defaultFirmHome;
+  const root = toldHomeFrom("firm", () => config)?.path ?? defaultFirmHome;
   const present =
     process.env[testHomeRootVariable] && root === defaultFirmHome
       ? false

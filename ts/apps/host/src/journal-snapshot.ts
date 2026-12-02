@@ -3,7 +3,7 @@ import { persistedReceiptSchema, projectReceipt, type Receipt } from "@pe/agent-
 
 /**
  * Decode only the current epoch. Unsupported journals grant no retained or resumed authority.
- * The header admits an epoch. Damaged rows in that epoch are skipped and compacted.
+ * The header admits an epoch. Damaged rows in that epoch are skipped.
  * `discarded` is the header's own record that an earlier journal at this path was discarded.
  */
 export function readJournalSnapshot(bytes: Buffer) {
@@ -34,7 +34,5 @@ export function readJournalSnapshot(bytes: Buffer) {
       dropped++;
     }
   }
-  // Preserve any valid final record and restore its delimiter before the next append.
-  const needsCompaction = dropped > 0 || lines.at(-1) !== "";
-  return { receipts, mappings, needsCompaction, lines: lines.length - 1, discarded, dropped };
+  return { receipts, mappings, lines: lines.length - 1, discarded, dropped };
 }

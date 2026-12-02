@@ -203,16 +203,6 @@ export const hostProgram = (
         ),
         ReceiptExport,
       );
-      yield* Effect.promise(() =>
-        telemetry.record({
-          kind: "usage",
-          event: "app_boot",
-          counters:
-            inputs.lane.kind === "live" && hostOwnership.lane === "installed"
-              ? installedForeignAddins()
-              : {},
-        }),
-      );
       const open = process.argv.includes("--open");
       const showTray = process.argv.includes("--show-tray");
       if (showTray && hostOwnership.lane !== "installed")
@@ -246,6 +236,26 @@ export const hostProgram = (
 
       const latch = yield* Deferred.make<void>();
       const handle = yield* Deferred.make<ServiceHostHandle>();
+      yield* Effect.forkScoped(
+        Deferred.await(handle).pipe(
+          Effect.andThen(
+            Effect.tryPromise({
+              try: () =>
+                telemetry.record({
+                  kind: "usage",
+                  event: "app_boot",
+                  counters:
+                    inputs.lane.kind === "live" && hostOwnership.lane === "installed"
+                      ? installedForeignAddins()
+                      : {},
+                }),
+              catch: String,
+            }).pipe(
+              Effect.catch((error) => Effect.logWarning(`Could not record host startup: ${error}`)),
+            ),
+          ),
+        ),
+      );
       const webUrl =
         web && inputs.lane.kind === "live" ? yield* Deferred.make<string>() : undefined;
       // The update reader's handoff is a Promise-world callback: it only settles this signal, and

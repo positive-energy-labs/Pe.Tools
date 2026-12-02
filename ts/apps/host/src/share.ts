@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { HttpRouter, HttpEffect } from "effect/http";
 import { z } from "zod";
 import type { MachineShare } from "@pe/agent-contracts";
-import { read as readFile, writeState, stateKind, type StateRoot } from "@pe/host-contracts/kinds";
+import { read as readFile, updateState, stateKind, type StateRoot } from "@pe/host-contracts/kinds";
 import type { IdentityResult } from "./request-identity.ts";
 
 const intentSchema = z.object({
@@ -55,7 +55,7 @@ export function shareIntentFile(root: StateRoot): Pick<ShareOptions, "load" | "s
       return read.kind === "ok" ? read.value : null;
     },
     async save(value) {
-      writeState(file, JSON.stringify(value));
+      updateState(file, () => value);
     },
   };
 }

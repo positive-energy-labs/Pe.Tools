@@ -12,7 +12,7 @@ import {
   readState,
   stateValue,
   writeHome,
-  writeState,
+  updateState,
   stateKind,
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
@@ -275,7 +275,11 @@ async function run(
     };
   }
   options.signal?.throwIfAborted();
-  writeState(ledgerFile, `${JSON.stringify(ledger, null, 2)}\n`);
+  updateState(
+    ledgerFile,
+    () => `${JSON.stringify(ledger, null, 2)}\n`,
+    (bytes) => bytes,
+  );
   return { shippedRoot, outcomes };
 }
 
@@ -401,9 +405,11 @@ async function offer(
                 await options.captures!.adopt(content);
             await activateImportedPackage(id, options.podsRoot ?? productPodsRootPath());
             options.signal?.throwIfAborted();
-            writeState(
+            updateState(
               importRecordFile(id, options),
-              `${JSON.stringify({ archiveSha256: sha256, archive, date: new Date().toISOString() })}\n`,
+              () =>
+                `${JSON.stringify({ archiveSha256: sha256, archive, date: new Date().toISOString() })}\n`,
+              (bytes) => bytes,
             );
             return { archive, sha256, outcome: "updated", id, folder: installed.folder };
           } catch (error) {

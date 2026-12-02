@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { resolveKey } from "@pe/host-contracts/shared-keys";
-import { read as readFile, stateKind, writeState } from "@pe/host-contracts/kinds";
+import { read as readFile, stateKind, updateState } from "@pe/host-contracts/kinds";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { runtimeRoot } from "./runtime-owner.ts";
 
@@ -76,7 +76,7 @@ export function readOrCreateInstallId(): string | null {
     if (existing.kind === "unavailable") return null;
     if (existing.kind === "ok") return existing.value.installId;
     const id = randomUUID();
-    writeState(file, JSON.stringify({ installId: id }));
+    updateState(file, () => ({ installId: id }));
     const written = read();
     return written.kind === "ok" ? written.value.installId : id;
   } catch (error) {

@@ -29,7 +29,7 @@ import {
   stateValue,
   appendStateLine,
   type StatePath,
-  writeState,
+  updateState,
   stateKind,
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
@@ -114,13 +114,9 @@ const loadBundle = Effect.fn("Recording.load")(function* (
         size === null ? Effect.succeed(fallback) : io(() => readFile(path, "utf8")),
       ),
     );
-  const readRecordingState = <A>(
-    path: StatePath,
-    decode: (bytes: Buffer) => A,
-    empty?: () => { bytes: string; value: A },
-  ) =>
+  const readRecordingState = <A>(path: StatePath, decode: (bytes: Buffer) => A) =>
     Effect.try({
-      try: () => stateValue(readState(path, decode, empty)),
+      try: () => stateValue(readState(path, decode)),
       catch: () => refuse("io", "Recording state is unavailable", 503),
     });
   const readMetadata = <A>(folder: string, id: string, decode: (text: string) => A) => {
@@ -148,9 +144,7 @@ const loadBundle = Effect.fn("Recording.load")(function* (
   if (existing === null) {
     if (!storage) return yield* refuse("missing", `No recording bundle at ${dir}`, 404);
     yield* io(() => mkdir(observations, { recursive: true }));
-    yield* io(async () =>
-      writeState(recordingFile.in(storage, "manifest.json"), JSON.stringify(manifest)),
-    );
+    yield* io(async () => updateState(recordingFile.in(storage, "manifest.json"), () => manifest));
   } else if (!storage) {
     const format = yield* Schema.decodeUnknownEffect(
       Schema.fromJsonString(Schema.Struct({ version: Schema.Json })),
@@ -173,25 +167,35 @@ const loadBundle = Effect.fn("Recording.load")(function* (
   const decodeTaking = Schema.decodeUnknownSync(Schema.fromJsonString(takingSchema));
   const decodeTakings = (text: string, live = false) => {
     const takings: Taking[] = [];
-    let dropped = 0;
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
       try {
         takings.push(decodeTaking(line));
       } catch (error) {
         if (!live) throw error;
-        dropped++;
       }
     }
-    if (dropped && !takings.length) throw Error("No current-format recording takings");
+    if (live && text.length && !takings.length) throw Error("No current-format recording takings");
     return { text, takings };
   };
+  const takingsFile =
+    storage &&
+    stateKind({
+      place: () => "Recording takings",
+      segments: () => ["takings.jsonl"],
+      schema: z.custom<ReturnType<typeof decodeTakings>>(),
+      parse: (text) => decodeTakings(text, true),
+    }).in(storage);
+  let replaceEmptyTakings = false;
   const { text, takings } = storage
-    ? ((yield* readRecordingState(
-        recordingFile.in(storage, "takings.jsonl").path,
-        (bytes) => decodeTakings(bytes.toString("utf8"), true),
-        () => ({ bytes: "", value: { text: "", takings: [] } }),
-      )) ?? { text: "", takings: [] })
+    ? ((yield* readRecordingState(recordingFile.in(storage, "takings.jsonl").path, (bytes) => {
+        try {
+          return decodeTakings(bytes.toString("utf8"), true);
+        } catch (error) {
+          replaceEmptyTakings = true;
+          throw error;
+        }
+      })) ?? { text: "", takings: [] })
     : yield* bounded(takingsPath, "").pipe(
         Effect.flatMap((value) =>
           Effect.try({
@@ -383,7 +387,17 @@ const loadBundle = Effect.fn("Recording.load")(function* (
       }),
     },
   };
-  return { reader, takings, stored, sets, points, used, takingsPath, observations };
+  return {
+    reader,
+    takings,
+    stored,
+    sets,
+    points,
+    used,
+    takingsFile,
+    replaceEmptyTakings,
+    observations,
+  };
 });
 
 /** Opens an existing bundle for replay. A missing, damaged, foreign or oversized bundle refuses. */
@@ -408,6 +422,8 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
     storage,
   );
   let used = loaded.used;
+  let replaceEmptyTakings = loaded.replaceEmptyTakings;
+  const takingsFile = loaded.takingsFile!;
   let attempts = 0;
   let truncated = reader.truncation;
   // In-flight observation writes, so two equal observations share one durable write.
@@ -439,7 +455,13 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
       return yield* refuse("full", `Recording is full; read set ${record.id} was not kept`, 507);
     used += size;
     const kept = yield* Effect.exit(
-      io(async () => writeState(recordingMetadataKind.in(storage, READ_SETS, record.id), bytes)),
+      io(async () =>
+        updateState(
+          recordingMetadataKind.in(storage, READ_SETS, record.id),
+          () => bytes,
+          (bytes) => bytes,
+        ),
+      ),
     );
     if (Exit.isFailure(kept)) {
       used -= size;
@@ -471,7 +493,13 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
         pointWrites.add(point.id);
         // Same reservation and atomic metadata durability as read sets. Failed IO remains charged.
         const kept = yield* Effect.exit(
-          io(async () => writeState(recordingMetadataKind.in(storage, "points", point.id), bytes)),
+          io(async () =>
+            updateState(
+              recordingMetadataKind.in(storage, "points", point.id),
+              () => bytes,
+              (bytes) => bytes,
+            ),
+          ),
         );
         pointWrites.delete(point.id);
         if (Exit.isFailure(kept)) return yield* Effect.failCause(kept.cause);
@@ -534,7 +562,20 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
       const durable = yield* Effect.exit(
         io(async () => {
           if (holds) await (writing.get(sha) ?? writeObservation(sha, bytes));
-          appendStateLine(recordingFile.in(storage, "takings.jsonl").path, line.trimEnd());
+          const file = takingsFile;
+          if (replaceEmptyTakings) {
+            // Only this bounded log can reclaim rejected bytes at its first real save.
+            const written = updateState(
+              file,
+              (raw) => {
+                return raw?.takings.length ? undefined : line;
+              },
+              (text) => text ?? "",
+            );
+            replaceEmptyTakings = false;
+            if (written) return;
+          }
+          appendStateLine(file.path, line.trimEnd());
         }),
       );
       reserved--;

@@ -60,7 +60,7 @@ effectTest("recording export metadata comes from the registered product contract
   }),
 );
 
-effectTest("retired recording read sets are refused with a notice and unchanged bytes", () =>
+effectTest("explicit recording replay refuses retired read sets and preserves their bytes", () =>
   Effect.gen(function* () {
     const dir = yield* bundle;
     const writer = yield* openRecordingWriter(stateFixture(dir), identity, bounds);
@@ -76,7 +76,6 @@ effectTest("retired recording read sets are refused with a notice and unchanged 
     const reader = yield* openRecordingReader(dir, identity, bounds);
     const refusal = yield* Effect.flip(reader.readSets.get(id));
     expect(refusal.message).toContain("retired");
-    expect(refusal.message).toContain("bytes were not changed");
     expect(yield* Effect.promise(() => readFile(path, "utf8"))).toBe(bytes);
   }),
 );

@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import { z } from "zod";
 import { actionAdmissionSchema } from "@pe/agent-contracts";
-import { read as readFile, stateKind, writeState } from "@pe/host-contracts/kinds";
+import { read as readFile, stateKind, updateState } from "@pe/host-contracts/kinds";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import type { InvocationContext } from "./invocation-context.browser.ts";
 export type {
@@ -89,9 +89,8 @@ export function writeOutbox(slot: string, value?: InvocationRecord): void {
     }
     return;
   }
-  writeState(
-    file,
-    JSON.stringify(value.admission ? { ...value, contextHash: capturedContextHash() } : value),
+  updateState(file, () =>
+    value.admission ? { ...value, contextHash: capturedContextHash() } : value,
   );
 }
 

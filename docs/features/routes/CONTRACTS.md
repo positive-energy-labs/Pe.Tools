@@ -6,7 +6,7 @@ Paths: `C/` is `ts/packages/agent-contracts/src/`, `W/` is `ts/apps/web/src/`, `
 
 ## Store and Timeline (reader A)
 
-**K-A1. Store.** Every machine-state read decodes only the current format. The store replaces only bytes that fail the current decoder and still match the file that was read. An I/O failure leaves the file unavailable. Credentials remain in place, and row logs retain decodable rows. See ADR 0065.
+**K-A1. Store.** Rejected machine state reads as absent. An unavailable read refuses the write. The only replacement comes from an explicit update using a fresh read. Credentials and append logs follow their own rules. See [ADR 0065](../../adr/0065-reset-only-rejected-host-state.md).
 
 **K-A2. Kinds.** See `ts/packages/host-contracts/src/kinds.ts`. Each kind binds a decoder and location with `Kind.in(root, ...args)`. Scope files through `stateTree` or a proven home bound to that machine. Path segments are single names.
 
@@ -20,7 +20,7 @@ Paths: `C/` is `ts/packages/agent-contracts/src/`, `W/` is `ts/apps/web/src/`, `
 
 **K-A5. Home-write row (ST7a against C2), from storage.md C3.** `HomeWriteRow = { kind: "home-write"; place; path; sha256; priorSha256: string | null; by: Caller; at: string; owner; tier: "user" | "project" | "firm"; home }`. `HomeWriteSource = { rows(filter: { owner: string; homes: readonly string[] }): HomeWriteRow[]; step(ref: { home: string; sha256: string }, by: Caller): HomeWrite }`, declared in `apps/host/src/tiered-settings.ts`. The Timeline arm is `HomeWriteRow & { undoable: boolean }`. C2 leaves one registration point for a second source; ST7a registers it.
 
-**K-A6. Places (C9 against ST4a).** `placesKind: Kind<PlacesFile, "state", []>` at `state\places.json`, declared in `apps/host/src/places.ts` with `stateKind` from `@pe/host-contracts/kinds`, minted by `placesKind.in(hostState())`, written only by `writeState`. Focus stays per window in `sessionStorage` (`pe.place.focus`).
+**K-A6. Places (C9 against ST4a).** `placesKind: Kind<PlacesFile, "state", []>` at `state\places.json`, declared in `apps/host/src/places.ts` with `stateKind` from `@pe/host-contracts/kinds`, minted by `placesKind.in(hostState())`, saved through `updateState`. Focus stays per window in `sessionStorage` (`pe.place.focus`).
 
 The five lines K-A4 names (findings Work as a Timeline member):
 

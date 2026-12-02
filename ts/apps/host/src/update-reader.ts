@@ -13,7 +13,7 @@ import {
   type UpdatePlan,
   type UpdateReceipt,
 } from "@pe/host-contracts/pe-revit-contract";
-import { read as readFile, writeState, stateKind } from "@pe/host-contracts/kinds";
+import { read as readFile, updateState, stateKind } from "@pe/host-contracts/kinds";
 
 const blocker = z.object({ code: z.string(), detail: z.string() });
 const processIdentity = z.object({ pid: z.number().int(), processStartUtc: z.string().nullable() });
@@ -232,7 +232,7 @@ export function createUpdateReader(options: {
     }));
 
   async function persist(record: Admission) {
-    writeState(options.file, JSON.stringify(record));
+    updateState(options.file, () => record);
     const before = admission?.requestId === record.requestId ? admission.receipt?.state : null;
     admission = record;
     const after = record.receipt?.state;

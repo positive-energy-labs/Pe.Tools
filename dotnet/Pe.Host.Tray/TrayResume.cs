@@ -14,19 +14,21 @@ internal static class TrayResume {
 
     internal static void Save(string path, string route, DateTimeOffset now) {
         try {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(new Memory(route, now)));
+            TrayState.Save(path, new Memory(route, now));
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
-    /** The saved route when it is fresh and a canonical window path; the file is consumed either way. */
+    /** The saved route when it is fresh and a canonical window path. Only a valid record is consumed. */
     internal static string? Take(string path, DateTimeOffset now) {
         try {
             if (!File.Exists(path)) return null;
             var memory = JsonSerializer.Deserialize<Memory>(File.ReadAllText(path), new JsonSerializerOptions(JsonSerializerDefaults.Web));
-            File.Delete(path);
-            return memory is { Route: { } route } && now - memory.SavedAtUtc is { } age && age >= TimeSpan.Zero && age <= MaxAge
-                && TrayLaunch.IsCanonicalRoute(route) ? route : null;
+            if (memory is not { Route: { } route } || !TrayLaunch.IsCanonicalRoute(route) ||
+                memory.SavedAtUtc == default) return null;
+            // Consuming a valid resume is a save. Rejected bytes stay in place.
+            TrayState.Save<Memory?>(path, null);
+            var age = now - memory.SavedAtUtc;
+            return age >= TimeSpan.Zero && age <= MaxAge ? route : null;
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) {
             return null;
         }

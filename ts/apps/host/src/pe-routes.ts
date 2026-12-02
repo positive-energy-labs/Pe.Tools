@@ -1,3 +1,4 @@
+import { StateUnavailable } from "@pe/host-contracts/kinds";
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
 import { sessionDoor } from "./engine/host.ts";
 import type { SessionEnginePort } from "./engine/background.ts";
@@ -439,14 +440,36 @@ export function createPeRoutes(options: PeRoutesOptions) {
     }
     if (declared.id === "places.put") {
       if (!shell) return json({ error: "Shell state unavailable" }, 503);
-      return json(await shell.answer(peRoutes["places.put"].body.parse(await request.json())));
+      try {
+        return json(await shell.answer(peRoutes["places.put"].body.parse(await request.json())));
+      } catch (error) {
+        if (error instanceof StateUnavailable)
+          return json({ error: "Could not read your saved tabs. Trying again." }, 503);
+        throw error;
+      }
     }
-    if (declared.id === "homes.get") return json(homesStatus());
+    if (declared.id === "homes.get") {
+      try {
+        return json(await homesStatus());
+      } catch (error) {
+        if (error instanceof StateUnavailable)
+          return json(
+            { error: "Could not read your saved content homes. Try again shortly." },
+            503,
+          );
+        throw error;
+      }
+    }
     if (declared.id === "homes.put") {
       const body = await request.json();
       try {
         return json(await writeHomesConfig(body));
       } catch (error) {
+        if (error instanceof StateUnavailable)
+          return json(
+            { error: "Could not read your saved content homes. Try again shortly." },
+            503,
+          );
         return json(
           {
             error: {
@@ -1620,6 +1643,8 @@ export const addPeHttpRoutes = (
           const response = yield* HttpEffect.fromWebHandler((web) =>
             servePeRoute(web, (req) =>
               handle(req, context).catch((error) => {
+                if (error instanceof StateUnavailable)
+                  return json({ error: "Could not read saved state. Try again shortly." }, 503);
                 if (!isDoorFailure(error)) throw error;
                 // The contract adapter normalizes thrown errors to 500. Return the typed failure to
                 // the surrounding Effect so the host's one DoorFailure mapper retains its status/evidence.

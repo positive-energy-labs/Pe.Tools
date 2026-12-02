@@ -3,8 +3,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   renameSync,
+  readdirSync,
   rmSync,
   writeFileSync,
   writeSync,
@@ -24,7 +24,7 @@ import {
   stateKind,
   stateLog,
   writeHome,
-  writeState,
+  updateState,
 } from "../src/kinds.ts";
 
 vi.mock("node:fs", async (original) => {
@@ -78,44 +78,80 @@ const seed = (file: { path: string }, bytes: string) => {
 
 test("atomic state writes replace complete bytes and leave no staging file", () => {
   const file = textKind.in(machine, "state.json");
-  writeState(file, "one");
-  writeState(file, new TextEncoder().encode("two"));
+  updateState(
+    file,
+    () => "one",
+    (bytes) => bytes,
+  );
+  updateState(
+    file,
+    () => new TextEncoder().encode("two"),
+    (bytes) => bytes,
+  );
   expect(readFileSync(file.path, "utf8")).toBe("two");
   expect(readdirSync(machine.state)).toEqual(["state.json"]);
 });
 test.each(["EPERM", "EBUSY", "EACCES"])("a transient %s is retried", (code) => {
   const file = textKind.in(machine, "state.json");
-  writeState(file, "one");
+  updateState(
+    file,
+    () => "one",
+    (bytes) => bytes,
+  );
   vi.mocked(renameSync).mockClear();
   vi.mocked(renameSync).mockImplementationOnce(() => {
     throw Object.assign(Error("held"), { code });
   });
-  writeState(file, "two");
+  updateState(
+    file,
+    () => "two",
+    (bytes) => bytes,
+  );
   expect(renameSync).toHaveBeenCalledTimes(2);
   expect(readFileSync(file.path, "utf8")).toBe("two");
 });
 test("a partial write removes its staging file and keeps the original", () => {
   const file = textKind.in(machine, "state.json");
-  writeState(file, "original");
+  updateState(
+    file,
+    () => "original",
+    (bytes) => bytes,
+  );
   vi.mocked(writeFileSync).mockImplementationOnce((target, bytes) => {
     if (typeof target !== "number") throw Error("Expected the kernel's open staging descriptor");
     writeSync(target, String(bytes).slice(0, 2));
     throw Error("partial");
   });
-  expect(() => writeState(file, "candidate")).toThrow("partial");
+  expect(() =>
+    updateState(
+      file,
+      () => "candidate",
+      (bytes) => bytes,
+    ),
+  ).toThrow("partial");
   expect(readFileSync(file.path, "utf8")).toBe("original");
   expect(readdirSync(machine.state)).toEqual(["state.json"]);
 });
 test("a persistent hold is bounded and keeps the original", () => {
   const file = textKind.in(machine, "state.json");
-  writeState(file, "original");
+  updateState(
+    file,
+    () => "original",
+    (bytes) => bytes,
+  );
   vi.mocked(renameSync).mockClear();
   const real = vi.mocked(renameSync).getMockImplementation()!;
   vi.mocked(renameSync).mockImplementation(() => {
     throw Object.assign(Error("held"), { code: "EPERM" });
   });
   try {
-    expect(() => writeState(file, "candidate")).toThrow("held");
+    expect(() =>
+      updateState(
+        file,
+        () => "candidate",
+        (bytes) => bytes,
+      ),
+    ).toThrow("held");
     expect(renameSync).toHaveBeenCalledTimes(6);
   } finally {
     vi.mocked(renameSync).mockImplementation(real);
@@ -194,25 +230,30 @@ test("a kind can decode a format other than one JSON value", () => {
   seed(file, '{"name":"a"}\n{"name":"b"}\n');
   expect(read(file)).toMatchObject({ kind: "ok", value: [{ name: "a" }, { name: "b" }] });
 });
-test.each(["", "{ torn", '{"name":1}'])("state %j resets once to the empty format", (bytes) => {
-  const file = stateKind({
-    schema,
-    place: () => "Value",
-    segments: () => ["value.json"],
-    empty: () => ({ name: "" }),
-  }).in(machine);
-  seed(file, bytes);
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  try {
-    expect(read(file)).toMatchObject({ kind: "ok", value: { name: "" } });
-    expect(readFileSync(file.path, "utf8")).toBe('{"name":""}');
-    expect(read(file)).toMatchObject({ kind: "ok" });
-    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(file.path));
-    expect(existsSync(machine.blobs)).toBe(false);
-  } finally {
-    warn.mockRestore();
-  }
-});
+test.each(["", "{ torn", '{"name":1}'])(
+  "state %j reads as absent and keeps rejected bytes until a save",
+  (bytes) => {
+    const file = stateKind({
+      schema,
+      place: () => "Value",
+      segments: () => ["value.json"],
+      empty: () => ({ name: "" }),
+    }).in(machine);
+    seed(file, bytes);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(read(file)).toMatchObject({ kind: "missing" });
+      expect(readFileSync(file.path, "utf8")).toBe(bytes);
+      expect(read(file)).toMatchObject({ kind: "missing" });
+      updateState(file, (current) => ({ name: current!.name + "saved" }));
+      expect(read(file)).toMatchObject({ kind: "ok", value: { name: "saved" } });
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(file.path));
+      expect(existsSync(machine.blobs)).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  },
+);
 
 test("an I/O failure leaves a directory and its children in place", () => {
   const folder = valueKind.in(machine, "folder");
@@ -233,33 +274,13 @@ test("a denied read neither decodes nor replaces valid state, including through 
   try {
     expect(readState(file.path, decode)).toMatchObject({ kind: "unavailable" });
     expect(decode).not.toHaveBeenCalled();
+    expect(() => updateState(file, () => ({ name: "must not write" }))).toThrow("unavailable");
   } finally {
     vi.mocked(readFileSync).mockImplementation(real);
   }
-  expect(() => writeState(file, "{}")).toThrow("unavailable");
   expect(readFileSync(file.path, "utf8")).toBe('{"name":"unchanged"}');
-  expect(read(file)).toMatchObject({ kind: "ok", value: { name: "unchanged" } });
-  writeState(file, '{"name":"replaced after readback"}');
-});
-
-test("a change during decoding refuses both deletion and replacement", () => {
-  const file = value();
-  for (const replacement of [undefined, () => ({ bytes: "{}", value: null })]) {
-    seed(file, "old bytes");
-    expect(
-      readState(
-        file.path,
-        () => {
-          const newFile = `${file.path}.new`;
-          writeFileSync(newFile, '{"name":"new owner"}');
-          renameSync(newFile, file.path);
-          throw Error("old format");
-        },
-        replacement,
-      ),
-    ).toMatchObject({ kind: "unavailable" });
-    expect(readFileSync(file.path, "utf8")).toBe('{"name":"new owner"}');
-  }
+  updateState(file, (current) => ({ name: current!.name + " then saved" }));
+  expect(read(file)).toMatchObject({ kind: "ok", value: { name: "unchanged then saved" } });
 });
 
 test("a missing log is missing, and whole lines list in order", () => {
@@ -269,14 +290,14 @@ test("a missing log is missing, and whole lines list in order", () => {
   appendLine(log, { id: 2 });
   expect(readLines(log)).toEqual({ kind: "ok", values: [{ id: 1 }, { id: 2 }] });
 });
-test("a log with no valid rows resets once and accepts the next append", () => {
+test("a log with no valid rows remains unchanged and accepts the next append", () => {
   const log = eventsKind.in(machine);
   seed(log, '{"id":"wrong"}\n{"torn":');
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
-    expect(readLines(log)).toEqual({ kind: "ok", values: [] });
-    expect(readFileSync(log.path, "utf8")).toBe("");
-    expect(readLines(log)).toEqual({ kind: "ok", values: [] });
+    expect(readLines(log)).toEqual({ kind: "missing" });
+    expect(readFileSync(log.path, "utf8")).toBe('{"id":"wrong"}\n{"torn":');
+    expect(readLines(log)).toEqual({ kind: "missing" });
     expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(log.path));
     appendLine(log, { id: 3 });
     expect(readLines(log)).toEqual({ kind: "ok", values: [{ id: 3 }] });

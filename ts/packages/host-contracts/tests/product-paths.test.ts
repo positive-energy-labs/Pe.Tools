@@ -96,7 +96,7 @@ test("firm resolution uses Settings, else the literal default folder", async () 
 });
 
 // Restored after the marker deletion: these two rules never depended on the marker.
-test("homes.json names the user home and invalid choices reset to defaults", async () => {
+test("homes.json names the user home and invalid choices read as defaults", async () => {
   const { defaultFirmHome, readHomesConfig, useHomesConfig, homesConfigKind } =
     await import("../src/product-paths.ts");
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", "");
@@ -117,7 +117,7 @@ test("homes.json names the user home and invalid choices reset to defaults", asy
     expect(userRoot()).toBe(chosenUser);
     writeFileSync(file, JSON.stringify({ firm: "relative/path" }));
     expect(readHomesConfig()).toEqual({});
-    expect(readFileSync(file, "utf8")).toBe("{}");
+    expect(readFileSync(file, "utf8")).toBe('{"firm":"relative/path"}');
     expect(firmHome(facts).root).toBe(defaultFirmHome);
   } finally {
     useHomesConfig(prior);

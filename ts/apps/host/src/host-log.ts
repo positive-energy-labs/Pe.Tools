@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   HOST_LOG_MAX_ENTRY_BYTES,
@@ -7,6 +7,7 @@ import {
   type HostLogEntry,
 } from "@pe/agent-contracts";
 import {
+  appendStateLine,
   readState,
   stateKind,
   type StateDirectory,
@@ -72,14 +73,6 @@ export class HostLog {
     this.tailUnavailable = recovered.unavailable;
     if (this.tailUnavailable) return;
     this.lastId = recovered.last;
-    if (recovered.reset && this.lastId >= tail.first) {
-      tail.bytes = 0;
-      // A new empty segment reserves the last observed id even if we shut down before appending.
-      this.open(this.lastId + 1);
-    } else if (recovered.needsNewline) {
-      appendFileSync(join(this.dir, segmentName(tail.first)), "\n");
-      tail.bytes++;
-    }
   }
 
   /** The last id appended; a reader that applied it is current. */
@@ -105,7 +98,7 @@ export class HostLog {
     }
     let tail = this.segments.at(-1);
     if (!tail || tail.bytes >= this.limits.segmentBytes) tail = this.open(id);
-    appendFileSync(join(this.dir, segmentName(tail.first)), `${line}\n`);
+    appendStateLine(segmentKind.in(this.storage, tail.first).path, line);
     tail.bytes += Buffer.byteLength(line) + 1;
     this.lastId = id;
     for (const listener of this.listeners) {
@@ -134,10 +127,7 @@ export class HostLog {
       if ((next?.first ?? Infinity) - 1 <= after) return;
       const rows = this.rows(segment.first);
       if (rows.dropped || rows.unavailable || (next && rows.last < next.first - 1)) gap = true;
-      if (rows.reset && !next && this.lastId >= segment.first) {
-        segment.bytes = 0;
-        this.open(this.lastId + 1);
-      }
+
       for (const entry of rows.entries)
         if (entry.id > after && (!match || match(entry))) entries.push(entry);
     });
@@ -162,46 +152,35 @@ export class HostLog {
 
   private rows(first: number) {
     let last = first - 1;
-    const result = readState(
-      segmentKind.in(this.storage, first).path,
-      (bytes) => {
-        const text = bytes.toString("utf8");
-        const entries: HostLogEntry[] = [];
-        let invalid = false;
-        for (const line of text.split("\n")) {
-          if (!line) continue;
-          try {
-            const raw: unknown = JSON.parse(line);
-            // The cursor remains reserved even when its event cannot be read.
-            const header = hostLogHeaderSchema.safeParse(raw);
-            if (header.success) last = Math.max(last, header.data.id);
-            entries.push(hostLogEntrySchema.parse(raw));
-          } catch {
-            invalid = true;
-          }
+    let dropped = false;
+    const result = readState(segmentKind.in(this.storage, first).path, (bytes) => {
+      const text = bytes.toString("utf8");
+      const entries: HostLogEntry[] = [];
+      for (const line of text.split("\n")) {
+        if (!line) continue;
+        try {
+          const raw: unknown = JSON.parse(line);
+          // The cursor remains reserved even when its event cannot be read.
+          const header = hostLogHeaderSchema.safeParse(raw);
+          if (header.success) last = Math.max(last, header.data.id);
+          entries.push(hostLogEntrySchema.parse(raw));
+        } catch {
+          dropped = true;
         }
-        if (invalid && !entries.length)
-          throw Error("Host history contains no current-format records");
-        return {
-          entries,
-          last,
-          dropped: invalid,
-          reset: false,
-          needsNewline: !!text && !text.endsWith("\n"),
-        };
-      },
-      () => ({
-        bytes: "",
-        value: { entries: [], last, dropped: true, reset: true, needsNewline: false },
-      }),
-    );
+      }
+      if (dropped && !entries.length)
+        throw Error("Host history contains no current-format records");
+      return {
+        entries,
+        last,
+        dropped,
+      };
+    });
     if (result.kind === "ok") return { ...result.value, unavailable: undefined };
     return {
       entries: [],
       last,
-      reset: false,
-      dropped: false,
-      needsNewline: false,
+      dropped,
       unavailable: result.kind === "unavailable" ? result.error : undefined,
     };
   }

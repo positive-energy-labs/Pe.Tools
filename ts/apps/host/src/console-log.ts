@@ -7,11 +7,18 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { extname } from "node:path";
 
 const segmentBytes = 5 * 1024 * 1024;
 const segments = 4;
+function segmentPath(file: string, index: number) {
+  if (!index) return file;
+  const extension = extname(file);
+  return file.slice(0, file.length - extension.length) + "." + index + extension;
+}
+
 export const consoleLogSegments = (file: string) =>
-  Array.from({ length: segments }, (_, index) => (index ? `${file}.${index}` : file));
+  Array.from({ length: segments }, (_, index) => segmentPath(file, index));
 
 /** Append to the installed console output under logs/, with three previous segments. */
 export function appendConsoleLog(file: string, record: string): void {
@@ -30,9 +37,9 @@ export function appendConsoleLog(file: string, record: string): void {
 
 function rotate(file: string) {
   for (let index = segments - 1; index > 0; index--) {
-    const previous = index === 1 ? file : `${file}.${index - 1}`;
+    const previous = segmentPath(file, index - 1);
     try {
-      renameSync(previous, `${file}.${index}`);
+      renameSync(previous, segmentPath(file, index));
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     }

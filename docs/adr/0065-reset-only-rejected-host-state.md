@@ -1,18 +1,12 @@
-# 0065 Reset only rejected host state
+# 0065 Read rejected host state as absent
 
-Date 2026-12-01. Accepted. The owner's greenfield ruling supersedes the set-aside and notice provisions of [ADR 0039](0039-two-failure-policies-by-class.md), [ADR 0042](0042-handles-host-timeline-honest-answers.md), [ADR 0056](0056-recover-stored-state-without-manual-file-deletion.md), and [ADR 0063](0063-a-place-is-a-host-record-the-address-names-it.md). The model write safeguard in [ADR 0057](0057-an-unreadable-model-record-may-be-overwritten.md) still keeps prior model bytes. Its kept location goes to the Revit log.
-
-## Context
-
-Obsolete state stopped startup when a pending Work move failed to decode. Preserving every obsolete format and publishing a recovery notice added machinery to a product that can reopen from current defaults. A file that could not be read provides no evidence that its format is obsolete.
+Date 2026-12-01. Accepted. This supersedes the set-aside and notice provisions of [ADR 0039](0039-two-failure-policies-by-class.md), the preservation, set-aside and notice clauses of rule 7 in [ADR 0042](0042-handles-host-timeline-honest-answers.md), the host-state recovery provisions of [ADR 0056](0056-recover-stored-state-without-manual-file-deletion.md), and the consequence "Old Places files are set aside whole (no-legacy)" in [ADR 0063](0063-a-place-is-a-host-record-the-address-names-it.md).
 
 ## Decision
 
-- Decode machine-owned files using the current schema. A read failure returns `unavailable` and leaves the file intact. An observed decode failure resets the still-matching file to the current empty value, or removes it when absence is the empty value. The host logs the path and reason once. It creates no migration, backup copy, or user notice for the reset.
-- Row logs skip invalid rows and keep decodable rows with their original IDs and sequence numbers. Whole-log reset requires zero current rows, including a journal whose header admits no current epoch. Replay safeguards and sequence watermarks still apply.
-- Credentials and sign-in tokens stay in place on I/O, decode, or decryption failure. An affected sign-in needs attention. Authored data and valid run output retain their prior-byte write safeguards.
-- The same Work policy covers drafts, pending moves, and landed markers. A failed current decoder clears that Work under this ruling. A read failure leaves it unavailable.
-
-## Consequences
-
-Valid state survives a locked or denied read. Good history survives a torn append. The host compares the observed bytes and file identity immediately before repair inside its single-writer local state boundary.
+- Reads use the current decoder. Absent or rejected state supplies the current default. Rejected bytes stay where they are, with one host log line per file per process at most. There is no migration, copy, or product notice. I/O failure returns unavailable, and the next use can retry.
+- An explicit save reads and decodes afresh, applies its change, and renames a temporary sibling over the destination. If the read is unavailable, the save makes no change. The host serializes this operation per file. A different process replacing a file between the read and rename loses to the host's save.
+- Work drafts, pending moves and landed markers share this rule. Work listings omit rejected drafts, and run listings omit entries whose receipt cannot be decoded. Valid run output still preserves prior bytes on replacement. Authored files and [model records under ADR 0057](0057-an-unreadable-model-record-may-be-overwritten.md) retain their own protection.
+- Row logs skip invalid rows and keep readable rows and their IDs. Normal appends preserve the existing bytes. The action journal and host timelines retain their existing retention limits, and the journal's replay fence applies when no current epoch can be established. The bounded automatic recording's `takings.jsonl` is the sole exception for rejected bytes. Its first actual append can replace an all-invalid log. A log with any usable row continues to append under the existing quota.
+- Autodesk credentials and encrypted sign-ins sit outside the defaulting rule. Read, decode and decryption failures leave their bytes intact. The affected sign-in needs attention. The host and Revit share the token file and take the same Windows mutex for explicit sign-in and sign-out changes.
+- Native Revit also writes run receipts, inputs and outputs under `state/Runs`. Its per-run folders have independently minted IDs. Explicit run replacements preserve prior readable evidence. The tray alone writes its pin, resume and notice-cursor files. Revit reads `homes.json` and Autodesk client credentials. The host does not write client credentials.

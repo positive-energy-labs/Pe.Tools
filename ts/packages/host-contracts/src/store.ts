@@ -20,11 +20,10 @@ import {
   readdirSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
-import { mkdir, writeFile, rename, rm } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { z } from "zod";
 import {
   derivedStoreOf,
@@ -70,7 +69,7 @@ const readOrNull = (path: string): Buffer | null => {
  * Machine state, no compare: a temp file in the same directory, then a rename over the target. A
  * reader sees the old bytes or the new ones, never a torn file. Creates the parent directory.
  */
-function writeAtomic(path: string, bytes: Uint8Array | string, beforeReplace?: () => void): void {
+function writeAtomic(path: string, bytes: Uint8Array | string): void {
   ensureParent(path);
   // A random name keeps two writers from tearing one temp file; a failed write removes its own.
   const temporary = `${path}.${randomUUID()}.tmp`;
@@ -88,7 +87,6 @@ function writeAtomic(path: string, bytes: Uint8Array | string, beforeReplace?: (
     }
     for (let attempt = 0; ; attempt++) {
       try {
-        beforeReplace?.();
         return renameSync(temporary, path);
       } catch (error) {
         if (attempt >= 5 || !TRANSIENT.has(errno(error))) throw error;
@@ -163,14 +161,13 @@ function restBlob(blobRoot: StatePath, sha256: string, bytes: Uint8Array): State
   };
   // A whole blob is the same bytes already; a blob torn by an earlier crash is rewritten.
   if (!rests()) {
-    writeAtomic(blob, bytes);
+    changeState(blob, (prior) => (prior && sha256Hex(prior) === sha256 ? undefined : bytes));
     if (!rests())
       throw Error(`The copy at '${blob}' does not read back as the bytes it was given.`);
   }
   return blob;
 }
 
-type StateReset<T> = () => { readonly bytes?: Uint8Array | string; readonly value: T };
 export type StateRead<T> =
   | { kind: "ok"; value: T }
   | { kind: "missing" }
@@ -182,107 +179,72 @@ export class StateUnavailable extends Error {
   }
 }
 
-/** A failed read must be retried successfully before this process can write the path. */
-const unavailableFiles = new Map<StatePath, StateUnavailable>();
-const unavailable = (path: StatePath, cause: unknown) => {
-  const error = new StateUnavailable(path, cause);
-  unavailableFiles.set(path, error);
-  return { kind: "unavailable" as const, error };
-};
+const unavailable = (path: StatePath, cause: unknown) => ({
+  kind: "unavailable" as const,
+  error: new StateUnavailable(path, cause),
+});
 
 export function stateValue<T>(result: StateRead<T>): T | undefined {
   if (result.kind === "unavailable") throw result.error;
   return result.kind === "ok" ? result.value : undefined;
 }
 
-function inspectState(path: StatePath) {
-  for (let attempt = 0; ; attempt++) {
-    let fd: number | undefined;
-    try {
-      fd = openSync(path, "r");
-      const before = fstatSync(fd, { bigint: true });
-      const bytes = readFileSync(fd);
-      const after = fstatSync(fd, { bigint: true });
-      if (!sameFile(before, after)) throw Error("File changed during read");
-      return { bytes, stat: after };
-    } catch (error) {
-      if (fd === undefined && errno(error) === "ENOENT") return null;
-      if (attempt >= 3 || !TRANSIENT.has(errno(error))) throw error;
-      pause(25 * 2 ** attempt);
-    } finally {
-      if (fd !== undefined) closeSync(fd);
+const reported = new Set<StatePath>();
+
+function decodeState<T>(
+  path: StatePath,
+  bytes: Buffer | null,
+  decode: (bytes: Buffer) => T,
+  onInvalid: "discard" | "keep" = "discard",
+): StateRead<T> {
+  if (bytes === null) return { kind: "missing" };
+  try {
+    return { kind: "ok", value: decode(bytes) };
+  } catch (error) {
+    if (onInvalid === "keep") return unavailable(path, error);
+    if (!reported.has(path)) {
+      reported.add(path);
+      const reason = error instanceof SyntaxError ? "Invalid JSON" : message(error);
+      console.warn(
+        "Ignored saved state " + path + ": " + reason.replace(/\s+/g, " ").slice(0, 500),
+      );
     }
+    return { kind: "missing" };
   }
 }
 
-type FileStamp = ReturnType<typeof stateStamp>;
-const stateStamp = (path: StatePath) => statSync(path, { bigint: true });
-const sameFile = (a: FileStamp, b: FileStamp) =>
-  a.dev === b.dev &&
-  a.ino === b.ino &&
-  a.size === b.size &&
-  a.mtimeNs === b.mtimeNs &&
-  a.ctimeNs === b.ctimeNs;
-
-/** The host is the sole writer. Recheck identity and bytes immediately before publishing a repair. */
-function repairState(
-  path: StatePath,
-  observed: NonNullable<ReturnType<typeof inspectState>>,
-  reason: string,
-  bytes?: Uint8Array | string,
-) {
-  const compare = () => {
-    const current = inspectState(path);
-    if (!current || !sameFile(observed.stat, current.stat) || !current.bytes.equals(observed.bytes))
-      throw Error("File changed since it was read");
-  };
-  if (bytes === undefined) {
-    compare();
-    removeFile(path);
-  } else writeAtomic(path, bytes, compare);
-  console.warn(`Reset saved state ${path}: ${reason.replace(/\s+/g, " ").slice(0, 500)}`);
-}
-
-/** Reset only an observed decode failure. An I/O failure leaves the file unavailable. */
+/** Absent and rejected bytes both use the default. Reading never changes a file. */
 export function readState<T>(
   path: StatePath,
   decode: (bytes: Buffer) => T,
-  empty?: StateReset<T>,
   onInvalid: "discard" | "keep" = "discard",
 ): StateRead<T> {
-  let observed;
+  let bytes: Buffer | null;
   try {
-    observed = inspectState(path);
+    bytes = readOrNull(path);
   } catch (error) {
     return unavailable(path, error);
   }
-  try {
-    if (!observed) {
-      unavailableFiles.delete(path);
-      return { kind: "missing" };
-    }
-    const value = decode(observed.bytes);
-    unavailableFiles.delete(path);
-    return { kind: "ok", value };
-  } catch (error) {
-    if (!observed || onInvalid === "keep") return unavailable(path, error);
-    try {
-      const replacement = empty?.();
-      const reason = error instanceof SyntaxError ? "Invalid JSON" : message(error);
-      repairState(path, observed, reason, replacement?.bytes);
-      unavailableFiles.delete(path);
-      return replacement ? { kind: "ok", value: replacement.value } : { kind: "missing" };
-    } catch (failure) {
-      return unavailable(path, failure);
-    }
-  }
+  return decodeState(path, bytes, decode, onInvalid);
 }
 
-/** Explicit removal of an optional state value. */
-export const removeState = (path: StatePath): void => {
-  checkStateWrite(path);
-  removeFile(path);
-};
+async function readStateAsync<T>(
+  path: StatePath,
+  decode: (bytes: Buffer) => T,
+  onInvalid: "discard" | "keep" = "discard",
+): Promise<StateRead<T>> {
+  let bytes: Buffer | null;
+  for (let attempt = 0; ; attempt++)
+    try {
+      bytes = await readFile(path);
+      break;
+    } catch (error) {
+      if (errno(error) === "ENOENT") return { kind: "missing" };
+      if (attempt >= 3 || !TRANSIENT.has(errno(error))) return unavailable(path, error);
+      await new Promise((resolve) => setTimeout(resolve, 25 * 2 ** attempt));
+    }
+  return decodeState(path, bytes, decode, onInvalid);
+}
 
 function decodeStored<T>(file: StoredFile<T, At>, bytes: Buffer) {
   const text = bytes.toString("utf8").replace(/^\uFEFF/, "");
@@ -291,29 +253,25 @@ function decodeStored<T>(file: StoredFile<T, At>, bytes: Buffer) {
   return { kind: "ok", value: parsed.data, sha256: sha256Hex(bytes) } as const;
 }
 
+function decodeLines<T>(log: StoredLog<T>, bytes: Buffer): T[] {
+  const values: T[] = [];
+  for (const line of bytes.toString("utf8").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      values.push(log.schema.parse(JSON.parse(line)));
+    } catch {
+      // An invalid line does not invalidate its neighbors.
+    }
+  }
+  return values;
+}
+
 function readStoredLines<T>(log: StoredLog<T>) {
-  const read = readState(
-    log.path,
-    (bytes) => {
-      const values: T[] = [];
-      let dropped = 0;
-      for (const line of bytes.toString("utf8").split("\n")) {
-        if (!line.trim()) continue;
-        try {
-          values.push(log.schema.parse(JSON.parse(line)));
-        } catch {
-          dropped++;
-        }
-      }
-      if (dropped && !values.length) throw Error("No current-format log rows");
-      return values;
-    },
-    () => ({
-      bytes: "",
-      value: [],
-    }),
-  );
-  // Keep the original framing of a partially readable append log. Its good rows are authoritative.
+  const read = readState(log.path, (bytes) => {
+    const values = decodeLines(log, bytes);
+    if (!values.length && bytes.toString("utf8").trim()) throw Error("No current-format log rows");
+    return values;
+  });
   return read.kind === "ok" ? { kind: "ok" as const, values: read.value } : read;
 }
 
@@ -345,7 +303,7 @@ function appendStoredLine(path: string, line: string): void {
  */
 /**
  * The file a key names, proven by its own hash. One whose name does not match its bytes is skipped
- * and is removed from machine state. In a home it stays because another person can be writing it.
+ * in either kind of folder.
  */
 function readDerived<P extends HomePath | StatePath>(
   store: DerivedStore<P>,
@@ -388,15 +346,16 @@ function writeDerived<P extends HomePath | StatePath>(
   bytes: Uint8Array | string,
 ): P {
   const path = store.path(derivedName(key, bytes));
-  const made = writeHomeFile(path, bytes, { expectSha256: null, blobRoot: store.blobRoot });
-  if (!made.ok && made.actualSha256 && made.actualSha256 !== sha256Hex(bytes)) {
-    if (store.machineState) {
-      const target = mintStatePath(path);
-      checkStateWrite(target);
-      writeAtomic(path, bytes, () => checkStateWrite(target));
-    } else
-      writeHomeFile(path, bytes, { expectSha256: made.actualSha256, blobRoot: store.blobRoot });
+  const expected = sha256Hex(bytes);
+  if (store.machineState) {
+    changeState(mintStatePath(path), (current) =>
+      current && sha256Hex(current) === expected ? undefined : bytes,
+    );
+    return path;
   }
+  const made = writeHomeFile(path, bytes, { expectSha256: null, blobRoot: store.blobRoot });
+  if (!made.ok && made.actualSha256 && made.actualSha256 !== expected)
+    writeHomeFile(path, bytes, { expectSha256: made.actualSha256, blobRoot: store.blobRoot });
   return path;
 }
 
@@ -411,18 +370,7 @@ export function read<T>(
   StoredFile.assert(file);
   const decode = (bytes: Buffer) => decodeStored(file, bytes);
   if (file.kind.at === "state") {
-    const { empty } = file.kind;
-    const result = readState(
-      mintStatePath(file.path),
-      decode,
-      empty &&
-        (() => {
-          const value = empty();
-          const bytes = JSON.stringify(value);
-          return { bytes, value: { kind: "ok" as const, value, sha256: sha256Hex(bytes) } };
-        }),
-      file.kind.onInvalid,
-    );
+    const result = readState(file.path as StatePath, decode, file.kind.onInvalid);
     return result.kind === "ok" ? result.value : result;
   }
   try {
@@ -431,6 +379,17 @@ export function read<T>(
   } catch (error) {
     return { kind: "kept", reason: message(error) };
   }
+}
+
+/** Read small state files without blocking the host while a file is held. */
+export async function readAsync<T>(file: StoredFile<T, "state">) {
+  StoredFile.assert(file, ["state"]);
+  const result = await readStateAsync(
+    file.path,
+    (bytes) => decodeStored(file, bytes),
+    file.kind.onInvalid,
+  );
+  return result.kind === "ok" ? result.value : result;
 }
 
 /** The one way to write into a home: a compare-and-swap on the hash the writer read (`null`: the file must not exist). */
@@ -443,40 +402,101 @@ export function writeHome<T>(
   return writeHomeFile(file.path, bytes, { expectSha256, blobRoot: file.machine.blobs });
 }
 
-/** Write machine state atomically. */
-export function writeState<T>(file: StoredFile<T, "state">, bytes: Uint8Array | string): void {
-  StoredFile.assert(file, ["state"]);
-  checkStateWrite(file.path);
-  writeAtomic(file.path, bytes, () => checkStateWrite(file.path));
-}
+const updating = new Set<StatePath>();
 
-function checkStateWrite(path: StatePath) {
-  const blocked = unavailableFiles.get(path);
-  if (blocked) throw blocked;
+/** The synchronous read, change and rename run without yielding inside the host. */
+function changeState(
+  path: StatePath,
+  change: (bytes: Buffer | null) => Uint8Array | string | undefined,
+) {
+  if (updating.has(path)) throw Error("Nested state update at " + path);
+  updating.add(path);
   try {
-    // Opening the existing file also catches sharing and ACL failures missed by a replacement.
-    const fd = openSync(path, "r");
-    closeSync(fd);
-  } catch (error) {
-    if (errno(error) !== "ENOENT") throw new StateUnavailable(path, error);
+    let bytes: Buffer | null;
+    try {
+      bytes = readOrNull(path);
+    } catch (error) {
+      throw new StateUnavailable(path, error);
+    }
+    const next = change(bytes);
+    if (next !== undefined) writeAtomic(path, next);
+  } finally {
+    updating.delete(path);
   }
 }
 
-/** Live run evidence keeps the prior output on a successful overwrite. */
+/** Apply the change to a fresh read. Returning the same value avoids an unnecessary write. */
+export function updateState<T>(
+  file: StoredFile<T, "state">,
+  change: (value: T | undefined) => T | undefined,
+): T | undefined;
+export function updateState<T, Output>(
+  file: StoredFile<T, "state">,
+  change: (value: T | undefined) => Output,
+  encode: (value: Output) => Uint8Array | string,
+): Output;
+export function updateState<T, Output>(
+  file: StoredFile<T, "state">,
+  change: (value: T | undefined) => Output,
+  encode: (value: Output) => Uint8Array | string = JSON.stringify,
+): Output {
+  StoredFile.assert(file, ["state"]);
+  let next!: Output;
+  changeState(file.path, (bytes) => {
+    const read = decodeState(
+      file.path,
+      bytes,
+      (raw) => decodeStored<T>(file, raw).value,
+      file.kind.onInvalid,
+    );
+    const value = stateValue(read);
+    const current = read.kind === "missing" ? file.kind.empty?.() : value;
+    next = change(current);
+    return next === undefined || (read.kind === "ok" && Object.is(next, current))
+      ? undefined
+      : encode(next);
+  });
+  return next;
+}
+
+/** Publish machine evidence under its content address. Valid distinct evidence is a conflict. */
+export function publishStateArtifact(file: StoredFile<unknown, "state">, bytes: Buffer): void {
+  StoredFile.assert(file, ["state"]);
+  const hash = sha256Hex(bytes);
+  const exactAddress = basename(file.path).startsWith(hash + ".");
+  changeState(file.path, (prior) => {
+    if (!prior) return bytes;
+    if (prior.equals(bytes)) return;
+    const decoded = decodeState(file.path, prior, (raw) => {
+      if (exactAddress) {
+        if (sha256Hex(raw) !== hash) throw Error("Artifact hash does not match its address");
+        return true;
+      }
+      return decodeStored(file, raw);
+    });
+    if (stateValue(decoded))
+      throw Error("ContentAddressCorruption: artifact differs at " + file.path);
+    return bytes;
+  });
+}
+
+/** Live run evidence keeps the prior valid output on a successful overwrite. */
 export function writeRunOutput<T>(file: StoredFile<T, "state">, bytes: Uint8Array | string): void {
   StoredFile.assert(file, ["state"]);
-  checkStateWrite(file.path);
-  const prior = readOrNull(file.path);
-  const result = writeHomeFile(file.path, bytes, {
-    expectSha256: prior === null ? null : sha256Hex(prior),
-    blobRoot: file.machine.blobs,
+  changeState(file.path, (prior) => {
+    const read = decodeState(
+      file.path,
+      prior,
+      (raw) => decodeStored(file, raw),
+      file.kind.onInvalid,
+    );
+    if (stateValue(read) && prior) restBlob(file.machine.blobs, sha256Hex(prior), prior);
+    return bytes;
   });
-  if (!result.ok) throw Error(`Run output changed before replacement at ${file.path}`);
 }
 
 export const readLines = readStoredLines;
 export const appendStateLine = (path: StatePath, line: string): void => {
-  checkStateWrite(path);
   appendStoredLine(path, line);
 };
 export const appendLine = <T>(log: StoredLog<T>, value: T): void =>
@@ -484,7 +504,7 @@ export const appendLine = <T>(log: StoredLog<T>, value: T): void =>
 
 const removeFile = (path: string) => rmSync(path, { force: true });
 
-/** Callers serialize batches. Replace the bounded diagnostic tail atomically. */
+/** The structured diagnostic timeline retains a bounded tail by design. */
 export async function appendLinesBounded<T>(
   log: StoredLog<T>,
   values: readonly T[],
@@ -492,20 +512,19 @@ export async function appendLinesBounded<T>(
 ): Promise<void> {
   if (!Number.isSafeInteger(maxLines) || maxLines < 1)
     throw Error("Log line limit must be positive");
-  const prior = readStoredLines(log);
-  if (prior.kind === "unavailable") throw prior.error;
-  const lines = [...(prior.kind === "ok" ? prior.values : []), ...values]
-    .slice(-maxLines)
-    .map((value) => JSON.stringify(value));
-  await mkdir(dirname(log.path), { recursive: true });
-  const temporary = `${log.path}.${randomUUID()}.tmp`;
+  if (updating.has(log.path)) throw Error("Nested state update at " + log.path);
+  updating.add(log.path);
+  const temporary = log.path + "." + randomUUID() + ".tmp";
   try {
-    await writeFile(temporary, `${lines.join("\n")}\n`);
-    checkStateWrite(log.path);
+    const prior =
+      stateValue(await readStateAsync(log.path, (bytes) => decodeLines(log, bytes))) ?? [];
+    const lines = [...prior, ...values].slice(-maxLines).map((value) => JSON.stringify(value));
+    await mkdir(dirname(log.path), { recursive: true });
+    await writeFile(temporary, lines.join("\n") + "\n", { flag: "wx" });
     await rename(temporary, log.path);
-  } catch (error) {
+  } finally {
+    updating.delete(log.path);
     await rm(temporary, { force: true });
-    throw error;
   }
 }
 /** The file a key names in a derived folder, proven by its own hash; see `readDerived`. */
@@ -522,13 +541,6 @@ export const writeDerivedIn = <P extends HomePath | StatePath>(
   path: writeDerived(derivedStoreOf(dir), key, bytes),
   bytes: Buffer.from(bytes),
 });
-export const refuseDerived = (dir: DerivedDir, file: DerivedFile, reason: string): void => {
-  if (!derivedStoreOf(dir).machineState) return;
-  readState(mintStatePath(file.path), (bytes) => {
-    if (bytes.equals(file.bytes)) throw Error(reason);
-  });
-};
-
 /** Rest bytes in this machine's blob store, proven by reading them back. The one blob writer. */
 export const rest = (
   machine: StateRoot,
@@ -547,13 +559,17 @@ export const rested = (
   | { kind: "corrupt" }
   | Extract<StateRead<never>, { kind: "unavailable" }> => {
   if (!/^[0-9a-f]{64}$/.test(sha256)) return { kind: "corrupt" };
-  const read = readState<{ kind: "ok"; bytes: Buffer } | { kind: "corrupt" }>(
+  let rejected = false;
+  const read = readState<{ kind: "ok"; bytes: Buffer }>(
     mintStatePath(join(machine.blobs, "sha256", sha256)),
     (bytes) => {
-      if (sha256Hex(bytes) !== sha256) throw Error("Blob hash does not match its address");
+      if (sha256Hex(bytes) !== sha256) {
+        rejected = true;
+        throw Error("Blob hash does not match its address");
+      }
       return { kind: "ok", bytes };
     },
-    () => ({ value: { kind: "corrupt" } }),
   );
+  if (rejected) return { kind: "corrupt" };
   return read.kind === "ok" ? read.value : read;
 };

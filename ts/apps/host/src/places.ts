@@ -1,5 +1,13 @@
 import { documentLineageEventSchema, placesFileSchema } from "@pe/agent-contracts";
-import { read, stateKind, writeState, type StateRoot } from "@pe/host-contracts/kinds";
+import { isDeepStrictEqual } from "node:util";
+import {
+  read,
+  stateValue,
+  StateUnavailable,
+  stateKind,
+  updateState,
+  type StateRoot,
+} from "@pe/host-contracts/kinds";
 import { z } from "zod";
 import { createShellState } from "./shell-state.ts";
 import type { AdmittedRoutes } from "@pe/agent-contracts";
@@ -39,35 +47,37 @@ const incarnationKind = stateKind({
 
 export function openShellState(root: StateRoot, admittedRoutes?: AdmittedRoutes) {
   const file = placesKind.in(root);
-  const saved = read(file);
   const stamp = incarnationKind.in(root);
-  const previous = read(stamp);
-  const incarnation = Math.max(Date.now(), previous.kind === "ok" ? previous.value + 1 : 1);
+  let incarnation = Date.now();
   try {
-    if (previous.kind !== "unavailable") writeState(stamp, JSON.stringify(incarnation));
+    updateState(stamp, (previous) => (incarnation = Math.max(incarnation, (previous ?? 0) + 1)));
   } catch {
     // The in-memory clock still gives this boot an incarnation during a filesystem failure.
   }
-  const { places, format: _format, ...state } = saved.kind === "ok" ? saved.value : emptyPlaces();
+  const unpack = ({ places, format: _format, ...state } = emptyPlaces()) => ({
+    ...state,
+    places: { places },
+  });
   return createShellState({
     incarnation,
     admittedRoutes,
-    initial: { ...state, places: { places } },
-    persist: (state) => {
-      if (saved.kind === "unavailable") throw saved.error;
-      writeState(
-        file,
-        JSON.stringify({
-          format: PLACES_FORMAT,
+    initial: unpack(),
+    load: () => unpack(stateValue(read(file))),
+    persist: (state, previous) => {
+      updateState(file, (stored) => {
+        if (!isDeepStrictEqual(unpack(stored), previous))
+          throw new StateUnavailable(file.path, Error("Saved tabs changed since the last reading"));
+        return {
+          format: PLACES_FORMAT as typeof PLACES_FORMAT,
           ...state.places,
           delivered: state.delivered,
           seen: state.seen,
           selected: state.selected,
           lineage: state.lineage,
-          lineageThrough: state.lineageThrough,
-          saveAs: state.saveAs,
-        }),
-      );
+          lineageThrough: state.lineageThrough ?? {},
+          saveAs: [...(state.saveAs ?? [])],
+        };
+      });
     },
   });
 }

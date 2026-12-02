@@ -152,11 +152,12 @@ export class KeptCaptures<T extends Kept> {
         throw error;
       },
     );
-    return Promise.all(
-      files
-        .filter((name) => /^[a-f0-9]{64}\.json$/.test(name))
-        .map((name) => this.saved(name.slice(0, -5))),
-    );
+    return files.flatMap((name) => {
+      if (!/^[a-f0-9]{64}\.json$/.test(name)) return [];
+      const stored = readStoredFile(this.files.in(this.storage, name.slice(0, -5)));
+      if (stored.kind === "unavailable") throw stored.error;
+      return stored.kind === "ok" ? [stored.value] : [];
+    });
   }
   /** Keep this exact value; the acquiring read owns its scope and freshness fence. */
   private async keep(value: Omit<T, "id">): Promise<T> {
