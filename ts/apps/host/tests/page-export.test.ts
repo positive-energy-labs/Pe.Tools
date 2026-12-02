@@ -1,3 +1,4 @@
+import { readCredential, releaseCredential } from "@pe/host-contracts/credential-read";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { createHash } from "node:crypto";
@@ -8,6 +9,7 @@ import { runInNewContext } from "node:vm";
 import { afterEach, expect, it } from "vite-plus/test";
 import { exportPage } from "../src/page-export.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
+import { asCaller, human } from "./callers.ts";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -250,3 +252,40 @@ it.each(["async", "defer"])(
     ).rejects.toThrow(/unsupported.*(?:async|defer)/i);
   },
 );
+
+it("masks a registered Page event credential in both the download and saved bytes", async () => {
+  const { root } = await fixture("<html><head></head></html>");
+  const state = await mkdtemp(join(tmpdir(), "pe-export-state-"));
+  roots.push(state);
+  const handle = asCaller(
+    human,
+    createPagesHandler(root, undefined, undefined, undefined, stateFixture(join(state, "Pages"))),
+  );
+  const key = "page-fixture-private-secret";
+  readCredential("fixture:page-export", () => key);
+  try {
+    const event = await handle(
+      new Request("http://host/pages/page/events", {
+        method: "POST",
+        body: JSON.stringify({ value: key }),
+      }),
+    );
+    expect(event.status).toBe(201);
+    const response = await handle(
+      new Request("http://host/pages/page/export", {
+        method: "POST",
+        body: JSON.stringify({}),
+      }),
+    );
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    const hash = response.headers.get("x-pe-export-sha256")!;
+    expect(html).not.toContain(key);
+    expect(html).toContain('"value":"[redacted]"');
+    expect(await readFile(join(state, "Pages", "page", "exports", `${hash}.html`), "utf8")).toBe(
+      html,
+    );
+  } finally {
+    releaseCredential("fixture:page-export");
+  }
+});

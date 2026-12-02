@@ -1,7 +1,7 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import type { LookupAddress } from "node:dns";
-import { createServer, request, type IncomingHttpHeaders, type IncomingMessage } from "node:http";
+import { createServer, request, type IncomingHttpHeaders } from "node:http";
 import { BlockList, connect, isIP, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
 import {
@@ -72,16 +72,19 @@ export async function openBrowserProxy(
   dial: (address: Address) => Socket = connect,
   decideRoute: BrowserRoutePolicy = windowsBrowserRoutes,
 ) {
-  const password = randomBytes(32).toString("base64url");
-  const credential = Buffer.from("Basic " + Buffer.from("pea:" + password).toString("base64"));
+  const slot = `browser-proxy:${randomUUID()}`;
+  const password = readCredential(slot, () => randomBytes(32).toString("base64url"));
+  const credential = Buffer.from(
+    "Basic " + Buffer.from("pea:" + reveal(password)).toString("base64"),
+  );
   const sockets = new Set<Socket>();
   const outbound = new Map<Socket, Address>();
   let unwatch: (() => void) | undefined;
   let lastRefusal: string | undefined;
   let authenticated = false;
   let closing = false;
-  const admits = (incoming: IncomingMessage) => {
-    const auth = Buffer.from(incoming.headers["proxy-authorization"] ?? "");
+  const admits = (provided: string) => {
+    const auth = Buffer.from(provided);
     return auth.length === credential.length && timingSafeEqual(auth, credential);
   };
   const connectDestination = async (url: URL, alive: () => boolean) => {
@@ -169,7 +172,7 @@ export async function openBrowserProxy(
     socket.on("error", () => socket.destroy());
   };
   const server = createServer(async (incoming, reply) => {
-    if (!admits(incoming)) {
+    if (!admits(incoming.headers["proxy-authorization"] ?? "")) {
       reply.writeHead(407, { "proxy-authenticate": challenge, connection: "close" }).end();
       return;
     }
@@ -218,7 +221,7 @@ export async function openBrowserProxy(
   server.on("connection", capture);
   server.on("upgrade", (_incoming, socket) => socket.destroy());
   server.on("connect", async (incoming, client, head) => {
-    if (!admits(incoming)) {
+    if (!admits(incoming.headers["proxy-authorization"] ?? "")) {
       client.end(
         `HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: ${challenge}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
       );
@@ -270,6 +273,7 @@ export async function openBrowserProxy(
       return value;
     },
     close: () => {
+      releaseCredential(slot, password);
       closing = true;
       unwatch?.();
       unwatch = undefined;
@@ -280,3 +284,4 @@ export async function openBrowserProxy(
 }
 
 export type BrowserProxy = Awaited<ReturnType<typeof openBrowserProxy>>;
+import { readCredential, releaseCredential, reveal } from "@pe/host-contracts/credential-read";

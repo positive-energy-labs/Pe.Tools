@@ -29,9 +29,6 @@ export {
 type AnyRouter = ReturnType<typeof useRouter>;
 
 export const historyOf = (router: AnyRouter): AddressHistory => router.history;
-export function traverseAddress(router: AnyRouter, direction: "back" | "forward") {
-  router.history[direction]();
-}
 
 export function replaceAddress(visit: Visit, history: AddressHistory, href: string, state: object) {
   requestAddress(history, visit, () => (history as AnyRouter["history"]).replace(href, state));

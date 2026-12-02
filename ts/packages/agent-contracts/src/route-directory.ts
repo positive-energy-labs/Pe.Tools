@@ -93,8 +93,6 @@ export interface SurfaceShell {
   field: "global" | "page";
   /** Settings door: the quick popover, or the Settings route. Either way Settings must be in `routes`. */
   settings: "quick" | "route";
-  /** Back and Forward: the browser's own, or drawn in the bar. */
-  history: "browser" | "window";
 }
 
 const fullShell = {
@@ -107,10 +105,9 @@ const fullShell = {
 } as const;
 
 export const SURFACE_SHELLS: Readonly<Record<AppSurface, SurfaceShell>> = {
-  web: { ...fullShell, declared: "web", history: "browser" },
-  pwa: { ...fullShell, declared: "pwa", history: "window" },
-  // The pane is a native window with no browser history, so it mounts as the web app does and draws Back/Forward.
-  "revit-pane": { ...fullShell, declared: "web", history: "window" },
+  web: { ...fullShell, declared: "web" },
+  pwa: { ...fullShell, declared: "pwa" },
+  "revit-pane": { ...fullShell, declared: "web" },
   // The strip draws one Page per tier panel and no app bar; every route opens outside it.
   "revit-strip": {
     mount: "compact",
@@ -120,7 +117,6 @@ export const SURFACE_SHELLS: Readonly<Record<AppSurface, SurfaceShell>> = {
     icons: [],
     field: "page",
     settings: "route",
-    history: "window",
   },
   tray: {
     mount: "compact",
@@ -133,7 +129,6 @@ export const SURFACE_SHELLS: Readonly<Record<AppSurface, SurfaceShell>> = {
     ],
     field: "page",
     settings: "route",
-    history: "window",
   },
 };
 

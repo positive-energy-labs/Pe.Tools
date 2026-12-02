@@ -1,3 +1,4 @@
+import { readCredential, releaseCredential } from "@pe/host-contracts/credential-read";
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { deviceSessionSchema, type DeviceTransport, type Pairing } from "@pe/host-contracts/pe-api";
@@ -55,6 +56,27 @@ export function createDevices(
       throw denied("device.revoked", "This device session was revoked or expired.");
     return session;
   };
+  const pendingSlot = `pairing:${defaults.environmentId}`;
+  let pairingExpiry: ReturnType<typeof setTimeout> | undefined;
+  const endPairing = () => {
+    pending = undefined;
+    clearTimeout(pairingExpiry);
+    releaseCredential(pendingSlot);
+  };
+  const deviceExpiries = new Map<string, ReturnType<typeof setTimeout>>();
+  const endDevice = (id: string) => {
+    clearTimeout(deviceExpiries.get(id));
+    deviceExpiries.delete(id);
+    releaseCredential(`device:${id}`);
+  };
+  const expireDevice = (id: string, expiry: number) => {
+    const delay = expiry - now();
+    if (delay <= 0) return endDevice(id);
+    deviceExpiries.set(
+      id,
+      setTimeout(() => expireDevice(id, expiry), Math.min(delay, 2 ** 31 - 1)).unref(),
+    );
+  };
   const publicSession = ({ digest: _secret, ...session }: State["sessions"][number]) => session;
   return {
     active,
@@ -73,6 +95,9 @@ export function createDevices(
         audience,
         expiresAt: new Date(now() + 2 * 60_000).toISOString(),
       };
+      endPairing();
+      readCredential(pendingSlot, () => code);
+      pairingExpiry = setTimeout(endPairing, 2 * 60_000).unref();
       pending = { ...pairing, code: "", digest: digest(code), attempts: 0 };
       return pairing;
     },
@@ -84,6 +109,7 @@ export function createDevices(
         throw denied("device.pairing", "Too many attempts. Ask the host for a new pairing code.");
       if (pending.digest !== digest(code.trim().toUpperCase().replace(/[\s-]/g, ""))) {
         pending.attempts++;
+        if (pending.attempts >= 5) releaseCredential(pendingSlot);
         throw denied(
           "device.pairing",
           pending.attempts >= 5
@@ -91,7 +117,7 @@ export function createDevices(
             : "Pairing code is incorrect.",
         );
       }
-      const token = randomBytes(32).toString("base64url");
+      const raw = randomBytes(32).toString("base64url");
       const session = deviceSessionSchema.parse({
         id: randomUUID(),
         label,
@@ -106,9 +132,15 @@ export function createDevices(
       const saved = save((state) => {
         if (pending?.environmentId !== state.environmentId)
           throw denied("device.pairing", "The host changed. Ask for a new pairing code.");
-        return { ...state, sessions: [...state.sessions, { ...session, digest: digest(token) }] };
+        return {
+          ...state,
+          sessions: [...state.sessions, { ...session, digest: digest(raw) }],
+        };
       });
-      pending = undefined;
+      endPairing();
+      const slot = `device:${session.id}`;
+      const token = readCredential(slot, () => raw);
+      expireDevice(session.id, Date.parse(session.expiresAt));
       return { environmentId: saved.environmentId, session, token };
     },
     authenticate(token: string, transport: DeviceTransport, login?: string) {
@@ -144,6 +176,7 @@ export function createDevices(
           row.id === id ? { ...row, revokedAt: new Date(now()).toISOString() } : row,
         ),
       }));
+      endDevice(id);
     },
   };
 }

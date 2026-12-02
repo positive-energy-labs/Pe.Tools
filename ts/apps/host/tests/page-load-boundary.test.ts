@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
@@ -5,11 +6,13 @@ import { HOST_RUNTIME_SERVICE_QUERY } from "@pe/host-contracts/contracts";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import {
   mintBrowserContext,
-  mintPageLoad,
+  mintPageLoad as registeredMintPageLoad,
   OPAQUE_ORIGIN,
   PAGE_LOAD_HEADER,
   PAGE_LOAD_QUERY,
 } from "../src/control.ts";
+const mintPageLoad = (...args: Parameters<typeof registeredMintPageLoad>) =>
+  reveal(registeredMintPageLoad(...args));
 import { hostOwnership } from "../src/host-ownership.ts";
 import { readRequestIdentity } from "../src/request-identity.ts";
 import { serviceHeaders } from "./callers.ts";

@@ -6,6 +6,7 @@ const sendSchema = z.strictObject({
   service: z.literal("LlamaCloud"),
   file: z.string(),
   pages: z.string(),
+  payer: z.enum(["personal-key", "firm-key", "unknown"]).default("unknown"),
   at: z.iso.datetime(),
 });
 export type OutwardSend = z.infer<typeof sendSchema>;
@@ -21,12 +22,9 @@ export function readOutwardSends(machine: StateRoot): OutwardSend[] {
   return read.kind === "ok" ? read.values : [];
 }
 
-export function recordOutwardSend(machine: StateRoot, send: Omit<OutwardSend, "at">): void {
-  try {
-    const file = outwardSendsKind.in(machine);
-    if (readOutwardSends(machine).some(({ id }) => id === send.id)) return;
-    appendLine(file, { ...send, at: new Date().toISOString() });
-  } catch (error) {
-    console.warn("Could not record outward send", error);
-  }
+export function recordOutwardSend(
+  machine: StateRoot,
+  send: Omit<OutwardSend, "at" | "payer"> & { payer: Exclude<OutwardSend["payer"], "unknown"> },
+): void {
+  appendLine(outwardSendsKind.in(machine), { ...send, at: new Date().toISOString() });
 }

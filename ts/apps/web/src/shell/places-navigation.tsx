@@ -71,11 +71,7 @@ import { useKernel, useKernelRouteTarget } from "./kernel-scope";
 import { appAtomRegistry } from "./owner";
 import { withView, type AdmittedAddressPort, type FieldPatch } from "./typed-address";
 import { registeredPlace } from "./places";
-import {
-  repairAddress,
-  repairClosedPlace,
-  watchPlaceHistory,
-} from "@pe/web-kernel/shell/browser-address";
+import { repairAddress } from "@pe/web-kernel/shell/browser-address";
 
 const threadIds = z.object({ directory: z.array(z.object({ id: z.string() })) });
 /** The host's Save As journal: a patch names how many of its entries the window had seen. */
@@ -313,7 +309,6 @@ function useNavigationInput() {
   };
   const traversal = useRef<{ entry: string; action: "back" | "forward" } | null>(null);
   const historyVisit = useRef<{ entry: string; visit: Visit } | null>(null);
-  const closingVisit = useRef(false);
   useLayoutEffect(() => {
     const claim = () => {
       historyVisit.current = {
@@ -521,13 +516,10 @@ function useNavigationInput() {
     const route = tabRouteAt(at.pathname);
     const direction = traversal.current?.entry === key ? traversal.current.action : null;
     const source = direction
-      ? closingVisit.current
-        ? "close"
-        : "history"
+      ? "history"
       : !firstEntry && at.state.pePlaceSource === "link"
         ? "link"
         : "address";
-    closingVisit.current = false;
     const query = rawQuery(router);
     const id = query.get("place");
     const live = id ? rowOf(id) : null;
@@ -553,7 +545,7 @@ function useNavigationInput() {
       });
     }
     // A native ribbon open can reach this pane ahead of the host stream that owns its row.
-    if (id && surface === "revit-pane" && !direction) {
+    if (id && surface === "revit-pane" && route !== "page" && !direction) {
       show({ kind: "opening" });
       void waitForPlaces(() => rowOf(id) !== null)
         .then(() => {
@@ -570,7 +562,7 @@ function useNavigationInput() {
     if (id) {
       show({ kind: "none" });
       receipt(source, route, direction ?? "replace", null, "missing");
-      repairPlace(id, "recover");
+      repairPlace(id, source);
       return;
     }
     if (!route) {
@@ -630,26 +622,6 @@ function useNavigationInput() {
     );
     return () => clearTimeout(timer);
   }, [entryKey, ready, route, addressed]);
-
-  useLayoutEffect(
-    () =>
-      watchPlaceHistory(historyOf(router), {
-        available: (id) => {
-          const latest = frame.read(frame.view());
-          return latest?.ready ? latest.places.some((tab) => tab.id === id) : undefined;
-        },
-        skipped: (href, direction) =>
-          receipt(
-            "history",
-            tabRouteAt(new URL(href, browserAddress().href).pathname),
-            direction,
-            null,
-            "missing",
-          ),
-        exhausted: (id) => repairPlace(id, "replace", true),
-      }),
-    [router, frame],
-  );
 
   // This render's view: an entry not yet taken shows its live `?place=` already.
   const pending = entered.current !== keyOf(location);
@@ -774,39 +746,28 @@ function useNavigationInput() {
     if (!ready || up.kind !== "place" || addressed !== up.id || addressedRow) return;
     // A close in this window or another removes the same host row.
     shown.current = { kind: "none" };
-    repairPlace(up.id, "back", true);
+    repairPlace(up.id, "close");
   }, [ready, addressed, addressedRow, tabs]);
 
-  function repairPlace(id: string, direction: "back" | "recover" | "replace", close = false) {
-    repairClosedPlace(
-      historyOf(router),
-      id,
-      direction,
-      (at) => {
-        const missing = () => !rowOf(id);
-        if (!missing()) return;
-        const keep = carryWindow(new URLSearchParams(at.search));
-        const row = close ? stream().rows.at(-1) : undefined;
-        const { pathname, query } = row
-          ? addressOf(row, keep)
-          : { pathname: String(routeAddress("chat").path), query: keep };
-        return {
-          href: addressHref(pathname, query),
-          state: { ...at.state, pePlaceSource: "internal" },
-          ignoreBlocker: close,
-          current: missing,
-          applied: () => {
-            closingVisit.current = false;
-            if (close) receipt("close", row?.route ?? "chat", "replace", row?.id ?? null);
-          },
-        };
-      },
-      close
-        ? () => {
-            closingVisit.current = true;
-          }
-        : undefined,
-    );
+  function repairPlace(id: string, source: Source) {
+    // The app never traverses history. Replace a closed Page entry in place.
+    repairAddress(historyOf(router), (at) => {
+      const query = new URLSearchParams(at.search);
+      const missing = () => !rowOf(id);
+      if (query.get("place") !== id || !missing()) return;
+      const keep = carryWindow(query);
+      const row = stream().rows.at(-1);
+      const fallback = row
+        ? addressOf(row, keep)
+        : { pathname: String(routeAddress("chat").path), query: keep };
+      return {
+        href: addressHref(fallback.pathname, fallback.query),
+        state: { ...at.state, pePlaceSource: "internal" },
+        ignoreBlocker: true,
+        current: missing,
+        applied: () => receipt(source, row?.route ?? "chat", "replace", row?.id ?? null),
+      };
+    });
   }
 
   const showPlace = async (visit: Visit, id: string, revision: Basis, current: () => boolean) => {

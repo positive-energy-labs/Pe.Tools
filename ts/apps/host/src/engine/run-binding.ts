@@ -1,3 +1,9 @@
+import {
+  readCredential,
+  releaseCredential,
+  reveal,
+  type Secret,
+} from "@pe/host-contracts/credential-read";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { RunRef } from "@pe/agent-contracts";
 import type { RunPhase } from "@pe/agent-contracts/pea-session";
@@ -10,6 +16,7 @@ import {
   T3ContextRefused,
 } from "../control.ts";
 import { RunRegistry } from "../run-registry.ts";
+import { engineDiagnostics } from "./diagnostic.ts";
 
 type CodexTurn = { readonly thread: string; readonly turn: string };
 export type RunBindingEvent =
@@ -59,15 +66,15 @@ const refused = (code: T3ContextRefused["code"], detail: string) =>
 /** Run the feed and context exchange for as long as the sidecar owns this scope. */
 export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
   feed: RunBindingFeed,
-  exchangeSecret: string,
+  exchangeSecret: Secret,
   startupNotice: (thread: string) => Effect.Effect<void> = (thread) =>
-    Effect.logWarning("Claude did not connect to Pea within 15 seconds", { thread }),
+    engineDiagnostics.claudeStartupNotice(thread).warning,
 ) {
   const registry = yield* RunRegistry;
   const startupChecks = yield* FiberSet.make();
   const startCheck = yield* FiberSet.runtime(startupChecks)();
   const startup = new Map<string, "pending" | "connected" | "noticed">();
-  const secret = Buffer.from(exchangeSecret);
+  const secret = Buffer.from(reveal(exchangeSecret));
   const claudeThreadCredential = (thread: string) =>
     createHmac("sha256", secret)
       .update(JSON.stringify(["claude", thread]))
@@ -81,7 +88,7 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
   const codexChildren = new Map<string, RunRef | null>();
   const claude = new Map<string, RunRef | null>();
   const activeRuns = new Map<string, Map<string, RunRef>>();
-  const contexts = new Map<string, { readonly ref: RunRef; readonly token: string }>();
+  const contexts = new Map<string, { readonly ref: RunRef; readonly token: Secret }>();
   let ended = false;
   let changed = Deferred.makeUnsafe<void>();
   const wake = () => {
@@ -123,6 +130,7 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
     if (event.kind === "thread-deleted") {
       startup.delete(event.thread);
       deleted.add(event.thread);
+      releaseCredential(`t3:claude:${event.thread}`);
       for (const { ref } of contexts.values())
         if (ref.thread === event.thread) closePeRunAuthority(ref);
       return;
@@ -256,7 +264,11 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
     // Claude's process can start before its first run appears and be reused by later turns.
     if (evidence.kind === "claude-startup") {
       startup.set(evidence.thread, "connected");
-      return { context: claudeThreadCredential(evidence.thread) };
+      return {
+        context: readCredential(`t3:claude:${evidence.thread}`, () =>
+          claudeThreadCredential(evidence.thread),
+        ),
+      };
     }
     const matched = yield* awaitRun(evidence).pipe(Effect.timeoutOption("3 seconds"));
     if (Option.isNone(matched))
@@ -298,6 +310,7 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
     ({ unbind, unsubscribe }) =>
       Effect.sync(() => {
         unbind();
+        for (const thread of startup.keys()) releaseCredential(`t3:claude:${thread}`);
         ended = true;
         wake();
         unsubscribe();

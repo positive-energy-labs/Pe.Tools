@@ -29,7 +29,6 @@ import {
   type OrbitViewport,
 } from "@pe/web-kernel/scene/orbit";
 import type { Bounds } from "@pe/web-kernel/scene/types";
-import { useViewHistory } from "./view-history";
 import type { Bounds2 } from "@pe/web-kernel/lib/affine-frame";
 import type { usePlaneViewport } from "@pe/web-kernel/scene/use-plane-viewport";
 
@@ -67,7 +66,6 @@ export const stageViewport =
 type Common = {
   host: HTMLElement | null;
   clearSelection: () => void;
-  onHistoryStep?: () => void;
 };
 type OrbitStage = Common & {
   kind: "orbit";
@@ -86,7 +84,6 @@ type PlaneStage = Common & {
 
 /** Selection is input to the pivot only. Only these named verbs may move a stage. */
 function useStageBindings(options: OrbitStage | PlaneStage) {
-  const go = useViewHistory(options.onHistoryStep);
   const readProjection = () =>
     (options.kind === "orbit" ? options.orbit.read()?.projection : null) ?? "perspective";
   const projection = useSyncExternalStore(
@@ -204,7 +201,6 @@ function useStageBindings(options: OrbitStage | PlaneStage) {
     goTo: createElement(ScopeGestures, { gestures, host: options.host }) as ReactNode,
     frameOn,
     poseOf,
-    go,
     orbitPivot:
       options.kind === "orbit" && options.selectedBounds ? center(options.selectedBounds) : null,
   };

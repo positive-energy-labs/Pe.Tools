@@ -1,19 +1,25 @@
+import type { Secret } from "@pe/host-contracts/credential-read";
 import type { LaneId } from "@pe/agent-contracts/pea-session";
 import { engineDiagnostics } from "./diagnostic.ts";
-import type { AppliedLanes, LaneRoute } from "./lanes.ts";
+import type { AppliedLanes, LaneRoute, SubscriptionAccount } from "./lanes.ts";
 import { randomUUID } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
 import {
   providerInstallation,
   providerSignIn,
+  type AgentSettingsAct,
   type ProviderAct,
   type ProviderInstallation,
   type ProviderSignIn,
 } from "@pe/agent-contracts/agent-settings";
 import { Cause, Effect, Fiber, Schema, Stream, type Semaphore } from "effect";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { ChildProcessSpawner } from "effect/process";
 import { Rpc } from "effect/rpc";
 import type { connectT3 } from "./rpc.ts";
+import { programCommand } from "./engine-path.ts";
+import type { EngineInstallation } from "./lanes.ts";
+import type { Lane } from "@pe/agent-contracts/pea-session";
+import type { GatewayReading } from "./gateway-models.ts";
 
 const optional = Schema.optionalKey;
 const wireError = Schema.Struct({ message: Schema.optionalKey(Schema.String) });
@@ -125,17 +131,27 @@ export interface ProviderRuntime {
   readonly lanes?: () => AppliedLanes;
   readonly diagnostics?: typeof engineDiagnostics;
   readonly forgetSend?: (lane: LaneId) => void;
-  readonly providerWrites?: Semaphore.Semaphore;
+  readonly providerWrites?: (act: AgentSettingsAct, entry: LaneRoute) => Semaphore.Semaphore;
   readonly nativeClaude?: string;
   readonly nativeCodex?: string;
+  readonly engineInstallation: (name: Lane["engine"]) => EngineInstallation;
+  readonly checkAppliedPrograms?: () => Effect.Effect<void>;
+  readonly subscriptionAccount?: (entry: LaneRoute) => SubscriptionAccount;
   readonly codexSetup?: () => {
-    source: "t3" | "path" | "pe" | undefined;
     installation: ProviderInstallation | undefined;
   };
   readonly inference?: {
+    readonly retryUnavailable?: () => Effect.Effect<void, unknown>;
     readonly gateway: () => Effect.Effect<{ override: string; firm: string }, unknown>;
+    readonly gatewayReading: (address: string) => Effect.Effect<GatewayReading | undefined>;
     readonly setGateway: (value: string) => Effect.Effect<void, unknown>;
-    readonly setKey: (lane: LaneRoute, key?: string) => Effect.Effect<void, unknown>;
+    readonly setKey: (lane: LaneRoute, key?: Secret) => Effect.Effect<void, unknown>;
+    readonly keyFingerprint?: (
+      lane: LaneRoute,
+      environment: unknown,
+    ) => Effect.Effect<string | undefined>;
+    readonly binaryPath?: (name: Lane["engine"]) => Effect.Effect<string | null | undefined>;
+    readonly setBinaryPath?: (name: Lane["engine"], path: string) => Effect.Effect<void, unknown>;
   };
   list(): Effect.Effect<readonly RuntimeProvider[], unknown>;
   installation(id: string): Effect.Effect<ProviderInstallation | undefined, unknown>;
@@ -152,7 +168,8 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
   runtime: ProviderRuntime,
   instanceId: string,
   home: string,
-  binary: () => string,
+  path: string,
+  configuredBinary: () => Effect.Effect<string | undefined, unknown>,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const scope = yield* Effect.scope;
@@ -166,7 +183,11 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
   let state: ProviderSignIn | undefined;
   let login: Fiber.Fiber<void> | undefined;
   const command = (args: readonly string[]) =>
-    ChildProcess.make(binary(), args, { env, stdin: "ignore" });
+    configuredBinary().pipe(
+      Effect.flatMap((binary) => programCommand("codex", binary, args, { ...env, PATH: path })),
+    );
+  const refresh = () =>
+    runtime.act({ kind: "refresh-provider", instanceId }, "codex").pipe(Effect.ignore);
   return {
     ...runtime,
     nativeCodex: instanceId,
@@ -175,12 +196,13 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
       if (act.instanceId !== instanceId) return yield* runtime.act(act, driver);
       if (act.kind === "sign-in") {
         if (login) return yield* new NativeCodexAuthFailed();
+        const launch = yield* command(["login", "--device-auth"]);
         const flowId = randomUUID();
         state = { phase: "starting", flowId, message: "Starting ChatGPT sign-in." };
         let tail = "";
         let exitCode: number | undefined;
         login = yield* Effect.gen(function* () {
-          const child = yield* spawner.spawn(command(["login", "--device-auth"]));
+          const child = yield* spawner.spawn(launch);
           yield* Effect.all(
             [
               child.all.pipe(
@@ -241,6 +263,7 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
             }),
           ),
           Effect.ignore,
+          Effect.tap(refresh),
           Effect.forkIn(scope),
         );
         return;
@@ -254,11 +277,14 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
       if (act.kind === "sign-out") {
         if (
           login ||
-          (yield* spawner.exitCode(command(["logout"])).pipe(Effect.timeout("15 seconds"))) !== 0
+          (yield* command(["logout"]).pipe(
+            Effect.flatMap(spawner.exitCode),
+            Effect.timeout("15 seconds"),
+          )) !== 0
         )
           return yield* new NativeCodexAuthFailed();
         state = undefined;
-        return;
+        return yield* refresh();
       }
       return yield* runtime.act(act, driver);
     }),
@@ -279,7 +305,7 @@ type RpcClient = Pick<
 export function providerRuntime(
   rpc: RpcClient,
   refresh: (instanceId: string) => Effect.Effect<unknown, unknown>,
-): ProviderRuntime {
+): Pick<ProviderRuntime, "act" | "list" | "installation" | "signIn"> {
   return {
     list: () =>
       rpc["server.getConfig"]({}).pipe(

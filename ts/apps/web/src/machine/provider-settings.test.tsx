@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 // Settings → Pea as a view of the lanes reading plus its acts: the picker's list laid open, with
 // what only Settings has in each section's slot.
+import { projectGatewayOrigin } from "@pe/agent-contracts/gateway";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { LaneNeed, laneNeedAct, type Lane } from "@pe/agent-contracts/pea-session";
-import { laneNeed, laneTitle } from "#/host/agent-lanes";
+import { engineName, laneNeed, laneTitle } from "#/host/agent-lanes";
 import { ProviderSettings, actWords } from "./provider-settings";
 import {
   SAMPLE_MACHINES,
@@ -58,14 +59,38 @@ const sample = (machine: SampleMachine) =>
 const heads = () => [...document.querySelectorAll(".dl-row-head")].map((head) => head.textContent);
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
+test("a missing chosen executable can be replaced from Settings", async () => {
+  const lane = sampleLane("codex", "sub", needs("not-installed"));
+  const snapshot = sampleSnapshot([lane]);
+  const { apply } = show([lane], {
+    snapshot: {
+      ...snapshot,
+      providers: snapshot.providers?.map((row) => ({ ...row, binaryPath: "C:/old/codex.exe" })),
+    },
+  });
+  press("Executable path for Codex");
+  const input = screen.getByLabelText("Executable path for Codex");
+  expect((input as HTMLInputElement).value).toBe("C:/old/codex.exe");
+  fireEvent.change(input, { target: { value: "C:/new/codex.exe" } });
+  press("Save executable path");
+  await waitFor(() =>
+    expect(apply).toHaveBeenCalledWith({
+      kind: "field",
+      instanceId: lane.id,
+      path: ["binaryPath"],
+      value: "C:/new/codex.exe",
+    }),
+  );
+});
+
 test("sections are the payers present, ready first; a missing engine is one Install", async () => {
   const { apply } = sample(SAMPLE_MACHINES.coworker);
   expect(heads()).toEqual([
     "Claude · Firm key",
     "Claude · Your subscription",
     "Claude · Your key",
-    "Claude · Your subscription through aperture.firm.example",
-    "Claude · Gateway key through aperture.firm.example",
+    "Claude · Your subscription through https://aperture.firm.example",
+    "Claude · Gateway key through https://aperture.firm.example",
     "Codex",
   ]);
   expect(screen.getByText("Codex is not installed.")).toBeTruthy();
@@ -90,7 +115,7 @@ test("every cause shows its act's button, or only its sentence when the firm mus
       const need = laneNeed(lane)!;
       expect(screen.getByText(need.detail)).toBeTruthy();
       const act = laneNeedAct(why, pays);
-      const name = `${actWords[act]}: ${laneTitle(lane)}`;
+      const name = `${actWords[act]}: ${act === "install" ? engineName(lane) : laneTitle(lane)}`;
       if (need.firm) expect(screen.queryByRole("button", { name })).toBeNull();
       else expect(screen.getByRole("button", { name }).textContent).toBe(actWords[act]);
       cleanup();
@@ -140,9 +165,14 @@ test("each section's controls send the Settings act they always were", async () 
   ];
   const snapshot = sampleSnapshot(lanes);
   const signedIn = snapshot.providers!.map((row) =>
-    row.id === "codex-sub" ? { ...row, canSignOut: true } : row,
+    row.id === "codex-sub"
+      ? { ...row, canSignOut: true }
+      : row.id === "codex-key"
+        ? { ...row, keyFingerprint: "1234567890abcdef" }
+        : row,
   );
   const { apply } = show(lanes, { snapshot: { ...snapshot, providers: signedIn } });
+  expect(screen.getByText("1234567890abcdef").textContent).toBe("1234567890abcdef");
   const sent = async (name: string, body: object) => {
     press(name);
     await waitFor(() => expect(apply).toHaveBeenLastCalledWith(body));
@@ -174,7 +204,7 @@ test("each section's controls send the Settings act they always were", async () 
   await waitFor(() => expect(screen.queryByLabelText("API key for Claude · Your key")).toBeNull());
   press("Replace key: Codex · Your key");
   expect(screen.getByLabelText("API key for Codex · Your key")).toBeTruthy();
-  press("Fix gateway: Claude · Your subscription through aperture.firm.example");
+  press("Fix gateway: Claude · Your subscription through https://aperture.firm.example");
   expect(
     screen.getByText("Agent defaults").closest("[aria-expanded]")?.getAttribute("aria-expanded"),
   ).toBe("true");
@@ -185,7 +215,7 @@ test("Fix gateway opens the gateway address and Save sends it", async () => {
   const { apply } = show(lanes, {
     snapshot: sampleSnapshot(lanes, { firm: "https://aperture.firm.example" }),
   });
-  press("Fix gateway: Claude · Your subscription through aperture.firm.example");
+  press("Fix gateway: Claude · Your subscription through https://aperture.firm.example");
   fireEvent.change(screen.getByLabelText("Inference gateway"), {
     target: { value: "https://gw.mine.example" },
   });
@@ -243,7 +273,10 @@ test("an install in progress offers Cancel; an installed engine offers Update on
 test("the foot names the gateway and who set it", () => {
   const lanes = [sampleLane("claude", "gw-sub", ready)];
   show(lanes, {
-    snapshot: { ...sampleSnapshot(lanes), values: { inferenceGateway: "https://gw.example" } },
+    snapshot: {
+      ...sampleSnapshot(lanes),
+      values: { inferenceGateway: projectGatewayOrigin("https://gw.example") },
+    },
   });
   expect(screen.getByText("Gateway https://gw.example · set here")).toBeTruthy();
   cleanup();

@@ -209,6 +209,18 @@ test("two open unsent drafts show and send the same newly saved default", async 
   for (const [input] of agent.send.mock.calls) expect(input).not.toHaveProperty("session");
 });
 
+test("a retired default leaves the composer asking for a setup and Enter sends nothing", async () => {
+  const { agent, message } = mount({ isNew: true, catalog: { lanes: [firstLane([firstModel])] } });
+  fireEvent.change(message, { target: { value: "Keep this" } });
+  expect(
+    (await screen.findByRole("button", { name: "Send" })).getAttribute("aria-description"),
+  ).toBe("Choose a setup before starting a chat.");
+  expect(screen.getByRole("button", { name: "Choose a model" })).toBeTruthy();
+  fireEvent.keyDown(message, { key: "Enter" });
+  expect(agent.send).not.toHaveBeenCalled();
+  expect(message.value).toBe("Keep this");
+});
+
 test("a draft's pick stays with that draft and never moves where new chats start", async () => {
   const firm = {
     ...firstLane([{ model: "firm-model", label: "Firm model" }]),

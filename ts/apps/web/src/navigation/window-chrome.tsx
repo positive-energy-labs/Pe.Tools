@@ -2,22 +2,12 @@ import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import {
   browserAddress,
   historyOf,
-  traverseAddress,
   useAddressVisit,
   captureVisit,
 } from "#/route/address-transport";
 import { useEffect, useState, type RefObject } from "react";
-import { useCanGoBack, useRouter, useRouterState } from "@tanstack/react-router";
-import {
-  ArrowLeft,
-  ArrowRight,
-  ExternalLink,
-  Inbox,
-  MessageSquare,
-  Pin,
-  Settings2,
-  X,
-} from "lucide-react";
+import { useRouter, useRouterState } from "@tanstack/react-router";
+import { ExternalLink, Inbox, MessageSquare, Pin, Settings2, X } from "lucide-react";
 import { routeAt } from "@pe/agent-contracts";
 import { Button } from "@pe/kit/lang/button";
 import { useScopeKeys } from "@pe/kit/keys";
@@ -26,7 +16,6 @@ import { startFeedback } from "#/components/feedback-picker";
 import { admittedDestination, locationLabel, shellButtons } from "#/navigation/model";
 import { useDestination, useNavigation } from "#/navigation/state";
 import { useSurfaceHost } from "#/navigation/surface-host";
-import { canGoForward } from "@pe/web-kernel/shell/browser-address";
 
 declare global {
   interface Window {
@@ -88,45 +77,6 @@ export function TrayChrome() {
       </Button>
       <Button icon={X} label="Hide panel" onPress={() => host.hidePanel()} />
     </div>
-  );
-}
-
-export function WindowHistory() {
-  const host = useSurfaceHost();
-  const router = useRouter();
-  const canGoBack = useCanGoBack();
-  useRouterState({ select: (state) => state.location.state.__TSR_index });
-  const hasForward = canGoForward(historyOf(router));
-  if (host.shell.history !== "window") return null;
-  return (
-    <span data-line-history="">
-      <Button
-        label="Back"
-        icon={ArrowLeft}
-        refusal={
-          (host.native ? host.nativeHistory?.canGoBack : canGoBack)
-            ? undefined
-            : "No previous entry in this window's history"
-        }
-        onPress={() =>
-          void (host.native ? host.navigateNativeHistory("back") : traverseAddress(router, "back"))
-        }
-      />
-      <Button
-        label="Forward"
-        icon={ArrowRight}
-        refusal={
-          (host.native ? host.nativeHistory?.canGoForward : hasForward)
-            ? undefined
-            : "No forward entry has been observed in this window"
-        }
-        onPress={() =>
-          void (host.native
-            ? host.navigateNativeHistory("forward")
-            : traverseAddress(router, "forward"))
-        }
-      />
-    </span>
   );
 }
 

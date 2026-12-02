@@ -22,7 +22,7 @@ import { useDeskDoor } from "#/shell/desk";
 import { useShellLine } from "#/shell/line-scope";
 import type { Mark, Slot } from "#/shell/sentence";
 import { FrameCompact, useCaptionOverflow } from "./measure";
-import { useWindowChrome, WindowHistory } from "#/navigation/window-chrome";
+import { useWindowChrome } from "#/navigation/window-chrome";
 import "./line.css";
 
 export const useLine = useShellLine;
@@ -45,7 +45,6 @@ export function LineShell({ children }: { children: ReactNode }) {
   useEffect(() => setArrived(true), []);
   const words = (
     <div ref={row} data-line="sentence" data-compact={compact || undefined}>
-      <WindowHistory />
       {children}
     </div>
   );

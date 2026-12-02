@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import { capabilityKindSchema } from "./capability.ts";
+import { GatewayDisplay } from "./gateway.ts";
 
 export const SessionRef = Schema.NonEmptyString.pipe(Schema.brand("SessionRef"));
 export type SessionRef = typeof SessionRef.Type;
@@ -172,12 +173,16 @@ export const LaneNeed = Schema.Literals([
   "sign-in-refused",
   "subscription-unconfirmed",
   "key-missing",
+  "saved-secret-unreadable",
+  "saved-key-unreadable",
+  "firm-key-unreadable",
   "key-refused",
   "out-of-credit",
   "quota-exhausted",
   "gateway-unreachable",
   "gateway-no-model",
   "did-not-start",
+  "could-not-check",
   "unavailable",
 ]);
 export type LaneNeed = typeof LaneNeed.Type;
@@ -187,7 +192,7 @@ export const LaneIdentity = Schema.Struct({
   pays: Schema.Literals(["subscription", "personal-key", "gateway-key", "firm-key"]),
   via: Schema.Union([
     Schema.Struct({ kind: Schema.Literal("direct") }),
-    Schema.Struct({ kind: Schema.Literal("gateway"), name: Schema.NonEmptyString }),
+    Schema.Struct({ kind: Schema.Literal("gateway"), name: GatewayDisplay }),
   ]),
 });
 export type LaneIdentity = typeof LaneIdentity.Type;
@@ -211,6 +216,9 @@ export function laneNeedAct(why: LaneNeed, pays: Lane["pays"]): LaneAct {
       return "sign-in";
     case "key-missing":
       return pays === "personal-key" ? "add-key" : "check-again";
+    case "saved-secret-unreadable":
+    case "saved-key-unreadable":
+      return "check-again";
     case "key-refused":
       return pays === "gateway-key"
         ? "fix-gateway"
@@ -224,6 +232,8 @@ export function laneNeedAct(why: LaneNeed, pays: Lane["pays"]): LaneAct {
     case "quota-exhausted":
     case "gateway-unreachable":
     case "did-not-start":
+    case "could-not-check":
+    case "firm-key-unreadable":
     case "unavailable":
       return "check-again";
   }

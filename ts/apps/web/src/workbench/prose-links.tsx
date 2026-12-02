@@ -8,6 +8,7 @@ import type { ExtraProps } from "react-markdown";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { useCopy } from "@pe/kit/lib/use-copy";
 import { browserAddress, captureVisit, commitHref, historyOf } from "#/route/address-transport";
+import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { openFullWindow } from "#/navigation/surface-host";
 import { linkTarget, withoutHidden, type LinkScope, type LinkTarget } from "./link-target";
 
@@ -174,20 +175,21 @@ function TextLink({
   return (
     <>
       {label}
-      <code
-        role="button"
-        tabIndex={0}
-        title={copied ? "Copied" : "Copy"}
-        className="cursor-copy"
-        onClick={() => copy(text)}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" && event.key !== " ") return;
-          event.preventDefault();
-          copy(text);
-        }}
-      >
-        {text}
-      </code>
+      <TooltipHint content={copied ? "Copied" : "Copy"}>
+        <code
+          role="button"
+          tabIndex={0}
+          className="cursor-copy"
+          onClick={() => copy(text)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            copy(text);
+          }}
+        >
+          {text}
+        </code>
+      </TooltipHint>
       <span role="status" aria-live="polite" className="sr-only">
         {copied ? "Copied" : ""}
       </span>

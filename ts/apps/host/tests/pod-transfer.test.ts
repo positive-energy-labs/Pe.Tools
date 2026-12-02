@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import { hostState } from "../src/host-ownership.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { fixtureNative } from "./fixture-native.ts";
@@ -15,7 +16,9 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import { serveRoutes } from "./real-server.ts";
-import { mintContext } from "../src/control.ts";
+import { mintContext as registeredMintContext } from "../src/control.ts";
+const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
+  reveal(registeredMintContext(...args));
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { commandTable } from "@pe/agent-contracts/command-axes";
 

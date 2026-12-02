@@ -48,21 +48,6 @@
           "properties": {
             "type": {
               "type": "string",
-              "const": "navigate-history"
-            },
-            "direction": {
-              "type": "string",
-              "enum": ["back", "forward"]
-            }
-          },
-          "required": ["type", "direction"],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
               "const": "open-window"
             },
             "url": {
@@ -129,23 +114,6 @@
             }
           },
           "required": ["type", "pinned"],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "navigation-history"
-            },
-            "canGoBack": {
-              "type": "boolean"
-            },
-            "canGoForward": {
-              "type": "boolean"
-            }
-          },
-          "required": ["type", "canGoBack", "canGoForward"],
           "additionalProperties": false
         },
         {

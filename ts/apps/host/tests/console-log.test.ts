@@ -5,6 +5,19 @@ import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { appendConsoleLog } from "../src/console-log.ts";
 
+test("the first record after a torn host log is readable", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-console-torn-"));
+  try {
+    const file = join(dir, "host.log.txt");
+    writeFileSync(file, 'Pea {"event":');
+    appendConsoleLog(file, 'Pea {"event":"fixture"}\n');
+    const next = readFileSync(file, "utf8").split("\n")[1];
+    expect(JSON.parse(next?.slice("Pea ".length) ?? "")).toEqual({ event: "fixture" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("installed console keeps bounded segments and intact Pea records through rollover", () => {
   const dir = mkdtempSync(join(tmpdir(), "pe-console-log-"));
   const file = join(dir, "host.log.txt");

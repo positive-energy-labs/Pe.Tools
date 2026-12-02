@@ -8,7 +8,6 @@ public class NativeAdapterContractTests {
     [TestCase("""{"type":"chrome-ready"}""")]
     [TestCase("""{"type":"panel-pin","pinned":true}""")]
     [TestCase("""{"type":"panel-hide","unpinnedOnly":false}""")]
-    [TestCase("""{"type":"navigate-history","direction":"back"}""")]
     [TestCase("""{"type":"open-window","url":"http://127.0.0.1/open"}""")]
     [TestCase("""{"type":"notice-card","height":400}""")]
     [TestCase("""{"type":"notice-hide"}""")]
@@ -21,7 +20,7 @@ public class NativeAdapterContractTests {
     [TestCase("""{"type":"chrome-ready","unexpected":true}""")]
     [TestCase("""{"type":"notice-card","height":-1}""")]
     [TestCase("""{"type":"notice-card","height":1.5}""")]
-    [TestCase("""{"type":"navigate-history","direction":"sideways"}""")]
+    [TestCase("""{"type":"navigate-history","direction":"back"}""")]
     public void RendererCommandsRefuseMalformedFields(string json) {
         using var value = JsonDocument.Parse(json);
         Assert.That(NativeAdapterContract.Accepts("renderer", value.RootElement), Is.False);

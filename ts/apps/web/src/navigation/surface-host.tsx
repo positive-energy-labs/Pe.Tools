@@ -47,8 +47,6 @@ export interface SurfaceHost {
   pinned: boolean;
   setPinned(pinned: boolean): void;
   hidePanel(unpinnedOnly?: boolean): void;
-  nativeHistory: { canGoBack: boolean; canGoForward: boolean } | null;
-  navigateNativeHistory(direction: "back" | "forward"): boolean;
   openFullWindow(destination: string): boolean;
   navigationRefusal: string | null;
 }
@@ -62,20 +60,6 @@ function surfaceDestination(
   const admitted = admittedDestination(destination, origin);
   if (!admitted) return null;
   return appRouteMount(new URL(admitted, origin).pathname, surface) ? "local" : "window";
-}
-
-export function nativeNavigationHistory(message: unknown): SurfaceHost["nativeHistory"] {
-  const parsed = nativeMessageSchema.safeParse(message);
-  const value = parsed.success ? parsed.data : null;
-  return value?.type === "navigation-history"
-    ? { canGoBack: value.canGoBack, canGoForward: value.canGoForward }
-    : null;
-}
-
-function navigateNativeHistory(direction: "back" | "forward"): boolean {
-  const native = window.chrome?.webview;
-  if (!native) return false;
-  return postRendererMessage(native, { type: "navigate-history", direction });
 }
 
 /** Presentation state never changes the resource address handed to another surface. */
@@ -106,8 +90,6 @@ const webHost: SurfaceHost = {
   pinned: false,
   setPinned,
   hidePanel,
-  nativeHistory: null,
-  navigateNativeHistory,
   openFullWindow,
   navigationRefusal: null,
 };
@@ -136,7 +118,6 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   const [pinned, syncPinned] = useState(false);
   const [native, setNative] = useState(false);
   const [paneSession, setPaneSession] = useState<string>();
-  const [nativeHistory, setNativeHistory] = useState<SurfaceHost["nativeHistory"]>(null);
   useEffect(() => {
     const webview = window.chrome?.webview;
     setNative(!!webview);
@@ -145,11 +126,6 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
       if (!parsed.success) return;
       if (parsed.data.type === "navigation-request") {
         navigationRequest.current(parsed.data.url, captureVisit(historyOf(router)));
-        return;
-      }
-      const history = nativeNavigationHistory(data);
-      if (history) {
-        setNativeHistory(history);
         return;
       }
       if (parsed.data.type === "panel-state") syncPinned(parsed.data.pinned);
@@ -270,22 +246,10 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
       pinned,
       setPinned,
       hidePanel,
-      nativeHistory,
-      navigateNativeHistory,
       openFullWindow: open,
       navigationRefusal,
     }),
-    [
-      surface,
-      paneSession,
-      overlay,
-      titlebarArea,
-      native,
-      pinned,
-      nativeHistory,
-      open,
-      navigationRefusal,
-    ],
+    [surface, paneSession, overlay, titlebarArea, native, pinned, open, navigationRefusal],
   );
   return <Context value={value}>{children}</Context>;
 }

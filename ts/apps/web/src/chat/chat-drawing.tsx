@@ -83,7 +83,9 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
       ? guidanceOf({
           lanes: catalog?.lanes,
           session: ref ? session : undefined,
-          choice: composer.view.editor.model ?? catalog?.default,
+          choice: composer.view.editor.chooseSetup
+            ? undefined
+            : (composer.view.editor.model ?? catalog?.default),
         })
       : undefined;
   const failed = explainedTurn(guidance);
@@ -93,22 +95,23 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
   );
   // A new chat takes the unsent draft with it, so nothing typed is left behind. A way Pea offers
   // is that draft's own pick: where new chats start is set only in Settings.
-  const newChatHeld = controller.view(newDraft).pending
-    ? "Waiting for the new chat to start"
-    : undefined;
-  const newChat = async (visit: Visit, choice?: LaneChoice) => {
+  const newChatHeld = controller.carryHeld(key, newDraft);
+  const [pickerRequest, requestPicker] = useState<{ session: SessionRef | undefined }>();
+  const newChat = async (visit: Visit, choice?: LaneChoice, chooseSetup?: boolean) => {
     const carried = await controller.dispatch({
       key,
       intent: {
         kind: "carry",
         to: newDraft,
         revision: composer.view.editor.revision,
-        ...(choice && { model: choice }),
+        ...(chooseSetup ? { chooseSetup } : choice && { model: choice }),
       },
     });
-    if (carried) openFrom(visit);
+    if (carried && visit.current()) {
+      openFrom(visit);
+      if (chooseSetup) requestPicker({ session: undefined });
+    }
   };
-  const [pickerAsked, askPicker] = useState(0);
   const [forkError, setForkError] = useState<{ ref: SessionRef; message: string }>();
   const fork = async (visit: Visit) => {
     if (!ref || !remote) return;
@@ -212,10 +215,10 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
                       <PeaGuidance
                         guidance={guidance}
                         started={session?.model.model}
-                        onNewChat={(choice) =>
-                          void newChat(captureVisit(historyOf(router)), choice)
+                        onNewChat={(choice, chooseSetup) =>
+                          void newChat(captureVisit(historyOf(router)), choice, chooseSetup)
                         }
-                        onChooseModel={() => askPicker((asked) => asked + 1)}
+                        onChooseModel={() => requestPicker({ session: ref })}
                         {...(newChatHeld ? { newChatHeld } : {})}
                         onUse={(model) =>
                           composer.dispatch({
@@ -242,7 +245,8 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
             remote={remote}
             draft={!ref}
             held={heldSend(guidance)}
-            pickerAsked={pickerAsked}
+            pickerAsked={pickerRequest !== undefined && pickerRequest.session === ref ? 1 : 0}
+            onPickerOpened={() => requestPicker(undefined)}
             openSession={open}
             openCreated={(visit, session) => {
               if (!router.state.location.search.thread) openFrom(visit, session, true);

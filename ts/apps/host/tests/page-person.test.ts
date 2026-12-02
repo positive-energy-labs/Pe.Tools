@@ -1,3 +1,5 @@
+import { findCredential } from "@pe/host-contracts/credential-read";
+import { reveal } from "@pe/host-contracts/credential-read";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,11 +9,13 @@ import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import {
   callerOf,
   mintBrowserContext,
-  mintPageLoad,
+  mintPageLoad as registeredMintPageLoad,
   pageLoadOf,
   PAGE_LOAD_HEADER,
   PAGE_LOAD_QUERY,
 } from "../src/control.ts";
+const mintPageLoad = (...args: Parameters<typeof registeredMintPageLoad>) =>
+  reveal(registeredMintPageLoad(...args));
 import { createPagesHandler } from "../src/pages-route.ts";
 import { nativeViewHeader, nativeViews } from "../src/page-native-view.ts";
 import { readRequestIdentity, type IdentityOptions } from "../src/request-identity.ts";
@@ -140,9 +144,8 @@ test("a pane iframe mints from its person's cookie, and native credentials mint 
       identity.caller,
       handle,
     )(new Request(base + path, { headers: sent }));
-    return pageLoadOf(
-      /<meta name="pe-page-load" content="([^"]+)">/.exec(await served.text())?.[1],
-    );
+    const load = /<meta name="pe-page-load" content="([^"]+)">/.exec(await served.text())?.[1];
+    return pageLoadOf(findCredential(load));
   };
   expect(
     await request({ ...appFrame, cookie, referer: base + "/page?place=opened" }),

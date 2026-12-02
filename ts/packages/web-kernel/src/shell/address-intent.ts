@@ -58,7 +58,7 @@ export function requestAddress<T>(history: AddressHistory, visit: Visit, request
   });
 }
 
-export type AddressJob = () => void | Promise<void>;
+type AddressJob = () => void | Promise<void>;
 export function addressQueue() {
   const waiting: AddressJob[] = [];
   let running = false;
@@ -105,7 +105,6 @@ export type EntryToken = Readonly<{
 }>;
 export type EntryState = HistoryLocation["state"] & {
   peRouterEntry?: EntryToken;
-  peHistoryBranch?: string;
 };
 export function routerEntryToken(state: EntryState): EntryToken {
   const token = state.peRouterEntry;
@@ -142,5 +141,4 @@ export type EntryEvent = Readonly<{
   kind: "reach" | "PUSH" | "REPLACE" | "BACK" | "FORWARD" | "GO" | "reject";
   href: string;
   token: EntryToken;
-  rejectedTraversal?: "BACK" | "FORWARD" | "GO";
 }>;

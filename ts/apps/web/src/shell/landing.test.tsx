@@ -3,6 +3,7 @@ import {
   createRootRoute,
   createRouter,
   RouterProvider,
+  type RouterHistory,
   useRouterState,
 } from "@tanstack/react-router";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
@@ -14,7 +15,10 @@ import { createShellState } from "../../../host/src/shell-state";
 import { shellReadings } from "#/host/resource-stream";
 import { captureVisit, searchCodec } from "#/route/address-transport";
 import { ShellKernelRoot, ShellNavigation, useShellNavigation } from "./kernel-root";
-import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
+import {
+  createMemoryEntryHistory,
+  createRouterEntryHistory,
+} from "@pe/web-kernel/shell/browser-address";
 import type { Landing } from "./places-navigation";
 
 const tab: Place = {
@@ -50,7 +54,7 @@ const saved = (host: Host) => {
 };
 
 /** One window; `log` records every commit a sibling of the shell drew and every settled landing. */
-function mountWindow(host: Host, entry: string) {
+function mountWindow(host: Host, entry: string | RouterHistory) {
   let hold = false;
   const held: (() => void)[] = [];
   const readings = shellReadings({
@@ -92,7 +96,8 @@ function mountWindow(host: Host, entry: string) {
       </ShellKernelRoot>
     ),
   });
-  const history = createMemoryEntryHistory({ initialEntries: [entry] });
+  const history =
+    typeof entry === "string" ? createMemoryEntryHistory({ initialEntries: [entry] }) : entry;
   const router = createRouter({ routeTree, history, ...searchCodec });
   render(<RouterProvider router={router} />);
   const settle = (landing: Promise<Landing>) =>
@@ -159,6 +164,60 @@ test("close settles only once the Places basis it was acknowledged at has commit
     window.log.filter((line) => line.endsWith("/pea [2]") || line.startsWith("settled")),
   ).toEqual(["commit /pea [2]", "settled /pea", "painted /pea [2]"]);
 });
+
+test.each(["back", "forward", "reload"] as const)(
+  "a closed Page reached by %s is replaced in place",
+  async (arrival) => {
+    const page = {
+      ...tab,
+      id: "00000000-0000-4000-8000-000000000003",
+      route: "page",
+    };
+    const host = owner(arrival === "reload" ? [page] : [tab, other, page]);
+    const closed = `/page?place=${page.id}&thread=T`;
+    const from = "/pea?thread=earlier";
+    const later = "/pea?thread=later";
+    window.history.replaceState({ __TSR_index: 0 }, "", from);
+    window.history.pushState({ __TSR_index: 1 }, "", closed);
+    const original = createRouterEntryHistory();
+    const closedEntry = window.history.state.peRouterEntry;
+    if (arrival === "reload") original.destroy();
+    else original.push(later, {}, { ignoreBlocker: true });
+    if (arrival === "forward") {
+      window.history.go(-2);
+      await waitFor(() => expect(original.location.href).toBe(from));
+    }
+
+    expect(host.act({ kind: "close-place", reads: {}, id: page.id }).kind).toBe("place-closed");
+    const history = arrival === "reload" ? createRouterEntryHistory() : original;
+    const length = window.history.length;
+    const moved = vi.fn();
+    const watch = new AbortController();
+    window.addEventListener("popstate", moved, { signal: watch.signal });
+    try {
+      const shell = mountWindow(host, history);
+      await waitFor(() => expect(shell.read().ready).toBe(true));
+      if (arrival !== "reload") await act(() => window.history[arrival]());
+      const fallback = arrival === "reload" ? "/pea?thread=T" : `${fansHref}&thread=T`;
+      await waitFor(() => expect(history.location.href).toBe(fallback));
+      expect(window.location.pathname + window.location.search).toBe(fallback);
+      expect(window.history.state.peRouterEntry).toEqual(closedEntry);
+      expect(window.history.length).toBe(length);
+      expect(moved).toHaveBeenCalledTimes(arrival === "reload" ? 0 : 1);
+      if (arrival !== "reload") {
+        await act(() => window.history.forward());
+        await waitFor(() => expect(history.location.href).toBe(later));
+        await act(() => window.history.back());
+        await waitFor(() => expect(history.location.href).toBe(fallback));
+        expect(moved).toHaveBeenCalledTimes(3);
+      }
+    } finally {
+      cleanup();
+      watch.abort();
+      history.destroy();
+    }
+  },
+);
 
 test("two drawn selections each settle at their own address", async () => {
   const window = mountWindow(owner([tab, other]), "/pea");

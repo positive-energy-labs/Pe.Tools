@@ -92,7 +92,7 @@ test("default capture never probes homes, including when passed admitted bytes",
   expect(probe).toHaveBeenCalledTimes(1);
 });
 
-test("a stalled selected folder refuses at its Pod bound and stops walking when IO returns", async () => {
+test("a stalled selected folder keeps its last good admission at its Pod bound and stops walking when IO returns", async () => {
   const { local, foreign, directory } = await fixture();
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -106,15 +106,15 @@ test("a stalled selected folder refuses at its Pod bound and stops walking when 
   });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const capture = capturePackage("local", [local, foreign]);
-  const refused = expect(capture).rejects.toMatchObject({
-    code: "pod.discovery.exceeded",
-    message: expect.stringContaining(
+  await entered.promise;
+  await vi.advanceTimersByTimeAsync(packagePodWorkTimeoutMs);
+  // Field 2026-12-01: this exact timeout on a Drive home used to refuse the Pod's script.
+  await expect(capture).resolves.toMatchObject({
+    id: "local",
+    rereadFailure: expect.stringContaining(
       `Pod work exceeded ${packagePodWorkTimeoutMs} ms reading '${directory}'`,
     ),
   });
-  await entered.promise;
-  await vi.advanceTimersByTimeAsync(packagePodWorkTimeoutMs);
-  await refused;
   const reads = vi.spyOn(filesystem, "open");
   release.resolve();
   await new Promise((resolve) => setImmediate(resolve));

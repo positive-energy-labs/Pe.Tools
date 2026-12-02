@@ -278,6 +278,8 @@ export function MachineAgentSettings({
   const { snapshot, error, stale: streamStale, apply } = useAgentSettings(remote);
   const defaultChoice = previousOf(useLaneReading(remote))?.default;
   if (!remote) return <OutcomeLine kind="refused" label="Agent settings require the host" />;
+  if (snapshot?.startup === "checking")
+    return <OutcomeLine kind="busy" label="Waiting for engine choices" />;
   if (!snapshot) {
     return error || snapshot === null ? (
       <OutcomeLine kind="error" label="Agent settings unavailable" />

@@ -21,7 +21,6 @@ import { History } from "../src/reads/history.ts";
 import { nativeRead } from "@pe/host-internal/reads/evaluator";
 import { registeredReads } from "../src/reads/routes.ts";
 import { familiesViewArgs } from "@pe/agent-contracts";
-import { withInvocationContext } from "@pe/runtime/context";
 import {
   read,
   leaf,
@@ -831,7 +830,7 @@ test("F3 three native batches retain the middle refusal on offline replay; no li
   }
 });
 
-test("HTTP retaining one capture twice with an open reader never rewrites it and refuses corruption", async () => {
+test("HTTP retention reuses an open capture, rebuilds rejected bytes, and refuses valid conflicting evidence", async () => {
   const retained = leaf("file:takeoff-capture", takeoffSnapshotInput, takeoffCaptureSchema, false);
   const definition = read("test.capture-retain", {
     input: takeoffSnapshotInput,
@@ -916,10 +915,23 @@ test("HTTP retaining one capture twice with an open reader never rewrites it and
     await reader.close();
     reader = undefined;
     await writeFile(file, "corrupt");
-    const refused = await retain(3);
+    const repaired = await retain(3);
+    expect(repaired.state, JSON.stringify(repaired)).toBe("current");
+    expect(repaired.value.data).toEqual(first.value.data);
+    expect(await readFile(file)).toEqual(bytes);
+    expect(await readdir(join(f.dir, "captures", "takeoff"))).toEqual(files);
+
+    const conflicting = JSON.stringify(
+      takeoffCaptureSchema.parse({
+        ...JSON.parse(bytes.toString("utf8")),
+        capturedAt: "2020-01-01T00:00:00.000Z",
+      }),
+    );
+    await writeFile(file, conflicting);
+    const refused = await retain(4);
     expect(refused.state).not.toBe("current");
     expect(JSON.stringify(refused)).toContain("ContentAddressCorruption");
-    expect(await readFile(file, "utf8")).toBe("corrupt");
+    expect(await readFile(file, "utf8")).toBe(conflicting);
   } finally {
     await reader?.close();
     unregister();

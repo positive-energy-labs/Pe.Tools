@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { readServiceFile } from "@pe/host-contracts/pe-service";
 import { sourceHostServiceName, stateRoot } from "@pe/host-contracts/service-identity";
@@ -35,6 +35,7 @@ test("the dev tray host recovers after a competing supervisor outlasts the first
       PE_LANE: "dev",
       PE_TOOLS_SOURCE_ROOT: sourceRoot,
       PE_TOOLS_PRODUCT_HOME: productHome,
+      PE_TEST_HOME_ROOT: isolated,
       PE_TOOLS_SHARED_ROOT: undefined,
       LOCALAPPDATA: join(isolated, "local"),
       PE_SESSION_REGISTRY_ROOT: join(isolated, "sdk", "registry"),
@@ -87,6 +88,15 @@ test("the dev tray host recovers after a competing supervisor outlasts the first
       .toBe(true);
     const outcome = await Promise.race([recovered.then(() => "healthy"), exited]);
     expect(outcome, output).toBe("healthy");
+    const discoveryPaths = () =>
+      [...output.matchAll(/"event":"engine-discovery","path":("(?:[^"\\]|\\.)*")/g)].flatMap(
+        (match) => String(JSON.parse(match[1])).split(delimiter),
+      );
+    await expect.poll(discoveryPaths, { timeout: 30_000 }).not.toHaveLength(0);
+    for (const path of discoveryPaths()) {
+      const away = relative(isolated, path);
+      expect(away.startsWith("..") || isAbsolute(away)).toBe(false);
+    }
     console.log(
       "Competing lease released. The same dev host PID recovered and started its frontend.",
     );

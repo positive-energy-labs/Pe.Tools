@@ -14,11 +14,8 @@ const html = `<!doctype html><title>Router entry history</title>
 <button id="router-noop">Router no-op</button>
 <button id="double">Push twice</button>
 <button id="replace">Replace</button>
-<button id="back">Back</button>
-<button id="forward">Forward</button>
 <button id="branch">Branch</button>
 <button id="reject">Reject push</button>
-<button id="reject-forward">Reject forward</button>
 <button id="record">Replace filter</button>
 <script type="module">
   import { createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
@@ -38,11 +35,9 @@ const html = `<!doctype html><title>Router entry history</title>
     });
     sessionStorage.setItem(key, JSON.stringify(trace));
   });
-  let rejectForward = false;
   port.block({
     enableBeforeUnload: false,
-    blockerFn: async ({ action, nextLocation }) =>
-      nextLocation.pathname === "/forbidden" || (action === "FORWARD" && rejectForward),
+    blockerFn: async ({ nextLocation }) => nextLocation.pathname === "/forbidden",
   });
   const bind = (id, action) => document.getElementById(id).addEventListener("click", action);
   const root = createRootRoute();
@@ -61,14 +56,8 @@ const html = `<!doctype html><title>Router entry history</title>
     port.push("/");
   });
   bind("replace", () => port.replace(port.location.pathname === "/" ? "/other" : "/"));
-  bind("back", () => port.back());
-  bind("forward", () => port.forward());
   bind("branch", () => port.push("/other", port.location.state));
   bind("reject", () => port.push("/forbidden"));
-  bind("reject-forward", () => {
-    rejectForward = true;
-    port.forward();
-  });
   bind("record", () => {
     port.replace("/legacy?filter=mine", port.location.state, { ignoreBlocker: true });
   });
@@ -81,7 +70,6 @@ type Token = {
 };
 type EntryEvent = {
   kind: string;
-  rejectedTraversal?: string;
   href: string;
   token: Token;
   native: Token;
@@ -167,6 +155,14 @@ try {
       return settled(count);
     };
 
+    const traverse = async (direction: -1 | 1, count: number) => {
+      const { currentIndex, entries } = await page.send("Page.getNavigationHistory");
+      await page.send("Page.navigateToHistoryEntry", {
+        entryId: entries[currentIndex + direction]!.id,
+      });
+      return settled(count);
+    };
+
     await settled(1);
     const initial = await current(2, ["/legacy", "/"]);
     assert.equal(initial.original, true);
@@ -194,7 +190,7 @@ try {
     await settled(5);
     assert.deepEqual((await current(4, ["/legacy", "/", "/", "/"])).peRouterEntry, second);
 
-    await click("back", 6);
+    await traverse(-1, 6);
     assert.deepEqual((await current(3, ["/legacy", "/", "/", "/"])).peRouterEntry, first);
     await click("replace", 7);
     assert.deepEqual((await current(3, ["/legacy", "/", "/other", "/"])).peRouterEntry, first);
@@ -202,42 +198,37 @@ try {
     await settled(8);
     assert.deepEqual((await current(3, ["/legacy", "/", "/other", "/"])).peRouterEntry, first);
 
-    await click("reject-forward", 9);
-    assert.deepEqual((await current(3, ["/legacy", "/", "/other", "/"])).peRouterEntry, first);
-    // A reload clears the fixture's one-document refusal setting.
-    await page.send("Page.reload");
-    await settled(10);
-    await click("forward", 11);
+    await traverse(1, 9);
     assert.deepEqual((await current(4, ["/legacy", "/", "/other", "/"])).peRouterEntry, second);
-    await click("back", 12);
-    await click("branch", 13);
+    await traverse(-1, 10);
+    await click("branch", 11);
     const branch = (await current(4, ["/legacy", "/", "/other", "/other"])).peRouterEntry;
     assert.ok(![initial.peRouterEntry.id, first.id, second.id].includes(branch.id));
-    await click("reject", 14);
+    await click("reject", 12);
     assert.deepEqual(
       (await current(4, ["/legacy", "/", "/other", "/other"])).peRouterEntry,
       branch,
     );
 
-    await click("back", 15);
-    await click("back", 16);
-    await click("back", 17);
+    await traverse(-1, 13);
+    await traverse(-1, 14);
+    await traverse(-1, 15);
     const legacy = await current(1, ["/legacy", "/", "/other", "/other"]);
     assert.equal(legacy.legacy, true);
     assert.ok(
       ![initial.peRouterEntry.id, first.id, second.id, branch.id].includes(legacy.peRouterEntry.id),
     );
-    await click("forward", 18);
-    await click("back", 19);
+    await traverse(1, 16);
+    await traverse(-1, 17);
     assert.deepEqual(
       (await current(1, ["/legacy", "/", "/other", "/other"])).peRouterEntry,
       legacy.peRouterEntry,
     );
-    await click("record", 20);
+    await click("record", 18);
     const recorded = (await current(1, ["/legacy", "/", "/other", "/other"])).peRouterEntry;
     assert.equal(recorded.id, legacy.peRouterEntry.id);
-    await click("forward", 21);
-    const rows = await click("back", 22);
+    await traverse(1, 19);
+    const rows = await traverse(-1, 20);
     assert.deepEqual(
       (await current(1, ["/legacy", "/", "/other", "/other"])).peRouterEntry,
       recorded,
@@ -249,14 +240,7 @@ try {
     const ids = new Map<string, number>();
     const fit = (row: EntryEvent, i: number) => {
       if (!ids.has(row.token.id)) ids.set(row.token.id, ids.size + 1);
-      const kind =
-        row.kind === "reach"
-          ? i === 0
-            ? "init"
-            : "reload"
-          : row.rejectedTraversal
-            ? `reject-${row.rejectedTraversal.toLowerCase()}`
-            : row.kind.toLowerCase();
+      const kind = row.kind === "reach" ? (i === 0 ? "init" : "reload") : row.kind.toLowerCase();
       const url = (href: string) => (href === "/other" ? 1 : 0);
       const token = `[id |-> ${ids.get(row.token.id)}, claimed |-> ${String(row.token.claimed).toUpperCase()}]`;
       return `[kind |-> "${kind}", cursor |-> ${row.cursor}, urls |-> <<${row.nativeUrls.map(url).join(", ")}>>, token |-> ${token}]`;

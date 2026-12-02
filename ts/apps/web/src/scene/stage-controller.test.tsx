@@ -14,7 +14,6 @@ import { viewportCodec } from "@pe/agent-contracts";
 import { Profiler, useState } from "react";
 import { Composer } from "#/components/lang/conversation";
 
-vi.mock("./view-history", () => ({ useViewHistory: () => vi.fn() }));
 afterEach(cleanup);
 
 it("plane marks and rows share native identity without route hover handlers", () => {

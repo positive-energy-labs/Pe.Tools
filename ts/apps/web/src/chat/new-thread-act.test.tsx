@@ -39,8 +39,6 @@ vi.mock("#/navigation/surface-host", async (original) => ({
     pinned: false,
     setPinned() {},
     hidePanel() {},
-    nativeHistory: null,
-    navigateNativeHistory() {},
     openFullWindow: () => false,
     navigationRefusal: null,
   }),

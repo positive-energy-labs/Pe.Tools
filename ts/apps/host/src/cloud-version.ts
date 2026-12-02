@@ -1,3 +1,4 @@
+import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { createHash } from "node:crypto";
 import { mkdir, open, rm } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -41,7 +42,7 @@ export async function downloadCloudVersion(
   source: string,
   version: CloudVersion,
   to: string,
-  dependencies: { token?: () => Promise<string>; fetch?: typeof fetch } = {},
+  dependencies: { token?: () => Promise<Secret>; fetch?: typeof fetch } = {},
 ): Promise<VersionDownload> {
   const identity =
     /^cld:\/\/([^/]+)\/\{([0-9a-f-]{36})\}[^/]*\/\{([0-9a-f-]{36})\}[^/]*\.rvt$/i.exec(source);
@@ -57,13 +58,13 @@ export async function downloadCloudVersion(
           Effect.provide(NodeServices.layer),
         ),
       );
-      return result.accessToken;
+      return readCredential("aps:access", () => result.accessToken);
     })
   )();
   const request = dependencies.fetch ?? fetch;
   const json = async (path: string) => {
     const response = await request(`${API}${path}`, {
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: `Bearer ${reveal(token)}` },
       redirect: "error",
       signal: AbortSignal.timeout(60_000),
     });

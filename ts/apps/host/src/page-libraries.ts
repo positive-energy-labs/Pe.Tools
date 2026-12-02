@@ -323,7 +323,7 @@ export async function packagePageDescriptors(
   packages: readonly AdmittedPackage[],
 ): Promise<PageDescriptor[]> {
   const pages = packages
-    .filter((pod) => !pod.discoveryFailure && !pod.diagnostics.some((d) => d.severity === "error"))
+    .filter((pod) => !pod.diagnostics.some((d) => d.severity === "error"))
     .flatMap((pod) =>
       pod.contributions
         .filter((row) => row.kind === "page")

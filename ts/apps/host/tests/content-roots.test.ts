@@ -22,6 +22,7 @@ import { pagesRoute } from "../src/pages-route.ts";
 import { createPackageLifecycle } from "../src/package-lifecycle.ts";
 import { serveRoutes, bootHost } from "./real-server.ts";
 import { ownedSession } from "./callers.ts";
+import { bridgeCensusIdentity } from "./bridge-census-fixture.ts";
 import {
   BRIDGE_CONTRACT_VERSION,
   BRIDGE_PATH,
@@ -35,6 +36,10 @@ import { getHostStatus } from "../src/local-ops.ts";
 import { productPodsRootPath } from "../src/product-paths.ts";
 import { exportPod } from "../src/pod-transfer.ts";
 
+vi.mock("../src/pe-revit-launch.ts", async (original) => ({
+  ...(await original<typeof import("../src/pe-revit-launch.ts")>()),
+  peRevitLauncher: (await import("./bridge-census-fixture.ts")).bridgeCensusLauncher,
+}));
 vi.mock("node:fs", async (original) => ({ ...(await original<typeof import("node:fs")>()) }));
 vi.mock("node:fs/promises", async (original) => ({
   ...(await original<typeof import("node:fs/promises")>()),
@@ -89,8 +94,7 @@ test("an unanswered Documents lookup keeps health and bridge up, refuses Pages, 
         registration: {
           contractVersion: BRIDGE_CONTRACT_VERSION,
           hostContractVersion: HOST_CONTRACT_VERSION,
-          processId: 42,
-          processStartUtcUnixMs: 1000,
+          ...bridgeCensusIdentity,
           ...ownedSession,
           state: {
             activeDocumentIsFamilyDocument: false,

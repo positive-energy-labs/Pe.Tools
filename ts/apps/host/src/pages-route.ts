@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import { peMountKind, requireHostMount, requirePeMount } from "./command-registry.ts";
 import { stateScope } from "@pe/host-contracts/service-identity";
 import {
@@ -72,13 +73,10 @@ import {
   listPackages,
   productPodsRoots,
   type AdmittedPackage,
+  type PackageMember,
   type PodsRoots,
 } from "./packages.ts";
-import {
-  PackageDiscoveryExceeded,
-  packageDiscoveryTimeoutMs,
-  requirePackageAvailable,
-} from "./pod-capture.ts";
+import { PackageDiscoveryExceeded, packageDiscoveryTimeoutMs } from "./pod-capture.ts";
 import { activePackages, projectPodIds } from "./package-lifecycle.ts";
 import {
   pageDescriptors,
@@ -636,7 +634,6 @@ export function createPagesHandler(
     const discover = async () => {
       const listing = await listPackages({ podsRoots: pods, packageId: id });
       if (expired || requestWait?.expired) return [];
-      for (const pod of listing.packages) if (pod.id === id) requirePackageAvailable(pod);
       return activePackages(
         listing.packages.filter((pod) => id === undefined || pod.id === id),
         pods,
@@ -676,6 +673,8 @@ export function createPagesHandler(
           pod: pod.id,
           key: row.key,
           state: join(stored.path, slug),
+          // A Pod kept from a failed re-read serves what it admitted: its folder may now hold another Pod.
+          kept: pod.rereadFailure ? { prefix: row.path, members: pod.members } : undefined,
         };
     }
     return null;
@@ -741,13 +740,16 @@ export function createPagesHandler(
     caller: Caller,
     request: Request,
     view: PageLoad["view"],
+    kept?: { prefix: string; members: readonly PackageMember[] },
   ) {
     if (!segments.every((s) => SEGMENT.test(s)))
       return problem(400, "that is not a page file path");
     const path = join(dir, ...segments);
     try {
-      const directory = await realpath(dir);
-      const raw = await readPageFile(directory, segments);
+      const member = kept?.members.find((one) => one.path === [kept.prefix, ...segments].join("/"));
+      const raw = kept
+        ? member && Buffer.from(member.bytes)
+        : await readPageFile(await realpath(dir), segments);
       if (!raw) return missing();
       const extension = extname(path).toLowerCase();
       if (extension !== ".html") return pageFileBytes(raw, extension);
@@ -760,7 +762,12 @@ export function createPagesHandler(
         });
       const load = mints ? mintPageLoad(page, target, undefined, view) : undefined;
       return pageFileBytes(
-        withPageKey(raw.toString("utf8"), page, load, mints ? view?.surface : undefined),
+        withPageKey(
+          raw.toString("utf8"),
+          page,
+          load === undefined ? undefined : reveal(load),
+          mints ? view?.surface : undefined,
+        ),
         extension,
       );
     } catch (error) {
@@ -856,6 +863,7 @@ export function createPagesHandler(
 
   /** One crossing as the page, under a context minted for this request and retired after it. */
   async function cross(
+    signal: AbortSignal,
     page: string,
     door: string,
     path: PageForward,
@@ -863,14 +871,17 @@ export function createPagesHandler(
     body?: unknown,
     catalogSession?: string,
   ) {
+    signal.throwIfAborted();
     const minted = mintPageDoor(page, door, catalogSession);
+    signal.addEventListener("abort", minted.retire, { once: true });
     try {
       return await live.forward(
         path,
-        { ...headers, [HOST_CONTEXT_HEADER]: minted.token, [HOST_RPC_ORIGIN_HEADER]: page },
+        { ...headers, [HOST_CONTEXT_HEADER]: reveal(minted.token), [HOST_RPC_ORIGIN_HEADER]: page },
         body,
       );
     } finally {
+      signal.removeEventListener("abort", minted.retire);
       minted.retire();
     }
   }
@@ -933,6 +944,7 @@ export function createPagesHandler(
     page: string,
     url: URL,
     caller: Caller,
+    signal: AbortSignal,
   ) {
     const at = `/pages/${slug}/${verb}`;
     const host = verb === "find" ? CATALOGUE : "/actions";
@@ -954,7 +966,35 @@ export function createPagesHandler(
       const scope = await catalogScope(document, caller);
       if (scope.documentKey) query.set("target", scope.documentKey);
       if (scope.bridgeSessionId) query.set("session", scope.bridgeSessionId);
-      return cross(page, at, `${host}?${query}`, {}, undefined, caller.load.view?.session);
+      // The answer names the exact opening it was read for, from the host's own inventory, as
+      // `/call` does: a Page's buttons then need no Revit read (`revit.context.summary`) per change.
+      // Only an opening in the searched session that stood before and after the search is named;
+      // otherwise the Page reads its opening itself.
+      const openingIn = async () => {
+        if (!document) return null;
+        const resolution = resolvePageTarget(document, await sessionsFor(caller));
+        const session =
+          resolution.kind === "resolved" && resolution.target.kind === "document"
+            ? resolution.target.session
+            : undefined;
+        return session && session === scope.bridgeSessionId ? lifetimeOf(resolution) : null;
+      };
+      const before = await openingIn();
+      const response = await cross(
+        signal,
+        page,
+        at,
+        `${host}?${query}`,
+        {},
+        undefined,
+        caller.load.view?.session,
+      );
+      const opening = before && response.ok ? await openingIn() : null;
+      if (!opening || !sameAct(before ?? undefined, opening)) return response;
+      const headers = new Headers(response.headers);
+      headers.set("x-pe-resolved-document-key", encodeURIComponent(opening.key));
+      headers.set("x-pe-resolved-fence", encodeURIComponent(JSON.stringify(opening.fence)));
+      return new Response(response.body, { status: response.status, headers });
     }
     // So do its act outcomes (review 3): `/actions` reads the session scope's document, as the
     // call door sends it. On no document a Page acts on the host, so it sees only those acts.
@@ -967,6 +1007,7 @@ export function createPagesHandler(
       }),
     );
     const response = await cross(
+      signal,
       page,
       at,
       `${host}?${outcomes}`,
@@ -1064,6 +1105,7 @@ export function createPagesHandler(
         const ref = lifetimeOf(resolution);
         if (expected && !sameAct(expected, ref)) return stalePageAct(at);
         const response = await cross(
+          request.signal,
           page,
           at,
           "/call",
@@ -1116,6 +1158,7 @@ export function createPagesHandler(
       if (opens && !opening) return problem(400, "Open the tool again from the current Page.");
       if (opens && !expected)
         return await cross(
+          request.signal,
           page,
           at,
           capabilityActPath,
@@ -1149,7 +1192,7 @@ export function createPagesHandler(
         opening,
       });
       if (!sent.success) return problem(400, "Invalid Do request");
-      return await cross(page, at, capabilityActPath, {}, sent.data);
+      return await cross(request.signal, page, at, capabilityActPath, {}, sent.data);
     } catch (error) {
       if (error instanceof Refused) return refused(error.refusal);
       throw error;
@@ -1185,7 +1228,13 @@ export function createPagesHandler(
    * A browser navigation opens a Page Place (ADR 0062). A registered Revit strip loads the Page
    * itself. The redirect carries the authored query and chooses a sole document only at open time.
    */
-  async function pagePlace(slug: string, dir: string, url: URL, named: DocumentKey | null) {
+  async function pagePlace(
+    slug: string,
+    dir: string,
+    url: URL,
+    named: DocumentKey | null,
+    kept?: { prefix: string; members: readonly PackageMember[] },
+  ) {
     const query = Object.fromEntries(url.searchParams);
     const { target: _target, ...pageQuery } = query;
     const open = (await live.sessions()).flatMap((session) =>
@@ -1193,7 +1242,12 @@ export function createPagesHandler(
         doc.key ? [{ key: doc.key, family: doc.isFamilyDocument }] : [],
       ),
     );
-    const needs = needsOf(await readFile(join(dir, "index.html"), "utf8").catch(() => ""));
+    const index = kept?.members.find((one) => one.path === `${kept.prefix}/index.html`);
+    const needs = needsOf(
+      kept
+        ? Buffer.from(index?.bytes ?? []).toString("utf8")
+        : await readFile(join(dir, "index.html"), "utf8").catch(() => ""),
+    );
     const target = named ?? soleOpening(needs, open);
     const address = routeAddress("page");
     return new Response(null, {
@@ -1387,7 +1441,7 @@ export function createPagesHandler(
     if ((verb === "call" || verb === "act") && request.method === "POST")
       return door(verb, slug, where.key, request, caller);
     if ((verb === "find" || verb === "actions") && request.method === "GET")
-      return lookup(verb, slug, where.key, url, caller);
+      return lookup(verb, slug, where.key, url, caller, request.signal);
     if (verb === "events" && request.method === "GET") {
       const after = Number(
         url.searchParams.get("after") ?? request.headers.get("last-event-id") ?? 0,
@@ -1409,7 +1463,7 @@ export function createPagesHandler(
     const html = rest.length === 0 || extname(rest.at(-1) ?? "").toLowerCase() === ".html";
     const fileTarget = documentKeySchema.safeParse(url.searchParams.get("target")).data ?? null;
     if (html && !view && request.headers.get("sec-fetch-dest") === "document")
-      return pagePlace(slug, where.dir, url, fileTarget);
+      return pagePlace(slug, where.dir, url, fileTarget, where.kept);
     return file(
       slug,
       where.dir,
@@ -1419,6 +1473,7 @@ export function createPagesHandler(
       caller,
       request,
       view,
+      where.kept,
     );
   }
 }

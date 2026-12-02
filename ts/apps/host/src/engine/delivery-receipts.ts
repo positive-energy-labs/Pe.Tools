@@ -31,7 +31,13 @@ export const deliveryReceipts = (baseDir: string, chatKey: string) => {
     write: (entries: readonly DeliveryReceipt[], id: string, entry?: DeliveryReceipt) =>
       Effect.tryPromise(async () => {
         const filtered = entries.filter((item) => item.id !== id);
-        const next = entry ? [...filtered, entry].slice(-limit) : filtered;
+        const updated = entry ? [...filtered, entry] : filtered;
+        let skipResolved = updated.filter((item) => item.accepted).length - limit;
+        const next = updated.filter((item) => {
+          if (!item.accepted || skipResolved <= 0) return true;
+          skipResolved--;
+          return false;
+        });
         await mkdir(dirname(path), { recursive: true });
         const temporary = path + "." + randomUUID() + ".tmp";
         try {

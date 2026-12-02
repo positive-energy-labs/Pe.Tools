@@ -34,10 +34,41 @@ const documentMembers = new Set([
   "title",
   "visibilityState",
 ]);
+const traversalMembers = {
+  history: new Set(["go", "back", "forward"]),
+  navigation: new Set(["back", "forward", "traverseTo"]),
+};
+
+const memberName = (node) => (node.computed ? node.property.value : node.property.name);
+
+const receiverName = (node) =>
+  node.type === "Identifier"
+    ? node.name
+    : node.type === "MemberExpression"
+      ? memberName(node)
+      : undefined;
 
 export default {
   meta: { name: "browser-address" },
   rules: {
+    "no-traversal": {
+      meta: {
+        type: "problem",
+        messages: { traversal: "Browser history traversal belongs to the person." },
+      },
+      create(context) {
+        return {
+          MemberExpression(node) {
+            const receiver = receiverName(node.object);
+            if (
+              (receiver === "history" || receiver === "navigation") &&
+              traversalMembers[receiver].has(memberName(node))
+            )
+              context.report({ node, messageId: "traversal" });
+          },
+        };
+      },
+    },
     "window-member": {
       meta: {
         type: "problem",

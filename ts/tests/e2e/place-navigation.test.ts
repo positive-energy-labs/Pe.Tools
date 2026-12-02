@@ -53,18 +53,23 @@ async function address(p: Page, path: string) {
   await find(p, path);
   return p.until(async () => {
     const url = new URL(await p.url());
-    return url.pathname === new URL(path, url).pathname && url.searchParams.get("place");
+    return url.pathname === new URL(path, url).pathname ? url.searchParams.get("place") : null;
   }, `${path} opens a Place`);
 }
 
-async function history(p: Page, by: -1 | 1) {
+async function history(p: Page, by: -2 | -1 | 1) {
   const snapshot = await p.send("Page.getNavigationHistory");
   const entry = snapshot.entries[snapshot.currentIndex + by];
   expect(new URL(entry.url).origin).toBe(new URL(await p.url()).origin);
   await p.send("Page.navigateToHistoryEntry", { entryId: entry.id });
+  await p.until(async () => {
+    const current = await p.send("Page.getNavigationHistory");
+    return current.entries[current.currentIndex]?.id === entry.id;
+  }, "the browser reaches the requested history entry");
+  return entry.id;
 }
 
-test("closed tabs leave no Back or Forward stops", async () => {
+test("closed tabs fall back in place on Back, Forward and a direct load", async () => {
   const p = await connect();
   const evidence = dirname(process.env.E2E_RESULT_PATH!);
   try {
@@ -78,26 +83,24 @@ test("closed tabs leave no Back or Forward stops", async () => {
       await at(p, id);
     };
     await select(b);
-    await select(a);
-    await select(b);
     await closeOnDesk(p, b);
     await p.until(async () => {
       const ids = (await savedRows()).map(({ id }) => id);
       return !ids.includes(b) && ids.includes(a) && ids.includes(c);
     }, "the host closed Pods and kept Settings and Ops");
-    await at(p, a);
+    await at(p, c);
     await history(p, -1);
     await at(p, c);
-    await history(p, 1);
-    await at(p, a);
-    await history(p, -1);
+    const rewritten = await history(p, -1);
     await at(p, c);
     await history(p, -1);
     await at(p, a);
+    expect(await history(p, 1)).toBe(rewritten);
+    await at(p, c);
     expect(await p.text()).not.toContain("This Place was closed");
     await p.dump(evidence, "history");
     await p.open(new URL(`/pods?place=${b}`, process.env.E2E_WEB!).href);
-    await at(p, a);
+    await at(p, c);
     expect(await p.text()).not.toContain("This Place was closed");
     await writeFile(
       join(evidence, "journey-result.json"),
@@ -261,7 +264,7 @@ test("a committed open times out when Places updates stall and retries the same 
   }
 });
 
-test("installed window Forward skips a closed Place after reload", async () => {
+test("installed window Forward replaces a closed Place entry after reload", async () => {
   const p = await connect();
   const evidence = dirname(process.env.E2E_RESULT_PATH!);
   try {
@@ -278,7 +281,7 @@ test("installed window Forward skips a closed Place after reload", async () => {
       const ids = (await savedRows()).map(({ id }) => id);
       return !ids.includes(b) && ids.includes(a) && ids.includes(c);
     }, "the host closed only Pods");
-    await p.click(/^Back$/);
+    await history(p, -2);
     await at(p, a);
     const previousDocument = await p.read<number>("performance.timeOrigin");
     await p.send("Page.reload", { ignoreCache: true });
@@ -291,7 +294,9 @@ test("installed window Forward skips a closed Place after reload", async () => {
         ),
       "the app window reloaded",
     );
-    await p.click(/^Forward$/);
+    await history(p, 1);
+    await at(p, c);
+    await history(p, 1);
     await at(p, c);
     await p.dump(evidence, "installed-forward-after-reload");
     await writeFile(
@@ -306,7 +311,7 @@ test("installed window Forward skips a closed Place after reload", async () => {
   }
 });
 
-test("Forward without the Navigation API skips a closed Place after reload", async () => {
+test("Forward without the Navigation API replaces a closed Place entry after reload", async () => {
   const p = await connect();
   const evidence = dirname(process.env.E2E_RESULT_PATH!);
   const instrument = await p.send("Page.addScriptToEvaluateOnNewDocument", {
@@ -323,7 +328,7 @@ test("Forward without the Navigation API skips a closed Place after reload", asy
       const ids = (await savedRows()).map(({ id }) => id);
       return !ids.includes(b) && ids.includes(a) && ids.includes(c);
     }, "only Pods closed");
-    await history(p, -1);
+    await history(p, -2);
     await at(p, a);
     const time = await p.read<number>("performance.timeOrigin");
     await p.send("Page.reload", { ignoreCache: true });
@@ -336,6 +341,8 @@ test("Forward without the Navigation API skips a closed Place after reload", asy
       "Settings returned after reload",
     );
     expect(await p.read("typeof window.navigation")).toBe("undefined");
+    await history(p, 1);
+    await at(p, c);
     await history(p, 1);
     await at(p, c);
     await p.dump(evidence, "forward-without-navigation");

@@ -175,7 +175,7 @@ test("a warm ribbon refresh serves its sample, reports failure and recovers thro
     await vi.advanceTimersByTimeAsync(0);
     expect((await warm()).capabilities[0]?.title).toBe("Wall");
     expect(changed).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(5001);
+    await vi.advanceTimersByTimeAsync(15_001);
     expect((await warm()).capabilities[0]?.title).toBe("Wall");
     expect(read).toHaveBeenCalledTimes(2);
     gate.reject(Error("Command source unreachable"));
@@ -185,14 +185,115 @@ test("a warm ribbon refresh serves its sample, reports failure and recovers thro
       sources: { "Revit commands": { state: "unknown", reason: "Command source unreachable" } },
     });
     expect(changed).toHaveBeenCalledTimes(2);
-    // The interval may tick before the failed sample is five seconds old.
-    await vi.advanceTimersByTimeAsync(10_000);
+    // The interval may tick before the failed sample is fifteen seconds old.
+    await vi.advanceTimersByTimeAsync(20_000);
     expect((await warm()).capabilities[0]?.title).toBe("Updated wall");
     expect(read).toHaveBeenCalledTimes(3);
     expect(changed).toHaveBeenCalledTimes(3);
   } finally {
     gate.resolve(list());
     release();
+    vi.useRealTimers();
+  }
+});
+
+// Review 4787434b: one failed read must not grey working buttons for the whole 15 s cadence.
+test("a failed command-list read retries at the usual cadence, not the slow one", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("fetch", async () => Response.json({ operations: [], bridgeSessionId: "a" }));
+  const read = vi
+    .fn<(_: string) => Promise<ListData>>()
+    .mockRejectedValueOnce(Error("Revit is busy"))
+    .mockResolvedValue(list(wall));
+  const catalog = owner(read);
+  const selected = scope("a");
+  const release = catalog.observe(vi.fn(), selected);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect((await catalog.search(selected, "revit")).capabilities).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await catalog.search(selected, "revit");
+    expect(read).toHaveBeenCalledTimes(2);
+    expect((await catalog.search(selected, "revit")).capabilities[0]).toMatchObject({
+      availability: { state: "available" },
+    });
+  } finally {
+    release();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+// Review 706593a1 #4: a read that lands after an edit made while it was out did not see that edit.
+test("an edit made while the command list is being read gets its own read", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("fetch", async () => Response.json({ operations: [], bridgeSessionId: "a" }));
+  const slow = Promise.withResolvers<ListData>();
+  const read = vi
+    .fn<(_: string) => Promise<ListData>>()
+    .mockResolvedValueOnce(list(wall))
+    .mockReturnValueOnce(slow.promise)
+    .mockResolvedValue(list({ ...wall, canPost: false }));
+  const catalog = owner(read);
+  const selected = scope("a");
+  const release = catalog.observe(vi.fn(), selected);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    await catalog.search(selected, "revit");
+    void catalog.changed({ kind: "edits", sessionId: "a" });
+    await vi.advanceTimersByTimeAsync(1_500);
+    await catalog.search(selected, "revit");
+    expect(read).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(100);
+    void catalog.changed({ kind: "edits", sessionId: "a" }); // while the second read is out
+    slow.resolve(list(wall));
+    await vi.advanceTimersByTimeAsync(1_500);
+    await catalog.search(selected, "revit");
+    expect(read).toHaveBeenCalledTimes(3);
+    expect((await catalog.search(selected, "revit")).capabilities[0]?.availability?.state).not.toBe(
+      "available",
+    );
+  } finally {
+    release();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+test("model edits keep the ribbon rows on screen and cost one read at the next poll", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("fetch", async () => Response.json({ operations: [], bridgeSessionId: "a" }));
+  const read = vi
+    .fn<(_: string) => Promise<ListData>>()
+    .mockResolvedValueOnce(list(wall))
+    .mockResolvedValue(list({ ...wall, canPost: false }));
+  const catalog = owner(read);
+  const selected = scope("a");
+  const release = catalog.observe(vi.fn(), selected);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const hash = iconHash((await catalog.search(selected, "revit")).capabilities[0]!);
+    // Each edit is followed by the Page's own search, as a catalog change prompts it to.
+    for (let i = 0; i < 10; i++) {
+      void catalog.changed({ kind: "edits", sessionId: "a" });
+      await catalog.search(selected, "revit");
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    // No read on Revit's UI thread per edit, and the row and its icon stay while the list is due.
+    expect(read).toHaveBeenCalledTimes(1);
+    expect((await catalog.search(selected, "revit")).capabilities[0]).toMatchObject({
+      availability: { state: "available" },
+    });
+    expect(catalog.revitCommandIcon(hash)).toEqual(png);
+    await vi.advanceTimersByTimeAsync(1_500);
+    await catalog.search(selected, "revit");
+    expect(read).toHaveBeenCalledTimes(2);
+    expect((await catalog.search(selected, "revit")).capabilities[0]?.availability?.state).not.toBe(
+      "available",
+    );
+  } finally {
+    release();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   }
 });

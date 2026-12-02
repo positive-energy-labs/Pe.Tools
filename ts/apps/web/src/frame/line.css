@@ -15,7 +15,6 @@
   align-items: center;
   padding-inline: calc(var(--gutter) * 2) var(--gutter);
 }
-[data-line-history],
 [data-line-doors] {
   display: inline-flex;
   flex: none;
@@ -26,9 +25,6 @@
   app-region: no-drag;
 }
 
-[data-line-history] {
-  margin-inline: 0 var(--gutter);
-}
 [data-line-doors] > :empty {
   display: none;
 }

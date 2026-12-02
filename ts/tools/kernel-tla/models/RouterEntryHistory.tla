@@ -14,7 +14,7 @@ Token(id, claimed, lineage) == [id |-> id, claimed |-> claimed, lineage |-> line
 Unstamped == Token(0, FALSE, NoValue)
 Entry(url, token) == [url |-> url, token |-> token]
 Request(kind, url, blocked) == [kind |-> kind, url |-> url, blocked |-> blocked]
-Requests == [kind : {"push", "replace", "back", "forward"}, url : Urls, blocked : BOOLEAN]
+Requests == [kind : {"push", "replace"}, url : Urls, blocked : BOOLEAN]
 
 ReadyInit ==
     /\ stack = <<Entry(0, Unstamped), Entry(0, Token(1, TRUE, NoValue))>>
@@ -43,8 +43,6 @@ Ids(entries) == {entries[i].token.id : i \in 1..Len(entries)} \ {0}
 Attempt(kind, url, blocked) ==
     /\ ~loading
     /\ Len(queue) < 2
-    /\ (kind = "back" => blocked /\ cursor > 1 /\ url = stack[cursor - 1].url)
-    /\ (kind = "forward" => blocked /\ cursor < Len(stack) /\ url = stack[cursor + 1].url)
     /\ IF Len(queue) = 0
        THEN blocked \/ kind # "push" \/ nextId <= MaxId
        ELSE /\ Head(queue).kind = "push" /\ ~Head(queue).blocked

@@ -19,7 +19,6 @@ import {
   type SubjectKey,
 } from "@pe/kit/lang/attention";
 import { ButtonGroup } from "@pe/kit/lang/button-group";
-import { Button } from "@pe/kit/lang/button";
 import { land } from "@pe/kit/lang/land";
 import { useLiveOrbit } from "@pe/kit/lang/live-orbit";
 import { Pane, PaneOverlay } from "@pe/kit/lang/pane";
@@ -406,16 +405,13 @@ export function Picture<L extends string, F extends string>({
       : onIssueHover(target?.key ?? null);
 
   // A named alias jump writes selection and view together; its landing marks the subject.
-  const [landed, setLanded] = useState<{ box: DOMRect | null; back: string; n: number } | null>(
-    null,
-  );
+  const [landed, setLanded] = useState<{ box: DOMRect | null; n: number } | null>(null);
   // A jump whose subject has neither meshes nor a centreline here says so instead of doing nothing.
   const [absent, setAbsent] = useState<string | null>(null);
-  const markLanding = (ids: ReadonlySet<number>, back: string) => () => {
+  const markLanding = (ids: ReadonlySet<number>) => () => {
     const host = pictureHost?.getBoundingClientRect();
     const box = onScreen(boundsOfIds(read.meshes, content.lines, ids, elements));
     setLanded({
-      back,
       n: performance.now(),
       box:
         box && host
@@ -428,7 +424,6 @@ export function Picture<L extends string, F extends string>({
           : null,
     });
   };
-  const backWord = () => (pickedKey ? content.name(pickedKey) : "the previous view");
   const jumpTo = (stage: ReturnType<typeof useStage>, key: SubjectKey) => {
     const { selected: next, ids } = jumpSubject(key, members, elements);
     const same = next === page.selected;
@@ -441,7 +436,7 @@ export function Picture<L extends string, F extends string>({
     );
     const view = picture === "model" && box ? stage.poseOf(box) : null;
     if (!view) return same ? undefined : setPage({ selected: next, issue: "" });
-    landing.current = markLanding(ids, same ? "the previous view" : backWord());
+    landing.current = markLanding(ids);
     setPage(same ? { viewport: view } : { selected: next, issue: "", viewport: view });
   };
 
@@ -468,15 +463,10 @@ export function Picture<L extends string, F extends string>({
         host: pictureHost,
         selectedBounds: boundsOfIds(read.meshes, content.lines, selected, elements),
         clearSelection: clearPick,
-        onHistoryStep: () => {
-          setLanded(null);
-          setAbsent(null);
-        },
       }}
     >
       {(stage) => {
         pictureJump.current = (key) => jumpTo(stage, key);
-        const goBack = () => stage.go("back");
 
         const readout = (
           <PictureReadout
@@ -492,19 +482,6 @@ export function Picture<L extends string, F extends string>({
             }
             summary={pickedKey != null ? undefined : content.readout.summary}
             onClear={pickedKey == null ? undefined : () => pick(null)}
-            foot={
-              landed ? (
-                <Button
-                  kind="nav"
-                  direction="back"
-                  label={`Back to ${landed.back}`}
-                  reason={`Back to ${landed.back} · Alt+← or the mouse's back button`}
-                  onClick={goBack}
-                >
-                  back to {landed.back}
-                </Button>
-              ) : null
-            }
           >
             {pickedKey != null ? content.readout.facts?.(pickedKey) : content.readout.idle}
           </PictureReadout>

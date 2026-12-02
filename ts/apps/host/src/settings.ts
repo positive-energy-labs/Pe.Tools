@@ -561,7 +561,7 @@ const writablePath = Effect.fnUntraced(function* (
         400,
       ),
     );
-  const directory = yield* podFolder(request.pod, ctx);
+  const directory = yield* podFolder(request.pod, ctx, true);
   const home = podHome(directory, ctx.pointer);
   return podMemberKind.in(
     stateTree(dirname((ctx.machine ?? hostState()).state)).home({
@@ -750,7 +750,12 @@ export const composedSpec = Effect.fnUntraced(function* (
   };
 });
 
-export const podFolder = Effect.fnUntraced(function* (podId: string, ctx: PodContext = {}) {
+export const podFolder = Effect.fnUntraced(function* (
+  podId: string,
+  ctx: PodContext = {},
+  /** A write target: the Pod must come from a read that completed, not a kept last-good copy. */
+  forWrite = false,
+) {
   // A fresh home activates shipped pods only when the background import lands; reading before
   // it would answer "inactive" for a pod that is about to be active (bounded, installed-pods.ts).
   yield* podContentReady(ctx);
@@ -768,6 +773,16 @@ export const podFolder = Effect.fnUntraced(function* (podId: string, ctx: PodCon
         errorMessage(error).includes("claimed") ? 409 : 404,
       ),
   });
+  // A kept last-good Pod (its re-read failed) still runs and reads, but its folder may now hold
+  // another Pod: a write waits for a read that completed.
+  if (forWrite && pod.rereadFailure)
+    return yield* Effect.fail(
+      new LocalOpError(
+        "pod.resolve",
+        `Pod '${podId}' could not be re-read just now (${pod.rereadFailure}). Try again when its folder answers.`,
+        503,
+      ),
+    );
   return pod.directory;
 });
 

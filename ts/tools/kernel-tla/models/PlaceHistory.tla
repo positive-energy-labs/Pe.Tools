@@ -10,48 +10,45 @@ Histories == {
   <<"B", "A", "C">>
 }
 
-VARIABLES history, live, current, repeated
-vars == <<history, live, current, repeated>>
+VARIABLES history, live, current, reached
+vars == <<history, live, current, reached>>
 
 Init ==
   /\ history \in Histories
   /\ live = Places
   /\ current \in 1..Len(history)
-  /\ repeated = FALSE
+  /\ reached = current
 
 Available(uri, open) == uri \in open \cup {Desk}
 
-\* router-entry-history.ts nextLive: native entries stay opaque outside the traversal.
-Destination(direction, open) ==
-  LET candidates == { i \in 1..Len(history) :
-                        /\ (i - current) * direction > 0
-                        /\ (Available(history[i], open) \/
-                              ((i - current) = direction /\ Drift = "closed"))
-                     }
-      distinct == { i \in candidates : history[i] # history[current] \/ Drift = "duplicate" }
-  IN IF distinct = {} THEN current
-     ELSE CHOOSE i \in distinct : \A j \in distinct : (i - j) * direction <= 0
+\* A, B, C are in opening order.
+Fallback(open) ==
+  CASE "C" \in open -> "C"
+    [] "B" \in open -> "B"
+    [] "A" \in open -> "A"
+    [] OTHER -> Desk
 
-\* Shell navigation handles loss of the current Place for both local and remote closes.
+Repair(at, open) ==
+  IF Available(history[at], open) \/ Drift = "closed"
+  THEN history
+  ELSE [history EXCEPT ![at] = Fallback(open)]
+
 Close(place) ==
   /\ place \in live
   /\ live' = live \ {place}
-  /\ IF history[current] # place
-     THEN UNCHANGED <<current, history>>
-     ELSE LET prior == Destination(-1, live') IN
-          IF prior # current
-          THEN /\ current' = prior /\ UNCHANGED history
-          ELSE /\ UNCHANGED current
-               /\ \E fallback \in live' \cup {Desk} :
-                    history' = [history EXCEPT ![current] = fallback]
-  /\ repeated' = FALSE
+  /\ history' = Repair(current, live')
+  /\ UNCHANGED <<current, reached>>
 
+\* The person chooses the entry. The app can replace that entry in place.
 Go(direction) ==
-  /\ current' = Destination(direction, live)
-  /\ repeated' = (current' # current /\ history[current'] = history[current])
-  /\ UNCHANGED <<history, live>>
+  /\ current + direction \in 1..Len(history)
+  /\ reached' = current + direction
+  /\ current' = IF Drift = "skip" /\ ~Available(history[reached'], live)
+                THEN current ELSE reached'
+  /\ history' = Repair(current', live)
+  /\ UNCHANGED live
 
 Spec == Init /\ [][(\E place \in Places : Close(place)) \/ (\E d \in {-1, 1} : Go(d))]_vars
 AddressNamesLivePlace == Available(history[current], live)
-TraversalChangesPlace == ~repeated
+StaysOnReachedEntry == current = reached
 =============================================================================

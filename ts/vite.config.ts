@@ -70,7 +70,10 @@ const config = {
       { name: "pe", specifier: "./scripts/oxlint-effect-edge.js" },
       { name: "browser-address", specifier: "./scripts/oxlint-browser-window.js" },
     ],
-    rules: { "vite-plus/prefer-vite-plus-imports": "error" },
+    rules: {
+      "vite-plus/prefer-vite-plus-imports": "error",
+      "browser-address/no-traversal": "error",
+    },
     // ADR 0029 rule 2: every fiber end in product code names its reason on the line.
     overrides: [
       { files: ["apps/**", "packages/**"], rules: { "pe/effect-edge": "error" } },
@@ -91,6 +94,7 @@ const config = {
             "opener",
             "location",
             "history",
+            "navigation",
             "globalThis",
             "open",
           ],
@@ -107,6 +111,7 @@ const config = {
         rules: {
           "no-restricted-globals": "off",
           "browser-address/window-member": "off",
+          "browser-address/no-traversal": "off",
         },
       },
       {
