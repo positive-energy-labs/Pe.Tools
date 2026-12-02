@@ -3,7 +3,13 @@ import type { Stats } from "node:fs";
 import { createHash } from "node:crypto";
 import { scriptPodMemberBounds } from "@pe/host-contracts/generated";
 import { join, resolve, sep } from "node:path";
-import { logPackageDiscovery } from "./pod-discovery-log.ts";
+import {
+  logPackageDiscovery,
+  logPodFailure,
+  notePodOperation,
+  podChildFailures,
+  podOperation,
+} from "./pod-discovery-log.ts";
 import { readPackageWork, type PackageCensus } from "./pod-capture.ts";
 
 const metadataScanSlowMs = 500;
@@ -179,10 +185,15 @@ export async function podsDiskSignature(
     prior: ReadonlyMap<unknown, unknown[]>,
   ): Promise<void> => {
     signal.throwIfAborted();
+    notePodOperation(
+      signal,
+      member === "pod.json" ? "read-manifest" : member ? "read-member" : "root-check",
+    );
     const info = await lstat(absolute);
     signal.throwIfAborted();
     entries.push(await row(absolute, info, signal, prior.get(absolute)));
     if (!info.isDirectory() || info.isSymbolicLink()) return;
+    notePodOperation(signal, "list-children");
     for (const name of (await readdir(absolute)).sort()) {
       signal.throwIfAborted();
       const path = member ? `${member}/${name}` : name;
@@ -198,6 +209,9 @@ export async function podsDiskSignature(
         const entries: unknown[] = [];
         entries.push(root);
         const started = performance.now();
+        const failures = podChildFailures(root, "metadata");
+        const rootSignal = roots.length === 1 ? signal : undefined;
+        let rootOperation: "root-check" | "list-children" = "root-check";
         let logged = false;
         const startLog = () => {
           if (logged) return;
@@ -210,17 +224,25 @@ export async function podsDiskSignature(
           signal?.throwIfAborted();
           // Identity listing can settle after the request's five-second deadline (A9b).
           // Keep choose's late-publication path; per-Pod timers start only after this root IO.
+          notePodOperation(rootSignal, rootOperation);
           const info = await lstat(root);
           signal?.throwIfAborted();
           entries.push(await row(root, info, signal));
           if (info.isDirectory() && !info.isSymbolicLink()) {
+            rootOperation = "list-children";
+            notePodOperation(rootSignal, rootOperation);
             const names = await readdir(root);
+            notePodOperation(rootSignal);
             const children = await Promise.all(
               names.sort().map(async (name) => {
                 const directory = join(root, name);
                 let manifestRow: unknown[] | undefined;
+                const started = performance.now();
+                let childSignal: AbortSignal | undefined;
                 try {
                   return await readPackageWork(directory, signal, async (signal) => {
+                    childSignal = signal;
+                    notePodOperation(signal, "read-manifest");
                     const entries: unknown[] = [];
                     const prior = before.get(resolve(directory));
                     const oldRows: unknown[][] = prior ? JSON.parse(prior) : [];
@@ -260,7 +282,8 @@ export async function podsDiskSignature(
                     error.code === "ENOENT"
                   )
                     return [[directory, "missing"]];
-                  outcome = "partial";
+                  outcome = "incomplete";
+                  failures.failure(name, podOperation(childSignal), error, started);
                   // A failed Pod loses only its own witness. Successful neighbours still reuse
                   // their bytes; an unknown whole-home signature used to recapture every Pod.
                   return [
@@ -278,9 +301,14 @@ export async function podsDiskSignature(
           if (error instanceof Error && "code" in error && error.code === "ENOENT") {
             outcome = "missing";
             entries.push("missing");
-          } else entries.push([root, "unavailable", String(error)]);
+          } else {
+            logPodFailure(root, "metadata", undefined, rootOperation, error, started);
+            entries.push([root, "unavailable", String(error)]);
+          }
         } finally {
+          notePodOperation(rootSignal);
           clearTimeout(slowLog);
+          const count = failures.flush();
           if (
             logged ||
             outcome !== "completed" ||
@@ -288,7 +316,7 @@ export async function podsDiskSignature(
           ) {
             startLog();
             logPackageDiscovery(
-              `Pod folder metadata scan end folder=${JSON.stringify(root)} durationMs=${Math.round(performance.now() - started)} outcome=${outcome}`,
+              `Pod folder metadata scan end folder=${JSON.stringify(root)} durationMs=${Math.round(performance.now() - started)} outcome=${outcome}${count ? ` unavailableCount=${count}` : ""}`,
             );
           }
         }
