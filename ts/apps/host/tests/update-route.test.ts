@@ -1,4 +1,8 @@
 import { updateFixture } from "./storage.ts";
+import { stateFixture } from "../../../tests/isolated-home/storage.ts";
+import { receiptGoldenEnvelope } from "../../../packages/agent-contracts/tests/receipt-fixture.ts";
+import { journalAt } from "./effect-test.ts";
+import { createReceiptExport, recordUpdateFact } from "../src/receipt-export.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -249,11 +253,10 @@ test.each(["handoff", "abandon"])(
   },
 );
 
-test("a failed MSI does not stop recovery of later restoration evidence", async () => {
+test("a terminal failed MSI settles without a successor step and stops polling", async () => {
   const f = await fixture();
   try {
-    const admitted = await f.reader.apply(plan.planId);
-    const initial = admitted.receipt!;
+    const initial = (await f.reader.apply(plan.planId)).receipt!;
     const leg = initial.legs[0]!;
     f.confirm({
       ...initial,
@@ -262,33 +265,16 @@ test("a failed MSI does not stop recovery of later restoration evidence", async 
     });
     const successor = f.make();
     expect((await successor.refresh(false)).lifecycle).toMatchObject({
-      state: "host-starting",
-      outcome: {
-        status: "pending",
-        evidence: { installation: "failed", restart: "not-confirmed" },
-      },
-    });
-    f.confirm({
-      ...initial,
-      state: "failed",
-      legs: [
-        ...initial.legs,
-        { ...leg, name: "install", status: "failed", exitCode: 1603 },
-        { ...leg, name: "reopen:C:/saved.rvt", status: "failed" },
-        { ...leg, name: "successor", status: "failed" },
-      ],
-    });
-    expect((await successor.refresh(false)).lifecycle).toMatchObject({
       state: "result",
       outcome: {
         status: "failed",
-        evidence: {
-          installation: "failed",
-          reopening: { verdict: "failed", documents: ["saved.rvt"] },
-          restart: "failed",
-        },
+        evidence: { installation: "failed", restart: "not-confirmed" },
       },
     });
+    const calls = f.calls.length;
+    await successor.refresh(false);
+    expect(f.calls).toHaveLength(calls);
+    expect(f.facts).toMatchObject([{ kind: "settled", state: "failed", exitCode: 1603 }]);
   } finally {
     await f.close();
   }
@@ -383,6 +369,17 @@ test("a journal handoff is read while the apply reply is still outstanding", asy
 
 test("an outstanding HTTP apply answers with its own abandoned id and its late result is shown once", async () => {
   const f = await fixture();
+  const stamp = receiptGoldenEnvelope.stamp!;
+  const journal = journalAt(join(f.dir, "journal.json"), Date.now, () => stamp);
+  const sent: unknown[] = [];
+  const exporter = createReceiptExport({
+    journal,
+    root: stateFixture(f.dir),
+    stamps: { host: { ...stamp, component: "host" }, web: { ...stamp, component: "web" } },
+    send: async (event) => {
+      sent.push(event);
+    },
+  });
   const started = Promise.withResolvers<string>();
   const reply = Promise.withResolvers<Envelope<unknown>>();
   let clock = Date.now();
@@ -401,9 +398,22 @@ test("an outstanding HTTP apply answers with its own abandoned id and its late r
         started.resolve(id);
         return reply.promise;
       }
-      return envelope({ ...receipt(id, "ok"), planId: checked.planId });
+      const pending = receipt(id);
+      const leg = pending.legs[0]!;
+      return envelope(
+        {
+          ...pending,
+          planId: checked.planId,
+          legs: [
+            ...pending.legs,
+            { ...leg, name: "install", exitCode: 0 },
+            { ...leg, name: "successor" },
+          ],
+        },
+        4,
+      );
     },
-    { now: () => new Date(clock).toISOString() },
+    { now: () => new Date(clock).toISOString(), fact: (fact) => recordUpdateFact(exporter, fact) },
   );
   const web = HttpRouter.toWebHandler(
     updateRoutes.pipe(
@@ -443,8 +453,17 @@ test("an outstanding HTTP apply answers with its own abandoned id and its late r
     });
     reply.resolve(envelope(receipt(id), 4));
     late = receipt(id, "ok");
-    const result = (await reader.refresh(false)).previousResults?.[0];
+    const refreshed = await reader.refresh(false);
+    expect(refreshed.lifecycle).toMatchObject({
+      requestId: replacement.requestId,
+      outcome: { status: "pending", evidence: { installation: "succeeded", restart: "succeeded" } },
+    });
+    const result = refreshed.previousResults?.[0];
     expect(result).toMatchObject({ result: { requestId: id }, abandoned: true });
+    await reader.refresh(false);
+    await exporter.close();
+    expect(await journal.read({ kinds: ["usage"], requestId: id })).toHaveLength(1);
+    expect(sent).toMatchObject([{ event: "update_outcome", properties: { outcome: "succeeded" } }]);
     await reader.respond(id, "shown");
     const restarted = f.make(f.run, { now: () => new Date(clock).toISOString() });
     expect((await restarted.refresh(false)).previousResults?.[0]).toMatchObject({
@@ -458,6 +477,7 @@ test("an outstanding HTTP apply answers with its own abandoned id and its late r
         .previousResults,
     ).toEqual([]);
   } finally {
+    await exporter.close();
     await web.dispose();
     await f.close();
   }

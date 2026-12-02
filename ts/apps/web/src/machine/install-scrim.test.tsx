@@ -154,11 +154,11 @@ test("a late handoff warns a surface after the shared dialog was dismissed", () 
   );
 });
 
-test("the ready app is usable while Revit recovery is still being checked", () => {
+test("a late abandoned result appears while the next update is recovering Revit", () => {
   const machine = MACHINE_SEEDS.disconnected.previous;
   const lifecycle = machine.update.lifecycle;
   if (!updateInProgress(lifecycle)) throw Error("Expected an in-progress fixture");
-  render(
+  const draw = (previousResults: typeof machine.update.previousResults) => (
     <InstallGate
       fixture={false}
       reading={{
@@ -167,6 +167,7 @@ test("the ready app is usable while Revit recovery is still being checked", () =
           ...machine,
           update: {
             ...machine.update,
+            previousResults,
             lifecycle: {
               ...lifecycle,
               state: "host-starting",
@@ -188,12 +189,31 @@ test("the ready app is usable while Revit recovery is still being checked", () =
           },
         },
       }}
-    />,
+    />
   );
+  const { rerender } = render(draw([]));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByRole("status").textContent).toContain(
     "Pe.Tools is updated and ready. Checking Revit recovery.",
   );
+  rerender(
+    draw([
+      {
+        abandoned: true,
+        result: {
+          requestId: "earlier-update",
+          version: "0.7.0",
+          startedAtUtc: "",
+          finishedAtUtc: "",
+          source: "web",
+          state: "result",
+          outcome: { status: "ok", evidence: { kind: "up-to-date", closure: [], reason: null } },
+        },
+      },
+    ]),
+  );
+  expect(screen.getByText("Result of the abandoned update to 0.7.0.")).toBeTruthy();
+  expect(screen.getByText("Pe.Tools is updated and ready. Checking Revit recovery.")).toBeTruthy();
 });
 
 test.each(["succeeded", "failed"] as const)(

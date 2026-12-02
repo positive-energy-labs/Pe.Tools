@@ -312,7 +312,24 @@ export function createUpdateReader(options: {
 
   const bannerVisible = (shownAt: string | null | undefined, at: number) =>
     !shownAt || at - Date.parse(shownAt) < RESULT_MS;
+  function announceSettlements(before: StoredUpdate | undefined, after: StoredUpdate | undefined) {
+    if (!options.fact || !after) return;
+    const records = (state: StoredUpdate | undefined) => [
+      ...(state && "requestId" in state ? [state] : []),
+      ...(state?.previous ?? []).map(({ record }) => record),
+    ];
+    const prior = new Map(
+      records(before).map((record) => [record.requestId, settledState(record)]),
+    );
+    // Loading after a restart can replay a fact. Receipt export deduplicates by request ID.
+    for (const record of records(after)) {
+      const status = settledState(record);
+      if (status && status !== prior.get(record.requestId))
+        options.fact(settledFact(record, status));
+    }
+  }
   function save(change: (fresh: StoredUpdate | undefined) => StoredUpdate, newAdmission = false) {
+    const before = stored;
     let written!: StoredUpdate;
     updateFence(options.file, (read): StoredUpdate => {
       if (read.kind === "unavailable") {
@@ -336,6 +353,7 @@ export function createUpdateReader(options: {
     pausedVersion = written.pausedVersion ?? null;
     rejected = false;
     saved.committed(written, JSON.stringify(written));
+    announceSettlements(before, written);
   }
   const snapshot = (): MachineUpdate => {
     const at = Date.parse(now());
@@ -374,6 +392,7 @@ export function createUpdateReader(options: {
     const read = saved.read();
     if (read.kind === "ok" && read.value === stored) return;
     const prior = admission;
+    const before = stored;
     const wasStored = stored !== undefined;
     const wasUnavailable = unavailable;
     const wasRejected = rejected;
@@ -408,14 +427,7 @@ export function createUpdateReader(options: {
           error: admission?.receiptError ?? null,
         },
       };
-      // A restart may repeat an already recorded terminal fact. The journal dedupes by request.
-      const settled = admission && settledState(admission);
-      if (
-        admission &&
-        settled &&
-        (!prior || prior.requestId !== admission.requestId || settled !== settledState(prior))
-      )
-        options.fact?.(settledFact(admission, settled));
+      announceSettlements(before, stored);
       publish();
     }
   }
@@ -438,11 +450,8 @@ export function createUpdateReader(options: {
             : history,
       };
     }, !prior);
-    const before = admission?.requestId === record.requestId ? settledState(admission) : null;
     admission = record;
-    const after = settledState(record);
-    if (after) automaticPending = false;
-    if (after && after !== before) options.fact?.(settledFact(record, after));
+    if (settledState(record)) automaticPending = false;
     const handingOff = phase === "preparing" && interpretUpdate(record).status === "handoff";
     const late = Date.parse(now()) >= Date.parse(record.deadlineAtUtc);
     if (handingOff) {
@@ -877,19 +886,11 @@ function mergeReceipt(
   at: string,
   receiptError: string | null,
 ): Admission {
-  if (record.launchFailure) return record;
+  if (settledState(record)) return record;
   const held = record.receipt;
-  if (held) {
-    const incoming = { ...record, receipt };
-    const final = settledState(record);
-    const incomingFinal = settledState(incoming);
-    if (final && !incomingFinal) return record;
+  if (held && receipt.state === "running") {
     const stage = receiptStage(receipt) - receiptStage(held);
-    if (
-      stage < 0 ||
-      (stage === 0 && receipt.legs.length < held.legs.length && (!incomingFinal || final))
-    )
-      return record;
+    if (stage < 0 || (stage === 0 && receipt.legs.length < held.legs.length)) return record;
     if (JSON.stringify(held) === JSON.stringify(receipt) && record.receiptError === receiptError)
       return record;
   }
@@ -982,12 +983,10 @@ function interpretUpdate(record: Admission): UpdateOutcome {
   if (install?.status === "refused")
     return finish("refused", "The installer declined to start the update.");
   if (install?.status === "failed") {
-    if (install.exitCode === null) return finish("failed", "The installer could not start.");
-    // The SDK reports a failed MSI immediately and restores the old version before
-    // starting its host. This path records a successor step instead of a done step.
-    return receipt.legs.some(({ name }) => name === "successor")
-      ? finish("failed", INSTALL_FAILED)
-      : { status: "pending", evidence: details };
+    return finish(
+      "failed",
+      install.exitCode === null ? "The installer could not start." : INSTALL_FAILED,
+    );
   }
   if (receipt.state === "ok") {
     return receipt.legs.findLast(({ name }) => name === "done")?.status === "warning"
