@@ -47,6 +47,8 @@ def check(observe):
     require(planned == sorted(map(PureWindowsPath, update["reopen"])),
             "The update receipt did not retain the planned reopen set")
 
+    require(update["timingsStatus"] == "published",
+            f"Update did not publish its timing report: {update['timingsStatus']}")
     timings = update["timings"]
     require(timings is not None and timings["successor"] is not None, "No complete timing report")
     phases = timings["phases"]
@@ -89,6 +91,7 @@ def fixture():
     terminal = {
         **identity, "state": "ok", "reopen": [document],
         "outcome": {"installation": "ok", "restoration": "ok", "successor": "ok"},
+        "timingsStatus": "published",
         "timings": {
             "phases": [
                 {"phase": name, "status": "measured", "durationMs": 100,
