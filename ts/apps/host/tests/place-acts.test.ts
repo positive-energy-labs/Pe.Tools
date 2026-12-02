@@ -39,7 +39,14 @@ function host() {
   let persisted = 0;
   const shell = createShellState({
     incarnation: 1,
-    initial: { places: { places: [] }, lineage: {}, selected: null, delivered: {}, seen: {} },
+    initial: {
+      places: { places: [] },
+      lineage: {},
+      selected: null,
+      seen: {},
+      replies: {},
+      since: 0,
+    },
     persist: () => void persisted++,
     admittedRoutes: () => [{ key: "plans", address: "/plans", place: plans }],
   });

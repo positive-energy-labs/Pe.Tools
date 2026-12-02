@@ -21,7 +21,7 @@ import {
 } from "#/workbench/thread-work";
 import { RunMark, runSays, runState } from "@pe/kit/lang/outcome";
 import { ProviderMark } from "#/components/lang/provider-mark";
-import { currentRegister, isUnseen, useShellCut } from "#/navigation/notice-feed";
+import { currentRegister, useShellCut } from "#/navigation/notice-feed";
 import { Ellipsis } from "lucide-react";
 import { SessionActions, type SessionActionTarget } from "./session-actions";
 
@@ -52,13 +52,7 @@ export function useThreadRegister() {
       (row) => row.threadId !== null && row.key === `thread:${row.threadId}`,
     );
     return {
-      unread: new Set(
-        rows.flatMap((row) =>
-          row.threadId !== null && row.group === "unread" && register && isUnseen(register, row)
-            ? [row.threadId]
-            : [],
-        ),
-      ),
+      unread: new Set(register?.replies.map((reply) => reply.threadId)),
       reasons: new Map(
         rows.flatMap((row) =>
           row.threadId !== null &&

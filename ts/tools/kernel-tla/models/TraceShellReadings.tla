@@ -170,7 +170,7 @@ ActRefusal(input, cut) ==
               THEN "missing" ELSE ""
       [] input.kind = "see" ->
            LET runs == cut.Runs.outcome.value
-           IN SeeRefusal(input.items, runs.rows, runs[input.mark])
+           IN SeeRefusal(input.items, runs.rows, runs.seen)
       [] OTHER -> "read-set"
 ActMatches(event, i) ==
     LET input == event.act
@@ -197,9 +197,7 @@ ActMatches(event, i) ==
                                  runs == after.Runs.outcome.value
                                  marks == [id \in {input.items[k].id : k \in 1..Len(input.items)} |->
                                      input.items[CHOOSE k \in 1..Len(input.items) : input.items[k].id = id].revision]
-                                 other == IF input.mark = "seen" THEN "delivered" ELSE "seen"
-                             IN /\ runs[input.mark] = marks @@ prior[input.mark]
-                                /\ runs[other] = prior[other]
+                             IN runs.seen = marks @@ prior.seen
                         [] OTHER -> FALSE
 
 DispatchMatches(event) ==

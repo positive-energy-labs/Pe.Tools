@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { shellActSchema, type RegisterRow } from "@pe/agent-contracts";
+import { shellActSchema } from "@pe/agent-contracts";
 
 import { OsNotices, setOsNotices, useThreadPresence } from "./os-notices";
 import { noticeRegister } from "./notice-register.test-support";
@@ -100,23 +100,19 @@ test("a down host gets at most 7 presence beats in 85 seconds, then the 5 second
   }
 });
 
-const row: RegisterRow = {
-  key: "thread:t1",
-  group: "unread",
-  revision: 1,
-  verb: "done",
-  what: "Pipes",
-  where: "Assistant",
-  says: "Finished.",
-  at: null,
-  url: "/pea?thread=t1",
-  act: { kind: "reply", threadId: "t1" },
-  author: null,
-  basis: null,
-  target: null,
-  threadId: "t1",
-  delivery: "terminal",
-};
+/** Chat t1's completed replies, as the host sees them now. */
+const reply = (tray: boolean, looking: string[], ...runs: string[]) =>
+  act(
+    async () =>
+      void register.publish([], tray, looking, [
+        {
+          threadId: "t1",
+          what: "Pipes",
+          url: "/pea?thread=t1",
+          runs: runs.map((id, at) => ({ id, at: at + 1, says: `${id} finished.` })),
+        },
+      ]),
+  );
 
 function fakeNotifications() {
   vi.stubGlobal("fetch", async (_url: string | URL | Request, init?: RequestInit) =>
@@ -145,24 +141,26 @@ function fakeNotifications() {
   return raised;
 }
 
-test("OS delivery starts only after the browser grants opt-in", async () => {
+test("OS notices start only after the browser grants opt-in", async () => {
   const raised = fakeNotifications();
   render(<OsNotices />);
-  const publish = () => act(async () => void register.publish([row], false));
-  await publish();
+  await reply(false, [], "r1");
   expect(raised).not.toHaveBeenCalled();
   await act(async () => expect(await setOsNotices(true)).toBe("denied"));
-  await publish();
+  await reply(false, [], "r1", "r2");
   expect(raised).not.toHaveBeenCalled();
   await act(async () => expect(await setOsNotices(true)).toBe("on"));
-  await act(async () => void register.publish([], false));
-  await publish();
+  // What was already unread when the browser began following is not raised.
+  await reply(false, [], "r1", "r2", "r3");
   await waitFor(() =>
-    expect(raised).toHaveBeenCalledExactlyOnceWith("Pipes", { body: "Finished.", tag: row.key }),
+    expect(raised).toHaveBeenCalledExactlyOnceWith("Pipes", {
+      body: "r3 finished.",
+      tag: "thread:t1#r3",
+    }),
   );
 });
 
-test("mounted OS followers defer to the tray and attended threads, then claim delivery once", async () => {
+test("OS followers defer to the tray and attended chats, and each raises a new reply once", async () => {
   const raised = fakeNotifications();
   render(
     <>
@@ -172,15 +170,19 @@ test("mounted OS followers defer to the tray and attended threads, then claim de
   );
   await act(async () => expect(await setOsNotices(true)).toBe("denied"));
   await act(async () => expect(await setOsNotices(true)).toBe("on"));
-  await act(async () => void register.publish([row], true));
-  await act(async () => void register.publish([row], false, ["t1"]));
+  await reply(true, [], "r1");
+  await reply(false, ["t1"], "r1", "r2");
   expect(raised).not.toHaveBeenCalled();
-  await act(async () => void register.publish([row], false));
-  await waitFor(() => expect(raised).toHaveBeenCalledTimes(1));
-  await act(async () => void register.publish([], false));
-  await act(async () => void register.publish([row], false));
-  expect(raised).toHaveBeenCalledTimes(1);
+  await reply(false, [], "r1", "r2", "r3");
+  // Each follower raises it once; the shared tag lets the system show one notification.
+  await waitFor(() => expect(raised).toHaveBeenCalledTimes(2));
+  expect(new Set(raised.mock.calls.map(([, options]) => options.tag))).toEqual(
+    new Set(["thread:t1#r3"]),
+  );
+  await reply(false, [], "r1", "r2", "r3");
+  expect(raised).toHaveBeenCalledTimes(2);
+  // Raising writes nothing: every reply is still unread.
   expect(register.read().Runs.outcome).toMatchObject({
-    value: { delivered: { [row.key]: row.revision }, seen: {} },
+    value: { replies: [{ run: "r1" }, { run: "r2" }, { run: "r3" }] },
   });
 });

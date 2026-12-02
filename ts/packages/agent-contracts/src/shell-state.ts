@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
-import { registerRowSchema, type RegisterRow } from "./notice-feed.ts";
+import { registerRowSchema } from "./notice-feed.ts";
 import { navigationSnapshotSchema } from "./navigation.ts";
 import { jsonValue, placeSchema } from "./places.ts";
 
@@ -19,35 +19,27 @@ export type ShellVector = z.infer<typeof shellVectorSchema>;
 const reads = z.partialRecord(domain, shellBasisSchema);
 
 /**
- * One row's delivered or read mark. A chat's names the furthest run it reached, by the engine's run
- * number in that chat, so a mark only moves forward: republishing an earlier run notifies nothing,
- * and two runs that end at the same moment are still two runs. Every other row keeps the revision
- * it reached.
+ * A finished reply nobody has opened yet. The host holds the set per chat: a run joins when its
+ * reply completes and leaves when the person opens the chat at that reply or dismisses its card.
+ * Every surface reads this same list; a pop-up is only a courtesy over it.
  */
-export const rowMarkSchema = z.union([
-  counter,
-  z.strictObject({ run: z.string().min(1), ordinal: counter }),
-]);
-export type RowMark = z.infer<typeof rowMarkSchema>;
-
-/** The one rule host and web share: a chat run is covered by its own mark or any later run's. */
-export function markCovers(
-  mark: RowMark | undefined,
-  row: Pick<RegisterRow, "revision" | "run">,
-): boolean {
-  if (row.run)
-    return (
-      typeof mark === "object" &&
-      (mark.ordinal > row.run.ordinal ||
-        (mark.ordinal === row.run.ordinal && mark.run === row.run.id))
-    );
-  return (typeof mark === "number" ? mark : -1) >= row.revision;
-}
+export const unreadReplySchema = z.strictObject({
+  threadId: z.string().min(1),
+  run: z.string().min(1),
+  /** When the reply completed (epoch ms). */
+  at: counter,
+  /** The chat's title and the reply's own words, as the host last read them. */
+  what: z.string(),
+  says: z.string().nullable(),
+  url: z.string().nullable(),
+});
+export type UnreadReply = z.infer<typeof unreadReplySchema>;
 
 export const shellRunsSchema = z.strictObject({
   rows: z.array(registerRowSchema),
-  delivered: z.record(z.string(), rowMarkSchema),
-  seen: z.record(z.string(), rowMarkSchema),
+  /** The revision a person last read of each row that is not a chat's reply. */
+  seen: z.record(z.string(), counter),
+  replies: z.array(unreadReplySchema),
   delivery: z.strictObject({ tray: z.boolean(), looking: z.array(z.string()) }),
 });
 export type ShellRuns = z.infer<typeof shellRunsSchema>;
@@ -121,20 +113,18 @@ export const shellActSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("select-thread"), reads, thread: z.string().min(1).nullable() }),
   z.strictObject({
     kind: z.literal("see"),
-    mark: z.enum(["delivered", "seen"]),
     reads,
     items: z
-      .array(
-        z.strictObject({
-          id: z.string().min(1),
-          revision: counter,
-          /** The row's run (`RegisterRow.run.id`), null for a row that is not a chat run: required,
-           *  so a sender cannot mark a run delivered or read without naming it. */
-          run: z.string().min(1).nullable(),
-        }),
-      )
+      .array(z.strictObject({ id: z.string().min(1), revision: counter }))
       .min(1)
       .max(200),
+  }),
+  /** The person saw these replies of one chat (or dismissed their card): they leave its unread set. */
+  z.strictObject({
+    kind: z.literal("read-replies"),
+    reads: z.strictObject({}),
+    thread: z.string().min(1),
+    runs: z.array(z.string().min(1)).min(1).max(200),
   }),
 ]);
 export type ShellAct = z.infer<typeof shellActSchema>;
@@ -147,6 +137,7 @@ export const shellActReads = {
   "close-place": [],
   "select-thread": ["Threads"],
   see: ["Runs"],
+  "read-replies": [],
   native: ["Inventory"],
 } as const satisfies Record<ShellAct["kind"] | "native", readonly ShellDomain[]>;
 

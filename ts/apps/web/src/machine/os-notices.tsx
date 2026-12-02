@@ -59,8 +59,7 @@ export function useThreadPresence(thread: string | null) {
   }, [thread]);
 }
 
-import { markSeen } from "#/navigation/notice-feed";
-import { cardOf, followNotices } from "./notice-follow";
+import { followNotices } from "./notice-follow";
 const ENABLED = "pe.notices.os";
 const BODY = 240;
 
@@ -93,8 +92,7 @@ export function OsNotices() {
   const follows = on && host.surface !== "tray" && !host.native;
   useEffect(() => {
     if (!follows) return;
-    return followNotices("browser", (row) => {
-      const notice = cardOf(row);
+    return followNotices("browser", ({ notice, see }) => {
       const os = new Notification(notice.title, {
         body: notice.body.slice(0, BODY),
         tag: notice.id,
@@ -102,7 +100,7 @@ export function OsNotices() {
       os.onclick = () => {
         window.focus();
         const href = notice.href;
-        void markSeen(notice.id, notice.revision)
+        void see()
           .catch(console.error)
           .finally(() => {
             if (href) window.location.assign(href);

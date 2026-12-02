@@ -44,7 +44,7 @@ import type { MachineShareAdapter } from "./machine.ts";
 import { hostMachineFace, type MachineOptions, machineSources } from "./machine.ts";
 
 import { readWorkCensus, type NavigationSources } from "./navigation.ts";
-import { buildRuns, type NoticeSources } from "./runs.ts";
+import { buildRuns, chatReplies, type NoticeSources } from "./runs.ts";
 import { bindPageCatalog } from "./pages-route.ts";
 import { bindPackageLifecycle } from "./package-lifecycle.ts";
 import { bindPackageScanLogger, packageScanLog } from "./packages.ts";
@@ -289,6 +289,7 @@ function* hostPeRoutes(
         ? { kind: "success", value: work }
         : { kind: "failure", error: "Work census is awaiting current sources" },
       Machine: census && { kind: "success", value: discoveryMachine(census.value) },
+      chats: chatReplies(snapshot, sessionViews),
     });
     if (census) committedMachine = census;
   }

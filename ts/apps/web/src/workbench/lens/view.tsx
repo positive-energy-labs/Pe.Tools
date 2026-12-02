@@ -81,7 +81,7 @@ export function Lens({
   const laneRef = useRef<HTMLDivElement>(null);
   const last = session?.runs.at(-1);
   const finished = last && !isActiveRun(last.phase) && last.phase !== "queued" ? last : undefined;
-  const runEnd = useAcknowledgeShown(session?.ref, finished?.ref.turn);
+  const runEnd = useAcknowledgeShown(session?.ref);
   const turns = toTurns(moments);
   return (
     <div {...annotation("frame")} ref={frameRef}>
@@ -129,10 +129,8 @@ export function Lens({
             />
           </ProseSurfaceOf>
           {said}
-          {/* After the last thing the run rendered, Pea's explanation included: in view, it is read. */}
-          {finished ? (
-            <div ref={runEnd} data-run-end={finished.ref.turn} aria-hidden className="h-px" />
-          ) : null}
+          {/* After the last thing the transcript rendered: in view, the latest finished run is read. */}
+          <div ref={runEnd} data-run-end={finished?.ref.turn} aria-hidden className="h-px" />
         </div>
       </div>
       {/* The lane: outside the scroller, so only the transcript scrolls. It spans the chat's

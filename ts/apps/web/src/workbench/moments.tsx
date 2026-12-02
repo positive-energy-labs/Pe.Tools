@@ -211,6 +211,7 @@ function MomentSection({
       aria-label={`${role === "user" ? "User" : role === "system" ? "Tools" : "Assistant"} message`}
       data-key={id}
       data-role={role}
+      data-turn={message.turnId}
       {...annotation("moment")}
       ref={setRef}
       className="group/moment relative"

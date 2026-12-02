@@ -535,7 +535,6 @@ export class ThreadView {
       runs: runs.map((run) => {
         return {
           ref: runRef(ref, run.id),
-          ordinal: run.ordinal,
           phase: phase(run.status),
           ...(run.startedAt ? { startedAt: run.startedAt } : {}),
           // T3 v0.1.13 replaces completedAt with the rewind time when it rolls a run back.

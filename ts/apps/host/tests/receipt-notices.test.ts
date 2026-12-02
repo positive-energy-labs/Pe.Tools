@@ -14,7 +14,7 @@ import {
   persistedActionReceiptSchema,
   routeAddress,
 } from "@pe/agent-contracts";
-import { buildRuns, type NoticeSources } from "../src/runs.ts";
+import { buildRuns, chatReplies, type NoticeSources } from "../src/runs.ts";
 import { Effect, Schema } from "effect";
 import { gatewayExecutor } from "../src/gateway-actions.ts";
 import { detachedBridge, testJournal } from "./effect-test.ts";
@@ -48,7 +48,14 @@ const view = (row: SessionRow, reason?: string, reply?: string) => {
       lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" },
       model: "fixture",
     },
-    runs: [{ ref: run, ordinal: 1, phase: row.phase, ...(reason ? { reason } : {}) }],
+    runs: [
+      {
+        ref: run,
+        phase: row.phase,
+        ...(reason ? { reason } : {}),
+        ...(row.phase === "running" ? {} : { endedAt: at }),
+      },
+    ],
     delivery: { busy: false },
     children: [],
     background: [],
@@ -211,15 +218,17 @@ test("every source speaks in its own words, grouped waits, working, interrupted,
   const cut = thread("cut", "interrupted");
   const died = thread("died", "failed");
   const done = thread("done", "completed");
+  const views = new Map([
+    [cut.ref, view(cut, "The host restarted during this turn.")],
+    [died.ref, view(died, "The run failed.")],
+    [done.ref, view(done, undefined, "Resized 41 of 43.")],
+  ]);
+  const threads = [thread("run", "running"), cut, died, done];
   const rows = buildRuns(
     {
       ...none,
-      threads: [thread("run", "running"), cut, died, done],
-      views: new Map([
-        [cut.ref, view(cut, "The host restarted during this turn.")],
-        [died.ref, view(died, "The run failed.")],
-        [done.ref, view(done, undefined, "Resized 41 of 43.")],
-      ]),
+      threads,
+      views,
       receipts: [
         receipt("a1", "failed", 3, "Revit never answered"),
         receipt("a2", "unknown"),
@@ -239,20 +248,30 @@ test("every source speaks in its own words, grouped waits, working, interrupted,
   ]);
   // One row per chat, keyed by the chat; the run it describes is its own field.
   expect(by["thread:cut"]).toMatchObject({
-    run: { id: "u1", ordinal: 1 },
     act: { kind: "resume", threadId: "cut" },
   });
   expect(by["thread:died"]).toMatchObject({
-    run: { id: "u1", ordinal: 1 },
     verb: "failed",
     says: "The run failed",
   });
   expect(by["thread:done"]).toMatchObject({
-    run: { id: "u1", ordinal: 1 },
     verb: "done",
     says: "Resized 41 of 43.",
     act: { kind: "reply", threadId: "done" },
+    // Its notice is the chat's unread reply below, so the row itself never pops.
+    delivery: "quiet",
   });
+  // Only a completed run is a reply; a chat the host has no view of is left out, keeping its own.
+  expect(chatReplies(threads, views)).toEqual([
+    { threadId: "cut", what: "thread cut", url: "/pea?thread=cut", runs: [] },
+    { threadId: "died", what: "thread died", url: "/pea?thread=died", runs: [] },
+    {
+      threadId: "done",
+      what: "thread done",
+      url: "/pea?thread=done",
+      runs: [{ id: "u1", at: Date.parse(at), says: "Resized 41 of 43." }],
+    },
+  ]);
   expect(by["action:a1"]).toMatchObject({ group: "failed", revision: 3, where: "Pea" });
   expect(by["action:a2"]).toMatchObject({ group: "waits", verb: "unknown" });
   expect(by["action:a3"]).toBeUndefined();

@@ -1,25 +1,25 @@
 import { expect, test, vi } from "vite-plus/test";
 import type { RegisterRow } from "@pe/agent-contracts";
-import { createShellState, type ShellState } from "../../../host/src/shell-state.ts";
-import { followNotices } from "./notice-follow";
+import type { ChatReplyView } from "../../../host/src/replies.ts";
+import { noticeRegister } from "./notice-register.test-support";
+import { followNotices, type Due } from "./notice-follow";
 
-let shell: ShellState;
+let shell: ReturnType<typeof noticeRegister>;
 vi.mock("#/host/resource-stream", () => ({
   shellReadings: () => ({ read: shell.read, subscribe: shell.subscribe }),
 }));
 vi.mock("#/host/pe-client", () => ({
   peClient: {
-    call: async (_: string, { body }: { body: Parameters<ShellState["act"]>[0] }) =>
-      shell.act(body),
+    call: async (_: string, { body }: { body: Parameters<typeof shell.act>[0] }) => shell.act(body),
   },
 }));
 
 const row: RegisterRow = {
   key: "action:run",
   revision: 9,
-  group: "unread",
+  group: "failed",
   delivery: "terminal",
-  verb: "done",
+  verb: "failed",
   what: "Saved",
   where: "Model",
   says: null,
@@ -31,104 +31,102 @@ const row: RegisterRow = {
   basis: null,
   target: null,
 };
+const chat = (runs: ChatReplyView["runs"]): ChatReplyView => ({
+  threadId: "chat",
+  what: "Size the risers",
+  url: "/chat?thread=chat",
+  runs,
+});
+const ids = (spy: { mock: { calls: [Due][] } }) => spy.mock.calls.map(([due]) => due.notice.id);
+const unread = () =>
+  (shell.read().Runs.outcome as { value: { replies: { run: string }[] } }).value.replies.map(
+    ({ run }) => run,
+  );
 
-test("two tray followers observe each id and revision once, including after reconnect", async () => {
-  shell = createShellState({
-    incarnation: 1,
-    initial: {
-      places: { places: [] },
-      delivered: {},
-      seen: {},
-      selected: null,
-      lineage: {},
-    },
-    persist() {},
-  });
-  const first = vi.fn();
-  const second = vi.fn();
-  const stopFirst = followNotices("tray", first);
-  const stopSecond = followNotices("tray", second);
-  const publish = (rows: RegisterRow[], looking: string[] = []) =>
-    shell.project({
-      rows,
-      directory: [],
-      delivery: { tray: true, looking },
-    });
+test("a surface pops what appears while it is connected, once, and writes nothing", async () => {
+  shell = noticeRegister();
+  const act = vi.spyOn(shell, "act");
+  shell.publish([{ ...row, key: "before" }], true);
+  const shown = vi.fn<(due: Due) => void>();
+  const stop = followNotices("tray", shown);
   try {
-    publish([row, { ...row, key: "working", delivery: "quiet" }]);
-    await vi.waitFor(() => expect(first.mock.calls.length + second.mock.calls.length).toBe(1));
-    publish([]);
-    publish([row]);
-    const stopAgain = followNotices("tray", second);
-    try {
-      await Promise.resolve();
-      expect(first.mock.calls.length + second.mock.calls.length).toBe(1);
-      publish([{ ...row, revision: 10 }]);
-      await vi.waitFor(() => expect(first.mock.calls.length + second.mock.calls.length).toBe(2));
-      publish([{ ...row, revision: 11 }], ["typed-thread"]);
-      expect(shell.read().Runs.outcome).toMatchObject({
-        value: { delivered: { "action:run": 10 } },
-      });
-      await Promise.resolve();
-      expect(first.mock.calls.length + second.mock.calls.length).toBe(2);
-      publish([{ ...row, revision: 11 }]);
-      await vi.waitFor(() => expect(first.mock.calls.length + second.mock.calls.length).toBe(3));
-      expect(shell.read().Runs.outcome).toMatchObject({
-        value: { delivered: { "action:run": 11 } },
-      });
-      expect(shell.read().Runs.outcome).not.toMatchObject({
-        value: { seen: { "action:run": 11 } },
-      });
-    } finally {
-      stopAgain();
-    }
+    // What was already unread when the surface connected is its baseline: no pop-up.
+    expect(shown).not.toHaveBeenCalled();
+    shell.publish([row, { ...row, key: "working", delivery: "quiet" }], true);
+    shell.publish([row], true);
+    expect(ids(shown)).toEqual(["action:run"]);
+    shell.publish([{ ...row, revision: 10 }], true, ["typed-thread"]);
+    expect(ids(shown)).toEqual(["action:run"]);
+    shell.publish([{ ...row, revision: 11 }], false);
+    expect(ids(shown)).toEqual(["action:run"]);
+    expect(act).not.toHaveBeenCalled();
   } finally {
-    stopFirst();
-    stopSecond();
+    stop();
   }
 });
 
-// Verifier repros (f59108a1, b75ddff5): the sender left `run` out, so the host refused finished-run
-// deliveries as missing; two runs ending at the same moment shared one delivery mark; and a mark
-// each run overwrote let an older run, published again, notify a second time. Two completed runs in
-// one chat with identical end times, published one at a time, then each republished: each notice
-// renders once, and the mark holds the furthest run.
-test("each finished run in a chat delivers once, whatever order it is published in", async () => {
-  shell = createShellState({
-    incarnation: 1,
-    initial: { places: { places: [] }, delivered: {}, seen: {}, selected: null, lineage: {} },
-    persist() {},
-  });
-  const shown = vi.fn<(row: RegisterRow) => void>();
+// Repro (held b75ddff5 and earlier): run A's completion reached the host after run B's, and a mark
+// ordered by run hid A. Unread is a set per chat, so both stay unread and both pop.
+test("a run whose completion arrives after a later run's is still unread and still pops", () => {
+  shell = noticeRegister();
+  const shown = vi.fn<(due: Due) => void>();
   const stop = followNotices("tray", shown);
-  const finished = (id: string, ordinal: number): RegisterRow => ({
-    ...row,
-    key: "thread:chat",
-    threadId: "chat",
-    run: { id, ordinal },
-    revision: 500,
-    what: "Size the risers",
-    act: { kind: "reply", threadId: "chat" },
-  });
-  const older = finished("u1", 1);
-  const newer = finished("u2", 2);
-  const publish = (rows: RegisterRow[]) =>
-    shell.project({ rows, directory: [], delivery: { tray: true, looking: [] } });
-  const settle = () => new Promise((done) => setTimeout(done, 50));
   try {
-    publish([older]);
-    await vi.waitFor(() => expect(shown).toHaveBeenCalledTimes(1));
-    publish([newer]);
-    await vi.waitFor(() => expect(shown).toHaveBeenCalledTimes(2));
-    publish([older]);
-    await settle();
-    publish([newer]);
-    await settle();
-    expect(shown.mock.calls.map(([delivered]) => delivered.run?.id)).toEqual(["u1", "u2"]);
-    expect(shell.read().Runs.outcome).toMatchObject({
-      value: { delivered: { "thread:chat": { run: "u2", ordinal: 2 } } },
-    });
+    shell.publish([], true, [], [chat([{ id: "b", at: 200, says: "B done" }])]);
+    shell.publish(
+      [],
+      true,
+      [],
+      [
+        chat([
+          { id: "a", at: 100, says: "A done" },
+          { id: "b", at: 200, says: "B done" },
+        ]),
+      ],
+    );
+    expect(ids(shown)).toEqual(["thread:chat#b", "thread:chat#a"]);
+    expect(unread()).toEqual(["a", "b"]);
   } finally {
     stop();
+  }
+});
+
+// Repro: two surfaces raced one delivered mark, so whichever lost showed nothing. Now each reads
+// the same host list; each may pop once, and reading on one clears it for both.
+test("two surfaces see the same unread set, and a card reads only its own run", async () => {
+  shell = noticeRegister();
+  const tray = vi.fn<(due: Due) => void>();
+  const panel = vi.fn<(due: Due) => void>();
+  const stops = [followNotices("tray", tray), followNotices("tray", panel)];
+  try {
+    shell.publish(
+      [],
+      true,
+      [],
+      [
+        chat([
+          { id: "a", at: 100, says: "A done" },
+          { id: "b", at: 200, says: "B done" },
+        ]),
+      ],
+    );
+    expect(ids(tray)).toEqual(["thread:chat#a", "thread:chat#b"]);
+    expect(ids(panel)).toEqual(ids(tray));
+    expect(tray.mock.calls[1]![0].notice).toEqual({
+      id: "thread:chat#b",
+      revision: 200,
+      title: "Size the risers",
+      body: "B done",
+      href: "/chat?thread=chat",
+      act: { kind: "reply", threadId: "chat" },
+    });
+    await tray.mock.calls[1]![0].see();
+    expect(unread()).toEqual(["a"]);
+    // Republishing the read run neither restores it nor pops it again.
+    shell.publish([], true, [], [chat([{ id: "b", at: 200, says: "B done" }])]);
+    expect(unread()).toEqual(["a"]);
+    expect(tray).toHaveBeenCalledTimes(2);
+  } finally {
+    stops.forEach((stop) => stop());
   }
 });

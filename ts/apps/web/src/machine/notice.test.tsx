@@ -47,7 +47,7 @@ vi.mock(import("#/workbench/session-reading"), async (original) => {
       observation: {
         ...observation,
         delivery: running ? { busy: true, run, attempt: "reply-attempt" } : { busy: false },
-        runs: [{ ref: run, ordinal: 1, phase: running ? "running" : "interrupted" }],
+        runs: [{ ref: run, phase: running ? "running" : "interrupted" }],
       },
     });
   });
@@ -79,15 +79,6 @@ const base = {
   threadId: "t1",
   delivery: "terminal",
 } as const;
-const finished: RegisterRow = {
-  ...base,
-  key: "thread:t1",
-  group: "unread",
-  verb: "done",
-  what: "pipes",
-  says: "Resized **41 of 43** pipes.",
-  act: { kind: "reply", threadId: "t1" },
-};
 const revit: RegisterRow = {
   ...base,
   act: null,
@@ -107,6 +98,27 @@ const show = (...rows: RegisterRow[]) =>
   act(async () => {
     register.publish(rows, true);
   });
+/** Chat t1's completed runs, all ending at the same moment, as the host sees them now. */
+const replies = (...runs: string[]) =>
+  act(async () => {
+    register.publish(
+      [],
+      true,
+      [],
+      [
+        {
+          threadId: "t1",
+          what: "pipes",
+          url: "/pea?thread=t1",
+          runs: runs.map((id) => ({ id, at: 100, says: "Resized **41 of 43** pipes." })),
+        },
+      ],
+    );
+  });
+const unread = () =>
+  (register.read().Runs.outcome as { value: { replies: { run: string }[] } }).value.replies.map(
+    ({ run }) => run,
+  );
 const card = () => screen.queryByRole("status", { name: "notice" });
 beforeEach(() => {
   sessionStorage.clear();
@@ -139,7 +151,7 @@ afterEach(() => {
 test("a fixture cannot follow a live Register notice", async () => {
   render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture />);
   expect(listeners.size).toBe(1);
-  await show(finished);
+  await replies("u1");
   expect(card()).toBeNull();
   expect(postMessage).not.toHaveBeenCalled();
 });
@@ -156,7 +168,7 @@ test("the tray sizes the native card, dismisses without seeing, and ignores deli
   await show(revit);
   expect(card()).toBeNull();
   expect(register.read().Runs.outcome).toMatchObject({
-    value: { delivered: { [revit.key]: revit.revision }, seen: {} },
+    value: { seen: {} },
   });
   await show({ ...revit, revision: revit.revision + 1 });
   expect(await screen.findByText("1/1")).toBeTruthy();
@@ -165,15 +177,19 @@ test("the tray sizes the native card, dismisses without seeing, and ignores deli
 });
 
 // Verifier repro (b75ddff5): the tray matched cards by chat and end time, so a chat's second run
-// ending at the same moment replaced the first. Each run is its own card.
+// ending at the same moment replaced the first. Each run is its own card, and dismissing the shown
+// card reads that run alone.
 test("two runs of one chat with the same end time put up two tray cards", async () => {
   render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture={false} />);
-  await show({ ...finished, run: { id: "u1", ordinal: 1 } });
+  await replies("u1");
   expect(await screen.findByText("1/1")).toBeTruthy();
-  await show({ ...finished, run: { id: "u2", ordinal: 2 } });
+  await replies("u1", "u2");
   expect(await screen.findByText("1/2")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "next" }));
   expect(await screen.findByText("2/2")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "dismiss" }));
+  await waitFor(() => expect(unread()).toEqual(["u1"]));
+  expect(card()).toBeNull();
 });
 
 test("the card sends and stops a reply through its typed thread action", async () => {
@@ -189,7 +205,7 @@ test("the card sends and stops a reply through its typed thread action", async (
       <NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture={false} />
     </RegistryContext.Provider>,
   );
-  await show(finished);
+  await replies("u1");
   fireEvent.change(await screen.findByRole("textbox", { name: "reply to Pea" }), {
     target: { value: "Please review the remaining pipe." },
   });
@@ -219,7 +235,7 @@ test("the card retries a lost send response with the same draft revision", async
     value: { session: "t1" },
   });
   render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture={false} />);
-  await show(finished);
+  await replies("u1");
   fireEvent.change(await screen.findByRole("textbox", { name: "reply to Pea" }), {
     target: { value: "Please keep this reply." },
   });

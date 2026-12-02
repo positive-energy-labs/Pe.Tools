@@ -1435,7 +1435,14 @@ test("route:duct-systems.set opens and patches a Place without a mounted view", 
   const sets: unknown[] = [];
   const shell = createShellState({
     incarnation: 1,
-    initial: { places: { places: [] }, lineage: {}, selected: null, delivered: {}, seen: {} },
+    initial: {
+      places: { places: [] },
+      lineage: {},
+      selected: null,
+      seen: {},
+      replies: {},
+      since: 0,
+    },
     persist: () => {},
   });
   const app = createPeRoutes({

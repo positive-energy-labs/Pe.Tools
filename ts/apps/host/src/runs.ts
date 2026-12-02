@@ -18,6 +18,7 @@ import {
 } from "@pe/agent-contracts/pea-session";
 import { summarizeFailure } from "@pe/host-contracts/failure-summary";
 import type { OutwardSend } from "@pe/host-contracts/outward-sends";
+import type { ChatReplyView } from "./replies.ts";
 
 /**
  * A row as built. Its revision is its source's own durable counter (a thread's last seq, a
@@ -54,7 +55,6 @@ function threadRow(
   const revision = DateTime.toEpochMillis(!live && ended ? ended : session.updatedAt);
   const row = (group: NoticeDraft["group"], verb: string, says: string | null): NoticeDraft => ({
     key: `thread:${session.ref}`,
-    ...(run ? { run: { id: run.ref.turn, ordinal: run.ordinal } } : {}),
     group,
     revision,
     verb,
@@ -81,14 +81,50 @@ function threadRow(
       ...(failure.detail ? { detail: failure.detail } : {}),
     };
   }
-  if (run?.phase !== "completed") return null;
-  const says = view?.items
-    .flatMap((item) =>
-      item.kind === "assistant" && item.run.turn === run.ref.turn ? [item.text] : [],
-    )
+  if (!view || run?.phase !== "completed") return null;
+  return {
+    ...row("unread", "done", replyText(view, run.ref.turn)),
+    act: { kind: "reply", threadId: session.ref },
+  };
+}
+
+/** The words of one run's reply: what Pea said in it, or null. */
+const replyText = (view: SessionView, turn: string) =>
+  view.items
+    .flatMap((item) => (item.kind === "assistant" && item.run.turn === turn ? [item.text] : []))
     .join("\n")
-    .trim();
-  return { ...row("unread", "done", says || null), act: { kind: "reply", threadId: session.ref } };
+    .trim() || null;
+
+/**
+ * Each chat's completed replies as the host can see them now, for its unread set (`replies.ts`).
+ * A chat whose view the host has not read is left out, so it keeps what it had.
+ */
+export function chatReplies(
+  threads: readonly SessionRow[],
+  views: ReadonlyMap<SessionRef, SessionView>,
+): ChatReplyView[] {
+  return threads.flatMap((session) => {
+    const view = views.get(session.ref);
+    if (!view) return [];
+    return [
+      {
+        threadId: session.ref,
+        what: session.title,
+        url: routeAddress("chat").link({}, { thread: session.ref }),
+        runs: view.runs.flatMap(({ ref, phase, endedAt }) =>
+          phase === "completed" && endedAt
+            ? [
+                {
+                  id: ref.turn,
+                  at: DateTime.toEpochMillis(endedAt),
+                  says: replyText(view, ref.turn),
+                },
+              ]
+            : [],
+        ),
+      },
+    ];
+  });
 }
 
 /** Outward sends stay visible for seven days. */
@@ -303,7 +339,12 @@ export function buildRuns(sources: NoticeSources, now: number): RegisterRow[] {
       .filter((thread) => !thread.archived)
       .flatMap((thread) => {
         const row = threadRow(thread, sources.views?.get(thread.ref), now);
-        return row ? [identify(row, undefined, thread.ref)] : [];
+        if (!row) return [];
+        const identified = identify(row, undefined, thread.ref);
+        // A finished chat's notice is its unread reply (`chatReplies`), never this row.
+        return [
+          row.group === "unread" ? { ...identified, delivery: "quiet" as const } : identified,
+        ];
       }),
     ...sources.receipts.flatMap((receipt) => {
       const hold = receiptHold(receipt.action);

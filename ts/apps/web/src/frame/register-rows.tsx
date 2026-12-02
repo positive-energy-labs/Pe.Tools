@@ -20,7 +20,7 @@ export function useOpenRegisterRow(afterOpen?: () => void) {
   return (row: RegisterRow) => {
     if (row.refusal) return;
     if (row.url && !go(row.url)) return;
-    void markSeen(row.key, row.revision).catch(console.error);
+    void markSeen(row).catch(console.error);
     if (row.url) afterOpen?.();
     else desk?.reveal(row.key);
   };

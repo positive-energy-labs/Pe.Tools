@@ -1,16 +1,15 @@
 // @vitest-environment jsdom
-// Review probes (2026-12-01) for the transcript's read write. The page as it is at the moment of
-// writing decides (geometry, visibility, cover); the observer only triggers a check. Every attempt,
-// first or retry, decides afresh; a refused write re-arms; success ends it; closing cancels it.
+// The transcript's one writer of read replies. The page as it is at the moment of writing decides
+// (geometry, visibility, cover), and only the runs whose ends were seen leave the unread set.
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { useAcknowledgeShown } from "./notice-feed";
 
-const calls: unknown[] = [];
-let answer: () => Promise<{ kind: string; reason?: string }> = async () => ({ kind: "committed" });
+const calls: { body: { kind: string; thread: string; runs: string[] } }[] = [];
+let answer: () => Promise<unknown> = async () => ({ kind: "committed" });
 vi.mock("#/host/pe-client", () => ({
   peClient: {
-    call: (_name: string, request: unknown) => {
+    call: (_name: string, request: (typeof calls)[number]) => {
       calls.push(request);
       return answer();
     },
@@ -30,33 +29,26 @@ vi.mock("#/host/resource-stream", () => ({
   }),
 }));
 
-// The engine numbers a chat's runs; here "run-a" came before "run-b".
-const ordinals: Record<string, number> = { "run-1": 1, "run-a": 1, "run-b": 2 };
-const row = (run: string) => ({
-  key: "thread:t",
-  group: "unread",
-  revision: 10,
-  verb: "done",
-  what: "Chat",
-  where: "codex",
-  says: null,
-  at: null,
-  url: null,
-  act: null,
-  run: { id: run, ordinal: ordinals[run]! },
-  threadId: "t",
-  delivery: "terminal",
-  author: null,
-  basis: null,
-  target: null,
-});
-const publish = (rev: number, run = "run-1", seen = {}) => {
+/** The host's reading: chat t's unread replies, by run. */
+const publish = (...runs: string[]) => {
   cut = {
     Runs: {
-      basis: { incarnation: 1, epoch: 1, rev },
+      basis: { incarnation: 1, epoch: 1, rev: calls.length + 1 },
       outcome: {
         kind: "success",
-        value: { rows: [row(run)], delivered: {}, seen, delivery: { tray: false, looking: [] } },
+        value: {
+          rows: [],
+          seen: {},
+          replies: runs.map((run) => ({
+            threadId: "t",
+            run,
+            at: 1,
+            what: "Chat",
+            says: null,
+            url: null,
+          })),
+          delivery: { tray: false, looking: [] },
+        },
       },
     },
   };
@@ -64,22 +56,21 @@ const publish = (rev: number, run = "run-1", seen = {}) => {
 };
 
 // Geometry: the transcript's scroller's border box is y 0..600 by x 0..400; its visible client
-// area is `client` (a horizontal scrollbar takes its foot). The marker sits at `markTop`, `markSize`.
+// area is `client` (a horizontal scrollbar takes its foot). Run "run-a" is an earlier moment whose
+// box ends at `earlierBottom`; the end mark for the latest finished run sits at `markTop`.
 let markTop = 300;
+let earlierBottom = 900;
 let markSize = { width: 400, height: 1 };
 let client = { height: 600, width: 400 };
 const rect = (top: number, height: number, width = 400) =>
   ({ top, bottom: top + height, left: 0, right: width, width, height, x: 0, y: top }) as DOMRect;
-// The observer reports whatever it last sampled, or nothing at all when `silent`.
-let silent = false;
-const observers: (() => void)[] = [];
-const fireObserver = () => observers.forEach((report) => report());
 
-function Transcript({ run }: { run: string }) {
-  const ref = useAcknowledgeShown("t", run);
+function Transcript() {
+  const ref = useAcknowledgeShown("t");
   return (
     <div data-scroller style={{ overflow: "auto" }}>
-      <div ref={ref} data-run-end={run} />
+      <section data-turn="run-a" />
+      <div ref={ref} data-mark data-run-end="run-b" />
     </div>
   );
 }
@@ -93,16 +84,16 @@ const modal = () => {
 beforeEach(() => {
   vi.useFakeTimers();
   calls.length = 0;
-  observers.length = 0;
   answer = async () => ({ kind: "committed" });
   markTop = 300;
+  earlierBottom = 900;
   markSize = { width: 400, height: 1 };
   client = { height: 600, width: 400 };
-  silent = false;
   cut = null;
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
-      if (this.hasAttribute("data-run-end")) return rect(markTop, markSize.height, markSize.width);
+      if (this.hasAttribute("data-mark")) return rect(markTop, markSize.height, markSize.width);
+      if (this.hasAttribute("data-turn")) return rect(earlierBottom - 200, 200);
       if (this.hasAttribute("data-scroller")) return rect(0, 600);
       return rect(0, 768);
     },
@@ -117,144 +108,83 @@ beforeEach(() => {
   vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
     scrollerOr(1024, () => client.width),
   );
-  vi.stubGlobal(
-    "IntersectionObserver",
-    class {
-      constructor(private readonly report: (entries: unknown[]) => void) {}
-      observe() {
-        if (silent) return;
-        // A sample taken now; it goes stale as soon as the geometry moves.
-        const sample = () => {
-          const seen = markTop >= 0 && markTop + 1 <= 600;
-          this.report([{ isIntersecting: seen, intersectionRatio: seen ? 1 : 0 }]);
-        };
-        observers.push(sample);
-        sample();
-      }
-      disconnect() {}
-    },
-  );
 });
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
   vi.useRealTimers();
   listeners.clear();
 });
 
 const settle = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+const runs = () => calls.map(({ body }) => body.runs);
+const scroll = () => document.querySelector("[data-scroller]")!.dispatchEvent(new Event("scroll"));
 
-test("a stale-basis refusal, then a modal and a fresh reading: the retry waits for the modal", async () => {
-  answer = async () => ({ kind: "refused", reason: "stale-basis" });
-  publish(1);
-  render(<Transcript run="run-1" />);
+// Required: opening the chat clears exactly the runs seen.
+test("opening the chat reads exactly the replies whose ends are in view", async () => {
+  publish("run-a", "run-b");
+  render(<Transcript />);
   await settle();
-  expect(calls).toHaveLength(1);
-  const close = modal();
-  answer = async () => ({ kind: "committed" });
-  publish(2);
+  expect(calls[0]?.body).toEqual({
+    kind: "read-replies",
+    reads: {},
+    thread: "t",
+    runs: ["run-b"],
+  });
+  publish("run-a");
   await settle(3_000);
-  expect(calls, "nothing is written while the modal covers the reply").toHaveLength(1);
+  expect(runs(), "run-a's end is below the scroller: still unread").toEqual([["run-b"]]);
+  earlierBottom = 500;
+  scroll();
+  await settle();
+  expect(runs()).toEqual([["run-b"], ["run-a"]]);
+});
+
+test("a reply the transcript has not drawn is never read", async () => {
+  publish("run-x");
+  render(<Transcript />);
+  await settle(3_000);
+  expect(calls).toHaveLength(0);
+});
+
+test("a modal over the reply holds the write until it closes; the poll then writes once", async () => {
+  publish("run-b");
+  const close = modal();
+  render(<Transcript />);
+  await settle(3_000);
+  expect(calls, "nothing is written while the modal covers the reply").toHaveLength(0);
   close();
   await settle(1_000);
-  expect(calls).toHaveLength(2);
-  expect(calls[1]).toMatchObject({
-    body: { reads: { Runs: { rev: 2 } }, items: [{ id: "thread:t", run: "run-1" }] },
-  });
-});
-
-// Verifier repro: the retry trusted the observer's last sample after the reply left the view.
-test("a reply scrolled out of view before the retry is not written", async () => {
-  answer = async () => ({ kind: "refused", reason: "stale-basis" });
-  publish(1);
-  render(<Transcript run="run-1" />);
-  await settle();
-  expect(calls).toHaveLength(1);
-  markTop = 900; // below the scroller and the viewport; the observer has not reported it
-  answer = async () => ({ kind: "committed" });
-  publish(2);
+  expect(runs()).toEqual([["run-b"]]);
+  // The host's reading has not dropped it yet: this mount does not send it again.
   await settle(5_000);
   expect(calls).toHaveLength(1);
 });
 
-// Verifier repro: an observer that never calls back left a visible reply unread for good.
-test("with the observer silent, a fresh reading of an uncovered reply in view writes once", async () => {
-  silent = true;
-  render(<Transcript run="run-1" />);
-  await settle();
-  expect(calls).toHaveLength(0);
-  publish(1);
-  await settle();
-  expect(calls).toHaveLength(1);
-  publish(2);
-  await settle(5_000);
-  expect(calls).toHaveLength(1);
-});
-
-test("a scroll that brings the reply into view writes it", async () => {
-  silent = true;
+test("a reply scrolled out of view is not written; scrolling it in writes it", async () => {
   markTop = 900;
-  publish(1);
-  render(<Transcript run="run-1" />);
-  await settle();
+  publish("run-b");
+  render(<Transcript />);
+  await settle(3_000);
   expect(calls).toHaveLength(0);
   markTop = 300;
-  document.querySelector("[data-scroller]")!.dispatchEvent(new Event("scroll"));
+  scroll();
   await settle();
-  expect(calls).toHaveLength(1);
+  expect(runs()).toEqual([["run-b"]]);
 });
 
-// Verifier repro: after a committed write, a delayed reading still showing the run unread wrote again.
-test("success ends it: a delayed reading after the write gives no further write", async () => {
-  answer = async () => ({ kind: "refused", reason: "stale-basis" });
-  publish(1);
-  render(<Transcript run="run-1" />);
-  await settle();
-  answer = async () => ({ kind: "committed" });
-  await settle(1_000);
-  expect(calls).toHaveLength(2);
-  publish(2); // late: still shows run-1 unread
-  fireObserver();
-  await settle(5_000);
-  expect(calls).toHaveLength(2);
-});
-
-test("a refused retry re-arms until a write lands", async () => {
-  answer = async () => ({ kind: "refused", reason: "stale-basis" });
-  publish(1);
-  render(<Transcript run="run-1" />);
-  await settle();
-  await settle(1_000);
-  expect(calls).toHaveLength(2);
-  answer = async () => ({ kind: "committed" });
-  await settle(1_000);
-  expect(calls).toHaveLength(3);
-  await settle(5_000);
-  expect(calls, "read: no more writes").toHaveLength(3);
-});
-
-test("closing the chat while a write fails starts no timer", async () => {
-  let fail: (error: Error) => void = () => {};
-  answer = () => new Promise((_, reject) => (fail = reject));
-  publish(1);
-  const view = render(<Transcript run="run-1" />);
-  await settle();
-  expect(calls).toHaveLength(1);
-  view.unmount();
+test("a failed write retries on the next check; closing the chat stops it", async () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
-  await act(async () => fail(Error("transport closed")));
-  await settle(5_000);
-  expect(calls).toHaveLength(1);
-  expect(error).not.toHaveBeenCalled();
-});
-
-test("another run's read mark does not read this run", async () => {
-  publish(1, "run-b", { "thread:t": { run: "run-a", ordinal: 1 } });
-  render(<Transcript run="run-b" />);
+  answer = async () => Promise.reject(Error("transport closed"));
+  publish("run-b");
+  const view = render(<Transcript />);
   await settle();
-  expect(calls).toHaveLength(1);
-  expect(calls[0]).toMatchObject({ body: { items: [{ run: "run-b", revision: 10 }] } });
+  await settle(1_000);
+  expect(calls).toHaveLength(2);
+  view.unmount();
+  await settle(5_000);
+  expect(calls).toHaveLength(2);
+  expect(error).toHaveBeenCalled();
 });
 
 // Verifier repros (34deb923): a marker with no area in one dimension cannot have been seen.
@@ -263,11 +193,8 @@ test.each([
   { width: 0, height: 1 },
 ])("a %o marker is never read", async (size) => {
   markSize = size;
-  publish(1);
-  render(<Transcript run="run-1" />);
-  await settle();
-  fireObserver();
-  publish(2);
+  publish("run-b");
+  render(<Transcript />);
   await settle(3_000);
   expect(calls).toHaveLength(0);
 });
@@ -277,26 +204,8 @@ test.each([
 test("a marker under the scroller's scrollbar is not read", async () => {
   client = { height: 584, width: 400 };
   markTop = 590;
-  publish(1);
-  render(<Transcript run="run-1" />);
-  await settle();
-  publish(2);
+  publish("run-b");
+  render(<Transcript />);
   await settle(3_000);
-  expect(calls).toHaveLength(0);
-});
-
-test("polling under a dialog stops once another window has read the run", async () => {
-  publish(1);
-  const close = modal();
-  render(<Transcript run="run-1" />);
-  await settle(1_000);
-  expect(calls).toHaveLength(0);
-  const timers = vi.getTimerCount();
-  publish(2, "run-1", { "thread:t": { run: "run-1", ordinal: 1 } });
-  await settle(1_000);
-  expect(vi.getTimerCount(), "no timer left").toBeLessThan(timers);
-  await settle(5_000);
-  close();
-  await settle(1_000);
   expect(calls).toHaveLength(0);
 });
