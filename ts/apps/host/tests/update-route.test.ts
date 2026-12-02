@@ -360,10 +360,37 @@ test("timings and successor observations can arrive after an old-format receipt 
     ]);
     expect((await reader.timings())?.timings).toMatchObject([
       { phase: "first-run-unpack", status: "skipped", durationMs: null },
-      { phase: "first-page-ready", status: "measured", durationMs: 450 },
+      { phase: "tray-window-ready", status: "measured", durationMs: 450 },
       { phase: "revit-add-in-ready", status: "measured", durationMs: 620 },
     ]);
     expect(reader.current().receipt).toEqual(terminal);
+    const lifecycle = await hostLifecycle();
+    const cold = f.make(async () => {
+      throw Error("the feed is unavailable");
+    }, serviceFile);
+    const web = HttpRouter.toWebHandler(
+      updateRoutes.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(UpdateReader, cold),
+            Layer.succeed(HostLifecycle, lifecycle),
+          ),
+        ),
+      ),
+      { disableLogger: true },
+    );
+    try {
+      const response = await web.handler(
+        new Request("http://host/host/update?timings=1"),
+        Context.empty() as never,
+      );
+      expect(await response.json()).toMatchObject({
+        updateTimings: { requestId: id, installerActions: record.installerActions },
+      });
+      expect(cold.current().planLeg.attemptedAtUtc).toBeNull();
+    } finally {
+      await web.dispose();
+    }
   } finally {
     await f.close();
   }

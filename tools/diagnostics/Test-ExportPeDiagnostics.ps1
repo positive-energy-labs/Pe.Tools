@@ -32,6 +32,34 @@ for ($i = 0; $i -lt $secretPaths.Count; $i++) {
 Put (Join-Path $state 'service\host.json') (@{ port = 42671; pid = 0; lane = 'installed'; token = $serviceToken } | ConvertTo-Json)
 Put (Join-Path $product 'logs\host.log.1') "safe rotated detail. $context $providerKey"
 Put (Join-Path $product 'logs\host.log.2') "safe UTF-16 rotated detail. $serviceToken" ([Text.Encoding]::Unicode)
+$aws = 'synthetic-aws-private-value'
+$azure = 'synthetic-azure-account-value'
+$github = 'ghp_FixtureOnly1234567890abcDEFghiJKLmno'
+$openai = 'sk-FixtureOnly1234567890abcDEFghiJKLmno'
+$jwt = 'eyJmaXh0dXJlIjp0cnVlfQ.eyJzdWIiOiJmaXh0dXJlIn0.SyntheticSignature123'
+$basic = 'fixture-user:fixture-password'
+$cookie = 'fixture-cookie-one'
+$otherCookie = 'fixture-cookie-two'
+$entropy = '7yrb24M6TnZ1rjFZjwpXlYbyD05avChHUnDcCEjzP84'
+$guid = '72cf9ef1-c4e7-46f7-907d-e55609296a32'
+$hash = '1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef'
+$passwd = 'short-fixture-pass'
+$fieldName = 'FixtureRosette2086AlphaVariable27Output'
+$seeds += @($aws,$azure,$github,$openai,$jwt,$basic,$cookie,$otherCookie,$entropy)
+$seeds += $passwd
+Put (Join-Path $product 'logs\host.log.3') @"
+AWS_SECRET_ACCESS_KEY=$aws
+AZURE_CONNECTION_STRING=DefaultEndpointsProtocol=https;AccountName=fixture;AccountKey=$azure;EndpointSuffix=core.windows.net
+GitHub $github
+API $openai
+JWT $jwt
+Download https://$basic@fixture.example/path
+Cookie: SID=$cookie; mode=$otherCookie
+passwd: $passwd
+{"$fieldName":"keep this field"}
+$entropy
+correlation $guid sha256 $hash
+"@
 Put (Join-Path $state 'host\census.txt') "CommandLine: tool --password $cliPassword --version"
 Put (Join-Path $Root 'user\.claude\settings.json') (@{ clientSecret = $fieldValue; detail = 'safe config detail' } | ConvertTo-Json)
 Put (Join-Path $state 't3\userdata\settings.json') (@{ env = @(@{ name = 'MY_SETTING'; value = $fieldValue }) } | ConvertTo-Json -Depth 4)
@@ -107,6 +135,11 @@ try {
 foreach ($test in @(
   @{ path = 'product\logs\host.log.1'; text = 'safe rotated detail' },
   @{ path = 'product\logs\host.log.2'; text = 'safe UTF-16 rotated detail' },
+  @{ path = 'product\logs\host.log.3'; text = 'AWS_SECRET_ACCESS_KEY=<redacted>' },
+  @{ path = 'product\logs\host.log.3'; text = 'AccountName=fixture;AccountKey=<redacted>;EndpointSuffix=core.windows.net' },
+  @{ path = 'product\logs\host.log.3'; text = 'https://<redacted>@fixture.example/path' },
+  @{ path = 'product\logs\host.log.3'; text = "$fieldName" },
+  @{ path = 'product\logs\host.log.3'; text = "correlation $guid sha256 $hash" },
   @{ path = 'user\claude-settings.json'; text = 'safe config detail' },
   @{ path = 'state\host\census.txt'; text = '--version' },
   @{ path = 'state\t3\statev2.sqlite.jsonl'; text = 'fixture transcript' },
@@ -137,4 +170,14 @@ $failed = $false
 try { Assert-CleanArchive $plantedZip }
 catch { $failed = $_.Exception.Message -like 'Diagnostics privacy check found an excluded name*' }
 if (!$failed) { throw 'The final check did not catch a planted excluded name.' }
-Write-Output "Passed credential exclusion, inspected archive, bounded logs, recorded host port, offline SQLite, and both publication refusals. Evidence: $Root"
+$auditProbe = Join-Path $Root 'audit-probe'
+$escapedField = '{"api\u004bey":"fixture-low-entropy-audit-only"}'
+if ((Redact $escapedField) -ne $escapedField) { throw 'The independent auditor fixture must bypass the collection mask.' }
+Put (Join-Path $auditProbe 'embedded.json') $escapedField
+$auditZip = Join-Path $Root 'audit-probe.zip'
+[IO.Compression.ZipFile]::CreateFromDirectory($auditProbe, $auditZip, 'Optimal', $false)
+$failed = $false
+try { Assert-CleanArchive $auditZip }
+catch { $failed = $_.Exception.Message -like 'Diagnostics privacy check found credential material*' }
+if (!$failed) { throw 'The independent auditor missed an escaped credential field.' }
+Write-Output "Passed credential exclusion, value masking, independent ZIP audit, bounded logs, recorded host port, and offline SQLite. Evidence: $Root"

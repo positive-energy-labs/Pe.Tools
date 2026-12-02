@@ -57,6 +57,7 @@ const sources = (census: { failing: boolean }): PromiseMachineSources => ({
   years: async () => [2026],
   update: {
     automaticPending: () => false,
+    timings: async () => null,
     announce: () => {},
     setAutomatic: async () => update,
     current: () => update,

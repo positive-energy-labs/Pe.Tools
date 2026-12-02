@@ -5,7 +5,7 @@
  * "disconnected"; the successor host reads the receipt and the strip resumes (ruling 6).
  */
 import type { Machine, Reading, UpdateTimingReport } from "@pe/agent-contracts";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@pe/kit/lang/button";
 import { LegStrip } from "#/components/lang/leg-strip";
@@ -14,7 +14,7 @@ import { PidChip } from "#/components/lang/process";
 import { SwitchRow } from "@pe/kit/lang/switch-row";
 import { dirty } from "#/host/resource-stream";
 import { useAction } from "#/actions/use-action";
-import { recheckUpdate } from "#/host/install";
+import { readSavedUpdateTimings, recheckUpdate } from "#/host/install";
 import { automaticUpdatesRpc } from "../../../../packages/mcps/src/shared/rpc-client";
 
 import { blockersOf } from "@pe/agent-contracts";
@@ -78,6 +78,7 @@ function Receipt({
   const timingDetails = report?.timings.map((time) => {
     const phase = time.phase
       .replaceAll("-", " ")
+      .replace(/^tray window ready$/, "Tray window ready")
       .replace(/^revit sdk/, "Revit SDK")
       .replace(/^revit add in/, "Pe.Tools add-in");
     const seconds =
@@ -149,17 +150,28 @@ export function UpdateGroup({
   checking?: boolean;
 }) {
   const machine = machineOf(reading);
+  const receipt = machine?.update.receipt;
+  const gap = disconnected(reading);
   const consent = useUpdateConsent(reading, fixture);
   const [timings, setTimings] = useState<UpdateTimingReport | null>(null);
   const check = useAction<void, void>(async () => {
     try {
-      setTimings(await recheckUpdate());
+      await recheckUpdate();
     } finally {
       dirty({ kind: "machine" });
     }
   });
+  useEffect(() => {
+    if (!receipt || fixture || gap || check.isPending) return;
+    const controller = new AbortController();
+    void readSavedUpdateTimings(controller.signal)
+      .then((report) => {
+        if (report && !controller.signal.aborted) setTimings(report);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [receipt, fixture, gap, check.isPending]);
   if (!machine) return null;
-  const gap = disconnected(reading);
   const status = updateStatus(machine, check.isPending || checking);
   const recheck = (
     <>

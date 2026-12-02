@@ -61,7 +61,7 @@ export async function readUpdateTimings(receipt: UpdateReceipt | null, serviceFi
     detail: string | null = null,
     observedAtUtc: string | null = null,
   ): Timing => ({ phase, status: state, durationMs, detail, observedAtUtc, fileCount: null });
-  const phases = ["first-run-unpack", "first-page-ready", "revit-add-in-ready"];
+  const phases = ["first-run-unpack", "tray-window-ready", "revit-add-in-ready"];
   if (!successor || !serviceFile) {
     const missing = timings.some((time) => time.phase === "host-start" && time.status === "skipped")
       ? "skipped"
@@ -87,16 +87,16 @@ export async function readUpdateTimings(receipt: UpdateReceipt | null, serviceFi
         )
       : row("first-run-unpack", "unobserved");
   const elapsed = tray ? BigInt(tray.timestamp) - BigInt(successor.hostStartedTicks) : -1n;
-  const page = !successor.pageRequested
-    ? row("first-page-ready", "skipped")
+  const window = !successor.pageRequested
+    ? row("tray-window-ready", "skipped")
     : tray?.instanceId === successor.instanceId && elapsed >= 0
       ? row(
-          "first-page-ready",
+          "tray-window-ready",
           tray.status === "ready" ? "measured" : "failed",
           Number((elapsed * 1000n) / BigInt(successor.frequency)),
           tray.detail ?? "Tray renderer handshake, before route data.",
         )
-      : row("first-page-ready", "unobserved");
+      : row("tray-window-ready", "unobserved");
   const addins = successor.revitSessions.map((session) => {
     const observed = revit?.pid === successor.pid ? revit.connections[session] : undefined;
     const elapsed = observed ? Date.parse(observed) - started : NaN;
@@ -109,7 +109,7 @@ export async function readUpdateTimings(receipt: UpdateReceipt | null, serviceFi
     timings: [
       ...timings,
       unpackRow,
-      page,
+      window,
       ...(addins.length ? addins : [row("revit-add-in-ready", "skipped")]),
     ],
   };

@@ -22,14 +22,21 @@ export async function acknowledgeUpdate(planId: string): Promise<string> {
   return body.requestId;
 }
 
-export async function recheckUpdate(): Promise<UpdateTimingReport | null> {
+export async function recheckUpdate(): Promise<void> {
   const response = await hostFetch("/host/update?recheck=1");
   const body = (await response.json()) as {
     planLeg?: { error: string | null };
-    updateTimings?: unknown;
   };
   if (!response.ok || body.planLeg?.error)
     throw Error(body.planLeg?.error ?? `Update check failed (${response.status}).`);
+}
+
+export async function readSavedUpdateTimings(
+  signal: AbortSignal,
+): Promise<UpdateTimingReport | null> {
+  const response = await hostFetch("/host/update?timings=1", { signal });
+  if (!response.ok) return null;
+  const body = (await response.json()) as { updateTimings?: unknown };
   const timings = updateTimingReportSchema.safeParse(body.updateTimings);
   return timings.success ? timings.data : null;
 }

@@ -240,6 +240,20 @@ try {
     '{"name":"install","status":"ok","exitCode":0}' | Add-Content ($startedPath + '.legs.jsonl')
     '{"name":"done","status":"ok"}' | Add-Content ($startedPath + '.legs.jsonl')
     $raw = Read-GateUpdateReceipt $rawDirectory $request $planId "$scratch\raw-terminal"; AssertTerminal $raw
+    $timingFile = $startedPath + '.timings.json'
+    $oldTimings = @{ requestId = $request; timings = @() } | ConvertTo-Json -Compress
+    $wrongRequest = @{ requestId = $planId; timings = @(); installerActions = @() } | ConvertTo-Json -Compress
+    foreach ($timing in '{"requestId":', $oldTimings, $wrongRequest) {
+        [IO.File]::WriteAllText($timingFile, $timing)
+        $output = Join-Path $scratch ('bad-timing-' + [guid]::NewGuid())
+        AssertTerminal (Read-GateUpdateReceipt $rawDirectory $request $planId $output)
+        if (Test-Path (Join-Path $output 'timings.json')) { throw 'Malformed, old or foreign timing file was archived.' }
+    }
+    $validTimings = @{ requestId = $request; timings = @(); installerActions = @(@{ name = 'InstallFiles'; durationMs = 10 }) } | ConvertTo-Json -Depth 4
+    [IO.File]::WriteAllText($timingFile, $validTimings)
+    $output = Join-Path $scratch 'valid-timings'
+    AssertTerminal (Read-GateUpdateReceipt $rawDirectory $request $planId $output)
+    if ([IO.File]::ReadAllText((Join-Path $output 'timings.json')) -ne $validTimings) { throw 'Current timing record was not archived intact.' }
     $refused = $false
     try { Read-GateUpdateReceipt $rawDirectory $request 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee' "$scratch\wrong-plan" | Out-Null } catch { $refused = $true }
     if (!$refused) { throw 'Wrong plan accepted by raw receipt observer.' }

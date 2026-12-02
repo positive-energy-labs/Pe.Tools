@@ -44,6 +44,7 @@ const counting = () => {
       announce: () => {},
       setAutomatic: async () => update,
       automaticPending: () => false,
+      timings: async () => null,
     } as never,
   };
   return { reads, sources };

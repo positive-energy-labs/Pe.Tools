@@ -475,7 +475,10 @@ export function createUpdateReader(options: {
     setAutomatic,
     announce: (fact: UpdateFact) => options.fact?.(fact),
     current: () => (value = { ...value, automatic: automaticOn() }),
-    timings: () => readUpdateTimings(value.receipt, options.serviceFile),
+    timings: async () => {
+      await load();
+      return readUpdateTimings(value.receipt, options.serviceFile);
+    },
     automaticPending: () => automaticPending,
   };
 }

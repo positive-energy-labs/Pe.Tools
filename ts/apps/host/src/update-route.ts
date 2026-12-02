@@ -82,11 +82,15 @@ export const updateRoutes = Layer.mergeAll(
   HttpRouter.add(...requireHostMount("GET", "/host/update", "Reading").address, (request) =>
     Effect.gen(function* () {
       const reader = yield* UpdateReader;
+      const query = new URL(request.url, "http://host").searchParams;
+      if (query.has("timings")) {
+        const updateTimings = yield* Effect.promise(() => reader.timings());
+        return Response.jsonUnsafe({ updateTimings });
+      }
       // Ordinary readers share Machine's clock; Recheck explicitly reads the feed and plan.
       const current = reader.current();
       const status =
-        !new URL(request.url, "http://host").searchParams.has("recheck") &&
-        current.planLeg.attemptedAtUtc
+        !query.has("recheck") && current.planLeg.attemptedAtUtc
           ? current
           : yield* Effect.promise(() => reader.refresh());
       const updateTimings = yield* Effect.promise(() => reader.timings());
