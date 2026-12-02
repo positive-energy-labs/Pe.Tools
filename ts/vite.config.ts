@@ -65,7 +65,26 @@ const config = {
     ],
     rules: { "vite-plus/prefer-vite-plus-imports": "error" },
     // ADR 0029 rule 2: every fiber end in product code names its reason on the line.
-    overrides: [{ files: ["apps/**", "packages/**"], rules: { "pe/effect-edge": "error" } }],
+    overrides: [
+      { files: ["apps/**", "packages/**"], rules: { "pe/effect-edge": "error" } },
+      {
+        files: ["apps/host/src/**", "packages/browser/src/**"],
+        rules: {
+          "no-restricted-globals": ["error", "WebSocket"],
+          "no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                { name: "ws", message: "Use @pe/runtime/node-websocket for the error listener." },
+                { name: "@effect/platform-node", importNames: ["NodeSocket"] },
+                "@effect/platform-node/NodeSocket",
+                "@effect/platform-node-shared/NodeSocket",
+              ],
+            },
+          ],
+        },
+      },
+    ],
     options: { typeAware: process.env.PE_GATE_FAST !== "1" },
   },
   test: {

@@ -18,6 +18,7 @@ import { BRIDGE_PATH, hostProcessIdentity } from "@pe/host-contracts/contracts";
 import { HostNativeRead } from "@pe/host-internal/native-read";
 import { createRouteRegistrations } from "@pe/mcps";
 import { type PeaRuntimeCapabilities } from "@pe/runtime";
+import { observedNodeWebSocket } from "@pe/runtime/node-websocket";
 import { Context, Deferred, Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { readFileSync } from "node:fs";
@@ -212,6 +213,8 @@ export const hostInputGraph = <A, E, R, B, F, S>(
   recording: () => Layer.Layer<B, F, S>,
 ): Layer.Layer<A & B, E | F, R | S> => (inputs.lane.kind === "live" ? live() : recording());
 
+const RevitBridgeSocket = observedNodeWebSocket("Revit bridge", "127.0.0.1");
+
 /**
  * Both source graphs stop listening and retire browser sockets before the platform's own
  * shutdown waits on them. The platform detaches its request handler when the serve scope closes,
@@ -233,6 +236,7 @@ const hostServerLayer = (server: Server, port: number) =>
         host: "127.0.0.1",
         port,
         disablePreemptiveShutdown: true,
+        websocket: { WebSocket: RevitBridgeSocket },
       }),
     ),
   );
