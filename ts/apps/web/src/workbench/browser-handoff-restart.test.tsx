@@ -7,7 +7,7 @@ import { expect, test, vi } from "vite-plus/test";
 import type { ChatBrowser as ChatBrowserService } from "../../../host/src/chat-browser";
 import { BrowserHandoffControl } from "./browser-handoff";
 
-test("the handoff card renews its old host cookie over loopback and stops on closed", async () => {
+async function checkHandoffAfterRestart(renews: boolean) {
   const thread = SessionRef.make("fixture-chat");
   const handoff = "10000000-0000-4000-8000-0000000000fe";
   vi.stubEnv("PE_LANE", "dev");
@@ -108,27 +108,48 @@ test("the handoff card renews its old host cookie over loopback and stops on clo
     // New route and admission modules own a fresh cookie map. Keep the original client's cookie.
     vi.resetModules();
     host = await start(false, port);
-    const frame = await waitFor(
-      () => {
-        const frame = document.querySelector("iframe");
-        if (!frame) throw Error("Expected renewal frame");
-        return frame;
-      },
-      { timeout: 7000 },
+    const expectedPolls = [200];
+    for (let attempt = 0; attempt < (renews ? 1 : 3); attempt++) {
+      const frame = await waitFor(
+        () => {
+          const frame = document.querySelector("iframe");
+          if (!frame) throw Error("Expected renewal frame");
+          return frame;
+        },
+        { timeout: 7000 },
+      );
+      expectedPolls.push(403);
+      expect(polls).toEqual(expectedPolls);
+      expect(frame.getAttribute("sandbox")).toBe("allow-same-origin");
+      if (renews) await navigation();
+      frame.dispatchEvent(new Event("load"));
+      expectedPolls.push(renews ? 200 : 403);
+    }
+    await screen.findByText(
+      renews ? "Pea’s browser window has closed." : "Couldn't reach Pe.Tools — reopen this chat",
     );
-    expect(polls).toEqual([200, 403]);
-    expect(frame.getAttribute("sandbox")).toBe("allow-same-origin");
-    await navigation();
-    frame.dispatchEvent(new Event("load"));
-    await screen.findByText("Pea’s browser window has closed.");
-    expect(polls).toEqual([200, 403, 200]);
-    expect(screen.queryByRole("button", { name: "Hand back to Pea" })).toBeNull();
-    await new Promise((resolve) => setTimeout(resolve, 3100));
-    expect(polls).toEqual([200, 403, 200]);
+    expect(screen.queryByText(/Sign in in the browser window/)).toBeNull();
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    // The fourth failed poll would start after the next 4-second backoff.
+    await new Promise((resolve) => setTimeout(resolve, renews ? 3100 : 4100));
+    expect(polls).toEqual(expectedPolls);
+    expect(document.querySelector("iframe")).toBeNull();
   } finally {
     cleanup();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     await host?.close();
   }
-}, 30_000);
+}
+
+test(
+  "the handoff card renews its old host cookie and stops on closed over loopback",
+  () => checkHandoffAfterRestart(true),
+  60_000,
+);
+
+test(
+  "the handoff card stops after three renewals keep returning 403 over loopback",
+  () => checkHandoffAfterRestart(false),
+  60_000,
+);

@@ -10,7 +10,7 @@ import {
 } from "@pe/agent-contracts/browser";
 import type { RunRef } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
-import { hostFetch } from "@pe/web-kernel/host/runtime";
+import { hostFetch, isMissingHostContext } from "@pe/web-kernel/host/runtime";
 import type { ToolCall } from "./transcript";
 
 export function browserHandoffOf(call: ToolCall) {
@@ -28,6 +28,7 @@ export function BrowserHandoffControl({ run }: { run: RunRef }) {
   const [request, setRequest] = useState<BrowserHandoff>();
   const [state, setState] = useState<string>();
   const [expired, setExpired] = useState(false);
+  const [unreachable, setUnreachable] = useState(false);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const revision = useRef(0);
@@ -36,14 +37,24 @@ export function BrowserHandoffControl({ run }: { run: RunRef }) {
     let timer: ReturnType<typeof setTimeout>;
     let handoff: string | undefined;
     let retry = 1000;
+    let failedRenewals = 0;
     const refresh = async () => {
       const current = revision.current;
       try {
         const lookup = new URLSearchParams(handoff ? { thread, handoff } : { thread, turn });
         const url = `${browserHandoffPath}?${lookup}`;
         const response = await hostFetch(url, { signal: abort.signal });
-        if (!response.ok)
+        if (!response.ok) {
+          if (await isMissingHostContext(response)) {
+            // hostFetch already renewed and retried this poll before returning the refusal.
+            if (++failedRenewals === 3) {
+              if (!abort.signal.aborted) setUnreachable(true);
+              return;
+            }
+            throw Error("Couldn't reach Pe.Tools. Retrying.");
+          }
           throw Error("This handoff is available on the computer with the browser.");
+        }
         const reading = browserHandoffReading.parse(await response.json());
         if (!abort.signal.aborted) {
           retry = 1000;
@@ -109,20 +120,22 @@ export function BrowserHandoffControl({ run }: { run: RunRef }) {
   return (
     <div className="hairline-l-faint flex flex-col gap-1 pl-2" aria-label="Browser handoff">
       <span role="status">
-        {state === personHasControl
-          ? request?.reason === "sign-in"
-            ? "Sign in in the browser window, then hand it back to Pea. Pea stays signed in for later chats until you clear its browser in Settings."
-            : "Finish in the browser window, then hand it back to Pea."
-          : state === handedBack
-            ? "Browser handed back to Pea."
-            : state === "closed"
-              ? expired
-                ? "The browser handoff expired, and Pea closed the window."
-                : "Pea’s browser window has closed."
-              : "Checking browser handoff…"}
+        {unreachable
+          ? "Couldn't reach Pe.Tools — reopen this chat"
+          : state === personHasControl
+            ? request?.reason === "sign-in"
+              ? "Sign in in the browser window, then hand it back to Pea. Pea stays signed in for later chats until you clear its browser in Settings."
+              : "Finish in the browser window, then hand it back to Pea."
+            : state === handedBack
+              ? "Browser handed back to Pea."
+              : state === "closed"
+                ? expired
+                  ? "The browser handoff expired, and Pea closed the window."
+                  : "Pea’s browser window has closed."
+                : "Checking browser handoff…"}
       </span>
-      {error ? <span data-tone="caution">{error}</span> : null}
-      {state === personHasControl ? (
+      {!unreachable && error ? <span data-tone="caution">{error}</span> : null}
+      {!unreachable && state === personHasControl ? (
         <div className="flex flex-wrap gap-1">
           <Button label="Show browser" busy={busy} onPress={() => act("focus")}>
             Show browser

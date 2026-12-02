@@ -19,7 +19,7 @@ const contextRefusal = z.union([
   z.object({ refusal: contextCode }),
 ]);
 const contextReloadKey = "pe.context-reload-at";
-const refusedForContext = async (response: Response) =>
+export const isMissingHostContext = async (response: Response) =>
   response.status === 403 &&
   contextRefusal.safeParse(
     await response
@@ -75,7 +75,7 @@ export async function hostFetch(url: string, init?: RequestInit): Promise<Respon
   // Writes wait for in-flight re-admission so a refused write can be replayed in order.
   if (write && readmitting) await readmitting;
   const response = await readFetch(url, { ...init, headers });
-  if (!(await refusedForContext(response))) return response;
+  if (!(await isMissingHostContext(response))) return response;
   // A stream body is spent; every other write is sent again under the context the navigation minted.
   const again =
     init?.body instanceof ReadableStream
@@ -84,7 +84,7 @@ export async function hostFetch(url: string, init?: RequestInit): Promise<Respon
           init?.signal?.throwIfAborted();
           return readFetch(url, { ...init, headers });
         });
-  if (write && (again === response || (await refusedForContext(again)))) {
+  if (write && (again === response || (await isMissingHostContext(again)))) {
     try {
       const previous = sessionStorage.getItem(contextReloadKey);
       const now = Date.now();

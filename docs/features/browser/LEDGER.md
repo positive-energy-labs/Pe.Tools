@@ -3,6 +3,7 @@
 ## Decided
 
 - 2026-12-01: Browser custody covers only Pea's owned window. A browser launched by another program is outside that custody.
+- 2026-12-01: Repeated routing-table read failures can repeatedly close all open proxy connections. This is accepted fail-closed behavior.
 - 2026-12-01: The proxy refuses Windows routes more specific than the default even when the destination IP is publicly routable. It reads the active IPv4 and IPv6 tables through Netsh. An interface change waits for the new table. A timed refresh uses the last completed generation until its replacement completes. Each dial uses the latest eligible generation. Publishing a table wakes waiting requests and re-checks live HTTP connections and tunnels. Newly refused connections close, and an unreadable table refuses new destinations and closes all open connections. A full-tunnel VPN using the default route cannot be distinguished by this rule.
 
 - 2026-12-01: Pea's six tools use one owned, visible browser tab per chat run. A person holds the tab during handoff and a new turn reclaims it. Launch requires the authenticated content proxy.

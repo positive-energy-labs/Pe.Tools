@@ -5,7 +5,7 @@ import { hostFetch } from "@pe/web-kernel/host/runtime";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { BrowserHandoffControl } from "./browser-handoff";
 
-vi.mock("@pe/web-kernel/host/runtime", () => ({ hostFetch: vi.fn() }));
+vi.mock("@pe/web-kernel/host/runtime", { spy: true });
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
