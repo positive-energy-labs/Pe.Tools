@@ -151,6 +151,7 @@ export type ProviderSignIn = typeof providerSignIn.Type;
 export type ProviderInstallation = typeof providerInstallation.Type;
 export const agentSettingsSnapshotSchema = Schema.Struct({
   spec: agentSettingsSpecSchema,
+  browserForcedOnByMachine: optional(Schema.Literal(true)),
   values: Schema.StructWithRest(
     Schema.Struct({
       inferenceGateway: optional(Schema.Union([GatewayDisplay, Schema.Literals(["", "direct"])])),

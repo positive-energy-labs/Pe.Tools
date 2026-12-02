@@ -162,9 +162,9 @@ export function redactDiagnosticText(
   const decoded = masked.replace(/\\u([0-9a-f]{4})|\\(["/])/gi, (_, code, character) =>
     code ? String.fromCharCode(Number.parseInt(code, 16)) : character,
   );
-  if (decoded === masked) return masked;
+  if (decoded === masked) return boundDiagnosticText(masked);
   const result = redactValues(decoded, knownValues);
-  return result === decoded ? masked : result;
+  return boundDiagnosticText(result === decoded ? masked : result);
 }
 
 export const redactDiagnosticLines = (text: string) => {

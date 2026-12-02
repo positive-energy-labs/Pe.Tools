@@ -149,6 +149,7 @@ export class BindingProjection {
           : attempt.status === "pending" || attempt.status === "running"
             ? phase(run.status)
             : attempt.status,
+      userMessageId: run.userMessageId,
       ...(codexThread && codexTurn && turn
         ? { codex: { thread: codexThread, turn: codexTurn }, providerTurnId: turn.id }
         : {}),

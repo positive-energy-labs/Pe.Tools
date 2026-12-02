@@ -4,6 +4,7 @@ import { redactDiagnosticLines } from "@pe/agent-contracts/diagnostic-redaction"
 import { join } from "node:path";
 import { z } from "zod";
 import { resolveKey } from "@pe/host-contracts/shared-keys";
+import { readCredential } from "@pe/host-contracts/credential-read";
 import { read as readFile, stateKind, writeState } from "@pe/host-contracts/kinds";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { runtimeRoot } from "./runtime-owner.ts";
@@ -29,11 +30,14 @@ export function analyticsConfig(lane: "dev" | "installed"): AnalyticsConfig | nu
             | { telemetry?: { posthog?: AnalyticsConfig } }
             | undefined
         )?.telemetry?.posthog;
+  const installedKey = readCredential(() =>
+    typeof config?.apiKey === "string" ? config.apiKey.trim() : undefined,
+  );
   const key =
     lane === "dev"
       ? resolveKey(null, "posthog.api-key", stateTree(runtimeRoot()))
-      : typeof config?.apiKey === "string" && config.apiKey.trim()
-        ? { value: config.apiKey.trim() }
+      : installedKey
+        ? { value: installedKey }
         : { refused: "no-key" as const };
   if ("refused" in key) return null;
   const host = typeof config?.host === "string" ? config.host : "https://us.i.posthog.com";

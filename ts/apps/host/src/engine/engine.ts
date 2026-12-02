@@ -68,12 +68,18 @@ import { providerRuntime } from "./provider-wire.ts";
 import { BindingProjection, makeBindingFeed } from "./binding-feed.ts";
 import type { RunBindingFeed } from "./run-binding.ts";
 import { startSidecar } from "./sidecar.ts";
+import { LocalBrowserSend, type RunRegistry } from "../run-registry.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import { historicalLane, sessionRows, ThreadView, type ViewChange } from "./view.ts";
 import * as Wire from "./wire.ts";
 import { deliveryReceipts, missingFile } from "./delivery-receipts.ts";
 
 export interface EngineOptions {
+  readonly browserPolicy?: "disable-browser";
+  readonly browserSend?: Pick<
+    RunRegistry["Service"],
+    "allowBrowserMessage" | "revokeBrowserMessage"
+  >;
   readonly baseDir: string;
   readonly workspaceRoot: string;
   readonly env?: NodeJS.ProcessEnv;
@@ -84,6 +90,7 @@ export interface EngineOptions {
   readonly diagnosticSecrets?: () => Iterable<string>;
   readonly savedSetupEvidence?: (entry: LaneRoute) => Effect.Effect<SavedSetupEvidence>;
   readonly recordFrame?: FrameSink;
+  readonly closeBrowser?: (thread: string) => Effect.Effect<boolean, unknown>;
   readonly bindRuns?: (feed: RunBindingFeed) => Effect.Effect<
     {
       closePeRunAuthority(ref: RunRef): Effect.Effect<void>;
@@ -184,7 +191,7 @@ const commandFailure = (error: unknown) => {
 };
 
 export const openEngine = Effect.fn("T3Engine.open")(function* (options: EngineOptions) {
-  const sidecar = yield* startSidecar(options.baseDir, options.env);
+  const sidecar = yield* startSidecar(options.baseDir, options.env, options.browserPolicy);
   return yield* openEngineOnSidecar(options, sidecar);
 });
 
@@ -441,6 +448,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       }
     })();
     yield* dispatch(yield* wireJson({ ...base, ...command }));
+    if (act.kind === "archive" && options.closeBrowser) yield* options.closeBrowser(session);
     return ok(null);
   });
   const refusedRequests = new Map<SessionRef, string>();
@@ -1597,6 +1605,17 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             },
       ),
     );
+    const localBrowser = yield* LocalBrowserSend;
+    const browserSend = options.browserSend;
+    const sendWithBrowserAuthority = <A, E>(send: Effect.Effect<A, E>) =>
+      localBrowser && browserSend
+        ? Effect.sync(() => browserSend.allowBrowserMessage(session, messageId, localBrowser)).pipe(
+            Effect.andThen(send),
+            Effect.onError(() =>
+              Effect.sync(() => browserSend.revokeBrowserMessage(session, messageId)),
+            ),
+          )
+        : send;
     const deliveryFailure = Effect.fn("T3Engine.deliveryFailure")(function* (
       error: unknown,
       stopWatching: Effect.Effect<void>,
@@ -1657,18 +1676,22 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           yield* abandon;
           return decline("refused", final.problem, final.cause);
         }
-        const result = yield* auditDispatch(
-          facts,
-          entry,
-          catalogModelForAudit(
-            choice.model,
-            final.model ? [final.model] : [],
-            options.diagnosticSecrets?.(),
+        // Grant first so a failed grant never creates an attempt. Leave the raw dispatch
+        // failure inside both wrappers for audit classification and authority revocation.
+        const result = yield* sendWithBrowserAuthority(
+          auditDispatch(
+            facts,
+            entry,
+            catalogModelForAudit(
+              choice.model,
+              final.model ? [final.model] : [],
+              options.diagnosticSecrets?.(),
+            ),
+            savedSetup,
+            session,
+            messageId,
+            operation,
           ),
-          savedSetup,
-          session,
-          messageId,
-          operation,
         ).pipe(Effect.result);
         if (Result.isFailure(result))
           return yield* deliveryFailure(mapFailure(result.failure), stopWatching);
@@ -1814,10 +1837,15 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const stale = checkAttempt(session, before, input.target);
     if (stale) return stale;
     const targets = input.target ? [input.target.run.turn] : before.idleStopTargets;
-    if (!targets.length) return refuse("closed", "There is no work to stop");
+    if (!targets.length) {
+      if (options.closeBrowser && (yield* options.closeBrowser(session)))
+        return ok({ stopped: [] });
+      return refuse("closed", "There is no work to stop");
+    }
     const closed = yield* closeStopTree(session, before, targets, input.target);
     if (!closed.ok) return closed;
     for (const target of targets) yield* stopRun(session, target);
+    if (options.closeBrowser) yield* options.closeBrowser(session);
     return closed;
   });
 
@@ -1962,6 +1990,16 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     observeLanes,
     observeCommands,
     settings: rpc.settings,
+    browserPolicyLocks: () =>
+      rpc.subscribeServerConfig({ workspaceSnapshotsOnDemand: true }).pipe(
+        Stream.runHead,
+        Effect.timeout("10 seconds"),
+        Effect.map((frame) =>
+          frame._tag === "Some" && frame.value.type === "snapshot"
+            ? (frame.value.config.managedPolicy?.lockedSettings ?? [])
+            : [],
+        ),
+      ),
     providers: {
       ...providerRuntime(rpc, refreshProvider),
       diagnostics,

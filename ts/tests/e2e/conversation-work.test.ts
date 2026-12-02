@@ -1,5 +1,6 @@
 import { fixtureDocumentKey } from "../../packages/agent-contracts/tests/document-fixture.ts";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1814,3 +1815,34 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
 });
 
 test("picker keeps the saved default and locks the started chat's lane", pickerJourney);
+
+test("Pea admits a local chat turn to its browser tools", async () => {
+  const dir = process.env.CONVERSATION_WORK_ARTIFACT_DIR!;
+  const base = process.env.WEB_BASE_URL!;
+  const seed = JSON.parse(await readFile(join(dir, "seed.json"), "utf8"));
+  const chat = await connect();
+  const field = 'textarea[aria-label="Message"],input[aria-label="Message"]';
+  try {
+    await chat.open(new URL(seed.workUrl, base).href);
+    await chat.until(
+      async () =>
+        (await chat.count(field)) > 0 ||
+        (await chat.has(/^Expand chat$/i)) ||
+        (await chat.has(/^Expand pea$/i)),
+      "the composer is available",
+      60_000,
+    );
+    if (!(await chat.count(field)) && (await chat.has(/^Expand pea$/i)))
+      await chat.click(/^Expand pea$/i);
+    if (!(await chat.count(field)))
+      await chat.click(/^Expand chat$/i, undefined, async () => (await chat.count(field)) > 0);
+    await chat.clickAt(field);
+    await chat.press("a", CTRL);
+    await chat.send("Input.insertText", { text: "fixture-browser snapshot" });
+    await chat.click(/^send$/i);
+    await chat.waitText("Open Pea's browser first", 60_000);
+    await chat.dump(dir, "browser-local-admission");
+  } finally {
+    await chat.close();
+  }
+});

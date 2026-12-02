@@ -361,10 +361,12 @@ function toPersistedTokenRecord(
   response: ApsTokenResponse,
   fallbackRefreshToken = "",
 ): PersistedTokenRecord {
-  if (typeof response.access_token !== "string" || !response.access_token)
-    throw new Error("APS token response did not include an access token.");
+  const accessToken = readCredential(() =>
+    typeof response.access_token === "string" ? response.access_token : undefined,
+  );
+  if (!accessToken) throw new Error("APS token response did not include an access token.");
   return {
-    accessToken: readCredential(() => response.access_token!),
+    accessToken,
     refreshToken: readCredential(() =>
       typeof response.refresh_token === "string" ? response.refresh_token : fallbackRefreshToken,
     ),
@@ -421,10 +423,10 @@ export const readApsCredentials = Effect.fnUntraced(function* (
 
   const settings = yield* Effect.try({
     try: () => JSON.parse(contentResult.success) as Record<string, unknown>,
-    catch: (error) =>
+    catch: () =>
       new LocalOpError(
         operationKey,
-        `Failed to read APS settings from '${settingsPath}': ${errorMessage(error)}`,
+        `Failed to read APS settings from '${settingsPath}': invalid JSON.`,
       ),
   });
   const clientId =

@@ -47,6 +47,7 @@ export type DiagnosticReason =
   | "model-required"
   | "model-unavailable"
   | "off"
+  | "policy"
   | "read"
   | "ready"
   | "refused"

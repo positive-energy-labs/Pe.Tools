@@ -121,6 +121,7 @@ type SetupAct = PublicSetupAct extends infer Act
     : never
   : never;
 export interface ProviderRuntime {
+  readonly browserForcedOnByMachine?: boolean;
   readonly lanes?: () => AppliedLanes;
   readonly diagnostics?: typeof engineDiagnostics;
   readonly forgetSend?: (lane: LaneId) => void;
