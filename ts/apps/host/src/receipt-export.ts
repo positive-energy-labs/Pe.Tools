@@ -893,9 +893,7 @@ export function recordUpdateFact(exporter: ReceiptExporter, fact: UpdateFact) {
                 ...(fact.version ? { candidateVersion: fact.version } : {}),
                 outcome: fact.state === "ok" ? "succeeded" : fact.state,
                 ...(fact.state === "failed" ? { faultCode: "update.failed" as const } : {}),
-                ...(fact.automatic === null
-                  ? {}
-                  : { mode: fact.automatic ? "automatic" : "manual" }),
+                mode: fact.automatic ? "automatic" : "manual",
                 ...(fact.failedLeg ? { failedLeg: fact.failedLeg } : {}),
                 ...(fact.exitCode === null ? {} : { exitCode: fact.exitCode }),
               },

@@ -5,6 +5,8 @@ control plane (`/open`, `/machine`, the tray, update, share), and `/settings`. D
 design-system ledger, not restated here.
 
 ## Decided
+- 2026-12-01, connected surfaces block from the same persisted update request on the Machine stream. Hidden tabs reacquire it on show. Disconnected windows say the update may still be running and keep checking. After 15 minutes, beyond the nine-minute normal update observed in the field, they name the Pe.Tools Tray Start menu entry that can find the new address. An elapsed host deadline makes the shared dialog dismissible and leaves the request unresolved.
+- 2026-12-01, after a failed MSI the host keeps reading the request until the successor step confirms Revit restoration is over, then shows each recorded outcome.
 
 - 2026-12-01, fast successful health polls emit one count and slowest response time per minute. Slow calls, failures with refusal codes, and Pea events remain visible. The installed console targets four 5 MiB segments. A blocked rollover appends in place until it can rotate, and the first rotation preserves any oversized inherited segment.
 - 2026-11-27, owner on the [Host Switchyard](../../../ts/tools/host-world/package.json) exhibit and TLA+ specs: "yeah id say hand it all to the exhibit lane. I still want the stuff modeled so that we can continue building visualizations of it. like I said, my ultimate dream is the that exhibit adapts in real time to our application architecture to help me, and my users, understand changes materially. I also feel like the models give us a much cleaner substrate for agents to zoom out with. since it gives them the whole picture immediately and something material they can play with rather than theorize about."
@@ -297,6 +299,13 @@ Rebuilt 2026-10-22 against `a553a15a`; C# declarations and generated metadata ow
 - 2026-11-17, a Workflow command core beside the journal (`ts/apps/host/src/commands/`, code at git `73d17472`); rejected by the owner after the spike, because the journal already owns admission, claims, receipts and settlement, and the Workflow column gave a false answer on case 3f-post ([ADR 0050](../../adr/0050-workflow-owns-durable-commands.md)).
 
 ## Owed
+- 2026-12-01, prove an upgrade between two installed builds with Machine update state watched from a browser tab, installed app window, tray and Revit pane. Race requests, hold the old address permanently, deliver a result after the dialog bound, exercise real installer failure and cancellation, preserve Revit documents with unsaved edits, and check keyboard and screen-reader behavior in the real shells.
+- 2026-12-01, determine whether the per-user MSI ever shows a Windows consent prompt.
+- 2026-12-01, SDK needs an installed-product lease held for the worker and MSI lifetime. Pe.Revit.Sdk `source/Pe.Revit.Cli/UpdateCommand.cs:275` admits by request ID. Until the lease exists, a format change that discards a record while an installer runs leaves a second admission possible. Explicit abandonment also ends host tracking while that installer may still be running.
+- 2026-12-01, owner decision pending on starting the successor as soon as the MSI commits, before Revit restoration, and exposing the SDK request journal as the progress source. Pe.Revit.Sdk `source/Pe.Revit.Cli/UpdateCommand.cs:469` and `:491`.
+- 2026-12-01, when moving update state to the fenced store, keep the request-id match inside atomic TrayState.Save, refuse unavailable reads, and require a fresh checked plan when missing can mean rejected bytes. The update reader owns one save path for admission, history, and banner acknowledgements.
+- 2026-12-01, SDK owes a recovery-complete or recovery-interrupted result when the worker dies before its final step. Pe.Revit.Sdk `source/Pe.Revit.Cli/OpCommand.cs:737`.
+- 2026-12-01, the host refuses new chat sends during update shutdown. Turns and saves already in flight can be cut off by the same timer used for manual updates, losing unpersisted reply text or pending edits. Drain or preserve them before shutdown. `ts/apps/host/src/host-program.ts:284` and `ts/apps/host/src/engine/sidecar.ts:108`.
 
 - Diagnostics export must select redaction by content. Installed host console segments keep their .txt extension and all pass through text redaction in the current exporter.
 - Automatic recording can fill its quota with a mix of usable and invalid takings. An ordinary append still refuses at the limit and retains the good rows, as on main. See [ADR 0065](../../adr/0065-reset-only-rejected-host-state.md).

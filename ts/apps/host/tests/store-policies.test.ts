@@ -46,12 +46,6 @@ const kinds: Kind[] = [
     read: () => shareIntentFile(stateTree(root)).load(),
   },
   {
-    name: "update admission",
-    place: "Update status",
-    file: () => join(root, "update.json"),
-    read: (path) => updates(path).refresh(false),
-  },
-  {
     name: "a retained schedule reading",
     place: "Captures",
     file: () => join(root, "captures", "schedules", `${HEX}.json`),

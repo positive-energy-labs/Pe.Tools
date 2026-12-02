@@ -45,7 +45,7 @@ internal sealed class TrayContext : ApplicationContext {
         _service = service;
         _parent = parent;
         // No route asked for: a predecessor tray that went away with its host left where the person was.
-        var resumed = launch.Route is null ? TrayResume.Take(ResumePath, DateTimeOffset.UtcNow) : null;
+        var resumed = TrayResume.Take(ResumePath, DateTimeOffset.UtcNow, launch.RecoveryRequestId);
         _pendingPath = (launch.Route ?? resumed) is { } route ? TrayPath(route) : null;
         _window.Controls.Add(_web);
         _noticeWindow.Controls.Add(_noticeWeb);
@@ -97,9 +97,7 @@ internal sealed class TrayContext : ApplicationContext {
         try {
             await _parent.WaitForExitAsync(_stop.Token);
             // An update replaces the host and its tray: leave the route the window was showing for the successor.
-            try {
-                if (!_closing) _window.BeginInvoke(() => { RememberWhereTheWindowWas(); ExitThread(); });
-            } catch (InvalidOperationException) { }
+            ExitOnUiThread(remember: true);
         } catch (OperationCanceledException) { }
     }
 
@@ -107,10 +105,10 @@ internal sealed class TrayContext : ApplicationContext {
 
     private string ResumePath => Path.Combine(ProductRuntimeLayout.Current.RootPath, $"tray-resume-{_launch.ProfileKey}.json");
 
-    private void RememberWhereTheWindowWas() {
+    private void RememberWhereTheWindowWas(Guid? updateRequestId) {
         if (_quitRequested || !_ready || !_window.Visible || _window.WindowState == FormWindowState.Minimized
             || _web.Source is not { } source || !IsViewUrl(source.AbsoluteUri)) return;
-        TrayResume.Save(ResumePath, TrayResume.RouteOf(source), DateTimeOffset.UtcNow);
+        TrayResume.Save(ResumePath, TrayResume.RouteOf(source), DateTimeOffset.UtcNow, updateRequestId);
     }
 
     private static string TrayPath(string route) {
@@ -179,15 +177,21 @@ internal sealed class TrayContext : ApplicationContext {
     private async Task WatchDisposalAsync() {
         // Host disposal closes stdin; parent death is independently watched even if that pipe is wedged.
         try {
-            await Console.In.ReadLineAsync(_stop.Token);
-            ExitOnUiThread();
+            var command = await Console.In.ReadLineAsync(_stop.Token);
+            Guid? requestId = command is not null && command.StartsWith("update ", StringComparison.Ordinal)
+                && Guid.TryParseExact(command[7..], "D", out var request) ? request : null;
+            ExitOnUiThread(remember: requestId is not null, updateRequestId: requestId);
         } catch (OperationCanceledException) { }
         catch (IOException) { ExitOnUiThread(); }
     }
 
-    private void ExitOnUiThread() {
+    private void ExitOnUiThread(bool remember = false, Guid? updateRequestId = null) {
         try {
-            if (!_closing) _window.BeginInvoke(ExitThread);
+            if (!_closing) _window.BeginInvoke(() => {
+                if (_closing) return;
+                if (remember) RememberWhereTheWindowWas(updateRequestId);
+                ExitThread();
+            });
         } catch (InvalidOperationException) { }
     }
 
