@@ -4,6 +4,7 @@
  * (`Lanes` plus one provider row per lane); fixture only, nothing here reaches a host.
  */
 import type { AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
+import { projectGatewayOrigin } from "@pe/agent-contracts/gateway";
 import { LaneId, type Lane, type LaneChoice, type LaneNeed } from "@pe/agent-contracts/pea-session";
 
 export type SampleMachine = {
@@ -14,7 +15,7 @@ export type SampleMachine = {
   readonly snapshot: AgentSettingsSnapshot;
 };
 
-const GATEWAY = "aperture.firm.example";
+const GATEWAY = projectGatewayOrigin("https://aperture.firm.example");
 const MODELS = {
   claude: [
     { model: "claude-opus-5-5", label: "Opus 5.5" },
@@ -77,7 +78,12 @@ export function sampleSnapshot(
         : [],
       drivers: [],
     },
-    values: gateway.mine ? { inferenceGateway: gateway.mine } : {},
+    values: gateway.mine
+      ? {
+          inferenceGateway:
+            gateway.mine === "direct" ? "direct" : projectGatewayOrigin(gateway.mine),
+        }
+      : {},
     instances: [],
     providers: lanes.map((lane) => ({
       id: lane.id,

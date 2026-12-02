@@ -150,9 +150,10 @@ test("held polls publish only when Page or ribbon answers change", async () => {
   const notify = vi.fn();
   const stop = catalog.observe(notify, scope);
   try {
-    const poll = () => vi.advanceTimersByTimeAsync(5_000);
+    // Pages poll every 5 s; the Revit command list (read on Revit's UI thread) every 15 s.
+    const poll = () => vi.advanceTimersByTimeAsync(15_000);
     await poll();
-    expect(pages).toHaveBeenCalledTimes(2);
+    expect(pages).toHaveBeenCalledTimes(4);
     expect(revitCommands).toHaveBeenCalledTimes(2);
     expect(notify).not.toHaveBeenCalled();
 

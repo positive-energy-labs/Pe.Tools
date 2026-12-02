@@ -1,3 +1,4 @@
+import { findCredential, reveal } from "@pe/host-contracts/credential-read";
 import { serviceHeaders } from "./callers.ts";
 import { createServer, request } from "node:http";
 import { Deferred, Effect, Layer } from "effect";
@@ -9,7 +10,13 @@ import { requestIdentityLayer } from "../src/request-identity.ts";
 import { browserProxyMarker } from "../src/chat-browser-proxy.ts";
 import { invocationContext } from "@pe/runtime/context";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
-import { mintContext, retireContext } from "../src/control.ts";
+import { mintContext as registeredMintContext, retireContext } from "../src/control.ts";
+function retireContextFromHeader(header: string) {
+  const token = findCredential(header);
+  if (token) retireContext(token);
+}
+const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
+  reveal(registeredMintContext(...args));
 import { admitNativeCaller } from "../src/native-read-policy.ts";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { hostOwnership } from "../src/host-ownership.ts";
@@ -211,7 +218,7 @@ effectTest(
         const token = mintContext({ kind: "human", via: "cli" });
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
-            retireContext(token);
+            retireContextFromHeader(token);
             server.closeAllConnections();
           }),
         );

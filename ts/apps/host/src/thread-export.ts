@@ -1,3 +1,4 @@
+import { maskSerializedSecrets } from "@pe/agent-contracts/diagnostic-redaction";
 import { Schema } from "effect";
 import { SessionView } from "@pe/agent-contracts/pea-session";
 import { sha256Hex } from "@pe/host-contracts/kinds";
@@ -33,7 +34,7 @@ export async function exportThread(view: SessionView, journal: ReceiptSource) {
     threadId: view.ref,
     ...(await sessionEvidence(view, journal)),
   };
-  const content = JSON.stringify(archive, null, 2) + "\n";
+  const content = maskSerializedSecrets(JSON.stringify(archive, null, 2)) + "\n";
   const sha256 = sha256Hex(content);
   return new Response(content, {
     headers: {

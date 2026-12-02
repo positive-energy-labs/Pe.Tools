@@ -1,3 +1,5 @@
+import { currentDiagnosticSecrets } from "@pe/host-contracts/credential-read";
+import { findCredential, reveal } from "@pe/host-contracts/credential-read";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,10 +20,16 @@ import {
   admitScript,
   bindControl,
   callerOf,
-  mintContext,
+  mintContext as registeredMintContext,
   readsOnly,
   retireContext,
 } from "../src/control.ts";
+function retireContextFromHeader(header: string) {
+  const token = findCredential(header);
+  if (token) retireContext(token);
+}
+const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
+  reveal(registeredMintContext(...args));
 import { guardSave } from "../src/guards.ts";
 import { scratchPageDescriptors } from "../src/page-libraries.ts";
 import { createPagesHandler, type LiveSession, type PageLive } from "../src/pages-route.ts";
@@ -64,7 +72,10 @@ const inventory = (doc: Open, key = doc.key): LiveSession => ({
 /** What pe.js sends for an act: the opening it read (pe.documentAct), never a target. */
 const actOn = (doc: Open) => ({ expectedDocument: { key: doc.key, fence: fenceOf(doc) } });
 
-async function fixture(sessions = [inventory(first), inventory(second)]) {
+async function fixture(
+  sessions = [inventory(first), inventory(second)],
+  beforeReply?: () => Promise<void>,
+) {
   const root = await mkdtemp(join(tmpdir(), "pe-page-target-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   const pageDir = join(root, "Pages", "probe");
@@ -77,10 +88,13 @@ async function fixture(sessions = [inventory(first), inventory(second)]) {
     sessions: async () => sessions,
     forward: async (path, headers, body) => {
       forwarded.push({ path, headers, body });
+      if (beforeReply) await beforeReply();
       const identity = callerOf({ kind: "local" }, headers);
       if ("refusal" in identity) throw Error(identity.refusal.detail);
       const { caller } = identity;
       if (path === "/call") return Response.json({ caller });
+      if (path.startsWith(`${httpRoutes["capabilities.find"].path}?`))
+        return Response.json({ capabilities: [] });
       // The act door crosses to the one Do resolver (capabilities.act); this models the action it admits: the bare
       // operation, its input, and the exact opening (the resolver routes by session, which the action never names).
       const sent = capabilityActRequestSchema.parse(body);
@@ -224,7 +238,7 @@ test("a Pea token enters the Page door and the path supplies the forwarded princ
     );
     expect(await response.json()).toMatchObject({ caller: page, basis: null });
   } finally {
-    retireContext(token);
+    retireContextFromHeader(token);
   }
 });
 
@@ -386,4 +400,68 @@ test("a Page declares what it needs; a misspelt need asks for a document", async
     none: "none",
     typo: "document",
   });
+});
+
+test("aborting a Page request releases its credential before its forward settles", async () => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const f = await fixture(undefined, () => {
+    entered.resolve();
+    return release.promise;
+  });
+  const abort = new AbortController();
+  const before = currentDiagnosticSecrets().size;
+  const pending = asCaller(
+    loadedOn(first),
+    f.handle,
+  )(
+    new Request("http://host/pages/probe/call", {
+      method: "POST",
+      body: JSON.stringify({ key: "revit.context.lens" }),
+      signal: abort.signal,
+    }),
+  );
+  try {
+    await entered.promise;
+    expect(currentDiagnosticSecrets().size).toBe(before + 1);
+    abort.abort();
+    expect(currentDiagnosticSecrets().size).toBe(before);
+  } finally {
+    release.resolve();
+    await pending.catch(() => undefined);
+  }
+});
+
+test("a Page's catalogue answer names the exact opening it was read for, from the host's inventory", async () => {
+  const f = await fixture();
+  const find = (doc: Open | null) =>
+    asCaller(loadedOn(doc), f.handle)(new Request("http://host/pages/probe/find?key=x"));
+  const answer = await find(first);
+  expect(answer.status, await answer.clone().text()).toBe(200);
+  expect(decodeURIComponent(answer.headers.get("x-pe-resolved-document-key")!)).toBe(first.key);
+  expect(JSON.parse(decodeURIComponent(answer.headers.get("x-pe-resolved-fence")!))).toEqual(
+    fenceOf(first),
+  );
+  expect(await answer.json()).toEqual({ capabilities: [] });
+  // On no document there is no opening to name.
+  expect((await find(null)).headers.get("x-pe-resolved-fence")).toBeNull();
+});
+
+// Review 65b5d841 #4: the answer names an opening only in the session its catalog was searched in.
+test("a strip Page's catalogue answer names no opening from another Revit session", async () => {
+  const f = await fixture();
+  const find = (session: string) =>
+    asCaller(
+      {
+        ...page,
+        load: {
+          document: first.key,
+          expiresAt: Date.now() + 60_000,
+          view: { id: "v", surface: "revit-strip", session },
+        },
+      } as Caller,
+      f.handle,
+    )(new Request("http://host/pages/probe/find?key=x"));
+  expect((await find("a")).headers.get("x-pe-resolved-fence")).not.toBeNull();
+  expect((await find("b")).headers.get("x-pe-resolved-fence")).toBeNull();
 });

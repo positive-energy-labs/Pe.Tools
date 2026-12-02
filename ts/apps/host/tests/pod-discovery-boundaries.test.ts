@@ -65,13 +65,13 @@ async function fixture() {
       return original(...args);
     });
     expect(
-      (await listPackages()).packages.find((pod) => pod.id === "probe")?.discoveryFailure,
+      (await listPackages()).packages.find((pod) => pod.id === "probe")?.rereadFailure,
     ).toContain("Editor holds");
   };
   return { root, pods, script, sealed, unavailable };
 }
 
-test("B13/B14: real /call preserves unavailable pod.capture as typed 503 without dispatch", async () => {
+test("B13/B14: real /call pod.capture keeps serving a Pod whose re-read fails, without dispatch", async () => {
   const pod = await fixture();
   const invoke = vi.fn(() =>
     Effect.succeed({ value: { status: "Succeeded" }, target: { session: "s", document: null } }),
@@ -93,12 +93,9 @@ test("B13/B14: real /call preserves unavailable pod.capture as typed 503 without
     expect(admitted.status, await admitted.clone().text()).toBe(200);
     expect(await admitted.json()).toMatchObject({ id: "probe" });
     await pod.unavailable();
-    const refused = await send();
-    expect(refused.status).toBe(503);
-    expect(await refused.json()).toMatchObject({
-      code: "pod.discovery.exceeded",
-      notDispatched: true,
-    });
+    const kept = await send();
+    expect(kept.status, await kept.clone().text()).toBe(200);
+    expect(await kept.json()).toMatchObject({ id: "probe" });
     expect(invoke).not.toHaveBeenCalled();
   } finally {
     await server.close();
@@ -106,7 +103,7 @@ test("B13/B14: real /call preserves unavailable pod.capture as typed 503 without
   }
 });
 
-test("B15: an earlier sealed scripting.execute bundle is refused before bridge dispatch", async () => {
+test("B15: an earlier sealed scripting.execute bundle still dispatches after a failed re-read", async () => {
   const pod = await fixture();
   await pod.unavailable();
   const invoke = vi.fn(() =>
@@ -120,16 +117,11 @@ test("B15: an earlier sealed scripting.execute bundle is refused before bridge d
       "sealed-unavailable",
     ),
   );
-  expect(invoke).not.toHaveBeenCalled();
-  expect(exit._tag).toBe("Failure");
-  if (exit._tag === "Failure")
-    expect(Cause.squash(exit.cause)).toMatchObject({
-      status: 503,
-      refusal: { code: "pod.discovery.exceeded" },
-    });
+  expect(invoke).toHaveBeenCalledOnce();
+  expect(exit._tag).toBe("Success");
 });
 
-test("B16: a healthy Page's act route refuses an unavailable Pod's declared script key", async () => {
+test("B16: a healthy Page's act route still resolves a script key whose Pod re-read failed", async () => {
   const pod = await fixture();
   const controller = join(pod.pods, "controller", "pages", "hello");
   await fs.mkdir(controller, { recursive: true });
@@ -217,11 +209,12 @@ test("B16: a healthy Page's act route refuses an unavailable Pod's declared scri
   }
   forward.mockClear();
   await pod.unavailable();
+  // Field 2026-12-01: a slow Drive re-read refused this press with ReferenceResolutionFailed.
+  // Now the key resolves and reaches the host operation step (unreachable in this fixture).
   const response = await send("script:@probe/Run.csx");
-  expect(response.status).toBe(503);
   expect(await response.json()).toMatchObject({
-    code: "pod.discovery.exceeded",
-    notDispatched: true,
+    code: "capability.failed",
+    reason: expect.stringContaining("host.ops.catalog"),
   });
   expect(forward).toHaveBeenCalledExactlyOnceWith("/pe/do", expect.any(Object), expect.any(Object));
 });

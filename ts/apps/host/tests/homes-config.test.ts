@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { homesConfigPath } from "@pe/host-contracts/product-paths";
@@ -36,7 +36,7 @@ test("a homes write lands in state homes.json, re-resolves before answering, and
     });
     // The test run's isolated user home is the environment override, and it beats a chosen user home.
     expect(marked.homes.find((home) => home.tier === "user")?.found).toBe("override");
-    expect(homesStatus()).toEqual(marked);
+    expect(await homesStatus()).toEqual(marked);
 
     await expect(writeHomesConfig({ firm: "relative\\Pe.Tools" })).rejects.toThrow("absolute path");
     await expect(writeHomesConfig({ user: hostOwnership.rootPath })).rejects.toThrow(
@@ -63,15 +63,20 @@ test("a homes write lands in state homes.json, re-resolves before answering, and
     expect(((await refused.json()) as { error: { message: string } }).error.message).toContain(
       "absolute path",
     );
-    const cleared = await routes.fetch(
-      new Request("http://local/pe/homes", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: "{}",
-      }),
-    );
+    const patch = (body: object) =>
+      routes.fetch(
+        new Request("http://local/pe/homes", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+    expect((await patch({})).status).toBe(200);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ firm });
+    const cleared = await patch({ firm: null });
     expect(cleared.status).toBe(200);
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({});
+    expect(await cleared.json()).toMatchObject({ config: {} });
   } finally {
     if (existsSync(file)) rmSync(file);
     await writeHomesConfig({}).catch(() => {});

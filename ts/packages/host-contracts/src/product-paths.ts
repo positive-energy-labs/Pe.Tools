@@ -31,10 +31,15 @@ export const t3Payload = manifest.payloads.find(({ name }) => name === "t3")!;
 const userShellFolders =
   "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
 
+/** Claude owns its native install directory. Pea uses it only for executable discovery. */
+export const nativeClaudeDirectory = () => join(homedir(), ".local", "bin");
+
 let cached: string | undefined;
 
 /** Set only by the test global setup (`ts/tests/isolated-home`): the per-run temp root. */
 export const testHomeRootVariable = "PE_TEST_HOME_ROOT";
+export const isolatedEngineDiscovery = () =>
+  Boolean(process.env[testHomeRootVariable] || process.env[productPathNames.productHomeVariable]);
 
 /**
  * Fixture isolation tripwire. Under a test run (the marker is set) no product path may resolve
@@ -296,7 +301,7 @@ export function acceptProjectHome(
     const at = facts.real(root);
     if (!at) return refused("child-unreadable");
     // Two native real paths are canonical, so they compare exactly: lowercasing would merge
-    // distinct directories (`İ` lowers to `i` + U+0307). An unresolvable firm falls back to the two
+    // distinct directories (`Ä°` lowers to `i` + U+0307). An unresolvable firm falls back to the two
     // configured spellings, never a resolved path against a configured one (forms differ: `\\?\`).
     const firmAt = facts.real(firm);
     if (firmAt ? at === firmAt : samePath(root, firm)) return refused("firm-alias");

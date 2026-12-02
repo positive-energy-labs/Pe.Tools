@@ -2,6 +2,8 @@ import { expect, test, vi } from "vite-plus/test";
 import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ChildProcess } from "node:child_process";
+import { fakeExecChild } from "./exec-file-fixture.ts";
 
 const execFile = vi.hoisted(() =>
   vi.fn(
@@ -9,13 +11,16 @@ const execFile = vi.hoisted(() =>
       _file: string,
       _args: string[],
       _options: unknown,
-      done: (error: null, result: { stdout: string }) => void,
-    ) => done(null, { stdout: "{}" }),
+      done: (error: null, stdout: string, stderr: string) => void,
+    ) => {
+      done(null, "{}", "");
+      return fakeExecChild(ChildProcess);
+    },
   ),
 );
 vi.mock("node:child_process", async (original) => ({
   ...(await original<typeof import("node:child_process")>()),
-  execFile,
+  execFile: (await import("./exec-file-fixture.ts")).promisifiableExecFile(execFile),
 }));
 vi.mock("@pe/web/route-startup", async (original) => ({
   ...(await original<typeof import("@pe/web/route-startup")>()),
@@ -84,9 +89,10 @@ test.each(["prepareDevRouteProjection", "prepareSourceClosures"] as const)(
       readRouteStartupReceipt: () => undefined,
       currentRouteStartupProjection: () => false,
     }));
-    execFile.mockImplementationOnce((_file, _args, _options, done) =>
-      done(null, { stdout: JSON.stringify({ [path]: "stale closure" }) }),
-    );
+    execFile.mockImplementationOnce((_file, _args, _options, done) => {
+      done(null, JSON.stringify({ [path]: "stale closure" }), "");
+      return fakeExecChild(ChildProcess);
+    });
     try {
       const bootstrap = await import("../src/source-closures.ts");
       await expect(bootstrap[entry]()).rejects.toThrow(

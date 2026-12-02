@@ -71,7 +71,7 @@ test("HTTP navigation preserves the Work address across open, ambiguous and clos
   expect((await read()).works[0]?.url).toBe(linked.url);
 });
 
-test("discovery reports transplanted Work identity without mutating its file", async () => {
+test("discovery omits transplanted Work without mutating its file", async () => {
   const directory = await temporary();
   const store = fileRouteDocumentStore(stateFixture(directory));
   const scope = bindWork("families", fixtureDocumentKey(address("C:\\Models\\A.rvt")));
@@ -81,6 +81,6 @@ test("discovery reports transplanted Work identity without mutating its file", a
   const content = JSON.parse(await readFile(path, "utf8"));
   await writeFile(path, JSON.stringify({ ...content, targetKey: workKey(other) }));
   const before = await bytes(directory);
-  expect(await store.listState!()).toMatchObject({ records: [], unreadable: 1 });
+  expect(await store.listState!()).toMatchObject({ records: [], unreadable: 0 });
   expect(await bytes(directory)).toEqual(before);
 });

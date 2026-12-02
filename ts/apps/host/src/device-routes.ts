@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import { requireHostMount } from "./command-registry.ts";
 import { Effect } from "effect";
 import { HttpEffect, HttpRouter } from "effect/http";
@@ -51,12 +52,15 @@ export const deviceRoutes = (devices: Devices) =>
                     principal?.kind === "tailnet" ? principal.login : undefined,
                   );
                   if (claimed.session.audience === "mcp")
-                    return Response.json(claimed, { headers: { "cache-control": "no-store" } });
+                    return Response.json(
+                      { ...claimed, token: reveal(claimed.token) },
+                      { headers: { "cache-control": "no-store" } },
+                    );
                   return Response.json(
                     { environmentId: claimed.environmentId, session: claimed.session },
                     {
                       headers: {
-                        "set-cookie": `${DEVICE_COOKIE}=${claimed.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${new URL(request.url).protocol === "https:" || principal?.kind === "tailnet" ? "; Secure" : ""}`,
+                        "set-cookie": `${DEVICE_COOKIE}=${reveal(claimed.token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${new URL(request.url).protocol === "https:" || principal?.kind === "tailnet" ? "; Secure" : ""}`,
                         "cache-control": "no-store",
                       },
                     },

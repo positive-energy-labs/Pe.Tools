@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import { requireHostMount } from "../src/command-registry.ts";
 import type { RequestIdentity as RequestIdentityKey } from "@pe/host-internal/request-contracts";
 import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
@@ -136,7 +137,7 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     // (1) service file exists with the ACTUAL bound port + token.
     const file = await waitFor(() => readServiceFile(appBase, hostOwnership.serviceName));
     expect(file.port).toBeGreaterThan(0);
-    expect(file.token).toMatch(/^[0-9a-f-]{36}$/);
+    expect(reveal(file.token)).toMatch(/^[0-9a-f-]{36}$/);
     expect(file.pid).toBe(process.pid);
     expect(file.lane).toBe("dev");
 
@@ -215,7 +216,7 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     const shutdown = await fetch(`${base}/admin/shutdown`, {
       method: "POST",
       headers: {
-        "x-pe-service-token": file.token,
+        "x-pe-service-token": reveal(file.token),
         "content-type": "application/json",
       },
       body: JSON.stringify({}),

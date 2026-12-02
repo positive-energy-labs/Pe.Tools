@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -67,20 +67,33 @@ test("dev takeover keeps the incumbent serving until the SDK claim can proceed",
     await expect.poll(() => health(oldUrl), { timeout: 15_000 }).toBe(200);
 
     mkdirSync(serviceDir, { recursive: true });
-    writeFileSync(
-      lockPath,
-      JSON.stringify({
-        pid: process.pid,
-        token: "test-lock",
-        acquiredUtc: new Date().toISOString(),
-      }),
-    );
+    const held = JSON.stringify({
+      pid: process.pid,
+      token: "test-lock",
+      acquiredUtc: new Date().toISOString(),
+    });
+    // The service file can be visible before its startup lease is released.
+    await expect
+      .poll(
+        () => {
+          try {
+            writeFileSync(lockPath, held, { flag: "wx" });
+            return true;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+            return false;
+          }
+        },
+        { timeout: 15_000 },
+      )
+      .toBe(true);
     const second = launch(true);
     await expect
       .poll(() => second.output().includes("pe-host binding"), { timeout: start })
       .toBe(true);
     expect(await health(oldUrl)).toBe(200);
 
+    expect(readFileSync(lockPath, "utf8")).toBe(held);
     rmSync(lockPath);
     let successor = await readServiceFile(appBase, name);
     await expect
@@ -96,7 +109,6 @@ test("dev takeover keeps the incumbent serving until the SDK claim can proceed",
       .poll(() => health(`http://127.0.0.1:${successor!.port}`), { timeout: 15_000 })
       .toBe(200);
   } finally {
-    rmSync(lockPath, { force: true });
     for (const child of children) {
       if (child.exitCode === null && child.signalCode === null) {
         const exited = once(child, "exit");
@@ -104,6 +116,7 @@ test("dev takeover keeps the incumbent serving until the SDK claim can proceed",
         await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 2_000))]);
       }
     }
+    rmSync(lockPath, { force: true });
     if (previousLocalAppData === undefined) delete process.env.LOCALAPPDATA;
     else process.env.LOCALAPPDATA = previousLocalAppData;
     rmSync(state, { recursive: true, force: true });

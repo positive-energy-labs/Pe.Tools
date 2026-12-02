@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import { serviceHeaders } from "./callers.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -7,11 +8,15 @@ import { expect, test, vi } from "vite-plus/test";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import {
   mintBrowserContext,
-  mintContext,
-  mintPageLoad,
+  mintContext as registeredMintContext,
+  mintPageLoad as registeredMintPageLoad,
   OPAQUE_ORIGIN,
   PAGE_LOAD_HEADER,
 } from "../src/control.ts";
+const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
+  reveal(registeredMintContext(...args));
+const mintPageLoad = (...args: Parameters<typeof registeredMintPageLoad>) =>
+  reveal(registeredMintPageLoad(...args));
 import { bootHost } from "./real-server.ts";
 
 vi.mock("../src/pe-revit-launch.ts", async (original) => ({
@@ -184,9 +189,9 @@ test("administration doors refuse every principal except a human", async () => {
       },
     );
     expect(JSON.parse(pending.text)).toMatchObject({ ok: false, refusal: "unavailable" });
-    expect((await send(`${host.base}/pe/agent-settings`, "GET", token(host.terminal))).status).toBe(
-      503,
-    );
+    const checking = await send(`${host.base}/pe/agent-settings`, "GET", token(host.terminal));
+    expect(checking.status, checking.text).toBe(200);
+    expect(JSON.parse(checking.text)).toMatchObject({ startup: "checking", instances: [] });
   } finally {
     await host.close();
   }

@@ -1,3 +1,4 @@
+import { releaseCredential } from "../credential-read.ts";
 // SDK-owned copy-in primitive. Keep this file byte-identical across consumers.
 // It owns service identity, verified eviction, service-file claim, and shutdown-token validation.
 // It does not own the HTTP server or product routes.
@@ -156,7 +157,13 @@ function mayEvict(policy: ReplacementPolicy, incumbentLane: string): boolean {
 function makeHandle(appBase: string, name: string, serviceFile: ServiceFile): ServiceHostHandle {
   return {
     serviceFile,
-    release: () => deleteServiceFile(appBase, name, serviceFile.instanceId).then(() => {}),
+    release: async () => {
+      try {
+        await deleteServiceFile(appBase, name, serviceFile.instanceId);
+      } finally {
+        releaseCredential("service:local", serviceFile.token);
+      }
+    },
   };
 }
 

@@ -9,6 +9,10 @@ import { resolveHostVersion } from "./host-lifecycle.ts";
 import { hostOwnership } from "./host-ownership.ts";
 import { hostRedirectionTrust, relaunchOutOfGuard } from "./redirection-trust.ts";
 import { currentReceiptExport, fatalReceipt } from "./receipt-export.ts";
+import {
+  diagnosticStdioCapture,
+  redactDiagnosticLines,
+} from "@pe/agent-contracts/diagnostic-redaction";
 import { appendConsoleLog } from "./console-log.ts";
 
 // The installer stub and the login Run key start the installed host with no stdio anyone reads, so
@@ -16,22 +20,29 @@ import { appendConsoleLog } from "./console-log.ts";
 // console line to the shared log path on the installed lane; the dev lane keeps its launcher redirect.
 if (hostOwnership.lane === "installed") {
   const dir = join(hostOwnership.rootPath, productPathNames.logsDirectoryName);
-  mkdirSync(dir, { recursive: true });
+  try {
+    mkdirSync(dir, { recursive: true });
+  } catch (error) {
+    console.error("Host log directory is unavailable", error);
+  }
   const file = join(dir, productPathNames.hostLogFileName);
+  const appendLog = (line: string) => appendConsoleLog(file, `${new Date().toISOString()} ${line}`);
   for (const stream of [process.stdout, process.stderr] as const) {
     const write = stream.write.bind(stream);
-    stream.write = ((chunk: string | Uint8Array, ...rest: never[]) => {
+    const append = (capture: () => void) => {
       try {
-        // eslint-disable-next-line no-control-regex -- the logger colors its console lines
-        const text = Buffer.from(chunk)
-          .toString()
-          .replace(/\x1b\[[0-9;]*m/g, "");
-        appendConsoleLog(file, `${new Date().toISOString()} ${text}`);
+        capture();
       } catch (error) {
-        write(`Host log append failed: ${String(error)}\n`);
+        write(`Host log append failed: ${redactDiagnosticLines(String(error))}\n`);
         // The log is a courtesy; never let it take the host down.
       }
-      return write(chunk, ...rest);
+    };
+    const tee = diagnosticStdioCapture((line) => append(() => appendLog(line)));
+    process.once("exit", () => write(tee.flush()));
+    stream.write = ((chunk: string | Uint8Array, ...rest: never[]) => {
+      const text = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+      // eslint-disable-next-line no-control-regex -- the logger colors its console lines
+      return write(tee.push(text.replace(/\x1b\[[0-9;]*m/g, "")), ...rest);
     }) as typeof stream.write;
   }
 }

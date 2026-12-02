@@ -49,7 +49,10 @@ test.each(attempts)(
       await settle(
         Effect.scoped(
           Effect.gen(function* () {
-            yield* connectT3({ origin: fixture.origin, bearer: "fixture-token" });
+            yield* connectT3({
+              origin: fixture.origin,
+              bearer: readCredential("fixture:websocket-lifetime.test:0", () => "fixture-token"),
+            });
             // Close the owning scope only after the remote endpoint saw an upgrade request.
             yield* Effect.promise(() => fixture.upgraded);
           }),
@@ -195,3 +198,4 @@ test("an accepted bridge transport can report an error without a protocol reader
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+import { readCredential } from "@pe/host-contracts/credential-read";

@@ -29,7 +29,6 @@ import {
   PackageDiscoveryExceeded,
   requireIndexedPackageAvailable,
   requireKnownPackageIdentity,
-  requirePackageAvailable,
 } from "./pod-capture.ts";
 
 /** Resolve one declared Do script and freeze its admitted source and mode together. */
@@ -38,9 +37,9 @@ export async function resolvePodActScript(key: string, page?: string, pointer?: 
   if (ref?.kind !== "script") return undefined;
   const podsRoots = productPodsRoots(pointer);
   const listing = await listPackages({ podsRoots, packageId: ref.packageId });
-  requireKnownPackageIdentity(listing);
   const [pod, ...duplicates] = listing.packages.filter((entry) => entry.id === ref.packageId);
-  if (pod) requirePackageAvailable(pod);
+  // A slow home never refuses a found Pod; only a miss needs every home's identity.
+  if (!pod) requireKnownPackageIdentity(listing);
   if (duplicates.length || pod?.diagnostics.some((issue) => issue.severity === "error"))
     return undefined;
   const script = pod?.contributions.find((entry) => entry.kind === "script" && entry.key === key);

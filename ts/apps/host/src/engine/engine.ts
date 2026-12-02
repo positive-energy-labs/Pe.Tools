@@ -11,6 +11,7 @@ import {
   Exit,
   Fiber,
   FiberSet,
+  Option,
   Result,
   Schedule,
   Schema,
@@ -27,6 +28,8 @@ import {
   laneNeedAct,
   sessionLaneEngine,
   type AgentHandle,
+  type Lane,
+  type LaneNeed,
   type LaneId,
   type LaneIdentity,
   type Lanes,
@@ -47,11 +50,23 @@ import {
   awaitingProviderProbe,
   laneState,
   refusedLane,
+  subscriptionSource,
   type AppliedLanes,
   type LaneRoute,
   type LaneResult,
+  type EngineInstallation,
 } from "./lanes.ts";
-import { gatewayReference, makeEngineDiagnostics, versionEvidence } from "./diagnostic.ts";
+import {
+  catalogModelForAudit,
+  makeEngineDiagnostics,
+  unknownEvidence,
+  versionEvidence,
+  type DiagnosticReason,
+  type FrameSink,
+  type SavedSetupEvidence,
+  type SendSink,
+} from "./diagnostic.ts";
+import type { GatewayReading } from "./gateway-models.ts";
 import { connectT3 } from "./rpc.ts";
 import { providerRuntime } from "./provider-wire.ts";
 import { BindingProjection, makeBindingFeed } from "./binding-feed.ts";
@@ -76,9 +91,13 @@ export interface EngineOptions {
   readonly readDefault?: () => import("@pe/host-contracts/kinds").StateRead<LaneChoice>;
   readonly saveDefault?: (choice: LaneChoice) => Effect.Effect<void, unknown>;
   readonly lanes: AppliedLanes;
+  readonly programInstallation?: (name: LaneIdentity["engine"]) => EngineInstallation;
+  readonly gatewayReading?: (address: string) => GatewayReading | undefined;
   readonly retiredLanes?: readonly LaneIdentity[];
   readonly diagnosticSecrets?: () => Iterable<string>;
-  readonly recordFrame?: (frame: string) => void;
+  readonly savedSetupEvidence?: (entry: LaneRoute) => Effect.Effect<SavedSetupEvidence>;
+  readonly recordFrame?: FrameSink;
+  readonly payerRecord?: SendSink;
   readonly closeBrowser?: (thread: string) => Effect.Effect<boolean, unknown>;
   readonly bindRuns?: (feed: RunBindingFeed) => Effect.Effect<
     {
@@ -137,6 +156,40 @@ const sendWatchBackoff = Schedule.exponential("750 millis").pipe(
 class RosterUnavailable extends Schema.TaggedError<RosterUnavailable>()("RosterUnavailable", {
   reason: Schema.Literals(["read", "ended"]),
 }) {}
+// Only these host decisions prove that a pending receipt can be forgotten.
+type PreDispatchRefusal =
+  | {
+      kind: "target-busy" | "target-changed" | "target-not-interruptible";
+      outcome: Outcome<never>;
+    }
+  | { kind: "setup-unavailable" }
+  | { kind: "browser-grant-refused" };
+const receiptDisposition = {
+  "target-busy": "clear",
+  "target-changed": "clear",
+  "target-not-interruptible": "clear",
+  "setup-unavailable": "clear",
+  "browser-grant-refused": "clear",
+} satisfies Record<PreDispatchRefusal["kind"], "clear" | "keep">;
+type TargetRefusal = Extract<PreDispatchRefusal, { outcome: Outcome<never> }>;
+
+class BrowserGrantRefused extends Schema.TaggedError<BrowserGrantRefused>()(
+  "BrowserGrantRefused",
+  {},
+) {}
+
+class PreDispatchStopped extends Schema.TaggedError<PreDispatchStopped>()(
+  "PreDispatchStopped",
+  {},
+) {}
+
+class PayerRecordUnavailable extends Schema.TaggedError<PayerRecordUnavailable>()(
+  "PayerRecordUnavailable",
+  {},
+) {}
+const payerRecordRefusal =
+  "Pea could not write the payer record. The message was not sent. Try again.";
+
 class ActUnavailable extends Schema.TaggedError<ActUnavailable>()("ActUnavailable", {
   refusal: Schema.Literals(["missing", "refused", "unavailable"]),
   detail: Schema.String,
@@ -184,14 +237,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   options: EngineOptions,
   sidecar: Effect.Success<ReturnType<typeof startSidecar>>,
 ) {
-  const diagnostics = makeEngineDiagnostics(() => [
-    sidecar.bearer,
-    ...(options.diagnosticSecrets?.() ?? []),
-  ]);
-  const rpc = yield* connectT3(
-    sidecar,
-    options.recordFrame && ((frame) => options.recordFrame!(diagnostics.redact(frame))),
+  const diagnostics = makeEngineDiagnostics(
+    () => [...(options.diagnosticSecrets?.() ?? [])],
+    options.payerRecord,
   );
+  const rpc = yield* connectT3(sidecar, options.recordFrame, diagnostics);
   const engineScope = yield* Effect.scope;
   const observers = yield* FiberSet.make();
   const observe = yield* FiberSet.runtime(observers)();
@@ -367,11 +417,13 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       }
     }
   });
+  const isTurnCommand = Schema.is(Schema.Struct({ type: Schema.Literal("message.dispatch") }));
+  const dispatchCommand = (command: Schema.Json) =>
+    isTurnCommand(command)
+      ? Effect.die(new Error("Turn dispatch requires payer evidence."))
+      : rpc["orchestration.dispatchCommand"](command).pipe(Effect.timeout("12 seconds"));
   const dispatch = (command: Schema.Json) =>
-    rpc["orchestration.dispatchCommand"](command).pipe(
-      Effect.timeout("12 seconds"),
-      Effect.mapError(commandFailure),
-    );
+    dispatchCommand(command).pipe(Effect.mapError(commandFailure));
   const organize = Effect.fn("T3Engine.organize")(function* ({
     session,
     act,
@@ -400,17 +452,35 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         );
       if (state.queueContinuation) {
         const messageId = stableId("resume-queue", session, state.queueContinuation);
-        yield* dispatch({
-          type: "message.dispatch",
-          threadId: session,
-          commandId: randomUUID(),
-          messageId,
-          ...creation,
-          text: "",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          manualContinuationOfRunId: state.queueContinuation,
-        });
+        const continuation = yield* dispatchTurn(
+          {
+            type: "message.dispatch",
+            threadId: session,
+            commandId: randomUUID(),
+            messageId,
+            ...creation,
+            text: "",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            manualContinuationOfRunId: state.queueContinuation,
+          },
+          {
+            entry,
+            sessionId: session,
+            messageId,
+            delivery: "resume",
+            model: catalogModelForAudit(
+              choice.model,
+              checked.model ? [checked.model] : [],
+              options.diagnosticSecrets?.(),
+            ),
+          },
+        ).pipe(Effect.result);
+        if (Result.isFailure(continuation)) {
+          if (continuation.failure instanceof PayerRecordUnavailable)
+            return refuse("unavailable", payerRecordRefusal);
+          return yield* commandFailure(continuation.failure);
+        }
         watchBinding(session, true);
       }
     }
@@ -533,7 +603,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   const projection = (threadId: SessionRef) =>
     readProjection(threadId).pipe(Effect.mapError(readFailure));
   const view = (ref: SessionRef) =>
-    projection(ref).pipe(Effect.map((state) => new ThreadView(state, diagnostics)));
+    projection(ref).pipe(Effect.map((state) => new ThreadView(state)));
   const chatActs = new Set<SessionRef>();
   // The pin cannot condition Stop or restart on an attempt. Only one Pea act may
   // cross from a chat's current reading into engine dispatch at a time.
@@ -736,7 +806,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           Effect.fnUntraced(function* (frame) {
             if (frame.kind === "synchronized") return;
             if (frame.kind === "snapshot") {
-              current = new ThreadView(frame.projection, diagnostics);
+              current = new ThreadView(frame.projection);
               afterSequence = frame.snapshotSequence;
               publish(current);
               return;
@@ -786,7 +856,9 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
 
   let routes = options.lanes;
   const membershipObservers = new Set<(changed: ReadonlySet<string>) => void>();
-  const identities = new Map(options.retiredLanes?.map((lane) => [lane.id as string, lane]));
+  const identities = new Map<string, LaneIdentity>(
+    options.retiredLanes?.map((lane) => [lane.id, lane]),
+  );
   const sessionLane = (id: string) => {
     const route = byInstance(id)?.lane;
     const retired = identities.get(id);
@@ -799,7 +871,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   const snapshotOf = (view: ThreadView, title?: string) =>
     view.snapshot(sidecar.environment, title, sessionLane(view.modelSelection.instanceId));
   // A refusal's words, never a lane's: the web names the chat's setup from its own table.
-  const RETIRED = "This chat's setup is no longer available. Start a new chat to continue.";
+  const retired = (id: string) =>
+    identities.get(id)?.pays === "firm-key" || identities.get(id)?.via.kind === "gateway"
+      ? "This chat's setup is no longer available. Choose a setup for a new chat."
+      : "This chat's setup is no longer available. Start a new chat to continue.";
   const byLane = (id: LaneId | undefined) => routes.find(({ lane }) => lane.id === id);
   function byInstance(id: string) {
     return routes.find(({ instanceId }) => instanceId === id);
@@ -810,10 +885,16 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   let sendOrder = 0;
   type Membership = {
     scope: Scope.Closeable;
-    probe: "initial" | "queued" | "running" | "settled" | "unreported";
+    probe: "initial" | "queued" | "running" | "settled" | "failed";
+    probeGeneration: number;
+    lastReport?: ProviderRow;
+    reportOrder: number;
+    programReports: Map<string, number>;
+    report?: (row: ProviderRow) => void;
+    work?: Fiber.Fiber<ProviderRow, ActUnavailable>;
     invalidated: number;
     result?: { order: number; result: LaneResult };
-    logged?: { state: string; cause?: string; version?: string };
+    logged?: { state: Lane["state"]["is"]; cause?: LaneNeed; version?: string };
   };
   const memberships = new Map<LaneId, Membership>();
   const admit = (entry: LaneRoute) => {
@@ -821,7 +902,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     memberships.set(entry.instanceId, {
       scope: Scope.forkUnsafe(engineScope),
       probe: "initial",
+      probeGeneration: 0,
       invalidated: sendOrder,
+      reportOrder: 0,
+      programReports: new Map(),
     });
   };
   for (const entry of routes) admit(entry);
@@ -829,18 +913,96 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     life.invalidated = sendOrder;
     delete life.result;
   };
-  const providerReport = (rows: typeof Wire.Providers.Type | undefined, id: string) => {
+  const rowAt = (rows: typeof Wire.Providers.Type | undefined, id: string) =>
+    rows?.find(({ instanceId }) => instanceId === id);
+  type ProviderRow = (typeof Wire.Providers.Type)[number];
+  let reportOrder = 0;
+  const programReportKey = (row: ProviderRow) =>
+    JSON.stringify([row.checkedAt, row.installed, row.installedVersion ?? row.version]);
+  const probeReportKey = (row: ProviderRow) =>
+    JSON.stringify([programReportKey(row), row.enabled, row.availability, row.auth]);
+  // Full frames repeat prior observations. Keep a short replay window per setup.
+  const rememberReport = (life: Membership, row: ProviderRow) => {
+    if (awaitingProviderProbe(row)) return row;
+    const key = programReportKey(row);
+    const known = life.programReports.get(key);
+    if (
+      row.checkedAt &&
+      known !== undefined &&
+      life.lastReport &&
+      programReportKey(life.lastReport) !== key
+    )
+      return life.lastReport;
+    if (known === undefined || (life.lastReport && programReportKey(life.lastReport) !== key)) {
+      life.programReports.set(key, reportOrder);
+      if (life.programReports.size > 8)
+        life.programReports.delete(life.programReports.keys().next().value!);
+    }
+    if (!life.lastReport || probeReportKey(life.lastReport) !== probeReportKey(row))
+      life.reportOrder = reportOrder;
+    life.lastReport = row;
+    return row;
+  };
+  const installationReports = new Map<
+    LaneIdentity["engine"],
+    { order: number; direct: boolean; reading: EngineInstallation }
+  >();
+  const settledRow = (rows: typeof Wire.Providers.Type | undefined, id: string) => {
+    const row = rowAt(rows, id);
+    return row && !awaitingProviderProbe(row) ? row : undefined;
+  };
+  const installationRow = (rows: typeof Wire.Providers.Type | undefined, id: string) => {
+    const row = settledRow(rows, id);
+    return row?.enabled && row.installed !== undefined ? row : undefined;
+  };
+  const recordInstallationReports = (rows: typeof Wire.Providers.Type | undefined) => {
+    if (options.programInstallation) return;
+    for (const { instanceId, setupInstanceId, lane } of routes) {
+      const row = installationRow(rows, instanceId);
+      if (!row) continue;
+      const order =
+        memberships.get(instanceId)?.programReports.get(programReportKey(row)) ?? reportOrder;
+      const direct = instanceId === setupInstanceId;
+      const previous = installationReports.get(lane.engine);
+      if (
+        previous &&
+        (order < previous.order || (order === previous.order && previous.direct && !direct))
+      )
+        continue;
+      const version = versionEvidence(row.installedVersion ?? row.version);
+      const reading: EngineInstallation = row.installed
+        ? { state: "installed", ...(version ? { version } : {}) }
+        : { state: "missing" };
+      installationReports.set(lane.engine, { order, direct, reading });
+    }
+  };
+  const installationFrom = (
+    rows: typeof Wire.Providers.Type | undefined,
+    name: LaneIdentity["engine"],
+  ): EngineInstallation => {
+    if (options.programInstallation) return options.programInstallation(name);
+    const eligible = routes.filter(({ lane }) => lane.engine === name);
+    const report = installationReports.get(name);
+    // Retiring the setup that reported the version does not remove the executable.
+    if (report && eligible.some(({ instanceId }) => installationRow(rows, instanceId)))
+      return report.reading;
+    const waiting = eligible.some(({ instanceId }) => {
+      const probe = memberships.get(instanceId)?.probe;
+      return probe === "initial" || probe === "queued" || probe === "running";
+    });
+    return { state: waiting ? "checking" : "unchecked" };
+  };
+  const providerReport = (rows: typeof Wire.Providers.Type | undefined, entry: LaneRoute) => {
+    const id = entry.instanceId;
     const row = rows?.find(({ instanceId }) => instanceId === id);
-    return (
-      row &&
-      JSON.stringify([
-        row.enabled,
-        row.installed,
-        row.auth?.status,
-        row.auth?.type,
-        row.auth?.label,
-      ])
-    );
+    const source = subscriptionSource(entry, routes);
+    const account =
+      entry.lane.pays === "subscription"
+        ? source
+          ? settledRow(rows, source)?.auth
+          : undefined
+        : row?.auth;
+    return row && JSON.stringify([row.enabled, account?.status, account?.type, account?.label]);
   };
   const rawCatalog = () =>
     rpc.subscribeServerConfig({ workspaceSnapshotsOnDemand: true }).pipe(
@@ -862,35 +1024,33 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const rows = new Map(providers?.map((row) => [row.instanceId, row]));
     const pending = (id: LaneId) => {
       const probe = memberships.get(id)?.probe;
-      const row = rows.get(id);
       return (
         probe === "queued" ||
         probe === "running" ||
-        (probe === "initial" && (!providers || (row && awaitingProviderProbe(row))))
+        (probe === "initial" && !settledRow(providers, id))
       );
     };
     const lanes = routes.map((entry) => {
       const provider = rows.get(entry.instanceId);
-      const life = memberships.get(entry.instanceId)!;
-      const result = life.result?.result;
-      const state =
-        !entry.missingKey && provider?.enabled !== false && pending(entry.instanceId)
-          ? { is: "checking" as const }
-          : laneState(
-              entry,
-              life.probe === "unreported" && provider?.enabled !== false ? undefined : provider,
-              entry.instanceId === quotaRecovery &&
-                result &&
-                "is" in result &&
-                result.why === "quota-exhausted"
-                ? undefined
-                : result,
-              entry.gatewayRoute?.credential === "subscription" &&
-                memberships.get(entry.setupInstanceId)?.probe !== "unreported"
-                ? rows.get(entry.setupInstanceId)
-                : undefined,
-              pending(entry.setupInstanceId) === true,
-            );
+      const life = memberships.get(entry.instanceId);
+      const source = subscriptionSource(entry, routes);
+      const result = life?.result?.result;
+      const state = laneState(
+        options.gatewayReading && entry.gatewayRoute
+          ? { ...entry, reading: options.gatewayReading(entry.route.gateway) }
+          : entry,
+        provider,
+        entry.instanceId === quotaRecovery &&
+          result &&
+          "is" in result &&
+          result.why === "quota-exhausted"
+          ? undefined
+          : result,
+        source ? settledRow(providers, source) : undefined,
+        installationFrom(providers, entry.lane.engine),
+        pending(entry.instanceId) ? "pending" : life?.probe === "failed" ? "failed" : "settled",
+        source !== undefined && pending(source),
+      );
       if (state.is === "ready" && !includeHiddenOptions) {
         const visible = ({ traits, ...model }: Model): Model => {
           const offered = traits?.filter(({ id }) => id.toLowerCase() !== "ultracode");
@@ -904,12 +1064,15 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       }
       return { ...entry.lane, state };
     });
-    const first =
-      lanes.find(({ state, via }) => state.is === "ready" && via.kind === "gateway") ??
-      lanes.find(({ state }) => state.is === "ready");
+    // A withdrawn model may pick another model on its own setup. A withdrawn setup
+    // must never silently pick another payer or route.
     const stored = options.readDefault?.();
     if (stored?.kind === "unavailable") return { lanes };
     const configured = stored?.kind === "ok" ? stored.value : defaultChoice;
+    const first = configured
+      ? lanes.find(({ id }) => id === configured.lane)
+      : (lanes.find(({ state, via }) => state.is === "ready" && via.kind === "gateway") ??
+        lanes.find(({ state }) => state.is === "ready"));
     const choice =
       (configured && resolveLaneChoice(lanes, configured)?.choice) ??
       (first?.state.is === "ready"
@@ -931,12 +1094,12 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       for (const lane of reading.lanes) {
         const life = memberships.get(lane.id);
         if (!life) continue;
-        const row = evidence?.find(({ instanceId }) => instanceId === lane.id);
         const entry = byLane(lane.id);
         const previous = life.logged;
         const state = lane.state.is;
         const cause = lane.state.is === "needs" ? lane.state.why : undefined;
-        const version = versionEvidence(row?.installedVersion ?? row?.version) ?? previous?.version;
+        const program = installationFrom(evidence, lane.engine);
+        const version = program.state === "installed" ? program.version : undefined;
         if (previous?.state === state && previous.cause === cause && previous.version === version)
           continue;
         life.logged = { state, cause, version };
@@ -946,22 +1109,35 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             engine: lane.engine,
             payer: lane.pays,
             route: lane.via.kind,
-            gatewayRef: entry?.route.gateway ? gatewayReference(entry.route.gateway) : undefined,
+            gatewayRef: entry?.gatewayRef,
             from: previous?.state,
             fromCause: previous?.cause,
             to: state,
             cause,
             version,
+            programState: program.state,
           }),
         );
       }
     }
     for (const emit of laneObservers) emit(reading);
   };
-  const refreshProvider = Effect.fn("T3Engine.refreshProvider")(function* (instanceId: string) {
+  const refreshProvider = Effect.fn("T3Engine.refreshProvider")(function* (
+    instanceId: string,
+    afterCurrent = false,
+  ) {
     const entry = byInstance(instanceId);
     const life = entry && memberships.get(entry.instanceId);
-    if (!life || life.probe === "running") return;
+    if (!life) return;
+    while (life.probe === "running" && life.work) {
+      if (!afterCurrent) return yield* Fiber.join(life.work);
+      yield* Fiber.await(life.work);
+      if (memberships.get(entry.instanceId) !== life) return;
+    }
+    if (life.probe === "running") return;
+    const generation = life.probeGeneration;
+    const report = yield* Deferred.make<ProviderRow>();
+    const before = reportOrder;
     life.probe = "running";
     lanesChanged();
     const unavailable = () =>
@@ -974,21 +1150,29 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       fresh: true,
       workspaceSnapshotsOnDemand: true,
     }).pipe(
+      Effect.flatMap(({ providers }) => {
+        if (life.probeGeneration !== generation) return Effect.fail(unavailable());
+        // Only the stream publishes status. A partial reply can precede its completed report.
+        const reply = settledRow(providers, instanceId);
+        const accepts = (row: ProviderRow) =>
+          life.reportOrder > before ||
+          (reply && (!reply.checkedAt || probeReportKey(row) === probeReportKey(reply)));
+        const published = settledRow(evidence, instanceId);
+        if (published && accepts(published)) return Effect.succeed(reply ?? published);
+        life.report = (row) => {
+          if (accepts(row)) Deferred.doneUnsafe(report, Effect.succeed(reply ?? row));
+        };
+        return Deferred.await(report);
+      }),
       Effect.timeout("30 seconds"),
-      Effect.tap(({ providers }) =>
+      Effect.onExit((exit) =>
         Effect.sync(() => {
-          if (memberships.get(entry.instanceId) !== life) return;
+          if (memberships.get(entry.instanceId) !== life || life.probeGeneration !== generation)
+            return;
+          delete life.report;
+          delete life.work;
           invalidate(life);
-          const row = providers.find((provider) => provider.instanceId === instanceId);
-          // The config stream owns every row. Only probe completion comes from the reply.
-          if (!row || awaitingProviderProbe(row)) life.probe = "unreported";
-        }),
-      ),
-      Effect.asVoid,
-      Effect.ensuring(
-        Effect.sync(() => {
-          if (memberships.get(entry.instanceId) !== life) return;
-          if (life.probe === "running") life.probe = "settled";
+          life.probe = Exit.isSuccess(exit) ? "settled" : "failed";
           lanesChanged();
         }),
       ),
@@ -996,14 +1180,45 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       Effect.catchDefect(unavailable),
       Effect.forkIn(life.scope),
     );
+    if (life.probe === "running" && life.probeGeneration === generation) life.work = work;
     const outcome = yield* Fiber.await(work);
     if (!Exit.hasInterrupts(outcome)) return yield* outcome;
   });
+  const queueMissingProbe = (entry: LaneRoute, life: Membership) => {
+    if (
+      entry.missingKey ||
+      entry.firmKeyUnreadable ||
+      life.probe === "queued" ||
+      life.probe === "running" ||
+      life.probe === "failed"
+    )
+      return;
+    life.probe = "queued";
+    observe(refreshProvider(entry.instanceId).pipe(Effect.ignore));
+  };
+  observe(
+    Effect.sleep("10 seconds").pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          if (evidence) return;
+          for (const life of memberships.values())
+            if (life.probe === "initial") life.probe = "failed";
+          lanesChanged();
+        }),
+      ),
+    ),
+  );
   observe(
     rawCatalog().pipe(
       Stream.concat(Stream.fail(new ModelCatalogEnded())),
-      Stream.runForEach((next) =>
+      Stream.runForEach((incoming) =>
         Effect.gen(function* () {
+          reportOrder++;
+          const next = incoming.map((row) => {
+            const entry = byInstance(row.instanceId);
+            const life = entry && memberships.get(entry.instanceId);
+            return life ? rememberReport(life, row) : row;
+          });
           for (const row of next) {
             if (
               row.message &&
@@ -1016,20 +1231,37 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
                 diagnostic: row.message,
               });
           }
-          for (const [instanceId, life] of memberships) {
-            if (
-              life.probe === "unreported" &&
-              next.some(
-                (provider) =>
-                  provider.instanceId === instanceId && !awaitingProviderProbe(provider),
-              )
-            )
-              life.probe = "settled";
-            if (providerReport(evidence, instanceId) !== providerReport(next, instanceId))
-              invalidate(life);
-          }
+          const previousInstallations = new Map(
+            (["codex", "claude"] as const).map((name) => [
+              name,
+              JSON.stringify(installationFrom(evidence, name)),
+            ]),
+          );
+          const previousEvidence = evidence;
           evidence = next;
+          recordInstallationReports(next);
           laneReadFailed = false;
+          for (const entry of routes) {
+            const life = memberships.get(entry.instanceId);
+            if (!life) continue;
+            const previous = settledRow(previousEvidence, entry.instanceId);
+            const current = settledRow(next, entry.instanceId);
+            if (providerReport(previousEvidence, entry) !== providerReport(next, entry))
+              invalidate(life);
+            if (
+              previousInstallations.get(entry.lane.engine) !==
+              JSON.stringify(installationFrom(next, entry.lane.engine))
+            )
+              invalidate(life);
+            if (current && (!previous || life.reportOrder === reportOrder)) {
+              life.report?.(current);
+              if (life.probe === "failed" || life.probe === "initial") life.probe = "settled";
+            }
+          }
+          for (const entry of routes) {
+            const life = memberships.get(entry.instanceId);
+            if (life && !settledRow(next, entry.instanceId)) queueMissingProbe(entry, life);
+          }
           Deferred.doneUnsafe(firstEvidence, Effect.void);
           lanesChanged();
         }),
@@ -1088,18 +1320,21 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     }
     if (lane?.state.is === "checking")
       return {
-        cause: "checking",
+        cause: "checking" as const,
         problem: `Pea is still checking ${lane.engine === "codex" ? "Codex" : "Claude"}. Try again in a moment.`,
       };
     if (lane?.state.is === "off")
       return {
-        cause: "off",
+        cause: "off" as const,
         problem: `${lane.engine === "codex" ? "Codex" : "Claude"} is disabled.`,
       };
     const resolved = resolveLaneChoice(catalog.lanes, choice);
     return resolved?.valid
       ? { model: resolved.model }
-      : { cause: "model-unavailable", problem: "This model or its options are no longer offered." };
+      : {
+          cause: "model-unavailable" as const,
+          problem: "This model or its options are no longer offered.",
+        };
   };
 
   const observeCommands = (id: LaneId, emit: Observed<ComposerCommands>) => {
@@ -1171,7 +1406,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       const thread = yield* view(session);
       if (thread.archived) return refuse("closed", "The session is archived");
       const entry = byInstance(thread.modelSelection.instanceId);
-      if (!entry) return refuse("refused", RETIRED);
+      if (!entry) return refuse("refused", retired(thread.modelSelection.instanceId));
       choice = {
         lane: entry.lane.id,
         model: input.model,
@@ -1245,12 +1480,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           Effect.fn("T3Engine.sendFrame")(function* (frame) {
             if (frame.kind === "snapshot") {
               awaitingLaunch = false;
-              projection = new ThreadView(frame.projection, diagnostics);
+              projection = new ThreadView(frame.projection);
             }
             if (frame.kind === "event" && projection) {
               const change = yield* projection.apply(frame.event);
-              if (change === "refetch")
-                projection = new ThreadView(yield* readProjection(session), diagnostics);
+              if (change === "refetch") projection = new ThreadView(yield* readProjection(session));
             }
             const run =
               projection &&
@@ -1284,12 +1518,12 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
                   runId: run.id,
                   messageId,
                   setupId: entry.lane.id,
-                  model: model.model,
+                  model: catalogModelForAudit(model.model, [model], options.diagnosticSecrets?.()),
                   failureClass: failure.raw.class,
                   failureCode: failure.raw.code,
                   retryable: failure.raw.retryable,
                   cause: result?.why ?? "unclassified",
-                  diagnostic: result ? failure.interpreted.message : undefined,
+                  diagnostic: failure.interpreted.message,
                 });
                 return { result };
               }
@@ -1325,12 +1559,15 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           return diagnostics.event("send-watch-abandoned", {
             sessionId: session,
             messageId,
-            cause:
+            cause: Cause.isTimeoutError(failure)
+              ? "timeout"
+              : failure instanceof RpcClientError.RpcClientError
+                ? "transport"
+                : "unknown",
+            failureClass:
               failure instanceof RpcClientError.RpcClientError
                 ? failure.reason._tag
-                : Cause.isTimeoutError(failure)
-                  ? "timeout"
-                  : (failure?._tag ?? "unknown"),
+                : failure?._tag,
           });
         },
       ),
@@ -1341,27 +1578,106 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     );
   });
 
+  type SendFacts = {
+    attempted: boolean;
+    delivery: Parameters<AgentHandle["send"]>[0]["delivery"]["kind"];
+    setupId?: string;
+    model: ReturnType<typeof catalogModelForAudit>;
+    cause?: DiagnosticReason;
+  };
+  type TurnEvidence = {
+    entry: LaneRoute;
+    model: ReturnType<typeof catalogModelForAudit>;
+    sessionId: SessionRef;
+    messageId: string;
+    delivery: SendFacts["delivery"] | "resume";
+    onAttempt?: () => void;
+    beforeDispatch?: Effect.Effect<void, unknown>;
+  };
+  const dispatchTurn = (command: Schema.Json, evidence: TurnEvidence) =>
+    recordTurn(evidence, () =>
+      rpc["orchestration.dispatchCommand"](command).pipe(Effect.timeout("12 seconds")),
+    );
+  const launchTurn = (
+    input: Parameters<(typeof rpc)["orchestration.launchThread"]>[0],
+    evidence: TurnEvidence,
+  ) =>
+    recordTurn(evidence, () =>
+      rpc["orchestration.launchThread"](input).pipe(Effect.timeout("20 seconds")),
+    );
+  const recordTurn = <A, E>(
+    { entry, model, sessionId, messageId, delivery, onAttempt, beforeDispatch }: TurnEvidence,
+    send: () => Effect.Effect<A, E>,
+  ) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const savedSetup = yield* restore(
+          options.savedSetupEvidence?.(entry) ?? Effect.succeed(unknownEvidence),
+        );
+        const attemptId = randomUUID();
+        const recorded = yield* diagnostics.send({
+          phase: "attempt",
+          attemptId,
+          dispatchAt: yield* Clock.currentTimeMillis,
+          sessionId,
+          messageId,
+          delivery,
+          billingScope: "whole-turn",
+          requested: {
+            setupId: entry.instanceId,
+            model,
+            payer: entry.lane.pays,
+            engine: entry.lane.engine,
+            routeKind: entry.lane.via.kind,
+          },
+          savedSetup,
+        });
+        onAttempt?.();
+        if (!recorded) return yield* new PayerRecordUnavailable();
+        return yield* restore(
+          (beforeDispatch ?? Effect.void).pipe(Effect.andThen(Effect.suspend(send))),
+        ).pipe(
+          Effect.onExit((exit) =>
+            Effect.gen(function* () {
+              yield* diagnostics.send({
+                phase: "outcome",
+                attemptId,
+                observedAt: yield* Clock.currentTimeMillis,
+                outcome: Exit.isSuccess(exit)
+                  ? "accepted"
+                  : Option.getOrUndefined(Cause.findErrorOption(exit.cause)) instanceof
+                      PreDispatchStopped
+                    ? "refused"
+                    : "unknown",
+              });
+            }),
+          ),
+        );
+      }),
+    );
   const send = Effect.fn("T3Engine.send")(function* (input: Parameters<AgentHandle["send"]>[0]) {
     const commandId = randomUUID();
     const session = input.session ?? SessionRef.make(stableId("session", input.draftRevision));
     const { text, attachments } = input;
     const digest = stableId(canonicalRouteInput({ text, attachments }));
     const messageId = stableId("message", session, input.draftRevision, digest);
-    const facts: {
-      setupId?: string;
-      model?: string;
-      cause?: string;
-    } = { setupId: input.model?.lane, model: input.model?.model };
-    const report = (outcome: SendOutcome) =>
-      diagnostics.event("send", {
+    const facts: SendFacts = {
+      attempted: false,
+      delivery: input.delivery.kind,
+      setupId: input.model?.lane,
+      model: "other",
+    };
+    const report = (outcome?: SendOutcome) =>
+      diagnostics.send({
+        phase: "local",
         sessionId: session,
         messageId,
         delivery: input.delivery.kind,
         setupId: facts.setupId,
         model: facts.model,
-        outcome: outcome.ok ? "accepted" : "refused",
-        runId: outcome.ok ? outcome.value.run?.turn : undefined,
-        cause: facts.cause ?? (outcome.ok ? undefined : outcome.refusal),
+        outcome: outcome ? (outcome.ok ? "accepted" : "refused") : "unknown",
+        runId: outcome?.ok ? outcome.value.run?.turn : undefined,
+        cause: facts.cause ?? (outcome?.ok === false ? outcome.refusal : undefined),
       });
     if (!input.draftRevision.trim()) {
       const outcome = refuse("stale", "A draft revision is required");
@@ -1374,15 +1690,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     );
     const owned = act(withChatAct(session, work)).pipe(
       Effect.onExit((exit) =>
-        exit._tag === "Success"
-          ? report(exit.value)
-          : diagnostics.event("send", {
-              sessionId: session,
-              messageId,
-              setupId: facts.setupId,
-              model: facts.model,
-              outcome: "interrupted",
-            }),
+        facts.attempted ? Effect.void : report(Exit.isSuccess(exit) ? exit.value : undefined),
       ),
     );
     // The caller only joins the send. The engine scope owns dispatch, the chat
@@ -1397,13 +1705,23 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     messageId: string,
     digest: string,
     session: SessionRef,
-    facts: { setupId?: string; model?: string; cause?: string },
+    facts: SendFacts,
   ) {
     const { delivery } = input;
-    const decline = (refusal: Parameters<typeof refuse>[0], detail: string, cause: string) => {
+    const decline = (
+      refusal: Parameters<typeof refuse>[0],
+      detail: string,
+      cause: DiagnosticReason,
+    ) => {
       facts.cause = cause;
       return refuse(refusal, detail);
     };
+    const unconfirmed = () =>
+      decline(
+        "unavailable",
+        "Pea could not confirm this message. Check the chat before sending it again.",
+        "delivery-unconfirmed",
+      );
     const receipts = deliveryReceipts(options.baseDir, stableId(session));
     const entries = yield* receipts.read();
     const prior = entries.find(({ id }) => id === messageId);
@@ -1438,12 +1756,13 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       Effect.catchTag("ActUnavailable", (error) =>
         !input.session && error.refusal === "missing"
           ? Effect.succeed(undefined)
-          : Effect.fail(error),
+          : prior
+            ? Effect.succeed(undefined)
+            : Effect.fail(error),
       ),
     );
     if (current) {
       facts.setupId = current.modelSelection.instanceId;
-      facts.model = current.modelSelection.model;
     }
     // The composed message ID owns its original result across delivery choices.
     if (current?.messages.has(messageId)) {
@@ -1453,21 +1772,23 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       if (!run || !current.runs.get(run)?.completedAt) yield* watchSend(session, messageId);
       return yield* accepted(Effect.succeed(run));
     }
-    if (prior)
-      return decline(
-        "unavailable",
-        "Pea could not confirm this message. Check the chat before sending it again.",
-        "delivery-unconfirmed",
-      );
+    if (prior) return unconfirmed();
     if (current?.archived) return decline("closed", "The session is archived", "archived");
-    const checkDelivery = (state: ThreadView | undefined) => {
+    const checkDelivery = (state: ThreadView | undefined): TargetRefusal | undefined => {
       if (delivery.kind === "send" && state?.delivery.busy)
-        return decline("refused", "Pea is still running. Interrupt or queue your message.", "busy");
+        return {
+          kind: "target-busy",
+          outcome: decline(
+            "refused",
+            "Pea is still running. Interrupt or queue your message.",
+            "busy",
+          ),
+        };
       if (delivery.kind === "interrupt") {
         const stale = checkAttempt(session, state, delivery);
         if (stale) {
           facts.cause = "run-changed";
-          return stale;
+          return { kind: "target-changed", outcome: stale };
         }
         const run = state?.activeRun;
         if (
@@ -1476,15 +1797,18 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             (turn) => turn.runAttemptId === delivery.attempt && turn.status === "running",
           )
         )
-          return decline(
-            "refused",
-            "Pea can’t interrupt this turn right now. Queue your message or wait.",
-            "turn-not-interruptible",
-          );
+          return {
+            kind: "target-not-interruptible",
+            outcome: decline(
+              "refused",
+              "Pea can’t interrupt this turn right now. Queue your message or wait.",
+              "turn-not-interruptible",
+            ),
+          };
       }
     };
     const blocked = checkDelivery(current);
-    if (blocked) return blocked;
+    if (blocked) return blocked.outcome;
     const entry = current
       ? byInstance(current.modelSelection.instanceId)
       : byLane(input.model?.lane);
@@ -1492,7 +1816,9 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     if (!entry || !life)
       return decline(
         "refused",
-        current ? RETIRED : "This engine choice is no longer available.",
+        current
+          ? retired(current.modelSelection.instanceId)
+          : "This engine choice is no longer available.",
         "setup-unavailable",
       );
     sendingOn.set(session, entry.instanceId);
@@ -1506,6 +1832,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const checked = checkModel(catalog, choice);
     if (!checked.model) return decline("refused", checked.problem, checked.cause);
     const { model } = checked;
+    facts.model = catalogModelForAudit(choice.model, [model], options.diagnosticSecrets?.());
     const order = ++sendOrder;
     const prepared = yield* prepareMessage(input, messageId, current);
     if (prepared.missingAttachments) return missingAttachments(prepared.missingAttachments);
@@ -1516,27 +1843,33 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         memberships.get(entry.instanceId) === life
           ? checkModel(lanes, choice)
           : {
-              problem: current ? RETIRED : "This engine choice is no longer available.",
-              cause: "setup-unavailable",
+              model: undefined,
+              cause: "setup-unavailable" as const,
+              problem: current
+                ? retired(current.modelSelection.instanceId)
+                : "This engine choice is no longer available.",
             },
       ),
     );
     const localBrowser = yield* LocalBrowserSend;
     const browserSend = options.browserSend;
-    const sendWithBrowserAuthority = <A, E>(send: Effect.Effect<A, E>) =>
+    const sendWithBrowserAuthority = <A, E>(
+      send: Effect.Effect<A, E>,
+      rejected: (refusal: Extract<PreDispatchRefusal, { kind: "browser-grant-refused" }>) => void,
+    ) =>
       localBrowser && browserSend
-        ? Effect.sync(() => browserSend.allowBrowserMessage(session, messageId, localBrowser)).pipe(
+        ? Effect.try({
+            try: () => browserSend.allowBrowserMessage(session, messageId, localBrowser),
+            catch: () => new BrowserGrantRefused(),
+          }).pipe(
+            Effect.tapError(() => Effect.sync(() => rejected({ kind: "browser-grant-refused" }))),
             Effect.andThen(send),
             Effect.onError(() =>
               Effect.sync(() => browserSend.revokeBrowserMessage(session, messageId)),
             ),
           )
         : send;
-    const deliveryFailure = Effect.fn("T3Engine.deliveryFailure")(function* (
-      error: unknown,
-      stopWatching: Effect.Effect<void>,
-    ) {
-      const definite = error instanceof ActUnavailable && error.refusal === "refused";
+    const deliveryFailure = Effect.fn("T3Engine.deliveryFailure")(function* (error: unknown) {
       const rejectedUpload = Schema.is(
         Schema.Struct({
           _tag: Schema.Literal("OrchestrationV2ThreadLaunchError"),
@@ -1545,12 +1878,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           ),
         }),
       )(error);
-      if (definite || rejectedUpload) {
-        yield* stopWatching;
-        yield* receipts.write(entries, messageId);
-      }
       // The upload can disappear after preflight and before the engine claims it.
-      if ((definite || rejectedUpload) && input.attachments.some((ref) => stagedAssets.has(ref))) {
+      if (rejectedUpload && input.attachments.some((ref) => stagedAssets.has(ref))) {
         const files = yield* stagedFiles();
         const attached = current?.attachmentIndex();
         const missing = input.attachments.filter(
@@ -1558,70 +1887,119 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         );
         if (missing.length) return missingAttachments(missing);
       }
-      return yield* Effect.fail(error);
+      return unconfirmed();
     });
     const deliver = <A, E, F>(
-      operation: () => Effect.Effect<A, E>,
+      operation: (evidence: TurnEvidence) => Effect.Effect<A, E>,
       runId: (result: A) => Effect.Effect<string | undefined, F>,
       checkTarget: () => Effect.Effect<
         ReturnType<typeof checkDelivery>,
         Effect.Error<ReturnType<typeof view>>
       > = () => Effect.succeed(undefined),
-    ) =>
-      Effect.gen(function* () {
-        yield* receipts.write(entries, messageId, { id: messageId, digest, accepted: false });
-        const clear = receipts.write(entries, messageId);
-        const changed = yield* checkTarget().pipe(Effect.tapError(() => clear));
+    ) => {
+      let pendingPersisted = false;
+      let refused: PreDispatchRefusal | undefined;
+      let stopWatching: Effect.Effect<void> = Effect.void;
+      const clear = receipts.write(entries, messageId);
+      let declined: Outcome<never> | undefined;
+      const beforeDispatch = Effect.gen(function* () {
+        yield* receipts.write(entries, messageId, { id: messageId, digest, accepted: false }).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              pendingPersisted = true;
+            }),
+          ),
+          Effect.uninterruptible,
+        );
+        const changed = yield* checkTarget();
         if (changed) {
-          yield* clear;
-          return changed;
+          refused = changed;
+          declined = changed.outcome;
+          return yield* new PreDispatchStopped();
         }
         // Follow the message ID before issuing the command. The stream can
         // reveal an accepted run while its command reply is still in flight.
-        const watcher = yield* watchSend(
-          session,
-          messageId,
-          { entry, life, model, order },
-          !current,
+        yield* watchSend(session, messageId, { entry, life, model, order }, !current).pipe(
+          Effect.tap((watcher) =>
+            Effect.sync(() => {
+              stopWatching = watcher ? Fiber.interrupt(watcher) : Effect.void;
+            }),
+          ),
+          Effect.uninterruptible,
         );
-        const stopWatching = watcher ? Fiber.interrupt(watcher) : Effect.void;
-        const abandon = stopWatching.pipe(Effect.andThen(clear));
-        const final = yield* stillReady.pipe(Effect.tapError(() => abandon));
+        const final = yield* stillReady;
         if (final.problem) {
-          yield* abandon;
-          return decline("refused", final.problem, final.cause);
+          refused = { kind: "setup-unavailable" };
+          declined = decline("refused", final.problem, final.cause);
+          return yield* new PreDispatchStopped();
         }
-        const result = yield* sendWithBrowserAuthority(Effect.suspend(operation)).pipe(
-          Effect.result,
-        );
-        if (Result.isFailure(result)) return yield* deliveryFailure(result.failure, stopWatching);
-        return yield* accepted(runId(result.success));
       });
+      return Effect.gen(function* () {
+        const result = yield* sendWithBrowserAuthority(
+          Effect.suspend(() =>
+            operation({
+              entry,
+              model: facts.model,
+              sessionId: session,
+              messageId,
+              delivery: facts.delivery,
+              onAttempt: () => {
+                facts.attempted = true;
+              },
+              beforeDispatch,
+            }),
+          ),
+          (reason) => {
+            refused = reason;
+          },
+        ).pipe(Effect.result);
+        if (Result.isFailure(result)) {
+          if (declined) return declined;
+          if (result.failure instanceof PayerRecordUnavailable) {
+            return decline("unavailable", payerRecordRefusal, "unclassified");
+          }
+          if (result.failure instanceof BrowserGrantRefused)
+            return decline(
+              "unavailable",
+              "Pea could not grant browser access for this message. Try again.",
+              "unclassified",
+            );
+          return yield* deliveryFailure(result.failure);
+        }
+        return yield* accepted(runId(result.success));
+      }).pipe(
+        Effect.onExit(() =>
+          pendingPersisted && refused && receiptDisposition[refused.kind] === "clear"
+            ? stopWatching.pipe(Effect.andThen(clear), Effect.orDie)
+            : Effect.void,
+        ),
+      );
+    };
     if (!current) {
       const selection = modelSelection(entry, choice);
       const project = yield* ensureProject();
       const initialMessage = yield* wireJson(message);
       return yield* deliver(
-        () =>
-          rpc["orchestration.launchThread"]({
-            commandId,
-            threadId: session,
-            creationSource: "web",
-            projectId: project.id,
-            title: input.text.trim().slice(0, 100) || "Pea",
-            modelSelection: selection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            workspaceStrategy: { type: "root" },
-            initialMessage,
-          }).pipe(Effect.timeout("20 seconds")),
+        (evidence) =>
+          launchTurn(
+            {
+              commandId,
+              threadId: session,
+              creationSource: "web",
+              projectId: project.id,
+              title: input.text.trim().slice(0, 100) || "Pea",
+              modelSelection: selection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              workspaceStrategy: { type: "root" },
+              initialMessage,
+            },
+            evidence,
+          ),
         (launched) =>
           Effect.sync(() => {
             watchBinding(launched.threadId, true);
-            return (
-              new ThreadView(launched.projection, diagnostics).messages.get(messageId)?.runId ??
-              undefined
-            );
+            return new ThreadView(launched.projection).messages.get(messageId)?.runId ?? undefined;
           }),
       );
     }
@@ -1651,7 +2029,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         modelSelection: modelSelection(entry, choice),
       });
     return yield* deliver(
-      () => dispatch(command),
+      (evidence) => dispatchTurn(command, evidence),
       () =>
         view(session).pipe(
           Effect.map((state) => state.messages.get(messageId)?.runId ?? undefined),
@@ -1752,7 +2130,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     input: Parameters<AgentHandle["fork"]>[0],
   ) {
     const state = yield* view(input.session);
-    if (!byInstance(state.modelSelection.instanceId)) return refuse("refused", RETIRED);
+    if (!byInstance(state.modelSelection.instanceId))
+      return refuse("refused", retired(state.modelSelection.instanceId));
     const messageId = input.at ? (state.itemMessages.get(input.at) ?? input.at) : undefined;
     const runId = messageId ? state.messages.get(messageId)?.runId : undefined;
     if (input.at && !runId) return refuse("missing", "The message has no fork point");
@@ -1798,15 +2177,20 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       const work = act(setModel(input));
       if (input.session !== undefined) return work;
       return work.pipe(
-        Effect.tap((outcome) =>
-          diagnostics.event("settings-act", {
+        Effect.tap((outcome) => {
+          const lane = projectLanes(evidence, true).lanes.find(({ id }) => id === input.lane);
+          return diagnostics.event("settings-act", {
             act: "set-default",
             setupId: input.lane,
-            model: input.model,
+            model: catalogModelForAudit(
+              input.model,
+              lane?.state.is === "ready" ? lane.state.models : [],
+              options.diagnosticSecrets?.(),
+            ),
             outcome: outcome.ok ? "accepted" : "refused",
             cause: outcome.ok ? undefined : outcome.refusal,
-          }),
-        ),
+          });
+        }),
       );
     },
     organize: (input) =>
@@ -1821,6 +2205,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   };
   return {
     handle,
+    refreshProvider,
     replaceLanes: (next: AppliedLanes, refresh: readonly LaneId[] = []) => {
       const wanted = new Set(next.map(({ instanceId }) => instanceId));
       const changed = new Set<string>();
@@ -1845,9 +2230,30 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       }
       for (const id of refresh) {
         const life = memberships.get(id);
-        if (life && life.probe !== "running") life.probe = "queued";
+        if (life) {
+          life.probeGeneration++;
+          delete life.report;
+          delete life.work;
+          life.probe = "queued";
+          invalidate(life);
+        }
       }
       routes = next;
+      for (const { instanceId } of routes) {
+        const row = settledRow(evidence, instanceId);
+        const life = memberships.get(instanceId);
+        if (row && life && !life.lastReport) rememberReport(life, row);
+      }
+      recordInstallationReports(evidence);
+      for (const entry of routes) {
+        if (refresh.includes(entry.instanceId))
+          observe(refreshProvider(entry.instanceId).pipe(Effect.ignore));
+        else {
+          const life = memberships.get(entry.instanceId);
+          if (life && evidence && !settledRow(evidence, entry.instanceId))
+            queueMissingProbe(entry, life);
+        }
+      }
       lanesChanged();
       if (changed.size) for (const emit of membershipObservers) emit(changed);
     },
@@ -1897,6 +2303,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       ...providerRuntime(rpc, refreshProvider),
       diagnostics,
       lanes: () => routes,
+      engineInstallation: (name: LaneIdentity["engine"]) => installationFrom(evidence, name),
+      subscriptionAccount: (entry: LaneRoute) => {
+        const source = subscriptionSource(entry, routes);
+        return source ? settledRow(evidence, source)?.auth : undefined;
+      },
       forgetSend: (lane: LaneId) => {
         const life = memberships.get(lane);
         if (!life) return;
@@ -1936,4 +2347,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   };
 });
 
-export type SessionEngine = Effect.Success<ReturnType<typeof openEngine>>;
+export type SessionEngine = Omit<Effect.Success<ReturnType<typeof openEngine>>, "settings"> & {
+  readonly settings: import("./agent-settings.ts").T3SettingsClient;
+};

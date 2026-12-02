@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { appendStateLine } from "@pe/host-contracts/kinds";
+import { renameSync, rmSync, statSync } from "node:fs";
 import { extname } from "node:path";
 
 const segmentBytes = 5 * 1024 * 1024;
@@ -24,7 +25,7 @@ export function appendConsoleLog(file: string, record: string): void {
       if (!(error instanceof Error && "code" in error)) throw error;
     }
   }
-  appendFileSync(file, record);
+  appendStateLine(file, record.endsWith("\n") ? record.slice(0, -1) : record);
 }
 
 function rotate(file: string) {

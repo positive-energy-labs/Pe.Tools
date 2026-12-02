@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import { testInputContext } from "./effect-test.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -80,7 +81,7 @@ test("HTTP requests answer during claim acquisition and discovery only publishes
     expect(refused.status).toBe(403);
     const shutdown = await fetch(`${base}/admin/shutdown`, {
       method: "POST",
-      headers: { "x-pe-service-token": acquired.serviceFile.token },
+      headers: { "x-pe-service-token": reveal(acquired.serviceFile.token) },
     });
     expect(shutdown.status).toBe(200);
     // effect-edge: island, phase 5

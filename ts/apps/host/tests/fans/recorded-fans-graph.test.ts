@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -63,7 +64,9 @@ import { productExecutors as ductsExecutors } from "../../src/product-executors.
 import { RevitBridge, type HostBridgeEvent } from "@pe/host-internal/bridge";
 import type { CommandContext } from "@pe/host-internal/command-executor";
 import type { ActionExecution } from "@pe/host-internal/action-execution";
-import { mintBrowserContext, mintContext } from "../../src/control.ts";
+import { mintBrowserContext, mintContext as registeredMintContext } from "../../src/control.ts";
+const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
+  reveal(registeredMintContext(...args));
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,

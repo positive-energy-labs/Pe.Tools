@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { projectGatewayOrigin } from "@pe/agent-contracts/gateway";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
@@ -63,7 +64,7 @@ test("concurrent saves refresh the shared snapshot once both settle instead of l
   const spec = Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated);
   const makeSnap = (gw: string): AgentSettingsSnapshot => ({
     spec,
-    values: { inferenceGateway: gw },
+    values: { inferenceGateway: projectGatewayOrigin(gw) },
     instances: [],
     providers: [],
   });
@@ -152,7 +153,11 @@ test("marks agent settings stale on stream failure/gap and re-reads on reconnect
       getCount += 1;
       return {
         spec,
-        values: { inferenceGateway: getCount === 1 ? "https://before.test" : "https://after.test" },
+        values: {
+          inferenceGateway: projectGatewayOrigin(
+            getCount === 1 ? "https://before.test" : "https://after.test",
+          ),
+        },
         instances: [],
         providers: [],
       } satisfies AgentSettingsSnapshot;

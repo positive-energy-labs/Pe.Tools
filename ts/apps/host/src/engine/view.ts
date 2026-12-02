@@ -15,7 +15,6 @@ import {
   type SessionLane,
 } from "@pe/agent-contracts/pea-session";
 import { toolFields, toolItemTypes } from "./tool-label.ts";
-import { engineDiagnostics } from "./diagnostic.ts";
 import { creditRefusal } from "./lanes.ts";
 import * as Wire from "./wire.ts";
 
@@ -181,7 +180,7 @@ const inProgress = (status: TurnItem["status"]) =>
 const providerDiagnostic = (text: string) =>
   /^API Error:/i.test(text.trimStart()) || creditRefusal.test(text.trimStart());
 
-function transcriptItem(item: TurnItem, diagnostics: typeof engineDiagnostics): Item | undefined {
+function transcriptItem(item: TurnItem): Item | undefined {
   const ref = ItemRef.make(item.id);
   const run = item.runId ? runRef(item.threadId, item.runId) : undefined;
   const boundRun = run ? { run } : {};
@@ -215,7 +214,7 @@ function transcriptItem(item: TurnItem, diagnostics: typeof engineDiagnostics): 
       kind: item.type === "reasoning" ? "reasoning" : "assistant",
       ref,
       run,
-      text: diagnostics.redact(item.text ?? ""),
+      text: item.text ?? "",
       streaming: item.streaming ?? inProgress(item.status),
     };
   if (item.type === "proposed_plan" || item.type === "todo_list")
@@ -265,10 +264,7 @@ export class ThreadView {
   private readonly local = new Map<string, number>();
   private readonly localOffset: number;
 
-  constructor(
-    projection: Projection,
-    private readonly diagnostics = engineDiagnostics,
-  ) {
+  constructor(projection: Projection) {
     this.thread = projection.thread;
     this.runs = byId(projection.runs);
     this.messages = byId(projection.messages);
@@ -395,7 +391,7 @@ export class ThreadView {
   }
 
   private putItem(item: TurnItem, order: number): ViewChange {
-    const projected = transcriptItem(item, this.diagnostics);
+    const projected = transcriptItem(item);
     if (!projected) return unchanged;
     this.items.set(item.id, { order, item: projected });
     return { kind: "item", ordinal: order, item: projected };

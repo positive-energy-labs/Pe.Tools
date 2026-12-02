@@ -1,8 +1,10 @@
+import { reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { observedNodeWebSocket } from "@pe/runtime/node-websocket";
 import { Effect, Schema } from "effect";
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import type { T3SettingsClient } from "./agent-settings.ts";
+import { makeEngineDiagnostics, type FrameSink } from "./diagnostic.ts";
 import { providerRpcs } from "./provider-wire.ts";
 import {
   Attachment,
@@ -127,8 +129,9 @@ const rpcs = RpcGroup.make(
 );
 
 export const connectT3 = Effect.fn("T3Rpc.connect")(function* (
-  sidecar: { origin: string; bearer: string },
-  recordFrame?: (frame: string) => void,
+  sidecar: { origin: string; bearer: Secret },
+  recordFrame?: FrameSink,
+  diagnostics = makeEngineDiagnostics(() => []),
 ) {
   const socket = yield* Socket.makeWebSocket(
     `${sidecar.origin.replace(/^http:/, "ws:")}/ws?orchestrationProtocol=2`,
@@ -138,7 +141,7 @@ export const connectT3 = Effect.fn("T3Rpc.connect")(function* (
   ).pipe(
     Effect.provideService(Socket.WebSocketConstructor, (url) => {
       const ws = new T3RpcSocket(url, {
-        headers: { authorization: `Bearer ${sidecar.bearer}` },
+        headers: { authorization: `Bearer ${reveal(sidecar.bearer)}` },
         maxPayload: 64 * 1024 * 1024,
       });
       if (recordFrame)
@@ -148,7 +151,7 @@ export const connectT3 = Effect.fn("T3Rpc.connect")(function* (
             : Buffer.isBuffer(frame)
               ? frame
               : Buffer.from(frame);
-          recordFrame(bytes.toString("utf8"));
+          diagnostics.recordFrame(recordFrame, bytes.toString("utf8"));
         });
       return ws;
     }),

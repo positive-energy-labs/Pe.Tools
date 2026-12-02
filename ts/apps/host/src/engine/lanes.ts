@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { Schema } from "effect";
+import { createHash, randomUUID } from "node:crypto";
 import {
   LaneId,
   type Lane,
@@ -7,6 +8,8 @@ import {
   type ModelTrait,
 } from "@pe/agent-contracts/pea-session";
 import type { InferenceRoute } from "../t3-provider-homes.ts";
+import { projectGatewayOrigin } from "@pe/agent-contracts/gateway";
+import type { SecretDigest } from "./inference-secrets.ts";
 import {
   gatewayModelMatch,
   type GatewayReading,
@@ -17,6 +20,15 @@ import type { ProviderModel, Providers, TurnItem } from "./wire.ts";
 type Needs = Extract<Lane["state"], { is: "needs" }>;
 const need = (why: LaneNeed): Needs => ({ is: "needs", why });
 export type LaneResult = { model: Model } | Needs;
+export type ProviderReport = (typeof Providers.Type)[number];
+
+export type EngineInstallation =
+  | { state: "missing" | "checking" | "unchecked" }
+  | { state: "installed"; version?: string };
+export type SubscriptionAccount = ProviderReport["auth"];
+export const accountNeedsSignIn = (account: SubscriptionAccount) =>
+  account?.status === "unauthenticated" ||
+  ["apiKey", "bedrock", "amazonBedrock", "customEndpoint"].includes(account?.type ?? "");
 export type LaneRoute = {
   instanceId: LaneId;
   setupInstanceId: LaneId;
@@ -27,34 +39,89 @@ export type LaneRoute = {
   gatewayRoute?: GatewayModelRoute;
   reading?: GatewayReading;
   missingKey: boolean;
+  unavailable?: "saved-secret-unreadable" | "saved-key-unreadable";
+  gatewayRef?: string;
+  firmKeyUnreadable?: true;
+  subscriptionHome?: string;
 };
 export type AppliedLanes = readonly LaneRoute[];
+export const isKeyedSetup = (id: string) => /^pea-k[a-f0-9]{59}$/.test(id);
+export const PersonalRevision = Schema.String.check(Schema.isUUID()).pipe(
+  Schema.brand("PersonalRevision"),
+);
+export type PersonalRevision = typeof PersonalRevision.Type;
+const isPersonalRevision = Schema.is(PersonalRevision);
+export const randomPersonalRevision = () => PersonalRevision.make(randomUUID());
 
-const instanceIdFor = (engine: Lane["engine"], route: InferenceRoute, revision?: string) =>
+export function subscriptionSource(entry: LaneRoute, routes: AppliedLanes) {
+  if (entry.lane.pays !== "subscription") return undefined;
+  if (entry.subscriptionHome === undefined) return entry.setupInstanceId;
+  return routes.find(
+    (route) =>
+      route.lane.pays === "subscription" &&
+      route.lane.engine === entry.lane.engine &&
+      route.subscriptionHome === entry.subscriptionHome &&
+      route.lane.via.kind === "direct",
+  )?.instanceId;
+}
+
+// The old hash is retained only for direct public slots and validated random personal UUIDs.
+const directInstanceId = (
+  engine: Lane["engine"],
+  payer: "subscription" | "firm-key" | "personal-key" | "gateway-key",
+  revision?: PersonalRevision,
+  blockedGateway = false,
+) =>
   LaneId.make(
     // T3 provider instance slugs have a 64-character limit.
     `pea-${createHash("sha256")
-      .update(JSON.stringify([engine, route.credential, route.gateway, revision]))
+      .update(JSON.stringify([engine, payer, blockedGateway ? "blocked-gateway" : "", revision]))
       .digest("hex")
       .slice(0, 60)}`,
   );
 
-/** A gateway as people read it: its host, and its path when it has one, so two gateways on one
- *  host never read alike ("gateway.example/team-a"). */
-const gatewayName = (gateway: string) => {
-  const url = new URL(gateway);
-  const path = url.pathname.replace(/\/+$/, "");
-  return `${url.host}${path}`;
-};
+const keyedInstanceId = (revision: SecretDigest) => LaneId.make(`pea-k${revision.slice(0, 59)}`);
 
 export function laneRoute(
   engine: Lane["engine"],
+  route: Extract<InferenceRoute, { gateway: "" }>,
+): LaneRoute;
+export function laneRoute(
+  engine: Lane["engine"],
+  route: { gateway: string; credential: "subscription" | "gateway-key" },
+  revision: SecretDigest,
+): LaneRoute;
+export function laneRoute(
+  engine: Lane["engine"],
+  route: { gateway: ""; credential: "firm-key" },
+  keyRevision: SecretDigest | undefined,
+): LaneRoute;
+export function laneRoute(
+  engine: Lane["engine"],
+  route: { gateway: ""; credential: "personal-key" },
+  keyRevision: PersonalRevision | undefined,
+): LaneRoute;
+export function laneRoute(
+  engine: Lane["engine"],
   route: InferenceRoute,
-  keyRevision?: string,
+  keyRevision?: SecretDigest | PersonalRevision,
+): LaneRoute {
+  return makeLaneRoute(engine, route, keyRevision);
+}
+
+export const blockedGatewayLane = (
+  engine: Lane["engine"],
+  route: { gateway: string; credential: "subscription" | "gateway-key" },
+): LaneRoute => ({ ...makeLaneRoute(engine, route), unavailable: "saved-secret-unreadable" });
+
+function makeLaneRoute(
+  engine: Lane["engine"],
+  route: InferenceRoute,
+  keyRevision?: SecretDigest | PersonalRevision,
 ): LaneRoute {
   const { gateway, credential: pays } = route;
   const via = gateway
-    ? { kind: "gateway" as const, name: gatewayName(gateway) }
+    ? { kind: "gateway" as const, name: projectGatewayOrigin(gateway) }
     : { kind: "direct" as const };
   const name = engine === "codex" ? "Codex" : "Claude";
   const payer = {
@@ -63,10 +130,14 @@ export function laneRoute(
     "gateway-key": "Gateway key",
     "firm-key": "Firm key",
   }[pays];
-  const id = instanceIdFor(engine, route, keyRevision);
+  const personal = isPersonalRevision(keyRevision);
+  const id =
+    keyRevision && !personal && (gateway || pays === "firm-key")
+      ? keyedInstanceId(keyRevision)
+      : directInstanceId(engine, pays, personal ? keyRevision : undefined, !!gateway);
   return {
     instanceId: id,
-    setupInstanceId: instanceIdFor(engine, { gateway: "", credential: "subscription" }),
+    setupInstanceId: directInstanceId(engine, "subscription"),
     route,
     missingKey: (pays === "personal-key" || pays === "firm-key") && !keyRevision,
     ...(gateway && (pays === "subscription" || pays === "gateway-key")
@@ -102,14 +173,33 @@ function modelTrait(
 }
 
 export function laneState(
-  { lane, gatewayRoute, reading, missingKey }: LaneRoute,
-  provider: (typeof Providers.Type)[number] | undefined,
+  { lane, gatewayRoute, reading, missingKey, firmKeyUnreadable, unavailable }: LaneRoute,
+  provider: ProviderReport | undefined,
   result: LaneResult | undefined,
-  subscription: (typeof Providers.Type)[number] | undefined,
+  subscription: ProviderReport | undefined,
+  installation: EngineInstallation,
+  probe: "pending" | "settled" | "failed" = "settled",
   subscriptionPending = false,
 ): Lane["state"] {
+  if (unavailable) return need(unavailable);
+  if (firmKeyUnreadable) return need("firm-key-unreadable");
   if (missingKey) return need("key-missing");
   if (provider?.enabled === false) return { is: "off" };
+  if (installation.state === "checking" || probe === "pending") return { is: "checking" };
+  if (installation.state === "missing") return need("not-installed");
+  if (
+    installation.state === "unchecked" ||
+    probe === "failed" ||
+    !provider ||
+    awaitingProviderProbe(provider)
+  )
+    return need("could-not-check");
+  const account = (gatewayRoute ? subscription : provider)?.auth;
+  if (lane.pays === "subscription" && accountNeedsSignIn(account)) return need("not-signed-in");
+  if (lane.pays === "subscription" && gatewayRoute && account?.status !== "authenticated")
+    return subscriptionPending ? { is: "checking" } : need("subscription-unconfirmed");
+  const gatewayMatch = gatewayRoute ? gatewayModelMatch(gatewayRoute, reading) : undefined;
+  if (typeof gatewayMatch === "string") return need(gatewayMatch);
   if (result && "is" in result) return result;
 
   const models = (provider?.models ?? []).map(({ slug, name, capabilities }): Model => {
@@ -118,46 +208,20 @@ export function laneState(
   });
   const ready = ([first, ...rest]: readonly Model[]): Lane["state"] | undefined =>
     first ? { is: "ready", models: [first, ...rest] } : undefined;
-  if (result) {
+  if (result && (!gatewayMatch || gatewayMatch.has(result.model.model))) {
     const confirmed = models.find(({ model }) => model === result.model.model) ?? result.model;
-    // The proven model survives a failed catalog refresh. Other gateway offerings still require
-    // matching gateway evidence.
-    const match = gatewayRoute ? gatewayModelMatch(gatewayRoute, reading) : undefined;
     return {
       is: "ready",
       models: [
         confirmed,
         ...models.filter(
-          ({ model }) =>
-            model !== confirmed.model &&
-            (!gatewayRoute || (typeof match !== "string" && match?.has(model))),
+          ({ model }) => model !== confirmed.model && (!gatewayMatch || gatewayMatch.has(model)),
         ),
       ],
     };
   }
-  if (!provider || awaitingProviderProbe(provider)) return need("did-not-start");
-  if (provider.installed === false) return need("not-installed");
-  const account = (gatewayRoute ? subscription : provider)?.auth;
-  if (
-    lane.pays === "subscription" &&
-    (account?.status === "unauthenticated" ||
-      (account?.type &&
-        ["apiKey", "bedrock", "amazonBedrock", "customEndpoint"].includes(account.type)))
-  )
-    return need("not-signed-in");
-  if (gatewayRoute) {
-    if (lane.pays === "subscription" && account?.status !== "authenticated") {
-      if (subscriptionPending) return { is: "checking" };
-      return need("subscription-unconfirmed");
-    }
-    const match = gatewayModelMatch(
-      gatewayRoute,
-      reading,
-      new Set(models.map(({ model }) => model)),
-    );
-    if (typeof match === "string") return need(match);
-    return ready(models.filter(({ model }) => match.has(model))) ?? need("gateway-no-model");
-  }
+  if (gatewayMatch)
+    return ready(models.filter(({ model }) => gatewayMatch.has(model))) ?? need("gateway-no-model");
   if (provider.auth?.status === "unauthenticated") return need("key-refused");
 
   if (
@@ -207,7 +271,7 @@ export function refusedLane(
     "i",
   );
   if ((generic || code === "queued_start_failed" || code === "enoent") && missing.test(what))
-    return need("not-installed");
+    return need("did-not-start");
 
   const status =
     /^api_error_(\d{3})$/.exec(code ?? "")?.[1] ??

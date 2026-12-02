@@ -1,3 +1,4 @@
+import { readCredential, reveal } from "@pe/host-contracts/credential-read";
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import {
@@ -140,21 +141,26 @@ export async function adoptTerminalContext() {
     if (!thread || !credential)
       throw Error("This T3 shell has no run binding credential. Use Pea's MCP tools.");
     const base = resolveHostBaseUrl();
-    process.env[HOST_CONTEXT_VARIABLE] = await exchangeT3Context(
+    const context = await exchangeT3Context(
       base,
       { kind: "shell", thread },
       credential,
       AbortSignal.timeout(5_000),
     );
+    process.env[HOST_CONTEXT_VARIABLE] = reveal(context);
     return;
   }
   if (process.env[HOST_CONTEXT_VARIABLE]) return;
   try {
-    const token = readFileSync(
-      hostContextTokenPath(runtimeRoot(), resolveLaneAndRoot().serviceName),
-      "utf8",
+    const token = readCredential(
+      "caller:terminal",
+      () =>
+        readFileSync(
+          hostContextTokenPath(runtimeRoot(), resolveLaneAndRoot().serviceName),
+          "utf8",
+        ).trim() || undefined,
     );
-    if (token.trim()) process.env[HOST_CONTEXT_VARIABLE] = token.trim();
+    if (token) process.env[HOST_CONTEXT_VARIABLE] = reveal(token);
   } catch (error) {
     console.warn("ts/packages/mcps/src/shared/host-config.ts: fallback after failure", error);
     // No host has written a token for this runtime: reads only.

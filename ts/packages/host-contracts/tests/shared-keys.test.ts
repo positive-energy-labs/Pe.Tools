@@ -19,12 +19,25 @@ const sharedWith = (text: string) => {
 test("the person's own key, then the firm keys.json by role, then a refusal, decoded as a flat map at the boundary", () => {
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", "");
   expect(resolveKey("", "openai.api-key")).toEqual({ refused: "no-shared-root" });
-  expect(resolveKey(" mine ", "openai.api-key")).toEqual({ value: "mine", from: "user" });
+  expect(resolveKey(" fake-personal ", "openai.api-key")).toEqual({
+    value: "fake-personal",
+    from: "user",
+  });
   sharedWith(JSON.stringify({ "openai.api-key": "phc_shared" }));
   expect(resolveKey(null, "openai.api-key")).toEqual({ value: "phc_shared", from: "shared" });
-  expect(resolveKey("mine", "openai.api-key")).toEqual({ value: "mine", from: "user" });
+  expect(resolveKey("fake-personal", "openai.api-key")).toEqual({
+    value: "fake-personal",
+    from: "user",
+  });
   expect(resolveKey(null, "anthropic.api-key")).toEqual({ refused: "no-shared-key" });
   expect(resolveKey(null, "toString" as never)).toEqual({ refused: "no-shared-key" });
+});
+
+test("rejects a one-character inference key from either source", () => {
+  sharedWith(JSON.stringify({ "openai.api-key": "fake-shared", "anthropic.api-key": "a" }));
+  expect(resolveKey("a", "openai.api-key")).toEqual({ refused: "key-too-short" });
+  expect(resolveKey(null, "anthropic.api-key")).toEqual({ refused: "key-too-short" });
+  expect(resolveKey(null, "openai.api-key")).toEqual({ value: "fake-shared", from: "shared" });
 });
 
 test("a malformed keys.json refuses without its bytes in the reason", () => {

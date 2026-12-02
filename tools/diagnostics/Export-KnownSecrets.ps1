@@ -237,7 +237,7 @@ function Import-DiagnosticSecrets([string]$state, [string]$user, $manifest, [str
     'LLAMA_CLOUD_API_KEY','PE_GATEWAY_API_KEY','PE_GATEWAY_TOKEN','GATEWAY_API_KEY','GATEWAY_TOKEN',
     'GITHUB_TOKEN','GITLAB_TOKEN'
   # PE_T3_SIDECAR_SECRET lives only in host memory and the engine logger already masks it.
-  $mcpVariables = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  $credentialVariables = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
   $roots = @($state, $user)
   $t3 = Join-Path $state 't3'
   $engineFiles = 'auth.json','.credentials.json','pea-settings.json','settings.json','settings.local.json','config.toml','pea-mcp.json','.mcp.json'
@@ -294,21 +294,46 @@ function Import-DiagnosticSecrets([string]$state, [string]$user, $manifest, [str
     }
   }
 
-  function Read-McpConfig($node, [string[]]$path) {
+  function Test-CredentialName([string]$name) {
+    return $name -match '(?i)key|token|secret|password|passwd|auth|credential|bearer|cookie'
+  }
+
+  function Remember-ConfigCredential([string]$value) {
+    Remember-Credential $value 'engine configuration'
+    if ($value -match '^(?:Bearer|Basic)\s+(.+)$') {
+      Remember-Credential $Matches[1] 'engine configuration'
+    }
+  }
+
+  function Read-EngineConfig($node, [string[]]$path) {
     $name = $path[-1]
+    $parent = if ($path.Count -gt 1) { $path[-2] }
+    $grandparent = if ($path.Count -gt 2) { $path[-3] }
     if ($node -is [string]) {
-      if ($name -cin 'bearer_token_env_var','bearerTokenEnvVar') {
-        if ($node -match '^[A-Za-z_][A-Za-z0-9_]*$') { $null = $mcpVariables.Add($node) }
-      } elseif ($path -ccontains 'headers' -or $path -ccontains 'http_headers' -or $path -ccontains 'env') {
-        Remember-Credential $node 'MCP configuration'
-        if ($node -match '^(?:Bearer|Basic)\s+(.+)$') { Remember-Credential $Matches[1] 'MCP configuration' }
+      if ($name -in 'env_key','bearer_token_env_var','bearerTokenEnvVar','secret_env_var' -or
+          ($name -eq 'env_var' -and (Test-CredentialName $parent)) -or
+          $parent -eq 'env_http_headers' -or
+          ($name -eq 'env' -and $grandparent -eq 'credentials')) {
+        if ($node -match '^[A-Za-z_][A-Za-z0-9_]*$') { $null = $credentialVariables.Add($node) }
+      } elseif ($name -eq 'ANTHROPIC_CUSTOM_HEADERS' -and $parent -eq 'env') {
+        foreach ($line in ($node -split '\r?\n')) {
+          if ($line -match '^\s*([\w-]+)\s*:\s*(.+?)\s*$') {
+            $headerName, $headerValue = $Matches[1], $Matches[2]
+            if (Test-CredentialName $headerName) { Remember-ConfigCredential $headerValue }
+          }
+        }
+      } elseif (($parent -in 'headers','http_headers','env','query_params' -and (Test-CredentialName $name)) -or
+          $name -match '(?i)(?:^|[_-])(?:key|secret|token|password|passwd|authorization|credential|bearer)$') {
+        Remember-ConfigCredential $node
       }
       return
     }
     if ($node -is [Collections.IDictionary]) {
-      foreach ($key in $node.Keys) { Read-McpConfig $node[$key] ($path + [string]$key) }
+      foreach ($key in $node.Keys) { Read-EngineConfig $node[$key] ($path + [string]$key) }
     } elseif ($node -is [pscustomobject]) {
-      foreach ($property in $node.PSObject.Properties) { Read-McpConfig $property.Value ($path + $property.Name) }
+      foreach ($property in $node.PSObject.Properties) { Read-EngineConfig $property.Value ($path + $property.Name) }
+    } elseif ($node -is [array]) {
+      foreach ($item in $node) { Read-EngineConfig $item $path }
     }
   }
 
@@ -384,18 +409,18 @@ function Import-DiagnosticSecrets([string]$state, [string]$user, $manifest, [str
     if ([IO.Path]::GetFileName($path) -notin 'auth.json','.credentials.json') { $null = $engineConfigs.Add($path) }
     if ([IO.Path]::GetExtension($path) -eq '.toml') {
       foreach ($row in Get-CodexConfig $raw) {
-        if ($row.path[0] -ceq 'mcp_servers') { Read-McpConfig $row.node $row.path }
+        Read-EngineConfig $row.node $row.path
       }
     } else {
       try { $document = ConvertFrom-Json -InputObject $raw -ErrorAction Stop }
       catch { throw 'Could not read the engine settings or auth credential source as JSON.' }
       Read-SecretFields $document 'engine settings or auth'
-      Read-McpConfig $document.mcpServers @('mcpServers')
-      Read-McpConfig $document.mcp_servers @('mcp_servers')
-      Read-McpConfig $document.env @('env')
+      foreach ($property in $document.PSObject.Properties) {
+        Read-EngineConfig $property.Value @($property.Name)
+      }
     }
   }
-  $names = @($engineVariables) + @($mcpVariables)
+  $names = @($engineVariables) + @($credentialVariables)
   if ($fixture) {
     $path = Resolve-DiagnosticPath (Join-Path $fixture 'engine-environment.json') @($fixture)
     if ($path) {
@@ -427,6 +452,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace PeDiagnostics {
     public static class ExactSecrets {
+        public const int MinimumLength = 8;
         // Keep only chunks necessary to render pixels. In particular, PNG text metadata is not evidence.
         public static byte[] PngImage(byte[] input) {
             byte[] signature = { 137, 80, 78, 71, 13, 10, 26, 10 };
@@ -489,7 +515,43 @@ namespace PeDiagnostics {
 
         public struct Hit {
             public int Start, End;
-            public Hit(int start, int end) { Start = start; End = end; }
+            public bool JsonNumber;
+            public Hit(int start, int end, bool jsonNumber = false) { Start = start; End = end; JsonNumber = jsonNumber; }
+        }
+
+        static readonly Regex JsonNumber = new Regex(
+            @"""(?:\\.|[^""\\\r\n])*""|[\[,:]\s*(?<number>-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s*[,}\]])");
+
+        public static List<Hit> FindJsonText(string text, string[] known) {
+            var hits = Find(text, known);
+            if (hits.Count == 0) return hits;
+            var numbers = new List<Group>();
+            foreach (Match match in JsonNumber.Matches(text)) {
+                var number = match.Groups["number"];
+                if (number.Success) numbers.Add(number);
+            }
+            if (numbers.Count == 0) return hits;
+
+            // Exclude bare JSON numbers from literal and encoded hits. Only a whole
+            // token can be a numeric credential, and its replacement is a JSON string.
+            hits.Sort((a, b) => a.Start.CompareTo(b.Start));
+            var projected = new List<Hit>();
+            int first = 0;
+            foreach (var hit in hits) {
+                while (first < numbers.Count && numbers[first].Index + numbers[first].Length <= hit.Start) first++;
+                int cursor = hit.Start;
+                for (int i = first; i < numbers.Count && numbers[i].Index < hit.End; i++) {
+                    var number = numbers[i];
+                    if (cursor < number.Index) projected.Add(new Hit(cursor, number.Index));
+                    cursor = number.Index + number.Length;
+                }
+                if (cursor < hit.End) projected.Add(new Hit(cursor, hit.End));
+            }
+            var exact = new HashSet<string>(known, StringComparer.Ordinal);
+            foreach (var number in numbers)
+                if (exact.Contains(number.Value))
+                    projected.Add(new Hit(number.Index, number.Index + number.Length, true));
+            return projected;
         }
 
         sealed class View {
@@ -525,7 +587,7 @@ namespace PeDiagnostics {
 
         static bool ContainsKnown(string text, string[] known) {
             foreach (string secret in known)
-                if (text.IndexOf(secret, StringComparison.Ordinal) >= 0) return true;
+                if (secret.Length >= MinimumLength && text.IndexOf(secret, StringComparison.Ordinal) >= 0) return true;
             return false;
         }
 
@@ -562,7 +624,7 @@ namespace PeDiagnostics {
             }
             Action<View, string[]> search = (view, needles) => {
                 foreach (string needle in needles) {
-                    if (needle.Length == 0) continue;
+                    if (needle.Length < MinimumLength) continue;
                     int start = 0;
                     while ((start = view.Text.IndexOf(needle, start, StringComparison.Ordinal)) >= 0) {
                         hits.Add(view.Span(start, start + needle.Length));
@@ -580,7 +642,7 @@ namespace PeDiagnostics {
             string[] stripped = Array.ConvertAll(known, value => Regex.Replace(value, @"\s+", ""));
             search(compact, stripped);
             int minimum = int.MaxValue;
-            foreach (string value in known) minimum = Math.Min(minimum, value.Length);
+            foreach (string value in known) if (value.Length >= MinimumLength) minimum = Math.Min(minimum, value.Length);
             var unfolded = FindUnfolded(twice.Text, known, minimum);
             foreach (var hit in unfolded) hits.Add(twice.Span(hit.Start, hit.End));
             // Run the folded detector on a view that already masks exact hits. A neighboring
@@ -641,9 +703,11 @@ namespace PeDiagnostics {
             int cursor = 0;
             for (int i = 0; i < hits.Count; i++) {
                 int start = hits[i].Start, end = hits[i].End;
+                bool jsonNumber = hits[i].JsonNumber;
                 while (i + 1 < hits.Count && hits[i + 1].Start < end) end = Math.Max(end, hits[++i].End);
                 result.Append(text, cursor, start - cursor);
                 if (fixedWidth) result.Append('*', end - start);
+                else if (jsonNumber) result.Append("\"<redacted>\"");
                 else result.Append("<redacted>");
                 cursor = end;
             }

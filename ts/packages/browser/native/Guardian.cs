@@ -63,15 +63,22 @@ public static class PeBrowserJob {
   }
   return " --remote-debugging-io-pipes=" + (ulong)read.ToInt64() + "," + (ulong)write.ToInt64();
  }
- public static uint Start(string exe,string command,bool debuggingPipe) {
+ public static uint Start(string exe,string command,bool debuggingPipe,bool inheritOutput=false) {
   job=CreateJobObject(IntPtr.Zero,null); if(job==IntPtr.Zero) throw new Win32Exception();
   var limits=new EXTENDED(); limits.basic.flags=0x2000;
   if(!SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf(limits))) throw new Win32Exception();
   var si=new STARTUPINFO(); si.cb=Marshal.SizeOf(si); PROCESS_INFORMATION pi;
+  if(inheritOutput) {
+   si.flags=0x100; // STARTF_USESTDHANDLES
+   // The job's stdin is its owner's control pipe. Keep it out of the payload.
+   if(!SetHandleInformation(GetStdHandle(-10),1,0)) throw new Win32Exception();
+   si.stdout=GetStdHandle(-11); si.stderr=GetStdHandle(-12);
+  }
   IntPtr read = IntPtr.Zero, write = IntPtr.Zero;
   if(debuggingPipe) command += PipeArguments(out read,out write);
   try {
-   if(!CreateProcess(exe,new StringBuilder(command),IntPtr.Zero,IntPtr.Zero,debuggingPipe,4,IntPtr.Zero,null,ref si,out pi))
+   uint flags=inheritOutput ? 0x08000004u : 4u; // CREATE_NO_WINDOW for probes, CREATE_SUSPENDED for job assignment.
+   if(!CreateProcess(exe,new StringBuilder(command),IntPtr.Zero,IntPtr.Zero,debuggingPipe||inheritOutput,flags,IntPtr.Zero,null,ref si,out pi))
     throw new Win32Exception();
   } finally {
    if(debuggingPipe) {
@@ -194,7 +201,44 @@ public static class PeBrowserJob {
   } finally { Marshal.FinalReleaseComObject(shell); }
  }
 
+ static void RunJob(string exe,string command) {
+  var cancel=new System.Threading.ManualResetEvent(false);
+  var control=new System.Threading.Thread(() => {
+   uint read;
+   ReadFile(GetStdHandle(-10),new byte[1],1,out read,IntPtr.Zero);
+   cancel.Set();
+  });
+  control.IsBackground=true; control.Start();
+  Start(exe,command,false,true);
+  try {
+   uint status;
+   do { status=WaitForSingleObject(browser,10); } while(status==258 && !cancel.WaitOne(0));
+   uint code=1;
+   if(status==0 && !GetExitCodeProcess(browser,out code)) throw new Win32Exception();
+   if(status!=0 && status!=258) throw new Win32Exception();
+   CloseHandle(browser); browser=IntPtr.Zero;
+   // Keep ownership even if the program leaves a descendant holding its output open.
+   while(ActiveProcesses()!=0 && !cancel.WaitOne(10)) {}
+   if(cancel.WaitOne(0)) {
+    if(!TerminateJobObject(job,1)) throw new Win32Exception();
+    while(ActiveProcesses()!=0) System.Threading.Thread.Sleep(5);
+    return;
+   }
+   // Report the payload's status over stdout. A normal guardian exit is always successful.
+   Console.WriteLine("\nPEA_PROBE_EXIT "+code);
+  } finally {
+   if(browser!=IntPtr.Zero) CloseHandle(browser);
+   CloseHandle(job);
+  }
+ }
+ [DllImport("kernel32",SetLastError=true)] static extern bool GetExitCodeProcess(IntPtr h,out uint code);
+
  public static void Main(string[] a) {
+  if(a.Length==3 && a[0]=="--run-job") {
+   try { RunJob(a[1],a[2]); }
+   catch(Win32Exception) { Console.WriteLine("\nPEA_PROBE_EXIT 1"); }
+   return;
+  }
   if(a.Length==2 && a[0]=="--profile-available") { ProfileAvailable(a[1]); return; }
   if(a.Length==3 && a[0]=="--create-outside-job") { CreateOutsideJob(a[1],a[2]); return; }
   Timeline=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(a[6]),"guardian-timeline.jsonl");

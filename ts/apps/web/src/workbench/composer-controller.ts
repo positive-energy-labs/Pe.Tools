@@ -18,6 +18,7 @@ const Editor = Schema.Struct({
   attachments: Schema.Array(Schema.Struct({ ref: AssetRef, name: Schema.NonEmptyString })),
   revision: Schema.String,
   model: Schema.optionalKey(LaneChoice),
+  chooseSetup: Schema.optionalKey(Schema.Boolean),
 });
 const Draft = Schema.Struct({
   version: Schema.Literal(1),
@@ -39,7 +40,7 @@ type Intent =
   | { kind: "chooseModel"; choice: LaneChoice }
   /** Move this draft into `to` (a new chat), with `model` as that draft's own pick. `to` refuses
    *  while a send of its own is in flight; this draft clears only once `to` is durably written. */
-  | { kind: "carry"; to: DraftKey; revision: string; model?: LaneChoice }
+  | { kind: "carry"; to: DraftKey; revision: string; model?: LaneChoice; chooseSetup?: boolean }
   | { kind: "stage"; files: readonly File[] }
   | {
       kind: "submit";
@@ -195,6 +196,13 @@ export function createComposer(deps: {
   const patch = (key: DraftKey, slot: Slot, value: Partial<Omit<Editor, "revision">>) =>
     write(key, slot, { ...slot.draft, normal: editor({ ...slot.draft.normal, ...value }) });
 
+  const carryHeld = (from: DraftKey, to: DraftKey) =>
+    slotOf(from).pending
+      ? "Waiting for this message to send"
+      : slotOf(to).pending
+        ? "Waiting for the new chat to start"
+        : undefined;
+
   // A retired controller can still receive an acknowledgement after the pane has remounted.
   const stillCurrent = (key: DraftKey, slot: Slot, captured: Editor) => {
     const durable = stored(key);
@@ -211,7 +219,7 @@ export function createComposer(deps: {
         if (!view(key).canChooseModel) return;
         // A draft's pick stays with that draft; where new chats start is set in Settings only
         // (owner ruling 2026-11-30, the pick no longer sticks).
-        if ("local" in key) return patch(key, slot, { model: intent.choice });
+        if ("local" in key) return patch(key, slot, { model: intent.choice, chooseSetup: false });
         return run(slot, "pending", async () => {
           const { model, options } = intent.choice;
           requireAccepted(
@@ -227,14 +235,21 @@ export function createComposer(deps: {
         return;
       case "carry": {
         const target = slotOf(intent.to);
-        if (target.pending || normal.revision !== intent.revision) return false;
+        if (carryHeld(key, intent.to) || normal.revision !== intent.revision) return false;
         const into = target.draft;
+        const { model: previousModel, ...previousEditor } = into.normal;
         const carried = keyOf(key) !== keyOf(intent.to) && hasContent(normal);
         const saved = write(intent.to, target, {
-          ...into,
+          ...(intent.chooseSetup ? { version: 1 } : into),
           normal: editor({
-            ...into.normal,
-            ...(intent.model && { model: intent.model }),
+            ...previousEditor,
+            ...(intent.chooseSetup
+              ? { chooseSetup: true }
+              : intent.model
+                ? { model: intent.model, chooseSetup: false }
+                : previousModel
+                  ? { model: previousModel }
+                  : {}),
             ...(carried && {
               text: [into.normal.text, normal.text].filter((text) => text.trim()).join("\n\n"),
               attachments: [...into.normal.attachments, ...normal.attachments],
@@ -294,6 +309,7 @@ export function createComposer(deps: {
           });
         return;
       case "submit": {
+        if ("local" in key && normal.chooseSetup) return;
         if (view(key).disabled) return;
         const previous = slot.draft.submission;
         const { delivery } = intent;
@@ -370,6 +386,7 @@ export function createComposer(deps: {
   return {
     view,
     dispatch,
+    carryHeld,
     version: () => version,
     subscribe(listener: () => void) {
       listeners.add(listener);

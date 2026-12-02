@@ -1,4 +1,11 @@
-import { mintPageLoad, OPAQUE_ORIGIN, PAGE_LOAD_HEADER } from "../src/control.ts";
+import { reveal } from "@pe/host-contracts/credential-read";
+import {
+  mintPageLoad as registeredMintPageLoad,
+  OPAQUE_ORIGIN,
+  PAGE_LOAD_HEADER,
+} from "../src/control.ts";
+const mintPageLoad = (...args: Parameters<typeof registeredMintPageLoad>) =>
+  reveal(registeredMintPageLoad(...args));
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";

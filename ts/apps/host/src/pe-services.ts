@@ -595,7 +595,7 @@ function* hostPeRoutes(
               });
           } else if (kind === "event" && event.eventName === "document-changed") {
             void catalog.changed({
-              kind: "documents",
+              kind: "edits",
               sessionId,
               documentKeys: event.changedDocuments ?? event.documents,
             });

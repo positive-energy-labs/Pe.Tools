@@ -1,9 +1,10 @@
-import { fixtureLanes } from "./fixtures/t3-engine/provider.ts";
-import { Cause, Deferred, Effect, Fiber, Layer } from "effect";
+import { fixtureGatewayLane, fixtureLanes } from "./fixtures/t3-engine/provider.ts";
+import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, Semaphore } from "effect";
 import { HttpRouter } from "effect/http";
 import { TestClock } from "effect/testing";
 import { expect, test, vi } from "vite-plus/test";
 import { makeAgentSettingsDoor, type T3SettingsClient } from "../src/engine/agent-settings.ts";
+import { makeGatewayModelReader } from "../src/engine/gateway-models.ts";
 import { checkEngineBrowserPolicy } from "../src/engine/browser-policy.ts";
 import type { ProviderRuntime } from "../src/engine/provider-wire.ts";
 import type { ProviderInstallation } from "@pe/agent-contracts/agent-settings";
@@ -12,12 +13,14 @@ import { httpProblems } from "../src/http-problems.ts";
 import { requestIdentityLayer } from "../src/request-identity.ts";
 import { contextHeaders } from "./callers.ts";
 import { captureLogs, effectTest, settle } from "./effect-test.ts";
+import { withSettingsWrite } from "../src/engine/settings-write.ts";
 
 const lanes = () => fixtureLanes;
 const codexLane = fixtureLanes[0].lane.id;
 const claudeLane = fixtureLanes[1].lane.id;
 const baseRuntime = {
   lanes,
+  engineInstallation: () => ({ state: "unchecked" as const }),
   list: () => Effect.succeed([]),
   act: () => Effect.void,
   installation: () => Effect.succeed(undefined),
@@ -100,11 +103,13 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
       }),
     );
     yield* Effect.addFinalizer(() => Effect.sync(() => request.mockRestore()));
+    const gatewayReading = yield* makeGatewayModelReader();
     let override = "direct";
     const wire = { providerInstances: { "pea-claude": { driver: "claudeAgent" } } };
     const door = yield* makeAgentSettingsDoor(
       { getSettings: () => Effect.succeed(wire), updateSettings: () => Effect.succeed(wire) },
       () => ({
+        ...baseRuntime,
         lanes,
         list: () => Effect.succeed([]),
         act: () => Effect.void,
@@ -112,6 +117,7 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
         signIn: () => Effect.succeed(undefined),
         inference: {
           gateway: () => Effect.succeed({ override, firm }),
+          gatewayReading,
           setGateway: (value) =>
             Effect.sync(() => {
               override = value;
@@ -150,9 +156,9 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
     const timed = yield* Effect.forkChild(door.read());
     yield* TestClock.adjust("2 seconds");
     const { gatewayProbe: _, ...withoutGatewayModels } = first;
-    expect(yield* Fiber.join(timed)).toEqual(first);
+    expect(yield* Fiber.join(timed)).toEqual(withoutGatewayModels);
     expect(request.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
-    expect(yield* door.read()).toEqual(first);
+    expect(yield* door.read()).toEqual(withoutGatewayModels);
     expect(request).toHaveBeenCalledTimes(2);
     yield* TestClock.adjust("13 seconds");
     request.mockImplementation(async () => new Response(null, { status: 503 }));
@@ -183,12 +189,17 @@ effectTest(
     let source: "pe" | "path" | undefined;
     let installation: ProviderInstallation | undefined;
     const port = {
+      ...baseRuntime,
       lanes,
       list: () => Effect.succeed([]),
       act: () => Effect.void,
       installation: () => Effect.die("Pe owns the install state in existing mode"),
       signIn: () => Effect.succeed(undefined),
-      codexSetup: () => ({ source, installation }),
+      codexSetup: () => ({ installation }),
+      engineInstallation: () =>
+        source
+          ? ({ state: "installed", version: "0.159.0" } as const)
+          : ({ state: "missing" } as const),
     } satisfies ProviderRuntime;
     const wire = { providerInstances: { [codexLane]: { driver: "codex", enabled: true } } };
     const door = yield* makeAgentSettingsDoor(
@@ -226,7 +237,7 @@ effectTest(
     installation = undefined;
     expect(yield* codex).toMatchObject({ canInstall: false, canUpdate: true });
     source = "path";
-    expect(yield* codex).toMatchObject({ canInstall: false, canUpdate: false });
+    expect(yield* codex).toMatchObject({ canInstall: false, canUpdate: true });
   }),
 );
 
@@ -282,13 +293,19 @@ effectTest(
     const wire = { providerInstances: { [codexLane]: { driver: "codex", enabled: true } } };
     const updateSettings = vi.fn<T3SettingsClient["updateSettings"]>(() => Effect.succeed(wire));
     const forgetSend = vi.fn<(lane: typeof codexLane) => void>();
-    const setKey = vi.fn(() => Effect.void);
+    let savedKey: string | undefined;
+    const setKey = vi.fn((_entry: unknown, key?: Secret) =>
+      Effect.sync(() => {
+        savedKey = key && reveal(key);
+      }),
+    );
     const refresh = vi.fn(() => Effect.void);
     const port = {
       ...baseRuntime,
       forgetSend,
       act: refresh,
       inference: {
+        gatewayReading: () => Effect.succeed(undefined),
         gateway: () => Effect.sync(() => ({ override, firm: "https://firm.test" })),
         setGateway: (value) =>
           Effect.sync(() => {
@@ -332,7 +349,9 @@ effectTest(
       value: "personal-fixture",
       secret: false,
     });
-    expect(setKey).toHaveBeenCalledWith(fixtureLanes[0], "personal-fixture");
+    const [entry] = setKey.mock.calls[0] ?? [];
+    expect(entry).toEqual(fixtureLanes[0]);
+    expect(savedKey).toBe("personal-fixture");
     expect(updateSettings).not.toHaveBeenCalled();
     expect(forgetSend.mock.calls).toEqual([[codexLane]]);
     yield* door.act({ kind: "check-again", instanceId: claudeLane });
@@ -362,7 +381,7 @@ effectTest("keeps unmanaged instances out of Settings and rejects settings acts 
 );
 
 effectTest(
-  "refuses overlapping provider writes and admits a later write",
+  "queues overlapping provider writes",
   Effect.fnUntraced(function* () {
     const started = yield* Deferred.make<void>();
     const finish = yield* Deferred.make<void>();
@@ -383,24 +402,89 @@ effectTest(
     const write = door.act({ kind: "name-provider", instanceId: codexLane, name: "Office" });
     const first = yield* Effect.forkChild(write);
     yield* Deferred.await(started);
-    expect(yield* Effect.flip(write)).toMatchObject({
-      _tag: "AgentSettingsRefusal",
-      problem: "busy",
-    });
+    const second = yield* Effect.forkChild(write);
     expect(updateSettings).toHaveBeenCalledTimes(1);
     yield* Deferred.succeed(finish, undefined);
     yield* Fiber.join(first);
-    yield* write;
+    yield* Fiber.join(second);
     expect(updateSettings).toHaveBeenCalledTimes(2);
   }),
 );
-test("the settings HTTP door maps invalid input and a missing instance to 400 and 409", async () => {
-  const wire = { providerInstances: {} };
+effectTest("a stalled gateway read times out its save and a queued edit can retry", () =>
+  Effect.gen(function* () {
+    const lock = yield* Semaphore.make(1);
+    const started = yield* Deferred.make<void>();
+    const wire = { providerInstances: {} };
+    const door = yield* makeAgentSettingsDoor(
+      { getSettings: () => Effect.succeed(wire), updateSettings: () => Effect.succeed(wire) },
+      () => ({
+        ...baseRuntime,
+        providerWrites: () => lock,
+        inference: {
+          gateway: () => Effect.succeed({ override: "", firm: "" }),
+          gatewayReading: () => Effect.succeed(undefined),
+          setGateway: () =>
+            withSettingsWrite(
+              lock,
+              Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+            ),
+          setKey: () => Effect.void,
+        },
+      }),
+    );
+    const at = yield* Clock.currentTimeMillis;
+    const saving = yield* door
+      .act({ kind: "field", path: ["inferenceGateway"], value: "https://fixture.test" })
+      .pipe(Effect.forkScoped);
+    yield* Deferred.await(started);
+    const edit = door.act({ kind: "name-provider", instanceId: codexLane, name: "Office" });
+    const waiting = yield* edit.pipe(Effect.forkScoped);
+    yield* TestClock.adjust("10 seconds");
+    const waiter = yield* Fiber.await(waiting);
+    expect(Exit.isFailure(waiter) && Cause.squash(waiter.cause)).toMatchObject({
+      stage: "waiting",
+    });
+    expect((yield* Clock.currentTimeMillis) - at).toBe(10_000);
+    yield* TestClock.adjust("35 seconds");
+    const holder = yield* Fiber.await(saving);
+    expect(Exit.isFailure(holder) && Cause.squash(holder.cause)).toMatchObject({ stage: "saving" });
+    expect((yield* Clock.currentTimeMillis) - at).toBe(45_000);
+    expect(yield* edit).toBeDefined();
+  }),
+);
+
+test("the settings HTTP door projects gateway origins and maps invalid input and missing instances", async () => {
+  const marker = "fake-gateway-path-fixture";
+  const origin = "https://fixture-gateway.test:8443";
+  const gateway = `${origin}/${marker}?not-public=fixture`;
+  const lane = fixtureGatewayLane("codex", gateway, "gateway-key");
+  const wire = {
+    providerInstances: {
+      [lane.instanceId]: {
+        driver: "codex",
+        displayName: gateway,
+        config: { launchArgs: `--api ${gateway}` },
+      },
+    },
+  };
   const door = await settle(
-    makeAgentSettingsDoor({
-      getSettings: () => Effect.succeed(wire),
-      updateSettings: () => Effect.succeed(wire),
-    }),
+    makeAgentSettingsDoor(
+      { getSettings: () => Effect.succeed(wire), updateSettings: () => Effect.succeed(wire) },
+      () => ({
+        ...baseRuntime,
+        lanes: () => [lane],
+        inference: {
+          gateway: () =>
+            Effect.succeed({
+              override: gateway,
+              firm: `https://fake-user-info@firm-gateway.test/${marker}`,
+            }),
+          gatewayReading: () => Effect.succeed({ gateway, models: [] }),
+          setGateway: () => Effect.void,
+          setKey: () => Effect.void,
+        },
+      }),
+    ),
   );
   const app = HttpRouter.toWebHandler(
     HttpRouter.use((router) =>
@@ -446,6 +530,29 @@ test("the settings HTTP door maps invalid input and a missing instance to 400 an
       }),
     );
   try {
+    const returned = await app.handler(
+      new Request("http://127.0.0.1:5180/pe/agent-settings", {
+        headers: { host: "127.0.0.1:5180", ...contextHeaders() },
+      }),
+    );
+    expect(returned.status).toBe(200);
+    const body = await returned.text();
+    expect(body.includes(marker)).toBe(false);
+    expect(body.includes("fake-user-info")).toBe(false);
+    expect(body.includes("not-public")).toBe(false);
+    expect(JSON.parse(body)).toMatchObject({
+      values: { inferenceGateway: origin },
+      gatewayProbe: { gateway: origin, hasModels: false },
+      providers: [{ inference: { gateway: origin } }],
+      spec: {
+        general: expect.arrayContaining([
+          expect.objectContaining({
+            path: ["inferenceGateway"],
+            placeholder: "https://firm-gateway.test",
+          }),
+        ]),
+      },
+    });
     const malformed = await post("{");
     expect(malformed.status, await malformed.text()).toBe(400);
     expect(
@@ -475,3 +582,4 @@ test("the settings HTTP door maps invalid input and a missing instance to 400 an
     await app.dispose();
   }
 });
+import { reveal, type Secret } from "@pe/host-contracts/credential-read";
