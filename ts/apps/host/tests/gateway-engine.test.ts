@@ -6,7 +6,11 @@ import {
   readdirSync,
   writeFileSync,
 } from "node:fs";
-import { payerRecordsKind, payerRecordSink } from "../src/engine/payer-records.ts";
+import {
+  payerRecordsKind,
+  payerRecordSink,
+  readPayerRecords,
+} from "../src/engine/payer-records.ts";
 import { stateMachine } from "../../../tests/isolated-home/storage.ts";
 import {
   readCredential,
@@ -37,7 +41,7 @@ import { inferenceDerivations } from "../src/engine/inference-secrets.ts";
 import type { ModelSelection, Projection, Providers } from "../src/engine/wire.ts";
 import { captureLogs, effectTest } from "./effect-test.ts";
 import { fixtureGatewayLane } from "./fixtures/t3-engine/provider.ts";
-import { setSendAuditSink } from "../src/engine/diagnostic.ts";
+import { makeEngineDiagnostics, setSendAuditSink } from "../src/engine/diagnostic.ts";
 import { deliveryReceipts } from "../src/engine/delivery-receipts.ts";
 
 const gateway = "https://gateway.test";
@@ -718,6 +722,42 @@ for (const settle of ["timeout", "scope closed", "authorization error"] as const
   });
 }
 
+effectTest("payer records roll at the UTC month boundary and read only the requested month", () =>
+  Effect.gen(function* () {
+    const root = mkdtempSync(join(tmpdir(), "pe-payer-month-"));
+    const machine = stateMachine(root);
+    const diagnostics = makeEngineDiagnostics(undefined, payerRecordSink(machine));
+    const write = (time: string, attemptId: string) =>
+      diagnostics.send({
+        phase: "outcome",
+        attemptId,
+        outcome: "accepted",
+        observedAt: Date.parse(time),
+      });
+    const jan = randomUUID();
+    const feb = randomUUID();
+    expect(yield* write("2026-01-31T23:59:59.999Z", jan)).toBe(true);
+    expect(yield* write("2026-02-01T00:00:00.000Z", feb)).toBe(true);
+    expect(
+      readdirSync(machine.state)
+        .filter((name) => name.startsWith("payer-records"))
+        .sort(),
+    ).toEqual(["payer-records-2026-01.jsonl", "payer-records-2026-02.jsonl"]);
+    expect([...readPayerRecords(machine, "2026-01")]).toMatchObject([{ attemptId: jan }]);
+    expect([...readPayerRecords(machine, "2026-02")]).toMatchObject([{ attemptId: feb }]);
+    expect([...readPayerRecords(machine, "2026-03")]).toEqual([]);
+    expect(() => readPayerRecords(machine, "../2026-02")).toThrow();
+    const first = payerRecordsKind.in(machine, "2026-01").path;
+    const rows = Array.from({ length: 100 }, (_, index) =>
+      JSON.stringify({ event: "send", phase: "outcome", index, detail: "été".repeat(160) }),
+    );
+    writeFileSync(first, readFileSync(first, "utf8") + "{torn\n" + rows.join("\n") + "\n");
+    const [initial, ...scanned] = readPayerRecords(machine, "2026-01");
+    expect(initial).toMatchObject({ attemptId: jan });
+    expect(scanned).toEqual(rows.map((row) => JSON.parse(row)));
+  }),
+);
+
 effectTest(
   "a read-only payer record leaves no pending receipt and a torn tail cannot swallow the retry",
   () =>
@@ -725,7 +765,7 @@ effectTest(
       const { engine, launch, baseDir } = yield* engineFixture();
       yield* firstCatalog(engine);
       const machine = stateMachine(baseDir);
-      const path = payerRecordsKind.in(machine).path;
+      const path = payerRecordsKind.in(machine, "1970-01").path;
       mkdirSync(machine.state, { recursive: true });
       writeFileSync(path, "{torn");
       chmodSync(path, 0o444);
@@ -733,7 +773,7 @@ effectTest(
       const sink = payerRecordSink(machine);
       const lockedReceipts: string[] = [];
       let blockAudit = true;
-      setSendAuditSink((line) => {
+      setSendAuditSink((line, at) => {
         if (blockAudit && existsSync(receipts)) {
           for (const name of readdirSync(receipts)) {
             const file = join(receipts, name);
@@ -741,7 +781,7 @@ effectTest(
             lockedReceipts.push(file);
           }
         }
-        sink(line);
+        sink(line, at);
       });
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {

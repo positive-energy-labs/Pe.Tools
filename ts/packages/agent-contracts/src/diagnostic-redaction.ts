@@ -146,14 +146,29 @@ export const maskKnownSecretsInText = (text: string) =>
   maskLiterals(text, orderedSecrets(currentDiagnosticSecrets()));
 
 function maskLogRecord(text: string, known: readonly string[]) {
-  const projected = text.replace(
-    /"(?:\\.|[^"\\])*"|([\[,:]\s*)(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s*[,}\]])/g,
-    (literal, prefix: string | undefined, number: string | undefined) =>
-      prefix !== undefined && number !== undefined && known.includes(number)
-        ? prefix + JSON.stringify(redacted)
-        : literal,
-  );
-  return maskLiterals(projected, known);
+  const numbers = /"(?:\\.|[^"\\])*"|([\[,:]\s*)(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s*[,}\]])/g;
+  let result = "";
+  let offset = 0;
+  let quoted: RegExpMatchArray | undefined;
+  for (const match of text.matchAll(numbers)) {
+    const [, prefix, number] = match;
+    if (prefix === undefined || number === undefined) {
+      quoted = match;
+      continue;
+    }
+    const start = match.index + prefix.length;
+    const credentialField =
+      prefix.startsWith(":") &&
+      quoted?.index !== undefined &&
+      quoted.index >= offset &&
+      !text.slice(quoted.index + quoted[0].length, match.index).trim() &&
+      isCredentialName(quoted[0].slice(1, -1));
+    result += redactDiagnosticText(text.slice(offset, start), known);
+    // A bare JSON number is indivisible, even when it contains a registered value.
+    result += credentialField || known.includes(number) ? JSON.stringify(redacted) : number;
+    offset = start + number.length;
+  }
+  return boundDiagnosticText(result + redactDiagnosticText(text.slice(offset), known));
 }
 
 function maskLiterals(text: string, known: readonly string[]) {
@@ -292,7 +307,7 @@ export function diagnosticLineWriter(write: (line: string) => void) {
         return;
       }
     }
-    write(redactDiagnosticText(maskLogRecord(line, orderedSecrets(known)), known) + ending);
+    write(maskLogRecord(line, orderedSecrets(known)) + ending);
   };
   const enqueue = (text: string, known: Iterable<string>) => {
     let offset = 0;

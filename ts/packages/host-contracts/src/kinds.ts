@@ -29,6 +29,7 @@ export {
   writeRunOutput,
   publishStateArtifact,
   readLines,
+  scanLines,
   appendLine,
   appendStateLine,
   appendLinesBounded,

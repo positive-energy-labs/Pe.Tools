@@ -243,10 +243,10 @@ window.pe = offlinePage(exported);
     files: [...files.values()].sort((a, b) => a.path.localeCompare(b.path)),
   };
   const pinned = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline' data:; img-src data:; font-src data:; media-src data:; connect-src 'none'; form-action 'none'"><script id="pe-export" type="application/json">${safeJson(provenance)}</script>`;
+  html = maskKnownSecretsInText(html);
   html = /<head\b[^>]*>/i.test(html)
     ? html.replace(/<head\b[^>]*>/i, (head) => head + pinned)
     : pinned + html;
-  html = maskKnownSecretsInText(html);
   const sha256 = sha(html);
   const path = await writeArtifact(
     input.exports.path,

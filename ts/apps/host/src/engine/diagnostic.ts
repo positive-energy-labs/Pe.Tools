@@ -71,23 +71,23 @@ export type DiagnosticReason =
   | "unexpected"
   | "update";
 
+type DiagnosticAct =
+  | AgentSettingsAct["kind"]
+  | "set-default"
+  | "clear-gateway"
+  | "set-gateway"
+  | "switch-on"
+  | "switch-off"
+  | "save-key"
+  | "replace-key"
+  | "remove-key"
+  | "created"
+  | "retired"
+  | "draining"
+  | "drained"
+  | "start"
+  | "exit";
 type DiagnosticFields = {
-  act?:
-    | AgentSettingsAct["kind"]
-    | "set-default"
-    | "clear-gateway"
-    | "set-gateway"
-    | "switch-on"
-    | "switch-off"
-    | "save-key"
-    | "replace-key"
-    | "remove-key"
-    | "created"
-    | "retired"
-    | "draining"
-    | "drained"
-    | "start"
-    | "exit";
   setupId?: string;
   runtimeSetupId?: string;
   sessionId?: string;
@@ -246,7 +246,7 @@ export type ProjectedDiagnostic<Kind extends "event" | "frame"> = string &
   Brand.Brand<`ProjectedDiagnostic:${Kind}`>;
 const projectedEvent = Brand.nominal<ProjectedDiagnostic<"event">>();
 const projectedFrame = Brand.nominal<ProjectedDiagnostic<"frame">>();
-export type SendSink = (line: ProjectedDiagnostic<"event">) => void;
+export type SendSink = (line: ProjectedDiagnostic<"event">, at: number) => void;
 export type FrameSink = (line: ProjectedDiagnostic<"frame">) => void;
 let sendSink: SendSink | undefined;
 export const setSendAuditSink = (sink: SendSink | undefined) => {
@@ -369,14 +369,19 @@ export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => []
     const line = project("event", { event: "send", ...record });
     const write = sink ?? sendSink;
     if (record.phase === "local" || !write) return yield* logDiagnostic(line).pipe(Effect.as(true));
-    return yield* Effect.try(() => write(line)).pipe(
+    const at = record.phase === "attempt" ? record.dispatchAt : record.observedAt;
+    return yield* Effect.try(() => write(line, at)).pipe(
       Effect.tap(() => logDiagnostic(line)),
       Effect.as(true),
       Effect.orElseSucceed(() => false),
     );
   });
-  const event = (event: DiagnosticEvent | "send", fields: DiagnosticFields) =>
-    logDiagnostic(project("event", { event, ...fields }));
+  type ActionEvent = "settings-act" | "setup-lifecycle" | "setup-operation" | "sidecar";
+  const event = (
+    ...[event, fields]:
+      | [ActionEvent, DiagnosticFields & { act: DiagnosticAct }]
+      | [Exclude<DiagnosticEvent, ActionEvent> | "send", DiagnosticFields]
+  ) => logDiagnostic(project("event", { event, ...fields }));
   return {
     signInOutput: (text: string) =>
       redactSignInOutput(stripVTControlCharacters(text), knownSecrets()),
@@ -401,19 +406,17 @@ export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => []
         ),
       };
     },
-    event: (name: DiagnosticEvent, fields: DiagnosticFields) => event(name, fields),
+    event,
     unavailable: (
       kind: "send" | "set-default",
       model: AuditedModel,
       refs: { sessionId?: string | undefined; setupId?: string | undefined },
-    ) =>
-      event(kind === "send" ? "send" : "settings-act", {
-        ...refs,
-        ...(kind === "set-default" ? { act: kind } : {}),
-        model,
-        outcome: "refused",
-        cause: "engine-unavailable",
-      }),
+    ) => {
+      const fields = { ...refs, model, outcome: "refused", cause: "engine-unavailable" } as const;
+      return kind === "send"
+        ? event("send", fields)
+        : event("settings-act", { ...fields, act: kind });
+    },
   };
 }
 

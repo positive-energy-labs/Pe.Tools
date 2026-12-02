@@ -27,20 +27,19 @@ import {
   type LaneRoute,
 } from "./lanes.ts";
 import { attachRunBinding } from "./run-binding.ts";
-import { withClaudeSetup } from "./claude-setup.ts";
-import { makeManagedCodex, withCodexSetup } from "./codex-setup.ts";
+import { makeManagedCodex } from "./codex-setup.ts";
 import { AgentSettingsRefusal } from "./agent-settings.ts";
 import { type GatewayModelReader, type GatewayReading } from "./gateway-models.ts";
-import { withNativeCodexAuth, type ProviderRuntime } from "./provider-wire.ts";
-import { engineDiscovery, mergePath, ProgramNotFound, validPath } from "./engine-path.ts";
+import { type ProviderRuntime } from "./provider-wire.ts";
+import { engineDiscovery, mergePath, ProgramNotFound } from "./engine-path.ts";
 import { sidecarEngineHomes, sidecarEnvironment } from "./sidecar.ts";
 import { GatewaySaveDeadline, SettingsWriteTimeout, withSettingsWrite } from "./settings-write.ts";
 import { publishDiagnosticHomes } from "./diagnostics-homes.ts";
 import { enginePrograms, type InstallCandidate } from "./engine-programs.ts";
+import { makeProviderInstallation } from "./provider-installation.ts";
 import { makeProgramProbe } from "./program-probe.ts";
 import { planProviderSetups } from "./provider-roster.ts";
 import {
-  binaryPathOf,
   driverFor,
   makeSetupWriter,
   providerSettings,
@@ -214,12 +213,6 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       ),
     );
   const refresh = (entry: LaneRoute) => engine.refreshProvider(entry.instanceId);
-  const authBinary = (name: Lane["engine"]) =>
-    readSettings().pipe(
-      Effect.map(({ providerInstances }) =>
-        binaryPathOf(providerInstances[direct(name).instanceId]?.config),
-      ),
-    );
   const { configure, commitInstances, disableUnmanaged, removeInstance } = yield* makeSetupWriter({
     identify,
     engine,
@@ -434,92 +427,18 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       { concurrency: 2 },
     ).pipe(Effect.forkIn(scope));
   });
-  const refreshEngine = Effect.fn("InferencePolicy.refreshEngine")(function* (
-    name: Lane["engine"],
-  ) {
-    const { providerInstances } = yield* readSettings();
-    const routes = engine.providers.lanes();
-    const siblings = routes.filter(
-      ({ instanceId, lane }) =>
-        lane.engine === name &&
-        providerInstances[instanceId] &&
-        providerInstances[instanceId].enabled !== false,
-    );
-    return yield* Effect.forEach(
-      siblings,
-      (entry) => refresh(entry).pipe(Effect.orElseSucceed(() => undefined)),
-      {
-        concurrency: "unbounded",
-      },
-    );
-  });
-  const finishInstall = (install: InstallCandidate) =>
-    programs
-      .scan({ install })
-      .pipe(
-        Effect.flatMap((scanned) =>
-          withSettingsWrite(providerWrites, reconcileLanes(undefined, scanned, install)),
-        ),
-      );
-  const startInstall = (name: Lane["engine"]) =>
-    withSettingsWrite(
-      providerWrites,
-      Effect.suspend(() =>
-        programs.isInstalling(name)
-          ? new SettingsWriteTimeout({ stage: "waiting" })
-          : Effect.sync(() => programs.setInstalling(name, true)),
-      ),
-    );
-  const stopInstall = (name: Lane["engine"]) => programs.setInstalling(name, false);
-  const claudeProviders = yield* withClaudeSetup(
-    engine.providers,
-    direct("claude").instanceId,
+  const { providers, refreshEngine, setBinaryPath } = yield* makeProviderInstallation({
+    engine,
+    programs,
+    readSettings,
+    providerWrites,
+    reconcileLanes,
+    direct,
     claudeHome,
+    codexHome,
     path,
-    () => authBinary("claude"),
-    (committed) => finishInstall({ name: "claude", discover: true, committed }),
-    () => startInstall("claude"),
-    () => stopInstall("claude"),
-  );
-  const setBinaryPath = Effect.fn("InferencePolicy.setBinaryPath")(function* (
-    name: Lane["engine"],
-    input: string,
-  ) {
-    const path = input.trim();
-    if (path && (!isAbsolute(path) || !validPath(path)))
-      return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
-    if (programs.isInstalling(name)) return yield* new SettingsWriteTimeout({ stage: "waiting" });
-    const scanned = yield* programs.scan({ choose: { name, path } });
-    if (!scanned.length) return yield* new InferencePolicyFailure({ operation: "read" });
-    yield* withSettingsWrite(
-      providerWrites,
-      reconcileLanes(direct(name).instanceId, scanned).pipe(
-        Effect.andThen(
-          Effect.suspend(() => {
-            const applied = programs.applied[name].binding;
-            const saved = path
-              ? applied.source === "chosen" && applied.path === path
-              : applied.source === "discovered";
-            return saved ? Effect.void : new InferencePolicyFailure({ operation: "write" });
-          }),
-        ),
-      ),
-    );
-  });
-  const codexSetup = yield* withCodexSetup(
-    claudeProviders,
-    direct("codex").instanceId,
     managedCodex,
-    (expected, discover, staged, committed) =>
-      finishInstall({ name: "codex", discover, expected, staged, committed }),
-    () => startInstall("codex"),
-    () => stopInstall("codex"),
-  );
-  const providers = codexSetup.providers(
-    yield* withNativeCodexAuth(claudeProviders, direct("codex").instanceId, codexHome, path, () =>
-      authBinary("codex"),
-    ),
-  );
+  });
   const setKey = Effect.fn("InferencePolicy.setKey")(function* (lane: LaneRoute, value?: Secret) {
     if (lane.lane.pays !== "personal-key")
       return yield* new AgentSettingsRefusal({ problem: "invalid-field" });

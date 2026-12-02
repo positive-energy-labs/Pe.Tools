@@ -453,3 +453,22 @@ test("a registered JSON number is masked as a string across log writes", () => {
     releaseCredential("fixture:log-number");
   }
 });
+
+test("a registered numeric substring leaves a longer JSON number intact", () => {
+  const key = readCredential("fixture:log-number-substring", () => "719284657");
+  const output: string[] = [];
+  const writer = diagnosticLineWriter((line) => output.push(line));
+  try {
+    writer.push(
+      '{"number":17192846570,"keyNumber":719284657,"apiKey":123456789,"text":"17192846570"}\n',
+    );
+    expect(JSON.parse(output.join(""))).toEqual({
+      number: 17192846570,
+      keyNumber: "[redacted]",
+      apiKey: "[redacted]",
+      text: "1[redacted]0",
+    });
+  } finally {
+    releaseCredential("fixture:log-number-substring", key);
+  }
+});

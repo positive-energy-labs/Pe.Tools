@@ -672,6 +672,35 @@ export function writeRunOutput<T>(file: StoredFile<T, "state">, bytes: Uint8Arra
 }
 
 export const readLines = readStoredLines;
+/** Read one snapshot without holding the full log in memory or changing a torn file. */
+export function* scanLines<T>(log: StoredLog<T>): Generator<T> {
+  let file: number;
+  try {
+    file = openSync(log.path, "r");
+  } catch (error) {
+    if (errno(error) === "ENOENT") return;
+    throw error;
+  }
+  try {
+    const length = fstatSync(file).size;
+    const buffer = Buffer.alloc(64 * 1024);
+    let tail = Buffer.alloc(0);
+    let offset = 0;
+    while (offset < length) {
+      const count = readSync(file, buffer, 0, Math.min(buffer.length, length - offset), offset);
+      if (!count) break;
+      offset += count;
+      const bytes = Buffer.concat([tail, buffer.subarray(0, count)]);
+      const last = bytes.lastIndexOf(0x0a);
+      tail = bytes.subarray(last + 1);
+      if (tail.length >= buffer.length) throw Error("State log row exceeds the read bound");
+      if (last !== -1) yield* decodeLines(log, bytes.subarray(0, last));
+    }
+    yield* decodeLines(log, tail);
+  } finally {
+    closeSync(file);
+  }
+}
 export const appendStateLine = appendStoredLine;
 export const appendLine = <T>(log: StoredLog<T>, value: T): void => {
   appendStateLine(log.path, JSON.stringify(value));

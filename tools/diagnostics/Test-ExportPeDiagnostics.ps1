@@ -140,7 +140,8 @@ Put (Join-Path $state 'host\census.txt') "CommandLine: tool --password $cliPassw
 $probes = @{}
 foreach ($label in 't3-key','t3-json','t3-delivery','aps-client','aps-token','aps-refresh','claude-settings','claude-home',
     'claude-env-home','codex-env','codex-inline-env','codex-dotted-env','codex-multiline-env','codex-home','codex-shadow','codex-env-home','relative-codex',
-    'claude-oauth','cutoff','username','stderr','cookie-db','firm-home','explicit-engine','managed-claude','codex-headers','codex-root-env','claude-headers','claude-mcp-env','pea-headers','pea-env','custom-bearer','github','gitlab') {
+    'claude-oauth','cutoff','username','stderr','cookie-db','firm-home','explicit-engine','managed-claude','codex-headers','codex-root-env','claude-headers','claude-mcp-env','pea-headers','pea-env','custom-bearer','github','gitlab',
+    'codex-provider-bearer','codex-provider-env','codex-provider-header','codex-provider-env-header','claude-header-auth','claude-header-key') {
   $probes[$label] = [Guid]::NewGuid().ToString('N')
 }
 Put (Join-Path $state 't3\userdata\secrets\api.bin') $probes['t3-key']
@@ -158,7 +159,10 @@ Put (Join-Path $state 'aps-auth\tokens.json') (@{ entries = @(@{ key = 'fixture'
 Put (Join-Path $Root 'user\.claude\settings.json') (@{
   clientSecret = $fieldValue; detail = 'safe config detail'
   permissions = @{ defaultMode = 'plan'; allow = @(@{ privateArrayKey = 'private'; defaultMode = 'on-request' }) }
-  env = @{ ANTHROPIC_API_KEY = $probes['claude-settings']; defaultMode = 'on-request'; NODE_ENV = 'production' }
+  env = @{
+    ANTHROPIC_API_KEY = $probes['claude-settings']; defaultMode = 'on-request'; NODE_ENV = 'production'
+    ANTHROPIC_CUSTOM_HEADERS = "Authorization: Bearer $($probes['claude-header-auth'])`r`nx-api-key: $($probes['claude-header-key'])`r`nX-Mode: production"
+  }
   privateObjectKey = @{ defaultMode = 'on-request' }; enabled = $true; maxAttempts = 3; note = 719284653112
   mcpServers = @{ remote = @{ headers = @{ 'X-Tenant-Token' = $probes['claude-headers'] }; env = @{ CUSTOM_TOKEN = $probes['claude-mcp-env'] } } }
 } | ConvertTo-Json -Depth 8)
@@ -187,6 +191,12 @@ customHeaderToken = "$($probes['codex-env'])"
 customMultiToken = """
 $($multilineValue.Substring(0,12))\
   $($multilineValue.Substring(12))"""
+[model_providers.fixture]
+name = "fixture"
+experimental_bearer_token = "$($probes['codex-provider-bearer'])"
+env_key = "SYNTHETIC_PROVIDER_ENV"
+http_headers = { "X-Provider-Key" = "$($probes['codex-provider-header'])" }
+env_http_headers = { Authorization = "SYNTHETIC_PROVIDER_HEADER_ENV" }
 [[extras]]
 name = "one"
 [[extras]]
@@ -197,6 +207,8 @@ enabled = true
 $environment = @{
   ANTHROPIC_API_KEY = $environmentKey; CLAUDE_CODE_OAUTH_TOKEN = $probes['claude-oauth']
   GITHUB_TOKEN = $probes.github; GITLAB_TOKEN = $probes.gitlab; SYNTHETIC_MCP_BEARER = $probes['custom-bearer']
+  SYNTHETIC_PROVIDER_ENV = $probes['codex-provider-env']
+  SYNTHETIC_PROVIDER_HEADER_ENV = $probes['codex-provider-env-header']
 }
 Put (Join-Path $Root 'engine-environment.json') (ConvertTo-Json -InputObject @(
   $environment.GetEnumerator() | ForEach-Object { @{ name = $_.Key; value = $_.Value } }
@@ -444,7 +456,7 @@ $claudeShape = $shapes | Where-Object { $_.fields.permissions } | Select-Object 
 $permissions = $claudeShape.fields.permissions.fields
 if ($permissions.defaultMode.value -ne 'plan' -or $permissions.allow.type -ne 'array' -or
     $permissions.allow.length -ne 1 -or $permissions.allow.PSObject.Properties['items'] -or
-    @($claudeShape.fields.env.fields.'<key>'.shapes | Where-Object { $_.type -eq 'string' -and !$_.PSObject.Properties['value'] }).Count -ne 3 -or
+    @($claudeShape.fields.env.fields.'<key>'.shapes | Where-Object { $_.type -eq 'string' -and !$_.PSObject.Properties['value'] }).Count -ne 4 -or
     @($claudeShape.fields.'<key>'.shapes | Where-Object type -eq 'number').Count -lt 2) {
   throw 'Claude summary exposed array elements, lost scalar types, or misplaced the approved enum.'
 }
