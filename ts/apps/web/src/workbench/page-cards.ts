@@ -5,10 +5,12 @@ const runKey = (run: { thread: string; turn: string }) => JSON.stringify([run.th
 
 /**
  * A host update for one run, applied only when it is from the host start this reading's snapshot
- * came from and later in it than the copy held. An empty update drops the run's cards.
+ * came from and later than both that snapshot and the copy held. An empty update drops the run's
+ * cards.
  */
 export function applyPageUpdate(view: SessionView, update: PageRun): SessionView {
-  if (update.stamp.epoch !== view.pageStamp?.epoch) return view;
+  const floor = view.pageStamp;
+  if (update.stamp.epoch !== floor?.epoch || update.stamp.seq <= floor.seq) return view;
   const held = view.pages?.find((group) => runKey(group.run) === runKey(update.run));
   if (held && held.stamp.seq >= update.stamp.seq) return view;
   return { ...view, pages: [...(view.pages ?? []).filter((group) => group !== held), update] };
@@ -27,21 +29,25 @@ export function mergePageRuns(
   return [...byRun.values()];
 }
 
+/** Whether a page of earlier messages was read before the reading's snapshot, so must be read again. */
+export function readBefore(page: typeof SessionItemsPage.Type, session: SessionView): boolean {
+  const floor = session.pageStamp;
+  return !!floor && (page.pageStamp.epoch !== floor.epoch || page.pageStamp.seq < floor.seq);
+}
+
 /**
- * The cards an older-messages page's rows show, or nothing when the page must be dropped. A
- * snapshot that covers every run is the whole card state, so the page's own copies go unused; one
- * that does not is current only with a page read since it, and an earlier page is dropped to be
- * loaded again. A reading with no stamp has no host journal behind it.
+ * Held cards brought current by a page read again: each run its rows reach takes the later of the
+ * two copies (none, when the page has none and is later); a run it does not reach keeps its own.
  */
-export function earlierPages(
-  older: typeof SessionItemsPage.Type,
-  session: SessionView,
-): PageRun[] | undefined {
-  const snapshot = session.pageStamp;
-  if (!snapshot || session.pagesComplete) return [...(session.pages ?? [])];
-  return older.pageStamp.epoch === snapshot.epoch && older.pageStamp.seq >= snapshot.seq
-    ? mergePageRuns(older.pages, session.pages)
-    : undefined;
+export function withReread(
+  held: readonly PageRun[],
+  page: typeof SessionItemsPage.Type,
+): PageRun[] {
+  const reached = new Set(page.items.flatMap(({ run }) => (run ? [runKey(run)] : [])));
+  return mergePageRuns(
+    held.filter(({ run, stamp }) => !reached.has(runKey(run)) || stamp.seq > page.pageStamp.seq),
+    page.pages,
+  );
 }
 
 /**

@@ -12,6 +12,7 @@ import {
   type Item,
   type PageCard,
   type PageRun,
+  SessionPagesUpdate,
   SessionView as SessionViewSchema,
   type SessionItemsPage,
   type SessionView,
@@ -195,21 +196,29 @@ test("card text loses characters that hide or reorder it, and keeps its line bre
   expect(visibleText("Field‮card​\u0007 one\ntwo")).toBe("Fieldcard one\ntwo");
 });
 
-// The reconnect gap (2026-12-01): earlier messages loaded before a disconnect kept a card the host
-// removed while the browser was away. The real reading and transcript, with the stream and the
-// older-messages request stood in.
-const older = (pages: PageRun[]): typeof SessionItemsPage.Type => ({
+// Reconnects (2026-12-01, 2026-12-02): the real reading and transcript, with the stream and the
+// request for earlier messages stood in. A snapshot speaks for its own rows' runs; a page of
+// earlier messages read before it is read again, its rows staying on screen until it answers.
+const earlier = (pages: PageRun[], seq: number): typeof SessionItemsPage.Type => ({
   items: [tool("o1", "r1")],
   olderItems: 0,
   pages,
-  pageStamp: { epoch: "start-1", seq: 1 },
-});
-const snapshot = (seq: number, pages: PageRun[], pagesComplete: boolean): SessionView => ({
-  ...view([tool("n1", "r2")], pages),
-  olderItems: 1,
   pageStamp: { epoch: "start-1", seq },
-  pagesComplete,
 });
+const snapshot = (seq: number, pages: PageRun[], items = [tool("n1", "r2")], olderItems = 1) => ({
+  ...view(items, pages),
+  olderItems,
+  pageStamp: { epoch: "start-1", seq },
+});
+function pending<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
 
 function reconnecting() {
   vi.stubGlobal(
@@ -219,44 +228,62 @@ function reconnecting() {
       disconnect() {}
     },
   );
+  const requests = vi.mocked(loadSessionItems);
+  requests.mockReset();
   let deliver!: (frame: unknown) => void;
   const follow = vi.spyOn(peReadings, "subscribe").mockImplementation((_, listener) => {
     deliver = listener as (frame: unknown) => void;
     return () => {};
   });
   const registry = AtomRegistry.make();
-  const shown: string[][] = [];
   function Chat() {
     const current = previousOf(useAtomValue(sessionAtom(session)));
     const messages = current ? sessionMessages(current) : [];
-    shown.push(messages.map(({ id }) => id));
     return <Lens session={current} messages={messages} />;
   }
-  render(
+  const { container } = render(
     <RegistryContext.Provider value={registry}>
       <CurrentThreadViewOwner threadKey={session} registry={registry}>
         <Chat />
       </CurrentThreadViewOwner>
     </RegistryContext.Provider>,
   );
-  const frame = (value: SessionView, stale = false) =>
-    act(() =>
-      deliver({
+  // Every committed state of the transcript, to prove nothing emptied between two checks.
+  const shown: string[] = [];
+  const watch = new MutationObserver(() => shown.push(container.textContent ?? ""));
+  watch.observe(container, { subtree: true, childList: true, characterData: true });
+  const send = (frame: object) => act(() => deliver({ key: "agent-session", ...frame }));
+  return {
+    shown,
+    requests,
+    snapshot: (value: SessionView, stale = false) =>
+      send({
         kind: "snapshot",
-        key: "agent-session",
         value: Schema.encodeSync(SessionViewSchema)(value),
         ...(stale ? { stale } : {}),
       }),
-    );
-  return {
-    frame,
-    shown,
-    loadOlder: async (page: typeof SessionItemsPage.Type) => {
-      vi.mocked(loadSessionItems).mockResolvedValueOnce(page);
-      await act(async () => screen.getByRole("button", { name: "Load older messages" }).click());
+    update: (value: PageRun) =>
+      send({
+        kind: "event",
+        value: Schema.encodeSync(SessionPagesUpdate)({ kind: "pages", ...value }),
+      }),
+    /** The next request for earlier messages, answered when the test says. */
+    answer: () => {
+      const next = pending<typeof SessionItemsPage.Type>();
+      requests.mockReturnValueOnce(next.promise);
+      return async (page: typeof SessionItemsPage.Type | Error) => {
+        await act(async () => {
+          if (page instanceof Error) next.reject(page);
+          else next.resolve(page);
+          await next.promise.catch(() => undefined);
+        });
+      };
     },
-    rows: () => document.body.textContent ?? "",
+    click: () =>
+      act(async () => screen.getByRole("button", { name: "Load older messages" }).click()),
+    rows: () => container.textContent ?? "",
     close: () => {
+      watch.disconnect();
       registry.dispose();
       follow.mockRestore();
       vi.unstubAllGlobals();
@@ -266,51 +293,124 @@ function reconnecting() {
 
 const oldCard = card("old", "r1", published);
 const newCard = { ...card("new", "r2", published), title: "Second card" };
+const OLD = /Pea published Page Field card/;
+const NEW = /Pea published Page Second card/;
+const FAILED = "Older messages could not be loaded. Try again.";
 
-test.each([
-  ["covers every run", true],
-  ["leaves older runs out", false],
-] as const)(
-  "a reconnect whose snapshot %s drops a card the host removed while the browser was away",
-  async (_, complete) => {
-    const chat = reconnecting();
-    try {
-      // 1. Subscribe; 2. load older messages, whose run r1 holds the only "old" card.
-      await chat.frame(
-        snapshot(
-          1,
-          [...(complete ? [group("r1", [oldCard])] : []), group("r2", [newCard])],
-          complete,
-        ),
-      );
-      await chat.loadOlder(older([group("r1", [oldCard])]));
-      expect(screen.getAllByText(/Pea published Page Field card/)).toHaveLength(1);
-      // 3. Disconnect; 4. the host drops r1's last card; 5. reconnect within the same host start.
-      await chat.frame(snapshot(1, [group("r2", [newCard])], complete), true);
-      await chat.frame(snapshot(3, [group("r2", [newCard])], complete));
-      // 6. The card is gone; the reply's own card stays.
-      expect(screen.queryByText(/Pea published Page Field card/)).toBeNull();
-      expect(screen.getAllByText(/Pea published Page Second card/)).toHaveLength(1);
-    } finally {
-      chat.close();
-    }
-  },
-);
-
-test("a plain reconnect keeps every card and never empties or reflows the transcript", async () => {
+test("a same-start reconnect reads earlier messages again, and a card removed while away goes", async () => {
   const chat = reconnecting();
   try {
-    const pages = [group("r1", [oldCard]), group("r2", [newCard])];
-    await chat.frame(snapshot(1, pages, true));
-    await chat.loadOlder(older([group("r1", [oldCard])]));
+    // 1. Subscribe; 2. load earlier messages, whose run r1 holds the only "old" card.
+    await chat.snapshot(snapshot(1, [group("r2", [newCard], 1)]));
+    const loaded = chat.answer();
+    await chat.click();
+    await loaded(earlier([group("r1", [oldCard], 1)], 1));
+    expect(screen.getAllByText(OLD)).toHaveLength(1);
+    // 3. Disconnect; 4. the host drops r1's last card; 5. reconnect within the same host start.
+    const reread = chat.answer();
+    await chat.snapshot(snapshot(1, [group("r2", [newCard], 1)]), true);
+    await chat.snapshot(snapshot(3, [group("r2", [newCard], 3)]));
+    await reread(earlier([], 3));
+    // 6. The card is gone and the reply's own card stays; the page was read by its own cursor.
+    expect(screen.queryByText(OLD)).toBeNull();
+    expect(screen.getAllByText(NEW)).toHaveLength(1);
+    expect(chat.requests.mock.calls).toEqual([
+      [session, "n1"],
+      [session, "n1"],
+    ]);
+  } finally {
+    chat.close();
+  }
+});
+
+// The verifier's finding 2 (2026-12-02): a newer snapshot with no journal change dropped a loaded
+// earlier reply, and each drop needed a click to undo.
+test("a newer snapshot with nothing changed keeps every row and card, with no click", async () => {
+  const chat = reconnecting();
+  try {
+    await chat.snapshot(snapshot(1, [group("r2", [newCard], 1)]));
+    const loaded = chat.answer();
+    await chat.click();
+    await loaded(earlier([group("r1", [oldCard], 1)], 1));
     const before = chat.rows();
-    const settled = chat.shown.length;
-    await chat.frame(snapshot(1, pages, true), true);
-    await chat.frame(snapshot(2, pages, true));
+    const from = chat.shown.length;
+    const reread = chat.answer();
+    await chat.snapshot(snapshot(1, [group("r2", [newCard], 1)]), true);
+    await chat.snapshot(snapshot(2, [group("r2", [newCard], 2)]));
+    // While the page is read again its rows and card stay.
     expect(chat.rows()).toBe(before);
-    expect(screen.getAllByText(/Pea published Page (Field|Second) card/)).toHaveLength(2);
-    // Every render across the disconnect drew the same live rows: no empty or partial frame.
-    expect(new Set(chat.shown.slice(settled - 1).map((ids) => ids.join()))).toHaveLength(1);
+    await reread(earlier([group("r1", [oldCard], 2)], 2));
+    expect(chat.rows()).toBe(before);
+    expect(screen.getAllByText(OLD)).toHaveLength(1);
+    expect(screen.getAllByText(NEW)).toHaveLength(1);
+    // No state in between drew anything else, and only the re-read asked the host again.
+    expect(chat.shown.slice(from).every((text) => text === before)).toBe(true);
+    expect(chat.requests).toHaveBeenCalledTimes(2);
+  } finally {
+    chat.close();
+  }
+});
+
+test("a failed re-read keeps the rows, says so, and its retry brings them current", async () => {
+  const chat = reconnecting();
+  try {
+    await chat.snapshot(snapshot(1, [group("r2", [newCard], 1)]));
+    const loaded = chat.answer();
+    await chat.click();
+    await loaded(earlier([group("r1", [oldCard], 1)], 1));
+    const failed = chat.answer();
+    await chat.snapshot(snapshot(2, [group("r2", [newCard], 2)]));
+    await failed(new Error("503"));
+    expect(screen.getAllByText(OLD)).toHaveLength(1);
+    expect(screen.getAllByText(FAILED)).toHaveLength(1);
+    const retried = chat.answer();
+    await chat.click();
+    await retried(earlier([], 2));
+    expect(screen.queryByText(OLD)).toBeNull();
+    expect(screen.queryByText(FAILED)).toBeNull();
+    expect(chat.requests.mock.calls.at(-1)).toEqual([session, "n1"]);
+  } finally {
+    chat.close();
+  }
+});
+
+// The verifier's injection (2026-12-02): a same-start update stamped before the latest snapshot
+// restored a card that snapshot had left out.
+test("an update stamped at or below the latest snapshot is ignored for every run", async () => {
+  const chat = reconnecting();
+  try {
+    await chat.snapshot(snapshot(8, []));
+    await chat.update(group("r2", [newCard], 7));
+    await chat.update(group("r2", [newCard], 8));
+    expect(screen.queryByText(NEW)).toBeNull();
+    await chat.update(group("r2", [newCard], 9));
+    expect(screen.getAllByText(NEW)).toHaveLength(1);
+  } finally {
+    chat.close();
+  }
+});
+
+test("rows a reconnect keeps from before its snapshot keep their cards until a re-read answers", async () => {
+  const chat = reconnecting();
+  try {
+    // The reading held r1's row and r2's; the reconnect's snapshot starts at r2's.
+    await chat.snapshot(
+      snapshot(
+        1,
+        [group("r1", [oldCard], 1), group("r2", [newCard], 1)],
+        [tool("o1", "r1"), tool("n1", "r2")],
+        0,
+      ),
+    );
+    const before = chat.rows();
+    const reread = chat.answer();
+    await chat.snapshot(snapshot(3, [group("r2", [newCard], 3)]));
+    expect(chat.rows()).toBe(before);
+    expect(chat.requests.mock.calls).toEqual([[session, "n1"]]);
+    // The host dropped r1's card while away: the re-read says so.
+    await reread(earlier([], 3));
+    expect(screen.queryByText(OLD)).toBeNull();
+    expect(screen.getAllByText(NEW)).toHaveLength(1);
   } finally {
     chat.close();
   }

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
 import { annotation } from "#/components/anatomy";
@@ -10,12 +10,13 @@ import { TurnPeek } from "./peek";
 import { useLensModel } from "./model";
 import {
   sessionLaneEngine,
+  type PageRun,
   type SessionItemsPage,
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
 import { sessionMessages, type ChatMessage } from "../transcript";
 import { loadSessionItems } from "../session-ports";
-import { earlierPages, mergePageRuns } from "../page-cards";
+import { mergePageRuns, readBefore } from "../page-cards";
 
 export function Lens({
   session,
@@ -27,22 +28,64 @@ export function Lens({
   /** What Pea says after the last turn (`PeaSays`): drawn at the tail, outside the timeline. */
   said?: ReactNode;
 }) {
+  // Each load of earlier messages, nearest first, under the cursor it was read with: a snapshot
+  // later than a load has it read again by that cursor, its rows staying until the answer swaps in.
   const [history, setHistory] = useState<{
     anchor: string | undefined;
-    page: typeof SessionItemsPage.Type;
+    loads: { before: string | undefined; page: typeof SessionItemsPage.Type }[];
   }>();
   const [loading, setLoading] = useState(false);
   const [failure, setFailure] = useState(false);
-  // Earlier messages whose cards the current snapshot cannot vouch for are dropped, to load again.
-  const pages = history && session && earlierPages(history.page, session);
-  const older =
-    pages && (!history.anchor || session?.items.some(({ ref }) => ref === history.anchor))
-      ? { ...history.page, pages }
-      : undefined;
+  const [retries, setRetries] = useState(0);
+  const loads =
+    history && (!history.anchor || session?.items.some(({ ref }) => ref === history.anchor))
+      ? history.loads
+      : [];
+  const older = useMemo(
+    () =>
+      loads.length
+        ? {
+            items: loads.toReversed().flatMap(({ page }) => page.items),
+            pages: loads.reduce<PageRun[]>((held, { page }) => mergePageRuns(held, page.pages), []),
+            olderItems: loads.at(-1)?.page.olderItems ?? 0,
+          }
+        : undefined,
+    [loads],
+  );
+  const behind = session ? loads.filter(({ page }) => readBefore(page, session)) : [];
+  const ref = session?.ref;
+  useEffect(() => {
+    if (!ref || !behind.length) return;
+    let live = true;
+    void Promise.all(
+      behind.map(async ({ before }) => ({ before, page: await loadSessionItems(ref, before) })),
+    ).then(
+      (fresh) => {
+        if (!live) return;
+        setFailure(false);
+        setHistory(
+          (held) =>
+            held && {
+              ...held,
+              loads: held.loads.map(
+                (load) => fresh.find(({ before }) => before === load.before) ?? load,
+              ),
+            },
+        );
+      },
+      () => live && setFailure(true),
+    );
+    return () => {
+      live = false;
+    };
+    // The loads read before the snapshot are known by the snapshot's stamp and the loads held.
+  }, [ref, session?.pageStamp?.epoch, session?.pageStamp?.seq, history, retries]);
   const displayed = useMemo(() => {
     if (!session || !older) return messages;
     const live = new Set(messages.map(({ id }) => id));
-    const earlier = sessionMessages({ ...session, items: older.items, pages: older.pages }).filter(
+    // Each run keeps its later copy: the live reading's, unless the earlier page's is later.
+    const pages = mergePageRuns(older.pages, session.pages);
+    const earlier = sessionMessages({ ...session, items: older.items, pages }).filter(
       ({ id }) => !live.has(id),
     );
     return [...earlier, ...messages];
@@ -53,20 +96,15 @@ export function Lens({
   const surface = useMemo(() => ({ kind: "chat" as const, environment }), [environment]);
   const loadOlder = async () => {
     if (!session || loading) return;
+    // A failed re-read is tried again first; the rows it would refresh are still on screen.
+    if (behind.length) return setRetries((count) => count + 1);
     const anchor = older ? history?.anchor : session.items[0]?.ref;
     const before = older?.items[0]?.ref ?? session.items[0]?.ref;
     setLoading(true);
     setFailure(false);
     try {
       const page = await loadSessionItems(session.ref, before);
-      setHistory({
-        anchor,
-        page: {
-          ...page,
-          items: [...page.items, ...(older?.items ?? [])],
-          pages: mergePageRuns(older?.pages, page.pages),
-        },
-      });
+      setHistory({ anchor, loads: [...loads, { before, page }] });
     } catch {
       setFailure(true);
     } finally {
@@ -102,7 +140,7 @@ export function Lens({
               ))}
             </dl>
           ) : null}
-          {remaining > 0 ? (
+          {remaining > 0 || failure ? (
             <>
               <Button
                 kind="quiet"

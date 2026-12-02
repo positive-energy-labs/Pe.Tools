@@ -57,12 +57,13 @@ const encodeRun = Schema.encodeSync(PageRun);
 const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
 type CardsOf = (run: RunRef) => PageRun | undefined;
+type SessionResult = Parameters<Parameters<SessionEnginePort["observeSession"]>[1]>[0];
 const noCards: CardsOf = () => undefined;
 
 /**
  * Card stamps (`PageStamp`): one epoch per host start, and a sequence that grows on every card
- * update and every snapshot this host sends. An older-messages page carries the sequence as it
- * stands; an update after it takes a higher one, so a reader keeps whichever copy is newer.
+ * update and every snapshot this host sends. A page of earlier messages carries the sequence as
+ * it stands; an update after it takes a higher one, so a reader keeps whichever copy is newer.
  */
 const PAGE_EPOCH = randomUUID();
 let pageSeq = 0;
@@ -100,7 +101,7 @@ function recentItems(
     if (fresh) pages.unshift(fresh);
     start--;
   }
-  return { items: items.slice(start, end), olderItems: start, pages, left: Math.max(budget, 0) };
+  return { items: items.slice(start, end), olderItems: start, pages };
 }
 
 /** Which runs a view shows, and which of them still run. */
@@ -133,18 +134,12 @@ export function readSessionItems(view: SessionView, before: string | null, cards
       status: 409,
       message: "The transcript changed. Reopen it to load earlier messages.",
     });
-  const { left: _, ...page } = recentItems(
-    view.items,
-    end,
-    READING_MAX_FRAME_BYTES - 1024,
-    true,
-    cardsOf,
-  );
+  const page = recentItems(view.items, end, READING_MAX_FRAME_BYTES - 1024, true, cardsOf);
   return encodeItemsPage({ ...page, pageStamp: stampNow() });
 }
 
 /**
- * An older-messages page with its runs' Page cards, read from the journal on disk. A journal that
+ * A page of earlier messages with its runs' Page cards, read from the journal on disk. A journal that
  * cannot be read answers a failure the transcript shows, never a request left waiting.
  */
 export async function readSessionPage(
@@ -162,46 +157,23 @@ export async function readSessionPage(
   return readSessionItems(view, before, sessionCards(view, cards));
 }
 
-/** What a snapshot keeps back from its items for the cards of runs older than they reach. */
-const PAGE_COVER_BYTES = 256 * 1024;
-
 /**
- * A (re)subscribe's snapshot: the newest items with their runs' cards, then the cards of older
- * runs, newest first, in what is left. When every run's cards fit, it says so (`pagesComplete`)
- * and is the reader's whole card state, rows it kept or loaded earlier included.
+ * A (re)subscribe's snapshot: the newest items with their runs' cards, under a fresh stamp that is
+ * the floor for every run's card updates after it. Cards of runs it leaves out are not its to say;
+ * a reader re-reads its earlier pages to bring them current.
  */
 function sessionSnapshot(key: string, snapshot: SessionView, byRun: ReadonlyMap<string, RunCards>) {
   const pageStamp = nextStamp();
-  const value = encodeView({ ...snapshot, items: [], pages: [], pageStamp, pagesComplete: false });
+  const value = encodeView({ ...snapshot, items: [], pages: [], pageStamp });
   const budget = READING_MAX_FRAME_BYTES - jsonBytes({ kind: "snapshot", key, value }) - 256;
-  const cardsOf = stamped(byRun, pageStamp);
-  const { left, ...recent } = recentItems(
+  const recent = recentItems(
     snapshot.items,
     snapshot.items.length,
-    budget - PAGE_COVER_BYTES,
+    budget,
     false,
-    cardsOf,
+    stamped(byRun, pageStamp),
   );
-  const sent = new Set(recent.pages.map(({ run }) => runKey(run)));
-  let room = left + PAGE_COVER_BYTES;
-  const older: PageRun[] = [];
-  let pagesComplete = true;
-  for (const [run, group] of [...byRun].reverse()) {
-    if (sent.has(run)) continue;
-    const covered = { ...group, stamp: pageStamp };
-    room -= jsonBytes(encodeRun(covered)) + 1;
-    if (room < 0) {
-      pagesComplete = false;
-      break;
-    }
-    older.unshift(covered);
-  }
-  return {
-    ...value,
-    ...recent,
-    pages: [...older, ...recent.pages].map((run) => encodeRun(run)),
-    pagesComplete,
-  };
+  return { ...value, ...recent, pages: recent.pages.map((run) => encodeRun(run)) };
 }
 const encodeLanes = Schema.encodeSync(Lanes);
 const encodeCommands = Schema.encodeSync(ComposerCommands);
@@ -257,7 +229,10 @@ export function observeEngine(
   // A run's cards join the transcript once the transcript shows that run (an inherited fork row
   // keeps its source run, so a fork shows the source's cards). The snapshot carries the cards of
   // the runs it sends; after it, a change goes out as that one run's cards, never the whole set.
-  let cards: readonly PageCard[] = [];
+  // Nothing goes out before the journal first answers, so a snapshot never says a run has no cards
+  // the journal holds; without a journal there is nothing to wait for.
+  let cards: readonly PageCard[] | undefined = pageCards ? undefined : [];
+  let waiting: SessionResult[] = [];
   let runs = new Set<string>();
   let active = new Set<string>();
   /** What each run shows as this reader last computed it, sent or not. */
@@ -266,12 +241,14 @@ export function observeEngine(
     JSON.stringify(encodeRun({ ...group, stamp: { epoch: PAGE_EPOCH, seq: 0 } }));
   const remember = (byRun: ReadonlyMap<string, RunCards>) =>
     new Map([...byRun].map(([run, group]) => [run, { run: group.run, text: shown(group) }]));
-  const sendChanges = () => {
+  const sendChanges = (current: readonly PageCard[]) => {
     if (!known) return;
-    const now = chatCards(cards, runs, active);
-    for (const run of new Set([...known.keys(), ...now.keys()])) {
-      // A run whose last card left (a reloaded journal without its row) is sent empty.
-      const group = now.get(run) ?? { run: known.get(run)!.run, cards: [], more: 0 };
+    const now = chatCards(current, runs, active);
+    // A run whose last card left (a reloaded or cleared journal) is sent empty.
+    const gone = [...known].flatMap(([run, held]): [string, RunCards][] =>
+      now.has(run) ? [] : [[run, { run: held.run, cards: [], more: 0 }]],
+    );
+    for (const [run, group] of [...now, ...gone]) {
       const text = shown(group);
       if (known.get(run)?.text === text) continue;
       known.set(run, { run: group.run, text });
@@ -285,11 +262,12 @@ export function observeEngine(
       );
     }
   };
-  const releaseCards = pageCards?.((next) => {
-    cards = next;
-    sendChanges();
-  });
-  const releaseSession = engine.observeSession(request.session, (result) => {
+  const observed = (result: SessionResult): void => {
+    if (!cards) {
+      // A snapshot, a failure or a missing session replaces all that came before it.
+      waiting = "item" in result ? [...waiting, result] : [result];
+      return;
+    }
     if ("error" in result) return publish({ key, kind: "failure", error: result.error });
     if ("missing" in result) return publish({ key, kind: "snapshot", value: null });
     if ("snapshot" in result) {
@@ -309,9 +287,16 @@ export function observeEngine(
     const run = result.item.run && runKey(result.item.run);
     if (run && !runs.has(run)) {
       runs.add(run);
-      sendChanges();
+      sendChanges(cards);
     }
+  };
+  const releaseCards = pageCards?.((next) => {
+    const answered = cards !== undefined;
+    cards = next;
+    if (answered) return sendChanges(next);
+    for (const result of waiting.splice(0)) observed(result);
   });
+  const releaseSession = engine.observeSession(request.session, observed);
   return () => {
     releaseCards?.();
     releaseSession();

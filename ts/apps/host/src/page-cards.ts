@@ -5,6 +5,7 @@ import {
   type PageCard,
   type PageOutcome,
   type PageRun,
+  type RunRef,
 } from "@pe/agent-contracts/pea-session";
 import { pagePublicationSchema, pageRefusalCodes } from "@pe/host-contracts/pe-api";
 import { z } from "zod";
@@ -121,17 +122,21 @@ export function chatCards(
   runs: ReadonlySet<string>,
   active: ReadonlySet<string>,
 ) {
-  const byRun = Map.groupBy(
-    cards.filter((card) => runs.has(runKey(card.run))),
-    (card) => runKey(card.run),
-  );
+  const byRun = new Map<string, { run: RunRef; all: PageCard[] }>();
+  for (const card of cards) {
+    const key = runKey(card.run);
+    if (!runs.has(key)) continue;
+    const group = byRun.get(key);
+    if (group) group.all.push(card);
+    else byRun.set(key, { run: card.run, all: [card] });
+  }
   return new Map(
-    [...byRun].map(([key, all]): [string, RunCards] => {
+    [...byRun].map(([key, { run, all }]): [string, RunCards] => {
       const shown = all.slice(-PAGE_CARDS_PER_RUN);
       return [
         key,
         {
-          run: all[0]!.run,
+          run,
           cards: shown.map((card) =>
             card.outcome.state === "publishing" && !active.has(key)
               ? { ...card, outcome: { state: "unconfirmed" } }

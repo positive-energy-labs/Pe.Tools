@@ -1,28 +1,11 @@
-import { pageAddress, pageKeyOf, shellBasisSchema } from "@pe/agent-contracts";
+import { pageAddress, shellBasisSchema } from "@pe/agent-contracts";
 import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
 import { useEffect, useRef, useState } from "react";
 import { nameOf } from "@pe/web-kernel/route/typed-route";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import type { PageContext } from "./route";
 import { useShellNavigation } from "#/shell/places-navigation";
-import { peClient } from "#/host/pe-client";
-
-/**
- * The host log's Page line from the person's side: this surface opened the Page, its document
- * loaded, or it refused. A courtesy record: a lost report changes nothing the person sees.
- */
-function reportSeen(
-  slug: string,
-  surface: ReturnType<typeof useSurfaceHost>["surface"],
-  stage: "opened" | "loaded" | "refused",
-  code?: string,
-) {
-  const page = pageKeyOf(slug);
-  if (!page) return;
-  peClient
-    .response("page.seen", { body: { page, surface, stage, ...(code ? { code } : {}) } })
-    .catch(() => undefined);
-}
+import { reportPageSeen as reportSeen } from "#/host/page-seen";
 
 /**
  * What a framed Page posts to the app (ADR 0062, the Page frame contract). A closed union: a later

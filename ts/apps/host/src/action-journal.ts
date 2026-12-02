@@ -1098,15 +1098,16 @@ export class ActionJournal implements ReceiptReader {
       if (live && loaded) listener(this.projected(project));
     };
     this.listeners.add(emit);
-    void this.load().then(
-      () => {
+    void this.load()
+      .catch((error) =>
+        // An unreadable journal keeps the projection it had; the journal's own readers report it.
+        console.error("Action journal projection could not read the journal", error),
+      )
+      .finally(() => {
+        // Told even when the read failed: a reader waiting on the first answer is never left so.
         loaded = true;
         emit();
-      },
-      (error) =>
-        // An unreadable journal leaves the projection empty; the journal's own readers report it.
-        console.error("Action journal projection could not read the journal", error),
-    );
+      });
     return () => {
       live = false;
       this.listeners.delete(emit);
@@ -2703,7 +2704,10 @@ export class ActionJournal implements ReceiptReader {
     if (read.kind === "unavailable" && !(read.error instanceof StateRejected)) throw read.error;
     if (this.header || (read.kind === "unavailable" && !this.discarded))
       this.discarded = new Date(this.now()).toISOString();
+    // A journal that is gone takes its rows with it: readers hear so, as they hear any change.
+    const held = this.rows.size > 0;
     this.clearProjection();
+    if (held) this.notify();
   }
 
   private clearProjection(): void {
