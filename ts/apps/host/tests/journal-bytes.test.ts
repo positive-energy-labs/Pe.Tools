@@ -1,5 +1,5 @@
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
-import { command } from "@pe/host-internal/command-executor";
+import { command, type CommandExecutor } from "@pe/host-internal/command-executor";
 import { markDispatched } from "../src/action-dispatch.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { freezeScript, scriptMemberFacts } from "../src/operation-script.ts";
@@ -141,7 +141,7 @@ const diagnostics = Array.from({ length: 60 }, (_, i) => ({
   message: "x".repeat(150),
 }));
 
-async function open(dir: string) {
+async function open(dir: string, executor?: CommandExecutor) {
   const host = Scope.makeUnsafe();
   const journal = Context.get(
     await settle(Layer.buildWithScope(ActionJournalService.live(null, stateFixture(dir)), host)),
@@ -151,6 +151,7 @@ async function open(dir: string) {
     // A member reads back as the sha it was admitted with: the Pod did not change.
     probe: async (dependency) => ("expected" in dependency ? dependency.expected : null),
     resolve: () =>
+      executor ??
       command(
         {
           says: "Script",
@@ -198,6 +199,71 @@ const run = async (
   );
   return journal.wait(id);
 };
+
+test("completion cannot attach an old result to a replacement intent", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pe-completion-swap-"));
+  const path = join(dir, "partition-operations.json");
+  const replacement = join(dir, "replacement.json");
+  let replacementBytes = "";
+  const executor = command(
+    {
+      says: "Swap fixture",
+      needs: "nothing",
+      effect: "command",
+      dirties: [],
+      input: z.object({ marker: z.string() }),
+    },
+    z.unknown(),
+    {
+      bind: async () => ({ effects: [] }),
+      run: ({ admission }) =>
+        Effect.promise(async () => {
+          const original = await readFile(path, "utf8");
+          const action = original
+            .split("\n")
+            .filter(Boolean)
+            .map((line) => JSON.parse(line))
+            .find((row) => row.receipt?.body.kind === "action").receipt;
+          replacementBytes = original
+            .replaceAll(action.join.actionId, crypto.randomUUID())
+            .replaceAll('"old"', '"new"');
+          expect(Buffer.byteLength(replacementBytes)).toBe(Buffer.byteLength(original));
+          await writeFile(replacement, replacementBytes);
+          const { atime, mtime } = await stat(path);
+          await utimes(replacement, atime, mtime);
+          crash.beforeOpen = { path, replacement };
+          return admission.input.marker;
+        }),
+    },
+  );
+  const { journal, close } = await open(dir, executor);
+  const warn = vi.spyOn(console, "warn");
+  try {
+    const outcome = await run(journal, "completion-swap", { marker: "old" });
+    const reopened = await open(dir, executor);
+    try {
+      expect(await reopened.journal.list(undefined, "completion-swap")).toEqual([
+        expect.objectContaining({ input: { marker: "new" } }),
+      ]);
+      expect(await readFile(path, "utf8")).toBe(replacementBytes);
+      expect(outcome).toMatchObject({
+        state: "succeeded",
+        input: { marker: "old" },
+        result: "old",
+      });
+      expect(warn.mock.calls.filter(([entry]) => entry === "journal-swap-intent-mismatch")).toEqual(
+        [["journal-swap-intent-mismatch"]],
+      );
+    } finally {
+      await reopened.close();
+    }
+  } finally {
+    warn.mockRestore();
+    crash.beforeOpen = undefined;
+    await close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test.each(["torn", "complete"] as const)(
   "D3: a %s append that throws cannot change the prefix replayed after another commit",

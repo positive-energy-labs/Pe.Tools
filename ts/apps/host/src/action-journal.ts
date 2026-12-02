@@ -165,8 +165,13 @@ const swapBundles = (value: unknown, swap: (bundle: Record<string, unknown>) => 
           ]),
         )
       : value;
-const bundleHash = (bundle: unknown) =>
-  createHash("sha256").update(canonicalRouteInput(bundle)).digest("hex");
+const canonicalHash = (value: unknown) =>
+  createHash("sha256").update(canonicalRouteInput(value)).digest("hex");
+const actionIntentHash = ({
+  key,
+  target,
+  input,
+}: Pick<ActionReceipt, "key" | "target" | "input">) => canonicalHash({ key, target, input });
 /** Compaction runs once the file holds twice what its last compaction wrote, and at least this. */
 const COMPACT_BYTES = 1 << 20;
 import { dirname, join, relative, win32 } from "node:path";
@@ -1113,7 +1118,10 @@ export class ActionJournal implements ReceiptReader {
     if (!this.rows.has(id)) await this.load();
     const attempt = this.owners && FiberMap.getUnsafe(this.owners.attempts.map, id);
     const exit = attempt?._tag === "Some" ? await joined(attempt.value) : undefined;
-    if (exit && Exit.isFailure(exit)) throw Cause.squash(exit.cause);
+    if (exit) {
+      if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
+      return actionReceiptSchema.parse(exit.value);
+    }
     const row = this.rows.get(id);
     if (!row) throw Error(`Action '${id}' has no admitted receipt`);
     return structuredClone(row);
@@ -1163,11 +1171,11 @@ export class ActionJournal implements ReceiptReader {
   private seal(id: string, value: unknown) {
     return swapBundles(value, (bundle) => {
       if (!Array.isArray(bundle.files)) return bundle;
-      const sha256 = bundleHash(bundle);
+      const sha256 = canonicalHash(bundle);
       const file = outputKind.in(this.storage, id, "bundles", `${sha256}.json`);
       // Written before any line names it: a crash leaves bytes no line names, never the reverse.
       updateState(file, (current) =>
-        isRecord(current) && Array.isArray(current.files) && bundleHash(current) === sha256
+        isRecord(current) && Array.isArray(current.files) && canonicalHash(current) === sha256
           ? current
           : bundle,
       );
@@ -1188,7 +1196,9 @@ export class ActionJournal implements ReceiptReader {
         outputKind.in(this.storage, id, "bundles", `${bundle.sha256}.json`),
       );
       // Missing or altered bytes keep the bare hash, so the script's own decode refuses it loudly.
-      return read.kind === "ok" && bundleHash(read.value) === bundle.sha256 ? read.value : bundle;
+      return read.kind === "ok" && canonicalHash(read.value) === bundle.sha256
+        ? read.value
+        : bundle;
     });
   }
   private line(receipt: Receipt) {
@@ -2113,6 +2123,8 @@ export class ActionJournal implements ReceiptReader {
       });
       // Rule 2g: settle inside the Exit, so every exit (interruption included) commits once.
       const identity = ownerIdentity(row, crossing.parent);
+      const requestId = row.id;
+      const intentHash = actionIntentHash(row);
       const readOwner = this.environment?.readOwnership?.open(identity);
       if (readOwner) this.readOwners.set(row.id, readOwner);
       const settleExit = async (exit: Exit.Exit<unknown, unknown>) => {
@@ -2146,6 +2158,11 @@ export class ActionJournal implements ReceiptReader {
               : {}),
             steps: interruptedSteps(finished.steps),
           });
+          const retained = this.rows.get(requestId);
+          if (retained?.id !== requestId || actionIntentHash(retained) !== intentHash) {
+            console.warn("journal-swap-intent-mismatch");
+            return next;
+          }
           try {
             await this.commit([next]);
           } catch (error) {
@@ -2160,8 +2177,9 @@ export class ActionJournal implements ReceiptReader {
             this.notify();
             throw error;
           }
+          const committed = structuredClone(this.rows.get(requestId)!);
           this.notify();
-          return structuredClone(next);
+          return committed;
         }, "owned").finally(() => {
           this.activeCallers.delete(row.id);
           this.readOwners.delete(row.id);
