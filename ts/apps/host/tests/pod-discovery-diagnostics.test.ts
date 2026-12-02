@@ -95,15 +95,14 @@ test("a slow child listing records the child deadline at list-children", async (
     return readdir(...args);
   });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-  const refused = expect(
-    listPackages({ podsRoots: root, packageId: "probe" }),
-  ).rejects.toMatchObject({
-    code: "pod.discovery.exceeded",
-  });
+  const listed = listPackages({ podsRoots: root, packageId: "probe" });
   try {
     await entered.promise;
     await vi.advanceTimersByTimeAsync(packagePodWorkTimeoutMs);
-    await refused;
+    // The known-good admission stays listed; the marker only schedules a retry.
+    expect((await listed).packages).toEqual([
+      expect.objectContaining({ id: "probe", rereadFailure: expect.any(String) }),
+    ]);
     expect(diagnostics(lines, "deadline")).toEqual([
       {
         deadline: "child",
@@ -123,9 +122,7 @@ test("a slow child listing records the child deadline at list-children", async (
         elapsedMs: packagePodWorkTimeoutMs,
       },
     ]);
-    expect(diagnostics(lines, "refusal")).toContainEqual(
-      expect.objectContaining({ reason: "pod-unavailable" }),
-    );
+    expect(diagnostics(lines, "refusal")).toEqual([]);
   } finally {
     release.resolve();
   }
@@ -155,13 +152,14 @@ test("a slow capture byte read records the child deadline at read-member", async
     return file;
   });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const refused = expect(capturePackage("probe", root)).rejects.toMatchObject({
-    code: "pod.discovery.exceeded",
-  });
+  const captured = capturePackage("probe", root);
   try {
     await entered.promise;
     await vi.advanceTimersByTimeAsync(packagePodWorkTimeoutMs);
-    await refused;
+    // A timed-out re-read serves the last good bytes, not the half-read new ones.
+    expect(
+      (await captured).memberBundle.files.find((file) => file.path === "Run.csx")?.bytesBase64,
+    ).toBe(Buffer.from("fixture member").toString("base64"));
     expect(diagnostics(lines, "deadline")).toEqual([
       {
         deadline: "child",
@@ -191,8 +189,10 @@ test.each([
     if (args[0] === member) throw Object.assign(Error("private error text"), { code });
     return open(...args);
   });
-  await expect(capturePackage("probe", root)).rejects.toMatchObject({
-    code: "pod.discovery.exceeded",
+  // A transient errno keeps the known-good admission usable.
+  await expect(capturePackage("probe", root)).resolves.toMatchObject({
+    id: "probe",
+    rereadFailure: expect.any(String),
   });
   expect(diagnostics(lines, "failure")).toEqual([
     {

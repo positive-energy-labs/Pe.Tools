@@ -121,7 +121,7 @@ import {
   productPagesRoots,
   type PageDescriptor,
 } from "./page-libraries.ts";
-import { PackageDiscoveryExceeded, requirePackageAvailable } from "./pod-capture.ts";
+import { PackageDiscoveryExceeded } from "./pod-capture.ts";
 import { userRoot } from "@pe/host-contracts/product-paths";
 import {
   graphRouteIds,
@@ -1139,14 +1139,13 @@ export function createContributionContent(options: {
     const roots = productPodsRoots(pointer);
     const project = projectPodsRoot(pointer);
     const listing = await (options.packages ?? listPackages)({ podsRoots: roots });
-    const healthy = listing.packages.filter((pod) => !pod.discoveryFailure);
     const projectIds = project
-      ? healthy
+      ? listing.packages
           .filter((pod) => resolve(dirname(pod.directory)) === resolve(project))
           .map((pod) => pod.id)
       : [];
     return {
-      pods: await activePackages(healthy, roots, projectIds, lifecycle),
+      pods: await activePackages(listing.packages, roots, projectIds, lifecycle),
       errors: packageReadProblems(listing),
     };
   };
@@ -1244,7 +1243,7 @@ export function createContributionContent(options: {
       try {
         if (!userHome) throw new ContentHomeUnavailable();
         const packagedSkills = pods.flatMap((pod) =>
-          pod.discoveryFailure || pod.diagnostics.some((d) => d.severity === "error")
+          pod.diagnostics.some((d) => d.severity === "error")
             ? []
             : pod.contributions
                 .filter((c) => c.kind === "skill")
@@ -1276,7 +1275,6 @@ export function createContributionContent(options: {
     // Kept only if this is the rebuild that lands; a member read meanwhile reads its Pod again.
     const members: [string, StoredMember][] = [];
     for (const pod of pods) {
-      if (pod.discoveryFailure) continue;
       if (pod.diagnostics.some((d) => d.severity === "error")) continue;
       const frozen = pod.contributions.some((c) => c.kind === "script")
         ? await capturePackage(pod)
@@ -1360,7 +1358,6 @@ export function createContributionContent(options: {
         const listing = await (options.packages ?? listPackages)({ packageId: ref.packageId });
         const [pod, ...duplicates] = listing.packages.filter((pod) => pod.id === ref.packageId);
         if (!pod || duplicates.length) return undefined;
-        requirePackageAvailable(pod);
         if (
           pod.diagnostics.some((issue) => issue.severity === "error") ||
           !(await activePackages([pod], undefined, [], lifecycle)).length
@@ -1419,9 +1416,6 @@ const pageStatus = (podErrors: string[], pageErrors: string[]) =>
 function packageReadProblems(listing: PackageListing): string[] {
   return [
     ...listing.unreadable.map(({ folder, message }) => `${folder}: ${message}`),
-    ...listing.packages.flatMap((pod) =>
-      pod.discoveryFailure ? [`${pod.folder}: ${pod.discoveryFailure}`] : [],
-    ),
     ...(listing.unknownHomes ?? [])
       .filter((home) => !listing.unreadable.some(({ folder }) => folder === home))
       .map((home) => `${home}: Pod discovery unavailable`),

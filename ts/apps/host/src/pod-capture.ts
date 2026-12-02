@@ -144,7 +144,7 @@ const censuses = new Map<
   string,
   Map<
     string,
-    Pick<AdmittedPackage, "id" | "folder" | "directory" | "discoveryFailure"> & {
+    Pick<AdmittedPackage, "id" | "folder" | "directory" | "rereadFailure"> & {
       home: string;
       generation?: number;
     }
@@ -155,7 +155,7 @@ export function rememberPackageCensus(roots: PodsRoots, listing: PackageListing)
     rootsKey(roots),
     new Map(
       listing.packages
-        .map(({ id, folder, directory, discoveryFailure }) => {
+        .map(({ id, folder, directory, rereadFailure }) => {
           const home = dirname(resolve(directory));
           return [
             id,
@@ -163,7 +163,7 @@ export function rememberPackageCensus(roots: PodsRoots, listing: PackageListing)
               id,
               folder,
               directory,
-              discoveryFailure,
+              rereadFailure,
               home,
               generation: completedCensuses.get(rootsKey(home))?.homeGeneration,
             },
@@ -190,21 +190,6 @@ export class PackageDiscoveryExceeded extends Error {
   }
 }
 
-/** One availability boundary for indexed captures, admitted bytes, Pages and by-key reads. */
-export function requirePackageAvailable(
-  pod: Pick<AdmittedPackage, "directory" | "discoveryFailure">,
-) {
-  if (pod.discoveryFailure) {
-    logPodDiagnostic("refusal", {
-      root: dirname(pod.directory),
-      child: basename(pod.directory),
-      request: "requirePackageAvailable",
-      reason: "pod-unavailable",
-    });
-    throw new PackageDiscoveryExceeded(pod.directory, pod.discoveryFailure);
-  }
-}
-
 export function requireKnownPackageIdentity(listing: PackageListing) {
   if (listing.unknownHomes?.length) {
     logPodRefusal("requireKnownPackageIdentity", "identity-unavailable", listing.unknownHomes);
@@ -227,7 +212,6 @@ export function requireIndexedPackageAvailable(
       "Home generation changed; refresh the identity view",
     );
   }
-  if (pod) requirePackageAvailable(pod);
 }
 
 type DiscoveryScan = {
@@ -314,14 +298,9 @@ function homeListing(root: string, unavailable?: string): PackageListing {
     listing = completedCensuses.get(key)?.listing;
   const failure = unavailable ?? homeControls.get(key)?.failure;
   if (!failure) return listing ?? { packages: [], unreadable: [] };
+  // A slow home keeps serving its last good admissions; only the marker drives the retry.
   return {
-    packages:
-      listing?.packages.map((pod) => ({
-        ...pod,
-        discoveryFailure: failure,
-        diagnostics: [...pod.diagnostics, problem("PodHomeUnavailable", "pod.json", failure)],
-        contributions: [],
-      })) ?? [],
+    packages: listing?.packages.map((pod) => ({ ...pod, rereadFailure: failure })) ?? [],
     unreadable: [{ folder: root, message: failure }],
   };
 }
@@ -367,7 +346,7 @@ export async function discoverPackageHomes(
     const unavailable = (reason: string) => {
       const latest = homeControls.get(key);
       // A pending peer is not recovery. Only a newer published witness defeats this
-      // refusal; otherwise continuous arrivals could hide a permanently stalled home.
+      // marker; otherwise continuous arrivals could hide a permanently stalled home.
       if (
         homeEpoch === epoch &&
         latest &&
@@ -417,22 +396,16 @@ export async function discoverPackageHomes(
     }
   });
   void Promise.all(pending).catch(() => {}); // Peer work remains alive, including through shutdown.
-  let completed = await Promise.all(
-    selected.length ? selected.map((index) => pending[index]) : pending,
-  );
+  await Promise.all(selected.length ? selected.map((index) => pending[index]) : pending);
   let satisfied = packageId !== undefined && censuses.get(view)?.has(packageId);
   if (selected.length && !satisfied) {
-    completed = await Promise.all(pending); // A refreshed miss searches the other homes too.
+    await Promise.all(pending); // A refreshed miss searches the other homes too.
     satisfied = packageId !== undefined && censuses.get(view)?.has(packageId);
   }
   if (homeEpoch !== epoch) {
     logPodRefusal("discoverPackageHomes", "discovery-stopped", roots);
     throw new PackageDiscoveryExceeded(roots, "Discovery stopped");
   }
-  const failed = completed
-    .flatMap((result) => result.packages)
-    .find((pod) => packageId !== undefined && pod.id === packageId && pod.discoveryFailure);
-  if (failed) requirePackageAvailable(failed); // A newer global recovery does not turn this failed read into success.
   const results = homes.map((root) => homeListing(root));
   const listing: PackageListing = {
     packages: results.flatMap((result) => result.packages),
@@ -497,9 +470,9 @@ function retainUnobserved(
   };
 }
 
-/** Superseded reads never publish old bytes, but an unrelated Pod cannot erase their refusal.
+/** Superseded reads never publish their bytes, but an unrelated Pod cannot erase their retry marker.
  * A newer observation of the same Pod wins, including a successful recovery. */
-function recordUnavailable(
+function recordRereadFailure(
   roots: PodsRoots,
   key: string,
   listing: PackageListing,
@@ -508,9 +481,7 @@ function recordUnavailable(
   const previous = completedCensuses.get(key);
   if (!previous || !observations) return;
   const failures = new Map(
-    listing.packages
-      .filter((pod) => pod.discoveryFailure)
-      .map((pod) => [resolve(pod.directory), pod]),
+    listing.packages.filter((pod) => pod.rereadFailure).map((pod) => [resolve(pod.directory), pod]),
   );
   if (!failures.size) return;
   let changed = false;
@@ -527,7 +498,7 @@ function recordUnavailable(
       return pod;
     changed = true;
     versions.set(directory, version);
-    return { ...pod, discoveryFailure: failed.discoveryFailure };
+    return { ...pod, rereadFailure: failed.rereadFailure };
   });
   if (!changed) return;
   const marked = { ...previous.listing, packages };
@@ -610,7 +581,7 @@ export async function discoverPackages(
       cached &&
       signaturesEqual(cached.signature, signature) &&
       !cached.listing.packages.some(
-        (pod) => pod.discoveryFailure && (packageId === undefined || pod.id === packageId),
+        (pod) => pod.rereadFailure && (packageId === undefined || pod.id === packageId),
       )
     ) {
       if ((!home || home.current()) && observations)
@@ -678,13 +649,13 @@ export async function discoverPackages(
           stop.signal.throwIfAborted();
           if (current.observations) {
             const before = new Map(
-              cached?.listing.packages.map((pod) => [resolve(pod.directory), pod.discoveryFailure]),
+              cached?.listing.packages.map((pod) => [resolve(pod.directory), pod.rereadFailure]),
             );
             for (const pod of listing.packages) {
               const directory = resolve(pod.directory);
               if (
-                pod.discoveryFailure &&
-                pod.discoveryFailure !== before.get(directory) &&
+                pod.rereadFailure &&
+                pod.rereadFailure !== before.get(directory) &&
                 !current.observations.has(directory)
               )
                 current.observations.set(directory, version);
@@ -715,7 +686,7 @@ export async function discoverPackages(
           }
           // A superseded capture can still report a valid Pod failure, but a root observation
           // that was already obsolete when selected cannot overwrite newer home knowledge.
-          if (current.authorized) recordUnavailable(roots, key, listing, current.observations);
+          if (current.authorized) recordRereadFailure(roots, key, listing, current.observations);
           return published;
         },
         (error) => {
@@ -797,6 +768,5 @@ export async function captureIndexedPackage(
       "Home generation changed before capture returned",
     );
   }
-  requirePackageAvailable(selected);
   return selected;
 }

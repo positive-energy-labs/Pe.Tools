@@ -489,7 +489,7 @@ test.each([
         return {
           packages: listing.packages.flatMap((pod) => {
             if (pod.id !== "recovering") return [pod];
-            return failure === "failed Pod" ? [{ ...pod, discoveryFailure: reason }] : [];
+            return failure === "failed Pod" ? [{ ...pod, rereadFailure: reason }] : [];
           }),
           unreadable:
             failure === "unreadable folder" ? [{ folder: "recovering", message: reason }] : [],
@@ -502,7 +502,10 @@ test.each([
     });
     try {
       await owner.lifecycle.ready;
+      // A failed re-read of an admitted Pod keeps its last good Page and reports nothing.
+      const kept = failure === "failed Pod";
       const expectPages = async (recover: boolean) => {
+        recover ||= kept;
         const result = await owner.pages(pointer);
         expect(result.rows.map(({ key }) => key)).toEqual(
           recover
@@ -518,7 +521,8 @@ test.each([
       await expectPages(false);
       failed = false;
       await owner.lifecycle.refresh();
-      if (!pointer) {
+      // Clearing only the retry marker changes no admitted bytes, so nothing rebuilds.
+      if (!pointer && !kept) {
         const pending = await owner.pages();
         const status = { state: "unknown", reason: "Checking Pages again." };
         expect(pending.status).toEqual(status);

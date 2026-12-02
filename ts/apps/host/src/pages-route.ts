@@ -73,11 +73,7 @@ import {
   type AdmittedPackage,
   type PodsRoots,
 } from "./packages.ts";
-import {
-  PackageDiscoveryExceeded,
-  packageDiscoveryTimeoutMs,
-  requirePackageAvailable,
-} from "./pod-capture.ts";
+import { PackageDiscoveryExceeded, packageDiscoveryTimeoutMs } from "./pod-capture.ts";
 import { activePackages, projectPodIds } from "./package-lifecycle.ts";
 import {
   pageDescriptors,
@@ -633,7 +629,6 @@ export function createPagesHandler(
     const discover = async () => {
       const listing = await listPackages({ podsRoots: pods, packageId: id });
       if (expired || requestWait?.expired) return [];
-      for (const pod of listing.packages) if (pod.id === id) requirePackageAvailable(pod);
       return activePackages(
         listing.packages.filter((pod) => id === undefined || pod.id === id),
         pods,
