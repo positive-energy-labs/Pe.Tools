@@ -2,9 +2,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { join, normalize } from "node:path";
 import {
+  Cause,
   Clock,
   DateTime,
   Deferred,
+  Duration,
   Effect,
   Exit,
   Fiber,
@@ -17,6 +19,7 @@ import {
   Stream,
 } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { RpcClientError } from "effect/rpc";
 import { canonicalRouteInput } from "@pe/agent-contracts";
 import {
   SessionRef,
@@ -102,6 +105,26 @@ const maxStagedAssets = 1024;
 
 class ModelCatalogEnded extends Schema.TaggedError<ModelCatalogEnded>()("ModelCatalogEnded", {}) {}
 class ReloadProjection extends Schema.TaggedError<ReloadProjection>()("ReloadProjection", {}) {}
+const retrySendWatch = (error: unknown) => {
+  if (error instanceof ReloadProjection || Cause.isTimeoutError(error)) return true;
+  if (!(error instanceof RpcClientError.RpcClientError)) return false;
+  const { reason } = error;
+  switch (reason._tag) {
+    case "SocketOpenError":
+    case "SocketReadError":
+    case "SocketWriteError":
+      return true;
+    case "SocketCloseError":
+      return [1001, 1005, 1006, 1011, 1012, 1013, 1014].includes(reason.code);
+    default:
+      return false;
+  }
+};
+const sendWatchBackoff = Schedule.exponential("750 millis").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.seconds(30))),
+  ),
+);
 class RosterUnavailable extends Schema.TaggedError<RosterUnavailable>()("RosterUnavailable", {
   reason: Schema.Literals(["read", "ended"]),
 }) {}
@@ -490,11 +513,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     Effect.forkScoped,
   );
 
+  const readProjection = (threadId: SessionRef) =>
+    rpc["orchestration.getThreadProjection"]({ threadId }).pipe(Effect.timeout("10 seconds"));
   const projection = (threadId: SessionRef) =>
-    rpc["orchestration.getThreadProjection"]({ threadId }).pipe(
-      Effect.timeout("10 seconds"),
-      Effect.mapError(readFailure),
-    );
+    readProjection(threadId).pipe(Effect.mapError(readFailure));
   const view = (ref: SessionRef) =>
     projection(ref).pipe(Effect.map((state) => new ThreadView(state, diagnostics)));
   const chatActs = new Set<SessionRef>();
@@ -1185,21 +1207,32 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     session: SessionRef,
     messageId: string,
     original?: SendWatch,
+    launching = false,
   ) {
     if (watchingSends.has(messageId)) return;
     watchingSends.add(messageId);
     const order = original?.order ?? ++sendOrder;
+    let awaitingLaunch = launching;
     const watch = Effect.fn("T3Engine.watchSend")(function* () {
       let projection: ThreadView | undefined;
       let observed = original;
       const outcome = yield* rpc["orchestration.subscribeThread"]({ threadId: session }).pipe(
+        // First delivery can subscribe before launch creates the thread.
+        Stream.mapError((error) =>
+          awaitingLaunch && readFailure(error).refusal === "missing"
+            ? new ReloadProjection()
+            : error,
+        ),
         Stream.mapEffect(
           Effect.fn("T3Engine.sendFrame")(function* (frame) {
-            if (frame.kind === "snapshot")
+            if (frame.kind === "snapshot") {
+              awaitingLaunch = false;
               projection = new ThreadView(frame.projection, diagnostics);
+            }
             if (frame.kind === "event" && projection) {
               const change = yield* projection.apply(frame.event);
-              if (change === "refetch") projection = yield* view(session);
+              if (change === "refetch")
+                projection = new ThreadView(yield* readProjection(session), diagnostics);
             }
             const run =
               projection &&
@@ -1264,9 +1297,25 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       lanesChanged();
     });
     return yield* watch().pipe(
-      // Launch may create the chat after the watcher first subscribes.
-      Effect.retry({ schedule: Schedule.spaced("750 millis") }),
+      Effect.retry({ schedule: sendWatchBackoff, while: retrySendWatch }),
       Effect.timeout("12 hours"),
+      Effect.tapCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) => {
+          const error = Cause.findErrorOption(cause);
+          const failure = error._tag === "Some" ? error.value : undefined;
+          return diagnostics.event("send-watch-abandoned", {
+            sessionId: session,
+            messageId,
+            cause:
+              failure instanceof RpcClientError.RpcClientError
+                ? failure.reason._tag
+                : Cause.isTimeoutError(failure)
+                  ? "timeout"
+                  : (failure?._tag ?? "unknown"),
+          });
+        },
+      ),
       Effect.ignore,
       Effect.ensuring(Effect.sync(() => watchingSends.delete(messageId))),
       Effect.interruptible,
@@ -1500,7 +1549,12 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         }
         // Follow the message ID before issuing the command. The stream can
         // reveal an accepted run while its command reply is still in flight.
-        const watcher = yield* watchSend(session, messageId, { entry, life, model, order });
+        const watcher = yield* watchSend(
+          session,
+          messageId,
+          { entry, life, model, order },
+          !current,
+        );
         const stopWatching = watcher ? Fiber.interrupt(watcher) : Effect.void;
         const abandon = stopWatching.pipe(Effect.andThen(clear));
         const final = yield* stillReady.pipe(Effect.tapError(() => abandon));
