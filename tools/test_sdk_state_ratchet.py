@@ -69,6 +69,34 @@ class RatchetTests(unittest.TestCase):
         for name, rx in ratchet.CATEGORIES.items():
             self.assertIsNone(rx.search(line), f"{name} false-positive on product receipt")
 
+    def test_patterns_hit_blind_spot_shapes(self):
+        cases = {
+            "service-files": [
+                "readFileSync(hostContextTokenPath(runtimeRoot(), name), \"utf8\")",
+                "$row = Get-Content $pair.serviceFile | ConvertFrom-Json",
+                "using var json = JsonDocument.Parse(File.ReadAllText(ServiceFile));",
+            ],
+            "update-receipts": [
+                r"'^[a-f0-9-]+[.\d-]*\.(?:started)\.json(?:\.(?:timings\.json|legs\.jsonl))?$'",
+                "read(`${serviceFile}.${successor.pid}.unpack.json`, importMarker)",
+                '"{Product}.{version}.installer.json"',
+            ],
+            "receipt-roots": [
+                "Copy-Evidence (Join-Path $sdkRoot 'sessions\\services') 'sdk\\sessions\\services'",
+            ],
+            "vendored-client-calls": [
+                "const own = await readServiceFile(appBase, name);",
+                "if (!PeServiceDiscovery.TryDiscover(root, out var found)) return null;",
+            ],
+        }
+        for category, lines in cases.items():
+            for line in lines:
+                self.assertTrue(ratchet.CATEGORIES[category].search(line), f"{category} missed: {line}")
+
+    def test_service_pattern_ignores_dict_keys(self):
+        self.assertIsNone(ratchet.CATEGORIES["service-files"].search(
+            'prior_host = state["serviceBefore"] or {}'))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -37,16 +37,28 @@ SCAN_ROOTS = ("ts", "dotnet", "tools", "scripts", "build", "eng")
 VENDOR_RE = re.compile(r"(^|/)[Vv]endor/")
 
 CATEGORIES = {
-    # state/service dir reads and host-source-* service file globs
-    "service-files": re.compile(r"host-source-|state.{0,14}?service", re.I),
-    # update receipt tree and its sidecars (legs, timings, msi log)
+    # state/service dir reads, host-source-* globs, the .context credential
+    # path helper, pair-file service reads, and the tray's direct parse.
+    # The terminator after `service` keeps dict keys like state["serviceBefore"] out.
+    "service-files": re.compile(
+        r"host-source-|state.{0,14}?service(?=[/\\'\",\])\s]|$)"
+        r"|hostContextTokenPath|pair\.serviceFile|ReadAllText\(ServiceFile\)", re.I),
+    # update receipt tree and its sidecars (legs, timings, msi log), the SDK
+    # installer receipt, and update-timing witness markers beside the service
+    # file. `\\?` because PowerShell regexes write timings\.json escaped.
     "update-receipts": re.compile(
-        r"receipts[/\\]_update|timings\.json|\.legs\.jsonl|started\.json|\.msi\.log", re.I),
+        r"receipts[/\\]_update|timings\\?\.json|legs\\?\.jsonl|started\\?\.json|msi\\?\.log"
+        r"|\.installer\.json|\.(unpack|renderer|revit)\.json", re.I),
     # session descriptor / private session-registry roots
     "session-descriptor": re.compile(
         r"PE_REVIT_SESSION_DESCRIPTOR|BridgeSessionDescriptor|PE_SESSION_FILES_ROOT|PE_SESSION_REGISTRY_ROOT"),
-    # SDK receipt roots on disk (op/session receipts, registry rows)
-    "receipt-roots": re.compile(r"Pe\.Revit\.Sdk[/\\]sessions|sessions[/\\]receipts|ReceiptDirectories\(\)"),
+    # SDK receipt/session roots on disk (receipts, update plans, services)
+    "receipt-roots": re.compile(
+        r"Pe\.Revit\.Sdk[/\\]sessions|sessions[/\\](receipts|updates|services)|ReceiptDirectories\(\)"),
+    # reads that go through the hand-copied vendored client instead of a
+    # literal path (K7 deletes the copy; new call sites are growth too)
+    "vendored-client-calls": re.compile(
+        r"readServiceFile\(|discoverService\(|discoverServiceSync\(|sweepDeadServiceFiles\(|TryDiscover\("),
 }
 
 
