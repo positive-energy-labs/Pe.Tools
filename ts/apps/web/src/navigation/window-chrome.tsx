@@ -1,4 +1,5 @@
 import {
+  browserAddress,
   historyOf,
   traverseAddress,
   useAddressVisit,
@@ -78,7 +79,7 @@ export function TrayChrome() {
         kind="quiet"
         icon={ExternalLink}
         label="Open in window"
-        onPress={() => void host.openFullWindow(window.location.href)}
+        onPress={() => void host.openFullWindow(browserAddress().href)}
       >
         Open in window
       </Button>
@@ -196,7 +197,7 @@ export function useWindowChrome(surface: RefObject<HTMLElement | null>) {
     if (!queue) return;
     queue.setConsumer(({ targetURL }) => {
       if (!targetURL) return;
-      const admitted = admittedDestination(targetURL, window.location.origin);
+      const admitted = admittedDestination(targetURL, browserAddress().origin);
       setLaunchRefusal(admitted ? null : "The launch destination is not a same-origin app URL.");
       if (admitted) go(admitted, captureVisit(historyOf(router)));
     });

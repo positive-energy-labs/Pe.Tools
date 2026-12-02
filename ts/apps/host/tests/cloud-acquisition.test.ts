@@ -176,6 +176,7 @@ test("recorded SDK envelopes: only the downloaded local work file crosses the ac
       refresh: async () => update,
       apply: async () => update,
       automaticPending: () => false,
+      timings: async () => null,
       observe: () => () => {},
       stopping: () => {},
       announce: () => {},

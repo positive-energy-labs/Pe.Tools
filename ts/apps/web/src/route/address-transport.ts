@@ -1,4 +1,5 @@
 import { serializeRouteQuery } from "@pe/agent-contracts";
+import { reloadSystemAddress } from "@pe/web-kernel/shell/browser-address";
 import {
   defaultParseSearch,
   defaultStringifySearch,
@@ -21,6 +22,10 @@ export {
 
 type AnyRouter = ReturnType<typeof useRouter>;
 
+export { browserAddress, reloadSystemAddress } from "@pe/web-kernel/shell/browser-address";
+export const openSeparateWindow = (href: string, ...features: [features?: string]) =>
+  window.open(href, "_blank", ...features);
+
 export const historyOf = (router: AnyRouter): AddressHistory => router.history;
 export function traverseAddress(router: AnyRouter, direction: "back" | "forward") {
   captureVisit(historyOf(router));
@@ -41,7 +46,7 @@ export function replaceStartupAddress(href: string | URL, history?: AddressHisto
 
 export const followExternalAddress = (visit: Visit, href: string) =>
   visit(() => window.location.assign(href));
-export const reloadAddress = (visit: Visit) => visit(() => window.location.reload());
+export const reloadAddress = (visit: Visit) => visit(reloadSystemAddress);
 
 export type AddressOptions = Omit<NavigateOptions, "reloadDocument">;
 
@@ -110,6 +115,12 @@ function commit(
     replace,
     ignoreBlocker,
   } as never);
+}
+/** Commit an address `addressHref` wrote, byte for byte: a prose link opens what it shows. */
+export function commitHref(visit: Visit, router: AnyRouter, href: string) {
+  return requestAddress(historyOf(router), visit, () =>
+    router.commitLocation({ href, publicHref: href, state: {} } as never),
+  );
 }
 /** The href `commitAddress` hands history for these bytes. */
 export function addressHref(pathname: string, query: URLSearchParams, hash = "") {

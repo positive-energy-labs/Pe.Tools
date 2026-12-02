@@ -1,6 +1,5 @@
-import { execFile } from "node:child_process";
+import { execHostFile } from "@pe/host-internal/host-child";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { basename, dirname } from "node:path";
 import { generatedKind, writeGenerated } from "@pe/host-contracts/kinds";
 import {
@@ -40,7 +39,7 @@ export async function prepareDevRouteProjection(): Promise<RouteStartupProjectio
   let current = !!receipt;
   if (!receipt) {
     const sourceHash = routeStartupSourceHash(root);
-    const { stdout } = await promisify(execFile)(
+    const { stdout } = await execHostFile(
       process.execPath,
       [fileURLToPath(new URL("../../web/scripts/route-graphs.ts", import.meta.url)), "--runtime"],
       { maxBuffer: 16 * 1024 * 1024 },

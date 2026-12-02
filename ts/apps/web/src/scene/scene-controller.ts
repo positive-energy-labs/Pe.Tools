@@ -1,3 +1,4 @@
+import { browserAddress } from "#/route/address-transport";
 import { sceneMemory, type SceneMemoryLease } from "./scene-memory";
 import type { PaintOf, SceneMeshes } from "@pe/web-kernel/scene/types";
 import type { SceneRenderer } from "./renderer";
@@ -13,7 +14,7 @@ export type SceneSnapshot =
   | { state: "failed"; display: Display | null; target: ScenePlan; error: string };
 const EMPTY: SceneSnapshot = { state: "empty", display: null };
 const mark = (phase: string, instances: number) => {
-  if (typeof location !== "undefined" && new URLSearchParams(location.search).has("scenePerf"))
+  if (typeof window !== "undefined" && browserAddress().searchParams.has("scenePerf"))
     performance.mark(`scene:${phase}`, { detail: { instances } });
 };
 

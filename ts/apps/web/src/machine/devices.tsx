@@ -22,6 +22,8 @@ import { HOST_READ_WAIT_S } from "#/route/waits";
 import { useEnvironmentAccess } from "#/host/environment-state";
 import { useRouter } from "@tanstack/react-router";
 import {
+  browserAddress,
+  reloadSystemAddress,
   captureVisit,
   historyOf,
   replaceStartupAddress,
@@ -285,7 +287,7 @@ function PairingInvite({ pairing, remoteUrl }: { pairing: Pairing; remoteUrl: st
 
 const standalonePairing = {
   get location() {
-    return window.location.href;
+    return browserAddress().href;
   },
 };
 
@@ -298,13 +300,13 @@ function DevicePairing({
 }) {
   const router = useRouter({ warn: false });
   const history = router && historyOf(router);
-  const [code, setCode] = useState(() => pairingCode(window.location.href));
+  const [code, setCode] = useState(() => pairingCode(browserAddress().href));
   const [label, setLabel] = useState("");
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   useEffect(() => {
-    const { pathname, search, hash } = history?.location ?? window.location;
+    const { pathname, search, hash } = history?.location ?? browserAddress();
     if (!new URLSearchParams(hash.slice(1)).has("pair")) return;
 
     const cleanUrl = pathname + search;
@@ -490,10 +492,7 @@ function HostDeviceGate({ name, guidance, children }: DeviceGateProps) {
     return (
       <>
         {guidance}
-        <DevicePairing
-          environmentId={state.environmentId}
-          connected={() => window.location.reload()}
-        />
+        <DevicePairing environmentId={state.environmentId} connected={reloadSystemAddress} />
       </>
     );
   return <HostAccess.Provider value={state}>{children}</HostAccess.Provider>;

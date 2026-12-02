@@ -76,7 +76,6 @@ function guardWrites(
       owner.requested = undefined;
       const commit = () => {
         if (owner.value !== expected) return;
-        owner.value++;
         write(href, state, { ...options, ignoreBlocker: true });
       };
       const pending = options?.ignoreBlocker || typeof document === "undefined" ? [] : blockers();
@@ -204,7 +203,8 @@ export function createRouterEntryHistory(
   native.replaceState(nativeState(current, claim(current)), "");
 
   let blockers: Blocker[] = [];
-  let expected: { index: number; skip: boolean; go: boolean; thread?: string | null } | undefined;
+  type Move = { skip: boolean; go?: boolean; system?: boolean; thread?: string | null };
+  let expected: (Move & { index: number }) | undefined;
   let rollback: { index: number; type: NonNullable<EntryEvent["rejectedTraversal"]> } | undefined;
   const index = () => current.state.__TSR_index;
   // On older engines the browser cannot expose inactive URLs. Keep this app branch's observed
@@ -291,11 +291,13 @@ export function createRouterEntryHistory(
     const { pathname, search, hash } = new URL(href, win.location.href);
     return { href: pathname + search + hash, pathname, search, hash, state };
   };
-  const move = (delta: number, skip: boolean, go = false, thread?: string | null) => {
+  const move = (delta: number, options: Move) => {
     if (!delta) return;
-    expected = { index: index() + delta, skip, go, thread };
+    expected = { index: index() + delta, ...options };
     native.go(delta);
   };
+  const repairTraversal = (delta: number, thread?: string | null) =>
+    move(delta, { skip: true, system: true, thread });
   const write = (href: string, state: EntryState, push: boolean) => {
     const next = locationAt(href, { ...state, __TSR_index: index() + Number(push) });
     const token = publish(next, push ? mint() : routerEntryToken(current.state));
@@ -308,16 +310,16 @@ export function createRouterEntryHistory(
   const step = (direction: number, skip: boolean) => {
     const known = entries(index());
     const destination = nextLive(index() + direction, direction, known);
-    if (destination !== undefined) move(destination - index(), skip);
+    if (destination !== undefined) move(destination - index(), { skip });
     // Navigation API entries stop at the origin boundary. The browser can still leave it.
-    else if (!known.has(index() + direction)) move(direction, skip);
+    else if (!known.has(index() + direction)) move(direction, { skip });
   };
   const history = createHistory({
     getLocation: () => current,
     getLength: () => native.length,
     pushState: (href, state) => write(href, state, true),
     replaceState: (href, state) => write(href, state, false),
-    go: (delta) => move(delta, false, true),
+    go: (delta) => move(delta, { skip: false, go: true }),
     back: (skip) => step(-1, skip),
     forward: (skip) => step(1, skip),
     createHref: (href) => href,
@@ -346,7 +348,7 @@ export function createRouterEntryHistory(
       const thread = threadIn(current.href);
       const previous = nextLive(index() - 1, -1, entries(index()), thread);
       if (previous === undefined) return false;
-      move(previous - index(), true, false, thread);
+      repairTraversal(previous - index(), thread);
       return true;
     },
     recoverClosedEntry(): boolean {
@@ -360,7 +362,7 @@ export function createRouterEntryHistory(
           nextLive(index() + direction, direction, known) ??
           (known.has(origin) && available(known.get(origin)!) ? origin : undefined);
         if (target === undefined) return false;
-        move(target - index(), true);
+        repairTraversal(target - index());
         return true;
       }
       const activation = navigation?.activation;
@@ -376,25 +378,33 @@ export function createRouterEntryHistory(
         nextLive(index() + direction, direction, known) ??
         (from.url && available(from.url) ? origin : undefined);
       if (target === undefined) return false;
-      move(target - index(), true);
+      repairTraversal(target - index());
       return true;
     },
   };
   placeHistories.set(history, owner);
   function beginPop() {
-    void pop(captureVisit(history));
-  }
-  async function pop(visit: Visit) {
-    const pending = expected;
-    expected = undefined;
     const nativeEntry = readNativeState();
-    const nextIndex = nativeEntry?.__TSR_index ?? nativeIndex() ?? pending?.index ?? index() - 1;
+    const nextIndex = nativeEntry?.__TSR_index ?? nativeIndex() ?? expected?.index ?? index() - 1;
+    const pending = expected?.index === nextIndex ? expected : undefined;
+    expected = undefined;
     if (rollback && rollback.index === nextIndex) {
       const { type } = rollback;
       rollback = undefined;
       emit("reject", type);
       return;
     }
+    rollback = undefined;
+    // Repairs and the continuation of a skip belong to the traversal already in flight.
+    const visit = pending?.system ? currentVisit(history) : captureVisit(history);
+    void pop(visit, nativeEntry, nextIndex, pending);
+  }
+  async function pop(
+    visit: Visit,
+    nativeEntry: EntryState | null,
+    nextIndex: number,
+    pending?: Move,
+  ) {
     const next = locationAt(win.location.href, { ...nativeEntry, __TSR_index: nextIndex });
     const delta = nextIndex - index();
     if (!delta && next.href === current.href) {
@@ -414,6 +424,7 @@ export function createRouterEntryHistory(
         index: destination,
         skip: pending?.skip ?? false,
         go: pending?.go ?? false,
+        system: true,
         thread: pending?.thread,
       };
       native.go(destination - nextIndex);

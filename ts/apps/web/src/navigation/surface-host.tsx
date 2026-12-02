@@ -1,4 +1,6 @@
 import {
+  browserAddress,
+  openSeparateWindow,
   historyOf,
   navigateAddress,
   restoreTrayAddress,
@@ -88,13 +90,13 @@ export function fullWindowDestination(destination: string, origin: string): stri
 }
 
 export function openFullWindow(destination: string): boolean {
-  const url = fullWindowDestination(destination, window.location.origin);
+  const url = fullWindowDestination(destination, browserAddress().origin);
   if (!url) return false;
   const native = (window as NativeWindow).chrome?.webview;
   if (native) {
     return postRendererMessage(native, { type: "open-window", url });
   }
-  const opened = window.open(url, "_blank");
+  const opened = openSeparateWindow(url);
   if (!opened) return false;
   opened.opener = null;
   return true;
@@ -200,7 +202,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
     return opened;
   }, []);
   navigationRequest.current = (destination, visit) => {
-    const mode = surfaceDestination(surface, destination, window.location.origin);
+    const mode = surfaceDestination(surface, destination, browserAddress().origin);
     if (mode === "window") {
       if (visit === "system") handoff(destination);
       else visit(() => handoff(destination));
@@ -210,7 +212,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
       setNavigationRefusal("This destination is not a registered app route.");
       return;
     }
-    const url = new URL(destination, window.location.origin);
+    const url = new URL(destination, browserAddress().origin);
     const search = Object.fromEntries(url.searchParams);
     const options = {
       to: url.pathname as AddressOptions["to"],
@@ -222,7 +224,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!local) return;
     const decide = (destination: string) =>
-      surfaceDestination(surface, destination, window.location.origin);
+      surfaceDestination(surface, destination, browserAddress().origin);
     const unblock = historyOf(router).block({
       enableBeforeUnload: false,
       blockerFn: ({ nextLocation }) => {
@@ -252,7 +254,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   }, [surface, local, router, handoff]);
   useEffect(() => {
     if (!local) return;
-    if (surfaceDestination(surface, localHref, window.location.origin) === "local") {
+    if (surfaceDestination(surface, localHref, browserAddress().origin) === "local") {
       lastTrayLocation.current = localHref;
       return;
     }

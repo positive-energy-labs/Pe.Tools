@@ -18,7 +18,7 @@ export const startupWatch = `(() => {
       status.setAttribute('role', 'alert');
       status.textContent = 'The page didn’t finish loading.';
       const retry = document.createElement('a');
-      retry.href = location.href;
+      retry.href = document.URL;
       retry.textContent = 'Reload page';
       diagnostic.replaceChildren(status, retry);
       if (reason) {

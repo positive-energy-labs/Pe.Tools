@@ -1,6 +1,12 @@
 // A linked worktree borrows the main checkout's formatter and has no install of its own, so
 // vite-plus may not resolve here. Where it does, defineConfig must still wrap the config,
 // because it injects the Vitest resolver and inline plugins.
+const rawSocketImports = [
+  { name: "ws", message: "Use @pe/runtime/node-websocket for the error listener." },
+  { name: "@effect/platform-node", importNames: ["NodeSocket"] },
+  "@effect/platform-node/NodeSocket",
+  "@effect/platform-node-shared/NodeSocket",
+];
 const config = {
   fmt: {
     ignorePatterns: [
@@ -65,7 +71,75 @@ const config = {
     ],
     rules: { "vite-plus/prefer-vite-plus-imports": "error" },
     // ADR 0029 rule 2: every fiber end in product code names its reason on the line.
-    overrides: [{ files: ["apps/**", "packages/**"], rules: { "pe/effect-edge": "error" } }],
+    overrides: [
+      { files: ["apps/**", "packages/**"], rules: { "pe/effect-edge": "error" } },
+      {
+        files: [
+          "apps/web/src/**",
+          "packages/web-kernel/src/**",
+          "packages/kit/src/**",
+          "products/*/web/src/**",
+        ],
+        rules: {
+          "no-restricted-globals": ["error", "location", "history", "open"],
+          "no-restricted-properties": [
+            "error",
+            ...["window", "globalThis", "self", "document"].flatMap((object) =>
+              ["location", "history"].map((property) => ({
+                object,
+                property,
+                message: "Use the web address adapter.",
+              })),
+            ),
+            ...["window", "globalThis", "self"].map((object) => ({
+              object,
+              property: "open",
+              message: "Use the web address adapter.",
+            })),
+          ],
+        },
+      },
+      {
+        // The address adapter owns browser access. Tests simulate native browser events.
+        files: [
+          "apps/web/src/route/address-transport.ts",
+          "apps/web/src/shell/router-entry-history.ts",
+          "packages/web-kernel/src/shell/browser-address.ts",
+          "**/*.{test,test-support,test.fixture}.{ts,tsx}",
+        ],
+        rules: {
+          "no-restricted-globals": "off",
+          "no-restricted-properties": "off",
+        },
+      },
+      {
+        files: ["apps/host/src/**", "packages/browser/src/**"],
+        rules: {
+          "no-restricted-globals": ["error", "WebSocket"],
+          "no-restricted-imports": [
+            "error",
+            {
+              paths: rawSocketImports,
+            },
+          ],
+        },
+      },
+      {
+        files: ["apps/host/src/**"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                ...rawSocketImports,
+                { name: "child_process", message: "Use @pe/host-internal/host-child." },
+                { name: "node:child_process", message: "Use @pe/host-internal/host-child." },
+              ],
+            },
+          ],
+        },
+      },
+    ],
     options: { typeAware: process.env.PE_GATE_FAST !== "1" },
   },
   test: {

@@ -1,6 +1,6 @@
 import { Link as RouterLink, useRouter } from "@tanstack/react-router";
 import type { ComponentProps } from "react";
-import { pressAddress, type AddressOptions } from "./address-transport";
+import { browserAddress, pressAddress, type AddressOptions } from "./address-transport";
 
 /** Keep router hrefs and preloading. A same-window click supplies its visit before routing. */
 export const Link = ((props: ComponentProps<typeof RouterLink>) => {
@@ -21,7 +21,7 @@ export const Link = ((props: ComponentProps<typeof RouterLink>) => {
           event.shiftKey ||
           (target && target !== "_self") ||
           event.currentTarget.hasAttribute("download") ||
-          event.currentTarget.origin !== window.location.origin
+          event.currentTarget.origin !== browserAddress().origin
         )
           return;
         event.preventDefault();

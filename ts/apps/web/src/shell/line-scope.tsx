@@ -1,4 +1,4 @@
-import { historyOf, captureVisit } from "#/route/address-transport";
+import { browserAddress, historyOf, captureVisit } from "#/route/address-transport";
 import { createContext, useContext, useEffect, useReducer, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useRouter, useRouterState } from "@tanstack/react-router";
@@ -223,7 +223,7 @@ function useLineValue(compact: boolean) {
         // A sendable link from the shown Place's stored fields; a page that is no Place is its address.
         const shown = nav?.tabs.find((tab) => tab.id === nav.active?.id);
         const link = shown && linkOf(shown);
-        const url = link ? new URL(link, window.location.origin) : new URL(window.location.href);
+        const url = link ? new URL(link, browserAddress().origin) : browserAddress();
         // A fixture window's link opens the same fixture, never the host.
         const fixture = currentFixture();
         if (link && fixture !== null) url.searchParams.set("fixture", fixture);

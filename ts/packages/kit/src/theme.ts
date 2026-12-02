@@ -9,7 +9,7 @@ const decode = (value: string | null): ThemeMode =>
 export const followsRevit = () =>
   typeof window !== "undefined" &&
   !!(window as { chrome?: { webview?: unknown } }).chrome?.webview &&
-  !new URLSearchParams(window.location.search).has("shell");
+  !new URL(document.URL).searchParams.has("shell");
 function storedMode(): ThemeMode {
   try {
     return typeof window === "undefined" || followsRevit()

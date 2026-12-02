@@ -588,17 +588,6 @@ export function patchState<T extends object>(
   });
 }
 
-const queues = new Map<StatePath, Promise<unknown>>();
-
-/** Serialize asynchronous operations that reserve and publish against one state file. */
-export function serializeState<A>(path: StatePath, work: () => Promise<A>): Promise<A> {
-  const next = (queues.get(path) ?? Promise.resolve()).catch(() => {}).then(work);
-  queues.set(path, next);
-  return next.finally(() => {
-    if (queues.get(path) === next) queues.delete(path);
-  });
-}
-
 /** Publish machine evidence under its content address. Valid distinct evidence is a conflict. */
 export function publishStateArtifact(file: StoredFile<unknown, "state">, bytes: Buffer): void {
   StoredFile.assert(file, ["state"]);

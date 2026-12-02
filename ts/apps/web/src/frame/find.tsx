@@ -1,4 +1,4 @@
-import { useAddressVisit } from "#/route/address-transport";
+import { browserAddress, useAddressVisit } from "#/route/address-transport";
 import { canonicalRouteInput } from "@pe/agent-contracts";
 import { useEffect, useState } from "react";
 import { Button } from "@pe/kit/lang/button";
@@ -68,12 +68,11 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
   const openRun = useOpenRegisterRow(line.closeFind);
   const { sessions, idle, recents } = useDeskReadings();
   const { run, outcome, say } = useRevitLaunch(sessions);
-  const here = window.location.href;
-  const origin = window.location.origin;
+  const { href: here, origin, pathname, search, hash } = browserAddress();
   const text = query.trim();
   const link = !/\s/.test(text) && /^(\/|[a-z][a-z0-9+.-]*:\/\/)/i.test(text);
   const destination = link ? admittedDestination(text, origin) : null;
-  const currentLink = window.location.pathname + window.location.search + window.location.hash;
+  const currentLink = pathname + search + hash;
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(here);

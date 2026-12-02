@@ -3,6 +3,7 @@ import { Check, Copy } from "lucide-react";
 import { Dialog, DialogContent } from "@pe/kit/lang/dialog";
 import { Button } from "@pe/kit/lang/button";
 import { useCopy } from "@pe/kit/lib/use-copy";
+import { toolImageSrc, type ToolImage } from "./transcript";
 
 /** The clipboard takes PNG only: anything else is redrawn through a canvas. */
 export async function pngBlob(src: string): Promise<Blob> {
@@ -15,21 +16,22 @@ export async function pngBlob(src: string): Promise<Blob> {
 }
 
 /**
- * The one image thumbnail in chat: composer chips, sent attachments, and the images a tool call
- * captured. A press opens the image full size in the kit dialog (the app's one scrim); a strip
+ * The one image thumbnail in chat: the images a tool call returned. It takes a `ToolImage`, never
+ * an address, so no string a model wrote becomes an image source. A press opens the image full size in the kit dialog (the app's one scrim); a strip
  * thumbnail wears a copy press at its top right on hover.
  */
 export function Thumbnail({
-  src,
+  image,
   name,
   fit = "strip",
 }: {
-  src: string;
+  image: ToolImage;
   name: string;
   /** `chip`: a square crop inside a composer chip. `strip`: the whole image, capped in height. */
   fit?: "chip" | "strip";
 }) {
   const [open, setOpen] = useState(false);
+  const src = toolImageSrc(image);
   const { copied, copy } = useCopy();
   return (
     <>

@@ -1,4 +1,4 @@
-import { historyOf, captureVisit, type Visit } from "#/route/address-transport";
+import { browserAddress, historyOf, captureVisit, type Visit } from "#/route/address-transport";
 // Pea's composer uses an attachment button,
 // then provider (rightmost, so its changing width moves nothing else) and whose right
 // is one icon-only run button. Context and subagents are gauges on the box's edges; under it, one
@@ -88,7 +88,7 @@ export function ComposerDrawing({
   const router = useRouter({ warn: false });
   const desk = useDeskDoor();
   const viewerKey = documentKeySchema.safeParse(
-    new URLSearchParams(window.location.search).get("target"),
+    new URLSearchParams(browserAddress().search).get("target"),
   ).data;
   const machine = previousOf(chatReading<Machine>(handle, "machine"));
   const viewerTitles = new Set(
@@ -227,7 +227,7 @@ export function ComposerDrawing({
       return setSaid("A status word's command is never sent; Escape returns your draft");
     if (!remote || view.disabled || laneRefusal) return;
     setSaid(undefined);
-    const { pathname, search } = window.location;
+    const { pathname, search } = browserAddress();
     const documentKey = documentKeySchema.safeParse(new URLSearchParams(search).get("target")).data;
     const workLink = navigation?.workLink();
     const created = isNew && openCreated ? captureVisit(historyOf(router)) : undefined;

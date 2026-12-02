@@ -74,6 +74,7 @@ const DUCTS = [
 const chat = (started: SessionLane, extra: Partial<SessionView> = {}): SessionView => ({
   ref,
   title: "Duct sizing on Level 3",
+  environment: "fixture-env",
   lineage: { root: ref },
   model: { model: fixture.model, lane: started },
   runs: [

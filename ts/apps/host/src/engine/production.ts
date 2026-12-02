@@ -33,6 +33,8 @@ import {
 } from "./gateway-models.ts";
 import { withNativeCodexAuth } from "./provider-wire.ts";
 import { gatewayReference } from "./diagnostic.ts";
+import { publishDiagnosticHomes } from "./diagnostics-homes.ts";
+import { sidecarEngineHomes } from "./sidecar.ts";
 
 const providerSettings = Schema.Struct({
   providerInstances: Schema.Record(Schema.String, Schema.JsonObject),
@@ -129,6 +131,8 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     });
   const codexHome = join(machine.state, "t3-provider-homes", "codex");
   const claudeHome = join(machine.state, "t3-provider-homes", "claude");
+  const isolatedHomes = sidecarEngineHomes(baseDir);
+  publishDiagnosticHomes(codexHome, claudeHome, isolatedHomes);
   const peReleases = join(machine.state, "provider-tools", "codex", "releases");
   const resolveBinary = resolveCodexBinary(
     join(baseDir, "tools", "codex"),
@@ -183,9 +187,14 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     engine.browserPolicyLocks,
   );
   const readSettings = () =>
-    engine.settings
-      .getSettings()
-      .pipe(Effect.flatMap(Schema.decodeUnknownEffect(providerSettings)));
+    engine.settings.getSettings().pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(providerSettings)),
+      Effect.tap((settings) =>
+        Effect.sync(() =>
+          publishDiagnosticHomes(codexHome, claudeHome, isolatedHomes, settings.providerInstances),
+        ),
+      ),
+    );
   const writeInstance = (instanceId: string, instance: Schema.JsonObject & { driver: string }) =>
     engine.settings.updateSettings({
       patch: {},

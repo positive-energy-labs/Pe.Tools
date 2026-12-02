@@ -20,6 +20,7 @@ import { sha256Hex, validatePageHtml, writeArtifact } from "./page-artifacts.ts"
 import { scriptingWorkspaceIdentity } from "@pe/host-contracts/contracts";
 import { stateDirectory, stateTree, stateSegments } from "@pe/host-contracts/service-identity";
 import { hostOwnership, hostState } from "./host-ownership.ts";
+import { recordStartup } from "./update-startup.ts";
 import {
   archiveId,
   preparePodExport,
@@ -160,8 +161,32 @@ export const importShippedPods = (
 ): Promise<ShippedPodsReport> => {
   const owned = { ...options, machine: options.machine ?? options.ledger?.machine ?? hostState() };
   if (options.shippedRoot !== undefined || options.ledger !== undefined) return run(owned);
-  return (firstRun ??= run(owned));
+  return (firstRun ??= hostOwnership.lane === "installed" ? timedImport(owned) : run(owned));
 };
+
+async function timedImport(options: TransferOptions): Promise<ShippedPodsReport> {
+  const started = performance.now();
+  let status = "failed";
+  let detail: string | null = "The shipped examples did not finish importing.";
+  try {
+    const report = await run(options);
+    if (!report.outcomes.some((row) => row.outcome === "refused")) {
+      const unpacked = report.outcomes.some(
+        (row) => row.outcome === "imported" || row.outcome === "updated",
+      );
+      status = unpacked ? "measured" : "skipped";
+      detail = unpacked ? "Shipped example import." : "No shipped examples needed unpacking.";
+    }
+    return report;
+  } finally {
+    recordStartup("unpack", {
+      observedAtUtc: new Date().toISOString(),
+      status,
+      durationMs: status === "skipped" ? null : Math.round(performance.now() - started),
+      detail,
+    });
+  }
+}
 
 /**
  * The default pod: where inline scripts land their runs and traces. A fresh install has none, and

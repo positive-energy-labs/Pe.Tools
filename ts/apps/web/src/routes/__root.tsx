@@ -1,3 +1,4 @@
+import { browserAddress } from "#/route/address-transport";
 import { registerBuiltinContributions } from "../shell/builtin-contributions";
 
 registerBuiltinContributions();
@@ -53,7 +54,7 @@ const KnobsFloater = import.meta.env.DEV ? lazy(() => import("#/knobs/floater"))
 interface MyRouterContext {}
 
 // The Revit pane ignores the saved theme and follows Revit; same check as followsRevit in @pe/kit/theme.
-const THEME_INIT_SCRIPT = `(function(){try{var stored=window.chrome&&window.chrome.webview&&!new URLSearchParams(location.search).has('shell')?'auto':window.localStorage.getItem('theme');var mode=(stored==='light'||stored==='dark'||stored==='auto')?stored:'auto';var prefersDark=window.matchMedia('(prefers-color-scheme: dark)').matches;var resolved=mode==='auto'?(prefersDark?'dark':'light'):mode;var root=document.documentElement;root.classList.remove('light','dark');root.classList.add(resolved);if(mode==='auto'){root.removeAttribute('data-theme')}else{root.setAttribute('data-theme',mode)}root.style.colorScheme=resolved;}catch(e){}})();`;
+const THEME_INIT_SCRIPT = `(function(){try{var stored=window.chrome&&window.chrome.webview&&!new URL(document.URL).searchParams.has('shell')?'auto':window.localStorage.getItem('theme');var mode=(stored==='light'||stored==='dark'||stored==='auto')?stored:'auto';var prefersDark=window.matchMedia('(prefers-color-scheme: dark)').matches;var resolved=mode==='auto'?(prefersDark?'dark':'light'):mode;var root=document.documentElement;root.classList.remove('light','dark');root.classList.add(resolved);if(mode==='auto'){root.removeAttribute('data-theme')}else{root.setAttribute('data-theme',mode)}root.style.colorScheme=resolved;}catch(e){}})();`;
 
 export const Route = createRootRouteWithContext<MyRouterContext>()({
   validateSearch: (
@@ -135,7 +136,7 @@ function SurfaceOutlet({ children }: { children?: React.ReactNode }) {
       <Button
         kind="quiet"
         label="Open in full window"
-        onClick={() => host.openFullWindow(window.location.href)}
+        onClick={() => host.openFullWindow(browserAddress().href)}
       >
         Open in full window
       </Button>

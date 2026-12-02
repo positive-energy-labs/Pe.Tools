@@ -1,4 +1,5 @@
 import { RevitTarget } from "@pe/kit/lang/revit-target";
+import { browserAddress } from "../shell/browser-address";
 import { createContext, useContext, type ReactNode } from "react";
 import type { RevitElementReference } from "@pe/kit/lang/revit-target";
 import { type ElementTarget, type RevitObservationScope } from "./element-target.ts";
@@ -89,7 +90,7 @@ export async function readFamilyPlacements(
     {
       headers: {
         [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(act.key),
-        [HOST_RPC_ORIGIN_HEADER]: `web:${window.location.pathname}`,
+        [HOST_RPC_ORIGIN_HEADER]: `web:${browserAddress().pathname}`,
       },
     },
   );

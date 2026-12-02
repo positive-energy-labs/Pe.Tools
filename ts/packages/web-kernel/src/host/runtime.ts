@@ -4,6 +4,7 @@ import {
 } from "@pe/host-contracts/contracts";
 import { z } from "zod";
 import { webBuildStamp } from "./build-stamp.ts";
+import { browserAddress, reloadSystemAddress } from "../shell/browser-address.ts";
 import { currentFixture } from "../shell/fixture-name.ts";
 import { createReadFetch } from "./read-fetch.ts";
 
@@ -53,7 +54,7 @@ const readmit = () =>
     frame.setAttribute("sandbox", "allow-same-origin");
     frame.addEventListener("load", done, { once: true });
     frame.addEventListener("error", done, { once: true });
-    frame.src = `${window.location.origin}/`;
+    frame.src = `${browserAddress().origin}/`;
     document.body.append(frame);
   }));
 
@@ -62,7 +63,7 @@ export async function hostFetch(url: string, init?: RequestInit): Promise<Respon
   if (!serviceName) throw new Error("This page has no runtime owner.");
   const headers = new Headers(init?.headers);
   if (typeof window !== "undefined") {
-    const search = new URLSearchParams(window.location.search);
+    const search = browserAddress().searchParams;
     const point = search.get("at");
     if (point) {
       headers.set("x-pe-history-point", headers.get("x-pe-history-point") ?? point);
@@ -91,7 +92,7 @@ export async function hostFetch(url: string, init?: RequestInit): Promise<Respon
       if (previous === null || now - Number(previous) >= 30_000) {
         // The frame minted nothing: fall back to navigating the page itself, at most once per 30 s.
         sessionStorage.setItem(contextReloadKey, String(now));
-        window.location.reload();
+        reloadSystemAddress();
       }
     } catch (error) {
       console.warn("ts/packages/web-kernel/src/host/runtime.ts: fallback after failure", error);
@@ -109,7 +110,7 @@ export async function hostFetch(url: string, init?: RequestInit): Promise<Respon
  */
 export function runtimeFrameUrl(address: string): string {
   if (currentFixture() !== null || !serviceName) return address;
-  const bound = new URL(address, window.location.href);
+  const bound = new URL(address, browserAddress().href);
   bound.searchParams.set(HOST_RUNTIME_SERVICE_QUERY, serviceName);
   return `${bound.pathname}${bound.search}${bound.hash}`;
 }
@@ -117,7 +118,7 @@ export function runtimeFrameUrl(address: string): string {
 export function runtimeStreamUrl(url: string): string {
   if (currentFixture() !== null) throw Error("Updates are unavailable in this example.");
   if (!serviceName) throw new Error("This page has no runtime owner.");
-  const bound = new URL(url, window.location.href);
+  const bound = new URL(url, browserAddress().href);
   bound.searchParams.set(HOST_RUNTIME_SERVICE_QUERY, serviceName);
   return bound.href;
 }

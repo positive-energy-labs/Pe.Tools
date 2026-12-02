@@ -3,6 +3,9 @@ import { HoverCard, HoverCardTrigger, HoverCardContent } from "@pe/kit/lang/hove
 import { Button } from "@pe/kit/lang/button";
 
 import { Markdown } from "#/workbench/prose";
+import { ProseSurfaceOf } from "#/workbench/prose-links";
+
+const NOTICE = { kind: "notice" } as const;
 
 /** The native card grows upward; its shell remains the anchor at the taskbar corner. */
 export function NoticePreview({
@@ -95,7 +98,9 @@ export function NoticePreview({
           } as CSSProperties
         }
       >
-        <Markdown text={body} />
+        <ProseSurfaceOf value={NOTICE}>
+          <Markdown text={body} />
+        </ProseSurfaceOf>
         <Button label="Open thread" onClick={onOpen}>
           Open thread
         </Button>

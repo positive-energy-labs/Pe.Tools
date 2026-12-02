@@ -197,18 +197,17 @@ test("an earlier selection settles superseded when a later address draws first",
   }
 });
 
-test("a second selection queued on the old visit cannot overwrite the first landing", async () => {
+test("a second click retires the first selection before either address can draw", async () => {
   const window = mountWindow(owner([tab, other]), "/pea");
   await waitFor(() => expect(window.read().ready).toBe(true));
   let first!: Promise<Landing>;
   let second!: Promise<Landing>;
   await act(async () => {
-    const visit = window.visit();
-    first = window.read().select(visit, tab);
-    second = window.read().select(visit, other);
+    first = window.read().select(window.visit(), tab);
+    second = window.read().select(window.visit(), other);
   });
-  expect(await first).toMatchObject({ kind: "landed", href: "/duct-systems?place=" + tab.id });
-  expect(await second).toEqual({ kind: "stayed", reason: "superseded" });
+  expect(await first).toEqual({ kind: "stayed", reason: "superseded" });
+  expect(await second).toMatchObject({ kind: "landed", href: fansHref });
 });
 
 test("an address already drawn resolves unchanged at once", async () => {

@@ -12,18 +12,25 @@ const adapters = new Set([
   "ts/apps/web/src/route/address-link.tsx",
 ]);
 const directRouterImports = new Set(["Link", "useNavigate", "useLinkProps", "createLink"]);
-const rawProperties = new Set([
-  "navigate",
-  "useNavigate",
-  "commitLocation",
-  "pushState",
-  "replaceState",
-]);
+const rawProperties = new Set(["navigate", "useNavigate", "commitLocation"]);
+const routerPackage = (name: string) =>
+  /^@tanstack\/(?:react-router|router-core|history)(?:\/|$)/.test(name);
 
 test("web address writes go through the visit-aware adapter", () => {
   const files = execFileSync(
     "git",
-    ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "ts/apps/web/src"],
+    [
+      "ls-files",
+      "-z",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+      "--",
+      "ts/apps/web/src",
+      "ts/packages/web-kernel/src",
+      "ts/packages/kit/src",
+      ":(glob)ts/products/*/web/src/**",
+    ],
     {
       cwd: repo,
       encoding: "utf8",
@@ -32,7 +39,7 @@ test("web address writes go through the visit-aware adapter", () => {
   const violations: string[] = [];
   for (const file of new Set(files)) {
     if (
-      !/\.tsx?$/.test(file) ||
+      !/\.(?:[cm]?[jt]s|[jt]sx)$/.test(file) ||
       /\.(?:test|test-support|test\.fixture)\./.test(file) ||
       adapters.has(file) ||
       !existsSync(join(repo, file))
@@ -60,14 +67,10 @@ test("web address writes go through the visit-aware adapter", () => {
       if (
         ts.isImportDeclaration(node) &&
         ts.isStringLiteral(node.moduleSpecifier) &&
-        node.moduleSpecifier.text.startsWith("@tanstack/")
+        routerPackage(node.moduleSpecifier.text)
       ) {
         const bindings = node.importClause?.namedBindings;
-        if (
-          bindings &&
-          ts.isNamespaceImport(bindings) &&
-          node.moduleSpecifier.text.includes("router")
-        )
+        if (bindings && ts.isNamespaceImport(bindings))
           report(node, "Use named router imports and the app's address adapter");
         if (bindings && ts.isNamedImports(bindings))
           for (const specifier of bindings.elements) {
@@ -105,22 +108,24 @@ test("web address writes go through the visit-aware adapter", () => {
       if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
         const name = property(node);
         const receiver = node.expression;
-        const location =
-          (ts.isIdentifier(receiver) && receiver.text === "location") ||
-          property(receiver) === "location";
-        if (
-          name &&
-          (rawProperties.has(name) ||
-            (name === "history" && isRouter(receiver)) ||
-            (location && ["assign", "replace"].includes(name)))
-        )
+        if (name && (rawProperties.has(name) || (name === "history" && isRouter(receiver))))
           report(node, `Direct ${name} bypasses the address adapter`);
       }
+      const loaded =
+        ts.isCallExpression(node) &&
+        (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+          (ts.isIdentifier(node.expression) && node.expression.text === "require"))
+          ? node.arguments[0]
+          : ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)
+            ? node.moduleReference.expression
+            : undefined;
+      if (loaded && ts.isStringLiteralLike(loaded) && routerPackage(loaded.text))
+        report(node, "Use named router imports and the app's address adapter");
       if (
         ts.isExportDeclaration(node) &&
         node.moduleSpecifier &&
         ts.isStringLiteral(node.moduleSpecifier) &&
-        node.moduleSpecifier.text === "@tanstack/react-router"
+        routerPackage(node.moduleSpecifier.text)
       )
         report(node, "A router re-export would bypass the address adapter");
       ts.forEachChild(node, inspect);

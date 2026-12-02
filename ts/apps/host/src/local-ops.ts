@@ -1,5 +1,5 @@
 import { hostState } from "./host-ownership.ts";
-import { spawn } from "node:child_process";
+import { spawnHostChild } from "@pe/host-internal/host-child";
 import { isAbsolute, join, normalize, resolve } from "node:path";
 import { Effect, FileSystem } from "effect";
 import {
@@ -198,7 +198,7 @@ function launchWithDefaultHandler(path: string): Promise<void> {
         ? ["open", [path]]
         : ["xdg-open", [path]];
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
+    const child = spawnHostChild("Default file handler", command, args, {
       detached: true,
       stdio: "ignore",
       windowsHide: true,

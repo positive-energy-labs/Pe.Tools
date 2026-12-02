@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { useRouter } from "@tanstack/react-router";
-import { commitAddress, rawQuery, type Visit } from "#/route/address-transport";
+import { browserAddress, commitAddress, rawQuery, type Visit } from "#/route/address-transport";
 import { navigationSnapshotSchema, withoutWindowKeys } from "@pe/agent-contracts";
 import { shellWorkSchema } from "../../../../packages/agent-contracts/src/shell-state.ts";
 import { useShellCut } from "./notice-feed";
@@ -45,9 +45,9 @@ export function useDestination() {
   return useCallback(
     (destination: string, visit: Visit) => {
       if (!visit.current()) return false;
-      const admitted = admittedDestination(destination, window.location.origin);
+      const admitted = admittedDestination(destination, browserAddress().origin);
       if (!admitted) return false;
-      const url = new URL(admitted, window.location.origin);
+      const url = new URL(admitted, browserAddress().origin);
       const query = withoutWindowKeys(url.searchParams);
       const current = rawQuery(router);
       // Tool entry neither creates nor switches a conversation: it carries the selected `?thread`

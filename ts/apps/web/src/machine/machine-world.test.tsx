@@ -172,6 +172,7 @@ test("F8: web rows and pe_find preserve the same Machine identities, access and 
       current: () => seed.observation.update,
       refresh: async () => seed.observation.update,
       automaticPending: () => false,
+      timings: async () => null,
       observe: () => () => {},
       stopping: () => {},
       apply: async () => seed.observation.update,

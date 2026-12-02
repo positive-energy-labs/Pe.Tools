@@ -1,4 +1,5 @@
 import {
+  browserAddress,
   historyOf,
   addressHref,
   captureVisit,
@@ -489,7 +490,7 @@ function useNavigationInput() {
 
   /** The href the router draws for history text `raw`, normalized as history normalizes a write. */
   const drawnHref = (raw: string) => {
-    const { pathname, search, hash } = new URL(raw, window.location.href);
+    const { pathname, search, hash } = new URL(raw, browserAddress().href);
     return router.parseLocation({
       ...historyOf(router).location,
       href: raw,
@@ -633,7 +634,7 @@ function useNavigationInput() {
         skipped: (href, direction) =>
           receipt(
             "history",
-            tabRouteAt(new URL(href, window.location.href).pathname),
+            tabRouteAt(new URL(href, browserAddress().href).pathname),
             direction,
             null,
             "missing",

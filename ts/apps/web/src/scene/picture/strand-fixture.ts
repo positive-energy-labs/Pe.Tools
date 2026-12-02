@@ -5,6 +5,7 @@
  * (the farthest heavy), so they share a trunk; the heavy strand's middle element is `over`.
  * Unjoined lines (loose segments) get overlapping windows of three instead.
  */
+import { browserAddress } from "#/route/address-transport";
 import { elementKey, type SubjectKey } from "@pe/kit/lang/attention";
 import { boundsOfInstances } from "@pe/web-kernel/scene/orbit";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
@@ -14,8 +15,8 @@ const TOUCH_FT = 1.5;
 
 export const strandFixtureOn = () =>
   import.meta.env.DEV &&
-  typeof location !== "undefined" &&
-  new URLSearchParams(location.search).get("strands") === "fixture";
+  typeof window !== "undefined" &&
+  browserAddress().searchParams.get("strands") === "fixture";
 
 /** A focus mesh's box as a centreline along its longest axis: the fixture's stand-in line. */
 const meshLines = (meshes: SceneMeshes | null): PictureLine[] =>

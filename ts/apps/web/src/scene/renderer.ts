@@ -3,6 +3,7 @@
  * parallel) drives OrbitControls; an axis picture swaps in an orthographic camera that only pans
  * and zooms. Thumbnails reuse this context only when stale. Callers author polygon cuts or typed
  * world-foot sections; drawing and picking consume the same clip volume. */
+import { browserAddress } from "#/route/address-transport";
 import * as THREE from "three";
 import type { PreparedGeometry } from "./prepare-geometry";
 import { sceneDiagnostics } from "./scene-diagnostics";
@@ -109,7 +110,7 @@ import type {
 
 /** Opt-in timing marks (`?scenePerf`), including GPU completion rather than a bare RAF tick. */
 const timing = () =>
-  typeof location !== "undefined" && new URLSearchParams(location.search).has("scenePerf");
+  typeof window !== "undefined" && browserAddress().searchParams.has("scenePerf");
 const mark = (phase: string, detail: Record<string, unknown> = {}) => {
   if (timing()) performance.mark(`scene:${phase}`, { detail });
 };
