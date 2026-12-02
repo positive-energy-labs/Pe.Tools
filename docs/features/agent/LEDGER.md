@@ -11,8 +11,7 @@ restated here.
 
 ## Decided
 
-- 2026-12-01, T3's report owns installation status for every setup of an engine. On the current pin Pea still chooses and applies the executable path. Codex tries Pe-managed releases newest first, then the T3 copy and PATH, with a separate check budget for each source. On first start existing absolute paths from main are re-verified and rewritten or cleared by the ordinary apply. A gateway outage withdraws model choices and retains setups while this host has the last good catalog in memory.
-- 2026-12-01, intended design is for T3 to resolve and report the executable for every setup of its engine. First T3 must provide one program report per engine with the resolved path, a fresh check that bypasses its 30-second cache, managed copy first with verified fallback, and a field-level settings merge under its own lock. This release retains the pin.
+- 2026-12-01, T3 resolves executables. Pea leaves configured paths alone. All setups share the newest settled installation report from an enabled setup of that engine. The direct subscription setup wins ties. The timestamp rejects older reports. Retiring the setup that supplied the reading preserves it while another enabled setup still reports installation status. A gateway outage withdraws model choices and retains setups while this host has the last good catalog in memory.
 - 2026-12-01, Install, Sign in, Check again and Switch on stay where the person pressed them. Add key and Fix gateway focus the form in the existing compatible Settings tab.
 
 - 2026-11-09, kaitpw's preferred long-term document reader for Pea is LlamaParse, LlamaIndex's hosted cloud API, and its key already exists as `LLAMA_CLOUD_API_KEY` in `ts/.env`. It is blocked because Pea has no way to distribute hosted or keyed services: no auth and no hosted server. LiteParse, local and keyless, is the stand-in. It ships as one top-level tool, `read_document` (`ts/packages/mcps/src/shared/read-document.ts`), beside `read_image` and `revit_docs_fetch`, because its result carries page images that a `pe_read` row cannot. It returns spatial text to locate a value and, with `image: true` and an optional `crop`, a page render to read it, because a text layer drops red strike-throughs and revision clouds (the lesson of an earlier run where an agent read schedules and charts off page crops). Spatial `text` output, not LiteParse's markdown: on the Greenheck ESD-403 submittal the markdown kept only the table's row labels. `family.attach-spec` calls the shared hosted parser; the web `pdf-audit/parse` route was deleted on 2026-11-18.
@@ -277,7 +276,7 @@ restated here.
 
 ## Owed
 
-- 2026-12-01, T3 field-level settings merge under the engine's lock. Pea reads immediately before its one provider-map write and verifies by reading back. Pea serializes product setup edits. A separate T3 client, such as T3's own agent settings tools or a client with settings-write access, can change a record between Pea's read and T3's commit and have that change overwritten.
+- 2026-12-01, a program installed outside the running engine's PATH needs an engine restart. A new engine gets fresh Machine and User PATH values from the Windows registry.
 - 2026-12-01, the store rework owns synchronous local state I/O on an unresponsive drive. An OS call that stalls the host also stalls its deadlines.
 
 - 2026-12-01, verify external sign-out against the shared subscription reading. Check again and the one-minute poll request a fresh account report. A cold start during a gateway outage can still retire gateway setups because the last good catalog is in memory.

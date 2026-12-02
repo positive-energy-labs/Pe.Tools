@@ -24,10 +24,7 @@ export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () =
   const signingIn = provider && isProviderSigningIn(provider) ? provider.signIn : undefined;
   const issue =
     error ??
-    (installation?.phase === "unconfirmed" ||
-    (act === "install" && installation?.phase === "failed")
-      ? installation.message
-      : undefined) ??
+    (act === "install" && installation?.phase === "failed" ? installation.message : undefined) ??
     (act === "sign-in" && provider?.signIn?.phase === "failed"
       ? provider.signIn.message
       : undefined);

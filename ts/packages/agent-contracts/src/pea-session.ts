@@ -169,7 +169,6 @@ export type LaneAct = typeof LaneAct.Type;
 export const LaneEngine = Schema.Literals(["codex", "claude"]);
 export const LaneNeed = Schema.Literals([
   "not-installed",
-  "program-broken",
   "not-signed-in",
   "sign-in-refused",
   "subscription-unconfirmed",
@@ -228,7 +227,6 @@ export function laneNeedAct(why: LaneNeed, pays: Lane["pays"]): LaneAct {
     case "quota-exhausted":
     case "gateway-unreachable":
     case "did-not-start":
-    case "program-broken":
     case "could-not-check":
     case "firm-key-unreadable":
     case "unavailable":

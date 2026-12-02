@@ -4,11 +4,11 @@ import * as SharedKeys from "@pe/host-contracts/shared-keys";
 import * as ProductPaths from "@pe/host-contracts/product-paths";
 import { stateRoot, stateTree } from "@pe/host-contracts/service-identity";
 import * as Ownership from "../src/host-ownership.ts";
-import * as CodexSetup from "../src/engine/codex-setup.ts";
+import * as EnginePath from "../src/engine/engine-path.ts";
 import { openHostEngine } from "../src/engine/production.ts";
 import { startHostEngine } from "../src/engine/background.ts";
 import { execFile } from "node:child_process";
-import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -26,7 +26,7 @@ import {
   Stream,
 } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
 import { expect, vi } from "vite-plus/test";
 import { z } from "zod";
@@ -81,6 +81,23 @@ import { startSidecar } from "../src/engine/sidecar.ts";
 import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { sessionRows, ThreadView } from "../src/engine/view.ts";
 import { ShellFrame, ThreadFrame } from "../src/engine/wire.ts";
+
+const seedFixtureT3 = (baseDir: string) =>
+  Effect.tryPromise(async () => {
+    const userdata = join(baseDir, "userdata");
+    await mkdir(userdata, { recursive: true });
+    try {
+      await writeFile(
+        join(userdata, "settings.json"),
+        JSON.stringify({ enableProviderUpdateChecks: false }),
+        { flag: "wx" },
+      );
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+    }
+  });
+const fixtureSidecar = (...args: Parameters<typeof startSidecar>) =>
+  seedFixtureT3(args[0]).pipe(Effect.orDie, Effect.andThen(startSidecar(...args)));
 
 // The published binary emitted these frames. The fixture model name is normalized.
 const chunk = Schema.Struct({
@@ -568,7 +585,9 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
   options?: Partial<EngineOptions>,
 ) {
   const root = yield* Effect.tryPromise(() => mkdtemp(join(tmpdir(), "pe-t3-engine-")));
-  const { binaryPath, ...provider } = yield* Effect.tryPromise(() => fixtureProvider(root));
+  const { binaryPath, ...provider } = yield* Effect.tryPromise(() =>
+    fixtureProvider(root, "codex"),
+  );
   const pids = new Set<number>();
   let origin = "";
   yield* Effect.scoped(
@@ -579,8 +598,21 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
         ...provider,
         lanes: fixtureLanes,
         ...options,
+        env: {
+          ...provider.env,
+          HOME: root,
+          USERPROFILE: root,
+          PATH: [
+            root,
+            process.env.SystemRoot,
+            join(process.env.SystemRoot ?? "C:/Windows", "System32"),
+          ]
+            .filter(Boolean)
+            .join(delimiter),
+          ...options?.env,
+        },
       };
-      const sidecar = yield* startSidecar(engineOptions.baseDir, engineOptions.env);
+      const sidecar = yield* fixtureSidecar(engineOptions.baseDir, engineOptions.env);
       const engine = yield* openEngineOnSidecar(engineOptions, sidecar);
       expect(engine.pid).toBeTypeOf("number");
       origin = engine.origin;
@@ -640,7 +672,7 @@ effectTest(
           }),
           Effect.timeout("20 seconds"),
         );
-        expect(codex).toMatchObject({ home: root, canInstall: true, canSignIn: true });
+        expect(codex).toMatchObject({ home: root, canInstall: false, canSignIn: true });
         expect(codex?.installation?.phase).toBeDefined();
         expect(codex?.signIn?.phase).toBeDefined();
         const token = "isolated-fixture-secret-value";
@@ -691,11 +723,10 @@ effectTest(
     TestClock.withLive(
       Effect.gen(function* () {
         const root = yield* Effect.tryPromise(() => mkdtemp(join(tmpdir(), "pe-lanes-")));
-        const { binaryPath, env } = yield* Effect.tryPromise(() => fixtureProvider(root));
+        const { binaryPath, env } = yield* Effect.tryPromise(() => fixtureProvider(root, "codex"));
         const machine = stateTree(stateRoot("dev", root, root));
         const fs = yield* FileSystem.FileSystem;
         if (process.platform === "win32") {
-          const system = process.env.SystemRoot ?? "C:/Windows";
           const launcherHome = join(root, "node_modules", "@anthropic-ai", "claude-code", "bin");
           yield* fs.makeDirectory(launcherHome, { recursive: true });
           yield* Effect.tryPromise(() => fixtureProvider(launcherHome, "claude"));
@@ -703,11 +734,22 @@ effectTest(
             join(root, "claude.cmd"),
             '@echo off\r\n"%~dp0node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe" %*\r\n',
           );
-          vi.stubEnv("PATH", [root, join(system, "System32"), system].join(delimiter));
           vi.stubEnv("USERPROFILE", root);
           vi.stubEnv("HOME", root);
           yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
         }
+        const system = process.env.SystemRoot ?? "C:/Windows";
+        const path = vi
+          .spyOn(EnginePath, "freshWindowsPath")
+          .mockReturnValue(
+            Effect.succeed(
+              EnginePath.registryPath(
+                { Path: [join(system, "System32"), system].join(delimiter) },
+                { Path: "%FRESH_NPM%", FRESH_NPM: root },
+                {},
+              ),
+            ),
+          );
         const directoryRead = yield* Deferred.make<void>();
         let stallDirectoryRead = false;
         const fixtureFs = {
@@ -725,19 +767,11 @@ effectTest(
         const orphan = laneRoute("codex", { gateway: partial, credential: "subscription" });
         const secondPartial = laneRoute("codex", { gateway: partial, credential: "gateway-key" });
         let failSecondWrite = true;
-        let selectedBinary = binaryPath;
-        let batchFailures = 0;
-        let batchWrites = 0;
         let unreadableFirmKey = false;
         const machineState = vi.spyOn(Ownership, "hostState").mockReturnValue(machine);
         const firmHome = vi
           .spyOn(ProductPaths, "firmHomeAsync")
           .mockResolvedValue({ root: null, looked: [] });
-        const binary = vi
-          .spyOn(CodexSetup, "codexCandidates")
-          .mockImplementation(() =>
-            Effect.sync(() => [{ path: selectedBinary, source: "path" as const }]),
-          );
         const firmKey = vi
           .spyOn(SharedKeys, "sharedKeysAsync")
           .mockImplementation(async () =>
@@ -748,7 +782,7 @@ effectTest(
         let sidecar: Effect.Success<ReturnType<typeof startSidecar>> | undefined;
         const open = vi.spyOn(Engine, "openEngine").mockImplementation((options) =>
           Effect.gen(function* () {
-            const started = yield* startSidecar(options.baseDir, { ...options.env, ...env });
+            const started = yield* fixtureSidecar(options.baseDir, { ...options.env, ...env });
             sidecar = started;
             const rpc = yield* connectT3(started);
             yield* rpc.settings
@@ -771,13 +805,6 @@ effectTest(
               settings: {
                 ...engine.settings,
                 updateSettings: (input) => {
-                  if (input.patch.providerInstances) {
-                    batchWrites++;
-                    if (batchFailures > 0) {
-                      batchFailures--;
-                      return new T3SettingsFailure({ operation: "update" });
-                    }
-                  }
                   const mutation = input.providerInstanceMutation;
                   if (failSecondWrite && mutation?.instanceId === secondPartial.instanceId) {
                     failSecondWrite = false;
@@ -794,7 +821,7 @@ effectTest(
             open.mockRestore();
             firmKey.mockRestore();
             firmHome.mockRestore();
-            binary.mockRestore();
+            path.mockRestore();
             machineState.mockRestore();
           }),
         );
@@ -817,10 +844,6 @@ effectTest(
         const rpc = yield* connectT3(sidecar);
         const door = yield* makeAgentSettingsDoor(engine.settings, () => engine.providers);
         if (process.platform === "win32") {
-          expect(engine.providers.program?.("claude")).toMatchObject({
-            state: "selected",
-            path: join(root, "claude.cmd"),
-          });
           yield* door.act({ kind: "check-again", instanceId: fixtureLanes[1].instanceId });
           expect(engine.providers.engineInstallation("claude").state).toBe("installed");
           expect(
@@ -832,8 +855,8 @@ effectTest(
         );
         const partialWrite = yield* door
           .act({ kind: "field", path: ["inferenceGateway"], value: partial })
-          .pipe(Effect.exit);
-        expect(partialWrite._tag).toBe("Failure");
+          .pipe(Effect.flip);
+        expect(partialWrite).toMatchObject({ _tag: "GatewaySaveDeadline", committed: true });
         expect(
           settings(yield* rpc.settings.getSettings()).providerInstances[orphan.instanceId]?.enabled,
         ).toBe(true);
@@ -991,46 +1014,6 @@ effectTest(
           run: keep.value.run,
         });
         const routed = withGateway.lanes.find((lane) => lane.pays === "gateway-key")!;
-        const migrated = withGateway.lanes.filter(
-          ({ engine, pays }) => engine === "codex" && pays !== "personal-key",
-        );
-        expect(migrated).toHaveLength(4);
-        const paths = Effect.gen(function* () {
-          const saved = settings(yield* rpc.settings.getSettings()).providerInstances;
-          return migrated.map(
-            ({ id }) =>
-              Schema.decodeUnknownSync(Schema.Struct({ binaryPath: Schema.String }))(
-                saved[id]?.config,
-              ).binaryPath,
-          );
-        });
-        const replacementProgram = yield* Effect.tryPromise(() =>
-          fixtureProvider(root, "next-codex"),
-        );
-        selectedBinary = replacementProgram.binaryPath;
-        batchWrites = 0;
-        batchFailures = 1;
-        yield* engine.reconcile();
-        expect(new Set(yield* paths)).toEqual(new Set([binaryPath]));
-        yield* engine.reconcile();
-        expect(new Set(yield* paths)).toEqual(new Set([replacementProgram.binaryPath]));
-        selectedBinary = binaryPath;
-        batchFailures = 3;
-        for (let failure = 0; failure < 3; failure++) {
-          yield* engine.reconcile();
-          expect(new Set(yield* paths)).toEqual(new Set([replacementProgram.binaryPath]));
-          expect(engine.providers.program?.("codex").state).toBe("failed");
-        }
-        yield* engine.reconcile();
-        expect(new Set(yield* paths)).toEqual(new Set([binaryPath]));
-        expect(batchWrites).toBe(6);
-        yield* lanes(({ lanes }) =>
-          migrated.every(({ id }) => lanes.some((entry) => entry.id === id && ready(entry))),
-        );
-        const firmAfterUpdate = yield* start("lane-evidence", firmChoice);
-        expect(readEvidence(yield* completed(firmAfterUpdate.session))).toMatchObject({
-          key: fingerprint(firmCredential),
-        });
         const gatewayChoice = { lane: routed.id, model: fixtureModel.model };
         const gatewayAnswer = yield* start("lane-evidence", gatewayChoice);
         const routeEvidence = readEvidence(yield* completed(gatewayAnswer.session));
@@ -1222,6 +1205,117 @@ effectTest(
       }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
     ),
   150_000,
+);
+
+effectTest(
+  "one fixture Claude install and removal refresh all enabled Claude setups",
+  () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        if (process.platform !== "win32") return;
+        const fs = yield* FileSystem.FileSystem;
+        const actual = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "pe-claude-refresh-" });
+        const system = process.env.SystemRoot ?? "C:/Windows";
+        const path = vi
+          .spyOn(EnginePath, "freshWindowsPath")
+          .mockReturnValue(
+            Effect.succeed([root, join(system, "System32"), system].join(delimiter)),
+          );
+        const machine = stateTree(stateRoot("dev", root, root));
+        const ownership = vi.spyOn(Ownership, "hostState").mockReturnValue(machine);
+        yield* seedFixtureT3(join(machine.state, "t3"));
+        const firm = vi
+          .spyOn(ProductPaths, "firmHomeAsync")
+          .mockResolvedValue({ root: null, looked: [] });
+        const key = vi
+          .spyOn(SharedKeys, "sharedKeysAsync")
+          .mockResolvedValue({ keys: { "anthropic.api-key": "fixture-firm-only" } });
+        vi.stubEnv("HOME", root);
+        vi.stubEnv("USERPROFILE", root);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            path.mockRestore();
+            ownership.mockRestore();
+            firm.mockRestore();
+            key.mockRestore();
+            vi.unstubAllEnvs();
+          }),
+        );
+        const installed = join(root, "claude.exe");
+        let installs = 0;
+        const fakeInstaller = ChildProcessSpawner.make(() =>
+          Effect.gen(function* () {
+            installs++;
+            yield* Effect.promise(() => fixtureProvider(root, "claude"));
+            return yield* actual.spawn(
+              ChildProcess.make(process.execPath, ["-e", "process.exit(0)"]),
+            );
+          }),
+        );
+        const engine = yield* openHostEngine("http://127.0.0.1", (gateway) =>
+          Effect.succeed({
+            gateway,
+            models: [
+              { id: "fixture-claude", endpoints: ["/v1/messages"], requiresClientAuth: false },
+              { id: "fixture-claude-sub", endpoints: ["/v1/messages"], requiresClientAuth: true },
+            ],
+          }),
+        ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fakeInstaller));
+        const door = yield* makeAgentSettingsDoor(engine.settings, () => engine.providers);
+        const direct = fixtureLanes[1].instanceId;
+        const snapshot = (test: (rows: readonly Lane[]) => boolean) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const read = yield* Deferred.make<readonly Lane[]>();
+              const off = engine.observeLanes((catalog) => {
+                if ("error" in catalog) return;
+                const rows = catalog.lanes.filter(
+                  (lane) => lane.engine === "claude" && lane.pays !== "personal-key",
+                );
+                if (test(rows)) Deferred.doneUnsafe(read, Effect.succeed(rows));
+              });
+              yield* Effect.addFinalizer(() => Effect.sync(off));
+              return yield* Deferred.await(read).pipe(Effect.timeout("35 seconds"));
+            }),
+          );
+        const missing = (rows: readonly Lane[]) =>
+          rows.length === 4 &&
+          rows.every(({ state }) => state.is === "needs" && state.why === "not-installed");
+        yield* door.act({
+          kind: "field",
+          path: ["inferenceGateway"],
+          value: "https://fixture.test",
+        });
+        yield* snapshot(missing);
+        yield* door.act({ kind: "install", instanceId: direct });
+        const rows = yield* snapshot(
+          (rows) =>
+            rows.length === 4 &&
+            rows.every(
+              ({ state }) =>
+                state.is !== "checking" && (state.is !== "needs" || state.why !== "not-installed"),
+            ) &&
+            rows.some(
+              ({ id, state }) =>
+                id === direct && state.is === "needs" && state.why === "not-signed-in",
+            ),
+        );
+        expect(installs).toBe(1);
+        const settingsRows = (yield* door.read()).providers?.filter(({ id }) =>
+          rows.some((row) => row.id === id),
+        );
+        expect(settingsRows).toHaveLength(4);
+        expect(settingsRows?.every((row) => row.installed && !row.canInstall)).toBe(true);
+        yield* fs.remove(installed);
+        yield* door.act({ kind: "check-again", instanceId: direct });
+        yield* snapshot(missing);
+        console.info(
+          "One fixture Claude install removed Install across four setups, direct needs Sign in; removal restored Install",
+        );
+      }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
+    ),
+  120_000,
 );
 
 const request = (body: unknown) =>
@@ -1728,10 +1822,16 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
   const root = yield* Effect.tryPromise(() =>
     mkdtemp(join(process.env.PE_TEST_HOME_ROOT!, "t3-host-")),
   );
-  const provider = yield* Effect.tryPromise(() => fixtureProvider(root));
-  const binary = vi
-    .spyOn(CodexSetup, "codexCandidates")
-    .mockReturnValue(Effect.succeed([{ path: provider.binaryPath, source: "path" as const }]));
+  const provider = yield* Effect.tryPromise(() => fixtureProvider(root, "codex"));
+  const path = vi
+    .spyOn(EnginePath, "freshWindowsPath")
+    .mockReturnValue(
+      Effect.succeed(
+        [root, process.env.SystemRoot, join(process.env.SystemRoot ?? "C:/Windows", "System32")]
+          .filter(Boolean)
+          .join(delimiter),
+      ),
+    );
   const ready = yield* Deferred.make<{
     engine: SessionEngine;
     sidecar: Effect.Success<ReturnType<typeof startSidecar>>;
@@ -1770,7 +1870,7 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       restore.mockRestore();
-      binary.mockRestore();
+      path.mockRestore();
     }),
   );
   const host = yield* Effect.acquireRelease(
@@ -2536,19 +2636,22 @@ effectTest(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "pe-no-codex-" });
-        const machine = vi.spyOn(Ownership, "hostState").mockReturnValue(stateTree(root));
+        const state = stateTree(root);
+        const machine = vi.spyOn(Ownership, "hostState").mockReturnValue(state);
+        yield* seedFixtureT3(join(state.state, "t3"));
         const firm = vi
           .spyOn(ProductPaths, "firmHomeAsync")
           .mockResolvedValue({ root: null, looked: [] });
         let discoveryAt = 0;
-        const discovery = vi.spyOn(CodexSetup, "codexCandidates").mockReturnValue(
+        const discovery = vi.spyOn(EnginePath, "freshWindowsPath").mockImplementation(() =>
           Clock.currentTimeMillis.pipe(
             Effect.tap((now) =>
               Effect.sync(() => {
-                discoveryAt = now;
+                if (!discoveryAt) discoveryAt = now;
               }),
             ),
-            Effect.andThen(Effect.never),
+            Effect.andThen(Effect.sleep("8 seconds")),
+            Effect.as(root),
           ),
         );
         vi.stubEnv("PATH", root);
@@ -2591,8 +2694,6 @@ effectTest(
         expect(firstFrameMs).toBeLessThan(100);
         expect(lookupMs).toBeGreaterThanOrEqual(8_000);
         console.info("Cold executable lookup witness", { firstFrameMs, lookupMs, frames });
-        expect(starting.providers()?.program?.("codex").state).toBe("failed");
-        expect(starting.providers()?.program?.("claude").state).toBe("missing");
         yield* starting.providers()?.list() ?? Effect.void;
         expect(spawn).not.toHaveBeenCalled();
       }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
@@ -2641,8 +2742,8 @@ effectTest(
             .spyOn(ProductPaths, "firmHome")
             .mockReturnValue({ root: null, looked: [] });
           const binary = vi
-            .spyOn(CodexSetup, "codexCandidates")
-            .mockReturnValue(Effect.succeed([{ path: binaryPath, source: "path" as const }]));
+            .spyOn(EnginePath, "freshWindowsPath")
+            .mockReturnValue(Effect.succeed(dirname(binaryPath)));
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
               binary.mockRestore();

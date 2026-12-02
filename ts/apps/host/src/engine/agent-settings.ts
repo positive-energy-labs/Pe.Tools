@@ -11,12 +11,7 @@ import { laneKeyName } from "../t3-provider-homes.ts";
 import generated from "./agent-settings.generated.json" with { type: "json" };
 import type { ProviderRuntime } from "./provider-wire.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
-import {
-  GatewaySaveDeadline,
-  ProgramPathUnconfirmed,
-  SettingsWriteTimeout,
-  withSettingsWrite,
-} from "./settings-write.ts";
+import { GatewaySaveDeadline, SettingsWriteTimeout, withSettingsWrite } from "./settings-write.ts";
 import { accountNeedsSignIn } from "./lanes.ts";
 
 const instance = Schema.StructWithRest(
@@ -77,8 +72,7 @@ const settingsFailure = (operation: "read" | "update") => (cause: unknown) =>
 const updateFailure = (cause: unknown) =>
   cause instanceof AgentSettingsRefusal ||
   cause instanceof SettingsWriteTimeout ||
-  cause instanceof GatewaySaveDeadline ||
-  cause instanceof ProgramPathUnconfirmed
+  cause instanceof GatewaySaveDeadline
     ? cause
     : settingsFailure("update")(cause);
 
@@ -245,7 +239,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
                 : lane.pays === "subscription" && directStatus?.setup?.canAuthenticate === true;
             const [runtimeInstallation, signIn] = yield* Effect.all(
               [
-                !codexSetup && (nativeClaude || canInstall)
+                !codexSetup && (nativeClaude || directStatus?.setup?.canInstall)
                   ? port.installation(setupId).pipe(Effect.orElseSucceed(() => undefined))
                   : Effect.succeed(undefined),
                 lane.pays === "subscription" && (nativeClaude || canSignIn)
@@ -264,26 +258,18 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
               ? "Disabled"
               : program.state === "checking"
                 ? "Checking status"
-                : program.state === "could-not-start"
-                  ? "Could not start"
-                  : program.state === "unchecked" || !actual
-                    ? "Could not check"
-                    : installed === false
-                      ? "Runtime unavailable"
-                      : accountSignedIn
-                        ? "Authenticated"
-                        : lane.pays === "subscription" && accountNeedsSignIn(account)
-                          ? "Sign-in required"
-                          : actual.status === "ready"
-                            ? "Ready"
-                            : "Check required";
+                : program.state === "unchecked" || !actual
+                  ? "Could not check"
+                  : installed === false
+                    ? "Runtime unavailable"
+                    : accountSignedIn
+                      ? "Authenticated"
+                      : lane.pays === "subscription" && accountNeedsSignIn(account)
+                        ? "Sign-in required"
+                        : actual.status === "ready"
+                          ? "Ready"
+                          : "Check required";
             const version = program.state === "installed" ? program.version : undefined;
-            const selection = port.program?.(lane.engine);
-            const managedCodex =
-              lane.engine === "codex" &&
-              installed === true &&
-              selection?.state === "selected" &&
-              selection.source === "pe";
             const advisory = directStatus?.versionAdvisory;
             const update = directStatus?.updateState;
             for (const detail of [update?.message, installation?.message, signIn?.message])
@@ -311,9 +297,10 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
               canSignOut:
                 accountSignedIn &&
                 (nativeClaude || nativeCodex || (directStatus?.auth.canLogout ?? canSignIn)),
-              canUpdate: installed === true && (managedCodex || advisory?.canUpdate === true),
-              ...(advisory && !managedCodex ? { latestVersion: advisory.latestVersion } : {}),
-              ...(update && !managedCodex ? { updateStatus: update.status } : {}),
+              canUpdate:
+                installed === true && (Boolean(codexSetup) || advisory?.canUpdate === true),
+              ...(advisory && !codexSetup ? { latestVersion: advisory.latestVersion } : {}),
+              ...(update && !codexSetup ? { updateStatus: update.status } : {}),
               ...(installation
                 ? {
                     installation: {
@@ -321,9 +308,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
                       message:
                         installation.phase === "failed"
                           ? "Pea could not install the engine."
-                          : installation.phase === "unconfirmed" && (codexSetup || nativeClaude)
-                            ? installation.message
-                            : null,
+                          : null,
                     },
                   }
                 : {}),
@@ -498,14 +483,23 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           yield* checkedField([gatewayField], act);
           if (typeof act.value !== "string")
             return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
-          yield* inference.setGateway(act.value).pipe(Effect.mapError(updateFailure));
+          yield* inference.setGateway(act.value).pipe(
+            Effect.mapError(updateFailure),
+            Effect.tapError((error) =>
+              Effect.sync(() => {
+                if (error instanceof GatewaySaveDeadline && error.committed) {
+                  applied();
+                  forgetSends();
+                }
+              }),
+            ),
+          );
           forgetSends();
           applied();
           return yield* read().pipe(
-            Effect.timeoutOrElse({
-              duration: "4 seconds",
-              orElse: () => new GatewaySaveDeadline({ committed: true }),
-            }),
+            Effect.timeout("4 seconds"),
+            Effect.catch(() => new GatewaySaveDeadline({ committed: true })),
+            Effect.catchDefect(() => new GatewaySaveDeadline({ committed: true })),
           );
         }
         const { path } = yield* checkedField(spec.general, act);

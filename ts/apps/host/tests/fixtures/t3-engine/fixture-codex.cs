@@ -1,12 +1,28 @@
 using System;
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 class FixtureCodex {
     static int Main(string[] args) {
+        if (args.Length >= 2 && args[0] == "auth" && args[1] == "status") {
+            Console.WriteLine("{\"loggedIn\":false,\"authMethod\":\"none\"}");
+            return 0;
+        }
         if (args.Length > 0 && args[0] == "--version") {
             var version = System.Reflection.Assembly.GetExecutingAssembly().Location + ".fixture-version";
             Console.WriteLine("codex-cli " + (System.IO.File.Exists(version) ? System.IO.File.ReadAllText(version).Trim() : "0.159.0"));
+            return 0;
+        }
+        if (Array.IndexOf(args, "--input-format") >= 0 || Array.IndexOf(args, "--output-format") >= 0) {
+            string line;
+            while ((line = Console.ReadLine()) != null) {
+                var id = Regex.Match(line, "\"request_id\"\\s*:\\s*\"([^\"]+)\"");
+                if (!id.Success) continue;
+                Console.WriteLine("{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\""
+                    + id.Groups[1].Value + "\",\"response\":{\"account\":{\"tokenSource\":\"none\",\"apiKeySource\":\"none\",\"apiProvider\":\"firstParty\"},\"commands\":[],\"models\":[],\"output_style\":\"default\",\"available_output_styles\":[]}}}");
+                Console.Out.Flush();
+            }
             return 0;
         }
         int output = Array.IndexOf(args, "--output-last-message");

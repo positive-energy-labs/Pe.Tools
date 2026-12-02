@@ -1,6 +1,5 @@
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
 import { sessionDoor } from "./engine/host.ts";
-import { programPathNotice } from "./engine/settings-write.ts";
 import type { SessionEnginePort } from "./engine/background.ts";
 import {
   contentRootsReady,
@@ -1579,10 +1578,6 @@ const settingsResponse = Effect.fn("AgentSettingsDoor.respond")(function* (
             },
             { status: 504 },
           ),
-        ),
-      ProgramPathUnconfirmed: (problem) =>
-        Effect.succeed(
-          HttpServerResponse.jsonUnsafe({ error: programPathNotice(problem) }, { status: 409 }),
         ),
       // Sidecar errors can include config or credential values. Keep the HTTP response fixed.
       AgentSettingsUnavailable: ({ offline }) =>

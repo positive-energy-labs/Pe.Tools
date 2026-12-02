@@ -15,7 +15,7 @@ import { Cause, Effect, Fiber, Schema, Stream, type Semaphore } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { Rpc } from "effect/rpc";
 import type { connectT3 } from "./rpc.ts";
-import { programCommand, type EngineProgram } from "./programs.ts";
+import { programCommand } from "./engine-path.ts";
 import type { EngineInstallation } from "./lanes.ts";
 import type { Lane } from "@pe/agent-contracts/pea-session";
 import type { GatewayReading } from "./gateway-models.ts";
@@ -132,7 +132,6 @@ export interface ProviderRuntime {
   readonly providerWrites?: (act: AgentSettingsAct, entry: LaneRoute) => Semaphore.Semaphore;
   readonly nativeClaude?: string;
   readonly nativeCodex?: string;
-  readonly program?: (name: Lane["engine"]) => EngineProgram;
   readonly engineInstallation: (name: Lane["engine"]) => EngineInstallation;
   readonly subscriptionAccount?: (entry: LaneRoute) => SubscriptionAccount;
   readonly codexSetup?: () => {
@@ -159,7 +158,7 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
   runtime: ProviderRuntime,
   instanceId: string,
   home: string,
-  binary: () => string,
+  path: string,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const scope = yield* Effect.scope;
@@ -172,7 +171,8 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
   env.CODEX_HOME = home;
   let state: ProviderSignIn | undefined;
   let login: Fiber.Fiber<void> | undefined;
-  const command = (args: readonly string[]) => programCommand(binary(), args, env);
+  const command = (args: readonly string[]) =>
+    programCommand("codex", args, { ...env, PATH: path });
   const refresh = () =>
     runtime.act({ kind: "refresh-provider", instanceId }, "codex").pipe(Effect.ignore);
   return {

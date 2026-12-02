@@ -94,7 +94,6 @@ export const providerInstallation = Schema.Struct({
     "extracting",
     "verifying",
     "succeeded",
-    "unconfirmed",
     "failed",
     "cancelled",
   ]),

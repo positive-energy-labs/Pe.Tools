@@ -20,7 +20,7 @@ export type LaneResult = { model: Model } | Needs;
 export type ProviderReport = (typeof Providers.Type)[number];
 
 export type EngineInstallation =
-  | { state: "missing" | "checking" | "unchecked" | "could-not-start" }
+  | { state: "missing" | "checking" | "unchecked" }
   | { state: "installed"; version?: string };
 export type SubscriptionAccount = ProviderReport["auth"];
 export const accountNeedsSignIn = (account: SubscriptionAccount) =>
@@ -138,7 +138,6 @@ export function laneState(
   if (provider?.enabled === false) return { is: "off" };
   if (installation.state === "checking" || probe === "pending") return { is: "checking" };
   if (installation.state === "missing") return need("not-installed");
-  if (installation.state === "could-not-start") return need("did-not-start");
   if (
     installation.state === "unchecked" ||
     probe === "failed" ||

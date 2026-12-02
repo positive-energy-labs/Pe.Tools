@@ -1,83 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ProviderInstallation } from "@pe/agent-contracts/agent-settings";
 import { Cause, Effect, Fiber, FileSystem, Option, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { ProviderRuntime } from "./provider-wire.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
-import { programsOnPath, type EngineProgram, type ProgramPath } from "./programs.ts";
-import { ProgramPathUnconfirmed, programPathNotice } from "./settings-write.ts";
+import type { EngineInstallation } from "./lanes.ts";
 
 const version = /^\d+\.\d+\.\d+$/;
-const activeVersion = Schema.fromJsonString(
-  Schema.Struct({
-    version: Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/)),
-  }),
-);
-const peExecutable = (root: string, release: string) => join(root, release, "bin", "codex.exe");
 const supportsInstall = process.platform === "win32" && process.arch === "x64";
-
-export const codexCandidates = Effect.fn("CodexSetup.candidates")(function* (
-  t3Tools: string,
-  peReleases: string,
-  searchPath: string | undefined,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const unavailable = (source: string) =>
-    engineDiagnostics.event("program-discovery", {
-      engine: "codex",
-      source,
-      outcome: "unavailable",
-    });
-  const [active, managed] = yield* Effect.all(
-    [
-      fs.readFileString(join(t3Tools, "active.json")).pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(activeVersion)),
-        Effect.map(Option.some),
-        Effect.timeout("2 seconds"),
-        Effect.catch((error) =>
-          error._tag === "PlatformError" && error.reason._tag === "NotFound"
-            ? Effect.succeed(Option.none())
-            : unavailable("t3").pipe(Effect.as(Option.none())),
-        ),
-      ),
-      fs.readDirectory(peReleases).pipe(
-        Effect.timeout("2 seconds"),
-        Effect.catch((error) =>
-          error._tag === "PlatformError" && error.reason._tag === "NotFound"
-            ? Effect.succeed([])
-            : unavailable("pe").pipe(Effect.as([])),
-        ),
-      ),
-    ],
-    { concurrency: 2 },
-  );
-  const t3 = Option.isSome(active)
-    ? [
-        {
-          source: "t3",
-          path: join(
-            t3Tools,
-            active.value.version,
-            "bin",
-            process.platform === "win32" ? "codex.exe" : "codex",
-          ),
-        } satisfies ProgramPath,
-      ]
-    : [];
-  const releases = managed
-    .filter((name) => version.test(name))
-    .sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
-  // Install, restart and recheck all select the first verified candidate in this order.
-  return [
-    ...releases.map(
-      (release): ProgramPath => ({ source: "pe", path: peExecutable(peReleases, release) }),
-    ),
-    ...t3,
-    ...programsOnPath("codex", searchPath),
-  ];
-});
-
 // Stage the complete standalone package on the same volume as the physical release directories.
 // A `current` junction would be blocked by Windows RedirectionGuard.
 const installScript = String.raw`
@@ -114,9 +45,8 @@ class CodexSetupFailed extends Schema.TaggedError<CodexSetupFailed>()("CodexSetu
 export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(function* (
   runtime: ProviderRuntime,
   instanceId: string,
-  peReleases: string,
-  program: () => EngineProgram,
-  verifyInstalled: () => Effect.Effect<{ version: string; managed: boolean } | undefined, unknown>,
+  destination: string,
+  verifyInstalled: () => Effect.Effect<EngineInstallation, unknown>,
 ) {
   const scope = yield* Effect.scope;
   const fs = yield* FileSystem.FileSystem;
@@ -125,6 +55,7 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
   let installation: ProviderInstallation | undefined;
   let installFiber: Fiber.Fiber<void> | undefined;
   const install = Effect.fn("CodexSetup.install")(function* (state: ProviderInstallation) {
+    const peReleases = dirname(destination);
     yield* fs.makeDirectory(peReleases, { recursive: true });
     const stage = yield* fs.makeTempDirectoryScoped({ directory: peReleases, prefix: ".install-" });
     const env = Object.fromEntries(
@@ -171,34 +102,29 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
     if (status !== 0 || !release)
       return yield* new CodexSetupFailed({ problem: status === 2 ? "checksum" : "installer" });
     const installedVersion = release;
-    const path = peExecutable(peReleases, installedVersion);
-    // Publish only a complete package. Running turns can keep using the previous release.
-    const active = program();
-    if (active.state !== "selected" || active.path !== path) {
-      const destination = join(peReleases, installedVersion);
-      yield* Effect.gen(function* () {
-        const backup = join(peReleases, `.previous-${randomUUID()}`);
-        const exists = yield* fs.exists(destination);
-        if (exists) yield* fs.rename(destination, backup);
-        yield* fs
-          .rename(join(stage, "package"), destination)
-          .pipe(
-            Effect.onError(() =>
-              exists ? fs.rename(backup, destination).pipe(Effect.ignore) : Effect.void,
-            ),
-          );
-        if (exists) yield* fs.remove(backup, { recursive: true }).pipe(Effect.ignore);
-      }).pipe(Effect.uninterruptible);
-    }
+    yield* Effect.gen(function* () {
+      const backup = join(peReleases, `.previous-${randomUUID()}`);
+      const exists = yield* fs.exists(destination);
+      if (exists) yield* fs.rename(destination, backup);
+      yield* fs
+        .rename(join(stage, "package"), destination)
+        .pipe(
+          Effect.onError(() =>
+            exists ? fs.rename(backup, destination).pipe(Effect.ignore) : Effect.void,
+          ),
+        );
+      if (exists) yield* fs.remove(backup, { recursive: true }).pipe(Effect.ignore);
+    }).pipe(Effect.uninterruptible);
     const verified = yield* verifyInstalled();
-    if (!verified) return yield* new CodexSetupFailed({ problem: "installer" });
+    if (verified.state !== "installed" || !verified.version)
+      return yield* new CodexSetupFailed({ problem: "installer" });
     installation = {
       ...state,
       phase: "succeeded",
       version: verified.version,
       installedVersion: verified.version,
       message:
-        verified.version === installedVersion && verified.managed
+        verified.version === installedVersion
           ? `Codex ${verified.version} installed.`
           : `Codex ${verified.version} is in use from another installation.`,
     };
@@ -218,16 +144,13 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
         if (act.kind !== "install" && act.kind !== "update-runtime")
           return yield* auth.act(act, driver);
         if (installFiber) return yield* new CodexSetupFailed({ problem: "busy" });
-        const current = program();
-        if (act.kind === "update-runtime" && "source" in current && current.source !== "pe")
-          return yield* auth.act(act, driver);
         const state: ProviderInstallation = {
           operationId: randomUUID(),
           phase: "downloading",
           downloadedBytes: 0,
           totalBytes: null,
           version: null,
-          installedVersion: current.state === "selected" ? current.version : null,
+          installedVersion: null,
           canRemove: false,
           message: "Downloading Codex from OpenAI.",
         };
@@ -241,14 +164,6 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
               if (exit._tag === "Success" || installation?.phase === "succeeded") return;
               const cancelled = Cause.hasInterruptsOnly(exit.cause);
               const error = Cause.findErrorOption(exit.cause);
-              if (Option.isSome(error) && error.value instanceof ProgramPathUnconfirmed) {
-                installation = {
-                  ...state,
-                  phase: "unconfirmed",
-                  message: programPathNotice(error.value),
-                };
-                return;
-              }
               installation = {
                 ...state,
                 phase: cancelled ? "cancelled" : "failed",

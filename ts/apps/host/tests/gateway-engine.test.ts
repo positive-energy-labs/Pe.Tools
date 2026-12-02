@@ -3,11 +3,7 @@ import { DateTime, Deferred, Effect, Exit, Fiber, Queue, Schema, Stream } from "
 import { TestClock } from "effect/testing";
 import { expect, vi, type Mock } from "vite-plus/test";
 import { SessionRef, type Lane, type Lanes } from "@pe/agent-contracts/pea-session";
-import {
-  openEngineOnSidecar,
-  type EngineOptions,
-  type SessionEngine,
-} from "../src/engine/engine.ts";
+import { openEngineOnSidecar, type SessionEngine } from "../src/engine/engine.ts";
 import { makeGatewayModelReader, type GatewayReading } from "../src/engine/gateway-models.ts";
 import * as Rpc from "../src/engine/rpc.ts";
 import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
@@ -50,7 +46,6 @@ const engineFixture = (
     ): Effect.Effect<{ providers: typeof Providers.Type }>;
   },
   createProject?: Mock,
-  program?: EngineOptions["program"],
 ) =>
   Effect.gen(function* () {
     const reading = gatewayCatalog ? yield* gatewayCatalog.read : undefined;
@@ -195,9 +190,6 @@ const engineFixture = (
         baseDir: "",
         workspaceRoot,
         lanes,
-        ...(program
-          ? { program, hasProgramCandidate: (name) => program(name).state === "selected" }
-          : {}),
         ...(defaultChoice
           ? { defaultChoice }
           : saved
@@ -853,89 +845,61 @@ effectTest("a refresh reply stays checking while a partial stream catches up", (
   }),
 );
 
-effectTest("all billing setups read one executable even when provider rows disagree", () =>
+effectTest("the shared installation survives older reports and setup retirement", () =>
   Effect.gen(function* () {
     const firm = laneRoute("codex", { gateway: "", credential: "firm-key" }, "fixture-key");
-    const routes = [directCodex, firm, gatewayCodex];
-    const reports = routes.map(({ instanceId }, index) => ({
+    const routes = [directCodex, firm];
+    const ready = routes.map(({ instanceId }, index) => ({
       instanceId,
       enabled: true,
-      installed: index === 0,
+      installed: true,
+      version: index === 0 ? "1.5.0" : "2.0.0",
+      checkedAt: index === 0 ? "2026-12-01T12:04:00Z" : "2026-12-01T12:05:00Z",
       models: [{ slug: original.model, name: "Codex" }],
     }));
-    const programs = {
-      missing: { state: "missing" },
-      installed: { state: "selected", source: "path", path: "codex.exe", version: "0.159.0" },
-    } as const;
-    let current: keyof typeof programs = "missing";
-    const feed = yield* Queue.unbounded<typeof Providers.Type>();
+    const reports = yield* Queue.unbounded<typeof Providers.Type>();
     const { engine } = yield* engineFixture(
-      {
-        read: Effect.succeed({
-          gateway,
-          models: [
-            {
-              id: original.model,
-              endpoints: ["/v1/responses"],
-              requiresClientAuth: false,
-            },
-          ],
-        }),
-      },
+      undefined,
       original,
-      reports,
+      ready,
       routes,
       undefined,
-      Stream.fromQueue(feed),
-      undefined,
-      undefined,
-      () => programs[current],
+      Stream.fromQueue(reports),
     );
     expect((yield* firstCatalog(engine)).lanes.map(({ state }) => state.is)).toEqual([
       "ready",
       "ready",
+    ]);
+    const published = yield* Deferred.make<void>();
+    let emissions = 0;
+    const off = engine.observeLanes((reading) => {
+      if ("lanes" in reading && ++emissions === 2) Deferred.doneUnsafe(published, Effect.void);
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(off));
+    yield* Queue.offer(
+      reports,
+      ready.map((row) => ({
+        ...row,
+        installed: false,
+        version: "1.0.0",
+        checkedAt: "2026-12-01T12:03:00Z",
+      })),
+    );
+    yield* Deferred.await(published);
+    expect(engine.providers.engineInstallation("codex")).toEqual({
+      state: "installed",
+      version: "2.0.0",
+    });
+    expect((yield* firstCatalog(engine)).lanes.map(({ state }) => state.is)).toEqual([
+      "ready",
       "ready",
     ]);
-    const door = yield* makeAgentSettingsDoor(
-      {
-        getSettings: () =>
-          Effect.succeed({
-            providerInstances: { [directCodex.instanceId]: { driver: "codex", enabled: true } },
-          }),
-        updateSettings: () => Effect.die("Unexpected save"),
-      },
-      () => ({
-        ...engine.providers,
-        codexSetup: () => ({ installation: undefined }),
-        list: () => Effect.succeed([]),
-      }),
-    );
-    expect((yield* door.read()).providers?.[0]).toMatchObject({
-      installed: true,
-      canInstall: false,
+    engine.replaceLanes([directCodex]);
+    expect(engine.providers.engineInstallation("codex")).toEqual({
+      state: "installed",
+      version: "2.0.0",
     });
-    let latest: Lanes | undefined;
-    const unsubscribe = engine.observeLanes((value) => {
-      if ("lanes" in value) latest = value;
-    });
-    yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
-    current = "installed";
-    engine.programChanged("codex");
-    const stopped = yield* Deferred.make<void>();
-    const watch = engine.observeLanes((reading) => {
-      if ("lanes" in reading && codex(reading).state.is === "needs")
-        Deferred.doneUnsafe(stopped, Effect.void);
-    });
-    yield* Effect.addFinalizer(() => Effect.sync(watch));
-    yield* Queue.offer(
-      feed,
-      reports.map((row) => ({ ...row, installed: false })),
-    );
-    yield* Deferred.await(stopped);
-    expect(latest?.lanes.map(({ state }) => state)).toEqual(
-      routes.map(() => ({ is: "needs", why: "did-not-start" })),
-    );
-    expect((yield* door.read()).providers?.[0]).toMatchObject({ canInstall: false });
+    expect(codex(yield* firstCatalog(engine)).state.is).toBe("ready");
   }),
 );
 

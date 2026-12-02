@@ -170,10 +170,6 @@ effectTest(
       act: () => Effect.void,
       installation: () => Effect.die("Pe owns the install state in existing mode"),
       signIn: () => Effect.succeed(undefined),
-      program: () =>
-        source
-          ? ({ state: "selected", source, path: "codex.exe", version: "0.159.0" } as const)
-          : ({ state: "missing" } as const),
       codexSetup: () => ({ installation }),
       engineInstallation: () =>
         source
@@ -216,7 +212,7 @@ effectTest(
     installation = undefined;
     expect(yield* codex).toMatchObject({ canInstall: false, canUpdate: true });
     source = "path";
-    expect(yield* codex).toMatchObject({ canInstall: false, canUpdate: false });
+    expect(yield* codex).toMatchObject({ canInstall: false, canUpdate: true });
   }),
 );
 

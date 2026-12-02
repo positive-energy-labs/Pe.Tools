@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Cause, Effect, Fiber, Option, Schema, Stream } from "effect";
+import { Cause, Effect, Fiber, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { ProviderInstallation, ProviderSignIn } from "@pe/agent-contracts/agent-settings";
 import type { ProviderRuntime } from "./provider-wire.ts";
-import { programCommand } from "./programs.ts";
-import { ProgramPathUnconfirmed, programPathNotice } from "./settings-write.ts";
+import { programCommand } from "./engine-path.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
 
 export const nativeClaudeBin = () => join(homedir(), ".local", "bin");
@@ -45,7 +44,7 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
   runtime: ProviderRuntime,
   instanceId: string,
   home: string,
-  binary: () => string,
+  path: string,
   verifyInstall: () => Effect.Effect<boolean, unknown>,
 ) {
   const scope = yield* Effect.scope;
@@ -56,6 +55,7 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
       ([key]) => !/^(ANTHROPIC_|CLAUDE_|CODEX_|OPENAI_)/i.test(key),
     ),
   );
+  env.PATH = path;
   env.CLAUDE_CONFIG_DIR = home;
   let installation: ProviderInstallation | undefined;
   let signIn: ProviderSignIn | undefined;
@@ -115,18 +115,14 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
             Effect.onExit((exit) =>
               Effect.sync(() => {
                 installFiber = undefined;
-                const error =
-                  exit._tag === "Failure" ? Cause.findErrorOption(exit.cause) : Option.none();
                 installation =
                   exit._tag === "Success"
                     ? { ...state, phase: "succeeded", message: "Claude Code installed." }
-                    : Option.isSome(error) && error.value instanceof ProgramPathUnconfirmed
-                      ? { ...state, phase: "unconfirmed", message: programPathNotice(error.value) }
-                      : {
-                          ...state,
-                          phase: "failed",
-                          message: "Claude Code installation did not finish.",
-                        };
+                    : {
+                        ...state,
+                        phase: "failed",
+                        message: "Claude Code installation did not finish.",
+                      };
               }),
             ),
             Effect.onExit((exit) =>
@@ -170,7 +166,7 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
           signIn = state;
           let exitCode: number | undefined;
           signInFiber = yield* Effect.gen(function* () {
-            const handle = yield* spawner.spawn(programCommand(binary(), ["auth", "login"], env));
+            const handle = yield* spawner.spawn(programCommand("claude", ["auth", "login"], env));
             let tail = "";
             yield* Effect.all(
               [
@@ -241,7 +237,7 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
         case "sign-out": {
           if (signInFiber) return yield* new ClaudeSetupRefused();
           const status = yield* spawner
-            .exitCode(programCommand(binary(), ["auth", "logout"], env))
+            .exitCode(programCommand("claude", ["auth", "logout"], env))
             .pipe(Effect.timeout("20 seconds"));
           if (status !== 0) return yield* new ClaudeSetupRefused();
           signIn = undefined;
