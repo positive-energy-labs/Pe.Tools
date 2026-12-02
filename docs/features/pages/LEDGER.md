@@ -3,6 +3,8 @@
 An agent or a person drops a folder of HTML under the product home and the host serves it at an open URL with doors into Revit: typed ops, show, captures, the thread target, and shared state. Captures are the one picture currency that every surface links. Source: muse rounds 1 and 2 of 2026-10-04 over the pressure-drop walkthrough (`.artifacts/pdrop/walkthru/`, gitignored) and the synthesized-views session of 2026-09-28.
 
 ## Decided
+- 2026-12-01, a published Page shows in Pea's chat as its own record, built from the publish result and never from the reply's prose: title, preview, and one Open that uses the ordinary Page opener. A republish of the same Page folds the earlier record to one line, and a refused publish stays visible with where it stopped (`check`, `capture` or `save`) and what to ask Pea. The host reads a Pea tool row whose output the engine's live feed withheld (`orchestration.getTurnItem`) before it names the outcome. PROVEN[browser, `ts/tests/e2e/j-page-card.ts` against the substituted engine, 2026-12-01]: no link in the reply, opened from the record, reopened after a host restart, republished, both refusals shown.
+- 2026-12-01, one host log line shape for a Page's life, `Pea {"event":"page","page":"page:@pages/<slug>",...}`: `stage: published` with its capture from the publisher, and `stage: opened | loaded | refused` with its `surface` from the frame (`POST /pe/pages/seen`).
 - 2026-11-30, owner ruling 4: a paired MCP device names its document per call and is admitted as Pea is; only the held acts stay held. Service callers stay refused.
 - 2026-11-30, a Page is a tool and its document is in its address ([ADR 0062](../../adr/0062-a-page-is-a-tool-its-document-is-in-its-address.md)); `binding.json`, the bind chip, `/bind` and person-pin consent are deleted, superseding the 2026-11-29 pin line below.
 - 2026-11-30, a Page declares `<meta name="pe-needs" content="document|project|family">`; none declared needs nothing, an unknown value reads as `document`. The shipped model Pages declare theirs.
@@ -118,6 +120,8 @@ An agent or a person drops a folder of HTML under the product home and the host 
   in one function scope; `tests/pages.test.ts` fails if a page's `esc` or `set` would collide.
 
 ## Owed
+- 2026-12-01, page card run: the web frame logs `opened` twice per open in the dev build (React development double effect, not checked in a production build). The Revit strip, Revit pane, tray and installed surfaces never post `page.seen`; only the web frame was driven. The Claude engine's Page publish path and a real model reply are unproven; the drive used the substituted Codex engine.
+- 2026-12-01, page card run: the engine's live feed (T3 0.1.13) marks every Pea tool row's output withheld and keeps only a compacted copy, not only a Page's; any record that reads tool output (captures, receipts) needs the same full-row read the Page record now uses.
 - Pages draw picture marks themselves; a kit component would keep them from being dropped.
 - 2026-11-30, review 2: another site can link the person to `/pages/<slug>/?<query it picks>`, which lands on the Page's Place in the person's app with that query. Pod Page code is trusted, so the exposure is the query it accepts. No mitigation yet.
 - 2026-11-30, review 2: Pages in Revit's own UI (ribbon strips, the dockable pane) need a load minted through their native credential. The mint point is `file()` in `ts/apps/host/src/pages-route.ts`, which today mints only for the person's browser frame. This is the toolbar run's to attach.
