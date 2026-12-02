@@ -342,9 +342,9 @@ export const PAGE_CARDS_PER_RUN = 20;
 export const SessionItemsPage = Schema.Struct({
   items: Schema.Array(Item),
   olderItems: Schema.Int,
-  /** The Page cards of the runs these items belong to, and the host start that computed them. */
+  /** The Page cards of the runs these items belong to, stamped when the host read them. */
   pages: Schema.Array(PageRun),
-  pageEpoch: Schema.NonEmptyString,
+  pageStamp: PageStamp,
 });
 
 export const SessionView = Schema.Struct({
@@ -394,13 +394,23 @@ export const SessionView = Schema.Struct({
   ),
   usage: optional(Schema.Struct({ used: Schema.Number, window: optional(Schema.Number) })),
   /**
-   * Page publications of the runs whose items this reading carries, by run. The host's
+   * Page publications by run: the runs whose items this reading carries, and when
+   * `pagesComplete`, every other run of the chat that has any. The host's
    * live reading joins them from its action journal; the engine never produces them, so a reading
    * without that journal (another machine's) has none.
    */
   pages: optional(Schema.Array(PageRun)),
-  /** The host start whose stamps `pages` carries; a reading from another start replaces them. */
-  pageEpoch: optional(Schema.NonEmptyString),
+  /**
+   * When the host sent this reading's snapshot: every (re)subscribe takes a new one, and updates
+   * from another host start are ignored.
+   */
+  pageStamp: optional(PageStamp),
+  /**
+   * `pages` holds every run of the chat that has cards, not only the runs of the items sent: a run
+   * it leaves out has none. When not, a run older than the ones it holds has only the cards an
+   * older-messages page read after this snapshot.
+   */
+  pagesComplete: optional(Schema.Boolean),
 });
 export type SessionView = typeof SessionView.Type;
 

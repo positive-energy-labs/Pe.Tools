@@ -19,8 +19,8 @@ import {
   PageRun,
   SessionPagesUpdate,
   SessionRef,
+  SessionView,
   type PageCard,
-  type SessionView,
 } from "@pe/agent-contracts/pea-session";
 import { resourceResponse } from "@pe/runtime/resource-stream";
 import {
@@ -376,7 +376,7 @@ test("a 10,000-card chat reopens within one frame and sends one card's change al
     emit.cards?.(cards);
     emit.view?.(view("completed", items));
     const opened = await read();
-    expect(opened.frame).toMatchObject({ kind: "snapshot" });
+    expect(opened.frame).toMatchObject({ kind: "snapshot", value: { pagesComplete: false } });
     expect(opened.bytes).toBeLessThanOrEqual(READING_MAX_FRAME_BYTES);
     const changed = cards.map((each) =>
       each.id === "run-4321"
@@ -571,6 +571,69 @@ test("a reloaded journal without a row sends its run's remaining cards, stamped 
     );
   } finally {
     await stream.cancel();
+    await close();
+  }
+});
+
+// The reconnect gap (2026-12-01): a browser that loaded older messages, lost its stream, and came
+// back within one host start kept a card removed while it was away. Every snapshot now carries
+// the cards of every run in the chat, so the browser replaces all it holds with it.
+test("a reconnect snapshot covers runs outside its rows, so a card removed while away is gone", async () => {
+  const later = { ...codex, run: run("run-2") };
+  const assistant = (ref: string, turn: string, size: number) => ({
+    kind: "assistant" as const,
+    ref: ItemRef.make(ref),
+    run: run(turn),
+    text: "x".repeat(size),
+    streaming: false,
+  });
+  // run-1 sits only in older messages: run-2's long reply fills the snapshot's rows.
+  const chat = view("completed", [
+    tool("publish", "run-1", "pea.pe_do"),
+    assistant("one", "run-1", 300_000),
+    tool("again", "run-2", "pea.pe_do"),
+    assistant("two", "run-2", 1_800_000),
+  ]);
+  const { journal, rewrite, close } = await journalOf([
+    saved("old"),
+    { ...saved("new"), caller: later },
+  ]);
+  const snapshotOf = Schema.decodeUnknownSync(
+    Schema.Struct({ value: Schema.Struct({ ...SessionView.fields }) }),
+  );
+  const subscribe = async () => {
+    const { emit, read, stream } = reader(observePageCards(journal));
+    // The journal answers a new reader on its next turn; the engine's view comes after.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    emit.view?.(chat);
+    const { frame, bytes } = await read();
+    expect(bytes).toBeLessThanOrEqual(READING_MAX_FRAME_BYTES);
+    await stream.cancel();
+    return snapshotOf(frame).value;
+  };
+  try {
+    await cardsOnce(journal, 2);
+    // 1. Subscribe: run-1 is outside the rows, and its card comes anyway.
+    const first = await subscribe();
+    expect(first.items.map(({ ref }) => ref)).toEqual(["again", "two"]);
+    expect(first.pagesComplete).toBe(true);
+    expect(first.pages?.map(({ run, cards }) => [run.turn, cards.map(({ id }) => id)])).toEqual([
+      ["run-1", ["old"]],
+      ["run-2", ["new"]],
+    ]);
+    // 2. Load older messages: run-1's card, stamped at the snapshot.
+    const older = await readSessionPage(chat, "again", journal);
+    expect(older.pages.map(({ run }) => run.turn)).toEqual(["run-1"]);
+    // 3. Disconnect (the stream above is cancelled); 4. run-1's last card leaves the journal.
+    await rewrite([{ ...saved("new"), caller: later }]);
+    await journal.list();
+    // 5. Reconnect within the same host start: the snapshot is later, complete, and run-1-free.
+    const second = await subscribe();
+    expect(second.pageStamp?.epoch).toBe(first.pageStamp?.epoch);
+    expect(second.pageStamp!.seq).toBeGreaterThan(older.pageStamp.seq);
+    expect(second.pagesComplete).toBe(true);
+    expect(second.pages?.map(({ run }) => run.turn)).toEqual(["run-2"]);
+  } finally {
     await close();
   }
 });

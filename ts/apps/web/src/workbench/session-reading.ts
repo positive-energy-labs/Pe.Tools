@@ -12,7 +12,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { useEnvironmentReading } from "#/host/environment-state";
 import { previousOf } from "#/host/resource-state";
 import { peReadings } from "#/host/resource-stream";
-import { applyPageUpdate, mergePageRuns } from "./page-cards";
+import { applyPageUpdate } from "./page-cards";
 
 const decodeRoster = Schema.decodeUnknownOption(Schema.Array(SessionRow));
 const decodeSession = Schema.decodeUnknownOption(SessionView);
@@ -72,12 +72,12 @@ const family = Atom.family((session: SessionRef) =>
             const previous = previousOf(reading);
             const first = snapshot.items[0];
             const overlap = first ? previous?.items.findIndex(({ ref }) => ref === first.ref) : -1;
-            // A snapshot from another host start replaces the reading wholesale: the rows it kept
-            // would keep cards no later update could correct.
+            // Rows kept from before the snapshot need their cards in it: the snapshot's cards
+            // replace all the reading held, so a snapshot that leaves runs out keeps no rows.
             const prefix =
-              previous?.pageEpoch === snapshot.pageEpoch
-                ? Math.min(snapshot.olderItems ?? 0, overlap ?? 0)
-                : 0;
+              snapshot.pagesComplete === false
+                ? 0
+                : Math.min(snapshot.olderItems ?? 0, overlap ?? 0);
             publish({
               state: "ready",
               observation:
@@ -85,8 +85,6 @@ const family = Atom.family((session: SessionRef) =>
                   ? {
                       ...snapshot,
                       olderItems: (snapshot.olderItems ?? 0) - prefix,
-                      // The kept rows keep their runs' cards; the snapshot's copy wins a tie.
-                      pages: mergePageRuns(previous!.pages, snapshot.pages),
                       items: [
                         ...previous!.items.slice(overlap! - prefix, overlap),
                         ...snapshot.items,

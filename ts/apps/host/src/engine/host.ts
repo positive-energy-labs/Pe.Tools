@@ -61,8 +61,8 @@ const noCards: CardsOf = () => undefined;
 
 /**
  * Card stamps (`PageStamp`): one epoch per host start, and a sequence that grows on every card
- * update this host sends. A snapshot or an older-messages page carries the sequence as it stands;
- * an update after it takes a higher one, so a reader keeps whichever copy of a run is newer.
+ * update and every snapshot this host sends. An older-messages page carries the sequence as it
+ * stands; an update after it takes a higher one, so a reader keeps whichever copy is newer.
  */
 const PAGE_EPOCH = randomUUID();
 let pageSeq = 0;
@@ -100,7 +100,7 @@ function recentItems(
     if (fresh) pages.unshift(fresh);
     start--;
   }
-  return { items: items.slice(start, end), olderItems: start, pages };
+  return { items: items.slice(start, end), olderItems: start, pages, left: Math.max(budget, 0) };
 }
 
 /** Which runs a view shows, and which of them still run. */
@@ -133,10 +133,14 @@ export function readSessionItems(view: SessionView, before: string | null, cards
       status: 409,
       message: "The transcript changed. Reopen it to load earlier messages.",
     });
-  return encodeItemsPage({
-    ...recentItems(view.items, end, READING_MAX_FRAME_BYTES - 1024, true, cardsOf),
-    pageEpoch: PAGE_EPOCH,
-  });
+  const { left: _, ...page } = recentItems(
+    view.items,
+    end,
+    READING_MAX_FRAME_BYTES - 1024,
+    true,
+    cardsOf,
+  );
+  return encodeItemsPage({ ...page, pageStamp: stampNow() });
 }
 
 /**
@@ -158,11 +162,46 @@ export async function readSessionPage(
   return readSessionItems(view, before, sessionCards(view, cards));
 }
 
-function sessionSnapshot(key: string, snapshot: SessionView, cardsOf = noCards) {
-  const value = encodeView({ ...snapshot, items: [], pages: [], pageEpoch: PAGE_EPOCH });
+/** What a snapshot keeps back from its items for the cards of runs older than they reach. */
+const PAGE_COVER_BYTES = 256 * 1024;
+
+/**
+ * A (re)subscribe's snapshot: the newest items with their runs' cards, then the cards of older
+ * runs, newest first, in what is left. When every run's cards fit, it says so (`pagesComplete`)
+ * and is the reader's whole card state, rows it kept or loaded earlier included.
+ */
+function sessionSnapshot(key: string, snapshot: SessionView, byRun: ReadonlyMap<string, RunCards>) {
+  const pageStamp = nextStamp();
+  const value = encodeView({ ...snapshot, items: [], pages: [], pageStamp, pagesComplete: false });
   const budget = READING_MAX_FRAME_BYTES - jsonBytes({ kind: "snapshot", key, value }) - 256;
-  const recent = recentItems(snapshot.items, snapshot.items.length, budget, false, cardsOf);
-  return { ...value, ...recent, pages: recent.pages.map((run) => encodeRun(run)) };
+  const cardsOf = stamped(byRun, pageStamp);
+  const { left, ...recent } = recentItems(
+    snapshot.items,
+    snapshot.items.length,
+    budget - PAGE_COVER_BYTES,
+    false,
+    cardsOf,
+  );
+  const sent = new Set(recent.pages.map(({ run }) => runKey(run)));
+  let room = left + PAGE_COVER_BYTES;
+  const older: PageRun[] = [];
+  let pagesComplete = true;
+  for (const [run, group] of [...byRun].reverse()) {
+    if (sent.has(run)) continue;
+    const covered = { ...group, stamp: pageStamp };
+    room -= jsonBytes(encodeRun(covered)) + 1;
+    if (room < 0) {
+      pagesComplete = false;
+      break;
+    }
+    older.unshift(covered);
+  }
+  return {
+    ...value,
+    ...recent,
+    pages: [...older, ...recent.pages].map((run) => encodeRun(run)),
+    pagesComplete,
+  };
 }
 const encodeLanes = Schema.encodeSync(Lanes);
 const encodeCommands = Schema.encodeSync(ComposerCommands);
@@ -260,7 +299,7 @@ export function observeEngine(
       return publish({
         key,
         kind: "snapshot",
-        value: sessionSnapshot(key, result.snapshot, stamped(byRun, stampNow())),
+        value: sessionSnapshot(key, result.snapshot, byRun),
       });
     }
     const frame = { key, kind: "event", value: encodeItem(result) } as const;

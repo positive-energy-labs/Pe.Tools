@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react";
-import { afterEach, expect, test } from "vite-plus/test";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { Schema } from "effect";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
   CallRef,
   ItemRef,
@@ -9,11 +12,24 @@ import {
   type Item,
   type PageCard,
   type PageRun,
+  SessionView as SessionViewSchema,
+  type SessionItemsPage,
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
+import { peReadings } from "#/host/resource-stream";
+import { previousOf } from "#/host/resource-state";
 import { sessionMessages } from "./transcript";
 import { applyPageUpdate, mergePageRuns } from "./page-cards";
 import { PageLine, PageMoreLine, visibleText } from "./record-lines";
+import { sessionAtom } from "./session-reading";
+import { loadSessionItems } from "./session-ports";
+import { Lens } from "./lens/view";
+import { CurrentThreadViewOwner } from "./thread-view";
+
+vi.mock("./session-ports", async (actual) => ({
+  ...(await actual<typeof import("./session-ports")>()),
+  loadSessionItems: vi.fn(),
+}));
 
 afterEach(cleanup);
 
@@ -65,7 +81,7 @@ const view = (items: Item[], pages: PageRun[]): SessionView => ({
   queued: [],
   environment: null,
   pages,
-  pageEpoch: "start-1",
+  pageStamp: { epoch: "start-1", seq: 1 },
 });
 
 test("cards sit after their turn's last tool row: a count of the earlier ones, then the newest", () => {
@@ -177,4 +193,125 @@ test.each([
 
 test("card text loses characters that hide or reorder it, and keeps its line breaks", () => {
   expect(visibleText("Field‮card​\u0007 one\ntwo")).toBe("Fieldcard one\ntwo");
+});
+
+// The reconnect gap (2026-12-01): earlier messages loaded before a disconnect kept a card the host
+// removed while the browser was away. The real reading and transcript, with the stream and the
+// older-messages request stood in.
+const older = (pages: PageRun[]): typeof SessionItemsPage.Type => ({
+  items: [tool("o1", "r1")],
+  olderItems: 0,
+  pages,
+  pageStamp: { epoch: "start-1", seq: 1 },
+});
+const snapshot = (seq: number, pages: PageRun[], pagesComplete: boolean): SessionView => ({
+  ...view([tool("n1", "r2")], pages),
+  olderItems: 1,
+  pageStamp: { epoch: "start-1", seq },
+  pagesComplete,
+});
+
+function reconnecting() {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  let deliver!: (frame: unknown) => void;
+  const follow = vi.spyOn(peReadings, "subscribe").mockImplementation((_, listener) => {
+    deliver = listener as (frame: unknown) => void;
+    return () => {};
+  });
+  const registry = AtomRegistry.make();
+  const shown: string[][] = [];
+  function Chat() {
+    const current = previousOf(useAtomValue(sessionAtom(session)));
+    const messages = current ? sessionMessages(current) : [];
+    shown.push(messages.map(({ id }) => id));
+    return <Lens session={current} messages={messages} />;
+  }
+  render(
+    <RegistryContext.Provider value={registry}>
+      <CurrentThreadViewOwner threadKey={session} registry={registry}>
+        <Chat />
+      </CurrentThreadViewOwner>
+    </RegistryContext.Provider>,
+  );
+  const frame = (value: SessionView, stale = false) =>
+    act(() =>
+      deliver({
+        kind: "snapshot",
+        key: "agent-session",
+        value: Schema.encodeSync(SessionViewSchema)(value),
+        ...(stale ? { stale } : {}),
+      }),
+    );
+  return {
+    frame,
+    shown,
+    loadOlder: async (page: typeof SessionItemsPage.Type) => {
+      vi.mocked(loadSessionItems).mockResolvedValueOnce(page);
+      await act(async () => screen.getByRole("button", { name: "Load older messages" }).click());
+    },
+    rows: () => document.body.textContent ?? "",
+    close: () => {
+      registry.dispose();
+      follow.mockRestore();
+      vi.unstubAllGlobals();
+    },
+  };
+}
+
+const oldCard = card("old", "r1", published);
+const newCard = { ...card("new", "r2", published), title: "Second card" };
+
+test.each([
+  ["covers every run", true],
+  ["leaves older runs out", false],
+] as const)(
+  "a reconnect whose snapshot %s drops a card the host removed while the browser was away",
+  async (_, complete) => {
+    const chat = reconnecting();
+    try {
+      // 1. Subscribe; 2. load older messages, whose run r1 holds the only "old" card.
+      await chat.frame(
+        snapshot(
+          1,
+          [...(complete ? [group("r1", [oldCard])] : []), group("r2", [newCard])],
+          complete,
+        ),
+      );
+      await chat.loadOlder(older([group("r1", [oldCard])]));
+      expect(screen.getAllByText(/Pea published Page Field card/)).toHaveLength(1);
+      // 3. Disconnect; 4. the host drops r1's last card; 5. reconnect within the same host start.
+      await chat.frame(snapshot(1, [group("r2", [newCard])], complete), true);
+      await chat.frame(snapshot(3, [group("r2", [newCard])], complete));
+      // 6. The card is gone; the reply's own card stays.
+      expect(screen.queryByText(/Pea published Page Field card/)).toBeNull();
+      expect(screen.getAllByText(/Pea published Page Second card/)).toHaveLength(1);
+    } finally {
+      chat.close();
+    }
+  },
+);
+
+test("a plain reconnect keeps every card and never empties or reflows the transcript", async () => {
+  const chat = reconnecting();
+  try {
+    const pages = [group("r1", [oldCard]), group("r2", [newCard])];
+    await chat.frame(snapshot(1, pages, true));
+    await chat.loadOlder(older([group("r1", [oldCard])]));
+    const before = chat.rows();
+    const settled = chat.shown.length;
+    await chat.frame(snapshot(1, pages, true), true);
+    await chat.frame(snapshot(2, pages, true));
+    expect(chat.rows()).toBe(before);
+    expect(screen.getAllByText(/Pea published Page (Field|Second) card/)).toHaveLength(2);
+    // Every render across the disconnect drew the same live rows: no empty or partial frame.
+    expect(new Set(chat.shown.slice(settled - 1).map((ids) => ids.join()))).toHaveLength(1);
+  } finally {
+    chat.close();
+  }
 });

@@ -15,7 +15,7 @@ import {
 } from "@pe/agent-contracts/pea-session";
 import { sessionMessages, type ChatMessage } from "../transcript";
 import { loadSessionItems } from "../session-ports";
-import { mergePageRuns } from "../page-cards";
+import { earlierPages, mergePageRuns } from "../page-cards";
 
 export function Lens({
   session,
@@ -33,19 +33,16 @@ export function Lens({
   }>();
   const [loading, setLoading] = useState(false);
   const [failure, setFailure] = useState(false);
-  // Earlier messages loaded from another host start are dropped whole, cards and all.
+  // Earlier messages whose cards the current snapshot cannot vouch for are dropped, to load again.
+  const pages = history && session && earlierPages(history.page, session);
   const older =
-    history &&
-    history.page.pageEpoch === session?.pageEpoch &&
-    (!history.anchor || session.items.some(({ ref }) => ref === history.anchor))
-      ? history.page
+    pages && (!history.anchor || session?.items.some(({ ref }) => ref === history.anchor))
+      ? { ...history.page, pages }
       : undefined;
   const displayed = useMemo(() => {
     if (!session || !older) return messages;
     const live = new Set(messages.map(({ id }) => id));
-    // Each run keeps its later copy: the live reading's, unless the older page's is later.
-    const pages = mergePageRuns(older.pages, session.pages);
-    const earlier = sessionMessages({ ...session, items: older.items, pages }).filter(
+    const earlier = sessionMessages({ ...session, items: older.items, pages: older.pages }).filter(
       ({ id }) => !live.has(id),
     );
     return [...earlier, ...messages];
