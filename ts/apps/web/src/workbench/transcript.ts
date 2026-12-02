@@ -1,6 +1,7 @@
 import type { Mention } from "@pe/agent-contracts";
 import type { Item, PageCard, SessionView } from "@pe/agent-contracts/pea-session";
 import { DateTime, Schema } from "effect";
+import { withPageCards } from "./page-cards";
 
 type ToolOutcome = { result?: unknown } & (
   | { status: "in_progress" }
@@ -70,58 +71,6 @@ export function sessionMessages(session: SessionView | undefined): ChatMessage[]
     };
   });
   return withPageCards(session, messages);
-}
-
-const runKey = (run: { thread: string; turn: string }) => JSON.stringify([run.thread, run.turn]);
-/** The id a card's own row registers under, so a folded earlier card can jump to it. */
-export const pageCardMessageId = (card: PageCard) => `page:${card.id}`;
-
-/**
- * Each run's Page cards sit after that run's last tool row (after its last row while it has none),
- * in journal order. The card is the journal's, not the row's: the engine passes Pea no per-call
- * id on Codex, so a card belongs to its turn. An earlier publication of a Page that was published
- * again folds to a line that points at the later card.
- */
-function withPageCards(session: SessionView, messages: ChatMessage[]): ChatMessage[] {
-  const cards = session.pages ?? [];
-  if (cards.length === 0) return messages;
-  const after = new Map<number, PageCard[]>();
-  for (const [key, group] of Map.groupBy(cards, (card) => runKey(card.run))) {
-    const rows = session.items.flatMap((item, index) =>
-      item.run && runKey(item.run) === key ? [{ item, index }] : [],
-    );
-    const anchor = (rows.findLast(({ item }) => item.kind === "tool") ?? rows.at(-1))?.index;
-    if (anchor !== undefined) after.set(anchor, group);
-  }
-  // Only a card this transcript shows can be the later one an earlier card points at.
-  const latest = new Map<string, PageCard>();
-  for (const card of [...after.values()].flat().sort((a, b) => cards.indexOf(a) - cards.indexOf(b)))
-    if (card.outcome.state === "published") latest.set(card.slug, card);
-  return messages.flatMap((message, index) => {
-    const group = after.get(index);
-    if (!group) return [message];
-    return [
-      message,
-      ...group.map((card) => {
-        const later = latest.get(card.slug);
-        return {
-          id: pageCardMessageId(card),
-          role: "assistant" as const,
-          parts: [
-            {
-              type: "page" as const,
-              card,
-              ...(card.outcome.state === "published" &&
-                later &&
-                later.id !== card.id && { laterId: pageCardMessageId(later) }),
-            },
-          ],
-          turnId: card.run.turn,
-          running: false,
-        };
-      }),
-    ];
-  });
 }
 
 function itemParts(item: Item): ChatPart[] {

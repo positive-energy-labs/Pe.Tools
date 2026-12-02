@@ -291,6 +291,8 @@ export const PageOutcome = Schema.Union([
       width: Schema.Number,
       height: Schema.Number,
     }),
+    /** The latest publication of this Page in the chat, as the host counts the whole chat. */
+    latest: Schema.Boolean,
   }),
   Schema.Struct({
     state: Schema.Literal("refused"),
@@ -317,6 +319,8 @@ export type PageCard = typeof PageCard.Type;
 export const SessionItemsPage = Schema.Struct({
   items: Schema.Array(Item),
   olderItems: Schema.Int,
+  /** The Page cards of the runs these items belong to. */
+  pages: Schema.Array(PageCard),
 });
 
 export const SessionView = Schema.Struct({
@@ -359,9 +363,9 @@ export const SessionView = Schema.Struct({
   ),
   usage: optional(Schema.Struct({ used: Schema.Number, window: optional(Schema.Number) })),
   /**
-   * Page publications of the runs this transcript shows, in journal order. The host's live reading
-   * joins them from its action journal; the engine never produces them, so a reading without that
-   * journal (another machine's) has none.
+   * Page publications of the runs whose items this reading carries, in journal order. The host's
+   * live reading joins them from its action journal; the engine never produces them, so a reading
+   * without that journal (another machine's) has none.
    */
   pages: optional(Schema.Array(PageCard)),
 });
@@ -447,9 +451,10 @@ export const SessionItemUpdate = Schema.Struct({
   ordinal: Schema.Int,
   item: Item,
 });
-/** The transcript's Page cards changed: the whole list, replacing the last one. */
+/** One run's Page cards changed: they replace that run's cards, and no other run's. */
 export const SessionPagesUpdate = Schema.Struct({
   kind: Schema.Literal("pages"),
+  run: RunRef,
   pages: Schema.Array(PageCard),
 });
 export const SessionEvent = Schema.Union([SessionItemUpdate, SessionPagesUpdate]);

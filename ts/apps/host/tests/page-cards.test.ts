@@ -8,6 +8,7 @@ import {
   actionReceiptSchema,
   persistedActionReceiptSchema,
   persistedReceiptSchema,
+  READING_MAX_FRAME_BYTES,
   type ReadingRequest,
 } from "@pe/agent-contracts";
 import {
@@ -19,7 +20,7 @@ import {
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
 import { resourceResponse } from "@pe/runtime/resource-stream";
-import { observeEngine } from "../src/engine/host.ts";
+import { observeEngine, readSessionItems, sessionCards } from "../src/engine/host.ts";
 import type { SessionEnginePort } from "../src/engine/background.ts";
 import { observePageCards, pageCardOf } from "../src/page-cards.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
@@ -70,7 +71,7 @@ test.each([
         capture: { sha256: sha, width: 1000, height: 700, data: "x" },
       },
     },
-    { state: "published", capture: { sha256: sha, width: 1000, height: 700 } },
+    { state: "published", capture: { sha256: sha, width: 1000, height: 700 }, latest: false },
   ],
   [
     "a check refusal",
@@ -158,20 +159,23 @@ const tool = (ref: string, turn: string, name: string, thread = session) => ({
   title: name,
   phase: "done" as const,
 });
-const view = (phase: "running" | "completed"): SessionView => ({
-  ref: session,
-  title: "Pages",
-  lineage: { root: session },
-  model: { lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" }, model: "fixture" },
-  runs: [{ ref: run("run-1"), phase }],
-  delivery: phase === "running" ? { busy: true, run: run("run-1") } : { busy: false },
-  items: [
+const view = (
+  phase: "running" | "completed",
+  items: SessionView["items"] = [
     // A row a fork inherited keeps its source run.
     tool("inherited", "source-run", "pea.pe_do", source),
     // The engine withheld this call's output: the card does not need it.
     tool("publish", "run-1", "pea.pe_do"),
     tool("other", "run-1", "mcp__unrelated__pe_do"),
   ],
+): SessionView => ({
+  ref: session,
+  title: "Pages",
+  lineage: { root: session },
+  model: { lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" }, model: "fixture" },
+  runs: [{ ref: run("run-1"), phase }],
+  delivery: phase === "running" ? { busy: true, run: run("run-1") } : { busy: false },
+  items,
   children: [],
   background: [],
 });
@@ -180,26 +184,25 @@ const card = (
   turn: string,
   outcome: PageCard["outcome"],
   thread = session,
-): PageCard => ({
-  id,
-  run: run(turn, thread),
-  slug: "field-card",
-  title: "Field card",
-  outcome,
-});
+  slug = "field-card",
+): PageCard => ({ id, run: run(turn, thread), slug, title: "Field card", outcome });
 const published = {
   state: "published",
   capture: { sha256: sha, width: 1, height: 1 },
+  latest: false,
 } as const;
 
-test("the transcript carries its runs' cards live, and an open one reads unconfirmed once its turn ends", async () => {
+/** The host's session reading, driven by a fake engine and a fake journal. */
+function reader() {
   const request = { kind: "agent-session", session } satisfies ReadingRequest;
   const url = new URL("http://host/pe/resources");
   url.searchParams.set("keys", JSON.stringify([request]));
-  let emitView!: (view: SessionView) => void;
-  let emitCards!: (cards: readonly PageCard[]) => void;
-  const observeSession: SessionEnginePort["observeSession"] = (_ref, emit) => {
-    emitView = (snapshot) => emit({ snapshot });
+  const emit: {
+    view?: (view: SessionView) => void;
+    cards?: (cards: readonly PageCard[]) => void;
+  } = {};
+  const observeSession: SessionEnginePort["observeSession"] = (_ref, listener) => {
+    emit.view = (snapshot) => listener({ snapshot });
     return () => {};
   };
   const idle = () => () => {};
@@ -208,75 +211,130 @@ test("the transcript carries its runs' cards live, and an open one reads unconfi
     new Request(url),
     (request, publish) =>
       observeEngine(engine, request, publish, (listener) => {
-        emitCards = listener;
+        emit.cards = listener;
         return () => {};
       }) ?? (() => {}),
   ).body!.getReader();
+  let pending: ReturnType<typeof stream.read> | undefined;
+  /** The next frame, and how many bytes it took on the wire. */
   const read = async () => {
-    const next = await stream.read();
+    const next = await (pending ?? stream.read());
+    pending = undefined;
     const frame: unknown = JSON.parse(new TextDecoder().decode(next.value).split("data: ")[1]!);
-    return frame;
+    return { frame, bytes: next.value!.byteLength };
   };
+  /** Whether no frame arrives within a short wait. */
+  const quiet = async () => {
+    pending ??= stream.read();
+    return Promise.race([pending.then(() => false), new Promise((r) => setTimeout(r, 50, true))]);
+  };
+  return { emit, read, quiet, stream };
+}
+
+test("the transcript carries its runs' cards, then only the run that changed", async () => {
+  const { emit, read, quiet, stream } = reader();
   try {
-    // Two publishes in one turn, a fork's inherited one, and one from a run this chat never shows.
-    emitCards([
-      card("first", "run-1", { state: "publishing" }),
-      card("second", "run-1", published),
-      card("forked", "source-run", published, source),
-      card("elsewhere", "run-9", published),
-    ]);
-    emitView(view("running"));
-    expect(await read()).toMatchObject({
+    // A fork's inherited publish, two in one turn, and one from a run this chat never shows.
+    const forked = card("forked", "source-run", published, source);
+    const first = card("first", "run-1", { state: "publishing" });
+    const second = card("second", "run-1", published);
+    emit.cards?.([forked, first, second, card("elsewhere", "run-9", published)]);
+    emit.view?.(view("running"));
+    expect((await read()).frame).toMatchObject({
       kind: "snapshot",
       value: {
         pages: [
+          { id: "forked", outcome: { state: "published", latest: false } },
           { id: "first", outcome: { state: "publishing" } },
-          { id: "second", outcome: { state: "published" } },
-          { id: "forked", outcome: { state: "published" } },
+          // The chat's latest publication of the Page, wherever it sits.
+          { id: "second", outcome: { state: "published", latest: true } },
         ],
       },
     });
-    emitView(view("completed"));
-    expect(await read()).toMatchObject({ kind: "snapshot" });
-    emitCards([
-      card("first", "run-1", { state: "publishing" }),
-      card("second", "run-1", published),
-    ]);
-    expect(await read()).toMatchObject({
+    // A third publish in the same turn: one change, for that run alone.
+    emit.cards?.([forked, first, second, card("third", "run-1", published)]);
+    expect((await read()).frame).toMatchObject({
       kind: "event",
       value: {
         kind: "pages",
+        run: { thread: "t-codex", turn: "run-1" },
         pages: [
-          { id: "first", outcome: { state: "unconfirmed" } },
-          { id: "second", outcome: { state: "published" } },
+          { id: "first" },
+          { id: "second", outcome: { latest: false } },
+          { id: "third", outcome: { latest: true } },
         ],
       },
+    });
+    expect(await quiet()).toBe(true);
+  } finally {
+    await stream.cancel();
+  }
+});
+
+test("a publish still open when its turn ends reads unconfirmed", async () => {
+  const { emit, read, stream } = reader();
+  try {
+    emit.cards?.([card("first", "run-1", { state: "publishing" })]);
+    emit.view?.(view("running"));
+    expect((await read()).frame).toMatchObject({
+      value: { pages: [{ outcome: { state: "publishing" } }] },
+    });
+    emit.view?.(view("completed"));
+    expect((await read()).frame).toMatchObject({
+      value: { pages: [{ outcome: { state: "unconfirmed" } }] },
     });
   } finally {
     await stream.cancel();
   }
 });
 
-test("after a restart the journal on disk gives each open publish its true reading", async () => {
+test("a 10,000-card chat reopens within one frame and sends one card's change alone", async () => {
+  const runs = Array.from({ length: 10_000 }, (_, n) => `run-${n}`);
+  const items = runs.map((turn) => tool(`t-${turn}`, turn, "pea.pe_do"));
+  const cards = runs.map((turn) => card(turn, turn, published, session, `page-${turn}`));
+  const { emit, read, stream } = reader();
+  try {
+    emit.cards?.(cards);
+    emit.view?.(view("completed", items));
+    const opened = await read();
+    expect(opened.frame).toMatchObject({ kind: "snapshot" });
+    expect(opened.bytes).toBeLessThanOrEqual(READING_MAX_FRAME_BYTES);
+    const changed = cards.map((each) =>
+      each.id === "run-4321"
+        ? { ...each, outcome: { state: "failed", detail: "EACCES" } as const }
+        : each,
+    );
+    const started = performance.now();
+    emit.cards?.(changed);
+    const update = await read();
+    process.stderr.write(
+      `10,000-card chat: reopen ${opened.bytes} B, one-card change ${update.bytes} B in ${Math.round(performance.now() - started)} ms\n`,
+    );
+    expect(update.frame).toMatchObject({
+      kind: "event",
+      value: { kind: "pages", run: { turn: "run-4321" }, pages: [{ id: "run-4321" }] },
+    });
+    expect(update.bytes).toBeLessThan(1_024);
+    // Older messages bring their own runs' cards, and only those.
+    const all = view("completed", items);
+    const older = readSessionItems(all, "t-run-5000", sessionCards(all, cards));
+    expect(older.items.at(-1)?.ref).toBe("t-run-4999");
+    expect(older.pages.map(({ id }) => id)).toEqual(older.items.map(({ run }) => run?.turn));
+  } finally {
+    await stream.cancel();
+  }
+});
+
+/** A host journal loaded from a file holding these rows, as a restarted host reads it. */
+async function journalOf(rows: object[]) {
   const dir = await mkdtemp(join(tmpdir(), "pe-page-cards-"));
   const uuid = (n: number) => `30000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
   const lines = [JSON.stringify({ version: 8 })];
-  const rows = [
-    // The host stopped while this one was still checking or capturing.
-    { id: "capturing", state: "running", prepared: { state: "unprepared" }, steps: [] },
-    // And this one inside its write.
-    {
-      id: "saving",
-      state: "running",
-      prepared: { state: "ready", value: null },
-      steps: [{ id: "s1", key: "page.publish", kind: "publication", input: {}, state: "running" }],
-    },
-  ];
   rows.forEach((fields, index) => {
     const value = persistedActionReceiptSchema.parse({
       key: "page.publish",
       caller: codex,
-      startedAt: `2026-12-01T12:00:0${index}Z`,
+      startedAt: `2026-12-01T12:00:00Z`,
       basis: null,
       target: { kind: "host" },
       input,
@@ -303,22 +361,65 @@ test("after a restart the journal on disk gives each open publish its true readi
     );
   });
   await writeFile(join(dir, "partition-operations.json"), lines.join("\n") + "\n");
-  const host = Scope.makeUnsafe();
+  const scope = Scope.makeUnsafe();
   const journal = Context.get(
-    await settle(Layer.buildWithScope(ActionJournalService.live(null, stateFixture(dir)), host)),
+    await settle(Layer.buildWithScope(ActionJournalService.live(null, stateFixture(dir)), scope)),
     ActionJournalService,
   );
-  const cards = await new Promise<readonly PageCard[]>((resolve) => {
+  return { journal, close: () => settle(Scope.close(scope, Exit.void)) };
+}
+const cardsOnce = (journal: Parameters<typeof observePageCards>[0], count: number) =>
+  new Promise<readonly PageCard[]>((resolve) => {
     const release = observePageCards(journal)((next) => {
-      if (next.length === 2) {
+      if (next.length === count) {
         release();
         resolve(next);
       }
     });
   });
+
+test("after a restart the journal on disk gives each open publish its true reading", async () => {
+  const { journal, close } = await journalOf([
+    // The host stopped while this one was still checking or capturing.
+    { id: "capturing", state: "running", prepared: { state: "unprepared" }, steps: [] },
+    // And this one inside its write.
+    {
+      id: "saving",
+      state: "running",
+      prepared: { state: "ready", value: null },
+      steps: [{ id: "s1", key: "page.publish", kind: "publication", input: {}, state: "running" }],
+    },
+  ]);
+  const cards = await cardsOnce(journal, 2);
   expect(cards.map(({ id, outcome }) => [id, outcome.state])).toEqual([
     ["capturing", "refused"],
     ["saving", "uncertain"],
   ]);
-  await settle(Scope.close(host, Exit.void));
+  await close();
+});
+
+test("cards keep journal order, not clock order, and read past capture bytes", async () => {
+  // 32 publications carrying 24 MiB of capture data, written with clocks running backwards.
+  const data = "x".repeat((24 * 1024 * 1024) / 32);
+  const { journal, close } = await journalOf(
+    Array.from({ length: 32 }, (_, n) => ({
+      id: `p-${n}`,
+      startedAt: `2026-12-01T12:00:${String(59 - n).padStart(2, "0")}Z`,
+      state: "succeeded",
+      prepared: { state: "ready", value: null },
+      steps: [],
+      result: {
+        key: "page:@pages/field-card",
+        capture: { sha256: sha, width: 1, height: 1, data },
+      },
+    })),
+  );
+  await cardsOnce(journal, 32);
+  const started = performance.now();
+  const cards = await cardsOnce(journal, 32);
+  const took = performance.now() - started;
+  process.stderr.write(`32 publications with 24 MiB of captures: cards in ${took.toFixed(1)} ms\n`);
+  expect(cards.map(({ id }) => id)).toEqual(Array.from({ length: 32 }, (_, n) => `p-${n}`));
+  expect(JSON.stringify(cards)).not.toContain(data.slice(0, 64));
+  await close();
 });

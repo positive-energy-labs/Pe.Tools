@@ -12,6 +12,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { useEnvironmentReading } from "#/host/environment-state";
 import { previousOf } from "#/host/resource-state";
 import { peReadings } from "#/host/resource-stream";
+import { mergePageRuns, withRunCards } from "./page-cards";
 
 const decodeRoster = Schema.decodeUnknownOption(Schema.Array(SessionRow));
 const decodeSession = Schema.decodeUnknownOption(SessionView);
@@ -79,6 +80,8 @@ const family = Atom.family((session: SessionRef) =>
                   ? {
                       ...snapshot,
                       olderItems: (snapshot.olderItems ?? 0) - prefix,
+                      // The kept rows keep their runs' cards; the snapshot's own runs are newer.
+                      pages: mergePageRuns(previous!.pages, snapshot.pages),
                       items: [
                         ...previous!.items.slice(overlap! - prefix, overlap),
                         ...snapshot.items,
@@ -97,8 +100,14 @@ const family = Atom.family((session: SessionRef) =>
             return;
           }
           if (decoded.value.kind === "pages") {
-            const { pages } = decoded.value;
-            publish({ state: "ready", observation: { ...reading.observation, pages } });
+            const { run, pages } = decoded.value;
+            publish({
+              state: "ready",
+              observation: {
+                ...reading.observation,
+                pages: withRunCards(reading.observation.pages, run, pages),
+              },
+            });
             return;
           }
           const { item, ordinal } = decoded.value;

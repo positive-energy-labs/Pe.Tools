@@ -183,22 +183,24 @@ export function PageLine({ card, laterId }: { card: PageCard; laterId?: string }
         </div>,
       );
     case "published": {
-      if (laterId)
+      if (!outcome.latest)
         return shell(
           "superseded",
           <>
             <span>Pea published Page {title}, then published it again later in this chat.</span>
-            <Button
-              kind="quiet"
-              label={`Go to the latest publication of Page ${title}`}
-              onClick={() =>
-                document
-                  .querySelector(`[data-key="${CSS.escape(laterId)}"]`)
-                  ?.scrollIntoView({ block: "nearest" })
-              }
-            >
-              latest ›
-            </Button>
+            {laterId ? (
+              <Button
+                kind="quiet"
+                label={`Go to the latest publication of Page ${title}`}
+                onClick={() =>
+                  document
+                    .querySelector(`[data-key="${CSS.escape(laterId)}"]`)
+                    ?.scrollIntoView({ block: "nearest" })
+                }
+              >
+                latest ›
+              </Button>
+            ) : null}
           </>,
         );
       const src = captureUrl(outcome.capture.sha256);
@@ -233,7 +235,9 @@ export function PageLine({ card, laterId }: { card: PageCard; laterId?: string }
       return shell(
         "conflict",
         <>
-          {caution(`Page ${title} was not published: another publish changed it first.`)}
+          {caution(
+            `Page ${title} was not published: the Page changed before it saved. Nothing was overwritten.`,
+          )}
           <span>Ask Pea to read the Page again and republish it.</span>
           <Detail text={outcome.detail} />
         </>,

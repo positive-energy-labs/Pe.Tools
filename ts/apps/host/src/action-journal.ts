@@ -1046,6 +1046,33 @@ export class ActionJournal implements ReceiptReader {
       ),
     );
   }
+  /**
+   * Each committed row through `project`, in journal (append) order, again after every change. No
+   * row is copied: `project` reads the live row and must build a value that shares none of it, so
+   * a reader that wants a few fields never pays for a row's results (a Page capture's bytes).
+   */
+  observeProjected<T>(
+    project: (row: Readonly<ActionReceipt>) => T | undefined,
+    listener: (values: T[]) => void,
+  ): () => void {
+    let live = true;
+    const emit = () =>
+      void this.loadOnce().then(() => {
+        if (!live) return;
+        listener(
+          [...this.rows.values()].flatMap((row) => {
+            const value = project(row);
+            return value === undefined ? [] : [value];
+          }),
+        );
+      });
+    this.listeners.add(emit);
+    emit();
+    return () => {
+      live = false;
+      this.listeners.delete(emit);
+    };
+  }
   observe(
     target: DocumentKey | undefined,
     id: string | undefined,
