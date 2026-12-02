@@ -131,7 +131,7 @@ export const freshWindowsPath = Effect.fn("EnginePath.read")(function* () {
   );
 });
 
-class AuthProgramMissing extends Schema.TaggedError<AuthProgramMissing>()(
+export class AuthProgramMissing extends Schema.TaggedError<AuthProgramMissing>()(
   "AuthProgramMissing",
   {},
 ) {}

@@ -58,6 +58,30 @@ const sample = (machine: SampleMachine) =>
 const heads = () => [...document.querySelectorAll(".dl-row-head")].map((head) => head.textContent);
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
+test("a missing chosen executable can be replaced from Settings", async () => {
+  const lane = sampleLane("codex", "sub", needs("not-installed"));
+  const snapshot = sampleSnapshot([lane]);
+  const { apply } = show([lane], {
+    snapshot: {
+      ...snapshot,
+      providers: snapshot.providers?.map((row) => ({ ...row, binaryPath: "C:/old/codex.exe" })),
+    },
+  });
+  press("Executable path for Codex");
+  const input = screen.getByLabelText("Executable path for Codex");
+  expect((input as HTMLInputElement).value).toBe("C:/old/codex.exe");
+  fireEvent.change(input, { target: { value: "C:/new/codex.exe" } });
+  press("Save executable path");
+  await waitFor(() =>
+    expect(apply).toHaveBeenCalledWith({
+      kind: "field",
+      instanceId: lane.id,
+      path: ["binaryPath"],
+      value: "C:/new/codex.exe",
+    }),
+  );
+});
+
 test("sections are the payers present, ready first; a missing engine is one Install", async () => {
   const { apply } = sample(SAMPLE_MACHINES.coworker);
   expect(heads()).toEqual([

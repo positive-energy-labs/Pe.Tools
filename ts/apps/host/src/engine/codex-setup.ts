@@ -49,6 +49,7 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const destination = join(root, "current");
   const binary = packageBinary(destination);
+  let currentProbe: { identity: string; valid: boolean } | undefined;
   // The service claim is per service name. Dev and dev-no-revit can share this home.
   // SQLite's exclusive writer lock is released by the OS even if a host exits mid-publication.
   const lock = Effect.try(() => {
@@ -85,17 +86,21 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
         const backup = join(root, name);
         if (!(yield* fs.exists(packageBinary(backup)))) continue;
         yield* fs.rename(backup, destination);
+        currentProbe = undefined;
         break;
       }
     }
+    // Windows can keep the previous executable open while its engine check is exiting.
+    // A later pass retries cleanup without hiding the newly published current.
     for (const name of leftovers)
-      yield* fs.remove(join(root, name), { recursive: true, force: true });
+      yield* fs.remove(join(root, name), { recursive: true, force: true }).pipe(Effect.ignore);
   });
   const activate = Effect.fn("CodexSetup.activate")(function* (staged: string, replace: boolean) {
     yield* withPublication(
       Effect.gen(function* () {
         yield* recover();
-        if (!replace && (yield* verify(binary))) return;
+        if (!replace && (yield* validCurrent())) return;
+        currentProbe = undefined;
         const backup = join(root, `.previous-${randomUUID()}`);
         const exists = yield* fs.exists(destination);
         if (exists) yield* fs.rename(destination, backup);
@@ -136,11 +141,30 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
       Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.succeed(false),
     ),
   );
+  const validCurrent = Effect.fn("CodexSetup.checkCurrent")(function* () {
+    const info = Option.getOrUndefined(yield* fs.stat(binary).pipe(Effect.option));
+    if (!info || info.type !== "File") {
+      currentProbe = undefined;
+      return false;
+    }
+    const modified = Option.getOrUndefined(info.mtime);
+    const identity = modified
+      ? `${info.size}:${modified.getTime()}:${Option.getOrUndefined(info.ino) ?? ""}`
+      : undefined;
+    if (identity && currentProbe?.identity === identity) return currentProbe.valid;
+    const valid = yield* verify(binary);
+    currentProbe = identity ? { identity, valid } : undefined;
+    return valid;
+  });
   const ensureActive = Effect.fn("CodexSetup.ensureActive")(
     function* (promote: boolean) {
       if (!(yield* fs.exists(root))) return false;
-      yield* withPublication(recover().pipe(Effect.uninterruptible));
-      if (yield* verify(binary)) return true;
+      if (
+        yield* withPublication(
+          recover().pipe(Effect.uninterruptible, Effect.andThen(validCurrent())),
+        )
+      )
+        return true;
       if (!promote) return false;
       const releases = join(root, "releases");
       if (!(yield* fs.exists(releases))) return false;
@@ -162,9 +186,14 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
       return true;
     },
     Effect.scoped,
-    Effect.catch(() =>
+    Effect.catch((error) =>
       engineDiagnostics
-        .event("engine-installation", { engine: "codex", outcome: "promotion-unavailable" })
+        .event("engine-installation", {
+          engine: "codex",
+          outcome: "promotion-unavailable",
+          cause: error._tag === "PlatformError" ? error.reason._tag : error._tag,
+          operation: error._tag === "PlatformError" ? error.reason.method : undefined,
+        })
         .pipe(Effect.as(undefined)),
     ),
   );

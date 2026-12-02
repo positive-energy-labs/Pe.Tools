@@ -59,6 +59,7 @@ export function ProviderSettings({
 }) {
   const initialAct = laneNeed(lanes?.find(({ id }) => id === initialProviderId))?.act;
   const [keyChoice, setKeying] = useState<string | null>();
+  const [programChoice, setProgramChoice] = useState<string>();
   const keying =
     keyChoice === undefined && initialAct === "add-key" ? initialProviderId : keyChoice;
   const [busy, setBusy] = useState(false);
@@ -314,6 +315,53 @@ export function ProviderSettings({
             unready={lanes.length}
             off
           />
+          {providers.map((provider) => {
+            const lane = lanes.find(({ id }) => id === provider.id);
+            if (!lane || provider.binaryPath === undefined) return null;
+            const label = `Executable path for ${engineName(lane)}`;
+            return (
+              <div key={provider.id} className="flex min-w-0">
+                {programChoice === provider.id ? (
+                  <form
+                    className="flex w-full min-w-0 gap-1"
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      const value = String(
+                        new FormData(event.currentTarget).get("binaryPath") ?? "",
+                      );
+                      if (
+                        await save({
+                          kind: "field",
+                          instanceId: provider.id,
+                          path: ["binaryPath"],
+                          value,
+                        })
+                      )
+                        setProgramChoice(undefined);
+                    }}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <Input
+                        name="binaryPath"
+                        aria-label={label}
+                        defaultValue={provider.binaryPath ?? ""}
+                        placeholder="Auto-detect"
+                        disabled={locked}
+                      />
+                    </span>
+                    <Button label="Save executable path" type="submit" refusal={wait}>
+                      Save
+                    </Button>
+                    <Button label="Cancel" onClick={() => setProgramChoice(undefined)}>
+                      Cancel
+                    </Button>
+                  </form>
+                ) : (
+                  button(label, label, () => setProgramChoice(provider.id))
+                )}
+              </div>
+            );
+          })}
           <Provenance>
             {gateway.configured
               ? `Gateway ${gateway.configured} · ${gatewaySetBy[gateway.source]}`

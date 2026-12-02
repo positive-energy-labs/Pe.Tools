@@ -119,6 +119,49 @@ effectTest(
 );
 effectTest("release recovery replaces a corrupt current executable", () => releaseRecovery(false));
 
+effectTest("unchanged current uses one probe across background checks", () =>
+  TestClock.withLive(
+    Effect.gen(function* () {
+      if (process.platform !== "win32") return;
+      const fs = yield* FileSystem.FileSystem;
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const bin = join(root, "current", "bin");
+      yield* fs.makeDirectory(bin, { recursive: true });
+      const { binaryPath } = yield* Effect.tryPromise(() => fixtureProvider(bin, "codex"));
+      let probes = 0;
+      const manager = makeManagedCodex(root).pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) =>
+            Effect.sync(() => {
+              probes++;
+            }).pipe(Effect.andThen(spawner.spawn(command))),
+          ),
+        ),
+      );
+      const timed = (active: Effect.Success<typeof manager>) =>
+        Effect.gen(function* () {
+          const start = performance.now();
+          expect(yield* active.ensureActive(true)).toBe(true);
+          return performance.now() - start;
+        });
+      const uncached = [];
+      const cached = [];
+      for (let pass = 0; pass < 3; pass++) uncached.push(yield* timed(yield* manager));
+      const active = yield* manager;
+      yield* timed(active);
+      for (let pass = 0; pass < 3; pass++) cached.push(yield* timed(active));
+      expect(probes).toBe(4);
+      console.info("Current check duration (ms)", { uncached, cached });
+      const changed = new Date(Date.now() + 10_000);
+      yield* fs.utimes(binaryPath, changed, changed);
+      expect(yield* active.ensureActive(true)).toBe(true);
+      expect(probes).toBe(5);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  ),
+);
+
 effectTest("auth never takes an executable from PATH without a configured path", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

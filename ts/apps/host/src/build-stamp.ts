@@ -1,7 +1,7 @@
 // The one build identity source for receipt export: product version (product.payloads.json, shared with
 // Pe.App) plus the git commit, stamped at build time into the host bundle and the web bundle. Callers
 // cannot override it per file or per request; a build that cannot name its commit fails.
-import { execFileSync } from "node:child_process";
+import { execHostFileSync } from "@pe/host-internal/host-child";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -13,7 +13,7 @@ export function receiptBuildStamp(
   kind: "release" | "dev",
   root = resolve(import.meta.dirname, "../../../.."),
 ): ReceiptBuildStamp {
-  const commit = execFileSync("git", ["rev-parse", "HEAD"], {
+  const commit = execHostFileSync("git", ["rev-parse", "HEAD"], {
     cwd: root,
     encoding: "utf8",
   }).trim();
@@ -31,7 +31,7 @@ export function receiptBuildStamp(
   // Source launches have no baked artifact. Hash the working bytes too, so two dirty builds
   // at the same HEAD cannot share a recording identity. Ignored outputs are not source inputs.
   const git = (args: string[]) =>
-    execFileSync("git", args, { cwd: root, maxBuffer: 64 * 1024 * 1024 });
+    execHostFileSync("git", args, { cwd: root, maxBuffer: 64 * 1024 * 1024 });
   const hash = createHash("sha256")
     .update(commit)
     .update(git(["diff", "HEAD", "--binary", "--no-ext-diff"]));

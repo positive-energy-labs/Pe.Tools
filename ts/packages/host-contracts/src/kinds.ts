@@ -13,7 +13,6 @@ export {
   updateState,
   updateFence,
   patchState,
-  serializeState,
   serializeStateSync,
   createStateCache,
   stateMarker,

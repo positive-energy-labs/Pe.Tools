@@ -1,8 +1,7 @@
-import { spawn, execFile, type ChildProcess } from "node:child_process";
+import { execHostFile, spawnHostChild, type ChildProcess } from "@pe/host-internal/host-child";
 import { createServer } from "node:net";
 import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { promisify } from "node:util";
 import { productInstallLayout } from "@pe/host-contracts/contracts";
 import { PE_AGENT_SHELL_VARIABLE } from "@pe/runtime/context";
 import { Effect, Schema } from "effect";
@@ -13,7 +12,6 @@ import { stageDisabledEngineBrowser } from "./browser-policy.ts";
 
 const t3Version = basename(t3Payload.source!);
 const loopback = "127.0.0.1";
-const exec = promisify(execFile);
 const decodeBearer = Schema.decodeUnknownEffect(
   Schema.NonEmptyString.check(Schema.isPattern(/^\S+$/)),
 );
@@ -37,6 +35,10 @@ function freePort(): Promise<number> {
   });
 }
 
+export function sidecarEngineHomes(baseDir: string) {
+  return { codex: join(baseDir, "codex"), claude: join(baseDir, "claude") };
+}
+
 export function sidecarEnvironment(baseDir: string, extraEnv: NodeJS.ProcessEnv) {
   // T3 owns its cache and state. Ignore ambient T3 configuration from other installations.
   const env = Object.fromEntries(
@@ -46,11 +48,12 @@ export function sidecarEnvironment(baseDir: string, extraEnv: NodeJS.ProcessEnv)
         (extraEnv.PATH === undefined || key.toUpperCase() !== "PATH"),
     ),
   );
+  const homes = sidecarEngineHomes(baseDir);
   Object.assign(
     env,
     {
-      CODEX_HOME: join(baseDir, "codex"),
-      CLAUDE_CONFIG_DIR: join(baseDir, "claude"),
+      CODEX_HOME: homes.codex,
+      CLAUDE_CONFIG_DIR: homes.claude,
     },
     extraEnv,
     {
@@ -70,7 +73,8 @@ function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
   const env = sidecarEnvironment(baseDir, extraEnv);
   // T3's Windows service launcher uses Node IPC to let the server close its database and children.
   // Effect's child-process port at 4.0.2 has no Node IPC channel.
-  const child = spawn(
+  const child = spawnHostChild(
+    "T3 sidecar",
     executable,
     ["serve", "--base-dir", baseDir, "--host", loopback, "--port", String(port)],
     {
@@ -124,7 +128,7 @@ async function stop({ child, finished }: SidecarProcess) {
   }
   if (exited(child)) return;
   if (process.platform === "win32") {
-    await exec("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], {
+    await execHostFile("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], {
       timeout: 4_000,
       windowsHide: true,
     });
@@ -141,21 +145,31 @@ async function stop({ child, finished }: SidecarProcess) {
   if (!exited(child)) return Promise.reject(Error("T3 did not exit after shutdown"));
 }
 
+/**
+ * Ready once T3 answers its environment descriptor. The environment id (what its thread links
+ * name) is read from that same answer, best effort: an unreadable id is null, never a wait, so chat
+ * links naming an environment draw as text and nothing else depends on it.
+ */
 async function ready(origin: string, process: SidecarProcess, signal: AbortSignal) {
-  const probe = async () => {
+  const probe = async (): Promise<string | null> => {
     while (!signal.aborted) {
       const response = await fetch(`${origin}/.well-known/t3/environment`, {
         signal: AbortSignal.any([signal, AbortSignal.timeout(1_000)]),
       }).catch(() => undefined);
+      if (response?.ok) {
+        const descriptor: unknown = await response.json().catch(() => undefined);
+        const id = (descriptor as { environmentId?: unknown } | undefined)?.environmentId;
+        return typeof id === "string" && id ? id : null;
+      }
       await response?.body?.cancel();
-      if (response?.ok) return;
       await delay(200, undefined, { signal });
     }
     signal.throwIfAborted();
+    throw signal.reason;
   };
   const ended = new AbortController();
   try {
-    await Promise.race([
+    return await Promise.race([
       process.finished.then((error) => {
         ended.abort(error);
         return Promise.reject(error);
@@ -212,13 +226,13 @@ export const startSidecar = Effect.fn("T3Sidecar.start")(
       Effect.promise(() => process.finished).pipe(Effect.andThen(reportExit(process.child))),
     );
     const origin = `http://${loopback}:${port}`;
-    yield* Effect.tryPromise({
+    const environment = yield* Effect.tryPromise({
       try: (signal) => ready(origin, process, signal),
       catch: (cause) => new SidecarFailure({ operation: "ready", cause }),
     }).pipe(Effect.timeout("120 seconds"));
     const bearer = yield* Effect.tryPromise({
       try: async (signal) => {
-        const { stdout } = await exec(
+        const { stdout } = await execHostFile(
           process.child.spawnfile,
           [
             "auth",
@@ -264,7 +278,7 @@ export const startSidecar = Effect.fn("T3Sidecar.start")(
       pid: process.child.pid,
       outcome: "ready",
     });
-    return { origin, bearer, pid: process.child.pid };
+    return { origin, bearer, pid: process.child.pid, environment };
   },
   (effect) =>
     effect.pipe(

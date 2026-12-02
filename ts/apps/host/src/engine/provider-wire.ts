@@ -143,6 +143,8 @@ export interface ProviderRuntime {
     readonly gatewayReading: (address: string) => Effect.Effect<GatewayReading | undefined>;
     readonly setGateway: (value: string) => Effect.Effect<void, unknown>;
     readonly setKey: (lane: LaneRoute, key?: string) => Effect.Effect<void, unknown>;
+    readonly binaryPath?: (name: Lane["engine"]) => Effect.Effect<string | null | undefined>;
+    readonly setBinaryPath?: (name: Lane["engine"], path: string) => Effect.Effect<void, unknown>;
   };
   list(): Effect.Effect<readonly RuntimeProvider[], unknown>;
   installation(id: string): Effect.Effect<ProviderInstallation | undefined, unknown>;
@@ -187,12 +189,13 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
       if (act.instanceId !== instanceId) return yield* runtime.act(act, driver);
       if (act.kind === "sign-in") {
         if (login) return yield* new NativeCodexAuthFailed();
+        const launch = yield* command(["login", "--device-auth"]);
         const flowId = randomUUID();
         state = { phase: "starting", flowId, message: "Starting ChatGPT sign-in." };
         let tail = "";
         let exitCode: number | undefined;
         login = yield* Effect.gen(function* () {
-          const child = yield* spawner.spawn(yield* command(["login", "--device-auth"]));
+          const child = yield* spawner.spawn(launch);
           yield* Effect.all(
             [
               child.all.pipe(

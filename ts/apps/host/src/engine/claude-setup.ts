@@ -162,6 +162,7 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
         }
         case "sign-in": {
           if (signInFiber) return yield* new ClaudeSetupRefused();
+          const launch = yield* command(["auth", "login"]);
           const flowId = randomUUID();
           const state: ProviderSignIn = {
             flowId,
@@ -171,7 +172,7 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
           signIn = state;
           let exitCode: number | undefined;
           signInFiber = yield* Effect.gen(function* () {
-            const handle = yield* spawner.spawn(yield* command(["auth", "login"]));
+            const handle = yield* spawner.spawn(launch);
             let tail = "";
             yield* Effect.all(
               [

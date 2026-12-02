@@ -13,6 +13,7 @@ import type { ProviderRuntime } from "./provider-wire.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
 import { GatewaySaveDeadline, SettingsWriteTimeout, withSettingsWrite } from "./settings-write.ts";
 import { accountNeedsSignIn } from "./lanes.ts";
+import { AuthProgramMissing } from "./engine-path.ts";
 
 const instance = Schema.StructWithRest(
   Schema.Struct({
@@ -58,7 +59,12 @@ export interface T3SettingsClient<E = unknown> {
 export class AgentSettingsRefusal extends Schema.TaggedError<AgentSettingsRefusal>()(
   "AgentSettingsRefusal",
   {
-    problem: Schema.Literals(["invalid-act", "invalid-field", "missing-instance"]),
+    problem: Schema.Literals([
+      "invalid-act",
+      "invalid-field",
+      "missing-instance",
+      "missing-program",
+    ]),
   },
 ) {}
 
@@ -271,6 +277,10 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
                           ? "Ready"
                           : "Check required";
             const version = program.state === "installed" ? program.version : undefined;
+            const binaryPath =
+              lane.pays === "subscription" && lane.via.kind === "direct"
+                ? yield* port.inference?.binaryPath?.(lane.engine) ?? Effect.succeed(undefined)
+                : undefined;
             const advisory = directStatus?.versionAdvisory;
             const update = directStatus?.updateState;
             for (const detail of [update?.message, installation?.message, signIn?.message])
@@ -289,6 +299,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
               values: projectValues(definition?.fields ?? [], saved?.config),
               ...(installed !== undefined ? { installed } : {}),
               ...(version ? { version } : {}),
+              ...(binaryPath !== undefined ? { binaryPath } : {}),
               ...(accountSignedIn && account.label ? { account: redact(account.label) } : {}),
               ...(lane.pays === "subscription" ? { signedIn: accountSignedIn } : {}),
               ...(port.inference ? { inference: route } : {}),
@@ -412,6 +423,20 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
       return project(yield* settings);
     }
     if (
+      act.kind === "field" &&
+      act.path.length === 1 &&
+      act.path[0] === "binaryPath" &&
+      port.inference?.setBinaryPath
+    ) {
+      if (typeof act.value !== "string")
+        return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
+      yield* port.inference
+        .setBinaryPath(lane.engine, act.value)
+        .pipe(Effect.mapError(updateFailure));
+      applied();
+      return project(yield* settings);
+    }
+    if (
       port.inference &&
       (act.kind === "field" || (entry.missingKey && act.kind === "enable-provider"))
     )
@@ -455,7 +480,13 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           },
           current.driver,
         )
-        .pipe(Effect.mapError(settingsFailure("update")));
+        .pipe(
+          Effect.mapError((cause) =>
+            cause instanceof AuthProgramMissing
+              ? new AgentSettingsRefusal({ problem: "missing-program" })
+              : settingsFailure("update")(cause),
+          ),
+        );
       applied();
       return project(yield* settings);
     }

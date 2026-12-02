@@ -1,6 +1,6 @@
 import { LaneChoice, LaneIdentity, type Lane, type LaneId } from "@pe/agent-contracts/pea-session";
 import { randomBytes, randomUUID } from "node:crypto";
-import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { Clock, Effect, FileSystem, Option, Schedule, Schema, Semaphore } from "effect";
 import { z } from "zod";
 import { keyForRole, sharedKeysAsync } from "@pe/host-contracts/shared-keys";
@@ -34,8 +34,9 @@ import {
 import { withNativeCodexAuth, type ProviderRuntime } from "./provider-wire.ts";
 import { engineDiagnostics, gatewayReference, versionEvidence } from "./diagnostic.ts";
 import { freshWindowsPath, mergePath, resolveEngineProgram, validPath } from "./engine-path.ts";
-import { sidecarEnvironment } from "./sidecar.ts";
+import { sidecarEngineHomes, sidecarEnvironment } from "./sidecar.ts";
 import { GatewaySaveDeadline, SettingsWriteTimeout, withSettingsWrite } from "./settings-write.ts";
+import { publishDiagnosticHomes } from "./diagnostics-homes.ts";
 
 const providerSettings = Schema.Struct({
   providerInstances: Schema.Record(Schema.String, Schema.JsonObject),
@@ -75,6 +76,16 @@ const personalLanesKind = stateKind({
   place: () => "Personal inference key references",
   segments: () => ["agent-personal-lanes.json"],
   onInvalid: "keep",
+});
+
+const programBinding = z.object({
+  source: z.enum(["discovered", "chosen"]),
+  path: z.string().refine(isAbsolute).refine(validPath),
+});
+const programBindingsKind = stateKind({
+  schema: z.object({ codex: programBinding.optional(), claude: programBinding.optional() }),
+  place: () => "Engine executable bindings",
+  segments: () => ["agent-programs.json"],
 });
 
 const decodeObject = Schema.decodeUnknownOption(Schema.JsonObject);
@@ -151,7 +162,10 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const sidecarEnv = { PATH: path, [T3_CONTEXT_SECRET_VARIABLE]: exchangeSecret };
   const programEnv = sidecarEnvironment(baseDir, sidecarEnv);
   const unresolved = (name: Lane["engine"]) => join(baseDir, "unresolved-programs", name + ".exe");
+  const programBindings = programBindingsKind.in(machine);
   const defaults = { codex: unresolved("codex"), claude: unresolved("claude") };
+  const isolatedHomes = sidecarEngineHomes(baseDir);
+  publishDiagnosticHomes(codexHome, claudeHome, isolatedHomes);
   const homes = yield* registerT3ProviderHomes({
     codexHome,
     claudeHome,
@@ -203,9 +217,14 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     engine.browserPolicyLocks,
   );
   const readSettings = () =>
-    engine.settings
-      .getSettings()
-      .pipe(Effect.flatMap(Schema.decodeUnknownEffect(providerSettings)));
+    engine.settings.getSettings().pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(providerSettings)),
+      Effect.tap((settings) =>
+        Effect.sync(() =>
+          publishDiagnosticHomes(codexHome, claudeHome, isolatedHomes, settings.providerInstances),
+        ),
+      ),
+    );
   const writeInstance = (instanceId: string, instance: Schema.JsonObject & { driver: string }) =>
     engine.settings.updateSettings({
       patch: {},
@@ -222,12 +241,6 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     const value = asObject(instance?.config).binaryPath;
     return typeof value === "string" ? value : undefined;
   };
-  const ownedCodexPath = (saved: Schema.JsonObject | undefined) => {
-    const binaryPath = configuredBinary(saved);
-    if (!binaryPath || !isAbsolute(binaryPath)) return false;
-    const owned = relative(managedCodex.root, binaryPath);
-    return owned !== "" && owned !== ".." && !owned.startsWith(".." + sep) && !isAbsolute(owned);
-  };
   const authBinary = (name: Lane["engine"]) =>
     readSettings().pipe(
       Effect.map(({ providerInstances }) =>
@@ -239,7 +252,6 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     entry: LaneRoute,
     saved: Schema.JsonObject | undefined,
     key?: string,
-    managedReading?: boolean,
   ) {
     const { lane, route, instanceId } = entry;
     const identity = identityKind.in(machine, instanceId);
@@ -252,15 +264,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     if (key) diagnosticSecrets.add(key);
     const isCodex = lane.engine === "codex";
     const name = lane.engine;
-    const configured = configuredBinary(saved);
-    const binaryPath =
-      isCodex && ownedCodexPath(saved) && managedReading !== undefined
-        ? managedReading
-          ? managedCodex.binary
-          : unresolved(name)
-        : !configured || configured === name || configured === unresolved(name)
-          ? defaults[name]
-          : configured;
+    const binaryPath = defaults[name];
     const config = gatewayModelConfig(
       {
         ...asObject(saved?.config),
@@ -519,6 +523,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         }) ?? Effect.void
       );
     }
+    if (read(programBindings).kind === "unavailable") return;
     const managedReading = yield* managedCodex.ensureActive(true);
     const codexEnv = {
       ...programEnv,
@@ -536,7 +541,23 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       },
       { concurrency: 2 },
     );
-    for (const name of engines) defaults[name] = programs[name] ?? unresolved(name);
+    const bindings = yield* Effect.try({
+      try: () =>
+        updateState(programBindings, (current) => {
+          const next = { ...current };
+          let changed = false;
+          for (const name of engines) {
+            if (current?.[name]?.source === "chosen") continue;
+            const path = programs[name] ?? unresolved(name);
+            if (current?.[name]?.path === path) continue;
+            next[name] = { source: "discovered", path };
+            changed = true;
+          }
+          return changed ? next : current;
+        }),
+      catch: () => new InferencePolicyFailure({ operation: "write" }),
+    });
+    for (const name of engines) defaults[name] = bindings?.[name]?.path ?? unresolved(name);
     const added: LaneRoute[] = [];
     for (const entry of wanted) {
       const saved = providerInstances[entry.instanceId];
@@ -545,7 +566,6 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         entry,
         saved,
         saved ? undefined : firmKeys.get(entry.instanceId),
-        managedReading,
       );
       if (
         (changed ||
@@ -741,6 +761,28 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
             );
           }),
         setKey,
+        binaryPath: (name) =>
+          Effect.sync(() => {
+            const saved = read(programBindings);
+            if (saved.kind === "unavailable") return undefined;
+            const binding = saved.kind === "ok" ? saved.value[name] : undefined;
+            return binding?.source === "chosen" ? binding.path : null;
+          }),
+        setBinaryPath: (name, input) =>
+          Effect.gen(function* () {
+            const path = input.trim();
+            if (path && (!isAbsolute(path) || !validPath(path)))
+              return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
+            yield* Effect.try({
+              try: () =>
+                updateState(programBindings, (current) => ({
+                  ...current,
+                  [name]: path ? { source: "chosen", path } : undefined,
+                })),
+              catch: () => new InferencePolicyFailure({ operation: "write" }),
+            });
+            yield* reconcileLanes(direct(name).instanceId);
+          }),
       },
     } satisfies ProviderRuntime,
   };

@@ -1,7 +1,8 @@
 import { Cause, Effect, Exit, Fiber, Layer, Queue, Scope } from "effect";
 import { expect } from "vite-plus/test";
 import type { BridgeFrame } from "@pe/host-contracts/contracts";
-import { CANCEL_OPERATION_KEY, RevitBridgeLive, RevitProcessAlive } from "../src/bridge.ts";
+import { CANCEL_OPERATION_KEY, RevitProcessAlive } from "../src/bridge.ts";
+import { RevitBridgeFixture as RevitBridgeLive } from "./bridge-layer.fixture.ts";
 import { connectTestBridge } from "./bridge-fixture.ts";
 import { effectTest } from "./effect-test.ts";
 
