@@ -111,7 +111,6 @@ function localMounts() {
     { method: "*", path: "/family/readings", kind: "Reading" },
     { method: "POST", path: "/schedules/readings", kind: "Reading" },
     { ...nativeReadResolveEndpoint, kind: "Reading" },
-    { method: "GET", path: peRoutes["page.export"].path, kind: "File" },
     { method: "*", path: "/pages/*", kind: "File" },
     { method: "GET", path: "/captures/*", kind: "File" },
     { method: "GET", path: "/captures/:asset", kind: "File" },
