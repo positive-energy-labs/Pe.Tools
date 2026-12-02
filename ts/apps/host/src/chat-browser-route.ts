@@ -123,6 +123,7 @@ export const addBrowserHandback = Effect.fn("Browser.handbackRoute")(function* (
           if (!settle) return fail(409, "The browser can’t be handed back right now.");
           const outcome = yield* send({
             session,
+            delivery: { kind: "send" },
             draftRevision: handoff,
             text: "I handed the browser back to you. Please continue.",
             attachments: [],

@@ -164,7 +164,7 @@ export const sessionDoor = Effect.fn("T3Engine.sessionDoor")(function* (
       );
     }
     case "agent-session.cancel": {
-      const input = yield* decodeBody(CancelInput);
+      const input = yield* decodeBody(CancelInput, { onExcessProperty: "error" });
       const outcome = yield* engine.handle.cancel(input);
       return HttpServerResponse.jsonUnsafe(
         yield* Schema.encodeEffect(CancelOutcome)(outcome).pipe(Effect.orDie),

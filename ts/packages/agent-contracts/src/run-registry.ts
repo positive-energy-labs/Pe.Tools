@@ -1,9 +1,9 @@
 import { documentKeySchema } from "./document-key.ts";
 import { z } from "zod";
-import { callerSchema } from "./caller.ts";
+import { callerSchema, callerRunRefSchema } from "./caller.ts";
 
 /** Immutable causal identity, minted before the harness receives a prompt. */
-export const runRefSchema = z.strictObject({ thread: z.string().min(1), turn: z.string().min(1) });
+export const runRefSchema = callerRunRefSchema;
 export type RunRef = z.infer<typeof runRefSchema>;
 export const originSchema = z.strictObject({
   caller: callerSchema,

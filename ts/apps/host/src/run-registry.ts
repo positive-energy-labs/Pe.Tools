@@ -35,7 +35,7 @@ type Run = {
 };
 type CloseReason = "completed" | "failed" | "stopped" | "restart";
 
-const key = (run: RunRef) => JSON.stringify([run.thread, run.turn]);
+const key = (run: RunRef) => JSON.stringify([run.thread, run.turn, run.attempt]);
 const makeRunRegistry = Effect.gen(function* () {
   const clock = yield* Clock.clockWith(Effect.succeed);
   const fiber = yield* Effect.withFiber(Effect.succeed);
