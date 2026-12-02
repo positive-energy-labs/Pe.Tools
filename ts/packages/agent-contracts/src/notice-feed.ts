@@ -38,6 +38,8 @@ export const noticeRowSchema = z.strictObject({
   /** Display-ready second line; only tier-save receipts opt in. Raw detail stays folded. */
   visibleDetail: z.string().optional(),
   act: noticeActSchema.nullable(),
+  /** A chat row's latest run (its turn): the transcript acknowledges exactly this run as read. */
+  run: z.string().min(1).optional(),
 });
 export type NoticeRow = z.infer<typeof noticeRowSchema>;
 

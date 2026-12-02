@@ -7,6 +7,7 @@ import {
 } from "@pe/agent-contracts";
 import { shellReadings } from "#/host/resource-stream";
 import { peClient } from "#/host/pe-client";
+import { obscuredByApp } from "#/shell/obscured";
 
 export function currentRegister(cut: ShellCut | null) {
   const frame = cut?.Runs;
@@ -71,25 +72,36 @@ async function see(key: string, revision: number) {
 }
 
 /**
- * The read fact's one writer for chat runs: a ref for a mark drawn after a finished run's last item.
- * The run is read once that mark is wholly inside the viewport (clipped by every scroller and a
- * folded pane) while the page is visible, and the Register holds it unread. Focus plays no part:
- * the tray hides its window and Revit hides its pane with the web view alive, and both report that
- * through page visibility, not focus.
+ * The read fact's one writer for chat runs: a ref for a mark drawn after the last thing a finished
+ * run rendered (Pea's explanation included). The run is read once that mark is wholly inside the
+ * viewport while the page is visible and the app covers nothing over it (`obscuredByApp`), and the
+ * Register holds that run unread. Focus plays no part. Not seen: another program's window over the
+ * browser; a shell that hides its window without the page going hidden (tray and Revit pane are
+ * expected to report hidden, unverified).
  */
 export function useAcknowledgeShown(thread: string | undefined, turn: string | undefined) {
   const [mark, setMark] = useState<HTMLElement | null>(null);
   useEffect(() => {
     // No observer, no proof the run was shown: it stays unread.
     if (!mark || !thread || !turn || typeof IntersectionObserver === "undefined") return;
-    const key = `thread:${thread}:${turn}`;
+    const key = `thread:${thread}`;
     const readings = shellReadings();
     let inView = false;
     let sending = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    // A covered mark, or a write that failed, is looked at again shortly: a dialog closing or a
+    // dropped write raises no other event here.
+    const later = () => {
+      clearTimeout(retry);
+      retry = setTimeout(check, 1_000);
+    };
     const check = () => {
       if (!inView || sending || document.visibilityState !== "visible") return;
+      if (obscuredByApp(mark)) return later();
       const register = currentRegister(readings.read());
-      const row = register?.rows.find((candidate) => candidate.key === key);
+      const row = register?.rows.find(
+        (candidate) => candidate.key === key && candidate.run === turn,
+      );
       if (
         !register ||
         !row ||
@@ -100,7 +112,10 @@ export function useAcknowledgeShown(thread: string | undefined, turn: string | u
         return;
       sending = true;
       void acknowledgeShown(key, row.revision)
-        .catch(console.error)
+        .catch((error) => {
+          console.error(error);
+          later();
+        })
         .finally(() => (sending = false));
     };
     const observer = new IntersectionObserver(
@@ -114,6 +129,7 @@ export function useAcknowledgeShown(thread: string | undefined, turn: string | u
     const stop = readings.subscribe(check);
     document.addEventListener("visibilitychange", check);
     return () => {
+      clearTimeout(retry);
       observer.disconnect();
       stop();
       document.removeEventListener("visibilitychange", check);

@@ -122,11 +122,11 @@ export function Lens({
             harness={session ? (sessionLaneEngine(session.model.lane) ?? "") : ""}
             thread={session?.ref}
           />
-          {/* The finished run's end: when it is in view, the person has read it. */}
+          {said}
+          {/* After the last thing the run rendered, Pea's explanation included: in view, it is read. */}
           {finished ? (
             <div ref={runEnd} data-run-end={finished.ref.turn} aria-hidden className="h-px" />
           ) : null}
-          {said}
         </div>
       </div>
       {/* The lane: outside the scroller, so only the transcript scrolls. It spans the chat's

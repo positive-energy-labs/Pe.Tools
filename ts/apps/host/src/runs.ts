@@ -51,9 +51,14 @@ function threadRow(
 ): NoticeDraft | null {
   const run = view?.runs.at(-1);
   const at = DateTime.formatIso(session.updatedAt);
-  const revision = DateTime.toEpochMillis(session.updatedAt);
+  // One key per chat. A finished run's revision is its own end, so a rename or any other update to
+  // the chat moves nothing and a read run stays read; a live run follows the chat's updates.
+  const ended = run?.endedAt ?? run?.startedAt;
+  const live = ["queued", "starting", "running", "waiting"].includes(session.phase);
+  const revision = DateTime.toEpochMillis(!live && ended ? ended : session.updatedAt);
   const row = (group: NoticeDraft["group"], verb: string, says: string | null): NoticeDraft => ({
-    key: `thread:${session.ref}${run ? `:${run.ref.turn}` : ""}`,
+    key: `thread:${session.ref}`,
+    ...(run ? { run: run.ref.turn } : {}),
     group,
     revision,
     verb,
