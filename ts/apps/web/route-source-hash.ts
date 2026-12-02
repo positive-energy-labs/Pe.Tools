@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { isAbsolute, relative } from "node:path";
+import { isAbsolute } from "node:path";
 import { build, type InlineConfig, type Plugin } from "vite-plus";
 import ts from "typescript";
 import { canonicalRouteJson } from "../../packages/agent-contracts/src/route-graph.ts";
 import { RouteGraphWire as RouteGraphJson } from "../../packages/agent-contracts/src/route-kernel-data.ts";
+import { routeMemberId } from "./route-startup.ts";
 
 /** Text inputs normalize CRLF to LF only; bare CR is significant. Binary assets stay exact. */
 export const routeSourceHash = (source: string | Uint8Array) =>
@@ -32,6 +33,8 @@ export interface BuiltinClosureOptions {
   /** All filesystem arguments are absolute. identityRoot bounds portable manifest identities. */
   readonly root: string;
   readonly identityRoot: string;
+  /** Where the install keeps packages when that is outside identityRoot (pnpm's shared store). */
+  readonly packageStore?: string;
   readonly variants: readonly { readonly client: "web" | "pea"; readonly entry: string }[];
   readonly data: unknown;
   /** Resolver/transform config is passed directly to Vite. Never discover config from cwd. */
@@ -56,12 +59,7 @@ export async function buildBuiltinClosure(
     new Set(options.variants.map((v) => v.client)).size !== options.variants.length
   )
     throw Error("Declare one entry per client variant");
-  const idFor = (path: string) => {
-    const id = relative(options.identityRoot, path).replaceAll("\\", "/");
-    if (id === ".." || id.startsWith("../") || isAbsolute(id))
-      throw Error(`Source outside identity root: ${path}`);
-    return id;
-  };
+  const idFor = (path: string) => routeMemberId(options.identityRoot, options.packageStore, path);
   const member = (path: string): SourceMember => {
     let sha256 = seen.hashed.get(path);
     if (!sha256) {

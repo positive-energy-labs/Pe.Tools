@@ -12,6 +12,41 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
+/** A closure member id is a portable name that still resolves to one file, so a receipt can re-read
+ * its bytes. A checkout source is named by its path under the checkout. An installed package that
+ * pnpm keeps in its shared store (`enableGlobalVirtualStore`) lives outside the checkout, and is
+ * named by its path under that store. A file under neither root has no portable name: refused. */
+const storeId = "pnpm-store:";
+const within = (base: string, path: string) => {
+  const rel = relative(base, path).replaceAll("\\", "/");
+  return rel === ".." || rel.startsWith("../") || isAbsolute(rel) ? undefined : rel;
+};
+const stores = new Map<string, string>();
+/** pnpm records where this install keeps packages in node_modules/.modules.yaml, written as JSON.
+ * A default install answers a folder inside the checkout, where plain checkout names already hold. */
+export function routePackageStore(root: string) {
+  let store = stores.get(root);
+  if (!store) {
+    const modules = resolve(root, "ts/node_modules");
+    const state = JSON.parse(readFileSync(join(modules, ".modules.yaml"), "utf8"));
+    stores.set(root, (store = resolve(modules, state.virtualStoreDir)));
+  }
+  return store;
+}
+export function routeMemberId(root: string, store: string | undefined, path: string) {
+  const local = within(root, path);
+  if (local !== undefined) return local;
+  const stored = store === undefined ? undefined : within(store, path);
+  if (stored === undefined) throw Error(`Source outside identity root: ${path}`);
+  return storeId + stored;
+}
+export function routeMemberPath(root: string, id: string) {
+  const base = id.startsWith(storeId) ? routePackageStore(root) : root;
+  const path = resolve(base, id.startsWith(storeId) ? id.slice(storeId.length) : id);
+  if (within(base, path) === undefined) throw Error(`Closure member outside its root: ${id}`);
+  return path;
+}
+
 export interface RouteStartupProjection {
   readonly checkout: string;
   readonly sourceHash: string;
@@ -75,9 +110,7 @@ export function currentRouteStartupProjection(root: string, receipt: RouteStartu
       const { envelope } = JSON.parse(text);
       for (const member of [...envelope.modules, ...envelope.inputs]) {
         if (member.id.startsWith("virtual:") || member.id.startsWith("build:")) continue;
-        const path = resolve(root, member.id);
-        const rel = relative(root, path);
-        if (rel.startsWith("..") || isAbsolute(rel)) return false;
+        const path = routeMemberPath(root, member.id);
         let actual = checked.get(path);
         if (!actual) {
           const bytes = readFileSync(path);

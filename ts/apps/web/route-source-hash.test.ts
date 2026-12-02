@@ -14,6 +14,8 @@ import { canonicalRouteJson } from "../../packages/agent-contracts/src/route-gra
 import { builtinData as bodyData } from "../../packages/agent-contracts/src/route-kernel.fixtures.ts";
 import {
   currentRouteStartupProjection,
+  routeMemberId,
+  routeMemberPath,
   routeStartupOwner,
   routeStartupSourceHash,
 } from "./route-startup.ts";
@@ -207,4 +209,26 @@ test("host package and Vite config edits do not repin a closure", async () => {
   expect((await build()).fingerprint).toBe(first.fingerprint);
   expect(first.envelope.inputs).toEqual([]);
   expect(first.envelope.modules.map((member) => member.id)).not.toContain("vite.config.ts");
+});
+
+test("a shared-store package gets a store name that resolves back; a stray outside file is refused", () => {
+  const root = mkdtempSync(join(tmpdir(), "route-store-"));
+  const store = mkdtempSync(join(tmpdir(), "route-store-links-"));
+  roots.push(root, store);
+  mkdirSync(join(root, "ts/node_modules"), { recursive: true });
+  writeFileSync(
+    join(root, "ts/node_modules/.modules.yaml"),
+    JSON.stringify({ virtualStoreDir: store }),
+  );
+  const file = join(store, "@/zod/4.3.6/hash/node_modules/zod/index.js");
+  expect(routeMemberId(root, store, join(root, "ts/a.ts"))).toBe("ts/a.ts");
+  const id = routeMemberId(root, store, file);
+  expect(id).toBe("pnpm-store:@/zod/4.3.6/hash/node_modules/zod/index.js");
+  expect(routeMemberPath(root, id)).toBe(file);
+  expect(() => routeMemberId(root, store, join(tmpdir(), "stray.ts"))).toThrow(
+    "Source outside identity root",
+  );
+  expect(() => routeMemberId(root, undefined, file)).toThrow("Source outside identity root");
+  expect(() => routeMemberPath(root, "pnpm-store:../stray.ts")).toThrow("outside its root");
+  expect(() => routeMemberPath(root, "../stray.ts")).toThrow("outside its root");
 });

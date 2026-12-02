@@ -61,3 +61,11 @@ minimumReleaseAgeExclude:
   - lucide-react@1.21.0
   - "@tanstack/react-virtual@3.14.22"
   - "@tanstack/virtual-core@3.19.7"
+
+enableGlobalVirtualStore: true
+packageExtensions:
+  # The core's native-binding loader requires "vite-plus/binding" without declaring vite-plus.
+  # Hoisting hid that; the shared store has no hoisting, so the dependency is declared here.
+  "@voidzero-dev/vite-plus-core@0.2.1":
+    peerDependencies:
+      vite-plus: 0.2.1
