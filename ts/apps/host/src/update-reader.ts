@@ -1,7 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
 import { Context } from "effect";
 import { z } from "zod";
 import type { MachineLeg, MachineUpdate } from "@pe/agent-contracts";
@@ -13,7 +10,13 @@ import {
   type UpdatePlan,
   type UpdateReceipt,
 } from "@pe/host-contracts/pe-revit-contract";
-import { read as readFile, updateFence, fenceKind, StateRejected } from "@pe/host-contracts/kinds";
+import {
+  createStateCache,
+  stateMarker,
+  updateFence,
+  fenceKind,
+  StateRejected,
+} from "@pe/host-contracts/kinds";
 
 const blocker = z.object({ code: z.string(), detail: z.string() });
 const processIdentity = z.object({ pid: z.number().int(), processStartUtc: z.string().nullable() });
@@ -177,8 +180,8 @@ export function createUpdateReader(options: {
   let admission: Admission | null = null;
   /** Set when a record at this path was discarded: the reader no longer knows what was applied. */
   let discardedAtUtc: string | null = null;
-  let loaded = false;
-  let loading: Promise<void> | undefined;
+  const saved = createStateCache(options.file, (value) => value);
+  const marker = options.automaticOffPath ? stateMarker(options.automaticOffPath) : undefined;
   let refreshing: Promise<MachineUpdate> | undefined;
   let refreshingFeed = false;
   let applying: Promise<MachineUpdate> | undefined;
@@ -186,7 +189,13 @@ export function createUpdateReader(options: {
   let terminalDiagnosticPending = false;
   const handedOff = new Set<string>();
   // The marker is re-read on every read, so writing or deleting it takes effect without a host restart.
-  const automaticOn = () => !(options.automaticOffPath && existsSync(options.automaticOffPath));
+  const automaticOn = () => {
+    try {
+      return !marker?.present();
+    } catch {
+      return false;
+    }
+  };
   let value: MachineUpdate = {
     plan: null,
     receipt: null,
@@ -197,58 +206,72 @@ export function createUpdateReader(options: {
     automatic: automaticOn(),
   };
 
-  const load = () =>
-    (loading ??= (async () => {
-      const read = readFile(options.file);
-      if (read.kind === "unavailable") {
-        if (!(read.error instanceof StateRejected)) throw read.error;
+  const load = () => {
+    const read = saved.read();
+    if (read.kind === "unavailable") {
+      if (admission || !discardedAtUtc) {
         discardedAtUtc = now();
+        value = { ...value, plan: null, planLeg: unreadLeg() };
       }
-      if (read.kind === "ok") discardedAtUtc = read.value.discardedAtUtc;
-      if (read.kind === "ok" && "requestId" in read.value) {
-        admission = read.value;
-        terminalDiagnosticPending =
-          admission.receipt?.state === "failed" && !admission.receiptError;
-        value = {
-          ...value,
-          requestId: admission.requestId,
-          admittedPlanId: admission.planId,
-          receipt: admission.receipt,
-          receiptLeg: {
-            ...value.receiptLeg,
-            observedAtUtc: admission.receiptObservedAtUtc,
-            error: admission.receiptError,
-          },
-        };
-        // A crash between the terminal persist and the fact intake leaves no fact; the journal
-        // dedupes by request, so announcing the persisted terminal receipt again is safe.
-        const settled = admission.receipt?.state;
-        if (settled === "ok" || settled === "failed" || settled === "refused")
-          options.fact?.(settledFact(admission, settled));
-        if (hasHandoff(admission.receipt)) handedOff.add(admission.requestId);
+    }
+    if (read.kind === "ok") discardedAtUtc = read.value.discardedAtUtc;
+    if (read.kind === "ok" && "requestId" in read.value) {
+      if (admission === read.value) return;
+      admission = read.value;
+      terminalDiagnosticPending = admission.receipt?.state === "failed" && !admission.receiptError;
+      value = {
+        ...value,
+        requestId: admission.requestId,
+        admittedPlanId: admission.planId,
+        receipt: admission.receipt,
+        receiptLeg: {
+          ...value.receiptLeg,
+          observedAtUtc: admission.receiptObservedAtUtc,
+          error: admission.receiptError,
+        },
+      };
+      // A crash between the terminal persist and the fact intake leaves no fact; the journal
+      // dedupes by request, so announcing the persisted terminal receipt again is safe.
+      const settled = admission.receipt?.state;
+      if (settled === "ok" || settled === "failed" || settled === "refused")
+        options.fact?.(settledFact(admission, settled));
+      if (hasHandoff(admission.receipt)) handedOff.add(admission.requestId);
+    } else {
+      if (read.kind === "missing" && admission) {
+        discardedAtUtc = now();
+        value = { ...value, plan: null, planLeg: unreadLeg() };
       }
-      loaded = true;
-    })().catch((error) => {
-      loading = undefined;
-      throw error;
-    }));
+      admission = null;
+      terminalDiagnosticPending = false;
+      value = {
+        ...value,
+        requestId: null,
+        admittedPlanId: null,
+        receipt: null,
+        receiptLeg: unreadLeg(),
+      };
+      if (read.kind === "unavailable" && !(read.error instanceof StateRejected)) throw read.error;
+    }
+  };
 
-  async function persist(record: Admission) {
+  async function persist(record: Admission, expected = admission) {
     updateFence(options.file, (fresh) => {
-      if (fresh.kind === "unavailable" && !(fresh.error instanceof StateRejected && discardedAtUtc))
-        throw fresh.error;
       if (
-        (fresh.kind === "ok" &&
-          "requestId" in fresh.value &&
-          fresh.value.requestId !== admission?.requestId) ||
-        (fresh.kind === "ok" && fresh.value.discardedAtUtc && !record.discardedAtUtc) ||
-        (fresh.kind === "missing" && admission)
+        fresh.kind === "unavailable" &&
+        !(fresh.error instanceof StateRejected && discardedAtUtc && !expected)
+      )
+        throw fresh.error;
+      const current = fresh.kind === "ok" && "requestId" in fresh.value ? fresh.value : null;
+      if (
+        current?.requestId !== expected?.requestId ||
+        (fresh.kind === "ok" && fresh.value.discardedAtUtc && !record.discardedAtUtc)
       )
         throw Error("Check for updates again before applying this plan.");
       return record;
     });
     const before = admission?.requestId === record.requestId ? admission.receipt?.state : null;
     admission = record;
+    saved.committed(record);
     const after = record.receipt?.state;
     terminalDiagnosticPending = false;
     if (record.receipt && ["ok", "failed", "refused"].includes(record.receipt.state))
@@ -268,16 +291,18 @@ export function createUpdateReader(options: {
   }
 
   async function recover() {
+    const previous = admission;
+    const diagnoseTerminal = terminalDiagnosticPending;
     if (
-      !admission ||
-      (admission.receipt &&
-        ["ok", "failed", "refused"].includes(admission.receipt.state) &&
-        !terminalDiagnosticPending)
+      !previous ||
+      (previous.receipt &&
+        ["ok", "failed", "refused"].includes(previous.receipt.state) &&
+        !diagnoseTerminal)
     )
       return;
     const attemptedAtUtc = now();
     try {
-      const envelope = await options.run(opResultArgv({ requestId: admission.requestId }));
+      const envelope = await options.run(opResultArgv({ requestId: previous.requestId }));
       // beta.186 op-result wraps update.apply's frame in response.result, even while running.
       const result = z
         .object({
@@ -292,27 +317,21 @@ export function createUpdateReader(options: {
         })
         .parse(envelope.result);
       if (
-        result.requestId !== admission.requestId ||
-        result.response.requestId !== admission.requestId
+        result.requestId !== previous.requestId ||
+        result.response.requestId !== previous.requestId
       )
         throw Error("op result returned a different update request.");
-      const receipt = validateReceipt(
-        result.response.result,
-        admission.requestId,
-        admission.planId,
-      );
-      if (terminalDiagnosticPending && receipt.state !== admission.receipt?.state)
+      const receipt = validateReceipt(result.response.result, previous.requestId, previous.planId);
+      if (diagnoseTerminal && receipt.state !== previous.receipt?.state)
         throw Error("Diagnostic recovery changed the already confirmed terminal update state.");
       if (envelope.diagnostics.length && !["ok", "failed", "refused"].includes(receipt.state))
         throw Error(said(envelope));
       const observedAtUtc = now();
       const receiptError = failureDiagnostic(receipt, envelope, result.response);
-      await persist({
-        ...admission,
-        receipt,
-        receiptObservedAtUtc: observedAtUtc,
-        receiptError,
-      });
+      await persist(
+        { ...previous, receipt, receiptObservedAtUtc: observedAtUtc, receiptError },
+        previous,
+      );
       value = { ...value, receiptLeg: { observedAtUtc, attemptedAtUtc, error: receiptError } };
     } catch (error) {
       value = {
@@ -329,7 +348,7 @@ export function createUpdateReader(options: {
     refreshing = (async () => {
       if (!options.installed) return value;
       try {
-        if (!loaded) await load();
+        load();
       } catch (error) {
         value = {
           ...value,
@@ -371,14 +390,15 @@ export function createUpdateReader(options: {
       return Promise.reject(Error("An update planId must be a canonical UUID."));
     if (!options.installed) return Promise.reject(Error("Only the installed app updates itself."));
     if (applying)
-      return applying.then((result) => {
+      return applying.then(() => {
+        load();
         if (admission?.planId !== planId) throw Error("Another update request is admitted.");
-        return result;
+        return value;
       });
     if (noShortcutArgs) automaticPending = true;
     applying = (async () => {
       if (refreshing) await refreshing;
-      if (!loaded) await load();
+      load();
       if (admission?.planId === planId) {
         await recover();
         return value;
@@ -429,12 +449,10 @@ export function createUpdateReader(options: {
         const receipt = validateReceipt(envelope.result, record.requestId, planId);
         const observedAtUtc = now();
         const receiptError = failureDiagnostic(receipt, envelope);
-        await persist({
-          ...record,
-          receipt,
-          receiptObservedAtUtc: observedAtUtc,
-          receiptError,
-        });
+        await persist(
+          { ...record, receipt, receiptObservedAtUtc: observedAtUtc, receiptError },
+          record,
+        );
         value = { ...value, receiptLeg: { observedAtUtc, attemptedAtUtc, error: receiptError } };
       } catch (error) {
         value = {
@@ -457,12 +475,8 @@ export function createUpdateReader(options: {
 
   /** The off switch is one marker file: present means off. */
   async function setAutomatic(on: boolean) {
-    if (!options.automaticOffPath) throw Error("Automatic updates have no switch on this host.");
-    if (on) await rm(options.automaticOffPath, { force: true });
-    else {
-      await mkdir(dirname(options.automaticOffPath), { recursive: true });
-      await writeFile(options.automaticOffPath, "");
-    }
+    if (!marker) throw Error("Automatic updates have no switch on this host.");
+    marker.set(!on);
     value = { ...value, automatic: on };
     return value;
   }
@@ -472,7 +486,19 @@ export function createUpdateReader(options: {
     apply,
     setAutomatic,
     announce: (fact: UpdateFact) => options.fact?.(fact),
-    current: () => (value = { ...value, automatic: automaticOn() }),
+    current: () => {
+      if (options.installed) {
+        try {
+          load();
+        } catch (error) {
+          value = {
+            ...value,
+            receiptLeg: { ...value.receiptLeg, attemptedAtUtc: now(), error: String(error) },
+          };
+        }
+      }
+      return (value = { ...value, automatic: automaticOn() });
+    },
     automaticPending: () => automaticPending,
   };
 }

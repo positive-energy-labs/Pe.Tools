@@ -5,7 +5,7 @@ import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
  * await, capture binds it to the actual durable taking, and replay selects by read set + input +
  * scope + start. Completion order, equal values and first/latest never supply identity.
  */
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -289,21 +289,28 @@ const record = (
 });
 
 effectTest(
-  "an interrupted read-set save preserves committed ids and still consumes its byte budget",
+  "crash-left metadata temps preserve committed ids and are cleaned on writer reopen",
   () =>
     Effect.gen(function* () {
       const dir = yield* bundle;
       const writer = yield* openRecordingWriter(stateFixture(dir), identity, bounds);
       const committed = record({ id: randomUUID(), recipe });
       yield* writer.readSets.keep(committed);
-      const pending = join(dir, "read-sets", `${randomUUID()}.json.tmp`);
-      yield* Effect.promise(() => writeFile(pending, "unfinished{"));
+      const pending = join(dir, "read-sets", `${randomUUID()}.json.${randomUUID()}.tmp`);
+      const pointTemp = join(dir, "points", `${randomUUID()}.json.${randomUUID()}.tmp`);
+      yield* Effect.promise(async () => {
+        await mkdir(join(dir, "points"), { recursive: true });
+        await writeFile(pending, "unfinished{");
+        await writeFile(pointTemp, "unfinished{");
+      });
       const reader = yield* openRecordingReader(dir, identity, bounds);
       expect(reader.readSets.ids()).toEqual([committed.id]);
       const reopened = yield* openRecordingWriter(stateFixture(dir), identity, bounds);
       expect(reopened.readSets.ids()).toEqual([committed.id]);
-      yield* Effect.promise(() => writeFile(pending, "x".repeat(bounds.maxBytes)));
-      expect(yield* problem(openRecordingReader(dir, identity, bounds))).toBe("recording.full");
+      expect(yield* Effect.promise(() => readdir(join(dir, "read-sets")))).toEqual([
+        committed.id + ".json",
+      ]);
+      expect(yield* Effect.promise(() => readdir(join(dir, "points")))).toEqual([]);
     }),
 );
 

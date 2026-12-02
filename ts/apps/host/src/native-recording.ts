@@ -22,13 +22,14 @@ import { writeArtifact } from "./page-artifacts.ts";
  * reaches a live input. Coverage is only the kinds a bundle durably holds, never a whole document.
  */
 import { randomUUID, createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   readState,
   stateValue,
   appendStateLine,
   serializeState,
+  scanStateDirectory,
   type StatePath,
   updateState,
   stateKind,
@@ -69,10 +70,6 @@ const manifestSchema = Schema.Struct({
   build: Schema.String,
   catalog: Schema.String,
 });
-const temporaryId = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
-const observationTempName = new RegExp(
-  "^(?:[a-f0-9]{64}\\.json\\." + temporaryId + "\\.tmp|\\.artifact-" + temporaryId + ")$",
-);
 const TRUNCATION = "truncation.json";
 const io = <A>(run: () => Promise<A>) =>
   Effect.tryPromise({ try: run, catch: (error) => refuse("io", String(error), 500) });
@@ -222,13 +219,7 @@ const loadBundle = Effect.fn("Recording.load")(function* (
     }
   }
   // A crash between the blob and taking append must not recover uncharged disk capacity.
-  for (const name of yield* io(() =>
-    readdir(observations).catch((error: unknown) => (missing(error) ? [] : Promise.reject(error))),
-  )) {
-    if (observationTempName.test(name)) {
-      if (storage) yield* io(() => rm(join(observations, name), { force: true }));
-      continue;
-    }
+  for (const name of yield* io(() => scanStateDirectory(observations, !!storage))) {
     const sha = yield* Schema.decodeUnknownEffect(sha256Name)(
       name.endsWith(".json") ? name.slice(0, -5) : null,
     ).pipe(Effect.mapError(() => refuse("tamper", "Observation filename is not a SHA-256")));
@@ -237,38 +228,26 @@ const loadBundle = Effect.fn("Recording.load")(function* (
       stored.add(sha);
     }
   }
-  const names = yield* io(() =>
-    readdir(join(dir, READ_SETS)).catch((error: unknown) =>
-      missing(error) ? [] : Promise.reject(error),
-    ),
-  );
+  const metadataNames = (folder: string) =>
+    io(() => scanStateDirectory(join(dir, folder), !!storage));
   const sets: string[] = [];
-  for (const name of names) {
-    // A crashed atomic save may leave its uncommitted temp; charge its bytes, never publish it.
-    const pending = name.endsWith(".json.tmp");
-    const suffix = pending ? ".json.tmp" : ".json";
+  for (const name of yield* metadataNames(READ_SETS)) {
     const id = yield* Schema.decodeUnknownEffect(readSetIdName)(
-      name.endsWith(suffix) ? name.slice(0, -suffix.length) : null,
+      name.endsWith(".json") ? name.slice(0, -5) : null,
     ).pipe(Effect.mapError(() => refuse("tamper", `Read-set filename ${name} is not host minted`)));
     used += (yield* io(() => stat(join(dir, READ_SETS, name)))).size;
-    if (!pending) sets.push(id);
+    sets.push(id);
   }
-  const pointNames = yield* io(() =>
-    readdir(join(dir, "points")).catch((error: unknown) =>
-      missing(error) ? [] : Promise.reject(error),
-    ),
-  );
+  const pointNames = yield* metadataNames("points");
   if (pointNames.length > bounds.maxTakings)
     return yield* refuse("full", "Recording has too many point metadata files", 507);
   const points: string[] = [];
   for (const name of pointNames) {
-    const pending = name.endsWith(".json.tmp");
-    const suffix = pending ? ".json.tmp" : ".json";
     const id = yield* Schema.decodeUnknownEffect(recordingPointIdSchema)(
-      name.endsWith(suffix) ? name.slice(0, -suffix.length) : null,
-    ).pipe(Effect.mapError(() => refuse("tamper", "Point filename is not host minted")));
+      name.endsWith(".json") ? name.slice(0, -5) : null,
+    ).pipe(Effect.mapError(() => refuse("tamper", `Point filename ${name} is not host minted`)));
     used += (yield* io(() => stat(join(dir, "points", name)))).size;
-    if (!pending) points.push(id);
+    points.push(id);
   }
   if (used > bounds.maxBytes || takings.length > bounds.maxTakings)
     return yield* refuse("full", "Recording exceeds its bounds", 507);
@@ -532,9 +511,10 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
             op: op.success ? op.data : "unknown",
           };
           // ponytail: best-effort marker; on an already failed disk only this process knows.
-          return io(() => writeFile(join(dir, TRUNCATION), JSON.stringify(truncated))).pipe(
-            Effect.orElseSucceed(() => undefined),
-          );
+          const marker = truncated;
+          return io(async () =>
+            updateState(recordingFile.in(storage, TRUNCATION), (existing) => existing ?? marker),
+          ).pipe(Effect.orElseSucceed(() => undefined));
         }),
     },
     append: Effect.fn("Recording.append")(function* (input: TakingInput, outcome: Outcome) {

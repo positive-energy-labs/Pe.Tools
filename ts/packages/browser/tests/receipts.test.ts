@@ -11,7 +11,16 @@ test("torn terminal and closing publications leave the valid fixture session rea
   const closing = join(dir, "closing.json");
   try {
     const receipt = {
-      info: { id: "fixture", receiptId: "fixture-id", custody: "owned" },
+      info: {
+        id: "fixture",
+        receiptId: "fixture-id",
+        custody: "owned",
+        mode: "headless",
+        endpoint: "ws://127.0.0.1:1234",
+        temporaryProfile: true,
+        receipt: file,
+        createdAt: "2026-12-01T12:00:00.000Z",
+      },
       token: "fake",
       controlPort: 1234,
       status: "active",
@@ -23,6 +32,14 @@ test("torn terminal and closing publications leave the valid fixture session rea
     expect(await readClosingState(file)).toBeUndefined();
     expect(await readFile(terminal, "utf8")).toBe("{torn");
     expect(await readFile(closing, "utf8")).toBe("{torn");
+    const incomplete = JSON.stringify({
+      ...receipt,
+      status: "closed",
+      info: { id: "fixture", receiptId: "fixture-id" },
+    });
+    await writeFile(terminal, incomplete);
+    expect(await readSessionReceipt(file)).toEqual(receipt);
+    expect(await readFile(terminal, "utf8")).toBe(incomplete);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

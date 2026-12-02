@@ -23,17 +23,32 @@ const cleanupSchema = z.object({
   remainingOwned: z.array(z.string()),
   errors: z.array(z.string()),
 });
-const sessionSchema = z.custom<SessionReceipt>((value) => {
-  const receipt = value as Partial<SessionReceipt> | null;
-  return Boolean(
-    receipt &&
-    receipt.info &&
-    typeof receipt.info.id === "string" &&
-    typeof receipt.info.receiptId === "string" &&
-    typeof receipt.token === "string" &&
-    Number.isInteger(receipt.controlPort) &&
-    (receipt.status === "active" || receipt.status === "closed"),
-  );
+const sessionSchema: z.ZodType<SessionReceipt> = z.object({
+  info: z.object({
+    id: z.string().min(1),
+    receiptId: z.string().min(1),
+    custody: z.enum(["owned", "attached"]),
+    mode: z.enum(["headless", "visible", "attached"]),
+    endpoint: z.string(),
+    temporaryProfile: z.boolean(),
+    receipt: z.string().min(1),
+    createdAt: z.iso.datetime(),
+    pid: z.int().positive().optional(),
+    executablePath: z.string().optional(),
+    browserVersion: z.string().optional(),
+    targetId: z.string().optional(),
+    viewport: z.object({ width: z.number(), height: z.number() }).optional(),
+    profile: z.string().optional(),
+    keeperPid: z.int().positive().optional(),
+    guardianPid: z.int().positive().optional(),
+  }),
+  token: z.string().min(1),
+  controlPort: z.int().min(0).max(65535),
+  status: z.enum(["active", "closed"]),
+  error: z.string().optional(),
+  errorCode: z.string().optional(),
+  errorData: z.unknown().optional(),
+  appCleanup: z.object({ manifestId: z.string(), error: z.string().optional() }).optional(),
 });
 async function readJsonPublication<T>(path: string, schema: z.ZodType<T>) {
   return stateValue(

@@ -160,8 +160,10 @@ test.each(["torn", "complete"] as const)(
       await expect(run(journal, "unacknowledged", input)).rejects.toThrow(
         "append acknowledgement lost",
       );
-      expect((await readFile(path)).length).toBeGreaterThan(prefix.length);
+      const unacknowledged = await readFile(path);
+      expect(unacknowledged.length).toBeGreaterThan(prefix.length);
       expect(await journal.list(undefined, "unacknowledged")).toEqual([]);
+      expect(await readFile(path)).toEqual(unacknowledged);
       expect(await run(journal, "next", input)).toMatchObject({ state: "succeeded" });
       await close();
       const reopened = await open(dir);

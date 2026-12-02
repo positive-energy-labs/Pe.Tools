@@ -15,22 +15,18 @@ test.each([4, 5, 6, 7])(
     try {
       const path = join(dir, "journal.jsonl");
       const oldAction = randomUUID();
-      await writeFile(
-        path,
-        [
-          JSON.stringify({ version }),
-          JSON.stringify({ mapping: [JSON.stringify(["action", "old-action"]), oldAction] }),
-          "unsupported old row payload",
-          "",
-        ].join("\n"),
-        "utf8",
-      );
+      const bytes = [
+        JSON.stringify({ version }),
+        JSON.stringify({ mapping: [JSON.stringify(["action", "old-action"]), oldAction] }),
+        "unsupported old row payload",
+        "",
+      ].join("\n");
+      await writeFile(path, bytes, "utf8");
       const owner = journalAt(path, Date.now);
       expect(await owner.list()).toEqual([]);
-      // No archive or converted uncertain command survives: the folder holds only the fresh journal,
-      // which is one header line that records the discard for the replay guard.
+      // The obsolete bytes remain until an explicit journal write.
       expect(await readdir(dir)).toEqual(["journal.jsonl"]);
-      expect((await readFile(path, "utf8")).trim().split("\n")).toHaveLength(1);
+      expect(await readFile(path, "utf8")).toBe(bytes);
       const current = await owner.actionJoin("old-action");
       expect(current.actionId).not.toBe(oldAction);
       expect(JSON.parse((await readFile(path, "utf8")).split("\n")[0]!)).toEqual({
@@ -89,18 +85,37 @@ test("pre-retirement receipts are dropped while valid mappings and the replay cu
       },
     ];
   });
-  await writeFile(
-    path,
-    [{ version: 8 }, ...entries].map((entry) => JSON.stringify(entry)).join("\n") + "\n",
-  );
+  const bytes =
+    [{ version: 8 }, ...entries].map((entry) => JSON.stringify(entry)).join("\n") + "\n";
+  await writeFile(path, bytes);
   const owner = journalAt(path, Date.now);
   try {
     expect(await owner.list()).toEqual([]);
-    const persisted = (await readFile(path, "utf8")).trim().split("\n");
-    expect(persisted.slice(1).map((line) => JSON.parse(line))).toEqual(
-      entries.filter((entry) => "mapping" in entry),
+    expect(await readFile(path, "utf8")).toBe(bytes);
+    const expected = entries[0]!.mapping![1];
+    expect((await owner.actionJoin("succeeded")).actionId).toBe(expected);
+  } finally {
+    await owner.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a repaired journal is decoded by the same owner after a rejected read", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pe-journal-repaired-"));
+  const path = join(dir, "journal.jsonl");
+  const owner = journalAt(path, Date.now);
+  try {
+    await writeFile(path, "{torn");
+    expect(await owner.list()).toEqual([]);
+    expect(await readFile(path, "utf8")).toBe("{torn");
+    const id = randomUUID();
+    await writeFile(
+      path,
+      '{"version":8}\n' +
+        JSON.stringify({ mapping: [JSON.stringify(["action", "repaired"]), id] }) +
+        "\n",
     );
-    expect(JSON.parse(persisted[0]!)).toMatchObject({ version: 8, discarded: expect.any(String) });
+    expect((await owner.actionJoin("repaired")).actionId).toBe(id);
   } finally {
     await owner.close();
     await rm(dir, { recursive: true, force: true });

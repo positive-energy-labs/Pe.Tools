@@ -525,3 +525,56 @@ test.each(["{}", "{ this is not JSON"])(
     }
   },
 );
+
+test("the same update handler refuses a replay after disk damage and accepts a newly checked plan", async () => {
+  const f = await fixture();
+  let offered = plan;
+  let applied = 0;
+  const reader = f.make(async (args) => {
+    if (args[1] === "check") return envelope(offered);
+    expect(args[1]).toBe("apply");
+    const saved = JSON.parse(await readFile(f.path, "utf8"));
+    applied++;
+    return envelope({ ...receipt(saved.requestId), planId: saved.planId });
+  });
+  const web = HttpRouter.toWebHandler(
+    updateRoutes.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Layer.succeed(UpdateReader, reader),
+          Layer.succeed(HostLifecycle, await hostLifecycle()),
+        ),
+      ),
+    ),
+    { disableLogger: true },
+  );
+  const send = (id: string) =>
+    web.handler(
+      new Request("http://host/host/update", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ planId: id }),
+      }),
+      Context.empty() as never,
+    );
+  try {
+    expect((await send(plan.planId)).status).toBe(202);
+    await writeFile(f.path, "{torn");
+    expect((await send(plan.planId)).status).toBe(409);
+    expect(applied).toBe(1);
+    expect(await readFile(f.path, "utf8")).toBe("{torn");
+    offered = {
+      ...plan,
+      planId: crypto.randomUUID(),
+      observedAtUtc: new Date(Date.now() + 1000).toISOString(),
+    };
+    expect(
+      (await web.handler(new Request("http://host/host/update"), Context.empty() as never)).status,
+    ).toBe(200);
+    expect((await send(offered.planId)).status).toBe(202);
+    expect(applied).toBe(2);
+  } finally {
+    await web.dispose();
+    await f.close();
+  }
+});

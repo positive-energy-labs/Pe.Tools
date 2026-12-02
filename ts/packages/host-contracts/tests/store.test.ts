@@ -16,6 +16,9 @@ import { z } from "zod";
 import { stateTree } from "../src/service-identity.ts";
 import {
   appendLine,
+  createStateCache,
+  fenceKind,
+  StateRejected,
   homeKind,
   read,
   readState,
@@ -315,4 +318,22 @@ test("a torn middle and final row keep good IDs and allow a later append", () =>
     kind: "ok",
     values: [{ id: 1 }, { id: 5 }, { id: 6 }],
   });
+});
+
+test("a cache reuses only a decoded projection under the same stamp", async () => {
+  const file = fenceKind({ schema, place: () => "witness", segments: () => ["fence.json"] }).in(
+    machine,
+  );
+  const project = vi.fn((value) => value.name);
+  const cache = createStateCache(file, project);
+  expect(cache.read()).toEqual({ kind: "missing" });
+  seed(file, '{"name":"old"}');
+  expect(cache.read()).toEqual({ kind: "ok", value: "old" });
+  expect(await cache.readAsync()).toEqual({ kind: "ok", value: "old" });
+  expect(project).toHaveBeenCalledTimes(1);
+  seed(file, "{torn");
+  expect(cache.read()).toMatchObject({ kind: "unavailable", error: expect.any(StateRejected) });
+  seed(file, '{"name":"new"}');
+  expect(await cache.readAsync()).toEqual({ kind: "ok", value: "new" });
+  expect(project).toHaveBeenCalledTimes(2);
 });

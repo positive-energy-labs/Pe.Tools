@@ -19,11 +19,12 @@ import {
   readSync,
   readdirSync,
   renameSync,
+  statSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { z } from "zod";
 import {
   derivedStoreOf,
@@ -51,6 +52,23 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 /** Windows refuses a rename while a scanner or the indexer holds the target; the hold ends in milliseconds. */
 const TRANSIENT = new Set(["EPERM", "EBUSY", "EACCES"]);
 const pause = (ms: number) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const temporaryPath = (path: string) => path + "." + randomUUID() + ".tmp";
+/** Drop only unpublished staging files produced by the atomic state writer. */
+export const isStateTemporary = (name: string) =>
+  /^.+\.[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.tmp$/.test(name);
+export async function scanStateDirectory(directory: string, clean = false): Promise<string[]> {
+  const entries = await readdir(directory, { withFileTypes: true }).catch((error) => {
+    if (errno(error) === "ENOENT") return [];
+    throw error;
+  });
+  const names: string[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() && isStateTemporary(entry.name)) {
+      if (clean) await rm(join(directory, entry.name), { force: true });
+    } else names.push(entry.name);
+  }
+  return names;
+}
 const ensureParent = (path: string) => mkdirSync(dirname(path), { recursive: true });
 
 /** The file's bytes, or null when it is missing. A passing hold is waited out, as a rename is. */
@@ -72,7 +90,7 @@ const readOrNull = (path: string): Buffer | null => {
 function writeAtomic(path: string, bytes: Uint8Array | string): void {
   ensureParent(path);
   // A random name keeps two writers from tearing one temp file; a failed write removes its own.
-  const temporary = `${path}.${randomUUID()}.tmp`;
+  const temporary = temporaryPath(path);
   try {
     const file = openSync(temporary, "wx", 0o600);
     try {
@@ -432,6 +450,96 @@ function changeState(
   }
 }
 
+const stampOf = (info: {
+  dev: bigint;
+  ino: bigint;
+  size: bigint;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+}) => [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
+
+/** Cache only a successful projection, for the exact file observed through the decode. */
+export function createStateCache<T, P>(file: StoredFile<T, "state">, project: (value: T) => P) {
+  let cached: { stamp: string; result: Extract<StateRead<P>, { kind: "ok" }> } | undefined;
+  const syncStamp = () => {
+    const info = statSync(file.path, { bigint: true, throwIfNoEntry: false });
+    return info && stampOf(info);
+  };
+  const asyncStamp = () =>
+    stat(file.path, { bigint: true }).then(stampOf, (error) => {
+      if (errno(error) !== "ENOENT") throw error;
+      return undefined;
+    });
+  const install = (
+    before: string | undefined,
+    after: string | undefined,
+    found: StateRead<T>,
+  ): StateRead<P> => {
+    if (before !== after)
+      return unavailable(file.path, Error("Saved state changed during its read"));
+    if (found.kind !== "ok") return found;
+    const result = { kind: "ok" as const, value: project(found.value) };
+    if (after) cached = { stamp: after, result };
+    return result;
+  };
+  return {
+    read(): StateRead<P> {
+      try {
+        const stamp = syncStamp();
+        if (cached && cached.stamp === stamp) return cached.result;
+        cached = undefined;
+        const found = read(file);
+        return install(stamp, syncStamp(), found);
+      } catch (error) {
+        cached = undefined;
+        return unavailable(file.path, error);
+      }
+    },
+    async readAsync(): Promise<StateRead<P>> {
+      try {
+        const stamp = await asyncStamp();
+        if (cached && cached.stamp === stamp) return cached.result;
+        cached = undefined;
+        const found = await readAsync(file);
+        return install(stamp, await asyncStamp(), found);
+      } catch (error) {
+        cached = undefined;
+        return unavailable(file.path, error);
+      }
+    },
+    /** Guard a pending repair so it cannot truncate a later replacement. */
+    checkpoint(): () => boolean {
+      const stamp = syncStamp();
+      return () => stamp !== undefined && syncStamp() === stamp;
+    },
+    /** A serialized owner can publish its already-applied projection after a confirmed write. */
+    committed(value: P): void {
+      cached = undefined;
+      try {
+        const stamp = syncStamp();
+        if (stamp) cached = { stamp, result: { kind: "ok", value } };
+      } catch {
+        /* The next read will report an unavailable file. */
+      }
+    },
+  };
+}
+
+/** Presence is the entire format of a cross-process marker. */
+export function stateMarker(path: string) {
+  const target = mintStatePath(path);
+  return {
+    present: () => !!statSync(target, { throwIfNoEntry: false }),
+    set(present: boolean): void {
+      changeState(target, (prior) => {
+        if (present) return prior === null ? "" : undefined;
+        if (prior !== null) removeFile(target);
+        return undefined;
+      });
+    },
+  };
+}
+
 /** Apply the change to a fresh read. Returning the same value avoids an unnecessary write. */
 export function updateState<T>(
   file: StoredFile<T, "state">,
@@ -562,7 +670,7 @@ export async function appendLinesBounded<T>(
     throw Error("Log line limit must be positive");
   if (updating.has(log.path)) throw Error("Nested state update at " + log.path);
   updating.add(log.path);
-  const temporary = log.path + "." + randomUUID() + ".tmp";
+  const temporary = temporaryPath(log.path);
   try {
     const prior =
       stateValue(await readStateAsync(log.path, (bytes) => decodeLines(log, bytes))) ?? [];

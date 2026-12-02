@@ -17,7 +17,7 @@ import { dirname, join, relative, resolve, isAbsolute, sep } from "node:path";
 import { productIdentity, productPathNames } from "./contracts/product.ts";
 import manifest from "../../../../product.payloads.json" with { type: "json" };
 import { homesConfigSchema, type HomesConfig } from "./homes-config.ts";
-import { read, readAsync, stateValue, stateKind, type StoredFile } from "./kinds.ts";
+import { createStateCache, stateValue, stateKind, type StoredFile } from "./kinds.ts";
 export {
   homesConfigSchema,
   homesPatchSchema,
@@ -61,7 +61,9 @@ export const homesConfigKind = stateKind({
   empty: () => ({}),
 });
 let homesConfigFile: StoredFile<HomesConfig, "state"> | undefined;
-let resolvedConfig: HomesConfig = {};
+let homesCache: ReturnType<typeof makeHomesCache> | undefined;
+const makeHomesCache = (file: StoredFile<HomesConfig, "state">) =>
+  createStateCache(file, (value) => value);
 
 /**
  * Name this process's `state\homes.json`. `productRoot` calls it once it knows the state root, so
@@ -71,7 +73,7 @@ export function useHomesConfig(file: typeof homesConfigFile): typeof homesConfig
   if (file) insideTestRoot(file.path);
   const previous = homesConfigFile;
   homesConfigFile = file;
-  if (previous !== file) resolvedConfig = {};
+  if (previous !== file) homesCache = file && makeHomesCache(file);
   return previous;
 }
 export const homesConfigPath = (): string | undefined => homesConfigFile?.path;
@@ -80,15 +82,11 @@ export const homesConfigPath = (): string | undefined => homesConfigFile?.path;
  * The file's current values, read on every call so a write from Settings applies at the next read.
  */
 export function readHomesConfig(): HomesConfig {
-  return homesConfigFile ? (stateValue(read(homesConfigFile)) ?? {}) : {};
+  return homesCache ? (stateValue(homesCache.read()) ?? {}) : {};
 }
 
 export async function refreshHomesConfig(): Promise<HomesConfig> {
-  const file = homesConfigFile;
-  if (!file) return {};
-  const config = stateValue(await readAsync(file)) ?? {};
-  if (file === homesConfigFile) resolvedConfig = config;
-  return config;
+  return homesCache ? (stateValue(await homesCache.readAsync()) ?? {}) : {};
 }
 
 /** The path a dev run or a person named for a tier, and how: the override, then homes.json. Null: use the default. */
@@ -98,7 +96,11 @@ export function toldHome(
   return toldHomeFrom(tier, readHomesConfig);
 }
 
-export const knownToldHome = (tier: "user" | "firm") => toldHomeFrom(tier, () => resolvedConfig);
+export const knownToldHome = (tier: "user" | "firm") =>
+  toldHomeFrom(tier, () => {
+    const result = homesCache?.read();
+    return result?.kind === "ok" ? result.value : {};
+  });
 
 function toldHomeFrom(tier: "user" | "firm", config: () => HomesConfig) {
   const variable =

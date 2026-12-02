@@ -5,12 +5,11 @@ import { randomUUID } from "node:crypto";
 import { isSea } from "node:sea";
 import { receiptBuildStamp } from "./build-stamp.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { PostHog } from "posthog-node";
 import { z } from "zod";
 import {
   read as readStoredFile,
+  updateState,
   appendLine,
   appendStateLine,
   readLines,
@@ -623,9 +622,12 @@ export function createReceiptExport(options: {
     record,
     async submitFeedback(feedback: z.infer<typeof feedbackSchema>, browserBuild?: string | null) {
       const id = randomUUID();
-      const path = savedFeedbackKind.in(options.root, id).path;
-      mkdirSync(join(options.root.path, "feedback"), { recursive: true });
-      writeFileSync(path, JSON.stringify({ feedback }), { flag: "wx" });
+      const file = savedFeedbackKind.in(options.root, id);
+      const { path } = file;
+      updateState(file, (current) => {
+        if (current) throw Error("Feedback ID is already in use");
+        return { feedback };
+      });
       await record(
         { kind: "feedback", explicitHumanSubmit: true, localRef: { feedbackId: id, path } },
         undefined,

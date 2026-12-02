@@ -332,7 +332,9 @@ test("conflicting opaque mappings skip affected rows, preserve others, and close
     expect((await cold.actions()(affected)).status).toBe(409);
     expect(cold.calls).toEqual([]);
     await writeFile(path, bytes);
-    expect((await cold.journal.list()).map((row) => row.id)).toEqual([unaffected.id]);
+    expect((await cold.journal.list()).map((row) => row.id).sort()).toEqual(
+      [affected.id, unaffected.id].sort(),
+    );
   } finally {
     await warm.close();
     await cold?.close();
