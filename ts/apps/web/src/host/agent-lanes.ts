@@ -28,7 +28,7 @@ export const laneTitle = (lane: Pick<Lane, "engine" | "pays" | "via">) =>
   `${lane.engine === "codex" ? "Codex" : "Claude"} · ${payerWords[lane.pays]}${lane.via.kind === "gateway" ? ` through ${lane.via.name}` : ""}`;
 const needCopy = {
   "not-installed": (lane) => `${engineName(lane)} is not installed.`,
-  "program-broken": (lane) => `Pea could not run ${engineName(lane)}. Install a working copy.`,
+  "program-broken": (lane) => `Pea could not run ${engineName(lane)}.`,
   "not-signed-in": () => "Sign in to use your subscription.",
   "sign-in-refused": (lane) => `${engineName(lane)} rejected your sign-in.`,
   "subscription-unconfirmed": () => "Pea could not confirm your subscription.",
@@ -57,6 +57,7 @@ const needCopy = {
       ? `${gatewayName(lane)} offers no ${engineName(lane)} model. Your firm must set one up.`
       : `${gatewayName(lane)} offers no usable model.`,
   "did-not-start": (lane) => `${laneTitle(lane)} did not start.`,
+  "could-not-check": (lane) => `Pea could not check ${engineName(lane)}.`,
   unavailable: (lane) => `${engineName(lane)} is unavailable.`,
 } satisfies Record<LaneNeed, (lane: Lane) => string>;
 

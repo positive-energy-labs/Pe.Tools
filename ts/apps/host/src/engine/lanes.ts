@@ -13,12 +13,15 @@ import {
   type GatewayModelRoute,
 } from "./gateway-models.ts";
 import type { ProviderModel, Providers, TurnItem } from "./wire.ts";
-import type { EngineProgram } from "./programs.ts";
 
 type Needs = Extract<Lane["state"], { is: "needs" }>;
 const need = (why: LaneNeed): Needs => ({ is: "needs", why });
 export type LaneResult = { model: Model } | Needs;
 export type ProviderReport = (typeof Providers.Type)[number];
+
+export type EngineInstallation =
+  | { state: "missing" | "checking" | "unchecked" | "could-not-start" }
+  | { state: "installed"; version?: string };
 export type SubscriptionAccount = ProviderReport["auth"];
 export const accountNeedsSignIn = (account: SubscriptionAccount) =>
   account?.status === "unauthenticated" ||
@@ -126,20 +129,23 @@ export function laneState(
   provider: ProviderReport | undefined,
   result: LaneResult | undefined,
   subscription: ProviderReport | undefined,
+  installation: EngineInstallation,
   probe: "pending" | "settled" | "failed" = "settled",
-  program?: EngineProgram,
   subscriptionPending = false,
 ): Lane["state"] {
   if (firmKeyUnreadable) return need("firm-key-unreadable");
   if (missingKey) return need("key-missing");
   if (provider?.enabled === false) return { is: "off" };
-  if (program?.state === "missing") return need("not-installed");
-  if (program?.state === "broken") return need("program-broken");
-  if (program?.state === "checking") return { is: "checking" };
-  if (program?.state === "failed" || probe === "failed") return need("did-not-start");
-  if (probe === "pending" || !provider || awaitingProviderProbe(provider))
-    return { is: "checking" };
-  if (!program && provider.installed === false) return need("not-installed");
+  if (installation.state === "checking" || probe === "pending") return { is: "checking" };
+  if (installation.state === "missing") return need("not-installed");
+  if (installation.state === "could-not-start") return need("did-not-start");
+  if (
+    installation.state === "unchecked" ||
+    probe === "failed" ||
+    !provider ||
+    awaitingProviderProbe(provider)
+  )
+    return need("could-not-check");
   const account = (gatewayRoute ? subscription : provider)?.auth;
   if (lane.pays === "subscription" && accountNeedsSignIn(account)) return need("not-signed-in");
   if (lane.pays === "subscription" && gatewayRoute && account?.status !== "authenticated")
@@ -217,7 +223,7 @@ export function refusedLane(
     "i",
   );
   if ((generic || code === "queued_start_failed" || code === "enoent") && missing.test(what))
-    return need("not-installed");
+    return need("did-not-start");
 
   const status =
     /^api_error_(\d{3})$/.exec(code ?? "")?.[1] ??

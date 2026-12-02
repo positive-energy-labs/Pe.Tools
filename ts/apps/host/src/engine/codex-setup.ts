@@ -6,6 +6,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { ProviderRuntime } from "./provider-wire.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
 import { programsOnPath, type EngineProgram, type ProgramPath } from "./programs.ts";
+import { ProgramPathUnconfirmed, programPathNotice } from "./settings-write.ts";
 
 const version = /^\d+\.\d+\.\d+$/;
 const activeVersion = Schema.fromJsonString(
@@ -115,7 +116,7 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
   instanceId: string,
   peReleases: string,
   program: () => EngineProgram,
-  verifyInstalled: () => Effect.Effect<EngineProgram, unknown>,
+  verifyInstalled: () => Effect.Effect<{ version: string; managed: boolean } | undefined, unknown>,
 ) {
   const scope = yield* Effect.scope;
   const fs = yield* FileSystem.FileSystem;
@@ -173,7 +174,7 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
     const path = peExecutable(peReleases, installedVersion);
     // Publish only a complete package. Running turns can keep using the previous release.
     const active = program();
-    if (active.state !== "installed" || active.path !== path) {
+    if (active.state !== "selected" || active.path !== path) {
       const destination = join(peReleases, installedVersion);
       yield* Effect.gen(function* () {
         const backup = join(peReleases, `.previous-${randomUUID()}`);
@@ -190,15 +191,14 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
       }).pipe(Effect.uninterruptible);
     }
     const verified = yield* verifyInstalled();
-    if (verified.state !== "installed")
-      return yield* new CodexSetupFailed({ problem: "installer" });
+    if (!verified) return yield* new CodexSetupFailed({ problem: "installer" });
     installation = {
       ...state,
       phase: "succeeded",
       version: verified.version,
       installedVersion: verified.version,
       message:
-        verified.version === installedVersion && verified.source === "pe"
+        verified.version === installedVersion && verified.managed
           ? `Codex ${verified.version} installed.`
           : `Codex ${verified.version} is in use from another installation.`,
     };
@@ -221,15 +221,13 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
         const current = program();
         if (act.kind === "update-runtime" && "source" in current && current.source !== "pe")
           return yield* auth.act(act, driver);
-        if (act.kind === "install" && "source" in current && current.source !== "pe")
-          return yield* new CodexSetupFailed({ problem: "source-changed" });
         const state: ProviderInstallation = {
           operationId: randomUUID(),
           phase: "downloading",
           downloadedBytes: 0,
           totalBytes: null,
           version: null,
-          installedVersion: current.state === "installed" ? current.version : null,
+          installedVersion: current.state === "selected" ? current.version : null,
           canRemove: false,
           message: "Downloading Codex from OpenAI.",
         };
@@ -243,6 +241,14 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
               if (exit._tag === "Success" || installation?.phase === "succeeded") return;
               const cancelled = Cause.hasInterruptsOnly(exit.cause);
               const error = Cause.findErrorOption(exit.cause);
+              if (Option.isSome(error) && error.value instanceof ProgramPathUnconfirmed) {
+                installation = {
+                  ...state,
+                  phase: "unconfirmed",
+                  message: programPathNotice(error.value),
+                };
+                return;
+              }
               installation = {
                 ...state,
                 phase: cancelled ? "cancelled" : "failed",

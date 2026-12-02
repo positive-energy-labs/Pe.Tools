@@ -181,6 +181,7 @@ export const LaneNeed = Schema.Literals([
   "gateway-unreachable",
   "gateway-no-model",
   "did-not-start",
+  "could-not-check",
   "unavailable",
 ]);
 export type LaneNeed = typeof LaneNeed.Type;
@@ -208,7 +209,6 @@ export type Lane = typeof Lane.Type;
 export function laneNeedAct(why: LaneNeed, pays: Lane["pays"]): LaneAct {
   switch (why) {
     case "not-installed":
-    case "program-broken":
       return "install";
     case "not-signed-in":
     case "sign-in-refused":
@@ -228,6 +228,8 @@ export function laneNeedAct(why: LaneNeed, pays: Lane["pays"]): LaneAct {
     case "quota-exhausted":
     case "gateway-unreachable":
     case "did-not-start":
+    case "program-broken":
+    case "could-not-check":
     case "firm-key-unreadable":
     case "unavailable":
       return "check-again";

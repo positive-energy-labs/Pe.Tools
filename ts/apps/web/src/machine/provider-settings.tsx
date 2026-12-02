@@ -63,6 +63,7 @@ export function ProviderSettings({
     keyChoice === undefined && initialAct === "add-key" ? initialProviderId : keyChoice;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [confirmedInstall, setConfirmedInstall] = useState<string | null>();
   const [extraChoice, setOpenExtra] = useState<string | null>();
   const openExtra =
     extraChoice === undefined && initialAct === "fix-gateway" ? "defaults" : (extraChoice ?? null);
@@ -279,7 +280,11 @@ export function ProviderSettings({
     },
   ];
 
-  const statusError = error ?? staleError;
+  const unconfirmedInstall = providers.find(
+    ({ installation }) =>
+      installation?.phase === "unconfirmed" && installation.operationId !== confirmedInstall,
+  );
+  const statusError = error ?? staleError ?? unconfirmedInstall?.installation?.message;
   const defaultLane = lanes?.find(({ id }) => id === defaultChoice?.lane);
   const defaultModel =
     defaultLane?.state.is === "ready"
@@ -333,6 +338,12 @@ export function ProviderSettings({
       {/* Reserved single-line slot so errors never shift rows when a control is pressed. */}
       <div className="min-h-(--item-h) flex items-center" aria-live="polite">
         {statusError ? <OutcomeLine kind="error" label={statusError} /> : null}
+        {unconfirmedInstall
+          ? button("Check again", `Check again: ${unconfirmedInstall.label}`, async () => {
+              if (await save({ kind: "check-again", instanceId: unconfirmedInstall.id }))
+                setConfirmedInstall(unconfirmedInstall.installation?.operationId ?? null);
+            })
+          : null}
       </div>
     </section>
   );

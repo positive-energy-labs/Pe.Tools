@@ -19,6 +19,7 @@ const codexLane = fixtureLanes[0].lane.id;
 const claudeLane = fixtureLanes[1].lane.id;
 const baseRuntime = {
   lanes,
+  engineInstallation: () => ({ state: "unchecked" as const }),
   list: () => Effect.succeed([]),
   act: () => Effect.void,
   installation: () => Effect.succeed(undefined),
@@ -83,6 +84,7 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
     const door = yield* makeAgentSettingsDoor(
       { getSettings: () => Effect.succeed(wire), updateSettings: () => Effect.succeed(wire) },
       () => ({
+        ...baseRuntime,
         lanes,
         list: () => Effect.succeed([]),
         act: () => Effect.void,
@@ -162,6 +164,7 @@ effectTest(
     let source: "pe" | "path" | undefined;
     let installation: ProviderInstallation | undefined;
     const port = {
+      ...baseRuntime,
       lanes,
       list: () => Effect.succeed([]),
       act: () => Effect.void,
@@ -169,9 +172,13 @@ effectTest(
       signIn: () => Effect.succeed(undefined),
       program: () =>
         source
-          ? ({ state: "installed", source, path: "codex.exe", version: "0.159.0" } as const)
+          ? ({ state: "selected", source, path: "codex.exe", version: "0.159.0" } as const)
           : ({ state: "missing" } as const),
       codexSetup: () => ({ installation }),
+      engineInstallation: () =>
+        source
+          ? ({ state: "installed", version: "0.159.0" } as const)
+          : ({ state: "missing" } as const),
     } satisfies ProviderRuntime;
     const wire = { providerInstances: { [codexLane]: { driver: "codex", enabled: true } } };
     const door = yield* makeAgentSettingsDoor(

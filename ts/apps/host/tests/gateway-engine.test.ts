@@ -104,30 +104,32 @@ const engineFixture = (
       return Effect.succeed({ threadId, projection });
     });
     const config = {
-      providers: fixtureProviders ?? [
-        {
-          instanceId: codexId,
-          enabled: true,
-          models: [original, replacement].map(({ model }) => ({
-            slug: model,
-            name: model,
-            ...(saved?.options
-              ? {
-                  capabilities: {
-                    optionDescriptors: [
-                      {
-                        id: "reasoningEffort",
-                        label: "Reasoning effort",
-                        type: "select" as const,
-                        options: [{ id: "high", label: "High" }],
-                      },
-                    ],
-                  },
-                }
-              : {}),
-          })),
-        },
-      ],
+      providers: (
+        fixtureProviders ?? [
+          {
+            instanceId: codexId,
+            enabled: true,
+            models: [original, replacement].map(({ model }) => ({
+              slug: model,
+              name: model,
+              ...(saved?.options
+                ? {
+                    capabilities: {
+                      optionDescriptors: [
+                        {
+                          id: "reasoningEffort",
+                          label: "Reasoning effort",
+                          type: "select" as const,
+                          options: [{ id: "high", label: "High" }],
+                        },
+                      ],
+                    },
+                  }
+                : {}),
+            })),
+          },
+        ]
+      ).map((row) => ({ installed: true, ...row })),
     };
     const thread = vi.fn(
       (): ReturnType<
@@ -165,7 +167,7 @@ const engineFixture = (
               ? readReports.pipe(
                   Stream.map((providers) => ({
                     type: "providerStatuses" as const,
-                    payload: { providers },
+                    payload: { providers: providers.map((row) => ({ installed: true, ...row })) },
                   })),
                 )
               : Stream.never,
@@ -193,7 +195,9 @@ const engineFixture = (
         baseDir: "",
         workspaceRoot,
         lanes,
-        ...(program ? { program } : {}),
+        ...(program
+          ? { program, hasProgramCandidate: (name) => program(name).state === "selected" }
+          : {}),
         ...(defaultChoice
           ? { defaultChoice }
           : saved
@@ -810,7 +814,7 @@ effectTest("a refresh reply stays checking while a partial stream catches up", (
       undefined,
       original,
       [installed],
-      undefined,
+      [directCodex],
       undefined,
       Stream.fromQueue(reports),
       () =>
@@ -861,9 +865,10 @@ effectTest("all billing setups read one executable even when provider rows disag
     }));
     const programs = {
       missing: { state: "missing" },
-      installed: { state: "installed", source: "path", path: "codex.exe", version: "0.159.0" },
+      installed: { state: "selected", source: "path", path: "codex.exe", version: "0.159.0" },
     } as const;
     let current: keyof typeof programs = "missing";
+    const feed = yield* Queue.unbounded<typeof Providers.Type>();
     const { engine } = yield* engineFixture(
       {
         read: Effect.succeed({
@@ -881,17 +886,34 @@ effectTest("all billing setups read one executable even when provider rows disag
       reports,
       routes,
       undefined,
-      undefined,
+      Stream.fromQueue(feed),
       undefined,
       undefined,
       () => programs[current],
     );
-    const missing = { is: "needs", why: "not-installed" };
-    expect((yield* firstCatalog(engine)).lanes.map(({ state }) => state)).toEqual([
-      missing,
-      missing,
-      missing,
+    expect((yield* firstCatalog(engine)).lanes.map(({ state }) => state.is)).toEqual([
+      "ready",
+      "ready",
+      "ready",
     ]);
+    const door = yield* makeAgentSettingsDoor(
+      {
+        getSettings: () =>
+          Effect.succeed({
+            providerInstances: { [directCodex.instanceId]: { driver: "codex", enabled: true } },
+          }),
+        updateSettings: () => Effect.die("Unexpected save"),
+      },
+      () => ({
+        ...engine.providers,
+        codexSetup: () => ({ installation: undefined }),
+        list: () => Effect.succeed([]),
+      }),
+    );
+    expect((yield* door.read()).providers?.[0]).toMatchObject({
+      installed: true,
+      canInstall: false,
+    });
     let latest: Lanes | undefined;
     const unsubscribe = engine.observeLanes((value) => {
       if ("lanes" in value) latest = value;
@@ -899,7 +921,21 @@ effectTest("all billing setups read one executable even when provider rows disag
     yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
     current = "installed";
     engine.programChanged("codex");
-    expect(latest?.lanes.map(({ state }) => state.is)).toEqual(["ready", "ready", "ready"]);
+    const stopped = yield* Deferred.make<void>();
+    const watch = engine.observeLanes((reading) => {
+      if ("lanes" in reading && codex(reading).state.is === "needs")
+        Deferred.doneUnsafe(stopped, Effect.void);
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(watch));
+    yield* Queue.offer(
+      feed,
+      reports.map((row) => ({ ...row, installed: false })),
+    );
+    yield* Deferred.await(stopped);
+    expect(latest?.lanes.map(({ state }) => state)).toEqual(
+      routes.map(() => ({ is: "needs", why: "did-not-start" })),
+    );
+    expect((yield* door.read()).providers?.[0]).toMatchObject({ canInstall: false });
   }),
 );
 
@@ -926,7 +962,7 @@ effectTest("a newly applied lane the engine never lists offers Check again", () 
     });
     expect(states.at(-1)).toEqual({
       is: "needs",
-      why: "did-not-start",
+      why: "could-not-check",
     });
   }),
 );
@@ -950,8 +986,39 @@ effectTest("a fresh reply that omits a previously listed lane offers Check again
     expect(Exit.isFailure(yield* Fiber.await(check))).toBe(true);
     expect(codex(yield* firstCatalog(engine)).state).toEqual({
       is: "needs",
-      why: "did-not-start",
+      why: "could-not-check",
     });
+  }),
+);
+
+effectTest("a disappearing report starts one bounded probe and offers Check again", () =>
+  Effect.gen(function* () {
+    const reports = yield* Queue.unbounded<typeof Providers.Type>();
+    const requested = yield* Deferred.make<void>();
+    const refresh = vi.fn(() =>
+      Deferred.succeed(requested, undefined).pipe(Effect.andThen(Effect.never)),
+    );
+    const { engine } = yield* engineFixture(
+      undefined,
+      original,
+      undefined,
+      [directCodex],
+      undefined,
+      Stream.fromQueue(reports),
+      refresh,
+    );
+    expect(codex(yield* firstCatalog(engine)).state.is).toBe("ready");
+    yield* Queue.offer(reports, []);
+    yield* Deferred.await(requested);
+    const states: Lane["state"][] = [];
+    const stop = engine.observeLanes((reading) => {
+      if ("lanes" in reading) states.push(codex(reading).state);
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(stop));
+    expect(states.at(-1)).toEqual({ is: "checking" });
+    yield* TestClock.adjust("31 seconds");
+    expect(states.at(-1)).toEqual({ is: "needs", why: "could-not-check" });
+    expect(refresh).toHaveBeenCalledTimes(1);
   }),
 );
 

@@ -31,6 +31,7 @@ export class T3SettingsFailure extends Schema.TaggedError<T3SettingsFailure>()(
   "T3SettingsFailure",
   {
     operation: Schema.Literals(["get", "update"]),
+    uncertain: Schema.optionalKey(Schema.Boolean),
   },
 ) {}
 const rpcs = RpcGroup.make(
@@ -168,9 +169,18 @@ export const connectT3 = Effect.fn("T3Rpc.connect")(function* (
     updateSettings: (input) =>
       Schema.decodeUnknownEffect(SettingsUpdate)(input).pipe(
         Effect.flatMap((payload) => rpc["server.updateSettings"](payload)),
-        Effect.timeout("10 seconds"),
-        Effect.mapError(() => new T3SettingsFailure({ operation: "update" })),
-        Effect.catchDefect(() => new T3SettingsFailure({ operation: "update" })),
+        Effect.mapError(
+          (error) =>
+            new T3SettingsFailure({
+              operation: "update",
+              uncertain: "_tag" in error && error._tag === "RpcClientError",
+            }),
+        ),
+        Effect.catchDefect(() => new T3SettingsFailure({ operation: "update", uncertain: true })),
+        Effect.timeoutOrElse({
+          duration: "10 seconds",
+          orElse: () => new T3SettingsFailure({ operation: "update", uncertain: true }),
+        }),
       ),
   };
   const subscribeShell = rpc["orchestration.subscribeShell"];

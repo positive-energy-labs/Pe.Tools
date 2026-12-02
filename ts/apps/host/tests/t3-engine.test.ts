@@ -11,7 +11,7 @@ import { execFile } from "node:child_process";
 import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import {
   Clock,
@@ -561,7 +561,7 @@ const running = (pid: number) => {
 
 const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
   run: (
-    engine: SessionEngine,
+    engine: Effect.Success<ReturnType<typeof openEngineOnSidecar>>,
     binaryPath: string,
     sidecar: Effect.Success<ReturnType<typeof startSidecar>>,
   ) => Effect.Effect<void, unknown, import("effect/Scope").Scope>,
@@ -694,6 +694,20 @@ effectTest(
         const { binaryPath, env } = yield* Effect.tryPromise(() => fixtureProvider(root));
         const machine = stateTree(stateRoot("dev", root, root));
         const fs = yield* FileSystem.FileSystem;
+        if (process.platform === "win32") {
+          const system = process.env.SystemRoot ?? "C:/Windows";
+          const launcherHome = join(root, "node_modules", "@anthropic-ai", "claude-code", "bin");
+          yield* fs.makeDirectory(launcherHome, { recursive: true });
+          yield* Effect.tryPromise(() => fixtureProvider(launcherHome, "claude"));
+          yield* fs.writeFileString(
+            join(root, "claude.cmd"),
+            '@echo off\r\n"%~dp0node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe" %*\r\n',
+          );
+          vi.stubEnv("PATH", [root, join(system, "System32"), system].join(delimiter));
+          vi.stubEnv("USERPROFILE", root);
+          vi.stubEnv("HOME", root);
+          yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+        }
         const directoryRead = yield* Deferred.make<void>();
         let stallDirectoryRead = false;
         const fixtureFs = {
@@ -802,6 +816,17 @@ effectTest(
         const pid = engine.pid;
         const rpc = yield* connectT3(sidecar);
         const door = yield* makeAgentSettingsDoor(engine.settings, () => engine.providers);
+        if (process.platform === "win32") {
+          expect(engine.providers.program?.("claude")).toMatchObject({
+            state: "selected",
+            path: join(root, "claude.cmd"),
+          });
+          yield* door.act({ kind: "check-again", instanceId: fixtureLanes[1].instanceId });
+          expect(engine.providers.engineInstallation("claude").state).toBe("installed");
+          expect(
+            (yield* door.read()).providers?.find(({ id }) => id === fixtureLanes[1].instanceId),
+          ).toMatchObject({ installed: true, canInstall: false });
+        }
         const settings = Schema.decodeUnknownSync(
           Schema.Struct({ providerInstances: Schema.Record(Schema.String, Schema.JsonObject) }),
         );
@@ -874,7 +899,7 @@ effectTest(
         yield* Effect.gen(function* () {
           stallDirectoryRead = true;
           const saving = yield* door
-            .act({ kind: "field", path: ["inferenceGateway"], value: "" })
+            .act({ kind: "field", path: ["inferenceGateway"], value: "direct" })
             .pipe(Effect.flip, Effect.forkScoped);
           yield* Deferred.await(directoryRead);
           const edit = door.act({
@@ -890,11 +915,12 @@ effectTest(
           });
           yield* TestClock.adjust("35 seconds");
           expect(yield* Fiber.join(saving)).toMatchObject({
-            _tag: "SettingsWriteTimeout",
-            stage: "saving",
+            _tag: "GatewaySaveDeadline",
+            committed: true,
           });
           stallDirectoryRead = false;
           expect(yield* edit).toBeDefined();
+          expect((yield* door.read()).values.inferenceGateway).toBe("direct");
         }).pipe(Effect.provide(TestClock.layer()));
 
         const draft = (text: string) => ({
@@ -982,6 +1008,7 @@ effectTest(
           fixtureProvider(root, "next-codex"),
         );
         selectedBinary = replacementProgram.binaryPath;
+        batchWrites = 0;
         batchFailures = 1;
         yield* engine.reconcile();
         expect(new Set(yield* paths)).toEqual(new Set([binaryPath]));
@@ -2559,7 +2586,8 @@ effectTest(
         const firstFrameMs = (yield* Clock.currentTimeMillis) - started;
         yield* Deferred.await(done).pipe(Effect.timeout("50 seconds"));
         const lookupMs = (yield* Clock.currentTimeMillis) - discoveryAt;
-        expect(frames).toEqual(["checking", "did-not-start"]);
+        expect(frames[0]).toBe("checking");
+        expect(frames.at(-1)).toBe("not-installed");
         expect(firstFrameMs).toBeLessThan(100);
         expect(lookupMs).toBeGreaterThanOrEqual(8_000);
         console.info("Cold executable lookup witness", { firstFrameMs, lookupMs, frames });

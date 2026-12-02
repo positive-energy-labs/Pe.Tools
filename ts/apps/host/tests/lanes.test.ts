@@ -49,6 +49,7 @@ test("a completed Codex probe on a direct key does not need a signed-in account"
       },
       undefined,
       undefined,
+      { state: "installed" },
     ),
   ).toEqual({ is: "ready", models: [{ model: "o4-mini", label: "Mini" }] });
 });
@@ -61,6 +62,7 @@ test("a completed Codex probe without a catalog needs another check", () => {
       { instanceId: codex.instanceId, enabled: true, installed: true, message, models: [] },
       undefined,
       undefined,
+      { state: "installed" },
     ),
   ).toEqual({ is: "needs", why: "unavailable" });
 });
@@ -133,7 +135,7 @@ test("a Claude 400 without a stated reason leaves the lane available", () => {
 
 test.each([
   ["sign-in", { code: "api_error_401", message: "Claude could not authenticate" }, "sign-in"],
-  ["engine missing", { message: "spawn C:/Program Files/claude.exe ENOENT" }, "install"],
+  ["engine missing", { message: "spawn C:/Program Files/claude.exe ENOENT" }, "check-again"],
   ["refused key", { code: "invalid_api_key", message: "The API key was rejected" }, "add-key"],
   [
     "Claude credit refusal with its reason",
@@ -157,7 +159,7 @@ test.each([
       : personal;
   const why = {
     "sign-in": "sign-in-refused",
-    "engine missing": "not-installed",
+    "engine missing": "did-not-start",
     "refused key": "key-refused",
     "Claude credit refusal with its reason": "out-of-credit",
     "Codex quota exhaustion": "quota-exhausted",

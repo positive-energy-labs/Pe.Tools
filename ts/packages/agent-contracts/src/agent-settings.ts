@@ -94,6 +94,7 @@ export const providerInstallation = Schema.Struct({
     "extracting",
     "verifying",
     "succeeded",
+    "unconfirmed",
     "failed",
     "cancelled",
   ]),
@@ -148,6 +149,7 @@ export type ProviderReading = typeof providerReading.Type;
 export type ProviderSignIn = typeof providerSignIn.Type;
 export type ProviderInstallation = typeof providerInstallation.Type;
 export const agentSettingsSnapshotSchema = Schema.Struct({
+  startup: optional(Schema.Literal("checking")),
   spec: agentSettingsSpecSchema,
   values,
   instances: Schema.Array(

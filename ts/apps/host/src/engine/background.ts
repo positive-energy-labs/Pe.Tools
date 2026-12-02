@@ -34,6 +34,8 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
   type RunningEngine = Effect.Success<ReturnType<typeof openHostEngine>>;
   let ready: RunningEngine | undefined;
   let ended = false;
+  const status = () =>
+    ready ? ("ready" as const) : ended ? ("failed" as const) : ("checking" as const);
   const observers = new Set<(engine: SessionEngine | undefined) => void>();
   yield* Effect.forkScoped(
     Effect.gen(function* () {
@@ -74,7 +76,7 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
     const start = (engine: SessionEngine | undefined) => {
       release?.();
       release = engine ? attach(engine) : undefined;
-      if (!engine) emit(!ended && pending !== undefined ? pending : { error });
+      if (!engine) emit(status() === "checking" && pending !== undefined ? pending : { error });
     };
     observers.add(start);
     start(ready);
@@ -138,6 +140,7 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
   };
   return {
     engine,
+    status,
     settings: () => ready?.settings,
     providers: () => ready?.providers,
   };

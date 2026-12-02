@@ -11,7 +11,12 @@ import { laneKeyName } from "../t3-provider-homes.ts";
 import generated from "./agent-settings.generated.json" with { type: "json" };
 import type { ProviderRuntime } from "./provider-wire.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
-import { SettingsWriteTimeout, withSettingsWrite } from "./settings-write.ts";
+import {
+  GatewaySaveDeadline,
+  ProgramPathUnconfirmed,
+  SettingsWriteTimeout,
+  withSettingsWrite,
+} from "./settings-write.ts";
 import { accountNeedsSignIn } from "./lanes.ts";
 
 const instance = Schema.StructWithRest(
@@ -70,7 +75,10 @@ const offline = Schema.is(Schema.Struct({ _tag: Schema.Literal("EngineUnavailabl
 const settingsFailure = (operation: "read" | "update") => (cause: unknown) =>
   new AgentSettingsUnavailable({ operation, offline: offline(cause) });
 const updateFailure = (cause: unknown) =>
-  cause instanceof AgentSettingsRefusal || cause instanceof SettingsWriteTimeout
+  cause instanceof AgentSettingsRefusal ||
+  cause instanceof SettingsWriteTimeout ||
+  cause instanceof GatewaySaveDeadline ||
+  cause instanceof ProgramPathUnconfirmed
     ? cause
     : settingsFailure("update")(cause);
 
@@ -138,6 +146,7 @@ const gatewayField: AgentSettingsField = {
 export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(function* (
   client: T3SettingsClient,
   runtime?: () => ProviderRuntime | undefined,
+  startup?: () => "checking" | "ready" | "failed",
 ) {
   const spec = yield* Schema.decodeUnknownEffect(agentSettingsSpecSchema)(generated);
   // A provider edit waits for the preceding read and write to finish within its deadline.
@@ -168,6 +177,8 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
 
   const read = Effect.fn("AgentSettingsDoor.read")(
     function* () {
+      if (startup?.() === "checking")
+        return { ...project({ providerInstances: {} }), startup: "checking" as const };
       const current = yield* settings;
       const snapshot = project(current);
       const port = runtime?.();
@@ -189,8 +200,8 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
       );
       const entries = port.lanes?.() ?? [];
       const programs = {
-        codex: port.program?.("codex"),
-        claude: port.program?.("claude"),
+        codex: port.engineInstallation("codex"),
+        claude: port.engineInstallation("claude"),
       };
       const accounts = new Map(
         entries
@@ -210,11 +221,12 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
             const directStatus = providers.find((row) => row.instanceId === setupId);
             const actual = providers.find((row) => row.instanceId === id);
             const program = programs[lane.engine];
-            const installed = program
-              ? program.state === "checking"
-                ? undefined
-                : program.state === "installed"
-              : directStatus?.installed;
+            const installed =
+              program.state === "installed"
+                ? true
+                : program.state === "missing"
+                  ? false
+                  : undefined;
             const saved = Object.hasOwn(current.providerInstances, id)
               ? current.providerInstances[id]
               : undefined;
@@ -225,9 +237,8 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
             const nativeCodex = port.nativeCodex === setupId;
             const codexSetup = lane.engine === "codex" ? port.codexSetup?.() : undefined;
             const canInstall =
-              codexSetup || nativeClaude
-                ? program?.state === "missing" || program?.state === "broken"
-                : directStatus?.setup?.canInstall === true;
+              program.state === "missing" &&
+              (Boolean(codexSetup || nativeClaude) || directStatus?.setup?.canInstall === true);
             const canSignIn =
               nativeClaude || nativeCodex
                 ? installed === true && lane.pays === "subscription"
@@ -251,24 +262,28 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
               !accountNeedsSignIn(account);
             const status = !enabled
               ? "Disabled"
-              : installed === undefined || !actual
+              : program.state === "checking"
                 ? "Checking status"
-                : !installed
-                  ? "Runtime unavailable"
-                  : accountSignedIn
-                    ? "Authenticated"
-                    : lane.pays === "subscription" && accountNeedsSignIn(account)
-                      ? "Sign-in required"
-                      : actual.status === "ready"
-                        ? "Ready"
-                        : "Check required";
-            const version = program
-              ? program.state === "installed"
-                ? program.version
-                : undefined
-              : (directStatus?.installedVersion ?? directStatus?.version);
+                : program.state === "could-not-start"
+                  ? "Could not start"
+                  : program.state === "unchecked" || !actual
+                    ? "Could not check"
+                    : installed === false
+                      ? "Runtime unavailable"
+                      : accountSignedIn
+                        ? "Authenticated"
+                        : lane.pays === "subscription" && accountNeedsSignIn(account)
+                          ? "Sign-in required"
+                          : actual.status === "ready"
+                            ? "Ready"
+                            : "Check required";
+            const version = program.state === "installed" ? program.version : undefined;
+            const selection = port.program?.(lane.engine);
             const managedCodex =
-              lane.engine === "codex" && program && "source" in program && program.source === "pe";
+              lane.engine === "codex" &&
+              installed === true &&
+              selection?.state === "selected" &&
+              selection.source === "pe";
             const advisory = directStatus?.versionAdvisory;
             const update = directStatus?.updateState;
             for (const detail of [update?.message, installation?.message, signIn?.message])
@@ -296,7 +311,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
               canSignOut:
                 accountSignedIn &&
                 (nativeClaude || nativeCodex || (directStatus?.auth.canLogout ?? canSignIn)),
-              canUpdate: managedCodex || advisory?.canUpdate === true,
+              canUpdate: installed === true && (managedCodex || advisory?.canUpdate === true),
               ...(advisory && !managedCodex ? { latestVersion: advisory.latestVersion } : {}),
               ...(update && !managedCodex ? { updateStatus: update.status } : {}),
               ...(installation
@@ -306,7 +321,9 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
                       message:
                         installation.phase === "failed"
                           ? "Pea could not install the engine."
-                          : null,
+                          : installation.phase === "unconfirmed" && (codexSetup || nativeClaude)
+                            ? installation.message
+                            : null,
                     },
                   }
                 : {}),
@@ -376,11 +393,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
   ) {
     return yield* client
       .updateSettings(input)
-      .pipe(
-        Effect.flatMap(decodeSettings),
-        Effect.map(project),
-        Effect.mapError(settingsFailure("update")),
-      );
+      .pipe(Effect.flatMap(decodeSettings), Effect.map(project), Effect.mapError(updateFailure));
   });
 
   const mutate = Effect.fn("AgentSettingsDoor.mutate")(function* (
@@ -391,6 +404,8 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
     const entry = port?.lanes?.().find(({ lane }) => lane.id === act.instanceId);
     if (!entry || !port) return yield* new AgentSettingsRefusal({ problem: "missing-instance" });
     const { instanceId, lane } = entry;
+    if (act.kind === "install" && port.engineInstallation(lane.engine).state !== "missing")
+      return yield* new AgentSettingsRefusal({ problem: "invalid-act" });
     if (act.kind === "check-again") {
       yield* port
         .act(
@@ -486,7 +501,12 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           yield* inference.setGateway(act.value).pipe(Effect.mapError(updateFailure));
           forgetSends();
           applied();
-          return yield* read();
+          return yield* read().pipe(
+            Effect.timeoutOrElse({
+              duration: "4 seconds",
+              orElse: () => new GatewaySaveDeadline({ committed: true }),
+            }),
+          );
         }
         const { path } = yield* checkedField(spec.general, act);
         const patch = path.reduceRight<Record<string, AgentSettingsValue>>(
