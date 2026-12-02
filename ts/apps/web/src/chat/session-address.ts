@@ -1,7 +1,13 @@
-import { useNavigate, useRouter, useRouterState, type HistoryState } from "@tanstack/react-router";
+import {
+  historyOf,
+  captureVisit,
+  currentVisit,
+  navigateAddress,
+  type Visit,
+} from "#/route/address-transport";
+import { useRouter, useRouterState, type HistoryState } from "@tanstack/react-router";
 import { SessionRef } from "@pe/agent-contracts/pea-session";
-import { useCallback } from "react";
-import { captureVisit, systemAddressWrite, type Visit } from "#/route/address-transport";
+import { useCallback, useMemo } from "react";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -29,8 +35,10 @@ const sessionDestination = (session?: SessionRef, missing = false) => ({
 export const newThreadAddress = sessionDestination();
 
 export function useSessionAddress() {
-  const navigate = useNavigate();
-  const { history } = useRouter();
+  const router = useRouter();
+  const history = historyOf(router);
+  const location = useRouterState({ select: (state) => state.location });
+  const entryVisit = useMemo(() => currentVisit(history), [history, location]);
   const search = useRouterState({ select: (state) => state.location.search });
   const composing = useRouterState({ select: (state) => state.location.state.peaCompose === true });
   const missing = useRouterState({
@@ -39,17 +47,18 @@ export function useSessionAddress() {
   const ref =
     typeof search.thread === "string" && search.thread ? SessionRef.make(search.thread) : undefined;
   const openFrom = (visit: Visit, session?: SessionRef, replace = false) => {
-    if (visit.current()) visit(() => void navigate({ ...sessionDestination(session), replace }));
+    if (visit.current())
+      void navigateAddress(visit, router, { ...sessionDestination(session), replace });
   };
   const open = (session?: SessionRef, replace = false) =>
     openFrom(captureVisit(history), session, replace);
-  const replaceMissing = useCallback(
-    () =>
-      void systemAddressWrite(() =>
-        navigate({ ...sessionDestination(undefined, true), replace: true }),
-      ),
-    [navigate],
-  );
+  const replaceMissing = useCallback(() => {
+    if (entryVisit.current())
+      void navigateAddress(entryVisit, router, {
+        ...sessionDestination(undefined, true),
+        replace: true,
+      });
+  }, [entryVisit, router]);
   return {
     ref,
     open,

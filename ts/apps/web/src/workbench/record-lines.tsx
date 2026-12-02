@@ -1,9 +1,10 @@
+import { Link } from "#/route/address-link";
+import { historyOf, captureVisit } from "#/route/address-transport";
 /**
  * The transcript's record lines for Pea's route work. No verbs: `open ›` hosts the owning route
  * beside the thread, where the Work's cells and a receipt's read and stop verbs live.
  */
-import { Link, useRouter } from "@tanstack/react-router";
-import { captureVisit } from "#/route/address-transport";
+import { useRouter } from "@tanstack/react-router";
 import type { ActionReceipt } from "@pe/agent-contracts";
 
 import { Button } from "@pe/kit/lang/button";
@@ -40,7 +41,12 @@ export function ProposedLine({ record }: { record: ProposedRecord }) {
         refusal={place.ok ? null : place.refusal}
         onClick={() =>
           place.ok &&
-          void navigation?.open(captureVisit(router.history), place.route, place.page, place.carry)
+          void navigation?.open(
+            captureVisit(historyOf(router)),
+            place.route,
+            place.page,
+            place.carry,
+          )
         }
       >
         open ›
@@ -96,7 +102,7 @@ export function ActionLine({
             label="open ›"
             onClick={() =>
               void navigation?.open(
-                captureVisit(router.history),
+                captureVisit(historyOf(router)),
                 place.route,
                 place.page,
                 place.carry,

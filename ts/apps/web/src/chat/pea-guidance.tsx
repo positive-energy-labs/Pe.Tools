@@ -1,3 +1,4 @@
+import { useAddressVisit } from "#/route/address-transport";
 // When this chat cannot answer, Pea says why where the answer would have been, and the message
 // carries its fix. Derived from the lanes reading, the chat's own lane and its last turn; never
 // stored and never sent. Every sentence for a cause comes from the table in `#/host/agent-lanes`.
@@ -129,6 +130,7 @@ export function PeaGuidance({
   newChatHeld?: string;
 }) {
   const go = useDestination();
+  const visit = useAddressVisit();
   switch (guidance.kind) {
     case "checking":
       return (
@@ -217,7 +219,7 @@ export function PeaGuidance({
             />
           ) : (
             <div className="flex">
-              <Button label="Open Settings" onClick={() => go(settingsDestination("pea"))}>
+              <Button label="Open Settings" onClick={() => go(settingsDestination("pea"), visit())}>
                 Settings
               </Button>
             </div>

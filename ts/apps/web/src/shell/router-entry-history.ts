@@ -5,7 +5,101 @@ import {
   type HistoryLocation,
   type RouterHistory,
 } from "@tanstack/react-router";
-import { captureVisit, systemAddressWrite, type Visit } from "#/route/address-transport";
+
+export type AddressHistory = Pick<RouterHistory, "location" | "subscribe" | "block">;
+type VisitSource = { readonly location: unknown };
+type Generation = { value: number; managed: boolean; requested?: number };
+const generations = new WeakMap<VisitSource, Generation>();
+const generation = (source: VisitSource) => {
+  let state = generations.get(source);
+  if (!state) generations.set(source, (state = { value: 0, managed: false }));
+  return state;
+};
+const visitNumber = Symbol("visit generation");
+export type Visit = (<T>(action: () => T) => T) & {
+  current(): boolean;
+  readonly [visitNumber]: { state: Generation; value: number };
+};
+
+export class VisitEnded extends Error {}
+
+export function currentVisit(source: VisitSource): Visit {
+  const state = generation(source);
+  const value = state.value;
+  const location = source.location;
+  const current = () => state.value === value && (state.managed || location === source.location);
+  return Object.assign(
+    <T>(action: () => T) => {
+      if (!current()) throw new VisitEnded();
+      return action();
+    },
+    { current, [visitNumber]: { state, value } },
+  );
+}
+
+export function captureVisit(source: VisitSource): Visit {
+  generation(source).value++;
+  return currentVisit(source);
+}
+
+/** Hand the router's synchronous history request its generation without storing it in the entry. */
+export function requestAddress<T>(history: AddressHistory, visit: Visit, request: () => T): T {
+  const state = generation(history);
+  if (visit[visitNumber].state !== state) throw new VisitEnded();
+  return visit(() => {
+    const previous = state.requested;
+    state.requested = visit[visitNumber].value;
+    try {
+      return request();
+    } finally {
+      state.requested = previous;
+    }
+  });
+}
+
+type Blocker = Parameters<RouterHistory["block"]>[0];
+function guardWrites(
+  history: RouterHistory,
+  blockers: () => Blocker[],
+  locationAt: (href: string, state: HistoryLocation["state"]) => HistoryLocation,
+  rejected?: () => void,
+) {
+  const owner = generation(history);
+  owner.managed = true;
+  for (const [method, action] of [
+    ["push", "PUSH"],
+    ["replace", "REPLACE"],
+  ] as const) {
+    const write = history[method];
+    history[method] = (href, state, options) => {
+      const expected = owner.requested ?? owner.value;
+      owner.requested = undefined;
+      const commit = () => {
+        if (owner.value !== expected) return;
+        owner.value++;
+        write(href, state, { ...options, ignoreBlocker: true });
+      };
+      const pending = options?.ignoreBlocker || typeof document === "undefined" ? [] : blockers();
+      if (!pending.length) return commit();
+      void (async () => {
+        for (const { blockerFn } of pending) {
+          if (owner.value !== expected) return;
+          const blocked = await blockerFn({
+            currentLocation: history.location,
+            nextLocation: locationAt(href, {
+              ...state,
+              __TSR_index: history.location.state.__TSR_index + Number(method === "push"),
+            }),
+            action,
+          });
+          if (owner.value !== expected) return;
+          if (blocked) return rejected?.();
+        }
+        commit();
+      })();
+    };
+  }
+}
 
 type EntryToken = Readonly<{
   id: string;
@@ -28,7 +122,7 @@ type PlaceHistory = {
 };
 
 const placeHistories = new WeakMap<
-  RouterHistory,
+  AddressHistory,
   {
     places?: PlaceHistory;
     backFromClosed(): boolean;
@@ -37,7 +131,7 @@ const placeHistories = new WeakMap<
   }
 >();
 
-export function watchPlaceHistory(history: RouterHistory, places: PlaceHistory) {
+export function watchPlaceHistory(history: AddressHistory, places: PlaceHistory) {
   const owner = placeHistories.get(history);
   if (!owner) return;
   owner.places = places;
@@ -46,11 +140,11 @@ export function watchPlaceHistory(history: RouterHistory, places: PlaceHistory) 
   };
 }
 
-export const backFromClosedPlace = (history: RouterHistory) =>
+export const backFromClosedPlace = (history: AddressHistory) =>
   placeHistories.get(history)?.backFromClosed() ?? false;
-export const recoverClosedEntry = (history: RouterHistory) =>
+export const recoverClosedEntry = (history: AddressHistory) =>
   placeHistories.get(history)?.recoverClosedEntry() ?? false;
-export const canGoForward = (history: RouterHistory) =>
+export const canGoForward = (history: AddressHistory) =>
   placeHistories.get(history)?.canGoForward() ?? false;
 
 const placeIn = (url: URL) => url.searchParams.get("place");
@@ -107,13 +201,11 @@ export function createRouterEntryHistory(
     peRouterEntry: token,
     ...(win.navigation ? {} : { peHistoryBranch: branch }),
   });
-  systemAddressWrite(() => native.replaceState(nativeState(current, claim(current)), ""));
+  native.replaceState(nativeState(current, claim(current)), "");
 
-  type Blocker = Parameters<RouterHistory["block"]>[0];
   let blockers: Blocker[] = [];
   let expected: { index: number; skip: boolean; go: boolean; thread?: string | null } | undefined;
   let rollback: { index: number; type: NonNullable<EntryEvent["rejectedTraversal"]> } | undefined;
-  let popGeneration = 0;
   const index = () => current.state.__TSR_index;
   // On older engines the browser cannot expose inactive URLs. Keep this app branch's observed
   // entries in the tab's session storage so reloading a known entry keeps its forward visits.
@@ -240,6 +332,12 @@ export function createRouterEntryHistory(
       win.removeEventListener("beforeunload", beforeUnload);
     },
   });
+  guardWrites(
+    history,
+    () => blockers,
+    locationAt,
+    () => emit("reject"),
+  );
   const owner = {
     places: undefined as PlaceHistory | undefined,
     canGoForward: () => win.navigation?.canGoForward ?? observed.has(index() + 1),
@@ -289,7 +387,6 @@ export function createRouterEntryHistory(
   async function pop(visit: Visit) {
     const pending = expected;
     expected = undefined;
-    const generation = ++popGeneration;
     const nativeEntry = readNativeState();
     const nextIndex = nativeEntry?.__TSR_index ?? nativeIndex() ?? pending?.index ?? index() - 1;
     if (rollback && rollback.index === nextIndex) {
@@ -319,7 +416,7 @@ export function createRouterEntryHistory(
         go: pending?.go ?? false,
         thread: pending?.thread,
       };
-      systemAddressWrite(() => native.go(destination - nextIndex));
+      native.go(destination - nextIndex);
       return;
     }
     if (!pending?.skip) {
@@ -329,7 +426,7 @@ export function createRouterEntryHistory(
           nextLocation: next,
           action: type,
         });
-        if (generation !== popGeneration || !visit.current()) return;
+        if (!visit.current()) return;
         if (rejected && delta !== 0) {
           rollback = { index: index(), type };
           visit(() => native.go(-delta));
@@ -340,7 +437,7 @@ export function createRouterEntryHistory(
     const nextState: EntryState = next.state;
     const unstamped = !nextState.peRouterEntry;
     const token = claim(next);
-    if (unstamped) systemAddressWrite(() => native.replaceState(nativeState(next, token), ""));
+    if (unstamped) native.replaceState(nativeState(next, token), "");
     current = next;
     remember();
     emit(type);
@@ -366,7 +463,8 @@ export function createMemoryEntryHistory(
   options?: Parameters<typeof createMemoryHistory>[0],
 ): RouterHistory {
   const history = createMemoryHistory(options);
-  return {
+  let blockers: Blocker[] = [];
+  const adapter: RouterHistory = {
     ...history,
     get length() {
       return history.length;
@@ -381,6 +479,24 @@ export function createMemoryEntryHistory(
     replace(href, state, options) {
       history.replace(href, { ...state, peRouterEntry: claim(history.location) }, options);
     },
+    back(options) {
+      captureVisit(adapter);
+      history.back(options);
+    },
+    forward(options) {
+      captureVisit(adapter);
+      history.forward(options);
+    },
+    go(index, options) {
+      captureVisit(adapter);
+      history.go(index, options);
+    },
+    block(blocker) {
+      blockers = [...blockers, blocker];
+      return () => {
+        blockers = blockers.filter((entry) => entry !== blocker);
+      };
+    },
     subscribe(listener) {
       return history.subscribe((event) => {
         claim(event.location);
@@ -388,4 +504,13 @@ export function createMemoryEntryHistory(
       });
     },
   };
+  guardWrites(
+    adapter,
+    () => blockers,
+    (href, state) => {
+      const url = new URL(href, "http://history.invalid");
+      return { href, pathname: url.pathname, search: url.search, hash: url.hash, state };
+    },
+  );
+  return adapter;
 }

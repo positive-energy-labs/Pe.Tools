@@ -1,3 +1,4 @@
+import { historyOf, captureVisit, type Visit } from "#/route/address-transport";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { RegistryContext } from "@effect/atom-react";
 import { useRouter } from "@tanstack/react-router";
@@ -20,7 +21,6 @@ import { ComposerDrawing } from "./composer";
 import { useComposer } from "#/workbench/use-composer";
 
 import { useSessionAddress } from "./session-address";
-import { captureVisit, type Visit } from "#/route/address-transport";
 import { CurrentThreadViewOwner } from "#/workbench/thread-view";
 import { useEnvironmentAccess } from "#/host/environment-state";
 import { useSurfaceHost } from "#/navigation/surface-host";
@@ -126,7 +126,9 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
       ? session.runs.findLast(
           ({ phase }) => phase === "starting" || phase === "running" || phase === "waiting",
         )
-      : session?.runs.at(-1)
+      : session?.runs.findLast(
+          ({ phase, startedAt }) => phase !== "queued" && (phase !== "cancelled" || startedAt),
+        )
   )?.phase;
   // The tray's idle Chat is its register; Threads' pane act is the one way to start a thread.
   if (compact && !ref && !prompt && !composing) return <RegisterTray />;
@@ -173,7 +175,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
                       ? "Fork after the running turn ends"
                       : undefined
               }
-              onClick={() => void fork(captureVisit(router.history))}
+              onClick={() => void fork(captureVisit(historyOf(router)))}
             >
               Fork
             </Button>
@@ -209,7 +211,9 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
                       <PeaGuidance
                         guidance={guidance}
                         started={session?.model.model}
-                        onNewChat={(choice) => void newChat(captureVisit(router.history), choice)}
+                        onNewChat={(choice) =>
+                          void newChat(captureVisit(historyOf(router)), choice)
+                        }
                         onChooseModel={() => askPicker((asked) => asked + 1)}
                         {...(newChatHeld ? { newChatHeld } : {})}
                         onUse={(model) =>

@@ -1,3 +1,4 @@
+import { historyOf } from "#/route/address-transport";
 /**
  * Machine attention and feedback exist once around every surface's route outlet; the Tutorial is a
  * face of the front surface (`frame/desk`), not a dialog here.
@@ -14,7 +15,7 @@ import { TanStackDevtools } from "@tanstack/react-devtools";
 import { OwnerInspector } from "#/state/owner-inspector";
 
 function AppChrome() {
-  const { history } = useRouter();
+  const history = historyOf(useRouter());
   return (
     <>
       <MachineAttention />

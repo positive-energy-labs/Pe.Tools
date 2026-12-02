@@ -21,7 +21,12 @@ import { LoadingContext } from "#/route/loading-context";
 import { HOST_READ_WAIT_S } from "#/route/waits";
 import { useEnvironmentAccess } from "#/host/environment-state";
 import { useRouter } from "@tanstack/react-router";
-import { captureVisit, systemAddressWrite, type Visit } from "#/route/address-transport";
+import {
+  captureVisit,
+  historyOf,
+  replaceStartupAddress,
+  type Visit,
+} from "#/route/address-transport";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 type Access =
@@ -281,7 +286,8 @@ function DevicePairing({
   environmentId: string;
   connected: () => void;
 }) {
-  const history = useRouter({ warn: false })?.history;
+  const router = useRouter({ warn: false });
+  const history = router && historyOf(router);
   const [code, setCode] = useState(() => pairingCode(window.location.href));
   const [label, setLabel] = useState("");
   const [token, setToken] = useState<string | null>(null);
@@ -292,10 +298,7 @@ function DevicePairing({
     if (!new URLSearchParams(hash.slice(1)).has("pair")) return;
 
     const cleanUrl = pathname + search;
-    systemAddressWrite(() => {
-      if (history) history.replace(cleanUrl, history.location.state, { ignoreBlocker: true });
-      else window.history.replaceState(window.history.state, "", cleanUrl);
-    });
+    replaceStartupAddress(cleanUrl, history);
   }, [history]);
   const pair = (visit: Visit) =>
     startTransition(async () => {

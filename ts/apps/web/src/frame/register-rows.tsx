@@ -1,3 +1,4 @@
+import { useAddressVisit, historyOf, captureVisit, type Visit } from "#/route/address-transport";
 import type { RegisterRow } from "@pe/agent-contracts";
 import { Copy, RotateCcw } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
@@ -12,14 +13,14 @@ import { currentRegister, isUnseen, markSeen, useShellCut } from "#/navigation/n
 import { useDestination } from "#/navigation/state";
 import { useDeskDoor } from "#/shell/desk";
 import { groupedRuns, runTitle } from "#/shell/register";
-import { captureVisit, type Visit } from "#/route/address-transport";
 
 export function useOpenRegisterRow(afterOpen?: () => void) {
   const go = useDestination();
+  const capture = useAddressVisit();
   const desk = useDeskDoor();
   return (row: RegisterRow, visit?: Visit) => {
     if (row.refusal || (visit && !visit.current())) return;
-    if (row.url && !go(row.url, visit)) return;
+    if (row.url && !go(row.url, visit ?? capture())) return;
     void markSeen(row.key, row.revision).catch(console.error);
     if (row.url) afterOpen?.();
     else desk?.reveal(row.key);
@@ -111,7 +112,7 @@ function ResumeThread({
   title: string;
   onSent: (visit: Visit) => void;
 }) {
-  const { history } = useRouter();
+  const history = historyOf(useRouter());
   const session = SessionRef.make(id);
   const reading = useSession(session);
   const prompt =
@@ -130,6 +131,7 @@ function ResumeThread({
         const { text, attachments, context } = prompt;
         const outcome = await sessionPorts.agent.send({
           session,
+          delivery: { kind: "send" },
           draftRevision: crypto.randomUUID(),
           text,
           attachments,

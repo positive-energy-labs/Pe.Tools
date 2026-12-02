@@ -1,3 +1,4 @@
+import { historyOf, captureVisit } from "#/route/address-transport";
 import { pageAddress, shellBasisSchema } from "@pe/agent-contracts";
 import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
 import { useEffect, useRef, useState } from "react";
@@ -6,7 +7,6 @@ import { useSurfaceHost } from "#/navigation/surface-host";
 import type { PageContext } from "./route";
 import { useShellNavigation } from "#/shell/places-navigation";
 import { useRouter } from "@tanstack/react-router";
-import { captureVisit } from "#/route/address-transport";
 
 /**
  * What a framed Page posts to the app (ADR 0062, the Page frame contract). A closed union: a later
@@ -47,7 +47,7 @@ export function PageFrame({
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const navigation = useShellNavigation();
-  const { history } = useRouter();
+  const history = historyOf(useRouter());
   const showPlace = useRef(navigation?.showPlace);
   showPlace.current = navigation?.showPlace;
   const [refusal, setRefusal] = useState<PageFrameMessage | null>(null);

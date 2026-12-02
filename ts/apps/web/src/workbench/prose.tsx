@@ -19,7 +19,7 @@ import { proseIds } from "@pe/kit/lang/subject-text";
 import { cn } from "@pe/kit/lib/utils";
 import { subjectParts, TurnSubjectText, type TurnSubjects } from "./turn-names";
 import { useRouter } from "@tanstack/react-router";
-import { captureVisit } from "#/route/address-transport";
+import { captureVisit, historyOf } from "#/route/address-transport";
 import { useShellNavigation } from "#/shell/kernel-root";
 import { pageLink } from "./page-link";
 
@@ -114,7 +114,7 @@ function ProseLink({ node: _node, href, ...props }: React.ComponentProps<"a"> & 
         )
           return;
         event.preventDefault();
-        void shell.open(captureVisit(router.history), "page", page.page, page.carry);
+        void shell.open(captureVisit(historyOf(router)), "page", page.page, page.carry);
       }}
     />
   );

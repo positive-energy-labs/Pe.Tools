@@ -1,4 +1,5 @@
-import { createConnection, type Socket } from "node:net";
+import { createConnection } from "node:net";
+import { Duplex, Readable, Writable } from "node:stream";
 import { randomUUID } from "node:crypto";
 import { CLOSE_BUDGET_MS, readClosingState, readSessionReceipt } from "./receipts.ts";
 import { BrowserError } from "./errors.ts";
@@ -19,10 +20,10 @@ export class SessionClient implements BrowserSession {
   private listeners = new Map<string, Set<(event: CdpEvent) => void>>();
   private closed = false;
   private closePromise?: Promise<void>;
-  private socket: Socket;
+  private socket: Duplex;
   private receipt: SessionReceipt;
   readonly clientId: string;
-  private constructor(socket: Socket, receipt: SessionReceipt, clientId: string) {
+  private constructor(socket: Duplex, receipt: SessionReceipt, clientId: string) {
     this.socket = socket;
     this.receipt = receipt;
     this.clientId = clientId;
@@ -97,11 +98,28 @@ export class SessionClient implements BrowserSession {
     };
     socket.on("error", disconnected);
     socket.on("close", disconnected);
+    socket.on("end", disconnected);
+  }
+  static async connectPipe(receipt: SessionReceipt, readable: Readable, writable: Writable) {
+    const socket = Duplex.from({
+      readable: Readable.toWeb(readable),
+      writable: Writable.toWeb(writable),
+    });
+    const client = new SessionClient(socket, receipt, randomUUID());
+    try {
+      await client.call("info");
+      return client;
+    } catch (error) {
+      socket.destroy();
+      throw error;
+    }
   }
   static async connect(
     receipt: SessionReceipt,
     clientId: string = randomUUID(),
   ): Promise<SessionClient> {
+    if (receipt.controlPort === 0)
+      throw new BrowserError("PrivateControl", "Only the browser's caller can control it.");
     const socket = createConnection({ host: "127.0.0.1", port: receipt.controlPort });
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -257,7 +275,7 @@ export class SessionClient implements BrowserSession {
             throw new BrowserError(receipt.errorCode ?? "CleanupFailed", receipt.error);
           return;
         }
-        if (!(await readClosingState(this.info.receipt))) {
+        if (receipt.controlPort && !(await readClosingState(this.info.receipt))) {
           const replacement = await SessionClient.connect(receipt, this.clientId);
           await replacement.close();
           return;

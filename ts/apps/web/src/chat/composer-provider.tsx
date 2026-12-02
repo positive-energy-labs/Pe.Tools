@@ -1,3 +1,4 @@
+import { useAddressVisit } from "#/route/address-transport";
 import {
   resolveLaneChoice,
   type LaneChoice,
@@ -150,6 +151,7 @@ export function ProviderControl({
   onPick: (choice: LaneChoice) => void;
 }) {
   const go = useDestination();
+  const visit = useAddressVisit();
   const { hits, hidden } = isNew
     ? laneHits(lanes)
     : laneHits(
@@ -298,7 +300,7 @@ export function ProviderControl({
             label="Open Pea settings"
             onClick={() => {
               onOpenChange(false);
-              go(settingsDestination("pea"));
+              go(settingsDestination("pea"), visit());
             }}
           >
             Pea settings

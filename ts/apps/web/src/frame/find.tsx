@@ -1,3 +1,4 @@
+import { useAddressVisit } from "#/route/address-transport";
 import { canonicalRouteInput } from "@pe/agent-contracts";
 import { useEffect, useState } from "react";
 import { Button } from "@pe/kit/lang/button";
@@ -61,6 +62,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
     setSelect((n) => n + 1);
   }, [request]);
   const go = useDestination();
+  const visit = useAddressVisit();
   const face = useFace();
   const desk = useDeskDoor();
   const openRun = useOpenRegisterRow(line.closeFind);
@@ -160,7 +162,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
         refusal: work.url ? null : (work.reason ?? "Work has no resume address"),
         open: () => {
           const url = work.url;
-          if (url) opening(() => go(url));
+          if (url) opening(() => go(url, visit()));
         },
       }),
     ),
@@ -190,7 +192,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
           words: "thread",
           refusal: url ? null : (thread.reason ?? "This thread has no address"),
           open: () => {
-            if (url) opening(() => go(url));
+            if (url) opening(() => go(url, visit()));
           },
         };
       }),
@@ -250,7 +252,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
           sub: destination ?? text,
           refusal: destination ? null : "Use a link to a page in this app.",
           verb: held ? "copies" : "opens",
-          open: () => (held ? void copy() : destination && opening(() => go(destination))),
+          open: () => (held ? void copy() : destination && opening(() => go(destination, visit()))),
         },
       ]
     : rank(options, text);

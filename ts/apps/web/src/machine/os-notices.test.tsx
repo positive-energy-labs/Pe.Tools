@@ -186,3 +186,52 @@ test("mounted OS followers defer to the tray and attended threads, then claim de
     value: { delivered: { [row.key]: row.revision }, seen: {} },
   });
 });
+
+test("a second notification click retires the first before either acknowledgment finishes", async () => {
+  fakeNotifications();
+  vi.spyOn(window, "focus").mockImplementation(() => {});
+  const clicks: Array<() => void> = [];
+  vi.stubGlobal(
+    "Notification",
+    class {
+      static permission = "granted";
+      onclick: (() => void) | null = null;
+      constructor() {
+        clicks.push(() => this.onclick?.());
+      }
+      close() {}
+    },
+  );
+  const send = globalThis.fetch;
+  const pending: Array<() => void> = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const act = shellActSchema.parse(JSON.parse(String(init?.body)));
+    if (act.kind === "see" && act.mark === "seen")
+      await new Promise<void>((resolve) => pending.push(resolve));
+    return send(input, init);
+  });
+  await setOsNotices(true);
+  const history = createMemoryHistory({ initialEntries: ["/pea"] });
+  render(<OsNotices history={history} />);
+  const path = window.location.pathname + window.location.search;
+  window.history.replaceState(null, "", path);
+  await act(
+    async () =>
+      void register.publish(
+        [
+          { ...row, url: path + "#old" },
+          { ...row, key: "run:new", threadId: "t2", url: path + "#new" },
+        ],
+        false,
+      ),
+  );
+  await waitFor(() => expect(clicks).toHaveLength(2));
+  clicks[0]!();
+  clicks[1]!();
+  await waitFor(() => expect(pending).toHaveLength(2));
+  await act(async () => pending[0]!());
+  expect(window.location.hash).toBe("");
+  await act(async () => pending[1]!());
+  await waitFor(() => expect(window.location.hash).toBe("#new"));
+  window.history.replaceState(null, "", path);
+});

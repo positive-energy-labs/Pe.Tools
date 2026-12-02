@@ -1,11 +1,15 @@
 import { useEffect, useSyncExternalStore } from "react";
-import type { RouterHistory } from "@tanstack/react-router";
 
 import { SwitchRow } from "@pe/kit/lang/switch-row";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { peClient } from "#/host/pe-client";
 import { followBeat, shellReadings } from "#/host/resource-stream";
-import { captureVisit, type Visit } from "#/route/address-transport";
+import {
+  captureVisit,
+  followExternalAddress,
+  type AddressHistory,
+  type Visit,
+} from "#/route/address-transport";
 
 /** Each mount has its own caller id, so tabs and the flyout cannot erase one another. */
 export function useThreadPresence(thread: string | null) {
@@ -80,7 +84,7 @@ const subscribe = (listener: () => void) => {
 async function openNotice(visit: Visit, notice: ReturnType<typeof cardOf>) {
   await markSeen(notice.id, notice.revision).catch(console.error);
   const { href } = notice;
-  if (href && visit.current()) visit(() => window.location.assign(href));
+  if (href && visit.current()) followExternalAddress(visit, href);
 }
 
 /** On a person's gesture: ask the browser, and keep the answer only if it was yes. */
@@ -94,7 +98,7 @@ export async function setOsNotices(on: boolean): Promise<"on" | "off" | "denied"
   return answer;
 }
 
-export function OsNotices({ history }: { history: RouterHistory }) {
+export function OsNotices({ history }: { history: AddressHistory }) {
   const host = useSurfaceHost();
   const on = useSyncExternalStore(subscribe, enabled, () => false);
   // The tray's own WebView is the card; a native shell has its own delivery.

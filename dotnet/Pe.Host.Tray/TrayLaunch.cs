@@ -13,6 +13,7 @@ internal sealed record TrayLaunch(int ParentPid, DateTimeOffset ParentStart, str
     public bool IsDev => SupervisorFile is not null;
     public bool ShowOnStart { get; init; }
     public string? Route { get; init; }
+    public Guid? RecoveryRequestId { get; init; }
     public string ProfileKey => IsDev ? "dev-" + Convert.ToHexString(SHA256.HashData(
         Encoding.UTF8.GetBytes(SourceRoot!.ToLowerInvariant())))[..12].ToLowerInvariant() : "installed";
 
@@ -51,10 +52,15 @@ internal sealed record TrayLaunch(int ParentPid, DateTimeOffset ParentStart, str
                 ShowOnStart = root.TryGetProperty("showWindow", out var show) && show.GetBoolean()
             };
         }
+        Guid? recovery = null;
+        if (args.Length == 8 && args[6] == "--recover-update" && Guid.TryParseExact(args[7], "D", out var request)) {
+            recovery = request;
+            args = args[..6];
+        }
         if (args.Length != 6 || args[0] != "--parent-pid" || args[2] != "--parent-start" || args[4] != "--service-file"
             || !int.TryParse(args[1], out var pid) || pid <= 0 || !Path.IsPathFullyQualified(args[5]))
             throw new ArgumentException("Expected --parent-pid <pid> --parent-start <iso> --service-file <absolute path>.");
-        return new TrayLaunch(pid, ParseStart(args[3]), args[5]);
+        return new TrayLaunch(pid, ParseStart(args[3]), args[5]) { RecoveryRequestId = recovery };
     }
 
     internal static DateTimeOffset ParseStart(string value) =>

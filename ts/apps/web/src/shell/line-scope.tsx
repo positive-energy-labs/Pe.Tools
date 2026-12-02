@@ -1,3 +1,4 @@
+import { historyOf, captureVisit } from "#/route/address-transport";
 import { createContext, useContext, useEffect, useReducer, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useRouter, useRouterState } from "@tanstack/react-router";
@@ -19,7 +20,6 @@ import { noRevitConnection } from "#/machine/model";
 import { useMachineSlice } from "#/machine/use-machine";
 import { currentRegister, isUnseen } from "#/navigation/notice-feed";
 import { publicRoutes } from "#/route/route-discovery";
-import { captureVisit } from "#/route/address-transport";
 import { rawQuery } from "#/route/url";
 import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
 import { linkOf, useShellNavigation, type Landing } from "./places-navigation";
@@ -302,7 +302,7 @@ function useLineValue(compact: boolean) {
       send({ kind: "walk", slot: next });
       return true;
     },
-    chooseDocument: (key: string) => void nav?.retarget(captureVisit(router.history), null, key),
+    chooseDocument: (key: string) => void nav?.retarget(captureVisit(historyOf(router)), null, key),
     documentsIn: (session: string) => {
       setPickerRevit(session);
       send({ kind: "walk", slot: "document" });
@@ -310,12 +310,12 @@ function useLineValue(compact: boolean) {
     /** The person's stage pick: a field move on the shown Place. */
     chooseStage: (id: string) => void nav?.patch({ stage: id }),
     select: (tab: Place) => {
-      const visit = captureVisit(router.history);
+      const visit = captureVisit(historyOf(router));
       return arrive(() => nav?.select(visit, tab));
     },
     closePlace: (tab: Place) => nav?.close(tab),
     /** Move a Place onto another open document; the fields that document owned reset. */
-    duplicate: () => void nav?.duplicate(captureVisit(router.history)),
+    duplicate: () => void nav?.duplicate(captureVisit(historyOf(router))),
     canDuplicate: nav?.canDuplicate,
     /** Open a tool, on a document when it names one; a Page names its slug as the subject. */
     openTool: (
@@ -329,7 +329,7 @@ function useLineValue(compact: boolean) {
         page || needs === "document" || needs === "project" || needs === "family"
           ? { target: target ?? (source === "plus" || page ? undefined : picked?.key) }
           : {};
-      const visit = captureVisit(router.history);
+      const visit = captureVisit(historyOf(router));
       return arrive(() =>
         page
           ? nav?.open(visit, "page", { page: oneName(page) }, binding, source)

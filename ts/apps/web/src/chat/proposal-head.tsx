@@ -1,6 +1,6 @@
+import { historyOf, captureVisit } from "#/route/address-transport";
 import type { DocumentKey } from "@pe/agent-contracts";
 import { useRouter } from "@tanstack/react-router";
-import { captureVisit } from "#/route/address-transport";
 import { useShellNavigation } from "#/shell/kernel-root";
 import { useHeadWorks } from "./head-works";
 import { useMemo, useState, type ReactNode } from "react";
@@ -319,7 +319,7 @@ export function DocumentProposalHead({
   const works = useHeadWorks(documentKey, subject, {
     // A review lands on the open tab and retains the person's chosen system.
     open: (place) =>
-      void navigation?.open(captureVisit(router.history), place.route, place.page, place.carry),
+      void navigation?.open(captureVisit(historyOf(router)), place.route, place.page, place.carry),
   });
   return <ProposalHead asks={[]} works={works} />;
 }

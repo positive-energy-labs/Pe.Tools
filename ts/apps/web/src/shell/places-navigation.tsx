@@ -1,4 +1,16 @@
 import {
+  historyOf,
+  addressHref,
+  captureVisit,
+  currentVisit,
+  commitAddress,
+  commitClosedPlaceAddress,
+  rawQuery,
+  reloadAddress,
+  VisitEnded,
+  type Visit,
+} from "#/route/address-transport";
+import {
   documentKeySchema,
   documentFields,
   placeFieldsOf,
@@ -52,16 +64,6 @@ import { peReadings, READING_DEADLINE_MS, useHostEvents } from "#/host/resource-
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { publicRoutes } from "#/route/route-discovery";
 import { parseTarget } from "#/route/target-codec";
-import {
-  addressHref,
-  captureVisit,
-  commitAddress,
-  commitSystemAddress,
-  rawQuery,
-  systemAddressWrite,
-  VisitEnded,
-  type Visit,
-} from "#/route/address-transport";
 import { useRouteViewBridge } from "#/route/view-bridge";
 import type { ClosedWork, Resumed } from "#/workbench/thread-work";
 import type { createShellKernel, PlacePublication, ShellFrame } from "./kernel";
@@ -279,7 +281,7 @@ function useNavigationInput() {
               setFailure(null);
               if (remote) peReadings.dirty({ kind: "shell" }, "subject");
               if (retry) retry();
-              else (visit ?? systemAddressWrite)(() => window.location.reload());
+              else reloadAddress(visit ?? captureVisit(historyOf(router)));
             }
           : undefined,
     });
@@ -311,12 +313,12 @@ function useNavigationInput() {
   useLayoutEffect(() => {
     const claim = () => {
       historyVisit.current = {
-        entry: keyOf(router.history.location),
-        visit: captureVisit(router.history),
+        entry: keyOf(historyOf(router).location),
+        visit: currentVisit(historyOf(router)),
       };
     };
     claim();
-    return router.history.subscribe(({ action, location }) => {
+    return historyOf(router).subscribe(({ action, location }) => {
       claim();
       const direction =
         action.type === "GO"
@@ -488,8 +490,13 @@ function useNavigationInput() {
   /** The href the router draws for history text `raw`, normalized as history normalizes a write. */
   const drawnHref = (raw: string) => {
     const { pathname, search, hash } = new URL(raw, window.location.href);
-    return router.parseLocation({ ...router.history.location, href: raw, pathname, search, hash })
-      .href;
+    return router.parseLocation({
+      ...historyOf(router).location,
+      href: raw,
+      pathname,
+      search,
+      hash,
+    }).href;
   };
   /** The address Place `row` shows at: `?place=` and the window keys, thread and fixture of `keep`. */
   const addressOf = (row: Place, keep: URLSearchParams) => {
@@ -554,7 +561,7 @@ function useNavigationInput() {
     if (id) {
       show({ kind: "none" });
       receipt(source, route, direction ?? "replace", null, "missing");
-      if (!systemAddressWrite(() => recoverClosedEntry(router.history)))
+      if (!recoverClosedEntry(historyOf(router)))
         return void navigate("system", null, { replace: true });
       return;
     }
@@ -618,7 +625,7 @@ function useNavigationInput() {
 
   useLayoutEffect(
     () =>
-      watchPlaceHistory(router.history, {
+      watchPlaceHistory(historyOf(router), {
         available: (id) => {
           const latest = frame.read(frame.view());
           return latest?.ready ? latest.places.some((tab) => tab.id === id) : undefined;
@@ -704,10 +711,10 @@ function useNavigationInput() {
     visit: Visit | "system",
     pathname: string,
     query: URLSearchParams,
-    options: Parameters<typeof commitSystemAddress>[3],
+    options: Parameters<typeof commitClosedPlaceAddress>[3],
   ) =>
     visit === "system"
-      ? commitSystemAddress(router, pathname, query, options)
+      ? commitClosedPlaceAddress(router, pathname, query, options)
       : commitAddress(visit, router, pathname, query, options);
 
   /** Show Place `row` (or Pea's page, for null): a new entry. Every move keeps the `?thread`. */
@@ -720,53 +727,53 @@ function useNavigationInput() {
       facing,
       source,
     }: { replace?: boolean; places?: Basis; facing?: RouteFacing; source?: Source } = {},
-  ) =>
-    (visit === "system" ? systemAddressWrite : visit)(() => {
-      const keep = new URLSearchParams();
-      const at = rawQuery(router);
-      for (const key of ["thread", "fixture"]) {
-        const value = at.get(key);
-        if (value) keep.set(key, value);
-      }
-      if (surface === "tray") keep.set("shell", "tray");
-      // The one window key a navigation may set: Pea's open on a face (route-view `facing`).
-      if (facing) keep.set("facing", facing);
-      const { pathname, query } = row
-        ? addressOf(row, keep)
-        : { pathname: String(routeAddress("chat").path), query: keep };
-      const href = drawnHref(addressHref(pathname, query));
-      const action = href === router.state.location.href ? "none" : replace ? "replace" : "push";
-      let rendered: Promise<unknown> = Promise.resolve();
-      const landing = land(
-        { href, tab: row?.id ?? null, places },
-        () => {
-          rendered = commitFor(visit, pathname, query, {
-            state: { ...router.state.location.state, pePlaceSource: "internal" },
-            replace,
-            ignoreBlocker: source === "close",
-          });
-        },
-        visit === "system" ? undefined : visit,
+  ) => {
+    if (visit !== "system" && !visit.current()) throw new VisitEnded();
+    const keep = new URLSearchParams();
+    const at = rawQuery(router);
+    for (const key of ["thread", "fixture"]) {
+      const value = at.get(key);
+      if (value) keep.set(key, value);
+    }
+    if (surface === "tray") keep.set("shell", "tray");
+    // The one window key a navigation may set: Pea's open on a face (route-view `facing`).
+    if (facing) keep.set("facing", facing);
+    const { pathname, query } = row
+      ? addressOf(row, keep)
+      : { pathname: String(routeAddress("chat").path), query: keep };
+    const href = drawnHref(addressHref(pathname, query));
+    const action = href === router.state.location.href ? "none" : replace ? "replace" : "push";
+    let rendered: Promise<unknown> = Promise.resolve();
+    const landing = land(
+      { href, tab: row?.id ?? null, places },
+      () => {
+        rendered = commitFor(visit, pathname, query, {
+          state: { ...router.state.location.state, pePlaceSource: "internal" },
+          replace,
+          ignoreBlocker: source === "close",
+        });
+      },
+      visit === "system" ? undefined : visit,
+    );
+    if (source)
+      void landing.then((landed) =>
+        receipt(
+          source,
+          row?.route ?? "chat",
+          action,
+          row?.id ?? null,
+          landed.kind === "stayed" && landed.reason !== "unchanged" ? landed.reason : null,
+        ),
       );
-      if (source)
-        void landing.then((landed) =>
-          receipt(
-            source,
-            row?.route ?? "chat",
-            action,
-            row?.id ?? null,
-            landed.kind === "stayed" && landed.reason !== "unchanged" ? landed.reason : null,
-          ),
-        );
-      return { landing, rendered };
-    });
+    return { landing, rendered };
+  };
 
   useEffect(() => {
     const up = shown.current;
     if (!ready || up.kind !== "place" || addressed !== up.id || addressedRow) return;
     // A close in this window or another removes the same host row.
     shown.current = { kind: "none" };
-    closingVisit.current = systemAddressWrite(() => backFromClosedPlace(router.history));
+    closingVisit.current = backFromClosedPlace(historyOf(router));
     if (!closingVisit.current) replaceClosed();
   }, [ready, addressed, addressedRow, tabs]);
 
@@ -827,9 +834,9 @@ function useNavigationInput() {
    * A window-key move (the desk, the face, a recorded point): never a save, and never a Back
    * step. It replaces the entry, so Back and Forward switch Places only.
    */
-  const write = (visit: Visit | "system", search: URLSearchParams) =>
-    (visit === "system" ? systemAddressWrite : visit)(() => {
-      const at = router.history.location;
+  const write = (visit: Visit, search: URLSearchParams) =>
+    visit(() => {
+      const at = historyOf(router).location;
       const query = withView(new URLSearchParams(at.search), search);
       return land(
         { href: drawnHref(addressHref(at.pathname, query)), tab: shownRow?.id ?? null },
@@ -839,7 +846,7 @@ function useNavigationInput() {
             replace: true,
             ignoreBlocker: true,
           }),
-        visit === "system" ? undefined : visit,
+        visit,
       );
     });
   // Each Place's page port: stable per id, so a redraw never remounts the page.
@@ -853,10 +860,10 @@ function useNavigationInput() {
     const read = () => {
       const row = frame.read(frame.view())?.places.find((tab) => tab.id === id);
       const search = row ? placeSearch(row, registeredPlace(row.route)) : new URLSearchParams();
-      const here = new URLSearchParams(router.history.location.search);
+      const here = new URLSearchParams(historyOf(router).location.search);
       const fixture = here.get("fixture");
       if (fixture) search.set("fixture", fixture);
-      if (placeOf(router.history.location.search) !== id) return search;
+      if (placeOf(historyOf(router).location.search) !== id) return search;
       const viewed = withView(search, here);
       viewed.delete("place");
       const chat = here.get("thread");
@@ -869,7 +876,8 @@ function useNavigationInput() {
       read,
       // A refused patch redraws the page from the row it left as it was.
       patch: (fields) => void verbs.current.patch(id, fields).catch(notify),
-      view: (search) => void verbs.current.write("system", search),
+      view: (search, visit = captureVisit(historyOf(router))) =>
+        void verbs.current.write(visit, search),
       subscribe(listener) {
         let last = read().toString();
         const changed = () => {
@@ -879,7 +887,7 @@ function useNavigationInput() {
           listener();
         };
         listeners.add(listener);
-        const stops = [frame.subscribe(changed), router.history.subscribe(changed)];
+        const stops = [frame.subscribe(changed), historyOf(router).subscribe(changed)];
         return () => {
           listeners.delete(listener);
           stops.forEach((stop) => stop());
@@ -1080,7 +1088,7 @@ function useNavigationInput() {
         event.thread !== router.state.location.search.thread
       )
         return;
-      followPeaOpen(captureVisit(router.history), event, keyOf(router.state.location));
+      followPeaOpen(captureVisit(historyOf(router)), event, keyOf(router.state.location));
     },
     [router, thread, remote, surface],
   );
@@ -1251,7 +1259,7 @@ function useNavigationInput() {
           if (id === undefined) {
             // No Place is shown: the window's own document pick, on a page that is no Place.
             return visit(() => {
-              const at = router.history.location;
+              const at = historyOf(router).location;
               const query = new URLSearchParams(at.search);
               if (key) query.set("target", key);
               else query.delete("target");
@@ -1306,14 +1314,14 @@ function useNavigationInput() {
       try {
         const { landing } = await serial(async () => {
           if (!rowOf(tab.id)) throw new Refused(CLOSED);
-          const active = placeOf(router.history.location.search) === tab.id;
+          const active = placeOf(historyOf(router).location.search) === tab.id;
           const result = await commit({ kind: "close-place", reads: {}, id: tab.id });
           if (result.kind !== "place-closed")
             throw Error("The host did not return a closed Place.");
           return {
             landing: land({ left: tab.id, places: result.bases.Places }).then((outcome) => {
               if (!active && outcome.kind === "landed") {
-                const visible = placeOf(router.history.location.search);
+                const visible = placeOf(historyOf(router).location.search);
                 receipt("close", tab.route, "none", visible);
               }
               return outcome;

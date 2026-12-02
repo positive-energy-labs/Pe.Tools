@@ -11,12 +11,13 @@ import {
   type AnyRouter,
 } from "@tanstack/react-router";
 import { useDestination } from "./state";
+import { captureVisit } from "#/route/address-transport";
 
 vi.mock("./surface-host", () => ({ useSurfaceHost: () => ({ surface: "web" }) }));
 afterEach(cleanup);
 
 async function at(entry: string) {
-  let go: ((destination: string) => boolean) | null = null;
+  let go: ReturnType<typeof useDestination> | null = null;
   const root = createRootRoute({
     component: () => {
       go = useDestination();
@@ -32,7 +33,7 @@ async function at(entry: string) {
   await router.load();
   render(<RouterProvider router={router} />);
   const open = async (destination: string) => {
-    await act(async () => void go!(destination));
+    await act(async () => void go!(destination, captureVisit(router.history)));
     return router.state.location.search as Record<string, unknown>;
   };
   return Object.assign(open, { router });

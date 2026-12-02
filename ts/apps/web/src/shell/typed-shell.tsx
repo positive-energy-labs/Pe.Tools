@@ -1,3 +1,4 @@
+import { historyOf } from "#/route/address-transport";
 import {
   useContext,
   useEffect,
@@ -48,7 +49,7 @@ export function TypedRouteView({
   const address = useMemo(
     () =>
       supplied ??
-      (placeAddress && place ? placeAddress(place) : admittedRouterAddress(router.history)),
+      (placeAddress && place ? placeAddress(place) : admittedRouterAddress(historyOf(router))),
     [router, supplied, placeAddress, place],
   );
   const binding = useRouteAddress(module.spec.key, address);

@@ -1,3 +1,4 @@
+import { historyOf, captureVisit, type Visit } from "#/route/address-transport";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import type { SessionRef, SessionRow } from "@pe/agent-contracts/pea-session";
@@ -11,7 +12,6 @@ import { DateTime } from "effect";
 import type { ChatHandle } from "./owner-ports";
 import { useSessionAddress } from "./session-address";
 import { useSessionRoster } from "#/workbench/session-reading";
-import { captureVisit, type Visit } from "#/route/address-transport";
 import { useShellNavigation } from "#/shell/kernel-root";
 import {
   documentsLabel,
@@ -46,7 +46,7 @@ export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
   const works = useThreadWorks();
   const partial = partialWork(works.snapshot);
   const navigation = useShellNavigation();
-  const { history } = useRouter();
+  const history = historyOf(useRouter());
   const [refusals, setRefusals] = useState(new Map<SessionRef, string>());
   const rowWork = (row: SessionRow): Partial<ListRowParts> => {
     const work = works.of.get(row.ref);

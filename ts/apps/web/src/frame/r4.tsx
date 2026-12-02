@@ -1,3 +1,4 @@
+import { historyOf } from "#/route/address-transport";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GraduationCap, Settings2 } from "lucide-react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
@@ -203,8 +204,8 @@ function useDockParts({ children, renderRoute }: FrameProps) {
   const chatAddress = useMemo(
     () =>
       dockChatAddress(
-        admittedRouterAddress(router.history),
-        () => router.history.location.pathname !== routeAddress("chat").path,
+        admittedRouterAddress(historyOf(router)),
+        () => historyOf(router).location.pathname !== routeAddress("chat").path,
       ),
     [router],
   );

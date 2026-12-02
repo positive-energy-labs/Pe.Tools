@@ -1,4 +1,12 @@
 import {
+  historyOf,
+  navigateAddress,
+  restoreTrayAddress,
+  type AddressOptions,
+  captureVisit,
+  type Visit,
+} from "#/route/address-transport";
+import {
   createContext,
   use,
   useCallback,
@@ -25,7 +33,6 @@ import {
   type NativeMessageEvent,
 } from "@pe/host-contracts/native-adapter";
 import { useTitlebarArea } from "#/frame/measure";
-import { captureVisit, systemAddressWrite, type Visit } from "#/route/address-transport";
 type NativeWindow = Window & { chrome?: { webview?: NativeWebView } };
 
 export interface SurfaceHost {
@@ -140,7 +147,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
       const parsed = nativeMessageSchema.safeParse(data);
       if (!parsed.success) return;
       if (parsed.data.type === "navigation-request") {
-        navigationRequest.current(parsed.data.url, "system");
+        navigationRequest.current(parsed.data.url, captureVisit(historyOf(router)));
         return;
       }
       const history = nativeNavigationHistory(data);
@@ -193,10 +200,10 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
     return opened;
   }, []);
   navigationRequest.current = (destination, visit) => {
-    const write = visit === "system" ? systemAddressWrite : visit;
     const mode = surfaceDestination(surface, destination, window.location.origin);
     if (mode === "window") {
-      write(() => handoff(destination));
+      if (visit === "system") handoff(destination);
+      else visit(() => handoff(destination));
       return;
     }
     if (!mode) {
@@ -205,19 +212,18 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
     }
     const url = new URL(destination, window.location.origin);
     const search = Object.fromEntries(url.searchParams);
-    void write(() =>
-      router.navigate({
-        to: url.pathname,
-        search: { ...search, shell: surface === "tray" ? "tray" : undefined },
-        hash: url.hash.slice(1),
-      }),
-    );
+    const options = {
+      to: url.pathname as AddressOptions["to"],
+      search: { ...search, shell: surface === "tray" ? "tray" : undefined },
+      hash: url.hash.slice(1),
+    };
+    if (visit !== "system") void navigateAddress(visit, router, options);
   };
   useEffect(() => {
     if (!local) return;
     const decide = (destination: string) =>
       surfaceDestination(surface, destination, window.location.origin);
-    const unblock = router.history.block({
+    const unblock = historyOf(router).block({
       enableBeforeUnload: false,
       blockerFn: ({ nextLocation }) => {
         const mode = decide(nextLocation.href);
@@ -236,7 +242,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
       const mode = decide(anchor.href);
       if (!mode) return;
       event.preventDefault();
-      navigationRequest.current(anchor.href, captureVisit(router.history));
+      navigationRequest.current(anchor.href, captureVisit(historyOf(router)));
     };
     document.addEventListener("click", click);
     return () => {
@@ -251,9 +257,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
       return;
     }
     navigationRequest.current(localHref, "system");
-    void systemAddressWrite(() =>
-      router.navigate({ href: lastTrayLocation.current, replace: true, ignoreBlocker: true }),
-    );
+    void restoreTrayAddress(router, lastTrayLocation.current);
   }, [surface, local, localHref, router]);
   const value = useMemo<SurfaceHost>(
     () => ({

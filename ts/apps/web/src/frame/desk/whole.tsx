@@ -1,3 +1,4 @@
+import { useAddressVisit } from "#/route/address-transport";
 import { useEffect, useRef, type ReactNode } from "react";
 import { useRouterState } from "@tanstack/react-router";
 import { GraduationCap } from "lucide-react";
@@ -165,13 +166,14 @@ function LooseWork() {
 
 function WorkCard({ work }: { work: ShellLine["works"][number] }) {
   const go = useDestination();
+  const visit = useAddressVisit();
   return (
     <Button
       kind="quiet"
       label={work.label}
       data-desk-work=""
       refusal={work.url ? undefined : (work.reason ?? "Work has no resume address")}
-      onClick={() => work.url && go(work.url)}
+      onClick={() => work.url && go(work.url, visit())}
     >
       <b>{work.label}</b>
       <span className="t-small">{work.context}</span>

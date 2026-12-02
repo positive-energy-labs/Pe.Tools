@@ -1,6 +1,6 @@
+import { Link } from "#/route/address-link";
 import {
   createRouter as createTanStackRouter,
-  Link,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
 import { EmptyState } from "@pe/kit/lang/empty";

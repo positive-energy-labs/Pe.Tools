@@ -2,34 +2,73 @@ import { serializeRouteQuery } from "@pe/agent-contracts";
 import {
   defaultParseSearch,
   defaultStringifySearch,
-  type RouterHistory,
-  type useRouter,
+  type NavigateOptions,
+  useRouter,
 } from "@tanstack/react-router";
+import {
+  requestAddress,
+  captureVisit,
+  type AddressHistory,
+  type Visit,
+} from "#/shell/router-entry-history";
+export {
+  captureVisit,
+  currentVisit,
+  VisitEnded,
+  type Visit,
+  type AddressHistory,
+} from "#/shell/router-entry-history";
 
 type AnyRouter = ReturnType<typeof useRouter>;
 
-/** A correction owned by browser or host state, independent of a person's action. */
-export function systemAddressWrite<T>(write: () => T): T {
-  return write();
+export const historyOf = (router: AnyRouter): AddressHistory => router.history;
+export function traverseAddress(router: AnyRouter, direction: "back" | "forward") {
+  captureVisit(historyOf(router));
+  router.history[direction]();
 }
 
-export type Visit = (<T>(action: () => T) => T) & { current(): boolean };
+export function replaceAddress(visit: Visit, history: AddressHistory, href: string, state: object) {
+  requestAddress(history, visit, () => (history as AnyRouter["history"]).replace(href, state));
+}
 
-export class VisitEnded extends Error {}
+export function replaceStartupAddress(href: string | URL, history?: AddressHistory) {
+  if (history)
+    (history as AnyRouter["history"]).replace(String(href), history.location.state, {
+      ignoreBlocker: true,
+    });
+  else window.history.replaceState(window.history.state, "", href);
+}
 
-/** Capture before waiting or enqueueing. Back and Forward start new visits to existing entries. */
-export function captureVisit(
-  history: Pick<RouterHistory, "location"> | { readonly location: string },
-): Visit {
-  const origin = history.location;
-  const current = () => history.location === origin;
-  return Object.assign(
-    <T>(action: () => T) => {
-      if (!current()) throw new VisitEnded();
-      return action();
-    },
-    { current },
+export const followExternalAddress = (visit: Visit, href: string) =>
+  visit(() => window.location.assign(href));
+export const reloadAddress = (visit: Visit) => visit(() => window.location.reload());
+
+export type AddressOptions = Omit<NavigateOptions, "reloadDocument">;
+
+export function navigateAddress(visit: Visit, router: AnyRouter, options: AddressOptions) {
+  if (options.href && /^[\w+.-]+:|^\/\//.test(options.href))
+    throw Error("Full-document destinations need an external link.");
+  return requestAddress(historyOf(router), visit, () =>
+    router.navigate({ ...options, reloadDocument: false } as never),
   );
+}
+
+export const restoreTrayAddress = (router: AnyRouter, href: string) =>
+  router.navigate({ href, replace: true, ignoreBlocker: true });
+
+/** For immediate handlers that do not perform asynchronous work before navigating. */
+export function pressAddress(router: AnyRouter, options: AddressOptions) {
+  return navigateAddress(captureVisit(historyOf(router)), router, options);
+}
+
+export function useAddressVisit() {
+  const router = useRouter();
+  return () => captureVisit(historyOf(router));
+}
+
+export function useAddressPress() {
+  const router = useRouter();
+  return (options: AddressOptions) => pressAddress(router, options);
 }
 
 /**
@@ -45,16 +84,16 @@ export function commitAddress(
   query: URLSearchParams,
   options?: CommitOptions,
 ) {
-  return visit(() => commit(router, pathname, query, options));
+  return requestAddress(historyOf(router), visit, () => commit(router, pathname, query, options));
 }
 
-export function commitSystemAddress(
+export function commitClosedPlaceAddress(
   router: AnyRouter,
   pathname: string,
   query: URLSearchParams,
   options?: CommitOptions,
 ) {
-  return systemAddressWrite(() => commit(router, pathname, query, options));
+  return commit(router, pathname, query, options);
 }
 
 function commit(

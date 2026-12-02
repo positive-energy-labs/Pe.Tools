@@ -1,6 +1,7 @@
+import { Link } from "#/route/address-link";
 /** /design-system/band — one suggestion language over a Families matrix: every verb is the cell's. */
 import { useMemo, useState } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { Button } from "@pe/kit/lang/button";
 import {
   clearWord,

@@ -1,4 +1,5 @@
-import { Link } from "@tanstack/react-router";
+import { Link } from "#/route/address-link";
+
 import { DesignSystemLaws } from "./laws";
 import { DesignSystemSpecimens } from "./specimens/index";
 import { ThesisSpecimen } from "./specimens/thesis";

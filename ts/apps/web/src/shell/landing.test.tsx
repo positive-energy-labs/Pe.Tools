@@ -185,6 +185,9 @@ test("an earlier selection settles superseded when a later address draws first",
     let second!: Promise<Landing>;
     await act(async () => {
       first = window.read().select(window.visit(), tab);
+      await waitFor(() => expect(commit).toHaveBeenCalledTimes(1));
+    });
+    await act(async () => {
       second = window.read().select(window.visit(), other);
     });
     expect(await first).toEqual({ kind: "stayed", reason: "superseded" });

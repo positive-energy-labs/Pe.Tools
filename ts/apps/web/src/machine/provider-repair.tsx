@@ -1,3 +1,4 @@
+import { useAddressVisit } from "#/route/address-transport";
 import { laneNeed } from "#/host/agent-lanes";
 import { useState } from "react";
 import type { Lane } from "@pe/agent-contracts/pea-session";
@@ -9,6 +10,7 @@ import { laneActLabel } from "./provider-model";
 
 export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () => void }) {
   const go = useDestination();
+  const visit = useAddressVisit();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   if (lane.state.is === "off")
@@ -18,7 +20,7 @@ export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () =
           label="Open Settings"
           onClick={() => {
             onNavigate?.();
-            go(providerSettingsDestination(lane.id));
+            go(providerSettingsDestination(lane.id), visit());
           }}
         >
           Settings
@@ -37,7 +39,7 @@ export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () =
         await applyAgentSettingsAct({ kind: act, instanceId: lane.id });
       if (act !== "check-again") {
         onNavigate?.();
-        go(providerSettingsDestination(lane.id));
+        go(providerSettingsDestination(lane.id), visit());
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not complete the engine action.");

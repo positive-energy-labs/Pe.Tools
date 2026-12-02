@@ -1,3 +1,4 @@
+import { historyOf } from "#/route/address-transport";
 import type { useRouter } from "@tanstack/react-router";
 
 export { rawQuery } from "./address-transport";
@@ -11,7 +12,7 @@ const parsed = new WeakMap<object, ReturnType<AnyRouter["parseLocation"]>>();
  * instead of re-parsing (and re-decoding every search key) per subscriber.
  */
 export function currentLocation(router: AnyRouter) {
-  const at = router.history.location;
+  const at = historyOf(router).location;
   let hit = parsed.get(at);
   if (!hit) parsed.set(at, (hit = router.parseLocation(at)));
   return hit;

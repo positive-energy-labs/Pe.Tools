@@ -1,3 +1,4 @@
+import { traverseAddress } from "#/route/address-transport";
 /** Every stage steps Page history through Alt+arrows and mouse buttons 3/4, including the native shell. */
 import { useEffect, useState } from "react";
 import { useRouter } from "@tanstack/react-router";
@@ -12,7 +13,7 @@ export function useViewHistory(onStep?: () => void) {
   const go = (way: "back" | "forward") => {
     onStep?.();
     if (surface.native) surface.navigateNativeHistory(way);
-    else router.history[way]();
+    else traverseAddress(router, way);
   };
   const [body, setBody] = useState<HTMLElement | null>(null);
   useEffect(() => setBody(document.body), []);

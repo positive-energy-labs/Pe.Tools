@@ -1,3 +1,4 @@
+import { historyOf } from "#/route/address-transport";
 import { THREAD_TABS_MAX, routeAddress, routeOf, type Place } from "@pe/agent-contracts";
 import {
   Activity,
@@ -66,11 +67,11 @@ export function ShellKernelRoot({
   useLayoutEffect(() => readings.subscribe(kernel.root.offer), [kernel, readings]);
   useLayoutEffect(() => {
     const reach = () => {
-      const entry = reachedRouterEntry(router.history.location.state);
+      const entry = reachedRouterEntry(historyOf(router).location.state);
       if (entry) kernel.root.reach(entry.id);
     };
     reach();
-    return router.history.subscribe(reach);
+    return historyOf(router).subscribe(reach);
   }, [kernel, router]);
   const view = useSyncExternalStore(kernel.frame.subscribe, kernel.frame.view, kernel.frame.view);
   const snapshot = kernel.frame.read(view);
@@ -95,7 +96,7 @@ export function useRouteAddress(key: string, source: AdmittedAddressPort) {
         : root.attach(
             key,
             {
-              entry: () => routerEntryToken(router.history.location.state).id,
+              entry: () => routerEntryToken(historyOf(router).location.state).id,
               current: () => lifetime.active && shown.current,
             },
             () => key,
@@ -123,8 +124,8 @@ export function useRouteAddress(key: string, source: AdmittedAddressPort) {
       patch(fields) {
         if (current()) source.patch(fields);
       },
-      view(search) {
-        if (current()) source.view(search);
+      view(search, visit) {
+        if (current()) source.view(search, visit);
       },
       subscribe: (listener) =>
         source.subscribe(() => {
@@ -178,7 +179,7 @@ const RetainedPane = memo(function RetainedPane({
     root?.attach(
       entry.route,
       {
-        entry: () => routerEntryToken(router.history.location.state).id,
+        entry: () => routerEntryToken(historyOf(router).location.state).id,
         current: entry.scope.current,
       },
       () => entry.id,
@@ -298,7 +299,9 @@ export function RetainedRoutes({
           current: () => {
             if (!next.visible) return false;
             const at = currentLocation(router);
-            return at.pathname === pathname && placeOf(router.history.location.search) === next.id;
+            return (
+              at.pathname === pathname && placeOf(historyOf(router).location.search) === next.id
+            );
           },
           retain: (owner) => {
             owners.add(owner);
