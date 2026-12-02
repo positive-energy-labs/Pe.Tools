@@ -16,8 +16,11 @@ import { resetAgentSettingsStoreForTests } from "./agent-settings";
 import { LaneId } from "@pe/agent-contracts/pea-session";
 import * as agentLanes from "#/host/agent-lanes";
 import { machineOf, shareState } from "./model";
+import { SettingsHelpTrigger } from "./navigation";
+import * as machineHooks from "./use-machine";
 import { ShareSettings } from "./share";
-import { UpdateGroup } from "./update";
+import { updateSaid } from "./update-state";
+import { UpdateGroup, UpdateResultLine } from "./update";
 import { OpenOwnerContext, type OpenOwner } from "./context";
 
 const surface = vi.hoisted(() => ({ surface: "web", native: false }));
@@ -33,7 +36,8 @@ vi.mock("#/host/machine", async (original) => ({
 }));
 
 vi.mock("#/host/install", () => ({
-  acknowledgeUpdate: vi.fn(async () => "request-1"),
+  acknowledgeUpdate: vi.fn(async () => {}),
+  resumeAutomaticUpdate: vi.fn(async () => {}),
   recheckUpdate: vi.fn(async () => {}),
   readSavedUpdateTimings: vi.fn(async () => null),
 }));
@@ -124,6 +128,74 @@ test("frozen Settings does not open a host transport for lifecycle controls", as
   expect(fetch).not.toHaveBeenCalled();
 });
 
+test.each([
+  ["failed", "Tools could not download or verify the update.", "Update stopped"],
+  ["failed", "The installer could not start.", "Update stopped"],
+  ["refused", "The installer declined to start the update.", "Update refused"],
+] as const)("the runtime chip renders the recorded %s outcome (%s)", (status, reason, label) => {
+  const machine = machineOf(MACHINE_SEEDS["waiting-plan"])!;
+  const reading: Reading<Machine> = {
+    state: "ready",
+    observation: {
+      ...machine,
+      update: {
+        ...machine.update,
+        admittedPlanId: machine.update.plan!.planId,
+        lifecycle: {
+          state: "result",
+          requestId: "chip-outcome",
+          version: "0.7.38",
+          source: "web",
+          startedAtUtc: "2026-10-10T00:00:00Z",
+          finishedAtUtc: "2026-10-10T00:01:00Z",
+          outcome: { status, evidence: { kind: "not-attempted", closure: [], reason } },
+        },
+      },
+    },
+  };
+  const useMachine = vi
+    .spyOn(machineHooks, "useMachine")
+    .mockReturnValue({ reading, fixture: false });
+  const trigger = render(<SettingsHelpTrigger />);
+  expect(screen.getByRole("button", { name: "Settings" }).textContent).toContain(label);
+  expect(screen.getByRole("button", { name: "Settings" }).textContent).not.toContain(" ready");
+  trigger.unmount();
+  useMachine.mockRestore();
+  render(<UpdateGroup fixture={false} reading={reading} />);
+  expect(screen.getByText(reason)).toBeTruthy();
+});
+test("a failed download never reads as current or starting beside the original plan", () => {
+  const machine = machineOf(MACHINE_SEEDS["waiting-plan"])!;
+  const update = machine.update;
+  const observation: Machine = {
+    ...machine,
+    update: {
+      ...update,
+      admittedPlanId: update.plan!.planId,
+      lifecycle: {
+        state: "result",
+        requestId: "download-failure",
+        version: "0.7.38",
+        source: "web",
+        startedAtUtc: "2026-10-10T00:00:00Z",
+        finishedAtUtc: "2026-10-10T00:01:00Z",
+        outcome: {
+          status: "failed",
+          evidence: {
+            kind: "not-attempted",
+            closure: [],
+            reason: "Tools could not download or verify the update.",
+          },
+        },
+      },
+    },
+  };
+  render(<UpdateGroup fixture={false} reading={{ state: "ready", observation }} />);
+  expect(screen.getByText("Tools could not download or verify the update.")).toBeTruthy();
+  expect(screen.queryByText(/up to date|starting/i)).toBeNull();
+  expect(updateSaid(observation)).toEqual({ text: "Update stopped", tone: "caution" });
+});
+
 describe("consent", () => {
   test("Settings loads saved timings on arrival and keeps them through a failed recheck", async () => {
     const machine = machineOf(MACHINE_SEEDS["receipt-handoff"])!;
@@ -180,6 +252,17 @@ describe("consent", () => {
               ...machine.update,
               requestId: "exact-request",
               receipt: null,
+              lifecycle: {
+                state: "host-starting",
+                dialog: "dismissible",
+                outcome: { status: "pending", evidence: null },
+                deadlineAtUtc: "2026-10-10T00:00:30Z",
+                requestId: "exact-request",
+                version: "0.7.1",
+                startedAtUtc: "2026-10-10T00:00:00Z",
+                source: "web",
+                revitWindows: 0,
+              },
               receiptLeg: {
                 observedAtUtc: null,
                 attemptedAtUtc: "2026-10-10T00:00:00Z",
@@ -191,12 +274,12 @@ describe("consent", () => {
         fixture={false}
       />,
     );
+    expect(
+      screen.getByText("The update has not reported yet. Pe.Tools is still checking."),
+    ).toBeTruthy();
     const receipt = within(screen.getByLabelText("Update progress"));
-    expect(receipt.getByRole("alert").textContent).toContain("Tools couldn’t confirm the update.");
-    const details = receipt.getByText("Technical details").closest("details");
-    expect(details?.open).toBe(false);
-    expect(details?.textContent).toContain("exact-request");
-    expect(details?.textContent).toContain("op unavailable");
+    expect(receipt.queryByText("Technical details")).toBeNull();
+    expect(receipt.getByRole("button", { name: "Abandon update request" })).toBeTruthy();
   });
 
   test("a verified update retains restoration warnings", () => {
@@ -209,6 +292,26 @@ describe("consent", () => {
             ...machine,
             update: {
               ...machine.update,
+              lifecycle: {
+                state: "result",
+                outcome: {
+                  status: "ok",
+                  evidence: {
+                    kind: "attempted",
+                    installation: "succeeded",
+                    reopening: { verdict: "failed", documents: ["cloud"] },
+                    revitStart: "not-attempted",
+                    restart: "failed",
+                    closure: [],
+                    reason: null,
+                  },
+                },
+                requestId: "restore-warning",
+                version: "0.7.1",
+                source: "web",
+                startedAtUtc: "2026-10-10T00:00:00Z",
+                finishedAtUtc: "2026-10-10T00:01:00Z",
+              },
               receipt: {
                 ...machine.update.receipt!,
                 state: "ok",
@@ -229,17 +332,20 @@ describe("consent", () => {
       />,
     );
     expect(screen.getByLabelText("Update progress").textContent).toContain(
-      "Updated. Some documents or the app did not reopen",
+      "Could not reopen cloud.",
+    );
+    expect(screen.getByLabelText("Update progress").textContent).toContain(
+      "Pe.Tools did not restart automatically.",
     );
   });
-  test("is refused while a blocker stands, with the blocking Revit's pid", () => {
+  test("is refused while a blocker stands, naming the Revit document", () => {
     body(MACHINE_SEEDS["blocked-plan"]);
     const blocker = screen.getByLabelText("blocker");
-    expect(blocker.textContent).toContain("pid 2501");
+    expect(blocker.textContent).not.toContain("2501");
     expect(blocker.textContent).toContain("project-a Tower.rvt");
     expect(
       screen.getByText(
-        "Revit is open. Update saves your work, restarts Revit and reopens your documents.",
+        "Resolve the Revit issue above before updating. Tools closes Revit and tries to reopen your documents.",
       ),
     ).toBeTruthy();
     const consent = screen.getByRole("button", { name: /^Update$/ });
@@ -253,7 +359,7 @@ describe("consent", () => {
   test("binds the plan id when nothing blocks", () => {
     body(MACHINE_SEEDS["waiting-plan"]);
     fireEvent.click(screen.getByRole("button", { name: "close 3 Revits and update" }));
-    expect(acknowledgeUpdate).toHaveBeenCalledWith("plan-20261008-1712-7f3a");
+    expect(acknowledgeUpdate).toHaveBeenCalledWith("plan-20261008-1712-7f3a", "web");
   });
 });
 
@@ -348,4 +454,69 @@ test("the folded Pea providers header surfaces the host's current lane state", a
   } finally {
     spy.mockRestore();
   }
+});
+
+test.each([
+  {
+    name: "failed MSI and failed recovery",
+    evidence: {
+      kind: "attempted",
+      installation: "failed",
+      revitStart: "failed",
+      reopening: { verdict: "failed", documents: ["Tower.rvt"] },
+      restart: "failed",
+      closure: [],
+      reason: null,
+    },
+    sentences: [
+      "The installer could not install the update.",
+      "Could not reopen Tower.rvt.",
+      "Pe.Tools did not restart automatically.",
+    ],
+  },
+  {
+    name: "Revit start failed but documents reopened and app became unready",
+    evidence: {
+      kind: "attempted",
+      installation: "succeeded",
+      revitStart: "failed",
+      reopening: { verdict: "succeeded" },
+      restart: "not-ready",
+      closure: [],
+      reason: null,
+    },
+    sentences: [
+      "Updated to 0.7.38.",
+      "One or more Revit sessions did not become ready.",
+      "Revit documents reopened.",
+      "Pe.Tools restarted but did not become ready.",
+    ],
+  },
+  {
+    name: "already current",
+    evidence: { kind: "up-to-date", closure: [], reason: null },
+    sentences: ["Pe.Tools is up to date."],
+  },
+  {
+    name: "Revit closure unconfirmed",
+    evidence: {
+      kind: "not-attempted",
+      closure: [{ session: "Revit 2026", verdict: "not-confirmed" }],
+      reason: null,
+    },
+    sentences: ["No installation was attempted.", "Could not confirm closure of Revit 2026."],
+  },
+] satisfies {
+  name: string;
+  evidence: import("@pe/agent-contracts").UpdateEvidence;
+  sentences: string[];
+}[])("update copy says only the evidence for $name", ({ evidence, sentences }) => {
+  render(
+    <UpdateResultLine
+      version="0.7.38"
+      outcome={{ status: "ok", evidence: { ...evidence, reason: null } }}
+    />,
+  );
+  for (const line of sentences) expect(screen.getByText(line)).toBeTruthy();
+  expect(screen.queryByText(/stayed open/i)).toBeNull();
 });

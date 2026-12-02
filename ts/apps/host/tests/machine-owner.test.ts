@@ -17,6 +17,8 @@ const update = {
   admittedPlanId: null,
   planLeg: unreadLeg(),
   receiptLeg: unreadLeg(),
+  lifecycle: { state: "idle" as const },
+  showUpdateResult: false,
   automatic: true,
 };
 
@@ -45,6 +47,8 @@ const counting = () => {
       setAutomatic: async () => update,
       automaticPending: () => false,
       timings: async () => null,
+      observe: () => () => {},
+      stopping: () => {},
     } as never,
   };
   return { reads, sources };

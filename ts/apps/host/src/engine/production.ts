@@ -4,12 +4,14 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { Effect, FileSystem, Option, Schema, Semaphore } from "effect";
 import { z } from "zod";
 import { resolveKey } from "@pe/host-contracts/shared-keys";
-import { homeKind, note, read, sha256Hex, stateKind, writeState } from "@pe/host-contracts/kinds";
+import { note, read, sha256Hex, stateKind, writeState } from "@pe/host-contracts/kinds";
 import { firmHome } from "@pe/host-contracts/product-paths";
-import { productPathNames } from "@pe/host-contracts/contracts";
+import { gatewayOverrideKind, normalizeGateway, readGatewaySettings } from "./gateway-settings.ts";
 import { T3_CONTEXT_SECRET_VARIABLE } from "@pe/runtime/context";
 import { hostOwnership, hostState } from "../host-ownership.ts";
 import { RunRegistry } from "../run-registry.ts";
+import { ChatBrowser } from "../chat-browser.ts";
+import { checkEngineBrowserPolicy } from "./browser-policy.ts";
 import { codexLaneArgs, laneKeyName, registerT3ProviderHomes } from "../t3-provider-homes.ts";
 import { openEngine } from "./engine.ts";
 import { laneRoute, type LaneRoute } from "./lanes.ts";
@@ -32,37 +34,6 @@ const providerSettings = Schema.Struct({
   projectSettingsOverrides: Schema.optionalKey(Schema.Record(Schema.String, Schema.JsonObject)),
 });
 
-function normalizeGateway(value: string) {
-  const url = URL.parse(value.trim());
-  if (
-    !url ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    (url.protocol !== "https:" &&
-      !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
-  )
-    return undefined;
-  return url.href.replace(/\/+$/, "");
-}
-const gatewayOverrideSchema = z.object({
-  gateway: z
-    .string()
-    .refine((value) => value === "" || value === "direct" || normalizeGateway(value) !== undefined),
-});
-const gatewayOverrideKind = stateKind({
-  schema: gatewayOverrideSchema,
-  place: () => "Inference gateway override",
-  segments: () => ["agent-inference.json"],
-});
-const firmGatewayKind = homeKind({
-  schema: z.object({
-    gateway: z.string().refine((value) => normalizeGateway(value) !== undefined),
-  }),
-  place: () => "Firm inference gateway",
-  segments: () => [productPathNames.homeSettingsDirectoryName, "agent-inference.json"],
-});
 export const defaultLaneKind = stateKind({
   schema: z.custom<LaneChoice>(Schema.is(LaneChoice)),
   place: () => "Default for new chats",
@@ -77,23 +48,7 @@ class InferencePolicyFailure extends Schema.TaggedError<InferencePolicyFailure>(
 const inferencePolicy = (machine: ReturnType<typeof hostState>) => ({
   gateway: () =>
     Effect.try({
-      try: () => {
-        const override = read(gatewayOverrideKind.in(machine));
-        const root = firmHome().root;
-        const firm = root ? read(firmGatewayKind.in({ root, tier: "firm", machine })) : undefined;
-        if (
-          (override.kind !== "ok" && override.kind !== "missing") ||
-          (firm && firm.kind !== "ok" && firm.kind !== "missing")
-        )
-          throw Error("The inference gateway settings could not be read.");
-        return {
-          override:
-            override.kind === "ok"
-              ? (normalizeGateway(override.value.gateway) ?? override.value.gateway)
-              : "",
-          firm: firm?.kind === "ok" ? normalizeGateway(firm.value.gateway)! : "",
-        };
-      },
+      try: () => readGatewaySettings(machine),
       catch: () => new InferencePolicyFailure({ operation: "read" }),
     }),
   setGateway: Effect.fn("InferencePolicy.setGateway")(function* (input: string) {
@@ -140,6 +95,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
 ) {
   const machine = hostState();
   const runs = yield* RunRegistry;
+  const browser = Option.getOrUndefined(yield* Effect.serviceOption(ChatBrowser));
   const fs = yield* FileSystem.FileSystem;
   const scope = yield* Effect.scope;
   const providerWrites = yield* Semaphore.make(1);
@@ -185,6 +141,8 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     });
   let personal = savedPersonal.kind === "ok" ? savedPersonal.value : {};
   const engine = yield* openEngine({
+    browserPolicy: "disable-browser",
+    browserSend: runs,
     baseDir,
     lanes: [],
     retiredLanes: descriptions,
@@ -196,6 +154,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         catch: () => new InferencePolicyFailure({ operation: "write" }),
       }),
     workspaceRoot: machine.agent,
+    closeBrowser: browser && ((thread) => Effect.tryPromise(() => browser.closeThread(thread))),
     env: {
       PATH: [process.env.PATH, nativeClaudeBin()].filter(Boolean).join(delimiter),
       [T3_CONTEXT_SECRET_VARIABLE]: exchangeSecret,
@@ -219,6 +178,10 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         })),
       ),
   });
+  const browserForcedOnByMachine = yield* checkEngineBrowserPolicy(
+    engine.settings,
+    engine.browserPolicyLocks,
+  );
   const readSettings = () =>
     engine.settings.getSettings().pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(providerSettings)),
@@ -551,6 +514,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     reconcile: () => providerWrites.withPermitsIfAvailable(1)(reconcileLanes()),
     providers: {
       ...providers,
+      browserForcedOnByMachine,
       lanes: engine.providers.lanes,
       forgetSend: engine.providers.forgetSend,
       diagnostics: engine.providers.diagnostics,

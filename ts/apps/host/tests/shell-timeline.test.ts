@@ -294,6 +294,7 @@ describe("the Pea lane", () => {
     items: [],
     children: [],
     background: [],
+    queued: [],
     runs: [
       run("done", "completed", "2026-11-28T10:00:00Z", "2026-11-28T10:00:30Z"),
       run("stopped", "cancelled", "2026-11-28T10:01:00Z", "2026-11-28T10:01:05Z"),

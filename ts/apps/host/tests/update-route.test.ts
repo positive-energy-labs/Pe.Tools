@@ -3,7 +3,7 @@ import { notices as storedNotices } from "@pe/host-contracts/kinds";
 import { stateMachine } from "../../../tests/isolated-home/storage.ts";
 import { dirname as storedParent } from "node:path";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context, Deferred, Effect, Layer } from "effect";
@@ -11,13 +11,15 @@ import { HttpRouter } from "effect/http";
 import { expect, test, vi } from "vite-plus/test";
 import type { Envelope, UpdatePlan, UpdateReceipt } from "@pe/host-contracts/pe-revit-contract";
 import type { ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
-import { sha256Hex } from "@pe/host-contracts/kinds";
 
 import {
   createUpdateReader,
   UpdateReader,
   type UpdateRunner,
   type UpdateFact,
+  UpdateLaunchFailure,
+  UPDATE_EVIDENCE_MS,
+  LATE_HANDOFF_WARNING_MS,
 } from "../src/update-reader.ts";
 import { HostLifecycle } from "../src/host-lifecycle.ts";
 import { updateRoutes } from "../src/update-route.ts";
@@ -114,15 +116,15 @@ async function fixture() {
     return envelope(confirmed, 4);
   });
   const facts: UpdateFact[] = [];
-  const make = (runner = run, serviceFile?: string) =>
+  const make = (runner = run, options: Partial<Parameters<typeof createUpdateReader>[0]> = {}) =>
     createUpdateReader({
       file: updateFixture(path),
       run: runner,
       installed: true,
       pid: 123,
       manifest: MANIFEST,
-      serviceFile,
       fact: (fact) => facts.push(fact),
+      ...options,
     });
   return {
     dir,
@@ -138,6 +140,520 @@ async function fixture() {
     close: () => rm(dir, { recursive: true, force: true }),
   };
 }
+
+test.each(["child-exit", "successor-no-receipt", "successor-no-installer-id"])(
+  "%s makes the dialog dismissible without settling the request",
+  async (scenario) => {
+    const f = await fixture();
+    let clock = Date.now();
+    const now = () => new Date(clock).toISOString();
+    const runner: UpdateRunner = async (args, detached) => {
+      if (args[1] === "apply" && scenario === "child-exit")
+        throw Error("SDK child exited without output");
+      return f.run(args, detached);
+    };
+    try {
+      const first = f.make(runner, { now });
+      await first.refresh();
+      await first.apply(plan.planId);
+      if (scenario === "successor-no-receipt") {
+        const stored = JSON.parse(await readFile(f.path, "utf8"));
+        await writeFile(f.path, JSON.stringify({ ...stored, receipt: null }));
+        f.confirm(null);
+      }
+      const reader = scenario === "child-exit" ? first : f.make(runner, { now });
+      await reader.refresh(false);
+      clock += UPDATE_EVIDENCE_MS - 1;
+      expect(reader.current().lifecycle.state).toBe(
+        scenario === "child-exit" ? "preparing" : "host-starting",
+      );
+      clock++;
+      expect(reader.current()).toMatchObject({
+        lifecycle: { dialog: "dismissible" },
+        showUpdateResult: false,
+      });
+      await reader.respond(first.current().requestId!, "dismiss");
+      expect(reader.current().lifecycle).toMatchObject({ dialog: "dismissed" });
+      f.confirm(receipt(first.current().requestId!, "ok"));
+      expect((await reader.refresh(false)).lifecycle).toMatchObject({
+        state: "result",
+        requestId: first.current().requestId,
+      });
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test.each(["handoff", "abandon"])(
+  "an overdue request supports %s with the same shared identity",
+  async (action) => {
+    const f = await fixture();
+    let clock = Date.now();
+    let nextPlan = plan.planId;
+    const handoff = vi.fn();
+    const firstWindow = vi.fn();
+    const secondWindow = vi.fn();
+    const reader = f.make(
+      async (args) => {
+        if (args[1] === "check")
+          return envelope({
+            ...plan,
+            planId: nextPlan,
+            observedAtUtc: new Date(++clock).toISOString(),
+          });
+        if (args[1] === "apply") throw Error("SDK child exited without output");
+        return f.run(args);
+      },
+      { now: () => new Date(clock).toISOString(), handoff },
+    );
+    reader.observe(firstWindow);
+    reader.observe(secondWindow);
+    try {
+      await reader.refresh();
+      const first = await reader.apply(nextPlan, "web");
+      const requestId = first.requestId!;
+      clock += UPDATE_EVIDENCE_MS;
+      await expect(reader.apply(crypto.randomUUID())).rejects.toThrow("still being checked");
+      await reader.respond(requestId, "dismiss");
+      expect(reader.handoffPending()).toBe(false);
+      expect(reader.current().lifecycle).toMatchObject({ dialog: "dismissed" });
+      if (action === "handoff") {
+        f.confirm(receipt(requestId));
+        const recovered = await reader.refresh(false);
+        expect(recovered.lifecycle).toMatchObject({
+          state: "handing-off",
+        });
+        expect(firstWindow).toHaveBeenLastCalledWith(recovered);
+        expect(secondWindow).toHaveBeenLastCalledWith(recovered);
+        expect(handoff).toHaveBeenCalledWith(requestId, LATE_HANDOFF_WARNING_MS);
+        expect(reader.handoffPending()).toBe(true);
+      } else {
+        await reader.respond(requestId, "abandon");
+        expect(reader.current().lifecycle.state).toBe("idle");
+        expect(f.make().resumeHandoff()).toBeNull();
+        expect((await f.make().refresh(false)).pausedVersion).toBe("0.8.0");
+        nextPlan = crypto.randomUUID();
+        await reader.refresh();
+        await expect(reader.apply(nextPlan, "automatic")).rejects.toThrow(
+          "paused for this version",
+        );
+        const next = await reader.apply(nextPlan, "web");
+        expect(next.requestId).not.toBe(requestId);
+        expect(next.pausedVersion).toBe("0.8.0");
+        await reader.resumeAutomatic("0.8.0");
+        expect(reader.current().pausedVersion).toBeNull();
+        await expect(reader.respond(requestId, "abandon")).rejects.toThrow("The update changed");
+        expect(handoff).not.toHaveBeenCalled();
+      }
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test("a failed MSI does not stop recovery of later restoration evidence", async () => {
+  const f = await fixture();
+  try {
+    const admitted = await f.reader.apply(plan.planId);
+    const initial = admitted.receipt!;
+    const leg = initial.legs[0]!;
+    f.confirm({
+      ...initial,
+      state: "failed",
+      legs: [...initial.legs, { ...leg, name: "install", status: "failed", exitCode: 1603 }],
+    });
+    const successor = f.make();
+    expect((await successor.refresh(false)).lifecycle).toMatchObject({
+      state: "host-starting",
+      outcome: {
+        status: "pending",
+        evidence: { installation: "failed", restart: "not-confirmed" },
+      },
+    });
+    f.confirm({
+      ...initial,
+      state: "failed",
+      legs: [
+        ...initial.legs,
+        { ...leg, name: "install", status: "failed", exitCode: 1603 },
+        { ...leg, name: "reopen:C:/saved.rvt", status: "failed" },
+        { ...leg, name: "successor", status: "failed" },
+      ],
+    });
+    expect((await successor.refresh(false)).lifecycle).toMatchObject({
+      state: "result",
+      outcome: {
+        status: "failed",
+        evidence: {
+          installation: "failed",
+          reopening: { verdict: "failed", documents: ["saved.rvt"] },
+          restart: "failed",
+        },
+      },
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+test("a later apply handoff beats an earlier journal download, and a refusal settles", async () => {
+  const f = await fixture();
+  const started = Promise.withResolvers<string>();
+  const reply = Promise.withResolvers<Envelope<unknown>>();
+  const handoff = vi.fn();
+  const reader = f.make(
+    async (args) => {
+      if (args[1] === "apply") {
+        started.resolve(args[args.indexOf("--request-id") + 1]!);
+        return reply.promise;
+      }
+      return f.run(args);
+    },
+    { handoff },
+  );
+  try {
+    const waiting = reader.apply(plan.planId);
+    const id = await started.promise;
+    const running = receipt(id);
+    const leg = running.legs[0]!;
+    const download = { ...running, legs: [{ ...leg, name: "download" }] };
+    f.confirm(download);
+    expect((await reader.refresh(false)).lifecycle.state).toBe("preparing");
+    reply.resolve(envelope(running, 4));
+    expect((await waiting).lifecycle.state).toBe("handing-off");
+    expect(handoff).toHaveBeenCalledExactlyOnceWith(id, 0);
+    f.confirm(download);
+    expect((await reader.refresh(false)).receipt?.legs.at(-1)?.name).toBe("handoff");
+    f.confirm({
+      ...running,
+      state: "failed",
+      legs: [
+        ...running.legs,
+        {
+          ...leg,
+          name: "install",
+          status: "refused",
+          detail: "Processes still running after 120 seconds",
+        },
+      ],
+    });
+    expect(await reader.refresh(false)).toMatchObject({
+      showUpdateResult: true,
+      lifecycle: {
+        state: "result",
+        outcome: {
+          status: "refused",
+          evidence: {
+            kind: "not-attempted",
+            reason: "The installer declined to start the update.",
+          },
+        },
+      },
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+test("a journal handoff is read while the apply reply is still outstanding", async () => {
+  const f = await fixture();
+  const started = Promise.withResolvers<string>();
+  const reply = Promise.withResolvers<Envelope<unknown>>();
+  const handoff = vi.fn();
+  const reader = f.make(
+    async (args) => {
+      if (args[1] === "apply") {
+        started.resolve(args[args.indexOf("--request-id") + 1]!);
+        return reply.promise;
+      }
+      return f.run(args);
+    },
+    { handoff },
+  );
+  try {
+    const waiting = reader.apply(plan.planId);
+    const id = await started.promise;
+    f.confirm(receipt(id));
+    expect((await reader.refresh(false)).lifecycle.state).toBe("handing-off");
+    expect(handoff).toHaveBeenCalledOnce();
+    reply.resolve(envelope(receipt(id), 4));
+    expect((await waiting).requestId).toBe(id);
+  } finally {
+    await f.close();
+  }
+});
+
+test("an outstanding HTTP apply answers with its own abandoned id and its late result is shown once", async () => {
+  const f = await fixture();
+  const started = Promise.withResolvers<string>();
+  const reply = Promise.withResolvers<Envelope<unknown>>();
+  let clock = Date.now();
+  let checked = plan;
+  let late: UpdateReceipt | null = null;
+  const reader = f.make(
+    async (args) => {
+      if (args[1] === "check")
+        return envelope({ ...checked, observedAtUtc: new Date(++clock).toISOString() });
+      if (args[0] === "op") {
+        if (late && args[2] === late.requestId) return recovered(late);
+        throw Error("No evidence yet");
+      }
+      const id = args[args.indexOf("--request-id") + 1]!;
+      if (args[2] === plan.planId) {
+        started.resolve(id);
+        return reply.promise;
+      }
+      return envelope({ ...receipt(id, "ok"), planId: checked.planId });
+    },
+    { now: () => new Date(clock).toISOString() },
+  );
+  const web = HttpRouter.toWebHandler(
+    updateRoutes.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Layer.succeed(UpdateReader, reader),
+          Layer.succeed(HostLifecycle, await hostLifecycle()),
+        ),
+      ),
+    ),
+    { disableLogger: true },
+  );
+  const post = (body: object) =>
+    web.handler(
+      new Request("http://host/host/update", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      Context.empty() as never,
+    );
+  try {
+    await reader.refresh();
+    const original = post({ planId: plan.planId, surface: "web" });
+    const id = await started.promise;
+    clock += 15 * 60_000;
+    expect((await post({ requestId: id, action: "abandon" })).ok).toBe(true);
+    checked = { ...plan, planId: crypto.randomUUID(), latest: "0.9.0" };
+    await reader.refresh();
+    const replacement = await reader.apply(checked.planId, "automatic");
+    expect(replacement.requestId).not.toBe(id);
+    expect(await (await original).json()).toMatchObject({
+      accepted: false,
+      status: "abandoned",
+      requestId: id,
+      planId: plan.planId,
+    });
+    reply.resolve(envelope(receipt(id), 4));
+    late = receipt(id, "ok");
+    const result = (await reader.refresh(false)).previousResults?.[0];
+    expect(result).toMatchObject({ result: { requestId: id }, abandoned: true });
+    await reader.respond(id, "shown");
+    const restarted = f.make(f.run, { now: () => new Date(clock).toISOString() });
+    expect((await restarted.refresh(false)).previousResults?.[0]).toMatchObject({
+      abandoned: true,
+      result: { requestId: id },
+    });
+    clock += 120_000;
+    expect(reader.current().previousResults).toEqual([]);
+    expect(
+      (await f.make(f.run, { now: () => new Date(clock).toISOString() }).refresh(false))
+        .previousResults,
+    ).toEqual([]);
+  } finally {
+    await web.dispose();
+    await f.close();
+  }
+});
+
+test.each(["failed", "running"])(
+  "a late banner waits for a window after a %s SDK reply with a successor step",
+  async (state) => {
+    const f = await fixture();
+    const journalAt = Date.parse("2026-10-09T00:00:01Z");
+    let clock = journalAt + 121_000;
+    try {
+      const first = await f.reader.apply(plan.planId);
+      const running = first.receipt!;
+      const leg = running.legs[0]!;
+      f.confirm({
+        ...running,
+        state,
+        legs: [
+          ...running.legs,
+          {
+            ...leg,
+            name: "install",
+            status: state === "failed" ? "failed" : "ok",
+            exitCode: state === "failed" ? 1603 : 0,
+          },
+          { ...leg, name: "relaunch", status: "failed" },
+          { ...leg, name: "relaunch", status: "ok" },
+          { ...leg, name: "reopen:C:/saved.rvt", status: "ok" },
+          { ...leg, name: "successor", status: "ok" },
+        ],
+      });
+      const successor = f.make(f.run, { now: () => new Date(clock).toISOString() });
+      const result = await successor.refresh(false);
+      expect(result).toMatchObject({
+        showUpdateResult: true,
+        lifecycle: {
+          state: "result",
+          outcome: {
+            status: state === "failed" ? "failed" : "ok",
+            evidence: {
+              installation: state === "failed" ? "failed" : "succeeded",
+              revitStart: "failed",
+              reopening: { verdict: "succeeded" },
+              restart: "succeeded",
+            },
+          },
+        },
+      });
+      clock += 120_000;
+      expect(successor.current().showUpdateResult).toBe(true);
+      await successor.respond(first.requestId!, "shown");
+      clock += 119_999;
+      expect(successor.current().showUpdateResult).toBe(true);
+      clock++;
+      expect(successor.current().showUpdateResult).toBe(false);
+      const restarted = f.make(f.run, { now: () => new Date(clock).toISOString() });
+      expect((await restarted.refresh(false)).showUpdateResult).toBe(false);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test("installer success retains both document reopen and app restart failures", async () => {
+  const f = await fixture();
+  const cloudSource = "cld://project/model";
+  const observed: UpdatePlan["revits"][number] = {
+    pid: 11,
+    year: 2025,
+    processStartUtc: null,
+    answering: true,
+    blockers: [],
+    custody: "observed",
+    documents: [
+      {
+        openId: "cloud-model",
+        title: "Cloud Tower",
+        path: null,
+        isModified: false,
+        persistence: "cloud",
+        central: null,
+        reopenSource: cloudSource,
+      },
+    ],
+    idle: true,
+    modal: null,
+    queue: null,
+    sessionId: null,
+    unknown: false,
+  };
+  const reader = f.make((args, detached) =>
+    args[1] === "check"
+      ? Promise.resolve(envelope({ ...plan, revits: [observed] }))
+      : f.run(args, detached),
+  );
+  try {
+    await reader.refresh();
+    const first = await reader.apply(plan.planId);
+    const complete = {
+      ...receipt(first.requestId!, "ok"),
+      outcome: { installation: "ok", restoration: "incomplete", successor: "failed" },
+      reopen: ["C:\\Models\\Tower.rvt", cloudSource],
+      legs: ["C:\\Models\\Tower.rvt", cloudSource].map((source) => ({
+        ...receipt(first.requestId!, "ok").legs[0]!,
+        name: `reopen:${source}`,
+        status: "failed",
+      })),
+    };
+    const done = complete.legs[0]!;
+    complete.legs.push(
+      { ...done, name: "install", status: "ok" },
+      { ...done, name: "successor", status: "failed" },
+    );
+    f.confirm(complete);
+    expect((await f.make().refresh(false)).lifecycle).toMatchObject({
+      state: "result",
+      outcome: {
+        status: "ok",
+        evidence: {
+          installation: "succeeded",
+          reopening: { verdict: "failed", documents: ["Tower.rvt", "Cloud Tower"] },
+          restart: "failed",
+        },
+      },
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+test("an unreadable status file stays in place and disables installation", async () => {
+  const f = await fixture();
+  try {
+    await mkdir(f.path);
+    expect((await f.reader.refresh()).lifecycle).toMatchObject({ state: "unavailable" });
+    await expect(f.reader.apply(plan.planId)).rejects.toThrow("The file was kept.");
+    expect(f.calls.some(({ args }) => args[1] === "apply")).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a partial Revit closure identifies the sessions in the admitted plan", async () => {
+  const f = await fixture();
+  const first = { pid: 11, year: 2025 };
+  const second = { pid: 12, year: 2026 };
+  const sessions = [first, second].map((session) => ({
+    ...session,
+    processStartUtc: null,
+    answering: true,
+    blockers: [],
+    custody: "observed",
+    documents: [],
+    idle: true,
+    modal: null,
+    queue: null,
+    sessionId: null,
+    unknown: false,
+  }));
+  const leg = receipt("id").legs[0]!;
+  const reader = f.make(async (args) => {
+    if (args[1] === "check") return envelope({ ...plan, revits: sessions });
+    const requestId = args[args.indexOf("--request-id") + 1]!;
+    return envelope(
+      {
+        ...receipt(requestId, "failed"),
+        legs: [
+          { ...leg, name: "stop:11", status: "ok" },
+          { ...leg, name: "stop:12", status: "failed" },
+        ],
+      },
+      1,
+    );
+  });
+  try {
+    await reader.refresh();
+    expect((await reader.apply(plan.planId, "web")).lifecycle).toMatchObject({
+      state: "result",
+      outcome: {
+        status: "failed",
+        evidence: {
+          closure: [
+            { session: "Revit 2025", verdict: "succeeded" },
+            { session: "Revit 2026", verdict: "not-confirmed" },
+          ],
+        },
+      },
+    });
+  } finally {
+    await f.close();
+  }
+});
 
 /** The lifecycle service the update routes need; one island for every test in this file. */
 const hostLifecycle = () =>
@@ -184,10 +700,11 @@ test("GET carries the full validated plan, POST returns persisted request and re
     expect(body.plan.effects.reopen).toEqual(["C:/saved.rvt"]);
     expect((await post({})).status).toBe(400);
     expect((await post({ planId: "not-a-uuid" })).status).toBe(400);
-    const admitted = await post({ planId: plan.planId });
+    const admitted = await post({ planId: plan.planId, surface: "tray" });
     expect(admitted.status).toBe(202);
     const evidence = await admitted.json();
     const saved = JSON.parse(await readFile(f.path, "utf8"));
+    expect(saved.source).toBe("tray");
     expect(evidence).toMatchObject({
       accepted: true,
       planId: plan.planId,
@@ -219,6 +736,43 @@ test("GET carries the full validated plan, POST returns persisted request and re
     expect(refusal.status).toBe(409);
     expect(await refusal.json()).toMatchObject({ accepted: false, requestId: saved.requestId });
   } finally {
+    await web.dispose();
+    await f.close();
+  }
+});
+
+test("Recheck publishes a fresh plan without waiting for the Machine census", async () => {
+  const f = await fixture();
+  const refreshedPlan = { ...plan, planId: crypto.randomUUID() };
+  const run = vi
+    .fn<UpdateRunner>()
+    .mockResolvedValueOnce(envelope(plan))
+    .mockResolvedValueOnce(envelope(refreshedPlan));
+  const reader = f.make(run);
+  const updated = vi.fn();
+  const unsubscribe = reader.observe(updated);
+  const web = HttpRouter.toWebHandler(
+    updateRoutes.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Layer.succeed(UpdateReader, reader),
+          Layer.succeed(HostLifecycle, await hostLifecycle()),
+        ),
+      ),
+    ),
+    { disableLogger: true },
+  );
+  try {
+    await reader.refresh();
+    updated.mockClear();
+    const response = await web.handler(
+      new Request("http://host/host/update?recheck=1"),
+      Context.empty() as never,
+    );
+    expect((await response.json()).plan.planId).toBe(refreshedPlan.planId);
+    expect(updated).toHaveBeenCalledWith(expect.objectContaining({ plan: refreshedPlan }));
+  } finally {
+    unsubscribe();
     await web.dispose();
     await f.close();
   }
@@ -258,6 +812,7 @@ test("successor keeps last confirmed handoff through disconnect and confirms com
     f.confirm(null);
     const successor = f.make();
     const disconnected = await successor.refresh();
+    expect(disconnected.lifecycle).toMatchObject({ state: "host-starting", version: "0.8.0" });
     expect(disconnected.requestId).toBe(admitted.requestId);
     expect(disconnected.receipt).toEqual(original);
     expect(disconnected.receipt?.state).toBe("running");
@@ -265,6 +820,12 @@ test("successor keeps last confirmed handoff through disconnect and confirms com
     expect(disconnected.receiptLeg.error).toContain("successor not answering");
     f.confirm(receipt(admitted.requestId!, "ok"));
     const confirmed = await successor.refresh();
+    expect(confirmed.lifecycle).toMatchObject({
+      state: "result",
+      outcome: { status: "ok", evidence: { kind: "up-to-date" } },
+      requestId: admitted.requestId,
+      version: "0.8.0",
+    });
     expect(confirmed.receipt?.state).toBe("ok");
     expect(confirmed.receipt?.legs.at(-1)?.name).toBe("done");
     await successor.refresh();
@@ -302,7 +863,7 @@ test("timings and successor observations can arrive after an old-format receipt 
     const serviceFile = join(f.dir, "host.json");
     const terminal = { ...receipt(id, "ok"), receiptPath };
     f.confirm(terminal);
-    const reader = f.make(f.run, serviceFile);
+    const reader = f.make(f.run, { serviceFile });
     expect((await reader.refresh()).receipt).toEqual(terminal);
     expect(await reader.timings()).toBeNull();
 
@@ -365,9 +926,12 @@ test("timings and successor observations can arrive after an old-format receipt 
     ]);
     expect(reader.current().receipt).toEqual(terminal);
     const lifecycle = await hostLifecycle();
-    const cold = f.make(async () => {
-      throw Error("the feed is unavailable");
-    }, serviceFile);
+    const cold = f.make(
+      async () => {
+        throw Error("the feed is unavailable");
+      },
+      { serviceFile },
+    );
     const web = HttpRouter.toWebHandler(
       updateRoutes.pipe(
         Layer.provideMerge(
@@ -396,6 +960,247 @@ test("timings and successor observations can arrive after an old-format receipt 
   }
 });
 
+test("admission publishes before the SDK runs, and a successor does not repeat handoff", async () => {
+  const f = await fixture();
+  const exited = vi.fn();
+  const phases: string[] = [];
+  let finishPreparation!: () => void;
+  const preparing = new Promise<void>((resolve) => {
+    finishPreparation = resolve;
+  });
+  const reader = createUpdateReader({
+    file: updateFixture(f.path),
+    run: async (args, detached) => {
+      if (args[1] === "apply") {
+        expect(phases).toEqual(["preparing"]);
+        expect(reader.current().lifecycle).toMatchObject({
+          state: "preparing",
+          source: "pwa",
+          version: "0.8.0",
+          startedAtUtc: expect.any(String),
+        });
+        await preparing;
+      }
+      return f.run(args, detached);
+    },
+    installed: true,
+    pid: 123,
+    manifest: MANIFEST,
+    handoff: exited,
+  });
+  const stop = reader.observe(({ lifecycle }) => phases.push(lifecycle.state));
+  try {
+    await reader.refresh();
+    phases.length = 0;
+    const applying = reader.apply(plan.planId, "pwa");
+    await expect(reader.apply("d8125ca6-8a92-4668-a43c-6176d8849f5c", "tray")).rejects.toThrow(
+      "Another update is already in progress.",
+    );
+    finishPreparation();
+    await applying;
+    reader.stopping();
+    expect(phases).toEqual(["preparing", "handing-off", "host-stopping"]);
+    expect(exited).toHaveBeenCalledOnce();
+    const successor = createUpdateReader({
+      file: updateFixture(f.path),
+      run: f.run,
+      installed: true,
+      pid: 124,
+      manifest: MANIFEST,
+      handoff: exited,
+    });
+    expect((await successor.refresh(false)).lifecycle).toMatchObject({
+      state: "host-starting",
+      source: "pwa",
+      version: "0.8.0",
+    });
+    expect(exited).toHaveBeenCalledOnce();
+    const requestId = reader.current().requestId!;
+    f.confirm(receipt(requestId, "abandoned"));
+    expect((await successor.refresh(false)).lifecycle).toMatchObject({
+      state: "result",
+      outcome: { status: "failed", evidence: { installation: "not-confirmed" } },
+      requestId,
+    });
+  } finally {
+    finishPreparation();
+    stop();
+    await f.close();
+  }
+});
+
+test("a confirmed failure to launch the updater is durable without a fabricated SDK receipt", async () => {
+  const f = await fixture();
+  try {
+    const reader = f.make(async (args, detached) => {
+      if (args[1] === "apply") throw new UpdateLaunchFailure("Tools could not start the updater.");
+      return f.run(args, detached);
+    });
+    await reader.refresh();
+    const web = HttpRouter.toWebHandler(
+      updateRoutes.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(UpdateReader, reader),
+            Layer.succeed(HostLifecycle, await hostLifecycle()),
+          ),
+        ),
+      ),
+      { disableLogger: true },
+    );
+    const post = (body: object) =>
+      web.handler(
+        new Request("http://host/host/update", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        Context.empty() as never,
+      );
+    try {
+      for (const action of ["dismiss", "abandon"]) {
+        const premature = await post({ action, requestId: crypto.randomUUID() });
+        expect(premature.status).toBe(409);
+        expect(await premature.json()).toEqual({
+          error: "The update changed. Check its current status in Settings.",
+        });
+      }
+      const failed = await post({ planId: plan.planId, surface: "web" });
+      expect(failed.status).toBe(409);
+      expect(await failed.json()).toMatchObject({
+        accepted: false,
+        status: "failed",
+        error: "Tools could not start the updater.",
+      });
+    } finally {
+      await web.dispose();
+    }
+    const { lifecycle } = await reader.apply(plan.planId, "web");
+    expect(lifecycle).toMatchObject({
+      state: "result",
+      outcome: { status: "failed", evidence: { reason: "Tools could not start the updater." } },
+    });
+    expect((await f.make().refresh(false)).lifecycle).toEqual(lifecycle);
+    expect(f.calls.some(({ args }) => args[0] === "op")).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+test.each(["failed", "refused"] as const)(
+  "the installer %s before MSI runs and settles in HTTP and after restart",
+  async (status) => {
+    const f = await fixture();
+    const run: UpdateRunner = async (args) => {
+      if (args[1] === "check") return envelope(plan);
+      const current = receipt(args[args.indexOf("--request-id") + 1]!);
+      const base = current.legs[0]!;
+      return envelope({
+        ...current,
+        state: "failed",
+        legs: [
+          ...current.legs,
+          ...(status === "failed" ? [{ ...base, name: "install", status: "started" }] : []),
+          { ...base, name: "install", status, exitCode: null },
+        ],
+      });
+    };
+    const reader = f.make(run);
+    const web = HttpRouter.toWebHandler(
+      updateRoutes.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(UpdateReader, reader),
+            Layer.succeed(HostLifecycle, await hostLifecycle()),
+          ),
+        ),
+      ),
+      { disableLogger: true },
+    );
+    try {
+      await reader.refresh();
+      const reply = await web.handler(
+        new Request("http://host/host/update", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ planId: plan.planId, surface: "web" }),
+        }),
+        Context.empty() as never,
+      );
+      expect(reply.status).toBe(409);
+      const reason =
+        status === "failed"
+          ? "The installer could not start."
+          : "The installer declined to start the update.";
+      expect(await reply.json()).toMatchObject({ accepted: false, status, error: reason });
+      expect((await f.make().refresh(false)).lifecycle).toMatchObject({
+        state: "result",
+        outcome: { status, evidence: { reason } },
+      });
+    } finally {
+      await web.dispose();
+      await f.close();
+    }
+  },
+);
+
+test("the restarted host settles a preparation failure recorded before the terminal reply", async () => {
+  const f = await fixture();
+  const disconnected: UpdateRunner = async () => {
+    throw Error("Updater exited before its terminal reply");
+  };
+  try {
+    const initial = await f.make(disconnected).apply(plan.planId);
+    expect(initial.lifecycle.state).toBe("preparing");
+    const running = receipt(initial.requestId!);
+    f.confirm({
+      ...running,
+      stub: null,
+      legs: [{ ...running.legs[0]!, name: "failure", status: "failed" }],
+    });
+    const reader = f.make();
+    const restarted = await reader.refresh(false);
+    const reason = "Pe.Tools could not prepare the update.";
+    expect(restarted.lifecycle).toMatchObject({
+      state: "result",
+      outcome: { status: "failed", evidence: { reason } },
+    });
+    expect(restarted.showUpdateResult).toBe(true);
+    const web = HttpRouter.toWebHandler(
+      updateRoutes.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(UpdateReader, reader),
+            Layer.succeed(HostLifecycle, await hostLifecycle()),
+          ),
+        ),
+      ),
+      { disableLogger: true },
+    );
+    try {
+      const reply = await web.handler(
+        new Request("http://host/host/update", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ planId: plan.planId }),
+        }),
+        Context.empty() as never,
+      );
+      expect(reply.status).toBe(409);
+      expect(await reply.json()).toMatchObject({
+        accepted: false,
+        status: "failed",
+        requestId: initial.requestId,
+        error: reason,
+      });
+    } finally {
+      await web.dispose();
+    }
+  } finally {
+    await f.close();
+  }
+});
+
 test("a disconnected admission stays pending across restart and blocks a second plan's apply", async () => {
   const f = await fixture();
   try {
@@ -413,7 +1218,7 @@ test("a disconnected admission stays pending across restart and blocks a second 
     expect(reading.requestId).toBe(first.requestId);
     expect(reading.admittedPlanId).toBe(plan.planId);
     await expect(successor.apply("d8125ca6-8a92-4668-a43c-6176d8849f5c")).rejects.toThrow(
-      "no confirmed terminal receipt",
+      "still being checked",
     );
     await successor.apply(plan.planId);
     expect(f.calls).toEqual([]);
@@ -438,25 +1243,22 @@ test("wrong request or plan cannot overwrite a confirmed receipt; a corrupt admi
       args[0] === "op" ? recovered(receipt("different-request")) : envelope(plan),
     );
     expect((await wrongRequest.refresh()).receiptLeg.error).toContain("different update request");
-    // ADR 0039: the admission is machine state. One that does not decode is discarded with one
-    // notice. The replay guard: the reader no longer knows whether the plan was applied, so a
+    // The replay guard: rejected bytes cannot establish whether the plan was applied, so a
     // re-sent apply of it is refused with the reason and never reaches the installer. The record
     // of the discard rides the file itself, so the next start refuses too.
-    await writeFile(f.path, "{}");
+    const oldSchema = JSON.parse(await readFile(f.path, "utf8"));
+    delete oldSchema.bannerShownAtUtc;
+    await writeFile(f.path, JSON.stringify(oldSchema));
     for (const start of ["the start that discards", "the next start"])
       await expect(f.make().apply(plan.planId), start).rejects.toThrow(
         /was discarded, so whether this plan was already applied is unknown\. It is not applied again/,
       );
-    expect(JSON.parse(await readFile(f.path, "utf8"))).toEqual({
+    expect(JSON.parse(await readFile(f.path, "utf8"))).toMatchObject({
       discardedAtUtc: expect.any(String),
     });
-    expect(
-      storedNotices(stateMachine(f.path)).filter((notice) => notice.path === f.path),
-    ).toMatchObject([{ class: "discard", place: "Update status", sha256: sha256Hex("{}") }]);
-    // Nothing is lost: the discarded bytes rest in the blob store under the hash the notice names.
-    expect(
-      await readFile(join(stateMachine(f.path).blobs, "sha256", sha256Hex("{}")), "utf8"),
-    ).toBe("{}");
+    expect(storedNotices(stateMachine(f.path)).filter((notice) => notice.path === f.path)).toEqual(
+      [],
+    );
     expect(f.calls.filter(({ args }) => args[1] === "apply")).toHaveLength(1);
     // A plan this host checks after the discard is a new decision: it is admitted, and its record
     // carries the discard forward.
@@ -551,7 +1353,8 @@ test("automatic admission excludes new Pea work through download and handoff, te
       if (args[1] === "apply") await gate;
       return f.run(args, detached);
     });
-    const applying = reader.apply(plan.planId, true);
+    await reader.refresh();
+    const applying = reader.apply(plan.planId, "automatic");
     expect(reader.automaticPending()).toBe(true);
     release();
     const admitted = await applying;
@@ -638,12 +1441,9 @@ test("an admission that does not decode is discarded on the request that meets i
     expect(admitted.status, said).toBe(409);
     expect(said).toContain("was discarded, so whether this plan was already applied is unknown");
     expect(f.calls.filter(({ args }) => args[1] === "apply")).toHaveLength(0);
-    expect(
-      storedNotices(stateMachine(f.path)).filter((notice) => notice.path === f.path),
-    ).toMatchObject([{ class: "discard", place: "Update status", sha256: sha256Hex(corrupt) }]);
-    expect(
-      await readFile(join(stateMachine(f.path).blobs, "sha256", sha256Hex(corrupt)), "utf8"),
-    ).toBe(corrupt);
+    expect(storedNotices(stateMachine(f.path)).filter((notice) => notice.path === f.path)).toEqual(
+      [],
+    );
   } finally {
     await web.dispose();
     await f.close();

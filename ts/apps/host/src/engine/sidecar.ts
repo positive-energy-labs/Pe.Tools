@@ -9,6 +9,7 @@ import { Effect, Schema } from "effect";
 import { t3Payload } from "@pe/host-contracts/product-paths";
 import { hostOwnership } from "../host-ownership.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
+import { stageDisabledEngineBrowser } from "./browser-policy.ts";
 
 const t3Version = basename(t3Payload.source!);
 const loopback = "127.0.0.1";
@@ -18,7 +19,7 @@ const decodeBearer = Schema.decodeUnknownEffect(
 );
 
 class SidecarFailure extends Schema.TaggedError<SidecarFailure>()("SidecarFailure", {
-  operation: Schema.Literals(["launch", "ready", "authenticate", "stop"]),
+  operation: Schema.Literals(["policy", "launch", "ready", "authenticate", "stop"]),
   cause: Schema.Unknown,
 }) {}
 
@@ -169,7 +170,13 @@ async function ready(origin: string, process: SidecarProcess, signal: AbortSigna
 }
 
 export const startSidecar = Effect.fn("T3Sidecar.start")(
-  function* (baseDir: string, extraEnv: NodeJS.ProcessEnv = {}) {
+  function* (baseDir: string, extraEnv: NodeJS.ProcessEnv = {}, policy?: "disable-browser") {
+    if (policy === "disable-browser")
+      yield* Effect.tryPromise({
+        try: () => stageDisabledEngineBrowser(baseDir),
+        catch: () =>
+          new SidecarFailure({ operation: "policy", cause: "Could not stage browser policy." }),
+      });
     const port = yield* Effect.tryPromise({
       try: freePort,
       catch: (cause) => new SidecarFailure({ operation: "launch", cause }),

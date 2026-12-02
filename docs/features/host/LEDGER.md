@@ -5,6 +5,8 @@ control plane (`/open`, `/machine`, the tray, update, share), and `/settings`. D
 design-system ledger, not restated here.
 
 ## Decided
+- 2026-12-01, connected surfaces block from the same persisted update request on the Machine stream. Hidden tabs reacquire it on show. Disconnected windows say the update may still be running and keep checking. After 15 minutes, beyond the nine-minute normal update observed in the field, they name the Pe.Tools Tray Start menu entry that can find the new address. An elapsed host deadline makes the shared dialog dismissible and leaves the request unresolved.
+- 2026-12-01, after a failed MSI the host keeps reading the request until the successor step confirms Revit restoration is over, then shows each recorded outcome.
 
 - 2026-12-01, diagnostics collects named logs, update and installer records, browser receipts and logs, configuration shapes, and screenshots. Browser profiles, transcript databases, process inventories, and arbitrary state files cannot enter through a directory copy. The installed host records the resolved firm and engine paths for offline exports. Known credentials are matched in memory before log truncation, and the finished ZIP is audited before publication. APS tokens use current-user DPAPI. Unknown credentials in log text and short values outside sensitive fields remain best-effort. Screenshots can show information visible on screen.
 
@@ -301,6 +303,13 @@ Rebuilt 2026-10-22 against `a553a15a`; C# declarations and generated metadata ow
 - 2026-11-17, a Workflow command core beside the journal (`ts/apps/host/src/commands/`, code at git `73d17472`); rejected by the owner after the spike, because the journal already owns admission, claims, receipts and settlement, and the Workflow column gave a false answer on case 3f-post ([ADR 0050](../../adr/0050-workflow-owns-durable-commands.md)).
 
 ## Owed
+- 2026-12-01, prove an upgrade between two installed builds with Machine update state watched from a browser tab, installed app window, tray and Revit pane. Race requests, hold the old address permanently, deliver a result after the dialog bound, exercise real installer failure and cancellation, preserve Revit documents with unsaved edits, and check keyboard and screen-reader behavior in the real shells.
+- 2026-12-01, determine whether the per-user MSI ever shows a Windows consent prompt.
+- 2026-12-01, SDK needs an installed-product lease held for the worker and MSI lifetime. Pe.Revit.Sdk `source/Pe.Revit.Cli/UpdateCommand.cs:275` admits by request ID. Until the lease exists, a format change that discards a record while an installer runs leaves a second admission possible. Explicit abandonment also ends host tracking while that installer may still be running.
+- 2026-12-01, owner decision pending on starting the successor as soon as the MSI commits, before Revit restoration, and exposing the SDK request journal as the progress source. Pe.Revit.Sdk `source/Pe.Revit.Cli/UpdateCommand.cs:469` and `:491`.
+- 2026-12-01, when moving update state to the fenced store, keep the request-id match inside atomic TrayState.Save, refuse unavailable reads, and require a fresh checked plan when missing can mean rejected bytes. The update reader owns one save path for admission, history, and banner acknowledgements.
+- 2026-12-01, SDK owes a recovery-complete or recovery-interrupted result when the worker dies before its final step. Pe.Revit.Sdk `source/Pe.Revit.Cli/OpCommand.cs:737`.
+- 2026-12-01, the host refuses new chat sends during update shutdown. Turns and saves already in flight can be cut off by the same timer used for manual updates, losing unpersisted reply text or pending edits. Drain or preserve them before shutdown. `ts/apps/host/src/host-program.ts:284` and `ts/apps/host/src/engine/sidecar.ts:108`.
 
 - 2026-12-01, the Pe.Tools SDK and CLI pins are still `0.1.0-beta.227`. The release needs an SDK build containing `281993f`, `e95b9f7`, `7ebd63c` and `2759c67` in that order. Bump both pins during release.
 - 2026-12-01, deploy the tracked diagnostics scripts in `tools/diagnostics` to the firm diagnostics Pod. In Windows Sandbox prove unchanged runtime reuse, changed and removed file handling, repair, and rollback before replacing the current MSI sequence.

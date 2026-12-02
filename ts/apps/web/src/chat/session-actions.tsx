@@ -63,11 +63,6 @@ function menuItems(row: SessionRow): MenuItem[] {
       : { label: "Snooze", act: { kind: "snoozeMenu" } },
     { label: "Rename", act: { kind: "renameDialog" } },
     {
-      label: row.regeneratingTitle ? "Regenerating title…" : "Regenerate title",
-      act: { kind: "regenerateTitle" },
-      refusal: row.regeneratingTitle ? "Title regeneration is in progress" : undefined,
-    },
-    {
       label: row.autoSettle ? "Turn off auto-settle" : "Follow auto-settle settings",
       act: { kind: "autoSettle", enabled: !row.autoSettle },
     },

@@ -122,7 +122,13 @@ export const WorkspaceProviderCatalog = Schema.Struct({
   ),
 });
 export const ConfigFrame = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("snapshot"), config: ProviderCatalog }),
+  Schema.Struct({
+    type: Schema.Literal("snapshot"),
+    config: Schema.Struct({
+      ...ProviderCatalog.fields,
+      managedPolicy: optional(Schema.Struct({ lockedSettings: Schema.Array(Schema.String) })),
+    }),
+  }),
   Schema.Struct({ type: Schema.Literal("providerStatuses"), payload: ProviderCatalog }),
   Schema.Struct({
     type: Schema.Literals(["keybindingsUpdated", "settingsUpdated"]),
@@ -177,7 +183,6 @@ export const ShellThread = Schema.Struct({
   snoozedAt: optional(Schema.NullOr(date)),
   pinnedAt: optional(Schema.NullOr(date)),
   autoSettleDisabledAt: optional(Schema.NullOr(date)),
-  titleRegeneration: optional(Schema.NullOr(Schema.Struct({ requestId: id }))),
 });
 export const Project = Schema.Struct({
   id,
@@ -212,6 +217,8 @@ export const Run = Schema.Struct({
   ordinal,
   status,
   userMessageId: id,
+  queuePosition: optional(Schema.NullOr(Schema.Int)),
+  queueHeld: optional(Schema.Boolean),
   startedAt: Schema.NullOr(date),
   completedAt: Schema.NullOr(date),
   delegatedTaskId: optional(id),
@@ -222,6 +229,16 @@ export const Run = Schema.Struct({
 export const Attempt = Schema.Struct({
   id,
   runId: id,
+  rootNodeId: id,
+  status: Schema.Literals([
+    "pending",
+    "running",
+    "completed",
+    "interrupted",
+    "failed",
+    "cancelled",
+    "superseded",
+  ]),
   nativeThreadId: optional(id),
   providerThreadId: id,
   providerTurnId: nullableId,
@@ -230,6 +247,7 @@ export const Message = Schema.Struct({
   id,
   runId: nullableId,
   role: Schema.Literals(["user", "assistant", "system"]),
+  createdBy: Schema.Literals(["user", "agent", "system"]),
   text: Schema.String,
   context: optional(context),
   attachments: Schema.Array(Attachment),
@@ -239,6 +257,8 @@ export const TurnItem = Schema.Struct({
   ordinal,
   threadId: SessionRef,
   runId: nullableId,
+  nodeId: optional(nullableId),
+  providerTurnId: optional(nullableId),
   type: id,
   status: itemStatus,
   title: Schema.NullOr(Schema.String),
@@ -270,6 +290,7 @@ export const TurnItem = Schema.Struct({
 export const Subagent = Schema.Struct({
   id,
   runId: nullableId,
+  parentNodeId: optional(id),
   childThreadId: Schema.NullOr(SessionRef),
   title: Schema.NullOr(Schema.String),
   origin: Schema.Literals(["provider_native", "app_owned"]),
@@ -316,10 +337,12 @@ export const RuntimeRequest = Schema.Struct({
   kind: id,
   status: Schema.Literals(["pending", "resolved", "expired", "cancelled"]),
 });
+export const NodeRoot = Schema.Struct({ id, rootNodeId: id });
 export const Projection = Schema.Struct({
   thread: Thread,
   runs: Schema.Array(Run),
   attempts: Schema.Array(Attempt),
+  nodes: optional(Schema.Array(NodeRoot)),
   messages: Schema.Array(Message),
   subagents: Schema.Array(Subagent),
   providerThreads: Schema.Array(ProviderThread),

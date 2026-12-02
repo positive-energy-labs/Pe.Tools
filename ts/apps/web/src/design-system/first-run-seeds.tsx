@@ -98,7 +98,7 @@ const UPDATE_SEEDS = [
   "update-check-failed",
 ] as const;
 
-/** The seven update states, drawn from the one persisted fact, at the tray's 380 px. */
+/** Update settings at the tray's 380 px. */
 export function UpdateStatesDemo() {
   const [name, setName] = useState<(typeof UPDATE_SEEDS)[number] | "checking">("waiting-plan");
   const checking = name === "checking";
@@ -107,7 +107,7 @@ export function UpdateStatesDemo() {
     <Demo
       label="Update states"
       consumers="machine/update.tsx (Update group), machine/body.tsx (group state), machine/install-scrim.tsx"
-      spec="idle, checking, available, ready, downloading, applying, failed: one pure derivation (machine/update-state.ts) over the host's persisted plan and receipt. A download is the first leg of an admitted apply."
+      spec="The host publishes update progress. Settings adds the status of the current check and whether the next update is ready."
     >
       <Switcher
         ariaLabel="update seed"

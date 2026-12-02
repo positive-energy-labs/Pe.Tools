@@ -33,6 +33,7 @@ export type RunBindingEvent =
       readonly kind: "run";
       readonly ref: RunRef;
       readonly phase: RunPhase;
+      readonly userMessageId?: string;
       /** The provider thread and turn pair from the attempt belonging to this exact run. */
       readonly codex?: CodexTurn;
       readonly providerTurnId?: string;
@@ -43,7 +44,8 @@ export interface RunBindingFeed {
   subscribe(listener: (event: RunBindingEvent) => void): () => void;
 }
 
-const key = (ref: RunRef | CodexTurn) => JSON.stringify([ref.thread, ref.turn]);
+const key = (ref: RunRef | CodexTurn) =>
+  JSON.stringify([ref.thread, ref.turn, "attempt" in ref ? ref.attempt : undefined]);
 const closed: Partial<Record<RunPhase, "completed" | "failed" | "stopped">> = {
   completed: "completed",
   failed: "failed",
@@ -73,6 +75,7 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
   const lineage = new Map<string, RunRef | null>();
   const deleted = new Set<string>();
   const phases = new Map<string, RunPhase>();
+  const userMessages = new Map<string, string>();
   const codex = new Map<string, RunRef | null>();
   const codexProviderTurns = new Map<string, RunRef | null>();
   const codexChildren = new Map<string, RunRef | null>();
@@ -125,7 +128,9 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
       return;
     }
     if (event.kind === "thread-lineage") {
-      lineage.set(event.thread, event.parent && { ...event.parent });
+      const existing = lineage.get(event.thread);
+      if (!existing?.attempt || event.parent?.attempt)
+        lineage.set(event.thread, event.parent && { ...event.parent });
       return;
     }
     if (event.kind === "claude-tool") {
@@ -138,6 +143,7 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
     }
     const { ref, phase } = event;
     const id = key(ref);
+    if (event.userMessageId) userMessages.set(id, event.userMessageId);
     const previous = phases.get(id);
     const reason = previous && closed[previous];
     // Keep terminal evidence across replay and late run updates, including a late native turn ref.
@@ -145,6 +151,7 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
       phases.set(id, phase);
       const ended = closed[phase];
       if (ended) registry.close(ref, ended);
+      if (ended === "stopped") registry.stop(ref);
       const active = activeRuns.get(ref.thread);
       if (ended || phase === "queued") {
         active?.delete(id);
@@ -275,7 +282,7 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
       return yield* refused("run.none", "This T3 run has not started.");
     const existing = contexts.get(id);
     if (existing) return { context: existing.token };
-    if (!registry.register(ref, ancestors))
+    if (!registry.register(ref, ancestors, userMessages.get(id)))
       return yield* refused("run.closed", "This T3 run identity cannot be reopened.");
     const root = ancestors.at(-1) ?? ref;
     const token = mintT3RunContext({ kind: "pea", thread: ref.thread, run: ref, root }, registry);
