@@ -7,6 +7,7 @@ import {
   type ReceiptFact,
 } from "@pe/agent-contracts";
 import {
+  BridgeWireVerdictsTerminal,
   OP_RESULT_STATES,
   opResultArgv,
   sessionListArgv,
@@ -25,6 +26,7 @@ async function sdkResult<A>(args: readonly string[], read: SdkReceiptReader) {
 }
 
 const sdkVerdictSchema = z.enum(OP_RESULT_STATES);
+const terminalVerdictSchema = z.enum(BridgeWireVerdictsTerminal);
 
 // Process identity is independent of the SDK's document and fence projections.
 const originalProcessResult = z.object({
@@ -102,7 +104,7 @@ export async function readNativeReceipt(
         receipt.data.processStartUtc === original.processStartUtc &&
         receipt.data.verdict === result.state &&
         evidence.diagnostics.length === 0
-      : !["ok", "failed", "cancelled", "refused"].includes(result.state));
+      : !terminalVerdictSchema.safeParse(result.state).success);
   const verdict = matches ? sdkVerdictSchema.safeParse(result.state).data : undefined;
   const observation: Extract<ReceiptFact, { kind: "native" }> = {
     kind: "native",
