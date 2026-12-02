@@ -49,7 +49,7 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const destination = join(root, "current");
   const binary = packageBinary(destination);
-  let currentProbe: { identity: string; valid: boolean } | undefined;
+  let verifiedCurrent: string | undefined;
   // The service claim is per service name. Dev and dev-no-revit can share this home.
   // SQLite's exclusive writer lock is released by the OS even if a host exits mid-publication.
   const lock = Effect.try(() => {
@@ -86,7 +86,7 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
         const backup = join(root, name);
         if (!(yield* fs.exists(packageBinary(backup)))) continue;
         yield* fs.rename(backup, destination);
-        currentProbe = undefined;
+        verifiedCurrent = undefined;
         break;
       }
     }
@@ -100,7 +100,7 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
       Effect.gen(function* () {
         yield* recover();
         if (!replace && (yield* validCurrent())) return;
-        currentProbe = undefined;
+        verifiedCurrent = undefined;
         const backup = join(root, `.previous-${randomUUID()}`);
         const exists = yield* fs.exists(destination);
         if (exists) yield* fs.rename(destination, backup);
@@ -144,16 +144,16 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
   const validCurrent = Effect.fn("CodexSetup.checkCurrent")(function* () {
     const info = Option.getOrUndefined(yield* fs.stat(binary).pipe(Effect.option));
     if (!info || info.type !== "File") {
-      currentProbe = undefined;
+      verifiedCurrent = undefined;
       return false;
     }
     const modified = Option.getOrUndefined(info.mtime);
     const identity = modified
       ? `${info.size}:${modified.getTime()}:${Option.getOrUndefined(info.ino) ?? ""}`
       : undefined;
-    if (identity && currentProbe?.identity === identity) return currentProbe.valid;
+    if (identity && identity === verifiedCurrent) return true;
     const valid = yield* verify(binary);
-    currentProbe = identity ? { identity, valid } : undefined;
+    verifiedCurrent = valid ? identity : undefined;
     return valid;
   });
   const ensureActive = Effect.fn("CodexSetup.ensureActive")(
@@ -204,6 +204,7 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
   runtime: ProviderRuntime,
   instanceId: string,
   managed: Effect.Success<ReturnType<typeof makeManagedCodex>>,
+  useManagedProgram: Effect.Effect<void, unknown>,
   verifyInstalled: () => Effect.Effect<string | undefined, unknown>,
 ) {
   const scope = yield* Effect.scope;
@@ -299,7 +300,8 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
           message: "Downloading Codex from OpenAI.",
         };
         installation = state;
-        installFiber = yield* install(state).pipe(
+        installFiber = yield* (act.kind === "install" ? useManagedProgram : Effect.void).pipe(
+          Effect.andThen(install(state)),
           Effect.scoped,
           Effect.timeout("8 minutes"),
           Effect.onExit((exit) =>

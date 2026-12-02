@@ -1994,6 +1994,8 @@ effectTest(
           }),
         );
         let release = "0.173.0";
+        const bindingsFile = join(machine.state, "agent-programs.json");
+        let bindingAtRepair: unknown;
         const commands: { command: string; args: readonly string[] }[] = [];
         const fake = ChildProcessSpawner.make((cmd) =>
           Effect.gen(function* () {
@@ -2005,6 +2007,8 @@ effectTest(
               commands.push({ command: cmd.command, args: cmd.args });
               return child;
             }
+            if (release === "0.175.0")
+              bindingAtRepair = JSON.parse(yield* fs.readFileString(bindingsFile)).codex;
             yield* build(join(stage, "package", "bin"), "codex", release).pipe(Effect.orDie);
             return yield* actual.spawn(
               ChildProcess.make(process.execPath, [
@@ -2122,9 +2126,7 @@ effectTest(
             [codexRoute.instanceId]: { config: { binaryPath: old.binaryPath } },
           },
         });
-        expect(
-          JSON.parse(yield* fs.readFileString(join(machine.state, "agent-programs.json"))),
-        ).toMatchObject({
+        expect(JSON.parse(yield* fs.readFileString(bindingsFile))).toMatchObject({
           codex: { source: "chosen", path: old.binaryPath },
           claude: { source: "discovered", path: join(relocatedHome, "claude.exe") },
         });
@@ -2146,6 +2148,29 @@ effectTest(
             installed: false,
             canInstall: true,
             binaryPath: old.binaryPath,
+          }),
+        );
+        release = "0.175.0";
+        yield* door.act({ kind: "install", instanceId: codexRoute.instanceId });
+        expect(yield* installation()).toMatchObject({
+          phase: "succeeded",
+          installedVersion: "0.175.0",
+          message: "Codex 0.175.0 installed.",
+        });
+        expect(engine.providers.engineInstallation("codex")).toEqual({
+          state: "installed",
+          version: "0.175.0",
+        });
+        expect(yield* fs.readFileString(current + ".fixture-version")).toBe("0.175.0");
+        expect(bindingAtRepair).toEqual({ source: "discovered", path: current });
+        expect(JSON.parse(yield* fs.readFileString(bindingsFile))).toMatchObject({
+          codex: { source: "discovered", path: current },
+        });
+        expect((yield* door.read()).providers).toContainEqual(
+          expect.objectContaining({
+            id: codexRoute.instanceId,
+            installed: true,
+            canInstall: false,
           }),
         );
       }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),

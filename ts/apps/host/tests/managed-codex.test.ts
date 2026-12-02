@@ -119,6 +119,34 @@ effectTest(
 );
 effectTest("release recovery replaces a corrupt current executable", () => releaseRecovery(false));
 
+effectTest(
+  "the same current executable is probed again after a timeout",
+  () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        if (process.platform !== "win32") return;
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const bin = join(root, "current", "bin");
+        yield* fs.makeDirectory(bin, { recursive: true });
+        const { binaryPath } = yield* Effect.tryPromise(() => fixtureProvider(bin, "codex"));
+        const version = binaryPath + ".fixture-version";
+        yield* fs.writeFileString(version, "hang");
+        const active = yield* makeManagedCodex(root);
+
+        expect(yield* active.ensureActive(true)).toBe(false);
+        const pid = Number(yield* fs.readFileString(version + ".pid"));
+        expect(pid).toBeGreaterThan(0);
+        expect(() => process.kill(pid, 0)).toThrow();
+
+        // Only the fixture's response changes. The executable keeps its file identity.
+        yield* fs.writeFileString(version, "0.172.0");
+        expect(yield* active.ensureActive(true)).toBe(true);
+      }).pipe(Effect.provide(NodeServices.layer)),
+    ),
+  25_000,
+);
+
 effectTest("unchanged current uses one probe across background checks", () =>
   TestClock.withLive(
     Effect.gen(function* () {

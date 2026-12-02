@@ -631,10 +631,37 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         Effect.map(() => engine.providers.engineInstallation("claude").state === "installed"),
       ),
   );
+  const setBinaryPath = Effect.fn("InferencePolicy.setBinaryPath")(function* (
+    name: Lane["engine"],
+    input: string,
+  ) {
+    const path = input.trim();
+    if (path && (!isAbsolute(path) || !validPath(path)))
+      return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
+    yield* Effect.try({
+      try: () =>
+        updateState(programBindings, (current) => ({
+          ...current,
+          [name]: path ? { source: "chosen", path } : undefined,
+        })),
+      catch: () => new InferencePolicyFailure({ operation: "write" }),
+    });
+    yield* reconcileLanes(direct(name).instanceId);
+  });
   const codexSetup = yield* withCodexSetup(
     claudeProviders,
     direct("codex").instanceId,
     managedCodex,
+    withSettingsWrite(
+      providerWrites,
+      Effect.gen(function* () {
+        const saved = read(programBindings);
+        if (saved.kind === "unavailable")
+          return yield* new InferencePolicyFailure({ operation: "read" });
+        if (saved.kind === "ok" && saved.value.codex?.source === "chosen")
+          yield* setBinaryPath("codex", "");
+      }),
+    ),
     () =>
       withSettingsWrite(providerWrites, reconcileLanes()).pipe(
         Effect.andThen(refreshEngine("codex", true)),
@@ -768,21 +795,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
             const binding = saved.kind === "ok" ? saved.value[name] : undefined;
             return binding?.source === "chosen" ? binding.path : null;
           }),
-        setBinaryPath: (name, input) =>
-          Effect.gen(function* () {
-            const path = input.trim();
-            if (path && (!isAbsolute(path) || !validPath(path)))
-              return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
-            yield* Effect.try({
-              try: () =>
-                updateState(programBindings, (current) => ({
-                  ...current,
-                  [name]: path ? { source: "chosen", path } : undefined,
-                })),
-              catch: () => new InferencePolicyFailure({ operation: "write" }),
-            });
-            yield* reconcileLanes(direct(name).instanceId);
-          }),
+        setBinaryPath,
       },
     } satisfies ProviderRuntime,
   };
