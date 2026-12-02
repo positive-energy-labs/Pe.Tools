@@ -33,14 +33,17 @@ export function Lens({
   }>();
   const [loading, setLoading] = useState(false);
   const [failure, setFailure] = useState(false);
+  // Earlier messages loaded from another host start are dropped whole, cards and all.
   const older =
-    history && (!history.anchor || session?.items.some(({ ref }) => ref === history.anchor))
+    history &&
+    history.page.pageEpoch === session?.pageEpoch &&
+    (!history.anchor || session.items.some(({ ref }) => ref === history.anchor))
       ? history.page
       : undefined;
   const displayed = useMemo(() => {
     if (!session || !older) return messages;
     const live = new Set(messages.map(({ id }) => id));
-    // Each run keeps its newer copy: the live reading's, unless the older page's is newer.
+    // Each run keeps its later copy: the live reading's, unless the older page's is later.
     const pages = mergePageRuns(older.pages, session.pages);
     const earlier = sessionMessages({ ...session, items: older.items, pages }).filter(
       ({ id }) => !live.has(id),

@@ -59,7 +59,7 @@ import { UpdateReader } from "./update-reader.ts";
 import { makeInstalledUpdateReader } from "./update-route.ts";
 import { createContributionContent, createPeRoutes, type HostWork } from "./pe-routes.ts";
 import type { SessionEnginePort } from "./engine/background.ts";
-import { observeEngine, readSessionItems, sessionCards } from "./engine/host.ts";
+import { observeEngine, readSessionPage } from "./engine/host.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
 import { openThreadWork } from "./thread-work-context.ts";
 import { readJournalTurnElementNames } from "./turn-element-names.ts";
@@ -78,7 +78,7 @@ import {
 } from "@pe/agent-contracts/pea-session";
 import { DateTime, Schedule, Schema } from "effect";
 import { AgentSettingsDoor } from "./engine/agent-settings.ts";
-import { observePageCards, pageCardsNow } from "./page-cards.ts";
+import { observePageCards } from "./page-cards.ts";
 
 /** The exporter a route needs but its composition did not provide; reading it is a wiring fault. */
 const missingTelemetry = (): ReceiptExporter => {
@@ -174,13 +174,7 @@ function* hostPeRoutes(
     if (!id) return Response.json({ error: "A session is required" }, { status: 404 });
     if (route?.id === "thread.items") {
       const view = await readSession(decodeSession(id));
-      return Response.json(
-        readSessionItems(
-          view,
-          url.searchParams.get("before"),
-          sessionCards(view, await pageCardsNow(pageCards)),
-        ),
-      );
+      return Response.json(await readSessionPage(view, url.searchParams.get("before"), journal));
     }
     if (route?.id === "thread.export")
       return exportThread(await readSession(decodeSession(id)), telemetry.journal);

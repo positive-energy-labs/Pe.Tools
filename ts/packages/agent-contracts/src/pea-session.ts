@@ -320,13 +320,19 @@ export const PageCard = Schema.Struct({
 });
 export type PageCard = typeof PageCard.Type;
 /**
- * One run's Page cards, at most `PAGE_CARDS_PER_RUN` of them in journal order, and how many more
- * the run holds. `revision` only grows as the journal records the run's publications, so an older
- * copy of the run never replaces a newer one.
+ * When the host computed a run's cards: `epoch` names one host start and `seq` only grows within
+ * it, on every card update the host sends. It orders copies of a run's cards and is never derived
+ * from the cards themselves.
+ */
+export const PageStamp = Schema.Struct({ epoch: Schema.NonEmptyString, seq: Schema.Int });
+export type PageStamp = typeof PageStamp.Type;
+/**
+ * One run's Page cards: its newest `PAGE_CARDS_PER_RUN` in journal order, and how many earlier
+ * ones it holds. A run with no cards left is sent empty, so a reader drops what it held.
  */
 export const PageRun = Schema.Struct({
   run: RunRef,
-  revision: Schema.Int,
+  stamp: PageStamp,
   cards: Schema.Array(PageCard),
   more: Schema.Int,
 });
@@ -336,8 +342,9 @@ export const PAGE_CARDS_PER_RUN = 20;
 export const SessionItemsPage = Schema.Struct({
   items: Schema.Array(Item),
   olderItems: Schema.Int,
-  /** The Page cards of the runs these items belong to. */
+  /** The Page cards of the runs these items belong to, and the host start that computed them. */
   pages: Schema.Array(PageRun),
+  pageEpoch: Schema.NonEmptyString,
 });
 
 export const SessionView = Schema.Struct({
@@ -392,6 +399,8 @@ export const SessionView = Schema.Struct({
    * without that journal (another machine's) has none.
    */
   pages: optional(Schema.Array(PageRun)),
+  /** The host start whose stamps `pages` carries; a reading from another start replaces them. */
+  pageEpoch: optional(Schema.NonEmptyString),
 });
 export type SessionView = typeof SessionView.Type;
 

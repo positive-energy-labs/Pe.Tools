@@ -1085,35 +1085,44 @@ export class ActionJournal implements ReceiptReader {
    * a reader that wants a few fields never pays for a row's results (a Page capture's bytes).
    */
   observeProjected<T>(
-    /** `revision` is the row's durable receipt revision: it only grows, across restarts too. */
-    project: (row: Readonly<ActionReceipt>, revision: number) => T | undefined,
+    project: (row: Readonly<ActionReceipt>) => T | undefined,
     listener: (values: T[]) => void,
   ): () => void {
     let live = true;
+    let loaded = false;
     // A change notice means the rows are already current (an install notifies after it indexed
     // them), so it projects without loading: a load from inside an install's notice would read and
-    // install the file again before the first install finished.
+    // install the file again before the first install finished. Nothing is told before the first
+    // load settles, so a listener is never called before its subscriber holds the release.
     const emit = () => {
-      if (!live) return;
-      listener(
-        [...this.rows.values()].flatMap((row) => {
-          const value = project(
-            row,
-            this.receipts.get(this.actionReceipt.get(row.id) ?? "")?.revision ?? 0,
-          );
-          return value === undefined ? [] : [value];
-        }),
-      );
+      if (live && loaded) listener(this.projected(project));
     };
     this.listeners.add(emit);
-    void this.load().then(emit, (error) =>
-      // An unreadable journal leaves the projection empty; the journal's own readers report it.
-      console.error("Action journal projection could not read the journal", error),
+    void this.load().then(
+      () => {
+        loaded = true;
+        emit();
+      },
+      (error) =>
+        // An unreadable journal leaves the projection empty; the journal's own readers report it.
+        console.error("Action journal projection could not read the journal", error),
     );
     return () => {
       live = false;
       this.listeners.delete(emit);
     };
+  }
+  /** The committed rows through `project` once, as the journal on disk now stands; rejects when
+   *  the journal cannot be read. */
+  async readProjected<T>(project: (row: Readonly<ActionReceipt>) => T | undefined): Promise<T[]> {
+    await this.load();
+    return this.projected(project);
+  }
+  private projected<T>(project: (row: Readonly<ActionReceipt>) => T | undefined): T[] {
+    return [...this.rows.values()].flatMap((row) => {
+      const value = project(row);
+      return value === undefined ? [] : [value];
+    });
   }
   observe(
     target: DocumentKey | undefined,

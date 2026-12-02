@@ -152,11 +152,11 @@ function Detail({ text }: { text: string }) {
   );
 }
 
-/** A run's Page publications past the ones its reply shows. */
+/** A run's earlier Page publications, before the newest ones its reply shows. */
 export function PageMoreLine({ count }: { count: number }) {
   return (
     <div className={line} data-page-more={count}>
-      and {count.toLocaleString()} more Page publication{count === 1 ? "" : "s"} in this reply
+      {count.toLocaleString()} earlier Page publication{count === 1 ? "" : "s"} in this reply
     </div>
   );
 }

@@ -27,6 +27,8 @@ import {
   SessionRow,
   SessionView,
   PageRun,
+  type PageCard,
+  type PageStamp,
   type RunRef,
   SetModelInput,
   SetModelOutcome,
@@ -35,7 +37,15 @@ import {
 import type { SessionEnginePort } from "./background.ts";
 import { invocationContext } from "@pe/runtime/context";
 import { LocalBrowserSend } from "../run-registry.ts";
-import { chatCards, runKey, type JournalCard, type PageCardSource } from "../page-cards.ts";
+import { randomUUID } from "node:crypto";
+import {
+  chatCards,
+  readPageCards,
+  runKey,
+  type PageCardSource,
+  type RunCards,
+} from "../page-cards.ts";
+import type { ActionJournal } from "../action-journal.ts";
 
 const encodeRoster = Schema.encodeSync(Schema.Array(SessionRow));
 const encodeView = Schema.encodeSync(SessionView);
@@ -48,6 +58,22 @@ const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
 type CardsOf = (run: RunRef) => PageRun | undefined;
 const noCards: CardsOf = () => undefined;
+
+/**
+ * Card stamps (`PageStamp`): one epoch per host start, and a sequence that grows on every card
+ * update this host sends. A snapshot or an older-messages page carries the sequence as it stands;
+ * an update after it takes a higher one, so a reader keeps whichever copy of a run is newer.
+ */
+const PAGE_EPOCH = randomUUID();
+let pageSeq = 0;
+const stampNow = (): PageStamp => ({ epoch: PAGE_EPOCH, seq: pageSeq });
+const nextStamp = (): PageStamp => ({ epoch: PAGE_EPOCH, seq: ++pageSeq });
+const stamped =
+  (byRun: ReadonlyMap<string, RunCards>, stamp: PageStamp): CardsOf =>
+  (run) => {
+    const group = byRun.get(runKey(run));
+    return group && { ...group, stamp };
+  };
 
 /**
  * The newest items that fit the budget, with the Page cards of the runs they belong to. A run's
@@ -92,11 +118,10 @@ function viewRuns(view: SessionView) {
   };
 }
 
-/** A view's cards by run. */
-export function sessionCards(view: SessionView, cards: readonly JournalCard[]): CardsOf {
+/** A view's cards by run, stamped as they stand now. */
+export function sessionCards(view: SessionView, cards: readonly PageCard[]): CardsOf {
   const { runs, active } = viewRuns(view);
-  const byRun = chatCards(cards, runs, active);
-  return (run) => byRun.get(runKey(run));
+  return stamped(chatCards(cards, runs, active), stampNow());
 }
 
 export function readSessionItems(view: SessionView, before: string | null, cardsOf = noCards) {
@@ -108,13 +133,33 @@ export function readSessionItems(view: SessionView, before: string | null, cards
       status: 409,
       message: "The transcript changed. Reopen it to load earlier messages.",
     });
-  return encodeItemsPage(
-    recentItems(view.items, end, READING_MAX_FRAME_BYTES - 1024, true, cardsOf),
-  );
+  return encodeItemsPage({
+    ...recentItems(view.items, end, READING_MAX_FRAME_BYTES - 1024, true, cardsOf),
+    pageEpoch: PAGE_EPOCH,
+  });
+}
+
+/**
+ * An older-messages page with its runs' Page cards, read from the journal on disk. A journal that
+ * cannot be read answers a failure the transcript shows, never a request left waiting.
+ */
+export async function readSessionPage(
+  view: SessionView,
+  before: string | null,
+  journal: Pick<ActionJournal, "readProjected">,
+) {
+  const cards = await readPageCards(journal).catch((error: unknown) => {
+    throw new InvalidRead({
+      problem: "session.pages",
+      status: 503,
+      message: `Earlier messages can't load: the host could not read its action journal (${error instanceof Error ? error.message : String(error)}).`,
+    });
+  });
+  return readSessionItems(view, before, sessionCards(view, cards));
 }
 
 function sessionSnapshot(key: string, snapshot: SessionView, cardsOf = noCards) {
-  const value = encodeView({ ...snapshot, items: [], pages: [] });
+  const value = encodeView({ ...snapshot, items: [], pages: [], pageEpoch: PAGE_EPOCH });
   const budget = READING_MAX_FRAME_BYTES - jsonBytes({ kind: "snapshot", key, value }) - 256;
   const recent = recentItems(snapshot.items, snapshot.items.length, budget, false, cardsOf);
   return { ...value, ...recent, pages: recent.pages.map((run) => encodeRun(run)) };
@@ -173,22 +218,28 @@ export function observeEngine(
   // A run's cards join the transcript once the transcript shows that run (an inherited fork row
   // keeps its source run, so a fork shows the source's cards). The snapshot carries the cards of
   // the runs it sends; after it, a change goes out as that one run's cards, never the whole set.
-  let cards: readonly JournalCard[] = [];
+  let cards: readonly PageCard[] = [];
   let runs = new Set<string>();
   let active = new Set<string>();
   /** What each run shows as this reader last computed it, sent or not. */
-  let known: Map<string, string> | undefined;
-  const shown = (group: PageRun) => JSON.stringify(encodeRun({ ...group, revision: 0 }));
+  let known: Map<string, { run: RunRef; text: string }> | undefined;
+  const shown = (group: RunCards) =>
+    JSON.stringify(encodeRun({ ...group, stamp: { epoch: PAGE_EPOCH, seq: 0 } }));
+  const remember = (byRun: ReadonlyMap<string, RunCards>) =>
+    new Map([...byRun].map(([run, group]) => [run, { run: group.run, text: shown(group) }]));
   const sendChanges = () => {
     if (!known) return;
-    for (const [run, group] of chatCards(cards, runs, active)) {
+    const now = chatCards(cards, runs, active);
+    for (const run of new Set([...known.keys(), ...now.keys()])) {
+      // A run whose last card left (a reloaded journal without its row) is sent empty.
+      const group = now.get(run) ?? { run: known.get(run)!.run, cards: [], more: 0 };
       const text = shown(group);
-      if (known.get(run) === text) continue;
-      known.set(run, text);
+      if (known.get(run)?.text === text) continue;
+      known.set(run, { run: group.run, text });
       const frame = {
         key,
         kind: "event",
-        value: encodePages({ kind: "pages", ...group }),
+        value: encodePages({ kind: "pages", ...group, stamp: nextStamp() }),
       } as const;
       publish(
         jsonBytes(frame) + 16 <= READING_MAX_FRAME_BYTES ? frame : { key, kind: "gap", dropped: 1 },
@@ -205,11 +256,11 @@ export function observeEngine(
     if ("snapshot" in result) {
       ({ runs, active } = viewRuns(result.snapshot));
       const byRun = chatCards(cards, runs, active);
-      known = new Map([...byRun].map(([run, group]) => [run, shown(group)]));
+      known = remember(byRun);
       return publish({
         key,
         kind: "snapshot",
-        value: sessionSnapshot(key, result.snapshot, (run) => byRun.get(runKey(run))),
+        value: sessionSnapshot(key, result.snapshot, stamped(byRun, stampNow())),
       });
     }
     const frame = { key, kind: "event", value: encodeItem(result) } as const;

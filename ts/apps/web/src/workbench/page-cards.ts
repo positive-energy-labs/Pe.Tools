@@ -4,24 +4,35 @@ import type { ChatMessage } from "./transcript";
 const runKey = (run: { thread: string; turn: string }) => JSON.stringify([run.thread, run.turn]);
 
 /**
- * One run's cards as the host sent them, in place of the copy held, unless the held copy is
- * newer: a run's `revision` only grows, so an update older than the held one is a stale replay.
+ * A host update for one run, applied only when it is from the host start this reading came from
+ * (`pageEpoch`) and later in it than the copy held. An empty update drops the run's cards.
  */
-export function applyPageRun(pages: readonly PageRun[] | undefined, update: PageRun): PageRun[] {
-  const held = (pages ?? []).find((group) => runKey(group.run) === runKey(update.run));
-  if (held && held.revision > update.revision) return [...(pages ?? [])];
-  return [...(pages ?? []).filter((group) => group !== held), update];
+export function applyPageUpdate(view: SessionView, update: PageRun): SessionView {
+  if (update.stamp.epoch !== view.pageEpoch) return view;
+  const held = view.pages?.find((group) => runKey(group.run) === runKey(update.run));
+  if (held && held.stamp.seq >= update.stamp.seq) return view;
+  return { ...view, pages: [...(view.pages ?? []).filter((group) => group !== held), update] };
 }
 
-/** Two sets of a chat's runs: each run keeps its newer copy, `over`'s on a tie. */
-export const mergePageRuns = (
+/**
+ * Two readings' cards from one host start: each run keeps its later copy, `over`'s on a tie. A
+ * caller holding readings from different host starts keeps only the newer reading's.
+ */
+export function mergePageRuns(
   base: readonly PageRun[] | undefined,
   over: readonly PageRun[] | undefined,
-) => (over ?? []).reduce(applyPageRun, [...(base ?? [])]);
+): PageRun[] {
+  const byRun = new Map((base ?? []).map((group) => [runKey(group.run), group]));
+  for (const copy of over ?? []) {
+    const held = byRun.get(runKey(copy.run));
+    if (!held || copy.stamp.seq >= held.stamp.seq) byRun.set(runKey(copy.run), copy);
+  }
+  return [...byRun.values()];
+}
 
 /**
- * Each run's Page cards sit after that run's last tool row (after its last row while it has none),
- * in journal order, then a count of any the host held back. The card is the journal's, not the
+ * Each run's Page cards sit after that run's last tool row (after its last row while it has none):
+ * a count of the earlier ones the host held back, then the newest in journal order. The card is the journal's, not the
  * row's: the engine passes Pea no per-call id on Codex, so a card belongs to its turn.
  */
 export function withPageCards(session: SessionView, messages: ChatMessage[]): ChatMessage[] {
@@ -48,7 +59,6 @@ export function withPageCards(session: SessionView, messages: ChatMessage[]): Ch
     if (!group) return [message];
     return [
       message,
-      ...group.cards.map((card) => row(`page:${card.id}`, card.run.turn, { type: "page", card })),
       ...(group.more > 0
         ? [
             row(`page-more:${runKey(group.run)}`, group.run.turn, {
@@ -57,6 +67,7 @@ export function withPageCards(session: SessionView, messages: ChatMessage[]): Ch
             }),
           ]
         : []),
+      ...group.cards.map((card) => row(`page:${card.id}`, card.run.turn, { type: "page", card })),
     ];
   });
 }

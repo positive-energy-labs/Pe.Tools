@@ -1,9 +1,9 @@
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Context, Exit, Layer, Scope } from "effect";
-import { expect, test } from "vite-plus/test";
+import { Context, Exit, Layer, Schema, Scope } from "effect";
+import { expect, test, vi } from "vite-plus/test";
 import {
   actionReceiptSchema,
   persistedActionReceiptSchema,
@@ -16,14 +16,22 @@ import {
   ItemRef,
   LaneId,
   PAGE_CARDS_PER_RUN,
+  PageRun,
+  SessionPagesUpdate,
   SessionRef,
   type PageCard,
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
 import { resourceResponse } from "@pe/runtime/resource-stream";
-import { observeEngine, readSessionItems, sessionCards } from "../src/engine/host.ts";
+import {
+  observeEngine,
+  readSessionItems,
+  readSessionPage,
+  sessionCards,
+} from "../src/engine/host.ts";
+import { InvalidRead } from "@pe/host-internal/read-errors";
 import type { SessionEnginePort } from "../src/engine/background.ts";
-import { observePageCards, pageCardOf, type JournalCard } from "../src/page-cards.ts";
+import { observePageCards, pageCardOf, type PageCardSource } from "../src/page-cards.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { settle } from "./effect-test.ts";
 
@@ -212,20 +220,19 @@ const card = (
   thread = session,
   title = "Field card",
 ): PageCard => ({ id, run: run(turn, thread), slug: "field-card", title, outcome });
-const at = (revision: number, value: PageCard): JournalCard => ({ card: value, revision });
 const published = {
   state: "published",
   capture: { sha256: sha, width: 1, height: 1 },
 } as const;
 
-/** The host's session reading, driven by a fake engine and a fake journal. */
-function reader() {
+/** The host's session reading, driven by a fake engine and a fake journal or a real one. */
+function reader(source?: PageCardSource) {
   const request = { kind: "agent-session", session } satisfies ReadingRequest;
   const url = new URL("http://host/pe/resources");
   url.searchParams.set("keys", JSON.stringify([request]));
   const emit: {
     view?: (view: SessionView) => void;
-    cards?: (cards: readonly JournalCard[]) => void;
+    cards?: (cards: readonly PageCard[]) => void;
   } = {};
   const observeSession: SessionEnginePort["observeSession"] = (_ref, listener) => {
     emit.view = (snapshot) => listener({ snapshot });
@@ -236,10 +243,16 @@ function reader() {
   const stream = resourceResponse(
     new Request(url),
     (request, publish) =>
-      observeEngine(engine, request, publish, (listener) => {
-        emit.cards = listener;
-        return () => {};
-      }) ?? (() => {}),
+      observeEngine(
+        engine,
+        request,
+        publish,
+        source ??
+          ((listener) => {
+            emit.cards = listener;
+            return () => {};
+          }),
+      ) ?? (() => {}),
   ).body!.getReader();
   let pending: ReturnType<typeof stream.read> | undefined;
   /** The next frame, and how many bytes it took on the wire. */
@@ -256,27 +269,31 @@ function reader() {
   };
   return { emit, read, quiet, stream };
 }
+const pageEvent = Schema.decodeUnknownSync(Schema.Struct({ value: SessionPagesUpdate }));
+const pageSnapshot = Schema.decodeUnknownSync(
+  Schema.Struct({ value: Schema.Struct({ pages: Schema.Array(PageRun) }) }),
+);
 
 test("the transcript carries its runs' cards, and a republish changes only its own run", async () => {
   const { emit, read, quiet, stream } = reader();
   try {
     // A fork's inherited publish, two in one turn, and one from a run this chat never shows.
     const shown = [
-      at(2, card("forked", "source-run", published, source)),
-      at(1, card("first", "run-1", { state: "publishing" })),
-      at(2, card("second", "run-1", published)),
-      at(2, card("elsewhere", "run-9", published)),
+      card("forked", "source-run", published, source),
+      card("first", "run-1", { state: "publishing" }),
+      card("second", "run-1", published),
+      card("elsewhere", "run-9", published),
     ];
     emit.cards?.(shown);
     emit.view?.(view("running"));
-    expect((await read()).frame).toMatchObject({
+    const opened = await read();
+    expect(opened.frame).toMatchObject({
       kind: "snapshot",
       value: {
         pages: [
-          { run: { turn: "source-run" }, revision: 2, cards: [{ id: "forked" }], more: 0 },
+          { run: { turn: "source-run" }, cards: [{ id: "forked" }], more: 0 },
           {
             run: { turn: "run-1" },
-            revision: 3,
             cards: [{ id: "first", outcome: { state: "publishing" } }, { id: "second" }],
             more: 0,
           },
@@ -284,12 +301,50 @@ test("the transcript carries its runs' cards, and a republish changes only its o
       },
     });
     // The same Page published again in a later turn: that turn's cards, and nothing else.
-    emit.cards?.([...shown, at(1, card("again", "run-2", published))]);
-    expect((await read()).frame).toMatchObject({
+    emit.cards?.([...shown, card("again", "run-2", published)]);
+    const update = await read();
+    expect(update.frame).toMatchObject({
       kind: "event",
-      value: { kind: "pages", run: { turn: "run-2" }, revision: 1, cards: [{ id: "again" }] },
+      value: { kind: "pages", run: { turn: "run-2" }, cards: [{ id: "again" }] },
     });
+    // Stamped by this host start, later than the snapshot.
+    const before = pageSnapshot(opened.frame).value.pages[0]!.stamp;
+    const after = pageEvent(update.frame).value.stamp;
+    expect(after.epoch).toBe(before.epoch);
+    expect(after.seq).toBeGreaterThan(before.seq);
     expect(await quiet()).toBe(true);
+  } finally {
+    await stream.cancel();
+  }
+});
+
+test("a run that loses its last card is sent empty, and a row that moves updates both runs", async () => {
+  const { emit, read, stream } = reader();
+  try {
+    const moved = card("moved", "run-1", published);
+    emit.cards?.([moved]);
+    emit.view?.(view("completed"));
+    expect((await read()).frame).toMatchObject({
+      value: { pages: [{ cards: [{ id: "moved" }] }] },
+    });
+    // The row now belongs to another run: the run it left is emptied, the run it joined shows it.
+    emit.cards?.([{ ...moved, run: run("run-2") }]);
+    const updates = [(await read()).frame, (await read()).frame];
+    expect(updates).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          value: expect.objectContaining({ run: run("run-1"), cards: [], more: 0 }),
+        }),
+        expect.objectContaining({
+          value: expect.objectContaining({ run: run("run-2"), cards: [expect.anything()] }),
+        }),
+      ]),
+    );
+    // And when the last card leaves the journal, its run is cleared.
+    emit.cards?.([]);
+    expect((await read()).frame).toMatchObject({
+      value: { kind: "pages", run: { turn: "run-2" }, cards: [], more: 0 },
+    });
   } finally {
     await stream.cancel();
   }
@@ -298,7 +353,7 @@ test("the transcript carries its runs' cards, and a republish changes only its o
 test("a publish still open when its turn ends reads unconfirmed", async () => {
   const { emit, read, stream } = reader();
   try {
-    emit.cards?.([at(1, card("first", "run-1", { state: "publishing" }))]);
+    emit.cards?.([card("first", "run-1", { state: "publishing" })]);
     emit.view?.(view("running"));
     expect((await read()).frame).toMatchObject({
       value: { pages: [{ cards: [{ outcome: { state: "publishing" } }] }] },
@@ -315,7 +370,7 @@ test("a publish still open when its turn ends reads unconfirmed", async () => {
 test("a 10,000-card chat reopens within one frame and sends one card's change alone", async () => {
   const runs = Array.from({ length: 10_000 }, (_, n) => `run-${n}`);
   const items = runs.map((turn) => tool(`t-${turn}`, turn, "pea.pe_do"));
-  const cards = runs.map((turn) => at(1, card(turn, turn, published)));
+  const cards = runs.map((turn) => card(turn, turn, published));
   const { emit, read, stream } = reader();
   try {
     emit.cards?.(cards);
@@ -324,8 +379,8 @@ test("a 10,000-card chat reopens within one frame and sends one card's change al
     expect(opened.frame).toMatchObject({ kind: "snapshot" });
     expect(opened.bytes).toBeLessThanOrEqual(READING_MAX_FRAME_BYTES);
     const changed = cards.map((each) =>
-      each.card.id === "run-4321"
-        ? at(2, { ...each.card, outcome: { state: "failed", detail: "EACCES" } })
+      each.id === "run-4321"
+        ? { ...each, outcome: { state: "failed", detail: "EACCES" } as const }
         : each,
     );
     const started = performance.now();
@@ -336,7 +391,7 @@ test("a 10,000-card chat reopens within one frame and sends one card's change al
     );
     expect(update.frame).toMatchObject({
       kind: "event",
-      value: { kind: "pages", run: { turn: "run-4321" }, revision: 2, cards: [{ id: "run-4321" }] },
+      value: { kind: "pages", run: { turn: "run-4321" }, cards: [{ id: "run-4321" }] },
     });
     expect(update.bytes).toBeLessThan(1_024);
     // Older messages bring their own runs' cards, and only those.
@@ -349,11 +404,14 @@ test("a 10,000-card chat reopens within one frame and sends one card's change al
   }
 });
 
-test("one reply with 10,000 long-title publications opens, pages and changes within one frame", async () => {
+test("one reply with 10,000 long-title publications shows its newest 20 and counts the rest", async () => {
   const title = "A long Page title ".repeat(20);
   const cards = Array.from({ length: 10_000 }, (_, n) =>
-    at(1, card(`p-${n}`, "run-1", published, session, `${title}${n}`)),
+    card(`p-${n}`, "run-1", published, session, `${title}${n}`),
   );
+  const newest = Array.from({ length: PAGE_CARDS_PER_RUN }, (_, n) => ({
+    id: `p-${10_000 - PAGE_CARDS_PER_RUN + n}`,
+  }));
   const items = [tool("asked", "run-1", "pea.pe_do"), tool("after", "run-2", "pea.pe_do")];
   const { emit, read, stream } = reader();
   try {
@@ -366,7 +424,7 @@ test("one reply with 10,000 long-title publications opens, pages and changes wit
       value: {
         olderItems: 0,
         items: [{ ref: "asked" }, { ref: "after" }],
-        pages: [{ run: { turn: "run-1" }, more: 10_000 - PAGE_CARDS_PER_RUN }],
+        pages: [{ run: { turn: "run-1" }, cards: newest, more: 10_000 - PAGE_CARDS_PER_RUN }],
       },
     });
     // The page that admits one item whatever its size still bounds that item's run.
@@ -375,29 +433,24 @@ test("one reply with 10,000 long-title publications opens, pages and changes wit
       "after",
       sessionCards(view("completed", items), cards),
     );
-    expect(older.pages).toMatchObject([{ more: 10_000 - PAGE_CARDS_PER_RUN }]);
-    expect(older.pages[0]?.cards).toHaveLength(PAGE_CARDS_PER_RUN);
+    expect(older.pages).toMatchObject([{ cards: newest, more: 10_000 - PAGE_CARDS_PER_RUN }]);
     expect(JSON.stringify(older).length).toBeLessThan(READING_MAX_FRAME_BYTES);
-    // A change to one of the shown cards is one event, not a gap.
+    // A retry's final outcome is among the shown: one event, not a gap.
     emit.cards?.(
       cards.map((each, n) =>
-        n === 5 ? at(2, { ...each.card, outcome: { state: "failed", detail: "EACCES" } }) : each,
+        n === 9_999 ? { ...each, outcome: { state: "failed", detail: "EACCES" } as const } : each,
       ),
     );
     const update = await read();
-    expect(update.frame).toMatchObject({
-      kind: "event",
-      value: { kind: "pages", revision: 10_001 },
-    });
+    expect(update.frame).toMatchObject({ kind: "event", value: { kind: "pages" } });
     expect(update.bytes).toBeLessThan(READING_MAX_FRAME_BYTES);
   } finally {
     await stream.cancel();
   }
 });
 
-/** A host journal loaded from a file holding these rows, as a restarted host reads it. */
-async function journalOf(rows: object[]) {
-  const dir = await mkdtemp(join(tmpdir(), "pe-page-cards-"));
+/** A journal file holding these rows, as the host writes one. */
+function journalText(rows: object[]) {
   const uuid = (n: number) => `30000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
   const lines = [JSON.stringify({ version: 8 })];
   rows.forEach((fields, index) => {
@@ -432,16 +485,29 @@ async function journalOf(rows: object[]) {
       }),
     );
   });
-  await writeFile(join(dir, "partition-operations.json"), lines.join("\n") + "\n");
+  return lines.join("\n") + "\n";
+}
+
+/** A host journal loaded from a file holding these rows, as a restarted host reads it. */
+async function journalOf(rows: object[]) {
+  const dir = await mkdtemp(join(tmpdir(), "pe-page-cards-"));
+  const file = join(dir, "partition-operations.json");
+  await writeFile(file, journalText(rows));
   const scope = Scope.makeUnsafe();
   const journal = Context.get(
     await settle(Layer.buildWithScope(ActionJournalService.live(null, stateFixture(dir)), scope)),
     ActionJournalService,
   );
-  return { journal, close: () => settle(Scope.close(scope, Exit.void)) };
+  return {
+    journal,
+    file,
+    /** The file rewritten under the host, as another writer or a restore would leave it. */
+    rewrite: (next: object[]) => writeFile(file, journalText(next)),
+    close: () => settle(Scope.close(scope, Exit.void)),
+  };
 }
 const cardsOnce = (journal: Parameters<typeof observePageCards>[0], count: number) =>
-  new Promise<readonly JournalCard[]>((resolve) => {
+  new Promise<readonly PageCard[]>((resolve) => {
     const release = observePageCards(journal)((next) => {
       if (next.length === count) {
         release();
@@ -449,6 +515,13 @@ const cardsOnce = (journal: Parameters<typeof observePageCards>[0], count: numbe
       }
     });
   });
+const saved = (id: string) => ({
+  id,
+  state: "succeeded",
+  prepared: { state: "ready", value: null },
+  steps: [],
+  result: { key: "page:@pages/field-card", capture: { sha256: sha, width: 1, height: 1 } },
+});
 
 test("after a restart the journal on disk gives each open publish its true reading", async () => {
   const { journal, close } = await journalOf([
@@ -462,12 +535,68 @@ test("after a restart the journal on disk gives each open publish its true readi
       steps: [{ id: "s1", key: "page.publish", kind: "publication", input: {}, state: "running" }],
     },
   ]);
+  // A cold journal loads as the first reader subscribes: that reader is told only once it holds
+  // its release, so the journal logs no listener failure.
+  const failures = vi.spyOn(console, "error");
   const cards = await cardsOnce(journal, 2);
-  expect(cards.map(({ card }) => [card.id, card.outcome.state])).toEqual([
+  expect(cards.map(({ id, outcome }) => [id, outcome.state])).toEqual([
     ["capturing", "refused"],
     ["saving", "uncertain"],
   ]);
+  expect(failures).not.toHaveBeenCalledWith("Action receipt listener failed", expect.anything());
+  failures.mockRestore();
   await close();
+});
+
+// The verifier's repro (2026-12-01): a reload that removes a row must reach the reader as fewer
+// cards with a later stamp, though the rows left are older than the one removed.
+test("a reloaded journal without a row sends its run's remaining cards, stamped later", async () => {
+  const { journal, rewrite, close } = await journalOf([saved("kept"), saved("removed")]);
+  const { emit, read, stream } = reader(observePageCards(journal));
+  try {
+    await cardsOnce(journal, 2);
+    emit.view?.(view("completed"));
+    const opened = await read();
+    expect(opened.frame).toMatchObject({
+      value: { pages: [{ cards: [{ id: "kept" }, { id: "removed" }] }] },
+    });
+    await rewrite([saved("kept")]);
+    await journal.list();
+    const update = await read();
+    expect(update.frame).toMatchObject({
+      value: { kind: "pages", run: { turn: "run-1" }, cards: [{ id: "kept" }] },
+    });
+    expect(pageEvent(update.frame).value.stamp.seq).toBeGreaterThan(
+      pageSnapshot(opened.frame).value.pages[0]!.stamp.seq,
+    );
+  } finally {
+    await stream.cancel();
+    await close();
+  }
+});
+
+test("older messages answer a failure, not a wait, when the journal cannot be read", async () => {
+  const { journal, file, close } = await journalOf([saved("kept")]);
+  try {
+    await cardsOnce(journal, 1);
+    // The journal's path now names a folder: every read of it fails.
+    await rm(file);
+    await mkdir(file);
+    const outcome = await Promise.race([
+      readSessionPage(view("completed"), null, journal).then(
+        () => "answered",
+        (error: unknown) => error,
+      ),
+      new Promise((resolve) => setTimeout(resolve, 5_000, "still waiting")),
+    ]);
+    expect(outcome).toBeInstanceOf(InvalidRead);
+    expect(outcome).toMatchObject({ status: 503, problem: "session.pages" });
+  } finally {
+    // Closing the journal reads it too: give it back a file first.
+    await rm(file, { recursive: true, force: true });
+    await writeFile(file, journalText([saved("kept")]));
+    await close();
+  }
 });
 
 test("cards keep journal order, not clock order, and read past capture bytes", async () => {
@@ -475,11 +604,8 @@ test("cards keep journal order, not clock order, and read past capture bytes", a
   const data = "x".repeat((24 * 1024 * 1024) / 32);
   const { journal, close } = await journalOf(
     Array.from({ length: 32 }, (_, n) => ({
-      id: `p-${n}`,
+      ...saved(`p-${n}`),
       startedAt: `2026-12-01T12:00:${String(59 - n).padStart(2, "0")}Z`,
-      state: "succeeded",
-      prepared: { state: "ready", value: null },
-      steps: [],
       result: {
         key: "page:@pages/field-card",
         capture: { sha256: sha, width: 1, height: 1, data },
@@ -491,7 +617,7 @@ test("cards keep journal order, not clock order, and read past capture bytes", a
   const cards = await cardsOnce(journal, 32);
   const took = performance.now() - started;
   process.stderr.write(`32 publications with 24 MiB of captures: cards in ${took.toFixed(1)} ms\n`);
-  expect(cards.map(({ card }) => card.id)).toEqual(Array.from({ length: 32 }, (_, n) => `p-${n}`));
+  expect(cards.map(({ id }) => id)).toEqual(Array.from({ length: 32 }, (_, n) => `p-${n}`));
   expect(JSON.stringify(cards)).not.toContain(data.slice(0, 64));
   await close();
 });

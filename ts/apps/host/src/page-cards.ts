@@ -88,8 +88,9 @@ function outcomeOf(row: Readonly<ActionReceipt>): PageOutcome {
 export const runKey = (run: { thread: string; turn: string }) =>
   JSON.stringify([run.thread, run.turn]);
 
-/** A card with its row's durable revision. */
-export type JournalCard = { card: PageCard; revision: number };
+/** A Page publication's card from a journal row, or nothing for any other row. */
+const projectCard = (row: Readonly<ActionReceipt>) =>
+  row.key === "page.publish" ? pageCardOf(row) : undefined;
 
 /**
  * Every Page card the journal holds, in journal (append) order, again on each journal change.
@@ -98,50 +99,47 @@ export type JournalCard = { card: PageCard; revision: number };
  */
 export const observePageCards =
   (journal: Pick<ActionJournal, "observeProjected">) =>
-  (listener: (cards: readonly JournalCard[]) => void) =>
-    journal.observeProjected((row, revision) => {
-      const card = row.key === "page.publish" ? pageCardOf(row) : undefined;
-      return card && { card, revision };
-    }, listener);
+  (listener: (cards: readonly PageCard[]) => void) =>
+    journal.observeProjected(projectCard, listener);
 export type PageCardSource = ReturnType<typeof observePageCards>;
 
-/** The journal's cards once, as they stand now. */
-export const pageCardsNow = (source: PageCardSource) =>
-  new Promise<readonly JournalCard[]>((resolve) => {
-    const release = source((cards) => {
-      release();
-      resolve(cards);
-    });
-  });
+/** The journal's cards once, as the journal on disk stands; rejects when it cannot be read. */
+export const readPageCards = (journal: Pick<ActionJournal, "readProjected">) =>
+  journal.readProjected(projectCard);
+
+/** One run's cards before the host stamps them for a reader. */
+export type RunCards = Omit<PageRun, "stamp">;
 
 /**
- * One chat's cards, by run: only the runs it shows, each its first `PAGE_CARDS_PER_RUN` cards in
- * journal order and a count of the rest. A card speaks only of its own publication, so a change to
- * one run never changes another's. One still publishing when its run is no longer active is one
- * the journal never settled.
+ * One chat's cards, by run: only the runs it shows, each its newest `PAGE_CARDS_PER_RUN` cards in
+ * journal order and a count of the earlier ones, so a reply's retries and final outcomes show. A
+ * card speaks only of its own publication, so a change to one run never changes another's. One
+ * still publishing when its run is no longer active is one the journal never settled.
  */
 export function chatCards(
-  cards: readonly JournalCard[],
+  cards: readonly PageCard[],
   runs: ReadonlySet<string>,
   active: ReadonlySet<string>,
 ) {
-  const byRun = new Map<string, PageRun>();
-  for (const { card, revision } of cards) {
-    const key = runKey(card.run);
-    if (!runs.has(key)) continue;
-    const group = byRun.get(key) ?? { run: card.run, revision: 0, cards: [], more: 0 };
-    const outcome: PageOutcome =
-      card.outcome.state === "publishing" && !active.has(key)
-        ? { state: "unconfirmed" }
-        : card.outcome;
-    byRun.set(key, {
-      ...group,
-      // A run's revision sums its rows' revisions: a new row or a newer row only adds.
-      revision: group.revision + revision,
-      ...(group.cards.length < PAGE_CARDS_PER_RUN
-        ? { cards: [...group.cards, { ...card, outcome }] }
-        : { more: group.more + 1 }),
-    });
-  }
-  return byRun;
+  const byRun = Map.groupBy(
+    cards.filter((card) => runs.has(runKey(card.run))),
+    (card) => runKey(card.run),
+  );
+  return new Map(
+    [...byRun].map(([key, all]): [string, RunCards] => {
+      const shown = all.slice(-PAGE_CARDS_PER_RUN);
+      return [
+        key,
+        {
+          run: all[0]!.run,
+          cards: shown.map((card) =>
+            card.outcome.state === "publishing" && !active.has(key)
+              ? { ...card, outcome: { state: "unconfirmed" } }
+              : card,
+          ),
+          more: all.length - shown.length,
+        },
+      ];
+    }),
+  );
 }
