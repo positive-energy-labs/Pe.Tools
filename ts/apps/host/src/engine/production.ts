@@ -1,6 +1,6 @@
 import { LaneChoice, LaneIdentity, type Lane, type LaneId } from "@pe/agent-contracts/pea-session";
 import { randomBytes, randomUUID } from "node:crypto";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Clock, Effect, FileSystem, Option, Schedule, Schema, Semaphore } from "effect";
 import { z } from "zod";
 import { keyForRole, sharedKeysAsync } from "@pe/host-contracts/shared-keys";
@@ -31,8 +31,8 @@ import {
   type GatewayReading,
 } from "./gateway-models.ts";
 import { withNativeCodexAuth, type ProviderRuntime } from "./provider-wire.ts";
-import { gatewayReference } from "./diagnostic.ts";
-import { freshWindowsPath } from "./engine-path.ts";
+import { engineDiagnostics, gatewayReference, versionEvidence } from "./diagnostic.ts";
+import { freshWindowsPath, mergePath, validPath } from "./engine-path.ts";
 import { GatewaySaveDeadline, SettingsWriteTimeout, withSettingsWrite } from "./settings-write.ts";
 
 const providerSettings = Schema.Struct({
@@ -172,9 +172,18 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const codexHome = join(machine.state, "t3-provider-homes", "codex");
   const claudeHome = join(machine.state, "t3-provider-homes", "claude");
   const codexPackage = join(machine.state, "provider-tools", "codex", "current");
-  const path = [join(codexPackage, "bin"), yield* freshWindowsPath(), nativeClaudeBin()]
-    .filter(Boolean)
-    .join(delimiter);
+  const codexBinary = join(codexPackage, "bin", "codex.exe");
+  const enginePath = mergePath(
+    join(codexPackage, "bin"),
+    yield* freshWindowsPath(),
+    nativeClaudeBin(),
+  );
+  if (!validPath(enginePath))
+    yield* engineDiagnostics.event("engine-path", {
+      outcome: "registry-rejected",
+      value: "startup",
+    });
+  const path = validPath(enginePath) ? enginePath : (process.env.PATH ?? "");
   const homes = yield* registerT3ProviderHomes({
     codexHome,
     claudeHome,
@@ -249,10 +258,17 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       patch: {},
       providerInstanceMutation: { operation: "remove", instanceId },
     });
-  const refresh = (entry: LaneRoute) =>
-    engine.providers.act(
-      { kind: "refresh-provider", instanceId: entry.instanceId },
-      driverFor[entry.lane.engine],
+  const refresh = (entry: LaneRoute, afterCurrent = false) =>
+    engine.refreshProvider(entry.instanceId, afterCurrent);
+  const configuredBinary = (instance: Schema.JsonObject | undefined) => {
+    const value = asObject(instance?.config).binaryPath;
+    return typeof value === "string" ? value : undefined;
+  };
+  const authBinary = (name: Lane["engine"]) =>
+    readSettings().pipe(
+      Effect.map(({ providerInstances }) =>
+        configuredBinary(providerInstances[direct(name).instanceId]),
+      ),
     );
 
   const configure = Effect.fn("InferencePolicy.configure")(function* (
@@ -270,6 +286,16 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     if (lane.pays === "firm-key") knownFirmSetups.set(lane.id, lane);
     if (key) diagnosticSecrets.add(key);
     const isCodex = lane.engine === "codex";
+    const binaryPath = configuredBinary(saved);
+    const ownedPath =
+      binaryPath && isAbsolute(binaryPath)
+        ? relative(dirname(codexPackage), binaryPath)
+        : undefined;
+    const managed =
+      ownedPath &&
+      ownedPath !== ".." &&
+      !ownedPath.startsWith(".." + sep) &&
+      !isAbsolute(ownedPath);
     const config = gatewayModelConfig(
       {
         ...asObject(saved?.config),
@@ -278,6 +304,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
               setupMode: "existing",
               homePath: codexHome,
               launchArgs: codexLaneArgs(route),
+              ...(managed ? { binaryPath: codexBinary } : {}),
             }
           : {
               homePath: claudeHome,
@@ -564,6 +591,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   });
   const refreshEngine = Effect.fn("InferencePolicy.refreshEngine")(function* (
     name: Lane["engine"],
+    afterCurrent = false,
   ) {
     const { providerInstances } = yield* readSettings();
     const routes = engine.providers.lanes();
@@ -573,26 +601,43 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         providerInstances[instanceId] &&
         providerInstances[instanceId].enabled !== false,
     );
-    yield* Effect.forEach(siblings, (entry) => refresh(entry).pipe(Effect.ignore), {
-      concurrency: "unbounded",
-    });
-    return engine.providers.engineInstallation(name);
+    return yield* Effect.forEach(
+      siblings,
+      (entry) => refresh(entry, afterCurrent).pipe(Effect.orElseSucceed(() => undefined)),
+      {
+        concurrency: "unbounded",
+      },
+    );
   });
   const claudeProviders = yield* withClaudeSetup(
     engine.providers,
     direct("claude").instanceId,
     claudeHome,
     path,
-    () => refreshEngine("claude").pipe(Effect.map((report) => report.state === "installed")),
+    () => authBinary("claude"),
+    () =>
+      refreshEngine("claude", true).pipe(
+        Effect.map(() => engine.providers.engineInstallation("claude").state === "installed"),
+      ),
   );
   const codexSetup = yield* withCodexSetup(
     claudeProviders,
     direct("codex").instanceId,
     codexPackage,
-    () => refreshEngine("codex"),
+    () =>
+      refreshEngine("codex", true).pipe(
+        Effect.map((reports) => {
+          const report = reports.find((row) => row?.instanceId === direct("codex").instanceId);
+          return report?.installed
+            ? versionEvidence(report.installedVersion ?? report.version)
+            : undefined;
+        }),
+      ),
   );
   const providers = codexSetup.providers(
-    yield* withNativeCodexAuth(claudeProviders, direct("codex").instanceId, codexHome, path),
+    yield* withNativeCodexAuth(claudeProviders, direct("codex").instanceId, codexHome, path, () =>
+      authBinary("codex"),
+    ),
   );
   const setKey = Effect.fn("InferencePolicy.setKey")(function* (lane: LaneRoute, key?: string) {
     if (lane.lane.pays !== "personal-key")

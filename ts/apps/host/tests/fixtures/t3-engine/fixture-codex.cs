@@ -5,13 +5,14 @@ using System.Threading.Tasks;
 
 class FixtureCodex {
     static int Main(string[] args) {
+        var stamp = System.Reflection.Assembly.GetExecutingAssembly().Location + ".fixture-version";
+        var version = System.IO.File.Exists(stamp) ? System.IO.File.ReadAllText(stamp).Trim() : "0.159.0";
         if (args.Length >= 2 && args[0] == "auth" && args[1] == "status") {
             Console.WriteLine("{\"loggedIn\":false,\"authMethod\":\"none\"}");
             return 0;
         }
         if (args.Length > 0 && args[0] == "--version") {
-            var version = System.Reflection.Assembly.GetExecutingAssembly().Location + ".fixture-version";
-            Console.WriteLine("codex-cli " + (System.IO.File.Exists(version) ? System.IO.File.ReadAllText(version).Trim() : "0.159.0"));
+            Console.WriteLine("codex-cli " + version);
             return 0;
         }
         if (Array.IndexOf(args, "--input-format") >= 0 || Array.IndexOf(args, "--output-format") >= 0) {
@@ -46,6 +47,7 @@ class FixtureCodex {
             RedirectStandardError = true
         };
         info.EnvironmentVariables["PE_TEST_CODEX_ARGV"] = String.Join(" ", args);
+        info.EnvironmentVariables["PE_TEST_CODEX_VERSION"] = version;
         using (var process = Process.Start(info)) {
             Task.Run(() => {
                 string line;

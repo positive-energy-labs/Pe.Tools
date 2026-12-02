@@ -5,7 +5,6 @@ import { Cause, Effect, Fiber, FileSystem, Option, Schema, Stream } from "effect
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { ProviderRuntime } from "./provider-wire.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
-import type { EngineInstallation } from "./lanes.ts";
 
 const version = /^\d+\.\d+\.\d+$/;
 const supportsInstall = process.platform === "win32" && process.arch === "x64";
@@ -46,7 +45,7 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
   runtime: ProviderRuntime,
   instanceId: string,
   destination: string,
-  verifyInstalled: () => Effect.Effect<EngineInstallation, unknown>,
+  verifyInstalled: () => Effect.Effect<string | undefined, unknown>,
 ) {
   const scope = yield* Effect.scope;
   const fs = yield* FileSystem.FileSystem;
@@ -116,17 +115,13 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
       if (exists) yield* fs.remove(backup, { recursive: true }).pipe(Effect.ignore);
     }).pipe(Effect.uninterruptible);
     const verified = yield* verifyInstalled();
-    if (verified.state !== "installed" || !verified.version)
-      return yield* new CodexSetupFailed({ problem: "installer" });
+    if (verified !== installedVersion) return yield* new CodexSetupFailed({ problem: "installer" });
     installation = {
       ...state,
       phase: "succeeded",
-      version: verified.version,
-      installedVersion: verified.version,
-      message:
-        verified.version === installedVersion
-          ? `Codex ${verified.version} installed.`
-          : `Codex ${verified.version} is in use from another installation.`,
+      version: verified,
+      installedVersion: verified,
+      message: `Codex ${verified} installed.`,
     };
   });
 

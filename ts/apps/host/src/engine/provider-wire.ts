@@ -159,6 +159,7 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
   instanceId: string,
   home: string,
   path: string,
+  configuredBinary: () => Effect.Effect<string | undefined, unknown>,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const scope = yield* Effect.scope;
@@ -172,7 +173,9 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
   let state: ProviderSignIn | undefined;
   let login: Fiber.Fiber<void> | undefined;
   const command = (args: readonly string[]) =>
-    programCommand("codex", args, { ...env, PATH: path });
+    configuredBinary().pipe(
+      Effect.flatMap((binary) => programCommand("codex", binary, args, { ...env, PATH: path })),
+    );
   const refresh = () =>
     runtime.act({ kind: "refresh-provider", instanceId }, "codex").pipe(Effect.ignore);
   return {
@@ -188,7 +191,7 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
         let tail = "";
         let exitCode: number | undefined;
         login = yield* Effect.gen(function* () {
-          const child = yield* spawner.spawn(command(["login", "--device-auth"]));
+          const child = yield* spawner.spawn(yield* command(["login", "--device-auth"]));
           yield* Effect.all(
             [
               child.all.pipe(
@@ -263,7 +266,10 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
       if (act.kind === "sign-out") {
         if (
           login ||
-          (yield* spawner.exitCode(command(["logout"])).pipe(Effect.timeout("15 seconds"))) !== 0
+          (yield* command(["logout"]).pipe(
+            Effect.flatMap(spawner.exitCode),
+            Effect.timeout("15 seconds"),
+          )) !== 0
         )
           return yield* new NativeCodexAuthFailed();
         state = undefined;

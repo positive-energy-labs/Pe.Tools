@@ -81,6 +81,7 @@ import { startSidecar } from "../src/engine/sidecar.ts";
 import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { sessionRows, ThreadView } from "../src/engine/view.ts";
 import { ShellFrame, ThreadFrame } from "../src/engine/wire.ts";
+import { versionEvidence } from "../src/engine/diagnostic.ts";
 
 const seedFixtureT3 = (baseDir: string) =>
   Effect.tryPromise(async () => {
@@ -623,7 +624,7 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
   ).pipe(
     Effect.ensuring(
       Effect.promise(async () => {
-        expect([...pids].filter(running)).toEqual([]);
+        await expect.poll(() => [...pids].filter(running), { timeout: 5_000 }).toEqual([]);
         if (origin)
           await expect(fetch(origin, { signal: AbortSignal.timeout(1_000) })).rejects.toThrow();
       }),
@@ -742,12 +743,10 @@ effectTest(
         const path = vi
           .spyOn(EnginePath, "freshWindowsPath")
           .mockReturnValue(
-            Effect.succeed(
-              EnginePath.registryPath(
-                { Path: [join(system, "System32"), system].join(delimiter) },
-                { Path: "%FRESH_NPM%", FRESH_NPM: root },
-                {},
-              ),
+            EnginePath.registryPath(
+              { Path: [join(system, "System32"), system].join(delimiter) },
+              { Path: "%FRESH_NPM%", FRESH_NPM: root },
+              {},
             ),
           );
         const directoryRead = yield* Deferred.make<void>();
@@ -1318,6 +1317,181 @@ effectTest(
   120_000,
 );
 
+effectTest(
+  "Pe-owned Codex paths activate the new package and auth uses configured programs",
+  () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        if (process.platform !== "win32") return;
+        const fs = yield* FileSystem.FileSystem;
+        const actual = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "pe-managed-update-" });
+        const machine = stateTree(stateRoot("dev", root, root));
+        const managed = join(machine.state, "provider-tools", "codex");
+        const build = (folder: string, name: string, version: string) =>
+          Effect.tryPromise(async () => {
+            await mkdir(folder, { recursive: true });
+            const fixture = await fixtureProvider(folder, name);
+            await writeFile(fixture.binaryPath + ".fixture-version", version);
+            return fixture;
+          });
+        const old = yield* build(join(managed, "releases", "0.172.0", "bin"), "codex", "0.172.0");
+        const current = yield* build(join(managed, "current", "bin"), "codex", "0.172.0");
+        const user = yield* build(join(root, "custom programs"), "codex", "0.172.0");
+        const claude = yield* build(join(root, "custom programs"), "claude", "0.172.0");
+        const fallback = [root, join(process.env.SystemRoot ?? "C:/Windows", "System32")].join(
+          delimiter,
+        );
+        const path = vi
+          .spyOn(EnginePath, "freshWindowsPath")
+          .mockReturnValue(
+            EnginePath.registryPath(
+              { Path: "%BAD_DIR%", BAD_DIR: "simulated\0machine" },
+              { Path: root },
+              { Path: fallback },
+            ),
+          );
+        expect(
+          yield* EnginePath.registryPath({ Path: root }, { Path: root.toUpperCase() + "\\" }, {}),
+        ).toBe(root);
+        expect(
+          yield* EnginePath.registryPath(
+            { Path: root },
+            { Path: "x".repeat(32_768) },
+            { Path: fallback },
+          ),
+        ).toBe(fallback);
+        const ownership = vi.spyOn(Ownership, "hostState").mockReturnValue(machine);
+        const firm = vi
+          .spyOn(ProductPaths, "firmHomeAsync")
+          .mockResolvedValue({ root: null, looked: [] });
+        const keys = vi.spyOn(SharedKeys, "sharedKeysAsync").mockResolvedValue({ keys: {} });
+        vi.stubEnv("HOME", root);
+        vi.stubEnv("USERPROFILE", root);
+        const [codexRoute, claudeRoute] = fixtureLanes;
+        const saveBinary = (
+          settings: SessionEngine["settings"],
+          name: "codex" | "claudeAgent",
+          id: string,
+          binaryPath: string,
+        ) =>
+          settings.updateSettings({
+            patch: {},
+            providerInstanceMutation: {
+              operation: "upsert",
+              instanceId: id,
+              instance: { driver: name, enabled: true, config: { binaryPath } },
+            },
+          });
+        const open = vi.spyOn(Engine, "openEngine").mockImplementation((options) =>
+          Effect.gen(function* () {
+            expect(options.env?.PATH?.split(delimiter)).toContain(root);
+            const sidecar = yield* fixtureSidecar(options.baseDir, { ...options.env, ...old.env });
+            const rpc = yield* connectT3(sidecar);
+            yield* saveBinary(rpc.settings, "codex", codexRoute.instanceId, old.binaryPath).pipe(
+              Effect.orDie,
+            );
+            yield* saveBinary(
+              rpc.settings,
+              "claudeAgent",
+              claudeRoute.instanceId,
+              claude.binaryPath,
+            ).pipe(Effect.orDie);
+            return yield* openEngineOnSidecar(options, sidecar);
+          }),
+        );
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            path.mockRestore();
+            open.mockRestore();
+            ownership.mockRestore();
+            firm.mockRestore();
+            keys.mockRestore();
+            vi.unstubAllEnvs();
+          }),
+        );
+        let release = "0.173.0";
+        const commands: { command: string; args: readonly string[] }[] = [];
+        const fake = ChildProcessSpawner.make((cmd) =>
+          Effect.gen(function* () {
+            if (cmd._tag !== "StandardCommand") throw Error("Unexpected command in fixture");
+            const stage = cmd.options.env?.PE_CODEX_STAGE;
+            if (stage)
+              yield* build(join(stage, "package", "bin"), "codex", release).pipe(Effect.orDie);
+            else commands.push({ command: cmd.command, args: cmd.args });
+            return yield* actual.spawn(
+              ChildProcess.make(process.execPath, [
+                "-e",
+                stage ? `console.log("verifying"); console.log("${release}")` : "process.exit(0)",
+              ]),
+            );
+          }),
+        );
+        const engine = yield* openHostEngine("http://127.0.0.1", () =>
+          Effect.die("Unexpected gateway read"),
+        ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake));
+        const codex = (kind: "update-runtime" | "sign-in" | "sign-out") =>
+          engine.providers.act({ kind, instanceId: codexRoute.instanceId }, "codex");
+        const claudeAuth = (kind: "sign-in" | "sign-out") =>
+          engine.providers.act({ kind, instanceId: claudeRoute.instanceId }, "claudeAgent");
+        expect(yield* engine.settings.getSettings()).toMatchObject({
+          providerInstances: {
+            [codexRoute.instanceId]: { config: { binaryPath: current.binaryPath } },
+            [claudeRoute.instanceId]: { config: { binaryPath: claude.binaryPath } },
+          },
+        });
+        yield* codex("sign-out");
+        const installation = () => {
+          const status = Effect.sync(() => engine.providers.codexSetup?.().installation);
+          return status.pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("100 millis"),
+              until: (status) => status?.phase === "succeeded" || status?.phase === "failed",
+            }),
+            Effect.andThen(status),
+            Effect.timeout("45 seconds"),
+          );
+        };
+        yield* codex("update-runtime");
+        expect(yield* installation()).toMatchObject({
+          phase: "succeeded",
+          installedVersion: "0.173.0",
+        });
+        yield* saveBinary(engine.settings, "codex", codexRoute.instanceId, user.binaryPath);
+        yield* engine.reconcile();
+        expect(yield* engine.settings.getSettings()).toMatchObject({
+          providerInstances: {
+            [codexRoute.instanceId]: { config: { binaryPath: user.binaryPath } },
+          },
+        });
+        release = "0.174.0";
+        yield* codex("update-runtime");
+        expect(yield* installation()).toMatchObject({ phase: "failed" });
+        const report = yield* engine.refreshProvider(codexRoute.instanceId);
+        expect(report?.installed).toBe(true);
+        expect(versionEvidence(report?.installedVersion ?? report?.version)).toBe("0.172.0");
+        yield* codex("sign-out");
+        yield* claudeAuth("sign-out");
+        yield* codex("sign-in");
+        yield* claudeAuth("sign-in");
+        yield* Effect.sync(() => commands.length).pipe(
+          Effect.repeat({ schedule: Schedule.spaced("100 millis"), until: (count) => count === 5 }),
+          Effect.timeout("10 seconds"),
+        );
+        expect(commands).toEqual(
+          expect.arrayContaining([
+            { command: current.binaryPath, args: ["logout"] },
+            { command: user.binaryPath, args: ["logout"] },
+            { command: user.binaryPath, args: ["login", "--device-auth"] },
+            { command: claude.binaryPath, args: ["auth", "logout"] },
+            { command: claude.binaryPath, args: ["auth", "login"] },
+          ]),
+        );
+      }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
+    ),
+  150_000,
+);
+
 const request = (body: unknown) =>
   new Request("http://127.0.0.1", { method: "POST", body: JSON.stringify(body) });
 const runForPrompt = (view: SessionView, text: string) => {
@@ -1823,14 +1997,16 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
     mkdtemp(join(process.env.PE_TEST_HOME_ROOT!, "t3-host-")),
   );
   const provider = yield* Effect.tryPromise(() => fixtureProvider(root, "codex"));
+  const system = process.env.SystemRoot ?? "C:/Windows";
+  const git = yield* Effect.tryPromise(async () => {
+    const lookup = process.platform === "win32" ? join(system, "System32", "where.exe") : "which";
+    const { stdout } = await promisify(execFile)(lookup, ["git"], { timeout: 5_000 });
+    return dirname(stdout.trim().split(/\r?\n/)[0]!);
+  });
   const path = vi
     .spyOn(EnginePath, "freshWindowsPath")
     .mockReturnValue(
-      Effect.succeed(
-        [root, process.env.SystemRoot, join(process.env.SystemRoot ?? "C:/Windows", "System32")]
-          .filter(Boolean)
-          .join(delimiter),
-      ),
+      Effect.succeed(EnginePath.mergePath(root, git, system, join(system, "System32"))),
     );
   const ready = yield* Deferred.make<{
     engine: SessionEngine;
@@ -1849,7 +2025,7 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
           PE_TEST_CODEX_PRODUCT_HOME: productHome,
         },
       };
-      const sidecar = yield* startSidecar(configured.baseDir, configured.env);
+      const sidecar = yield* fixtureSidecar(configured.baseDir, configured.env);
       const engine = yield* openEngineOnSidecar(configured, sidecar);
       yield* Deferred.succeed(ready, {
         engine,

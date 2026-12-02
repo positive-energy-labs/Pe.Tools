@@ -45,6 +45,7 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
   instanceId: string,
   home: string,
   path: string,
+  configuredBinary: () => Effect.Effect<string | undefined, unknown>,
   verifyInstall: () => Effect.Effect<boolean, unknown>,
 ) {
   const scope = yield* Effect.scope;
@@ -57,6 +58,10 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
   );
   env.PATH = path;
   env.CLAUDE_CONFIG_DIR = home;
+  const command = (args: readonly string[]) =>
+    configuredBinary().pipe(
+      Effect.flatMap((binary) => programCommand("claude", binary, args, env)),
+    );
   let installation: ProviderInstallation | undefined;
   let signIn: ProviderSignIn | undefined;
   let installFiber: Fiber.Fiber<void> | undefined;
@@ -166,7 +171,7 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
           signIn = state;
           let exitCode: number | undefined;
           signInFiber = yield* Effect.gen(function* () {
-            const handle = yield* spawner.spawn(programCommand("claude", ["auth", "login"], env));
+            const handle = yield* spawner.spawn(yield* command(["auth", "login"]));
             let tail = "";
             yield* Effect.all(
               [
@@ -236,8 +241,8 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
         }
         case "sign-out": {
           if (signInFiber) return yield* new ClaudeSetupRefused();
-          const status = yield* spawner
-            .exitCode(programCommand("claude", ["auth", "logout"], env))
+          const status = yield* command(["auth", "logout"])
+            .pipe(Effect.flatMap(spawner.exitCode))
             .pipe(Effect.timeout("20 seconds"));
           if (status !== 0) return yield* new ClaudeSetupRefused();
           signIn = undefined;

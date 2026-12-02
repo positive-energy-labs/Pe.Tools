@@ -677,9 +677,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     scope: Scope.Closeable;
     probe: "initial" | "queued" | "running" | "settled" | "failed";
     probeGeneration: number;
-    lastReport?: (typeof Wire.Providers.Type)[number];
-    report?: (row: (typeof Wire.Providers.Type)[number]) => void;
-    work?: Fiber.Fiber<void, ActUnavailable>;
+    lastReport?: ProviderRow;
+    reportOrder: number;
+    programReports: Map<string, number>;
+    report?: (row: ProviderRow) => void;
+    work?: Fiber.Fiber<ProviderRow, ActUnavailable>;
     invalidated: number;
     result?: { order: number; result: LaneResult };
     logged?: { state: string; cause?: string; version?: string };
@@ -692,6 +694,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       probe: "initial",
       probeGeneration: 0,
       invalidated: sendOrder,
+      reportOrder: 0,
+      programReports: new Map(),
     });
   };
   for (const entry of routes) admit(entry);
@@ -701,11 +705,37 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   };
   const rowAt = (rows: typeof Wire.Providers.Type | undefined, id: string) =>
     rows?.find(({ instanceId }) => instanceId === id);
-  const checkedTime = (row: (typeof Wire.Providers.Type)[number] | undefined) =>
-    Date.parse(row?.checkedAt ?? "") || 0;
+  type ProviderRow = (typeof Wire.Providers.Type)[number];
+  let reportOrder = 0;
+  const programReportKey = (row: ProviderRow) =>
+    JSON.stringify([row.checkedAt, row.installed, row.installedVersion ?? row.version]);
+  const probeReportKey = (row: ProviderRow) =>
+    JSON.stringify([programReportKey(row), row.enabled, row.availability, row.auth]);
+  // Full frames repeat prior observations. Keep a short replay window per setup.
+  const rememberReport = (life: Membership, row: ProviderRow) => {
+    if (awaitingProviderProbe(row)) return row;
+    const key = programReportKey(row);
+    const known = life.programReports.get(key);
+    if (
+      row.checkedAt &&
+      known !== undefined &&
+      life.lastReport &&
+      programReportKey(life.lastReport) !== key
+    )
+      return life.lastReport;
+    if (known === undefined || (life.lastReport && programReportKey(life.lastReport) !== key)) {
+      life.programReports.set(key, reportOrder);
+      if (life.programReports.size > 8)
+        life.programReports.delete(life.programReports.keys().next().value!);
+    }
+    if (!life.lastReport || probeReportKey(life.lastReport) !== probeReportKey(row))
+      life.reportOrder = reportOrder;
+    life.lastReport = row;
+    return row;
+  };
   const installationReports = new Map<
     LaneIdentity["engine"],
-    { checkedAt: number; direct: boolean; reading: EngineInstallation }
+    { order: number; direct: boolean; reading: EngineInstallation }
   >();
   const settledRow = (rows: typeof Wire.Providers.Type | undefined, id: string) => {
     const row = rowAt(rows, id);
@@ -719,20 +749,20 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     for (const { instanceId, setupInstanceId, lane } of routes) {
       const row = installationRow(rows, instanceId);
       if (!row) continue;
-      const checkedAt = checkedTime(row);
+      const life = memberships.get(instanceId)!;
+      const order = life.programReports.get(programReportKey(row)) ?? reportOrder;
       const direct = instanceId === setupInstanceId;
       const previous = installationReports.get(lane.engine);
       if (
         previous &&
-        (checkedAt < previous.checkedAt ||
-          (checkedAt === previous.checkedAt && previous.direct && !direct))
+        (order < previous.order || (order === previous.order && previous.direct && !direct))
       )
         continue;
       const version = versionEvidence(row.installedVersion ?? row.version);
       const reading: EngineInstallation = row.installed
         ? { state: "installed", ...(version ? { version } : {}) }
         : { state: "missing" };
-      installationReports.set(lane.engine, { checkedAt, direct, reading });
+      installationReports.set(lane.engine, { order, direct, reading });
     }
   };
   const installationFrom = (
@@ -867,17 +897,22 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     }
     for (const emit of laneObservers) emit(reading);
   };
-  const refreshProvider = Effect.fn("T3Engine.refreshProvider")(function* (instanceId: string) {
+  const refreshProvider = Effect.fn("T3Engine.refreshProvider")(function* (
+    instanceId: string,
+    afterCurrent = false,
+  ) {
     const entry = byInstance(instanceId);
     const life = entry && memberships.get(entry.instanceId);
     if (!life) return;
-    if (life.probe === "running") {
-      if (life.work) yield* Fiber.join(life.work);
-      return;
+    while (life.probe === "running" && life.work) {
+      if (!afterCurrent) return yield* Fiber.join(life.work);
+      yield* Fiber.await(life.work);
+      if (memberships.get(entry.instanceId) !== life) return;
     }
+    if (life.probe === "running") return;
     const generation = life.probeGeneration;
-    const report = yield* Deferred.make<void>();
-    const before = settledRow(evidence, instanceId);
+    const report = yield* Deferred.make<ProviderRow>();
+    const before = reportOrder;
     life.probe = "running";
     lanesChanged();
     const unavailable = () =>
@@ -891,19 +926,16 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       workspaceSnapshotsOnDemand: true,
     }).pipe(
       Effect.flatMap(({ providers }) => {
-        if (life.probeGeneration !== generation) return Effect.void;
+        if (life.probeGeneration !== generation) return Effect.fail(unavailable());
         // Only the stream publishes status. A partial reply can precede its completed report.
         const reply = settledRow(providers, instanceId);
-        const accepts = (row: (typeof Wire.Providers.Type)[number]) =>
-          reply
-            ? !reply.checkedAt || (row.checkedAt ?? "") >= reply.checkedAt
-            : row.checkedAt
-              ? row.checkedAt > (before?.checkedAt ?? "")
-              : row !== before;
+        const accepts = (row: ProviderRow) =>
+          life.reportOrder > before ||
+          (reply && (!reply.checkedAt || probeReportKey(row) === probeReportKey(reply)));
         const published = settledRow(evidence, instanceId);
-        if (published && accepts(published)) return Effect.void;
+        if (published && accepts(published)) return Effect.succeed(reply ?? published);
         life.report = (row) => {
-          if (accepts(row)) Deferred.doneUnsafe(report, Effect.void);
+          if (accepts(row)) Deferred.doneUnsafe(report, Effect.succeed(reply ?? row));
         };
         return Deferred.await(report);
       }),
@@ -956,17 +988,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       Stream.concat(Stream.fail(new ModelCatalogEnded())),
       Stream.runForEach((incoming) =>
         Effect.gen(function* () {
-          const next = incoming.flatMap((row) => {
+          reportOrder++;
+          const next = incoming.map((row) => {
             const entry = byInstance(row.instanceId);
             const life = entry && memberships.get(entry.instanceId);
-            if (!life) return [row];
-            const last = life.lastReport;
-            if (checkedTime(row) < checkedTime(last)) {
-              const current = rowAt(evidence, row.instanceId);
-              return current ? [current] : [];
-            }
-            if (!awaitingProviderProbe(row)) life.lastReport = row;
-            return [row];
+            return life ? rememberReport(life, row) : row;
           });
           for (const row of next) {
             if (
@@ -1001,13 +1027,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
               JSON.stringify(installationFrom(next, entry.lane.engine))
             )
               invalidate(life);
-            if (
-              current &&
-              (!previous ||
-                (current.checkedAt
-                  ? current.checkedAt !== previous.checkedAt
-                  : current !== previous))
-            ) {
+            if (current && (!previous || life.reportOrder === reportOrder)) {
               life.report?.(current);
               if (life.probe === "failed" || life.probe === "initial") life.probe = "settled";
             }
@@ -1581,6 +1601,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   };
   return {
     handle,
+    refreshProvider,
     replaceLanes: (next: AppliedLanes, refresh: readonly LaneId[] = []) => {
       const wanted = new Set(next.map(({ instanceId }) => instanceId));
       const changed = new Set<string>();
@@ -1614,6 +1635,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         }
       }
       routes = next;
+      for (const { instanceId } of routes) {
+        const row = settledRow(evidence, instanceId);
+        const life = memberships.get(instanceId)!;
+        if (row && !life.lastReport) rememberReport(life, row);
+      }
       recordInstallationReports(evidence);
       for (const entry of routes) {
         if (refresh.includes(entry.instanceId))

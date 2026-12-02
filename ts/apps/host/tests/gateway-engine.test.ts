@@ -845,7 +845,7 @@ effectTest("a refresh reply stays checking while a partial stream catches up", (
   }),
 );
 
-effectTest("the shared installation survives older reports and setup retirement", () =>
+effectTest("the shared installation ignores a same-stamp replay and accepts a clock rollback", () =>
   Effect.gen(function* () {
     const firm = laneRoute("codex", { gateway: "", credential: "firm-key" }, "fixture-key");
     const routes = [directCodex, firm];
@@ -857,11 +857,12 @@ effectTest("the shared installation survives older reports and setup retirement"
       checkedAt: index === 0 ? "2026-12-01T12:04:00Z" : "2026-12-01T12:05:00Z",
       models: [{ slug: original.model, name: "Codex" }],
     }));
+    const removed = { ...ready[1]!, installed: false, version: undefined };
     const reports = yield* Queue.unbounded<typeof Providers.Type>();
     const { engine } = yield* engineFixture(
       undefined,
       original,
-      ready,
+      [ready[0]!, removed],
       routes,
       undefined,
       Stream.fromQueue(reports),
@@ -870,22 +871,25 @@ effectTest("the shared installation survives older reports and setup retirement"
       "ready",
       "ready",
     ]);
-    const published = yield* Deferred.make<void>();
-    let emissions = 0;
-    const off = engine.observeLanes((reading) => {
-      if ("lanes" in reading && ++emissions === 2) Deferred.doneUnsafe(published, Effect.void);
-    });
-    yield* Effect.addFinalizer(() => Effect.sync(off));
-    yield* Queue.offer(
-      reports,
-      ready.map((row) => ({
-        ...row,
-        installed: false,
-        version: "1.0.0",
-        checkedAt: "2026-12-01T12:03:00Z",
-      })),
-    );
-    yield* Deferred.await(published);
+    const publish = (
+      rows: typeof Providers.Type,
+      match: (catalog: Lanes) => boolean = () => true,
+    ) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const published = yield* Deferred.make<void>();
+          let emissions = 0;
+          const off = engine.observeLanes((reading) => {
+            if ("lanes" in reading && ++emissions >= 2 && match(reading))
+              Deferred.doneUnsafe(published, Effect.void);
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(off));
+          yield* Queue.offer(reports, rows);
+          yield* Deferred.await(published);
+        }),
+      );
+    yield* publish(ready);
+    yield* publish([ready[0]!, removed]);
     expect(engine.providers.engineInstallation("codex")).toEqual({
       state: "installed",
       version: "2.0.0",
@@ -900,6 +904,19 @@ effectTest("the shared installation survives older reports and setup retirement"
       version: "2.0.0",
     });
     expect(codex(yield* firstCatalog(engine)).state.is).toBe("ready");
+    yield* publish(
+      [
+        {
+          ...ready[0]!,
+          installed: false,
+          version: undefined,
+          checkedAt: "2026-12-01T12:03:00Z",
+        },
+      ],
+      (reading) => codex(reading).state.is === "needs",
+    );
+    expect(engine.providers.engineInstallation("codex")).toEqual({ state: "missing" });
+    expect(codex(yield* firstCatalog(engine)).state).toEqual({ is: "needs", why: "not-installed" });
   }),
 );
 
