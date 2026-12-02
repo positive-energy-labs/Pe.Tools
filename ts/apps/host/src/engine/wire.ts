@@ -255,6 +255,8 @@ export const TurnItem = Schema.Struct({
   toolName: optional(Schema.NullOr(Schema.String)),
   input: optional(Schema.Json),
   output: optional(Schema.Json),
+  /** T3 withheld this row's full output from the stream; `orchestration.getTurnItem` reads it. */
+  outputOmitted: optional(Schema.Boolean),
   result: optional(Schema.Json),
   fileName: optional(Schema.String),
   diffStr: optional(Schema.String),

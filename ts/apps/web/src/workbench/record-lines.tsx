@@ -3,7 +3,9 @@
  * beside the thread, where the Work's cells and a receipt's read and stop verbs live.
  */
 import { Link } from "@tanstack/react-router";
-import type { ActionReceipt } from "@pe/agent-contracts";
+import { captureUrl, type ActionReceipt } from "@pe/agent-contracts";
+import { runtimeStreamUrl } from "@pe/web-kernel/host/runtime";
+import { oneName } from "@pe/web-kernel/route/typed-route";
 
 import { Button } from "@pe/kit/lang/button";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
@@ -18,6 +20,8 @@ import {
 } from "./chat-plugins";
 import { useShellNavigation } from "#/shell/kernel-root";
 import { NativeReadingReferences } from "#/revit/reading-references";
+import { Thumbnail } from "./thumbnail";
+import type { PageRecord } from "./transcript";
 
 const line = "flex min-w-0 items-baseline gap-2 t-small text-ink-2";
 
@@ -102,6 +106,88 @@ export function ActionLine({
         )}
       </div>
       {row?.state === "succeeded" ? <NativeReadingReferences receipt={row} /> : null}
+    </div>
+  );
+}
+
+/** Where a publication stopped, and what Pea does next. The prior Page is unchanged in each. */
+const PAGE_PHASES = {
+  check: {
+    where: "its name or HTML was refused",
+    next: "Ask Pea to fix what is named here and publish again.",
+  },
+  capture: {
+    where: "its preview did not render",
+    next: "Ask Pea to fix the errors named here and publish again.",
+  },
+  save: {
+    where: "it could not be saved",
+    next: "Ask Pea to read the Page again and republish it.",
+  },
+} as const;
+
+/**
+ * A Page publication, from its own tool result: `Pea published {title} · open ›` over its capture.
+ * `open ›` is the Page opener every Page link uses, on this host run, whatever the reply says. A
+ * republished Page keeps one card, its latest; a failure says where it stopped and what to do.
+ */
+export function PageLine({ record }: { record: PageRecord }) {
+  const navigation = useShellNavigation();
+  const { slug, title, publication, superseded } = record;
+  const open = (
+    <Button
+      kind="quiet"
+      label={`Open Page ${title}`}
+      onClick={() =>
+        void navigation?.open("page", { page: oneName(slug), query: {}, fragment: "" }, {})
+      }
+    >
+      open ›
+    </Button>
+  );
+  if (publication.state === "publishing")
+    return (
+      <div className={line} data-page={slug} data-page-state="publishing">
+        <span className="truncate">Publishing Page {title}…</span>
+      </div>
+    );
+  if (publication.state === "failed") {
+    const phase = publication.phase ? PAGE_PHASES[publication.phase] : null;
+    return (
+      <div
+        className="flex min-w-0 flex-col gap-0.5 t-small"
+        data-page={slug}
+        data-page-state={superseded ? "superseded" : "failed"}
+      >
+        <span data-tone={superseded ? undefined : "caution"}>
+          Page {title} was not published{phase ? `: ${phase.where}` : ""}.
+          {superseded ? " A later publish succeeded." : ""}
+        </span>
+        {superseded ? null : (
+          <>
+            <span className="whitespace-pre-wrap text-ink-2">{publication.reason}</span>
+            <span className="text-ink-2">
+              {phase?.next ?? "Ask Pea to publish it again."} The Page as it was is unchanged.
+            </span>
+          </>
+        )}
+      </div>
+    );
+  }
+  if (superseded)
+    return (
+      <div className={line} data-page={slug} data-page-state="superseded">
+        <span className="truncate">Pea published Page {title} · published again below</span>
+      </div>
+    );
+  const src = captureUrl(publication.capture.sha256);
+  return (
+    <div className="flex min-w-0 flex-col gap-1" data-page={slug} data-page-state="published">
+      <div className={line}>
+        <span className="truncate">Pea published Page {title}</span>
+        {open}
+      </div>
+      <Thumbnail src={typeof window === "undefined" ? src : runtimeStreamUrl(src)} name={title} />
     </div>
   );
 }

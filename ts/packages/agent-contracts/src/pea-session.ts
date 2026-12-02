@@ -75,6 +75,38 @@ export type SessionRow = typeof SessionRow.Type;
 const itemBase = { ref: ItemRef, run: RunRef };
 const streamingItem = { ...itemBase, text: Schema.String, streaming: Schema.Boolean };
 const ToolOutput = Schema.Json;
+const toolCall = {
+  ...itemBase,
+  call: CallRef,
+  name: Schema.String,
+  title: Schema.String,
+  phase: Schema.Literals(["running", "done", "failed"]),
+  input: optional(Schema.Unknown),
+  output: optional(ToolOutput),
+};
+/**
+ * A Page publication as its own tool result reported it, never as the reply describes it. A
+ * failure without a `phase` is one the publisher never reported (the call's arguments were
+ * refused, or the run stopped): its reason is the engine's words.
+ */
+export const PagePublication = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("publishing") }),
+  Schema.Struct({
+    state: Schema.Literal("published"),
+    key: Schema.NonEmptyString,
+    capture: Schema.Struct({
+      sha256: Schema.NonEmptyString,
+      width: Schema.Number,
+      height: Schema.Number,
+    }),
+  }),
+  Schema.Struct({
+    state: Schema.Literal("failed"),
+    phase: optional(Schema.Literals(["check", "capture", "save"])),
+    reason: Schema.String,
+  }),
+]);
+export type PagePublication = typeof PagePublication.Type;
 export const Item = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("user"),
@@ -86,15 +118,14 @@ export const Item = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal("assistant"), ...streamingItem }),
   Schema.Struct({ kind: Schema.Literal("reasoning"), ...streamingItem }),
+  Schema.Struct({ kind: Schema.Literal("tool"), ...toolCall }),
+  /** A `pe_do` Page publication: its call, the Page it names, and how it ended. */
   Schema.Struct({
-    kind: Schema.Literal("tool"),
-    ...itemBase,
-    call: CallRef,
-    name: Schema.String,
-    title: Schema.String,
-    phase: Schema.Literals(["running", "done", "failed"]),
-    input: optional(Schema.Unknown),
-    output: optional(ToolOutput),
+    kind: Schema.Literal("page"),
+    ...toolCall,
+    slug: Schema.String,
+    pageTitle: Schema.String,
+    publication: PagePublication,
   }),
   Schema.Struct({
     kind: Schema.Literal("plan"),

@@ -93,12 +93,36 @@ async function connectPea() {
   return client;
 }
 
-// One Pea tool call through the real Pea MCP stdio, as the live run (no window needed).
+// One Pea tool call through the real Pea MCP stdio, as the live run (no window needed). It is a
+// transcript tool item as Codex reports one: started, then completed or failed with its result.
 async function peDo(thread, { id: turn }, args) {
   const client = await (peaClient ??= connectPea());
   const _meta = { "x-codex-turn-metadata": { thread_id: thread, turn_id: turn } };
+  const item = {
+    id: randomUUID(),
+    type: "mcpToolCall",
+    server: "pea",
+    tool: "pe_do",
+    arguments: args,
+    status: "inProgress",
+    result: null,
+    error: null,
+  };
+  notify(thread, "item/started", { turnId: turn, item, startedAtMs: Date.now() });
   const result = await client.callTool({ name: "pe_do", arguments: args, _meta });
-  return result.content.find(({ type }) => type === "text")?.text ?? JSON.stringify(result);
+  notify(thread, "item/completed", {
+    turnId: turn,
+    item: {
+      ...item,
+      status: result.isError ? "failed" : "completed",
+      result: { content: result.content, structuredContent: null },
+    },
+    completedAtMs: Date.now(),
+  });
+  // The reply names no link: the transcript's own record is what opens the Page.
+  return args.kind === "page"
+    ? "PEA_FIXTURE_PAGE"
+    : (result.content.find(({ type }) => type === "text")?.text ?? JSON.stringify(result));
 }
 
 async function writeWork(thread, { id: turn }, { expectedDocument, ...input }) {

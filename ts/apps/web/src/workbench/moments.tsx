@@ -37,7 +37,7 @@ import {
   formatBytes,
 } from "./transcript";
 import { actionCall, proposedRecord } from "./chat-plugins";
-import { ActionLine, ProposedLine } from "./record-lines";
+import { ActionLine, PageLine, ProposedLine } from "./record-lines";
 import { Button } from "@pe/kit/lang/button";
 import { annotation } from "#/components/anatomy";
 import { PressContent } from "@pe/kit/anatomy/press-content";
@@ -76,8 +76,9 @@ function callRecords(call: ToolCall) {
   return {
     result,
     proposed,
-    action: proposed ? null : actionCall(call.title, call.args, result),
+    action: proposed || call.page ? null : actionCall(call.title, call.args, result),
     diagram: succeededDiagram(call),
+    page: call.page,
   };
 }
 
@@ -371,8 +372,8 @@ function RunStack({ run }: { run: RunPart[] }) {
  *  no call has either. */
 function RecordsStack({ parts }: { parts: CallPart[] }) {
   const shown = parts.filter((part) => {
-    const { proposed, action, diagram } = callRecords(part.call);
-    return proposed || action || diagram;
+    const { proposed, action, diagram, page } = callRecords(part.call);
+    return proposed || action || diagram || page;
   });
   // The images sit at the group's foot, below every later call's records, visible without opening
   // a call and while one still runs.
@@ -603,7 +604,7 @@ const ToolCallPart = memo(
     const title = toolTitle(call.title);
     const detail = toolDetail(call);
     const tone = failed ? "failed" : running ? "active" : "";
-    const { result, proposed, action, diagram } = callRecords(call);
+    const { result, proposed, action, diagram, page } = callRecords(call);
     // The result names the resolved session and document. Older tool results carry their revision.
     const ran = readRecord(result);
     const ranTarget = readRecord(ran?.target);
@@ -683,6 +684,7 @@ const ToolCallPart = memo(
             )}
           </div>
         ) : null}
+        {recordsOnly && page ? <PageLine record={page} /> : null}
         {recordsOnly && proposed ? <ProposedLine record={proposed} /> : null}
         {recordsOnly && action ? <ActionLine call={action} told={failed} /> : null}
       </div>

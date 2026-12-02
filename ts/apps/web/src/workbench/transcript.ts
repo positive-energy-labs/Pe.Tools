@@ -1,5 +1,5 @@
 import type { Mention } from "@pe/agent-contracts";
-import type { Item, SessionView } from "@pe/agent-contracts/pea-session";
+import type { Item, PagePublication, SessionView } from "@pe/agent-contracts/pea-session";
 import { DateTime, Schema } from "effect";
 
 type ToolOutcome = { result?: unknown } & (
@@ -20,7 +20,17 @@ export type ToolCall = {
   parentMessageId?: string;
   /** Images the call produced so far. */
   images: string[];
+  /** A Page publication's own record: the card the transcript draws for it. */
+  page?: PageRecord;
 } & ToolOutcome;
+
+export type PageRecord = {
+  slug: string;
+  title: string;
+  publication: PagePublication;
+  /** A later publication of the same Page succeeded; this one is history, not the Page. */
+  superseded: boolean;
+};
 
 export type ChatPart =
   | { type: "text"; text: string }
@@ -51,12 +61,18 @@ export interface ChatMessage {
 export function sessionMessages(session: SessionView | undefined): ChatMessage[] {
   if (!session) return [];
   const runs = new Map(session.runs.map((run) => [run.ref.turn, run]));
-  return session.items.map((item) => {
+  // A republished Page has one current card: its latest publication. Earlier ones fold to a line.
+  const current = new Map<string, number>();
+  session.items.forEach((item, index) => {
+    if (item.kind === "page" && item.publication.state === "published")
+      current.set(item.slug, index);
+  });
+  return session.items.map((item, index) => {
     const run = item.run ? runs.get(item.run.turn) : undefined;
     return {
       id: item.ref,
       role: item.kind === "user" ? "user" : item.kind === "notice" ? "system" : "assistant",
-      parts: itemParts(item),
+      parts: itemParts(item, item.kind === "page" && index < (current.get(item.slug) ?? -1)),
       createdAt:
         item.kind === "user" && run?.startedAt ? DateTime.toDate(run.startedAt) : undefined,
       turnId: item.run?.turn,
@@ -69,9 +85,10 @@ export function sessionMessages(session: SessionView | undefined): ChatMessage[]
   });
 }
 
-function itemParts(item: Item): ChatPart[] {
+function itemParts(item: Item, superseded: boolean): ChatPart[] {
   switch (item.kind) {
-    case "tool": {
+    case "tool":
+    case "page": {
       const result = toolValue(item.output);
       const outcome: ToolOutcome =
         item.phase === "failed"
@@ -86,7 +103,15 @@ function itemParts(item: Item): ChatPart[] {
             caption: item.title,
             args: item.input,
             target: toolTarget(item.input),
-            images: toolImages(result),
+            images: item.kind === "page" ? [] : toolImages(result),
+            ...(item.kind === "page" && {
+              page: {
+                slug: item.slug,
+                title: item.pageTitle,
+                publication: item.publication,
+                superseded,
+              },
+            }),
             ...outcome,
           },
         },
@@ -167,25 +192,7 @@ const outputEntries = (output: unknown): unknown[] => (Array.isArray(output) ? o
 
 /** Which images a tool call produced. The transcript strip reads this. */
 function toolImages(output: unknown): string[] {
-  const entries = outputEntries(output);
-  const published = entries.flatMap((part) => {
-    const block = readRecord(part);
-    const metadata = readRecord(
-      typeof part === "string"
-        ? toolValue(part)
-        : block?.type === "text"
-          ? toolValue(block.text)
-          : part,
-    );
-    if (metadata?.kind !== "page" || metadata.ok !== true) return [];
-    return toolImage(metadata.capture)?.url ?? [];
-  });
-  // Prefer a retained Page capture when both copies are present.
-  return [
-    ...new Set(
-      published.length ? published : entries.flatMap((part) => toolImage(part)?.url ?? []),
-    ),
-  ];
+  return [...new Set(outputEntries(output).flatMap((part) => toolImage(part)?.url ?? []))];
 }
 
 /**

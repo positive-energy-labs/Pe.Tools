@@ -27,6 +27,14 @@ export const pagePublicationSchema = z.strictObject({
   width: z.number().int().min(240).max(1600).optional(),
 });
 export type PagePublication = z.infer<typeof pagePublicationSchema>;
+const pageCaptureSchema = z.strictObject({
+  mimeType: z.literal("image/png"),
+  url: z.url(),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  data: z.string().min(1),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+});
 export const pagePublicationResultSchema = z.strictObject({
   ok: z.literal(true),
   kind: z.literal("page"),
@@ -34,14 +42,32 @@ export const pagePublicationResultSchema = z.strictObject({
   slug: z.string(),
   title: z.string(),
   openUrl: z.url(),
-  capture: z.strictObject({
-    mimeType: z.literal("image/png"),
-    url: z.url(),
-    sha256: z.string().regex(/^[0-9a-f]{64}$/),
-    data: z.string().min(1),
-    width: z.number().int().positive(),
-    height: z.number().int().positive(),
-  }),
+  capture: pageCaptureSchema,
+});
+/** The publication as Pea's tool text carries it: the PNG bytes travel as their own image block. */
+export const pagePublishedTextSchema = pagePublicationResultSchema.extend({
+  capture: pageCaptureSchema.omit({ data: true }),
+});
+/** Where a publication stopped: the name and HTML check, the preview render, or the file save. */
+export const pagePublishPhaseSchema = z.enum(["check", "capture", "save"]);
+export type PagePublishPhase = z.infer<typeof pagePublishPhaseSchema>;
+/** The journal refusal code a phase before the save refuses with; a save failure is `prepared: ready`. */
+export const pageRefusalCodes = { check: "page.check", capture: "page.capture" } as const;
+/** A publication that did not complete, as Pea's tool text carries it. The prior Page is unchanged. */
+export const pagePublicationFailureSchema = z.strictObject({
+  ok: z.literal(false),
+  kind: z.literal("page"),
+  slug: z.string(),
+  title: z.string(),
+  phase: pagePublishPhaseSchema,
+  error: z.string(),
+});
+/** What a Page frame tells the host log: it opened, its document loaded, or the Page refused. */
+export const pageSeenSchema = z.strictObject({
+  page: z.string().startsWith("page:"),
+  surface: z.enum(["web", "pwa", "tray", "revit-strip", "revit-pane"]),
+  stage: z.enum(["opened", "loaded", "refused"]),
+  code: z.string().max(100).optional(),
 });
 
 export const peErrorSchema = z.object({
@@ -792,6 +818,15 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "human-or-pea",
       "pages",
       "human-or-pea",
+    ),
+    "page.seen": route(
+      "POST",
+      "/pe/pages/seen",
+      pageSeenSchema,
+      z.strictObject({ accepted: z.literal(true) }),
+      "human",
+      "pages",
+      "human",
     ),
     "page.call": route(
       "POST",

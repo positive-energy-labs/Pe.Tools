@@ -103,6 +103,7 @@ import {
 } from "@pe/host-contracts/kinds";
 import { stateDirectory } from "@pe/host-contracts/service-identity";
 import { nativeViews } from "./page-native-view.ts";
+import { engineDiagnostics } from "./engine/diagnostic.ts";
 
 /**
  * Each library file beside its source on the dev lane, so an edit is live on the next request;
@@ -1208,6 +1209,15 @@ export function createPagesHandler(
   ): Promise<Response> {
     const caller = currentCaller();
     const url = new URL(request.url);
+    // The person's frame says it opened, loaded or was refused: one log line joins it to the
+    // publication by Page key, with the surface that drew it. It changes nothing.
+    if (url.pathname === peRoutes["page.seen"].path && request.method === "POST") {
+      if (caller.kind !== "human") return problem(403, "Only the person's frame reports a Page");
+      const seen = peRoutes["page.seen"].body.safeParse(await request.json().catch(() => null));
+      if (!seen.success) return problem(400, seen.error.message);
+      Effect.runFork(engineDiagnostics.event("page", seen.data));
+      return json({ accepted: true });
+    }
     if (url.pathname === peRoutes["page.publish"].path && request.method === "POST") {
       if (caller.kind !== "human" && caller.kind !== "pea")
         return problem(403, "Page publication requires a human or Pea caller");

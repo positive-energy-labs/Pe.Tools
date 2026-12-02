@@ -13,6 +13,7 @@ import {
   ShellFrame,
   ShellThread,
   ThreadFrame,
+  TurnItem,
   WorkspaceProviderCatalog,
 } from "./wire.ts";
 
@@ -59,6 +60,11 @@ const rpcs = RpcGroup.make(
   Rpc.make("orchestration.getThreadProjection", {
     payload: { threadId },
     success: Projection,
+    error: wireError,
+  }),
+  Rpc.make("orchestration.getTurnItem", {
+    payload: { threadId, itemId: Schema.NonEmptyString },
+    success: Schema.Struct({ item: Schema.NullOr(TurnItem) }),
     error: wireError,
   }),
   Rpc.make("orchestration.dispatchCommand", {

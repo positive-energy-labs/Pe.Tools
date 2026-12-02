@@ -1,10 +1,28 @@
-import { pageAddress, shellBasisSchema } from "@pe/agent-contracts";
+import { pageAddress, pageKeyOf, shellBasisSchema } from "@pe/agent-contracts";
 import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
 import { useEffect, useRef, useState } from "react";
 import { nameOf } from "@pe/web-kernel/route/typed-route";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import type { PageContext } from "./route";
 import { useShellNavigation } from "#/shell/places-navigation";
+import { peClient } from "#/host/pe-client";
+
+/**
+ * The host log's Page line from the person's side: this surface opened the Page, its document
+ * loaded, or it refused. A courtesy record: a lost report changes nothing the person sees.
+ */
+function reportSeen(
+  slug: string,
+  surface: ReturnType<typeof useSurfaceHost>["surface"],
+  stage: "opened" | "loaded" | "refused",
+  code?: string,
+) {
+  const page = pageKeyOf(slug);
+  if (!page) return;
+  peClient
+    .response("page.seen", { body: { page, surface, stage, ...(code ? { code } : {}) } })
+    .catch(() => undefined);
+}
 
 /**
  * What a framed Page posts to the app (ADR 0062, the Page frame contract). A closed union: a later
@@ -52,6 +70,7 @@ export function PageFrame({
   const src = runtimeFrameUrl(pageAddress(slug, target, query, fragment));
   useEffect(() => {
     setRefusal(null);
+    reportSeen(slug, surface, "opened");
     const viewer = frame.current;
     const source = viewer?.contentWindow;
     let active = true;
@@ -64,7 +83,10 @@ export function PageFrame({
         const revision = shellBasisSchema.safeParse(data.revision);
         if (revision.success) void showPlace.current?.(data.place, revision.data, current);
       }
-      if (isFrameMessage(event.data)) setRefusal(event.data);
+      if (isFrameMessage(event.data)) {
+        setRefusal(event.data);
+        reportSeen(slug, surface, "refused", event.data.code);
+      }
       if (
         surface === "revit-pane" &&
         event.origin === "null" &&
@@ -106,6 +128,8 @@ export function PageFrame({
         // navigations (ADR 0062). No allow-same-origin: a Page is never the person.
         sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"
         src={src}
+        // `load` says the frame's document arrived, not that the Page drew what it meant to.
+        onLoad={() => reportSeen(slug, surface, "loaded")}
       />
     </>
   );
