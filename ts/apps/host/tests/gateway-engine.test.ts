@@ -1,4 +1,7 @@
 import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { DateTime, Deferred, Effect, Fiber, Queue, Schema, Stream } from "effect";
 import { expect, vi, type Mock } from "vite-plus/test";
 import { SessionRef, type Lane, type Lanes } from "@pe/agent-contracts/pea-session";
@@ -185,7 +188,7 @@ const engineFixture = (
     yield* Effect.addFinalizer(() => Effect.sync(() => connection.mockRestore()));
     const engine = yield* openEngineOnSidecar(
       {
-        baseDir: "",
+        baseDir: mkdtempSync(join(tmpdir(), "pe-gateway-engine-")),
         workspaceRoot,
         lanes,
         ...(fence ? { bindRuns: () => Effect.succeed({ closePeRunAuthority: fence }) } : {}),

@@ -385,7 +385,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
       return { ok: true, value: { session: parent, run } };
     }
     if (id === "agent-session.cancel") {
-      expect(body).toEqual({ session: parent, run });
+      expect(body).toEqual({ session: parent, target: { run, attempt: "attempt" } });
       publish({ delivery: { busy: false }, runs: [{ ref: run, phase: "interrupted" }] });
       return { ok: true, value: { stopped: [run] } };
     }

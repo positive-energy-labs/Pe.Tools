@@ -24,7 +24,7 @@ SessionRow {   // one roster entry
   kind: "thread" | "fork" | "delegated" | "subagent"
   phase: RunPhase | "idle"; updatedAt: DateTime; archived: boolean
   pinned: boolean; shelf: "active" | "snoozed" | "settled"; snoozedUntil?: DateTime
-  autoSettle: boolean; archiveBlocked?: boolean; regeneratingTitle?: boolean
+  autoSettle: boolean; archiveBlocked?: boolean
 }
 
 SessionView {  // one open conversation
@@ -85,11 +85,11 @@ Outcome<A> = { ok: true; value: A } | { ok: false; refusal: "stale" | "missing" 
 
 ### Composer
 
-The host publishes the observed active run and attempt and projects queued human messages from T3. Interrupt dispatches the draft in one engine command. The engine's attempt events retire the old Pe tool authority and give the replacement its own. Cancel and Resume act on T3's queue. An unconfirmed submission exposes its last delivery choice and retry. The draft revision and content digest identify a message across delivery choices. Each dispatch has a fresh command ID.
+The host publishes the observed active run and attempt and projects queued human messages from T3. Interrupt dispatches the draft in one engine command. The engine's attempt events retire the old Pe tool authority and give the replacement its own. Cancel and Resume act on T3's queue. An unconfirmed submission exposes its last delivery choice and retry. The draft revision, text and attachment IDs identify a message across delivery choices. Each dispatch has a fresh command ID. The host retains delivery receipts independently of the transcript window.
 
 One headless controller in `ts/apps/web/src/workbench/composer-controller.ts` with a thin React binding (`use-composer.ts`). The controller reads `SessionView` and calls `AgentHandle`. It owns per-session drafts with revisions in `sessionStorage`, compare-and-clear on the acknowledged revision, and the primary action.
 
-New chats use the first 100 trimmed characters as the title. Rename edits it directly. Pe does not request generated titles. The pinned engine can still generate one after maintenance-only history or at an agent's request, and may charge a different setup. Pe would need the engine to enforce the chat's exact provider and model with both fallbacks disabled before it could request generated titles.
+New chats use the first 100 trimmed characters as the title. Rename edits it directly. Pe does not request generated titles. The pinned engine can still generate one after maintenance-only history or through the agent tool `t3_thread_update` with action `regenerate_title`. Either path may charge a different setup. Pe would need the engine to enforce the chat's exact provider and model with both fallbacks disabled before it could request generated titles.
 
 The new-thread composer shows the project default from `agent-models`, saves picker changes through `setModel` and waits for acknowledgement. The first Send carries the displayed choice. When a saved model is unavailable, the composer asks for a choice. An existing thread's picker opens at Model and names the engine in its header. The picker footer opens Settings at Pea.
 

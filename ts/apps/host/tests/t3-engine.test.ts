@@ -7,7 +7,8 @@ import * as Ownership from "../src/host-ownership.ts";
 import * as CodexSetup from "../src/engine/codex-setup.ts";
 import { openHostEngine } from "../src/engine/production.ts";
 import { execFile } from "node:child_process";
-import { access, mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -228,7 +229,7 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
     );
     const engine = yield* openEngineOnSidecar(
       {
-        baseDir: "",
+        baseDir: mkdtempSync(join(tmpdir(), "pe-t3-engine-")),
         workspaceRoot: "",
         lanes: fixtureLanes,
         bindRuns: () => Effect.succeed({ closePeRunAuthority: fence }),
@@ -703,6 +704,177 @@ const activeAttempt = (engine: SessionEngine, run: RunRef) =>
   );
 
 effectTest(
+  "pinned delivery replays outside the transcript window and protects held messages and uploads",
+  () =>
+    TestClock.withLive(
+      isolatedEngine((engine, binaryPath, sidecar) =>
+        Effect.gen(function* () {
+          yield* activateFixture(engine, binaryPath);
+          const first = {
+            model: fixtureChoice,
+            delivery: { kind: "send" as const },
+            draftRevision: "durable",
+            text: "First saved draft",
+            attachments: [],
+            context: { viewer: { path: "/ops", title: "Before" } },
+          };
+          const accepted = yield* engine.handle.send(first);
+          if (!accepted.ok || !accepted.value.run) return yield* Effect.fail(accepted);
+          const { session } = accepted.value;
+          expect(
+            yield* engine.handle.send({
+              ...first,
+              context: { viewer: { path: "/ops", title: "After" } },
+            }),
+          ).toEqual(accepted);
+          const enqueue = (text: string) =>
+            engine.handle.send({
+              session,
+              delivery: { kind: "queue" },
+              draftRevision: text,
+              text,
+              attachments: [],
+              context: {},
+            });
+          for (let index = 0; index < 13; index++) {
+            const sent = yield* enqueue(`Follow-up ${index}`);
+            expect(sent.ok).toBe(true);
+          }
+          const rpc = yield* connectT3(sidecar);
+          const snapshot = () => rpc["orchestration.getThreadProjection"]({ threadId: session });
+          yield* waitView(
+            engine,
+            session,
+            (v) =>
+              !v.delivery.busy &&
+              !v.queued.length &&
+              v.items.some((item) => item.kind === "user" && item.text === "Follow-up 12"),
+          );
+          const before = yield* snapshot();
+          expect(before.messages.some(({ text }) => text.includes("First saved draft"))).toBe(
+            false,
+          );
+          expect(before.runs.at(-1)?.ordinal).toBe(14);
+          const baseDir = join(dirname(binaryPath), "t3");
+          const reopened = yield* openEngineOnSidecar(
+            {
+              baseDir,
+              workspaceRoot: join(dirname(binaryPath), "world"),
+              lanes: fixtureLanes,
+            },
+            sidecar,
+          );
+          expect(yield* reopened.handle.send(first)).toEqual(accepted);
+          expect((yield* snapshot()).runs.at(-1)?.ordinal).toBe(14);
+
+          const files = yield* Effect.forEach(["same.txt", "same.txt"], (name) =>
+            engine.assets.stage({ name, mimeType: "text/plain", bytes: new Uint8Array([1]) }),
+          );
+          const attachments = files.flatMap((result) => (result.ok ? [result.value] : []));
+          expect(attachments).toHaveLength(2);
+          const uploads = join(baseDir, "userdata", "attachments");
+          const leaves = yield* Effect.tryPromise(() => readdir(uploads));
+          const removed = leaves.find((leaf) => leaf.startsWith(attachments[0]! + "."));
+          if (!removed) return yield* Effect.fail("Fixture upload missing before deletion");
+          yield* Effect.tryPromise(() => unlink(join(uploads, removed)));
+          const withFiles = {
+            session,
+            delivery: { kind: "send" as const },
+            draftRevision: "deleted-file",
+            text: "Keep this draft",
+            attachments,
+            context: {},
+          };
+          expect(
+            yield* act(engine, "agent-session.send", withFiles).pipe(
+              Effect.flatMap(Schema.decodeUnknownEffect(SendOutcome)),
+            ),
+          ).toMatchObject({ ok: false, refusal: "missing", missingAttachments: [attachments[0]] });
+
+          const running = yield* sendFixture(engine, "Keep running until stopped", session);
+          const target = yield* activeAttempt(engine, running);
+          expect((yield* enqueue("Leave this queued")).ok).toBe(true);
+          expect((yield* engine.handle.cancel({ session, target })).ok).toBe(true);
+          yield* waitView(engine, session, (v) => v.resumeQueue === true);
+          const signedOut = join(dirname(binaryPath), "fixture-signed-out");
+          const refresh = () =>
+            rpc["server.refreshProviders"]({
+              instanceId: fixtureModel.instanceId,
+              fresh: true,
+              workspaceSnapshotsOnDemand: true,
+            });
+          yield* Effect.tryPromise(() => writeFile(signedOut, ""));
+          expect(
+            (yield* refresh()).providers.find((row) => row.instanceId === fixtureModel.instanceId)
+              ?.auth?.status,
+          ).toBe("unknown");
+          const waitForBlockedSetup = (cause?: string) =>
+            Effect.gen(function* () {
+              const selected = yield* Deferred.make<void>();
+              const release = engine.observeLanes((catalog) => {
+                if (
+                  !("error" in catalog) &&
+                  catalog.lanes.some(
+                    ({ id, state }) =>
+                      id === fixtureChoice.lane &&
+                      state.is === "needs" &&
+                      (cause === undefined || state.why === cause),
+                  )
+                )
+                  Deferred.doneUnsafe(selected, Effect.void);
+              });
+              yield* Deferred.await(selected).pipe(
+                Effect.timeout("15 seconds"),
+                Effect.ensuring(Effect.sync(release)),
+              );
+            });
+          yield* waitForBlockedSetup();
+          const rejected = yield* engine.handle.organize({ session, act: { kind: "resumeQueue" } });
+          expect(rejected).toMatchObject({ ok: false, refusal: "refused" });
+          expect((yield* engine.readSession(session)).queued).toMatchObject([
+            { text: "Leave this queued", held: true },
+          ]);
+          yield* Effect.tryPromise(() => unlink(signedOut));
+          yield* refresh();
+          yield* waitForFixtureLane(engine, fixtureChoice.lane);
+          expect(
+            (yield* engine.handle.organize({ session, act: { kind: "resumeQueue" } })).ok,
+          ).toBe(true);
+          yield* waitView(
+            engine,
+            session,
+            (v) =>
+              !v.delivery.busy &&
+              !v.queued.length &&
+              v.items.some((item) => item.kind === "user" && item.text === "Leave this queued"),
+          );
+          const quota = yield* sendFixture(engine, "fixture-quota", session);
+          yield* activeAttempt(engine, quota);
+          expect((yield* enqueue("Send this after quota recovery")).ok).toBe(true);
+          yield* Effect.tryPromise(() =>
+            writeFile(join(dirname(binaryPath), "quota-fixture-release"), ""),
+          );
+          yield* waitView(engine, session, (v) => v.resumeQueue === true);
+          yield* waitForBlockedSetup("quota-exhausted");
+          expect(
+            (yield* engine.handle.organize({ session, act: { kind: "resumeQueue" } })).ok,
+          ).toBe(true);
+          yield* waitView(
+            engine,
+            session,
+            (v) =>
+              !v.queued.length &&
+              v.items.some(
+                (item) => item.kind === "user" && item.text === "Send this after quota recovery",
+              ),
+          );
+        }),
+      ),
+    ),
+  160_000,
+);
+
+effectTest(
   "the pinned engine delivers an interrupt that reaches it after completion as a new turn",
   () =>
     TestClock.withLive(
@@ -732,7 +904,7 @@ effectTest(
           );
           const peer = yield* openEngineOnSidecar(
             {
-              baseDir: dirname(binaryPath),
+              baseDir: join(dirname(binaryPath), "t3"),
               workspaceRoot: join(dirname(binaryPath), "world"),
               lanes: fixtureLanes,
             },
