@@ -10,6 +10,7 @@ import {
   Fiber,
   FiberSet,
   Result,
+  Schedule,
   Schema,
   Semaphore,
   Scope,
@@ -1184,7 +1185,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     session: SessionRef,
     messageId: string,
     original?: SendWatch,
-    settledReplay = false,
   ) {
     if (watchingSends.has(messageId)) return;
     watchingSends.add(messageId);
@@ -1206,7 +1206,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
               [...projection.runs.values()].find(
                 ({ userMessageId }) => userMessageId === messageId,
               );
-            if (settledReplay && projection && frame.kind === "snapshot" && !run) return {};
             if (run && projection && !observed) {
               const entry = byInstance(projection.modelSelection.instanceId);
               const life = entry && memberships.get(entry.instanceId);
@@ -1214,10 +1213,9 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
               // Replaying settled history cannot replace newer setup evidence.
               if (
                 run.completedAt &&
-                ((settledReplay && life.result) ||
-                  [...projection.runs.values()].some(
-                    (later) => later.ordinal > run.ordinal && later.startedAt !== null,
-                  ))
+                [...projection.runs.values()].some(
+                  (later) => later.ordinal > run.ordinal && later.startedAt !== null,
+                )
               )
                 return {};
               const model = projection.modelSelection.model;
@@ -1249,6 +1247,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           }),
         ),
         Stream.filter((value) => value !== undefined),
+        Stream.concat(Stream.fail(new ReloadProjection())),
         Stream.runHead,
       );
       const result = outcome._tag === "Some" ? outcome.value.result : undefined;
@@ -1264,7 +1263,9 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       life.result = { result, order };
       lanesChanged();
     });
-    yield* watch().pipe(
+    return yield* watch().pipe(
+      // Launch may create the chat after the watcher first subscribes.
+      Effect.retry({ schedule: Schedule.spaced("750 millis") }),
       Effect.timeout("12 hours"),
       Effect.ignore,
       Effect.ensuring(Effect.sync(() => watchingSends.delete(messageId))),
@@ -1304,7 +1305,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const work = sendTurn(input, commandId, messageId, digest, session, facts).pipe(
       Effect.ensuring(Effect.sync(() => sendingOn.delete(session))),
     );
-    return yield* act(withChatAct(session, work)).pipe(
+    const owned = act(withChatAct(session, work)).pipe(
       Effect.onExit((exit) =>
         exit._tag === "Success"
           ? report(exit.value)
@@ -1317,6 +1318,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             }),
       ),
     );
+    // The caller only joins the send. The engine scope owns dispatch, the chat
+    // admission, and receipt settlement even after that caller leaves.
+    const fiber = yield* owned.pipe(Effect.forkIn(engineScope, { uninterruptible: false }));
+    return yield* Fiber.join(fiber);
   });
 
   const sendTurn = Effect.fn("T3Engine.sendTurn")(function* (
@@ -1335,9 +1340,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const receipts = deliveryReceipts(options.baseDir, stableId(session));
     const entries = yield* receipts.read();
     const prior = entries.find(({ id }) => id === messageId);
-    const accepted = <E>(runId: Effect.Effect<string | undefined, E>, watcher?: SendWatch) =>
+    const accepted = <E>(runId: Effect.Effect<string | undefined, E>) =>
       Effect.gen(function* () {
-        yield* watchSend(session, messageId, watcher, prior?.accepted).pipe(Effect.uninterruptible);
         const run = yield* runId;
         if (!prior?.accepted)
           yield* receipts.write(entries, messageId, {
@@ -1350,6 +1354,16 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       });
     if (prior?.accepted) {
       facts.cause = "replayed";
+      if (!watchingSends.has(messageId)) {
+        const observed = yield* Effect.option(view(session));
+        const run =
+          observed._tag === "Some"
+            ? [...observed.value.runs.values()].find(
+                ({ userMessageId }) => userMessageId === messageId,
+              )
+            : undefined;
+        if (run && !run.completedAt) yield* watchSend(session, messageId);
+      }
       return yield* accepted(Effect.succeed(prior.run));
     }
     // The caller may have lost its first reply before it learned the session id.
@@ -1368,7 +1382,9 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     if (current?.messages.has(messageId)) {
       watchBinding(session, Boolean(current.activeRun));
       facts.cause = "replayed";
-      return yield* accepted(Effect.succeed(current.messages.get(messageId)?.runId ?? undefined));
+      const run = current.messages.get(messageId)?.runId ?? undefined;
+      if (!run || !current.runs.get(run)?.completedAt) yield* watchSend(session, messageId);
+      return yield* accepted(Effect.succeed(run));
     }
     if (prior)
       return decline(
@@ -1438,7 +1454,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             },
       ),
     );
-    const deliveryFailure = Effect.fn("T3Engine.deliveryFailure")(function* (error: unknown) {
+    const deliveryFailure = Effect.fn("T3Engine.deliveryFailure")(function* (
+      error: unknown,
+      stopWatching: Effect.Effect<void>,
+    ) {
       const definite = error instanceof ActUnavailable && error.refusal === "refused";
       const rejectedUpload = Schema.is(
         Schema.Struct({
@@ -1448,7 +1467,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           ),
         }),
       )(error);
-      if (definite || rejectedUpload) yield* receipts.write(entries, messageId);
+      if (definite || rejectedUpload) {
+        yield* stopWatching;
+        yield* receipts.write(entries, messageId);
+      }
       // The upload can disappear after preflight and before the engine claims it.
       if ((definite || rejectedUpload) && input.attachments.some((ref) => stagedAssets.has(ref))) {
         const files = yield* stagedFiles();
@@ -1476,23 +1498,19 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           yield* clear;
           return changed;
         }
-        const final = yield* stillReady.pipe(Effect.tapError(() => clear));
+        // Follow the message ID before issuing the command. The stream can
+        // reveal an accepted run while its command reply is still in flight.
+        const watcher = yield* watchSend(session, messageId, { entry, life, model, order });
+        const stopWatching = watcher ? Fiber.interrupt(watcher) : Effect.void;
+        const abandon = stopWatching.pipe(Effect.andThen(clear));
+        const final = yield* stillReady.pipe(Effect.tapError(() => abandon));
         if (final.problem) {
-          yield* clear;
+          yield* abandon;
           return decline("refused", final.problem, final.cause);
         }
-        return yield* Effect.uninterruptibleMask((restore) =>
-          Effect.gen(function* () {
-            const result = yield* restore(Effect.suspend(operation)).pipe(Effect.result);
-            if (Result.isFailure(result)) return yield* restore(deliveryFailure(result.failure));
-            return yield* accepted(restore(Effect.suspend(() => runId(result.success))), {
-              entry,
-              life,
-              model,
-              order,
-            });
-          }),
-        );
+        const result = yield* Effect.suspend(operation).pipe(Effect.result);
+        if (Result.isFailure(result)) return yield* deliveryFailure(result.failure, stopWatching);
+        return yield* accepted(runId(result.success));
       });
     if (!current) {
       const selection = modelSelection(entry, choice);

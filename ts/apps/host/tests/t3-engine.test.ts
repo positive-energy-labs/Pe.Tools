@@ -709,6 +709,102 @@ const activeAttempt = (engine: SessionEngine, run: RunRef) =>
   );
 
 effectTest(
+  "pinned send observes quota after its caller leaves before the command reply",
+  () =>
+    TestClock.withLive(
+      isolatedEngine((engine, binaryPath, sidecar) =>
+        Effect.gen(function* () {
+          yield* activateFixture(engine, binaryPath);
+          const root = yield* sendFixture(engine, "Caller interruption");
+          yield* settledFixture(engine, root);
+          const session = root.thread;
+          const rpc = yield* connectT3(sidecar);
+          const dispatch = rpc["orchestration.dispatchCommand"];
+          const subscribe = rpc["orchestration.subscribeThread"];
+          const accepted = yield* Deferred.make<void>();
+          const reply = yield* Deferred.make<void>();
+          const ended = yield* Deferred.make<void>();
+          let subscriptions = 0;
+          const wrapped = vi.spyOn(Rpc, "connectT3").mockReturnValueOnce(
+            Effect.succeed({
+              ...rpc,
+              "orchestration.dispatchCommand": (command) =>
+                Effect.gen(function* () {
+                  const result = yield* dispatch(command);
+                  yield* Deferred.succeed(accepted, undefined);
+                  yield* Deferred.await(reply);
+                  return result;
+                }),
+              "orchestration.subscribeThread": (input) => {
+                subscriptions++;
+                return subscribe(input).pipe(Stream.ensuring(Deferred.succeed(ended, undefined)));
+              },
+            }),
+          );
+          const peer = yield* openEngineOnSidecar(
+            {
+              baseDir: join(dirname(binaryPath), "t3"),
+              workspaceRoot: join(dirname(binaryPath), "world"),
+              lanes: fixtureLanes,
+            },
+            sidecar,
+          ).pipe(Effect.ensuring(Effect.sync(() => wrapped.mockRestore())));
+          yield* waitForFixtureLane(peer, fixtureChoice.lane);
+          const draft = {
+            session,
+            delivery: { kind: "send" as const },
+            draftRevision: "interrupted-caller",
+            text: "fixture-quota",
+            attachments: [],
+            context: {},
+          };
+          const blocked = yield* Deferred.make<void>();
+          const unobserve = peer.observeLanes((catalog) => {
+            if (
+              !("error" in catalog) &&
+              catalog.lanes.some(
+                ({ id, state }) =>
+                  id === fixtureChoice.lane &&
+                  state.is === "needs" &&
+                  state.why === "quota-exhausted",
+              )
+            )
+              Deferred.doneUnsafe(blocked, Effect.void);
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(unobserve));
+          const caller = yield* peer.handle.send(draft).pipe(Effect.forkScoped);
+          yield* Deferred.await(accepted).pipe(Effect.timeout("15 seconds"));
+          yield* Fiber.interrupt(caller);
+          expect(yield* peer.handle.send(draft)).toMatchObject({ ok: false, refusal: "refused" });
+          yield* Effect.tryPromise(() =>
+            writeFile(join(dirname(binaryPath), "quota-fixture-release"), ""),
+          );
+          yield* Deferred.await(blocked).pipe(Effect.timeout("10 seconds"));
+          yield* Deferred.await(ended);
+          expect(subscriptions).toBe(1);
+          const state = () => rpc["orchestration.getThreadProjection"]({ threadId: session });
+          const failed = (yield* state()).runs.at(-1);
+          expect(failed?.status).toBe("failed");
+
+          yield* Deferred.succeed(reply, undefined);
+          const replay = yield* Effect.gen(function* () {
+            const outcome = yield* peer.handle.send(draft);
+            if (!outcome.ok) return yield* Effect.fail(outcome);
+            return outcome;
+          }).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("100 millis") }));
+          expect(replay).toEqual({
+            ok: true,
+            value: { session, run: { thread: session, turn: failed?.id } },
+          });
+          expect((yield* state()).runs.at(-1)?.ordinal).toBe(failed?.ordinal);
+          expect(subscriptions).toBe(1);
+        }),
+      ),
+    ),
+  100_000,
+);
+
+effectTest(
   "pinned send rechecks after receipt rename and watches even when finalization fails",
   () =>
     TestClock.withLive(
@@ -721,7 +817,7 @@ effectTest(
           const rpc = yield* connectT3(sidecar);
           const state = () => rpc["orchestration.getThreadProjection"]({ threadId: session });
           const rename = filesystem.rename;
-          let retire = true;
+          let retire: "before" | "after" | undefined;
           let writeDenied = false;
           const fault = vi.spyOn(filesystem, "rename").mockImplementation(async (from, to) => {
             if (String(to).includes("delivery-receipts")) {
@@ -735,9 +831,13 @@ effectTest(
                   ),
                 )(entries).at(-1)?.accepted === false;
               if (retire && pending) {
-                retire = false;
-                engine.replaceLanes([]);
-              } else if (!retire && !pending && !writeDenied && armed) {
+                const when = retire;
+                retire = undefined;
+                if (when === "before") engine.replaceLanes([]);
+                await rename(from, to);
+                if (when === "after") engine.replaceLanes([]);
+                return;
+              } else if (!pending && !writeDenied && armed) {
                 writeDenied = true;
                 throw Object.assign(Error("Fixture denied receipt finalization"), {
                   code: "EACCES",
@@ -757,11 +857,17 @@ effectTest(
             context: {},
           };
           const before = (yield* state()).runs.at(-1)?.ordinal;
-          expect(yield* engine.handle.send(draft)).toMatchObject({ ok: false, refusal: "refused" });
-          expect(retire).toBe(false);
-          expect((yield* state()).runs.at(-1)?.ordinal).toBe(before);
-          engine.replaceLanes(fixtureLanes);
-          yield* waitForFixtureLane(engine, fixtureChoice.lane);
+          for (const when of ["before", "after"] as const) {
+            retire = when;
+            expect(yield* engine.handle.send(draft)).toMatchObject({
+              ok: false,
+              refusal: "refused",
+            });
+            expect(retire).toBeUndefined();
+            expect((yield* state()).runs.at(-1)?.ordinal).toBe(before);
+            engine.replaceLanes(fixtureLanes);
+            yield* waitForFixtureLane(engine, fixtureChoice.lane);
+          }
           const retry = yield* engine.handle.send(draft);
           if (!retry.ok || !retry.value.run) return yield* Effect.fail(retry);
           yield* settledFixture(engine, retry.value.run);
