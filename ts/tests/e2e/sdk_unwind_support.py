@@ -10,7 +10,8 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
-from urllib.request import urlopen
+from time import monotonic_ns
+from urllib.request import ProxyHandler, build_opener, urlopen
 
 CHECKOUT = Path(__file__).resolve().parents[3]
 EFFECTS = {"not-sent", "sent-effect-unknown", "effect-observed"}
@@ -162,14 +163,25 @@ class OwnedDrive:
         check(lambda name: read_json(self.ev / f"{name}.json"))
         print(f"OBSERVED: assertions passed at {self.state['commit']}")
 
-    def pea(self, name, key, body):
-        svc = self.accept.service(self.state)
-        require(svc and svc["pid"] == self.host["pid"] and svc["port"] == self.host["port"],
-                "Pea host ownership changed")
-        self.accept.refuse_owner(self.state, svc["pid"], svc["port"])
+    def health(self):
+        pid, port = self.host["pid"], self.host["port"]
+        require(type(port) is int and 0 < port <= 65535, "Invalid acceptance host port")
+        self.accept.refuse_owner(self.state, pid, port)
+        url = f"http://127.0.0.1:{port}"
+        opener = build_opener(ProxyHandler({}), self.accept.NoRedirect())
+        with opener.open(url + "/host/status", timeout=5) as reply:
+            require(reply.status == 200, "Pea host did not answer its health route")
+            status = json.load(reply)
+        require(status["processId"] == pid and status["lane"] == "dev"
+                and Path(status["sourceRoot"]).resolve() == CHECKOUT and status["runtimeIdentity"],
+                "Public health does not identify the owned dev host")
+        return status
+
+    def pea(self, name, key, body, *, watchdog_ms=None):
+        self.health()
         self.save(f"{name}-request", body)
         argv = ["node", "--import", "jiti/register", "apps/pea/src/main.ts", "host", "call",
-                "--host", f"http://127.0.0.1:{svc['port']}", "--key", key, "--action-id",
+                "--host", f"http://127.0.0.1:{self.host['port']}", "--key", key, "--action-id",
                 str(uuid.uuid4()), "--request-file", str(self.ev / f"{name}-request.json")]
         env = self.accept.env(self.state)
         env.pop("PE_CONTEXT", None)
@@ -178,16 +190,29 @@ class OwnedDrive:
             env["PE_CONTEXT"] = self.token
         output = self.ev / f"{name}.json"
         with self.accept.command_record(self.run, argv, CHECKOUT / "ts", output) as record:
-            reply = subprocess.run(argv, env=env, cwd=CHECKOUT / "ts", capture_output=True)
+            started = monotonic_ns()
+            expired = False
+            try:
+                reply = subprocess.run(argv, env=env, cwd=CHECKOUT / "ts", capture_output=True,
+                                       timeout=None if watchdog_ms is None else watchdog_ms / 1000)
+            except subprocess.TimeoutExpired as error:
+                expired = True
+                output.write_bytes(error.stdout or b"")
+                (self.ev / f"{name}.stderr").write_bytes(error.stderr or b"")
+                raise AssertionError(f"{name}: Pea did not answer within {watchdog_ms} ms") from error
+            finally:
+                if watchdog_ms is not None:
+                    self.save(f"{name}-elapsed", {"elapsedMs": (monotonic_ns() - started) / 1_000_000,
+                                                  "watchdogExpired": expired})
             record["exitCode"] = reply.returncode
             output.write_bytes(reply.stdout)
             (self.ev / f"{name}.stderr").write_bytes(reply.stderr)
         return read_json(output)
 
-    def open(self, name, path, **options):
+    def open(self, name, path, *, watchdog_ms=None, **options):
         return self.pea(name, "instances.open", {
             "source": path, "links": "allow", "into": {"session": {"id": self.session}}, **options,
-        })
+        }, watchdog_ms=watchdog_ms)
 
     def close(self, name, row):
         process = {key: self.process[key] for key in ("pid", "processStartUtc", "executable")}

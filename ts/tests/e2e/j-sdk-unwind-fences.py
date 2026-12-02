@@ -9,6 +9,14 @@ from sdk_unwind_support import CHECKOUT, OwnedDrive, effect, envelope, journey, 
 NAME = "j1-revit-copy.rvt"
 
 
+def require_stale_refusal(reply):
+    result = pea_result(reply, "instances.close", caller="pea")
+    receipt = reply["result"]["receipt"]
+    require(result["state"] == "refused" and (receipt.get("refusal") or {}).get("code") == "stale-fence",
+            "Close did not return the public stale-fence refusal")
+    effect(result, "not-sent")
+
+
 def check(observe):
     witness = observe("j1-subscription")
     path = observe("j1-model")
@@ -19,9 +27,7 @@ def check(observe):
     current, = matching_docs(observe("j1-live"), path)
     require(previous["key"] == current["key"] and previous["fence"] != current["fence"],
             "The fences must come from different lifetimes of the same document")
-    stale = pea_result(observe("j1-stale-close"), "instances.close", caller="pea")
-    require(stale["state"] == "refused", "The stale fence did not refuse")
-    effect(stale, "not-sent")
+    require_stale_refusal(observe("j1-stale-close"))
     still_open, = matching_docs(observe("j1-after-refusal"), path)
     require(still_open["fence"] == current["fence"], "The stale close changed the live document")
     closed = pea_result(observe("j1-live-close"), "instances.close", caller="pea")
@@ -74,21 +80,23 @@ def native(args, verify):
     previous, = matching_docs(drive.sdk("j1-previous", "doc", "list"), path)
     with browser_witness(drive, previous["key"]) as step:
         step("before")
+        step("arm-present")
         initial_close = pea_result(drive.close("j1-initial-close", previous), "instances.close", caller="pea")
         effect(initial_close, "effect-observed")
         require(not matching_docs(drive.sdk("j1-between", "doc", "list"), path), "Setup close failed")
         step("between")
+        step("arm-absent")
         drive.open("j1-open", path)
         current, = matching_docs(drive.sdk("j1-live", "doc", "list"), path)
         require(previous["key"] == current["key"] and previous["fence"] != current["fence"],
                 "No real stale fence was produced")
         step("after-open")
-        stale = pea_result(drive.close("j1-stale-close", previous), "instances.close", caller="pea")
-        require(stale["state"] == "refused", "The stale fence did not refuse")
-        effect(stale, "not-sent")
+        step("arm-present")
+        require_stale_refusal(drive.close("j1-stale-close", previous))
         still_open, = matching_docs(drive.sdk("j1-after-refusal", "doc", "list"), path)
         require(still_open["fence"] == current["fence"], "Stale close changed the live target")
         step("after-refusal")
+        step("arm-present")
         drive.close("j1-live-close", current)
         step("after-close")
     drive.sdk("j1-after-close", "doc", "list")
@@ -103,12 +111,14 @@ def configure(parser):
 if __name__ == "__main__":
     before = {"path": NAME, "key": "fixture-document", "fence": {"openId": "previous"}}
     after = {**before, "fence": {"openId": "current"}}
+    stale = pea_reply("instances.close", "refused", "not-sent")
+    stale["result"]["receipt"]["refusal"] = {"kind": "domain", "code": "stale-fence", "message": "The open fence changed"}
     journey(check, {
         "j1-model": NAME,
         "j1-open": pea_reply("instances.open", "ok", "effect-observed"),
         "j1-previous": envelope([before]),
         "j1-live": envelope([after]),
-        "j1-stale-close": pea_reply("instances.close", "refused", "not-sent"),
+        "j1-stale-close": stale,
         "j1-after-refusal": envelope([after]),
         "j1-live-close": pea_reply("instances.close", "ok", "effect-observed"),
         "j1-after-close": envelope([]),

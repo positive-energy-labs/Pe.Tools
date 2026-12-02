@@ -1,8 +1,44 @@
 """Confirm that two checkout pins drive separate Revit sessions and negotiate with the seat worker."""
 
+import json
+import subprocess
+from datetime import datetime
 from pathlib import Path
 
 from sdk_unwind_support import CHECKOUT, OwnedDrive, effect, envelope, journey, matching_docs, pea_reply, pea_result, read_json, require
+
+
+def process_snapshot(first, second):
+    pids = [first["pid"], second["pid"]]
+    require(all(type(pid) is int and pid > 0 for pid in pids) and pids[0] != pids[1],
+            "Supply the two different Revit process IDs")
+    script = (
+        "$at = [DateTime]::UtcNow.ToString('o'); "
+        f"$processes = @(Get-Process -Id {pids[0]},{pids[1]} -ErrorAction Stop | ForEach-Object {{ "
+        "@{pid=$_.Id; name=$_.ProcessName; processStartUtc=$_.StartTime.ToUniversalTime().ToString('o')} }); "
+        "ConvertTo-Json -Compress -InputObject @{ observedAtUtc=$at; processes=$processes }"
+    )
+    reply = subprocess.run(["powershell", "-NoProfile", "-Command", script],
+                           capture_output=True, text=True, check=True, timeout=10)
+    return json.loads(reply.stdout)
+
+
+def require_overlap(snapshot, runs):
+    at = datetime.fromisoformat(snapshot["observedAtUtc"])
+    require(at.utcoffset() is not None and len(snapshot["processes"]) == 2,
+            "Missing common observation of both Revit processes")
+    identities = {}
+    for process in snapshot["processes"]:
+        started = datetime.fromisoformat(process["processStartUtc"])
+        require(process["name"].casefold() == "revit" and started.utcoffset() is not None and started <= at,
+                "Process observation does not establish overlapping Revit lifetimes")
+        identities[process["pid"]] = started
+    for run in runs:
+        started = datetime.fromisoformat(run["processStartUtc"])
+        require(identities.get(run["pid"]) == started, "Both original Revit incarnations were not alive together")
+        resolved = run["list"]["resolved"]
+        require(resolved["pid"] == run["pid"] and datetime.fromisoformat(resolved["processStartUtc"]) == started,
+                "Document census came from a different Revit incarnation")
 
 
 def check(observe):
@@ -12,6 +48,7 @@ def check(observe):
     require(first["session"] != second["session"] and first["pid"] != second["pid"],
             "The drives resolved to the same Revit session or process")
     require(first["hostPid"] != second["hostPid"], "The drives used the same host")
+    require_overlap(observe("j2-overlap"), (first, second))
     workers = []
     seat_phases = []
     for run, other in ((first, second), (second, first)):
@@ -58,13 +95,16 @@ def native(args, verify):
     own_key = f"j2-{args.side}"
     observation = drive.save(own_key, {
         "checkout": str(CHECKOUT), "commit": drive.state["commit"], "pin": version,
-        "session": drive.session, "pid": drive.process["pid"], "hostPid": drive.host["pid"],
+        "session": drive.session, "pid": drive.process["pid"], "processStartUtc": drive.process["processStartUtc"],
+        "hostPid": drive.host["pid"],
         "model": path, "open": opened, "list": listed, "seat": seat,
     })
     if args.peer:
         peer_key = "j2-first" if args.side == "second" else "j2-second"
-        verify({own_key: observation, peer_key: read_json(args.peer)}.__getitem__)
-        print("OBSERVED: both checkout observations passed. Verify overlapping session custody before stamping.")
+        peer = read_json(args.peer)
+        overlap = drive.save("j2-overlap", process_snapshot(observation, peer))
+        verify({own_key: observation, peer_key: peer, "j2-overlap": overlap}.__getitem__)
+        print("OBSERVED: both checkout observations passed with overlapping Revit process lifetimes.")
     else:
         print("Captured one side. Keep both sessions active during the comparison.")
 
@@ -79,10 +119,13 @@ def configure(parser):
 def fixture(side, pid, state):
     model = f"{side}/copy.rvt"
     version, contract = f"1.0.0-beta.{pid}", f"contract-{pid}"
+    started = f"2026-12-02T20:00:{pid}Z"
     return {
-        "checkout": side, "pin": version, "pid": pid, "hostPid": pid + 100, "session": f"acc-{side}",
+        "checkout": side, "pin": version, "pid": pid, "processStartUtc": started,
+        "hostPid": pid + 100, "session": f"acc-{side}",
         "model": model, "open": pea_reply("instances.open", "ok", "effect-observed"),
-        "list": {**envelope([{"path": model}]), "sdkVersion": version, "contract": contract},
+        "list": {**envelope([{"path": model}]), "sdkVersion": version, "contract": contract,
+                 "resolved": {"pid": pid, "processStartUtc": started}},
         "seat": {
             "exitCode": 0 if state == "running" else 3,
             "diagnostics": [] if state == "running" else [{"code": "seat.version-mismatch"}],
@@ -99,5 +142,11 @@ def fixture(side, pid, state):
 
 
 if __name__ == "__main__":
-    journey(check, {"j2-first": fixture("first", 41, "version-mismatch"), "j2-second": fixture("second", 42, "running")},
-            native, configure)
+    first, second = fixture("first", 41, "version-mismatch"), fixture("second", 42, "running")
+    journey(check, {
+        "j2-first": first, "j2-second": second,
+        "j2-overlap": {"observedAtUtc": "2026-12-02T20:01:00Z", "processes": [
+            {"name": "Revit", "pid": run["pid"], "processStartUtc": run["processStartUtc"]}
+            for run in (first, second)
+        ]},
+    }, native, configure)

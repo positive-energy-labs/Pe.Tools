@@ -103,7 +103,7 @@ const inventoryChanges: boolean[] = [];
 const expectChange = async (expected: boolean, label: string) => {
   await page.until(async () => (await hasChip()) === expected, `the document chip after ${label}`);
   await page.until(
-    async () => inventory.slice(changeStart).includes(expected),
+    async () => inventory.length > changeStart && inventory.at(-1) === expected,
     `the pushed inventory after ${label}`,
   );
   assert(!wireError, String(wireError));
@@ -122,6 +122,10 @@ try {
       initialRequests = rosterReads.size;
       initialLoads = loads;
       visible.push(true);
+    } else if (step === "arm-present" || step === "arm-absent") {
+      const present = step === "arm-present";
+      assert.equal(await hasChip(), present, "The document chip moved before dispatch");
+      assert.equal(inventory.at(-1), present, "The inventory moved before dispatch");
       changeStart = inventory.length;
     } else if (step === "between") {
       await expectChange(false, "the setup close");
@@ -129,9 +133,8 @@ try {
       await expectChange(true, "the reopen");
     } else if (step === "after-refusal") {
       assert(await hasChip(), "The stale close removed the document chip");
-      assert.equal(
-        inventory.at(-1),
-        true,
+      assert(
+        inventory.slice(changeStart).every((present) => present),
         "The stale close removed the document from the inventory",
       );
       visible.push(true);
