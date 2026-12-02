@@ -78,15 +78,15 @@ effectTest("S5: the host catalog reading still refuses unknown fields", () =>
   }),
 );
 
-effectTest("format 1 and 2 bundles refuse explicitly and are never migrated", () =>
+// ADR 0065: old saved formats are discarded, never migrated. A reader refuses them; a writer starts fresh.
+effectTest("format 1 and 2 bundles are never migrated: readers refuse, writers start fresh", () =>
   Effect.gen(function* () {
     const dir = yield* bundle;
     const v1 = { version: 1, ...identity, coverage: { kind: "partial", inputs: ["native-read"] } };
     yield* Effect.promise(() => writeFile(join(dir, "manifest.json"), JSON.stringify(v1)));
     expect(yield* problem(reader(dir))).toBe("recording.mismatch");
-    expect(yield* problem(openRecordingWriter(stateFixture(dir), identity, bounds))).toBe(
-      "recording.mismatch",
-    );
+    const writer = yield* openRecordingWriter(stateFixture(dir), identity, bounds);
+    expect(writer.coverage()).toEqual([]);
     const v2 = { version: 2, ...identity };
     yield* Effect.promise(() => writeFile(join(dir, "manifest.json"), JSON.stringify(v2)));
     expect(yield* problem(reader(dir))).toBe("recording.mismatch");
