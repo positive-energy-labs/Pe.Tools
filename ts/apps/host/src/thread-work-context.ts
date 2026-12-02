@@ -100,7 +100,9 @@ export function openThreadWork(root: StateRoot | StateDirectory, admittedRoutes:
   const entries = new Map(saved.kind === "ok" ? Object.entries(saved.value) : []);
   const listeners = new Set<() => void>();
   return {
-    context: (threadId: string) => entries.get(threadId) ?? emptyWorkContext(),
+    /** A chat's links; null when the links file could not be read, distinct from having none. */
+    context: (threadId: string): ThreadWorkContext | null =>
+      saved.kind === "kept" ? null : (entries.get(threadId) ?? emptyWorkContext()),
     subscribe(notify: () => void) {
       listeners.add(notify);
       return () => void listeners.delete(notify);

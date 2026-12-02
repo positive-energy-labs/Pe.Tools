@@ -4,8 +4,15 @@ import { workKeySchema } from "./route-state.ts";
 /** A remembered document connection is display context, never native execution authority. */
 export const threadWorkSchema = z.strictObject({
   threadId: z.string().min(1),
-  /** This chat's remembered Work and documents could not be read, so none are listed for it. */
-  unreadable: z.literal(true).optional(),
+  /** What could not be read for this chat; absent when everything was. */
+  gaps: z
+    .strictObject({
+      /** Its saved links could not be read (distinct from having none), so nothing is listed. */
+      links: z.boolean(),
+      /** Its saved Work records that did not decode and were set aside. */
+      setAside: z.number().int().nonnegative(),
+    })
+    .optional(),
   place: z.string().min(1).optional(),
   documents: z.array(
     z.strictObject({

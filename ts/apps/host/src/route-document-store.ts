@@ -51,6 +51,9 @@ function readJson(path: string): unknown {
   return JSON.parse(bytes);
 }
 const removeWorkFile = (path: string) => rmSync(path);
+/** A Work record's file name: the store's address for `route` and its target key (`workKey`). */
+export const workFileName = (targetKey: string, route: string) =>
+  `${createHash("sha256").update(`${route}:${targetKey}`).digest("hex")}.json`;
 const filename = (targetKey: string, route: string) =>
   `${createHash("sha256").update(`${route}:${targetKey}`).digest("hex")}.json`;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -61,7 +64,7 @@ const MISPLACED = "Stored Work identity does not match its address";
  * Indexed Work carries its identity. Work is `discard` (ADR 0039 rule 1, ADR 0033 rule 5): a record
  * that does not decode, or sits at another address, is set aside (its bytes rest in the blob store,
  * then it is removed) with one notice in the feed when it is read at its address. A record that
- * cannot be read is kept. The listing only counts such a file; see the note on `listState`.
+ * cannot be read is kept. The listing counts such a file and names it; see the note on `listState`.
  */
 export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore {
   const dir = root.path;
@@ -224,15 +227,16 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
     // After settling committed moves, listing only inspects Work. Ruling: commit 556652bc
     // (2026-11-07) moved deletion of a misplaced record to the addressed read and left discovery
     // reporting without mutating. Work is machine state under the state root, owned by this host
-    // alone. A listing still only counts what it cannot use, because it is a read of many files
-    // that names none of them. The boundary that holds: `getState` on the same file discards it
-    // with its one notice.
+    // alone. A listing counts what it cannot use and returns those file names (`unreadableFiles`)
+    // so a chat's saved link can be matched to one; it changes nothing. The boundary that holds:
+    // `getState` on the same file discards it with its one notice.
     listState: async () => {
       recoverMove();
       const names = files();
       const records: { targetKey: string; route: string; value: unknown }[] = [];
       let unindexed = 0;
       let unreadable = 0;
+      const unreadableFiles: string[] = [];
       let bytesRead = 0;
       let truncated = names.length > 2000;
       // A snapshot reads at most 2,000 files, 16 MiB per file, and 32 MiB in total.
@@ -242,6 +246,7 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
           const size = statSync(path).size;
           if (size > 16 * 1024 * 1024) {
             unreadable++;
+            unreadableFiles.push(file);
             continue;
           }
           if (bytesRead + size > READ_VALUE_BYTES) {
@@ -257,14 +262,16 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
           const record = recordSchema.safeParse(raw);
           if (!record.success || filename(record.data.targetKey, record.data.route) !== file) {
             unreadable++;
+            unreadableFiles.push(file);
             continue;
           }
           if (record.data.value != null) records.push(record.data);
         } catch {
           unreadable++;
+          unreadableFiles.push(file);
         }
       }
-      return { records, unindexed, unreadable, truncated };
+      return { records, unindexed, unreadable, unreadableFiles, truncated };
     },
   };
 }
