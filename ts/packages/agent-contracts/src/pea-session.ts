@@ -118,12 +118,15 @@ export const PageCard = Schema.Struct({
 });
 export type PageCard = typeof PageCard.Type;
 /**
- * What the host says about the Page publication a tool call made: its card, or that the action
- * journal could not be read just now, so no card can be vouched for.
+ * What the host says about the Page publication a tool call made: its card; that the action
+ * journal could not be read just now; or that more than one journal row claims the call, so no
+ * card can be vouched for. A run cannot claim another run's call; inside a run, Pea's own shell can
+ * present any call id, so a contested id shows no card at all.
  */
 export const PageRecord = Schema.Union([
   PageCard,
   Schema.Struct({ unreadable: Schema.Literal(true) }),
+  Schema.Struct({ ambiguous: Schema.Literal(true) }),
 ]);
 export type PageRecord = typeof PageRecord.Type;
 

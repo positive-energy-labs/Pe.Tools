@@ -212,11 +212,16 @@ export function observeEngine(
     if ("snapshot" in result) {
       active = activeRuns(result.snapshot);
       const value = sessionSnapshot(key, result.snapshot, attach);
-      // Rows before the snapshot's are earlier messages: their cards are as of their own read.
+      // A refresh inside this stream: the reader keeps the rows it was sent ahead of the new
+      // window, so they stay live. Earlier pages it read apart from the stream are as of their own
+      // read; the reader drops them when its stream opens again.
+      const sent = new Map(live);
       live.clear();
-      result.snapshot.items
-        .slice(value.olderItems)
-        .forEach((item, index) => hold(item, value.olderItems + index));
+      result.snapshot.items.forEach((item, ordinal) => {
+        const held = sent.get(item.ref);
+        if (ordinal >= value.olderItems) hold(item, ordinal);
+        else if (held) live.set(item.ref, { ...held, item, ordinal });
+      });
       return publish({ key, kind: "snapshot", value });
     }
     send(result.item, result.ordinal);

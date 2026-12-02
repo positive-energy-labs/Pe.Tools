@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useAtomValue } from "@effect/atom-react";
 import { ArrowDown } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
 import { annotation } from "#/components/anatomy";
@@ -15,6 +16,7 @@ import {
 } from "@pe/agent-contracts/pea-session";
 import { sessionMessages, type ChatMessage } from "../transcript";
 import { loadSessionItems } from "../session-ports";
+import { sessionConnectionAtom } from "../session-reading";
 
 export function Lens({
   session,
@@ -28,12 +30,17 @@ export function Lens({
 }) {
   const [history, setHistory] = useState<{
     anchor: string | undefined;
+    connection: number;
     page: typeof SessionItemsPage.Type;
   }>();
+  // Earlier pages belong to the stream they were read under; a reopened stream pages them again.
+  const connection = useAtomValue(sessionConnectionAtom(session?.ref));
   const [loading, setLoading] = useState(false);
   const [failure, setFailure] = useState(false);
   const older =
-    history && (!history.anchor || session?.items.some(({ ref }) => ref === history.anchor))
+    history &&
+    history.connection === connection &&
+    (!history.anchor || session?.items.some(({ ref }) => ref === history.anchor))
       ? history.page
       : undefined;
   const displayed = useMemo(() => {
@@ -56,7 +63,11 @@ export function Lens({
     setFailure(false);
     try {
       const page = await loadSessionItems(session.ref, before);
-      setHistory({ anchor, page: { ...page, items: [...page.items, ...(older?.items ?? [])] } });
+      setHistory({
+        anchor,
+        connection,
+        page: { ...page, items: [...page.items, ...(older?.items ?? [])] },
+      });
     } catch {
       setFailure(true);
     } finally {

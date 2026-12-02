@@ -3,7 +3,9 @@
 // and the one place a framed Page's refusal reaches the person.
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { PageFrame, type PageFrameMessage } from "./mount";
+import { subjectCode } from "@pe/agent-contracts/subject-ref";
+import { PageBody, PageFrame, type PageFrameMessage } from "./mount";
+import type { PageContext } from "./route";
 
 const navigation = vi.hoisted(() => ({ showPlace: vi.fn() }));
 vi.mock("#/shell/places-navigation", () => ({ useShellNavigation: () => navigation }));
@@ -100,4 +102,24 @@ test("only the current frame can ask the owner to show a Place", () => {
   expect(current()).toBe(true);
   rerender(<PageFrame {...props} target="snowdon" />);
   expect(current()).toBe(false);
+});
+
+test("a Page whose folder is gone says so instead of framing the host's 404", () => {
+  const ctx = (pages: { slug: string }[]) =>
+    ({
+      target: null,
+      page: {
+        read: () => ({
+          page: { kind: "ids", ids: [subjectCode({ keyKind: "name", key: ["field-card"] })] },
+          query: {},
+          fragment: "",
+        }),
+      },
+      value: { value: { pages: pages.map((page) => ({ ...page, title: "", needs: "none" })) } },
+    }) as unknown as PageContext;
+  const { rerender } = render(<PageBody ctx={ctx([{ slug: "field-card" }])} />);
+  expect(screen.getByTitle("Page field-card")).toBeTruthy();
+  rerender(<PageBody ctx={ctx([])} />);
+  expect(screen.queryByTitle("Page field-card")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("Page field-card no longer exists.");
 });

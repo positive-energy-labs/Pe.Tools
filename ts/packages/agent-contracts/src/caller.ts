@@ -21,6 +21,15 @@ export const callerRunRefSchema = z.strictObject({
   attempt: z.string().min(1).optional(),
 });
 
+/**
+ * The run a Pea call belongs to, with the engine's own id for the tool call (Claude's tool use,
+ * Codex's call id) when the engine sent one. The id names a call only inside its run: a transcript
+ * tool item carries the same id, and it is the only join from a journal row to the call that made it.
+ */
+export const callerRunSchema = callerRunRefSchema.extend({
+  engineCallId: z.string().min(1).optional(),
+});
+
 export const callerSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("human"),
@@ -33,14 +42,8 @@ export const callerSchema = z.discriminatedUnion("kind", [
     kind: z.literal("pea"),
     context: z.string(),
     thread: z.string(),
-    run: callerRunRefSchema.optional(),
+    run: callerRunSchema.optional(),
     root: callerRunRefSchema.optional(),
-    /**
-     * The engine's own id for the tool call this request belongs to (Claude's tool use, Codex's
-     * call id), when the engine sent one. A transcript tool item carries the same id, and it is the
-     * only join from a journal row to the call that made it.
-     */
-    engineCallId: z.string().min(1).optional(),
   }),
   z.strictObject({
     kind: z.literal("external-mcp"),

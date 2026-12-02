@@ -166,6 +166,12 @@ export function PageLine({ page }: { page: PageRecord }) {
         The host can't read its record of this Page publication right now, so no outcome is shown.
       </div>
     );
+  if ("ambiguous" in page)
+    return (
+      <div role="status" className={line} data-page-state="ambiguous">
+        More than one Page publication claims this call, so no outcome is shown.
+      </div>
+    );
   const { slug, outcome } = page;
   const title = visibleText(page.title);
   const open = (

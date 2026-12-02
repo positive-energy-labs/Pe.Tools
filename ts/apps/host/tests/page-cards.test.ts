@@ -29,6 +29,7 @@ import {
   callKey,
   observePageCards,
   pageCardOf,
+  readPageCards,
   type CallCards,
   type PageCardSource,
 } from "../src/page-cards.ts";
@@ -37,21 +38,21 @@ import { settle } from "./effect-test.ts";
 
 const sha = "a".repeat(64);
 const input = { kind: "page", slug: "field-card", title: "Field card", html: "<!doctype html>" };
-// Each engine names its own call: Codex's call id, Claude's tool use. The row records it.
+// Each engine names its own call: Codex's call id, Claude's tool use. The row's run records it.
 const codex = {
   kind: "pea",
   context: "c",
   thread: "t-codex",
-  run: { thread: "t-codex", turn: "run-1" },
-  engineCallId: "call_publish",
+  run: { thread: "t-codex", turn: "run-1", engineCallId: "call_publish" },
 };
 const claude = {
   kind: "pea",
   context: "c",
   thread: "t-claude",
-  run: { thread: "t-claude", turn: "run-1" },
-  engineCallId: "toolu_publish",
+  run: { thread: "t-claude", turn: "run-1", engineCallId: "toolu_publish" },
 };
+/** A Codex caller in run-1 that named its call `engineCallId`. */
+const calling = (engineCallId: string) => ({ ...codex, run: { ...codex.run, engineCallId } });
 const row = (fields: object) =>
   actionReceiptSchema.parse({
     id: "row-1",
@@ -180,7 +181,9 @@ test("a card's call is its run and the engine's id; a row without one has no car
     callKey({ thread: "t-claude", turn: "run-1" }, "toolu_publish"),
   );
   // An engine that sent no call id, a CLI or external caller, or a row from before the id.
-  expect(pageCardOf(row({ caller: { ...codex, engineCallId: undefined } }))).toBeUndefined();
+  expect(
+    pageCardOf(row({ caller: { ...codex, run: { thread: "t-codex", turn: "run-1" } } })),
+  ).toBeUndefined();
   expect(pageCardOf(row({ caller: { ...codex, run: undefined } }))).toBeUndefined();
   expect(pageCardOf(row({ caller: { kind: "human", via: "local" } }))).toBeUndefined();
   expect(pageCardOf(row({ key: "page.export" }))).toBeUndefined();
@@ -301,7 +304,17 @@ const updateOf = (frame: unknown) =>
 const cardsOn = (items: readonly Item[]) =>
   items.flatMap((item) =>
     item.kind === "tool"
-      ? [[item.ref, item.page && ("unreadable" in item.page ? "unreadable" : item.page.id)]]
+      ? [
+          [
+            item.ref,
+            item.page &&
+              ("unreadable" in item.page
+                ? "unreadable"
+                : "ambiguous" in item.page
+                  ? "ambiguous"
+                  : item.page.id),
+          ],
+        ]
       : [],
   );
 
@@ -524,14 +537,14 @@ const cardsOnce = (journal: Parameters<typeof observePageCards>[0], count: numbe
     const release = observePageCards(journal)((next) => {
       if (next?.size === count) {
         release();
-        resolve([...next.values()]);
+        resolve([...next.values()].flatMap((card) => ("ambiguous" in card ? [] : [card])));
       }
     });
   });
 /** A publication that succeeded, made by the call named for it. */
 const saved = (id: string) => ({
   id,
-  caller: { ...codex, engineCallId: id },
+  caller: calling(id),
   state: "succeeded",
   prepared: { state: "ready", value: null },
   steps: [],
@@ -543,7 +556,7 @@ test("after a restart the journal on disk gives each open publish its true readi
     // The host stopped while this one was still checking or capturing.
     {
       id: "capturing",
-      caller: { ...codex, engineCallId: "capturing" },
+      caller: calling("capturing"),
       state: "running",
       prepared: { state: "unprepared" },
       steps: [],
@@ -551,7 +564,7 @@ test("after a restart the journal on disk gives each open publish its true readi
     // And this one inside its write.
     {
       id: "saving",
-      caller: { ...codex, engineCallId: "saving" },
+      caller: calling("saving"),
       state: "running",
       prepared: { state: "ready", value: null },
       steps: [{ id: "s1", key: "page.publish", kind: "publication", input: {}, state: "running" }],
@@ -575,7 +588,7 @@ const answered = () => new Promise((resolve) => setTimeout(resolve, 0));
 const chat = () =>
   view([publishCall("kept", "run-1", "kept"), publishCall("removed", "run-1", "removed")]);
 
-test("a removed Page's card leaves its item on the next update, and nothing else is re-sent", async () => {
+test("a journal row that leaves takes its card off its item, and nothing else is re-sent", async () => {
   const { journal, rewrite, close } = await journalOf([saved("kept"), saved("removed")]);
   const { emit, read, quiet, stream } = reader(observePageCards(journal));
   try {
@@ -710,4 +723,58 @@ test("cards keep journal order, not clock order, and read past capture bytes", a
   expect(cards.map(({ id }) => id)).toEqual(Array.from({ length: 32 }, (_, n) => `p-${n}`));
   expect(JSON.stringify(cards)).not.toContain(data.slice(0, 64));
   await close();
+});
+
+// Pea's shell holds its run's token, so it can present another call's id inside its own run.
+test("two rows claiming one call show no card on it, and only a pe_do call takes a card", async () => {
+  const { journal, close } = await journalOf([
+    { ...saved("first"), caller: calling("call_twice") },
+    { ...saved("forged"), caller: calling("call_twice") },
+    saved("alone"),
+  ]);
+  try {
+    const items = [
+      publishCall("twice", "run-1", "call_twice"),
+      publishCall("alone", "run-1", "alone"),
+      // The same call id on a tool that is not pe_do: never a card.
+      publishCall("shell", "run-1", "alone", session, "pea.shell"),
+    ];
+    const page = readSessionItems(view(items), null, await readPageCards(journal));
+    expect(cardsOn(Schema.decodeUnknownSync(Schema.Array(Item))(page.items))).toEqual([
+      ["twice", "ambiguous"],
+      ["alone", "alone"],
+      ["shell", undefined],
+    ]);
+  } finally {
+    await close();
+  }
+});
+
+test("a refresh snapshot keeps the rows sent before it live, so a journal change still reaches them", async () => {
+  const reply = (ref: string, size: number): Item => ({
+    kind: "assistant",
+    ref: ItemRef.make(ref),
+    run: run("run-1"),
+    text: "x".repeat(size),
+    streaming: false,
+  });
+  const { emit, read, stream } = reader();
+  try {
+    emit.cards?.(cardsOf(["t-codex", "run-1", "call_first", card("first", published)]));
+    emit.view?.(view([publishCall("first", "run-1", "call_first"), reply("one", 1_400_000)]));
+    expect(snapshotOf((await read()).frame).olderItems).toBe(0);
+    // A refresh whose window no longer reaches the publish: the reader keeps that row.
+    emit.view?.(
+      view([
+        publishCall("first", "run-1", "call_first"),
+        reply("one", 1_400_000),
+        reply("two", 1_400_000),
+      ]),
+    );
+    expect(snapshotOf((await read()).frame).olderItems).toBeGreaterThan(0);
+    emit.cards?.(new Map());
+    expect(cardsOn([updateOf((await read()).frame)])).toEqual([["first", undefined]]);
+  } finally {
+    await stream.cancel();
+  }
 });

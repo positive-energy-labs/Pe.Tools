@@ -32,6 +32,17 @@ export function useSessionRoster() {
   };
 }
 
+/**
+ * How many fresh snapshots a session's stream has opened with: its first, and each one after a
+ * disconnect, a gap or a failure. Rows loaded before such a snapshot (earlier pages, and rows ahead
+ * of its window) are dropped on it and paged again through the host, which alone vouches for a
+ * Page card: no card outlives the stream that could still correct it.
+ */
+const connections = Atom.family((_session: SessionRef) => Atom.make(0));
+const unconnected = Atom.make(0);
+export const sessionConnectionAtom = (session: SessionRef | undefined) =>
+  session ? connections(session) : unconnected;
+
 const absent = Atom.make<Reading<SessionView>>({ state: "absent" });
 const family = Atom.family((session: SessionRef) =>
   Atom.make<Reading<SessionView>>((get) => {
@@ -68,7 +79,11 @@ const family = Atom.family((session: SessionRef) =>
           } else {
             clearTimeout(timeout);
             const snapshot = decoded.value;
-            const previous = previousOf(reading);
+            // A refresh inside one stream keeps the rows ahead of its window, which that stream
+            // still corrects; a stream that opened again starts from its snapshot alone.
+            const opened = reading.state !== "ready";
+            if (opened) get.set(connections(session), get.once(connections(session)) + 1);
+            const previous = opened ? undefined : previousOf(reading);
             const first = snapshot.items[0];
             const overlap = first ? previous?.items.findIndex(({ ref }) => ref === first.ref) : -1;
             const prefix = Math.min(snapshot.olderItems ?? 0, overlap ?? 0);

@@ -28,12 +28,12 @@ export function pageCardOf(
   row: Readonly<ActionReceipt>,
 ): { call: string; card: PageCard } | undefined {
   if (row.key !== "page.publish" || row.caller.kind !== "pea") return;
-  const { run, engineCallId } = row.caller;
-  if (!run || !engineCallId) return;
+  const { run } = row.caller;
+  if (!run?.engineCallId) return;
   const input = pagePublicationSchema.safeParse(row.input);
   if (!input.success) return;
   return {
-    call: callKey(run, engineCallId),
+    call: callKey(run, run.engineCallId),
     card: { id: row.id, slug: input.data.slug, title: input.data.title, outcome: outcomeOf(row) },
   };
 }
@@ -87,11 +87,20 @@ function outcomeOf(row: Readonly<ActionReceipt>): PageOutcome {
   }
 }
 
+const ambiguous = Object.freeze({ ambiguous: true as const });
+/** A call's card, or the mark that more than one journal row claims that call. */
+export type CallCard = PageCard | typeof ambiguous;
 /** The journal's cards by call, or `undefined` while the journal on disk cannot be read. */
-export type CallCards = ReadonlyMap<string, PageCard> | undefined;
-/** A re-send of one call is one row; were there two, the later in journal order speaks. */
-const byCall = (rows: { call: string; card: PageCard }[]) =>
-  new Map(rows.map(({ call, card }) => [call, card]));
+export type CallCards = ReadonlyMap<string, CallCard> | undefined;
+/**
+ * One call publishes once. Pea's shell holds its run's token and can present any call id inside
+ * that run, so two rows claiming one call vouch for neither: no row wins, the call shows no card.
+ */
+const byCall = (rows: { call: string; card: PageCard }[]) => {
+  const cards = new Map<string, CallCard>();
+  for (const { call, card } of rows) cards.set(call, cards.has(call) ? ambiguous : card);
+  return cards;
+};
 
 /**
  * The journal's cards by call, again on each journal change. Projected from the live rows, so a
@@ -106,21 +115,25 @@ export type PageCardSource = ReturnType<typeof observePageCards>;
 export const readPageCards = async (journal: Pick<ActionJournal, "readProjected">) =>
   byCall(await journal.readProjected(pageCardOf));
 
+/** Pea's `pe_do` tool, by the name either engine gives it (`pea.pe_do`, `mcp__pea__pe_do`). */
+const isPeDo = (item: Extract<Item, { kind: "tool" }>) => /(?:^|[._])pe_do$/.test(item.name);
 const pageAsk = z.object({ kind: z.literal("page") });
 /** A tool call that asked to publish a Page, by its own input: where an unreadable journal says so. */
 const publishesPage = (item: Extract<Item, { kind: "tool" }>) =>
-  /pe_do$/.test(item.name) && pageAsk.safeParse(item.input).success;
+  isPeDo(item) && pageAsk.safeParse(item.input).success;
 
 /**
  * A transcript item with the Page card its call made, joined only on the run and the engine's
- * call id. A publish still open when its run is no longer active is one the journal never settled.
- * While the journal cannot be read, a Page publish says so instead of showing any card.
+ * call id, and only on a `pe_do` call. A publish still open when its run is no longer active is
+ * one the journal never settled. While the journal cannot be read, a Page publish says so instead
+ * of showing any card.
  */
 export function withPage(item: Item, cards: CallCards, active: ReadonlySet<string>): Item {
-  if (item.kind !== "tool" || !item.engineCallId) return item;
+  if (item.kind !== "tool" || !item.engineCallId || !isPeDo(item)) return item;
   if (!cards) return publishesPage(item) ? { ...item, page: { unreadable: true } } : item;
   const card = cards.get(callKey(item.run, item.engineCallId));
   if (!card) return item;
+  if ("ambiguous" in card) return { ...item, page: card };
   return {
     ...item,
     page:

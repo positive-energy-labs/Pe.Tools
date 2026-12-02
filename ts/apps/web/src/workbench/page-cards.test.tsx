@@ -123,6 +123,16 @@ test("a publish the host cannot vouch for says so and shows no outcome", () => {
   );
 });
 
+test("a call more than one publication claims shows no card, only that it is contested", () => {
+  const { container } = render(<PageLine page={{ ambiguous: true }} />);
+  expect(container.querySelector("[data-page-state]")?.getAttribute("data-page-state")).toBe(
+    "ambiguous",
+  );
+  expect(container.textContent).toBe(
+    "More than one Page publication claims this call, so no outcome is shown.",
+  );
+});
+
 test.each([
   [
     "changed",
@@ -190,6 +200,8 @@ function chat() {
         kind: "snapshot",
         value: { ...Schema.encodeSync(SessionViewSchema)(view(items)), olderItems },
       }),
+    /** The stream drops; the next snapshot opens it again. */
+    drop: () => send({ kind: "stale" }),
     item: (item: Item, ordinal: number) =>
       send({
         kind: "event",
@@ -257,6 +269,35 @@ test("a reconnect shows the cards its snapshot carries, with nothing read again"
       ),
     ).toHaveLength(1);
     expect(reading.requests).not.toHaveBeenCalled();
+  } finally {
+    reading.close();
+  }
+});
+
+// The reviewer's repro (2026-12-02): earlier messages loaded before a disconnect kept a card the
+// host had since dropped. A reopened stream drops them, and they page again through the host.
+test("a reopened stream drops earlier messages it loaded, so a card removed while away goes", async () => {
+  const reading = chat();
+  try {
+    await reading.snapshot([tool("n1", "r2", card("new", published, "Second card"))], 1);
+    const loaded = reading.answer();
+    await reading.click();
+    await loaded({ items: [tool("o1", "r1", card("old", published))], olderItems: 0 });
+    expect(screen.getAllByText(FIRST)).toHaveLength(1);
+    // Away: the old publication's row leaves the journal. Back: the stream opens again.
+    await reading.drop();
+    await reading.snapshot([tool("n1", "r2", card("new", published, "Second card"))], 1);
+    expect(screen.queryByText(FIRST)).toBeNull();
+    expect(screen.getAllByText(SECOND)).toHaveLength(1);
+    // Paging again goes through the host, which no longer has the card.
+    const again = reading.answer();
+    await reading.click();
+    await again({ items: [tool("o1", "r1")], olderItems: 0 });
+    expect(screen.queryByText(FIRST)).toBeNull();
+    expect(reading.requests.mock.calls).toEqual([
+      [session, "n1"],
+      [session, "n1"],
+    ]);
   } finally {
     reading.close();
   }

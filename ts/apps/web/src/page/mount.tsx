@@ -129,5 +129,9 @@ export function PageBody({ ctx }: { ctx: PageContext }) {
   const slug = nameOf(page.page);
   const target = ctx.target?.kind === "document" ? ctx.target.key : null;
   if (!slug) return <p role="status">Choose a Page.</p>;
+  // A Page whose folder is gone (a chat card keeps its publication's record) says so here, rather
+  // than framing the host's 404.
+  if (!ctx.value.value.pages.some((listed) => listed.slug === slug))
+    return <p role="status">Page {slug} no longer exists.</p>;
   return <PageFrame slug={slug} target={target} query={page.query} fragment={page.fragment} />;
 }

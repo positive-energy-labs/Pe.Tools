@@ -176,10 +176,21 @@ test("an engine's call id names a call only inside a T3 run's own context", () =
         { kind: "local" },
         { [HOST_CONTEXT_HEADER]: token, [HOST_ENGINE_CALL_HEADER]: "c9" },
       );
-    expect(call(t3)).toMatchObject({ caller: { kind: "pea", run, engineCallId: "c9" } });
-    expect(call(other)).not.toHaveProperty("caller.engineCallId");
+    expect(call(t3)).toEqual({
+      caller: {
+        kind: "pea",
+        context: expect.any(String),
+        thread: "t1",
+        run: { ...run, engineCallId: "c9" },
+      },
+    });
+    expect(call(other)).not.toHaveProperty("caller.run.engineCallId");
+    // Run identity and admission never see the call id.
+    const named = call(t3);
+    expect("caller" in named && originOf(named.caller)).toMatchObject({ run, root: run });
+    expect("caller" in named && originOf(named.caller).run).not.toHaveProperty("engineCallId");
     expect(callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: t3 })).not.toHaveProperty(
-      "caller.engineCallId",
+      "caller.run.engineCallId",
     );
   } finally {
     retireContext(t3);
