@@ -270,7 +270,7 @@ test("parser llamaparse sends directly, posts one notice and reuses the kept res
     const direct = await read({ path: file, pages: "1", parser: "llamaparse" });
     expect(direct.text).not.toContain("Held");
     expect(readOutwardSends(stateTree(runtimeRoot()))).toMatchObject([
-      { class: "sent", path: "schedule.pdf", place: "LlamaCloud" },
+      { file: "schedule.pdf", service: "LlamaCloud" },
     ]);
     expect(JSON.stringify(readOutwardSends(stateTree(runtimeRoot())))).not.toContain(secret);
     expect(uploads().some((call) => call.startsWith("POST /api/v2/parse/upload"))).toBe(true);
