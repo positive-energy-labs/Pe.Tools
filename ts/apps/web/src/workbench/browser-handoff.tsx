@@ -35,6 +35,7 @@ export function BrowserHandoffControl({ run }: { run: RunRef }) {
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let handoff: string | undefined;
+    let retry = 1000;
     const refresh = async () => {
       const current = revision.current;
       try {
@@ -45,7 +46,9 @@ export function BrowserHandoffControl({ run }: { run: RunRef }) {
           throw Error("This handoff is available on the computer with the browser.");
         const reading = browserHandoffReading.parse(await response.json());
         if (!abort.signal.aborted) {
+          retry = 1000;
           if (revision.current === current) {
+            setError(undefined);
             setState(reading.state);
             setExpired(reading.state === "closed" && reading.reason === "expired");
             if (reading.state !== "closed") {
@@ -56,8 +59,14 @@ export function BrowserHandoffControl({ run }: { run: RunRef }) {
           if (reading.state !== "closed") timer = setTimeout(refresh, 3000);
         }
       } catch (cause) {
-        if (!abort.signal.aborted && revision.current === current)
-          setError(cause instanceof Error ? cause.message : "Could not read this browser handoff.");
+        if (!abort.signal.aborted) {
+          if (revision.current === current)
+            setError(
+              cause instanceof Error ? cause.message : "Could not read this browser handoff.",
+            );
+          timer = setTimeout(refresh, retry);
+          retry = Math.min(retry * 2, 30_000);
+        }
       }
     };
     void refresh();

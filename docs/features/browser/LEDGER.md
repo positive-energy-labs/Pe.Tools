@@ -3,7 +3,7 @@
 ## Decided
 
 - 2026-12-01: Browser custody covers only Pea's owned window. A browser launched by another program is outside that custody.
-- 2026-12-01: The proxy refuses Windows routes more specific than the default even when the destination IP is publicly routable. It refreshes after interface changes or three seconds and refuses new destinations if the table is unreadable. A full-tunnel VPN using the default route cannot be distinguished by this rule.
+- 2026-12-01: The proxy refuses Windows routes more specific than the default even when the destination IP is publicly routable. It reads the active IPv4 and IPv6 tables through Netsh. An interface change waits for the new table. A timed refresh uses the last completed generation until its replacement completes. Failed reads refuse new destinations, and each permitted dial uses the latest eligible completed generation. A full-tunnel VPN using the default route cannot be distinguished by this rule.
 
 - 2026-12-01: Pea's six tools use one owned, visible browser tab per chat run. A person holds the tab during handoff and a new turn reclaims it. Launch requires the authenticated content proxy.
 - 2026-12-01: Decided to retain one dedicated browser profile for the local Windows account. Later local chats can reach sites signed in by earlier chats, including via instructions embedded in page content. Only a turn sent by the local person can use this profile. Settings can erase it with the window closed. Explicit per-chat reuse grants are an open owner decision.

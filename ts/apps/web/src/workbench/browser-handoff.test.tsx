@@ -35,3 +35,30 @@ test("the original card follows its handoff ID after Pea resumes", async () => {
   );
   expect(screen.getByRole("status").textContent).toBe("Browser handed back to Pea.");
 });
+
+test("the card retries a failed poll and shows closed when the restarted host answers", async () => {
+  vi.useFakeTimers();
+  const thread = SessionRef.make("thread");
+  const request = {
+    thread,
+    handoff: "10000000-0000-4000-8000-0000000000fe",
+    state: "the person has control",
+    reason: "sign-in",
+  };
+  const read = vi.mocked(hostFetch);
+  read.mockResolvedValueOnce(Response.json({ state: request.state, request }));
+  await act(async () => {
+    render(<BrowserHandoffControl run={{ thread, turn: "original" }} />);
+  });
+  read.mockRejectedValueOnce(Error("Host restarting"));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3000);
+  });
+  expect(screen.getByRole("status").textContent).toContain("Sign in");
+  read.mockResolvedValueOnce(Response.json({ state: "closed" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(screen.getByRole("status").textContent).toContain("browser window has closed");
+  expect(screen.queryByText("Host restarting")).toBeNull();
+});

@@ -4,7 +4,11 @@ import type { LookupAddress } from "node:dns";
 import { createServer, request, type IncomingHttpHeaders, type IncomingMessage } from "node:http";
 import { BlockList, connect, isIP, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
-import { windowsBrowserRoutes } from "./browser-routes-policy.ts";
+import {
+  BrowserRouteUnavailable,
+  windowsBrowserRoutes,
+  type BrowserRoutePolicy,
+} from "./browser-routes-policy.ts";
 
 export const browserProxyMarker = "x-pe-browser-proxy";
 
@@ -59,14 +63,14 @@ function forwarded(headers: IncomingHttpHeaders) {
   return result;
 }
 class DestinationRefused extends Error {}
-type Address = { host: string; family: number; port: number };
+type Address = { host: string; family: number; port: number; generation: number };
 
 export async function openBrowserProxy(
   protectedOrigins: () => readonly string[],
   resolve: (name: string) => Promise<LookupAddress[]> = (name) =>
     lookup(name, { all: true, verbatim: true }),
   dial: (address: Address) => Socket = connect,
-  readRoutes: () => Promise<BlockList> = windowsBrowserRoutes,
+  decideRoute: BrowserRoutePolicy = windowsBrowserRoutes,
 ) {
   const password = randomBytes(32).toString("base64url");
   const credential = Buffer.from("Basic " + Buffer.from("pea:" + password).toString("base64"));
@@ -78,7 +82,7 @@ export async function openBrowserProxy(
     const auth = Buffer.from(incoming.headers["proxy-authorization"] ?? "");
     return auth.length === credential.length && timingSafeEqual(auth, credential);
   };
-  const destination = async (url: URL) => {
+  const connectDestination = async (url: URL, alive: () => boolean) => {
     const name = hostnameOf(url);
     const protectedNames = new Set(
       protectedOrigins()
@@ -108,23 +112,33 @@ export async function openBrowserProxy(
       throw new DestinationRefused(
         "Pea’s browser only connects to public addresses. This destination resolved to a restricted address.",
       );
-    const routes = await readRoutes().catch(() => {
-      throw new DestinationRefused(
-        "Pea’s browser cannot check which addresses are on the local or office network.",
-      );
-    });
-    const allowed = publicAddresses.find(
-      ({ address, family }) => !routes.check(address, family === 6 ? "ipv6" : "ipv4"),
-    );
-    if (!allowed)
-      throw new DestinationRefused(
-        "Pea’s browser cannot reach addresses routed through a specific local or office network route.",
-      );
-    return {
-      host: allowed.address,
-      family: allowed.family,
-      port: Number(url.port || (url.protocol === "https:" ? 443 : 80)),
-    };
+    try {
+      return await decideRoute(({ generation, routes }) => {
+        if (closing || !alive()) return undefined;
+        const allowed = publicAddresses.find(
+          ({ address, family }) => !routes.check(address, family === 6 ? "ipv6" : "ipv4"),
+        );
+        if (!allowed)
+          throw new DestinationRefused(
+            "Pea’s browser cannot reach addresses routed through a specific local or office network route.",
+          );
+        const address = {
+          host: allowed.address,
+          family: allowed.family,
+          port: Number(url.port || (url.protocol === "https:" ? 443 : 80)),
+          generation,
+        };
+        const socket = dial(address);
+        capture(socket);
+        return { address, socket };
+      });
+    } catch (cause) {
+      if (cause instanceof BrowserRouteUnavailable)
+        throw new DestinationRefused(
+          "Pea’s browser cannot check which addresses are on the local or office network.",
+        );
+      throw cause;
+    }
   };
   const reason = (cause: unknown) => {
     if (!(cause instanceof DestinationRefused))
@@ -154,12 +168,14 @@ export async function openBrowserProxy(
       const url = URL.parse(incoming.url ?? "");
       if (!url || url.protocol !== "http:" || url.username || url.password)
         throw new DestinationRefused("Pea’s browser proxy requires an HTTP destination.");
-      const address = await destination(url);
-      if (closing || reply.destroyed) return;
+      const connection = await connectDestination(url, () => !reply.destroyed);
+      if (!connection) return;
+      const { address, socket } = connection;
+      if (closing || reply.destroyed) return void socket.destroy();
       const upstream = request(
         {
           ...address,
-          createConnection: () => dial(address),
+          createConnection: () => socket,
           method: incoming.method,
           path: url.pathname + url.search,
           headers: { ...forwarded(incoming.headers), host: url.host, [browserProxyMarker]: "1" },
@@ -169,7 +185,6 @@ export async function openBrowserProxy(
           response.pipe(reply);
         },
       );
-      upstream.once("socket", capture);
       upstream.setTimeout(30_000, () => upstream.destroy());
       upstream.on("error", () => reply.destroy());
       reply.once("close", () => upstream.destroy());
@@ -202,10 +217,10 @@ export async function openBrowserProxy(
         url.password
       )
         throw new DestinationRefused("Pea’s browser proxy requires a valid tunnel destination.");
-      const address = await destination(url);
-      if (closing || client.destroyed) return;
-      const upstream = dial(address);
-      capture(upstream);
+      const connection = await connectDestination(url, () => !client.destroyed);
+      if (!connection) return;
+      const { socket: upstream } = connection;
+      if (closing || client.destroyed) return void upstream.destroy();
       upstream.setTimeout(30_000, () => upstream.destroy());
       client.once("close", () => upstream.destroy());
       upstream.once("close", () => client.destroy());
