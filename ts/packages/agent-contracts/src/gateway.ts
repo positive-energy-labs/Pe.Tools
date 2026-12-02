@@ -1,8 +1,5 @@
 import { Option, Schema } from "effect";
-
-// Match credentials embedded in labels as well as stand-alone tokens.
-const credential =
-  /(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AIza|AKIA)[\w-]{4,}|eyJ[\w-]+\.[\w-]+\.[\w-]+|\b(?:bearer\s+|(?:api[-_ ]?key|token|secret|password|credential)\s*[:=]\s*)\S/i;
+import { redactDiagnosticText } from "./diagnostic-redaction.ts";
 
 export function passesCredentialScreen(value: string, secrets: Iterable<string> = []): boolean {
   let decoded: string;
@@ -12,8 +9,8 @@ export function passesCredentialScreen(value: string, secrets: Iterable<string> 
     return false;
   }
   return (
-    !credential.test(value) &&
-    !credential.test(decoded) &&
+    redactDiagnosticText(value) === value &&
+    redactDiagnosticText(decoded) === decoded &&
     Array.from(secrets).every(
       (secret) => !secret || !decoded.toLowerCase().includes(secret.toLowerCase()),
     )

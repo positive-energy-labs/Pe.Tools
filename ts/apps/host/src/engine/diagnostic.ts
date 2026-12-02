@@ -1,32 +1,113 @@
 import { stripVTControlCharacters } from "node:util";
-import { Effect } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { minimumInferenceKeyLength } from "@pe/host-contracts/shared-keys";
-import type { LaneIdentity } from "@pe/agent-contracts/pea-session";
+import type { Lane, LaneIdentity, LaneNeed } from "@pe/agent-contracts/pea-session";
+import type { AgentSettingsAct, ProviderInstallation } from "@pe/agent-contracts/agent-settings";
+import {
+  isCredentialName,
+  redactDiagnosticText,
+  redactTranscriptText,
+  redacted,
+} from "@pe/agent-contracts/diagnostic-redaction";
 import {
   passesCredentialScreen,
   projectGatewayOrigin,
   type GatewayHost,
 } from "@pe/agent-contracts/gateway";
 
-const redacted = "[redacted]";
-const token =
-  /\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AIza|AKIA)[\w-]{8,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+\b/;
-const credentials = [
-  /\bBearer[ \t]+[^\s,"'<>]+/gi,
-  new RegExp(token.source, "g"),
-  /\b(?:[\w-]*(?:key|token|secret|password)|credential)\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/gi,
-  /\b(?:credential|api[ -]?key|access token)\s+[\w.+/=-]{8,}/gi,
-];
 const urlDetails = /\bhttps?:\/\/[^\s"'<>]+/gi;
-const quotedCredentials =
-  /("[\w-]*(?:key|token|secret|password|credential)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi;
-type LogValue = string | number | boolean | null | undefined;
 
 declare const fingerprint: unique symbol;
 type KeyFingerprint = string & { readonly [fingerprint]: true };
 declare const auditedModel: unique symbol;
 export type AuditedModel = (string & { readonly [auditedModel]: true }) | "other";
-type DiagnosticFields = Record<string, LogValue> & { model?: AuditedModel; host?: GatewayHost };
+type DiagnosticReason =
+  | LaneNeed
+  | "active-work"
+  | "activity-unknown"
+  | "authenticate"
+  | "busy"
+  | "checksum"
+  | "closed"
+  | "engine-unavailable"
+  | "http"
+  | "installer"
+  | "invalid-act"
+  | "invalid-field"
+  | "invalid-response"
+  | "launch"
+  | "missing"
+  | "missing-instance"
+  | "read"
+  | "ready"
+  | "refused"
+  | "source-changed"
+  | "stale"
+  | "stop"
+  | "timeout"
+  | "transport"
+  | "unclassified"
+  | "unexpected"
+  | "update";
+
+type DiagnosticFields = {
+  act?:
+    | AgentSettingsAct["kind"]
+    | "set-default"
+    | "clear-gateway"
+    | "set-gateway"
+    | "switch-on"
+    | "switch-off"
+    | "save-key"
+    | "replace-key"
+    | "remove-key"
+    | "created"
+    | "retired"
+    | "draining"
+    | "drained"
+    | "start"
+    | "exit";
+  setupId?: string;
+  runtimeSetupId?: string;
+  sessionId?: string;
+  messageId?: string;
+  runId?: string;
+  operationId?: string | null;
+  gatewayRef?: string;
+  engine?: LaneIdentity["engine"];
+  payer?: LaneIdentity["pays"];
+  route?: LaneIdentity["via"]["kind"];
+  host?: GatewayHost;
+  model?: AuditedModel;
+  from?: Lane["state"]["is"];
+  to?: Lane["state"]["is"];
+  fromCause?: LaneNeed;
+  cause?: DiagnosticReason;
+  outcome?:
+    | SendOutcome
+    | ProviderInstallation["phase"]
+    | "interrupted"
+    | "reachable"
+    | "unavailable"
+    | "unlisted"
+    | "applied"
+    | "removed"
+    | "spawn-failed"
+    | "exited"
+    | "ready";
+  stage?: "read-back" | "apply";
+  pid?: number;
+  exitCode?: number | null;
+  modelCount?: number;
+  status?: number;
+  retryable?: boolean | null;
+  // Provider-supplied text enters the shared redactor, including failure codes and class names.
+  diagnostic?: string;
+  failureClass?: string | null;
+  failureCode?: string | null;
+  version?: string | null;
+  signal?: NodeJS.Signals | null;
+};
 type DiagnosticEvent =
   | "settings-act"
   | "setup-state"
@@ -84,7 +165,39 @@ type SendAudit =
   | { phase: "outcome"; attemptId: string; outcome: SendOutcome; observedAt: number }
   | { phase: "local"; sessionId: string; messageId: string; outcome: SendOutcome };
 
-type SendSink = (line: string) => void;
+type DiagnosticRecord =
+  | ({ event: DiagnosticEvent | "send" } & DiagnosticFields)
+  | ({ event: "send" } & SendAudit);
+
+// These strings have already passed a brand constructor or come from a closed vocabulary.
+const typedEventFields = new Set([
+  "event",
+  "act",
+  "phase",
+  "engine",
+  "payer",
+  "route",
+  "routeKind",
+  "host",
+  "model",
+  "from",
+  "to",
+  "fromCause",
+  "cause",
+  "outcome",
+  "stage",
+  "signal",
+  "source",
+  "kind",
+  "fingerprint",
+]);
+
+declare const projectedDiagnostic: unique symbol;
+export type ProjectedDiagnostic<Kind extends "event" | "frame"> = string & {
+  readonly [projectedDiagnostic]: Kind;
+};
+type SendSink = (line: ProjectedDiagnostic<"event">) => void;
+export type FrameSink = (line: ProjectedDiagnostic<"frame">) => void;
 let sendSink: SendSink | undefined;
 let unrecordedSends = 0;
 export const setSendAuditSink = (sink: SendSink | undefined) => {
@@ -100,62 +213,128 @@ export const catalogModelForAudit = (
   models: readonly { model: string }[],
   secrets?: Iterable<string>,
 ): AuditedModel =>
-  models.some(({ model }) => model === requested) && passesCredentialScreen(requested, secrets)
+  /^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*(?::(?:[0-9]+|free|latest|thinking))?$/i.test(
+    requested,
+  ) &&
+  !/^(?:https?|wss?|ftp|file|data|mailto|ssh):/i.test(requested) &&
+  models.some(({ model }) => model === requested) &&
+  passesCredentialScreen(requested, secrets)
     ? (requested as AuditedModel)
     : "other";
 
-const safeId = (value: string) =>
-  /^(?:[a-f0-9]{64}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(value) ? value : "unknown";
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const engineId = /^(?:[a-f0-9]{64}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i;
+const idShapes: Readonly<Partial<Record<string, RegExp>>> = Object.assign(Object.create(null), {
+  setupId: /^pea-(?:k[a-f0-9]{59}|[a-f0-9]{60})$/,
+  runtimeSetupId: /^pea-(?:k[a-f0-9]{59}|[a-f0-9]{60})$/,
+  sessionId: engineId,
+  messageId: engineId,
+  attemptId: uuid,
+  runId:
+    /^(?:[a-f0-9]{64}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|run:thread:(?:[a-f0-9]{64}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}):ordinal:[0-9]+)$/i,
+  operationId: uuid,
+  gatewayRef: /^[a-f0-9]{16}$/,
+});
+
+declare const validatedId: unique symbol;
+type ValidatedId = string & { readonly [validatedId]: true };
+const validateId = (shape: RegExp, value: unknown, secrets: readonly string[]) =>
+  typeof value === "string" && shape.test(value) && !secrets.includes(value)
+    ? (value as ValidatedId)
+    : undefined;
 
 export const versionEvidence = (version: string | null | undefined) =>
   version?.match(/^(?:[\w-]+ )?(\d+\.\d+\.\d+)\b/)?.[1];
 
+const decodeFrame = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
+const logDiagnostic = (line: ProjectedDiagnostic<"event">) => Effect.logInfo(line);
+
 export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => [], sink?: SendSink) {
   const knownSecrets = () =>
-    [...secrets()].filter((value) => value.length >= minimumInferenceKeyLength);
-  const redact = (text: string) => {
-    text = stripVTControlCharacters(text);
-    const values = knownSecrets().sort((a, b) => b.length - a.length);
-    for (const value of values) {
-      text = text.replaceAll(encodeURIComponent(Buffer.from(value).toString()), redacted);
-      text = text.replaceAll(value, redacted);
-      text = text.replaceAll(JSON.stringify(value).slice(1, -1), redacted);
+    Array.from(secrets())
+      .filter((value) => value.length >= minimumInferenceKeyLength)
+      .sort((a, b) => b.length - a.length);
+  const redact = (text: string) =>
+    redactTranscriptText(stripVTControlCharacters(text), knownSecrets());
+  const projectText = (text: string, secrets: readonly string[]) =>
+    redactDiagnosticText(
+      stripVTControlCharacters(text).replace(urlDetails, (url) =>
+        projectGatewayOrigin(url, secrets),
+      ),
+      secrets,
+    );
+  const publicText = (text: string) => projectText(text, knownSecrets());
+
+  // The only constructor for written diagnostic lines. Frames have no trusted fields. Host
+  // records declare their fields and still pass text and identifiers through the sink checks.
+  function project<Kind extends "event" | "frame">(
+    kind: Kind,
+    input: Kind extends "event" ? DiagnosticRecord : typeof Schema.Json.Type,
+  ): ProjectedDiagnostic<Kind> {
+    const secrets = knownSecrets();
+    const visit = (value: unknown): unknown => {
+      if (typeof value === "string") {
+        const text = projectText(value, secrets);
+        return kind === "event" ? text.slice(0, 300) : text;
+      }
+      if (Array.isArray(value)) return value.map(visit);
+      if (!value || typeof value !== "object") return value;
+      const entries: [string, unknown][] = Object.entries(value);
+      const credentialRow =
+        kind === "frame" &&
+        entries.some(
+          ([key, entry]) =>
+            (key === "name" && typeof entry === "string" && isCredentialName(entry)) ||
+            (entry === true &&
+              (key === "secret" || key === "sensitive" || key === "valueRedacted")),
+        );
+      return Object.fromEntries(
+        entries.map(([key, entry]) => {
+          if (kind === "event") {
+            const idShape = idShapes[key];
+            if (idShape) return [key, validateId(idShape, entry, secrets)];
+            return [key, typedEventFields.has(key) ? entry : visit(entry)];
+          }
+          const hidden =
+            entry != null &&
+            typeof entry !== "boolean" &&
+            (key.toLowerCase() === "launchargs" ||
+              isCredentialName(key) ||
+              (key === "value" && credentialRow));
+          return [projectText(key, secrets), hidden ? redacted : visit(entry)];
+        }),
+      );
+    };
+    return `${kind === "event" ? "Pea " : ""}${JSON.stringify(visit(input))}` as ProjectedDiagnostic<Kind>;
+  }
+
+  const recordFrame = (write: FrameSink, raw: string) => {
+    // Invalid or excessively nested JSON has no safe representation to record.
+    let line: ProjectedDiagnostic<"frame">;
+    try {
+      const decoded = decodeFrame(raw);
+      if (Option.isNone(decoded)) return;
+      line = project("frame", decoded.value);
+    } catch {
+      return;
     }
-    for (const pattern of credentials) text = text.replace(pattern, redacted);
-    return text;
+    write(line);
   };
-  const publicText = (text: string) =>
-    redact(text).replace(urlDetails, (url) => projectGatewayOrigin(url, knownSecrets()));
   const send = Effect.fn("EngineDiagnostics.send")(function* (record: SendAudit) {
-    const ids =
-      record.phase === "outcome"
-        ? {}
-        : {
-            sessionId: safeId(record.sessionId),
-            messageId: safeId(record.messageId),
-          };
-    const line = `Pea ${JSON.stringify({ event: "send", ...record, ...ids })}`;
+    const line = project("event", { event: "send", ...record });
     const write = sink ?? sendSink;
-    if (!write) return yield* Effect.logInfo(line).pipe(Effect.as(true));
+    if (!write) return yield* logDiagnostic(line).pipe(Effect.as(true));
     return yield* Effect.try(() => write(line)).pipe(
       Effect.as(true),
       Effect.orElseSucceed(() => false),
     );
   });
-  const event = (event: DiagnosticEvent | "send", fields: DiagnosticFields) => {
-    const safe = Object.fromEntries(
-      Object.entries(fields).map(([key, value]) => [
-        key,
-        typeof value === "string"
-          ? publicText(value).replace(quotedCredentials, '$1"[redacted]"').slice(0, 300)
-          : value,
-      ]),
-    );
-    return Effect.logInfo(`Pea ${JSON.stringify({ event, ...safe })}`);
-  };
+  const event = (event: DiagnosticEvent | "send", fields: DiagnosticFields) =>
+    logDiagnostic(project("event", { event, ...fields }));
   return {
     redact,
     publicText,
+    recordFrame,
     send,
     log: (text: string) => Effect.logDebug("Engine diagnostic", publicText(text).slice(0, 300)),
     event: (name: DiagnosticEvent, fields: DiagnosticFields) => event(name, fields),

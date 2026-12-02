@@ -1,7 +1,7 @@
 import { LaneChoice, LaneIdentity, type Lane, type LaneId } from "@pe/agent-contracts/pea-session";
 import { randomBytes } from "node:crypto";
 import { delimiter, dirname, join, resolve } from "node:path";
-import { Clock, Effect, FileSystem, Option, Schema, Semaphore } from "effect";
+import { Clock, Effect, FileSystem, Option, Schema, Semaphore, Stream } from "effect";
 import { z } from "zod";
 import { minimumInferenceKeyLength, resolveKey } from "@pe/host-contracts/shared-keys";
 import { homeKind, read, stateKind, writeState } from "@pe/host-contracts/kinds";
@@ -136,6 +136,7 @@ const asObject = (value: unknown) => Option.getOrUndefined(decodeObject(value)) 
 const engines = ["codex", "claude"] as const;
 const driverFor = { codex: "codex", claude: "claudeAgent" } as const;
 const managedInstance = (id: string) => isKeyedSetup(id) || /^pea-[a-f0-9]{60}$/.test(id);
+const maxIdentityBytes = 4 * 1024 * 1024;
 const usesSeed = ({ pays, via }: LaneIdentity) => pays === "firm-key" || via.kind === "gateway";
 // History labels were presentation strings. Keep a compatible identity while projecting its
 // address at the same boundary as a live lane. Files with an incompatible identity are skipped.
@@ -198,23 +199,29 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const history = yield* Effect.forEach(
     (yield* fs.readDirectory(identityRoot)).filter(managedInstance),
     (id) =>
-      fs.readFileString(join(identityRoot, id)).pipe(
-        Effect.flatMap(decodeIdentity),
-        Effect.map((identity): LaneIdentity | undefined =>
-          identity.id !== id
-            ? undefined
-            : identity.via.kind === "gateway"
-              ? {
-                  ...identity,
-                  via: { kind: "gateway", name: projectGatewayOrigin(identity.via.name) },
-                }
-              : { ...identity, via: identity.via },
-        ),
-        Effect.orElseSucceed(() => undefined),
-      ),
+      Effect.gen(function* () {
+        const path = join(identityRoot, id);
+        const info = yield* fs.stat(path);
+        if (info.type !== "File" || info.size > BigInt(maxIdentityBytes)) return;
+        // Bound the read even if the file grows after stat.
+        const bytes = Buffer.concat(
+          yield* Stream.runCollect(fs.stream(path, { bytesToRead: maxIdentityBytes + 1 })),
+        );
+        if (bytes.length > maxIdentityBytes) return;
+        const identity = yield* decodeIdentity(bytes.toString("utf8"));
+        if (identity.id !== id) return;
+        return identity.via.kind === "gateway"
+          ? {
+              ...identity,
+              via: { kind: "gateway" as const, name: projectGatewayOrigin(identity.via.name) },
+            }
+          : { ...identity, via: identity.via };
+      }).pipe(Effect.orElseSucceed(() => undefined)),
   );
   const descriptions = history.filter((identity) => identity !== undefined);
-  const savedIdentities = new Map(descriptions.map((identity) => [identity.id, identity]));
+  const savedIdentities = new Map<LaneId, LaneIdentity>(
+    descriptions.map((identity) => [identity.id, identity]),
+  );
   // Old firm and gateway ids are credential verifiers. Keep them for chat lookup only.
   for (const identity of descriptions)
     if (usesSeed(identity) && !isKeyedSetup(identity.id)) diagnosticSecrets.add(identity.id);

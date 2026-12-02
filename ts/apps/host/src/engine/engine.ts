@@ -22,6 +22,8 @@ import {
   resolveLaneChoice,
   laneNeedAct,
   type AgentHandle,
+  type Lane,
+  type LaneNeed,
   type LaneId,
   type LaneIdentity,
   type Lanes,
@@ -50,6 +52,7 @@ import {
   makeEngineDiagnostics,
   unknownEvidence,
   versionEvidence,
+  type FrameSink,
   type SavedSetupEvidence,
 } from "./diagnostic.ts";
 import { connectT3 } from "./rpc.ts";
@@ -71,7 +74,7 @@ export interface EngineOptions {
   readonly retiredLanes?: readonly LaneIdentity[];
   readonly diagnosticSecrets?: () => Iterable<string>;
   readonly savedSetupEvidence?: (entry: LaneRoute) => Effect.Effect<SavedSetupEvidence>;
-  readonly recordFrame?: (frame: string) => void;
+  readonly recordFrame?: FrameSink;
   readonly bindRuns?: (feed: RunBindingFeed) => Effect.Effect<
     {
       closePeRunAuthority(ref: RunRef): Effect.Effect<void>;
@@ -159,10 +162,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     sidecar.bearer,
     ...(options.diagnosticSecrets?.() ?? []),
   ]);
-  const rpc = yield* connectT3(
-    sidecar,
-    options.recordFrame && ((frame) => options.recordFrame!(diagnostics.publicText(frame))),
-  );
+  const rpc = yield* connectT3(sidecar, options.recordFrame, diagnostics);
   const engineScope = yield* Effect.scope;
   const observers = yield* FiberSet.make();
   const observe = yield* FiberSet.runtime(observers)();
@@ -690,7 +690,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     probe: "initial" | "queued" | "running" | "settled" | "unreported";
     invalidated: number;
     result?: { order: number; result: LaneResult };
-    logged?: { state: string; cause?: string; version?: string };
+    logged?: { state: Lane["state"]["is"]; cause?: LaneNeed; version?: string };
   };
   const memberships = new Map<LaneId, Membership>();
   const admit = (entry: LaneRoute) => {
@@ -1127,7 +1127,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
                   failureCode: failure.raw.code,
                   retryable: failure.raw.retryable,
                   cause: result?.why ?? "unclassified",
-                  diagnostic: result ? failure.interpreted.message : undefined,
+                  diagnostic: failure.interpreted.message,
                 });
                 return { result };
               }

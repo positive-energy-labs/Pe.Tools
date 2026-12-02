@@ -90,10 +90,10 @@ effectTest("concurrent first opens agree on keyed gateway ids and the old URL gu
 effectTest("a one-character key cannot corrupt a typed send fingerprint or payer", () =>
   Effect.gen(function* () {
     const output: unknown[] = [];
-    const diagnostics = makeEngineDiagnostics(() => ["a"]);
     const fingerprint = safeKeyFingerprint("a000000000000000");
     expect(safeKeyFingerprint("sk-fake-malformed")).toBe("unknown");
     if (fingerprint === "unknown") throw Error("Invalid fixture fingerprint");
+    const diagnostics = makeEngineDiagnostics(() => ["a", fingerprint]);
     yield* diagnostics
       .send({
         phase: "attempt",
@@ -173,6 +173,11 @@ effectTest("send audit screens catalog models and decoded gateway hosts", () =>
       savedSetup: { destination: { host: "other" } },
     });
     expect(catalogModelForAudit("actual-model", [{ model: "actual-model" }])).toBe("actual-model");
+    expect(catalogModelForAudit("openai/gpt-mini:free", [{ model: "openai/gpt-mini:free" }])).toBe(
+      "openai/gpt-mini:free",
+    );
+    const urlModel = "https://catalog.test/short-path-fixture";
+    expect(catalogModelForAudit(urlModel, [{ model: urlModel }])).toBe("other");
     expect(catalogModelForAudit("opaque-fixture-without-a-catalog", [])).toBe("other");
     expect(gatewayHostForAudit(new URL("https://Fixture.test:8443/private"))).toBe("fixture.test");
   }),

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { DateTime, Deferred, Effect, Fiber, Queue, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { expect, vi, type Mock } from "vite-plus/test";
-import { SessionRef, type Lane, type Lanes } from "@pe/agent-contracts/pea-session";
+import { LaneId, SessionRef, type Lane, type Lanes } from "@pe/agent-contracts/pea-session";
 import { openEngineOnSidecar, type SessionEngine } from "../src/engine/engine.ts";
 import { makeGatewayModelReader, type GatewayReading } from "../src/engine/gateway-models.ts";
 import * as Rpc from "../src/engine/rpc.ts";
@@ -27,16 +27,22 @@ effectTest("an unavailable engine logs other for a model received without a cata
     yield* Effect.addFinalizer(() => Effect.sync(() => starting.mockRestore()));
     const { engine } = yield* startHostEngine("http://127.0.0.1:1");
     const marker = "opaque-model-not-in-a-catalog-fixture";
-    const outcome = yield* engine.handle.send({
+    const draft = {
       draftRevision: "no-catalog",
       text: "Fixture",
       attachments: [],
       context: {},
-      model: { lane: directCodex.instanceId, model: marker },
+    };
+    const outcome = yield* engine.handle.send({
+      ...draft,
+      model: { lane: LaneId.make("fake-setup-identifier"), model: marker },
     });
     expect(outcome.ok).toBe(false);
+    yield* engine.handle.send({ ...draft, session: SessionRef.make("fake-session-identifier") });
+    yield* engine.handle.setModel({ lane: LaneId.make("fake-default-identifier"), model: marker });
     const output = JSON.stringify(logs.lines);
     expect(output.includes(marker)).toBe(false);
+    expect(output).not.toMatch(/fake-(session|setup|default)-identifier/);
     const event = logs.lines
       .flatMap(({ message }) => (Array.isArray(message) ? message : [message]))
       .find((line) => typeof line === "string" && line.startsWith('Pea {"event":"send"'));
@@ -1168,21 +1174,25 @@ effectTest("a retired saved default is absent and a draft cannot send without ch
   }),
 );
 
-effectTest("a provider diagnostic does not publish credential bytes", () =>
-  Effect.gen(function* () {
-    const canary = ["fixture", "credential", "marker"].join("-");
+effectTest("a provider diagnostic logs the error with its credential redacted", () => {
+  const logs = captureLogs();
+  return Effect.gen(function* () {
+    const canary = "Az9Qb8Rc7Sd6Te5Uf4Vg3Wh2Xi1Yj0ZkLMN4";
     const report = {
       instanceId: directCodex.instanceId,
       enabled: true,
       installed: true,
       models: [],
-      message: "Provider rejected credential " + canary,
+      message: "Provider returned 403 for " + canary,
     };
     const { engine } = yield* engineFixture(undefined, original, [report]);
     const reading = yield* firstCatalog(engine);
     expect(JSON.stringify(reading).includes(canary)).toBe(false);
-  }),
-);
+    const output = JSON.stringify(logs.lines);
+    expect(output).toContain("Provider returned 403 for [redacted]");
+    expect(output.includes(canary)).toBe(false);
+  }).pipe(Effect.provide(logs.layer));
+});
 
 effectTest("retiring an engine choice interrupts its pending refresh", () =>
   Effect.gen(function* () {

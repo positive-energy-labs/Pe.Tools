@@ -28,7 +28,7 @@ import {
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
-import { expect, vi } from "vite-plus/test";
+import { beforeEach, expect, vi } from "vite-plus/test";
 import { z } from "zod";
 import { bindWork, documentKeySchema, readingKey, threadExportSchema } from "@pe/agent-contracts";
 import { RevitBridge } from "@pe/host-internal/bridge";
@@ -82,6 +82,16 @@ import { startSidecar } from "../src/engine/sidecar.ts";
 import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { sessionRows, ThreadView } from "../src/engine/view.ts";
 import { ShellFrame, ThreadFrame } from "../src/engine/wire.ts";
+
+beforeEach(() => {
+  // Keep firm resolution inside the fixture even on desks with the shared drive mounted.
+  const saved = process.env.PE_TOOLS_SHARED_ROOT;
+  process.env.PE_TOOLS_SHARED_ROOT = join(process.env.PE_TEST_HOME_ROOT!, "no-firm-fixture");
+  return () => {
+    if (saved === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
+    else process.env.PE_TOOLS_SHARED_ROOT = saved;
+  };
+});
 
 // The published binary emitted these frames. The fixture model name is normalized.
 const chunk = Schema.Struct({
@@ -620,53 +630,68 @@ effectTest(
 
 effectTest(
   "the pinned sidecar projects managed Codex and preserves untouched environment secrets",
-  () =>
-    isolatedEngine((engine) =>
-      Effect.gen(function* () {
-        const root = yield* Effect.tryPromise(() => mkdtemp(join(tmpdir(), "pe-managed-codex-")));
-        yield* engine.settings.updateSettings({
-          patch: {},
-          providerInstanceMutation: {
-            operation: "upsert",
-            instanceId: fixtureModel.instanceId,
-            instance: { driver: "codex", config: { setupMode: "managed", homePath: root } },
-          },
-        });
-        const door = yield* makeAgentSettingsDoor(engine.settings, () => engine.providers);
-        const codex = yield* door.read().pipe(
-          Effect.map((snapshot) => snapshot.providers?.find(({ id }) => id === fixtureChoice.lane)),
-          Effect.repeat({
-            until: (row) => row?.home === root,
-            schedule: Schedule.spaced("250 millis"),
-          }),
-          Effect.timeout("20 seconds"),
-        );
-        expect(codex).toMatchObject({ home: root, canInstall: true, canSignIn: true });
-        expect(codex?.installation?.phase).toBeDefined();
-        expect(codex?.signIn?.phase).toBeDefined();
-        const token = "isolated-fixture-secret-value";
-        const write = yield* door.act({
-          kind: "set-environment",
-          instanceId: fixtureChoice.lane,
-          name: "PE_TEST_TOKEN",
-          value: token,
-          secret: true,
-        });
-        expect(JSON.stringify(write)).not.toContain(token);
-        yield* door.act({
-          kind: "name-provider",
-          instanceId: fixtureChoice.lane,
-          name: "Isolated Codex",
-        });
-        const after = yield* door.read();
-        expect(after.providers?.find(({ id }) => id === fixtureChoice.lane)).toMatchObject({
-          displayName: "Isolated Codex",
-          environment: [{ name: "PE_TEST_TOKEN", secret: true }],
-        });
-        expect(JSON.stringify(after)).not.toContain(token);
-        expect(after.providers?.map(({ driver }) => driver)).toEqual(["codex", "claudeAgent"]);
-      }),
-    ),
+  () => {
+    const frames: string[] = [];
+    const launchArgument = "private-launch-fixture-marker";
+    return isolatedEngine(
+      (engine) =>
+        Effect.gen(function* () {
+          const root = yield* Effect.tryPromise(() => mkdtemp(join(tmpdir(), "pe-managed-codex-")));
+          yield* engine.settings.updateSettings({
+            patch: {},
+            providerInstanceMutation: {
+              operation: "upsert",
+              instanceId: fixtureModel.instanceId,
+              instance: {
+                driver: "codex",
+                config: { setupMode: "managed", homePath: root, launchArgs: launchArgument },
+              },
+            },
+          });
+          const door = yield* makeAgentSettingsDoor(engine.settings, () => engine.providers);
+          const codex = yield* door.read().pipe(
+            Effect.map((snapshot) =>
+              snapshot.providers?.find(({ id }) => id === fixtureChoice.lane),
+            ),
+            Effect.repeat({
+              until: (row) => row?.home === root,
+              schedule: Schedule.spaced("250 millis"),
+            }),
+            Effect.timeout("20 seconds"),
+          );
+          expect(codex).toMatchObject({ home: root, canInstall: true, canSignIn: true });
+          expect(codex?.installation?.phase).toBeDefined();
+          expect(codex?.signIn?.phase).toBeDefined();
+          const token = "isolated-fixture-secret-value";
+          const write = yield* door.act({
+            kind: "set-environment",
+            instanceId: fixtureChoice.lane,
+            name: "PE_TEST_TOKEN",
+            value: token,
+            secret: true,
+          });
+          expect(JSON.stringify(write)).not.toContain(token);
+          yield* door.act({
+            kind: "name-provider",
+            instanceId: fixtureChoice.lane,
+            name: "Isolated Codex",
+          });
+          const after = yield* door.read();
+          expect(after.providers?.find(({ id }) => id === fixtureChoice.lane)).toMatchObject({
+            displayName: "Isolated Codex",
+            environment: [{ name: "PE_TEST_TOKEN", secret: true }],
+          });
+          expect(JSON.stringify(after)).not.toContain(token);
+          expect(after.providers?.map(({ driver }) => driver)).toEqual(["codex", "claudeAgent"]);
+          expect(frames.some((line) => line.includes('"launchArgs":"[redacted]"'))).toBe(true);
+          expect(frames.some((line) => line.includes(launchArgument) || line.includes(token))).toBe(
+            false,
+          );
+          for (const line of frames) JSON.parse(line);
+        }),
+      { recordFrame: (line) => void frames.push(line) },
+    );
+  },
   120_000,
 );
 
@@ -700,8 +725,19 @@ effectTest(
         yield* fs.makeDirectory(historyRoot, { recursive: true });
         const incompatible = `pea-${"1".repeat(60)}`;
         const compatible = `pea-${"2".repeat(60)}`;
+        const oversized = `pea-${"3".repeat(60)}`;
         const incompatibleBytes = JSON.stringify({ id: incompatible, driver: "codex" });
         yield* fs.writeFileString(join(historyRoot, incompatible), incompatibleBytes);
+        // A valid identity followed by JSON whitespace would load without the size check.
+        yield* fs.writeFileString(
+          join(historyRoot, oversized),
+          JSON.stringify({
+            id: oversized,
+            engine: "codex",
+            pays: "firm-key",
+            via: { kind: "direct" },
+          }) + " ".repeat(4 * 1024 * 1024),
+        );
         yield* fs.writeFileString(
           join(historyRoot, compatible),
           JSON.stringify({
@@ -757,20 +793,6 @@ effectTest(
             const started = yield* startSidecar(options.baseDir, {
               ...options.env,
               ...env,
-              // Keep discovery and provider homes inside the fixture. The fake Codex launcher
-              // runs Node by absolute path, so the user's provider binaries are never on PATH.
-              PATH:
-                process.platform === "win32"
-                  ? [root, join(process.env.SystemRoot ?? "C:\\Windows", "System32")].join(";")
-                  : root,
-              HOME: root,
-              USERPROFILE: root,
-              CODEX_HOME: join(root, "isolated-codex"),
-              CLAUDE_CONFIG_DIR: join(root, "isolated-claude"),
-              npm_config_offline: "true",
-              ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
-              CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-              OPENAI_BASE_URL: "http://127.0.0.1:1",
             });
             sidecar = started;
             const rpc = yield* connectT3(started);
@@ -2701,6 +2723,8 @@ effectTest(
         const machine = vi.spyOn(Ownership, "hostState").mockReturnValue(stateTree(root));
         const firm = vi.spyOn(ProductPaths, "firmHome").mockReturnValue({ root: null, looked: [] });
         vi.stubEnv("PATH", root);
+        vi.stubEnv("HOME", root);
+        vi.stubEnv("USERPROFILE", root);
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             vi.unstubAllEnvs();

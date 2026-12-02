@@ -1,8 +1,8 @@
 import { laneRoute } from "../../../src/engine/lanes.ts";
 import { inferenceDerivations } from "../../../src/engine/inference-secrets.ts";
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { access, writeFile } from "node:fs/promises";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -30,6 +30,33 @@ export const fixtureChoice = { lane: fixtureModel.instanceId, model: fixtureMode
 
 export async function fixtureProvider(root: string, binary = "fixture-codex") {
   const windows = process.platform === "win32";
+  const { stdout: git } = await exec(
+    windows ? "where.exe" : "which",
+    [windows ? "git.exe" : "git"],
+    {
+      timeout: 10_000,
+      windowsHide: true,
+    },
+  );
+  const toolPaths = [
+    dirname(git.trim().split(/\r?\n/, 1)[0]!),
+    ...(windows ? [join(process.env.SystemRoot ?? "C:\\Windows", "System32")] : []),
+  ];
+  const providerNames = ["codex", "claude"].flatMap((name) =>
+    (windows ? ["", ".exe", ".com", ".cmd", ".bat"] : [""]).map((ext) => name + ext),
+  );
+  for (const folder of toolPaths) {
+    const exposed = await Promise.all(
+      providerNames.map((name) =>
+        access(join(folder, name)).then(
+          () => true,
+          () => false,
+        ),
+      ),
+    );
+    if (exposed.some(Boolean))
+      throw Error("A fixture tool directory also contains a real provider");
+  }
   const binaryPath = join(root, windows ? `${binary}.exe` : binary);
   if (windows) {
     const compiler = join(
@@ -64,6 +91,16 @@ export async function fixtureProvider(root: string, binary = "fixture-codex") {
   return {
     binaryPath,
     env: {
+      // The fake launcher uses Node by absolute path. Fixture MCP writes also need Git.
+      PATH: [root, ...toolPaths].join(delimiter),
+      HOME: root,
+      USERPROFILE: root,
+      CODEX_HOME: join(root, "isolated-codex"),
+      CLAUDE_CONFIG_DIR: join(root, "isolated-claude"),
+      npm_config_offline: "true",
+      ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      OPENAI_BASE_URL: "http://127.0.0.1:1",
       PE_TEST_CODEX_NODE: process.execPath,
       PE_TEST_CODEX_SCRIPT: fileURLToPath(new URL("./fixture-codex.mjs", import.meta.url)),
       PE_TEST_CODEX_ROOT: root,

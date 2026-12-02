@@ -3,6 +3,7 @@ import { Effect, Schema } from "effect";
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import type { T3SettingsClient } from "./agent-settings.ts";
+import { makeEngineDiagnostics, type FrameSink } from "./diagnostic.ts";
 import { providerRpcs } from "./provider-wire.ts";
 import {
   Attachment,
@@ -127,7 +128,8 @@ const rpcs = RpcGroup.make(
 
 export const connectT3 = Effect.fn("T3Rpc.connect")(function* (
   sidecar: { origin: string; bearer: string },
-  recordFrame?: (frame: string) => void,
+  recordFrame?: FrameSink,
+  diagnostics = makeEngineDiagnostics(() => [sidecar.bearer]),
 ) {
   const socket = yield* Socket.makeWebSocket(
     `${sidecar.origin.replace(/^http:/, "ws:")}/ws?orchestrationProtocol=2`,
@@ -147,7 +149,7 @@ export const connectT3 = Effect.fn("T3Rpc.connect")(function* (
             : Buffer.isBuffer(frame)
               ? frame
               : Buffer.from(frame);
-          recordFrame(bytes.toString("utf8"));
+          diagnostics.recordFrame(recordFrame, bytes.toString("utf8"));
         });
       return ws;
     }),
