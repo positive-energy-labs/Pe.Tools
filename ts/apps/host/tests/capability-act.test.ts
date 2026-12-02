@@ -222,7 +222,7 @@ test("the five HTTP keys resolve once and a tool opens without a surface", async
 });
 
 test("an operation read projects its call response or typed refusal", async () => {
-  const { post, shell } = host();
+  const { post } = host();
   const call = (reply: unknown) =>
     dispatch.mockImplementationOnce(async (_operation, _input, context: AdmissionContext) => {
       await context.resolveTarget?.({ door: "call", needs: "document", mutates: false });

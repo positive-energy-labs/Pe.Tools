@@ -370,7 +370,7 @@ test("review 3 finding 10: Duplicate copies the row as the host holds it", async
   expect(
     act(shell, {
       kind: "open-place",
-      requestId: crypto.randomUUID(),
+      requestId: Q,
       hostStart: shell.hostStart,
       destination: { copyOf: P },
     }),
