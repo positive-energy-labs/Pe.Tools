@@ -1674,7 +1674,7 @@ async function linkJourney() {
   const follow = async (text: string, what: string) => {
     const shown = (await hrefOf(text))!;
     expect(shown, text).toBeTruthy();
-    await p.evaluate(() => void ((window as { __peHistory?: Entry[] }).__peHistory = []));
+    await p.evaluate(() => ((window as { __peHistory?: Entry[] }).__peHistory = []).length === 0);
     await p.click(new RegExp(`^${text}$`), transcript);
     const pushed = await p.until(
       async () => (await entries()).find((entry) => entry.kind === "push"),
