@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { sha256Hex, type At, type StoredFile } from "@pe/host-contracts/kinds";
+import {
+  publishStateArtifact,
+  sha256Hex,
+  type At,
+  type StoredFile,
+} from "@pe/host-contracts/kinds";
 
 export function artifactRelative(root: string, path: string) {
   const from = relative(resolve(root), resolve(path));
@@ -42,6 +47,16 @@ export async function writeArtifact(
       if (error.code !== "EEXIST") throw error;
     });
     artifactRelative(root, await realpath(directory));
+  }
+  if (file.kind.at === "state") {
+    try {
+      // A planted link is not a machine artifact. Apply the same containment fence as a home.
+      artifactRelative(root, await realpath(path));
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    }
+    publishStateArtifact(file as StoredFile<unknown, "state">, bytes);
+    return path;
   }
   const expected = sha256Hex(bytes);
   const existing = async () => {

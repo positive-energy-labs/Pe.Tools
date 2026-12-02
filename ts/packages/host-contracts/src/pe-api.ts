@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { hostDescriptorSchema } from "./host-descriptor.ts";
-import { homesConfigSchema, homesStatusSchema } from "./homes-config.ts";
+import { homesPatchSchema, homesStatusSchema } from "./homes-config.ts";
 import type { HostLocalCatalogEntry } from "./operation-types.ts";
 import { deviceListingSchema, deviceSessionSchema, pairingSchema } from "./remote-device.ts";
 import type { SessionObservation } from "./vendor/generated/pe-revit-contract.ts";
@@ -270,7 +270,7 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
     "homes.put": route(
       "PUT",
       "/pe/homes",
-      homesConfigSchema,
+      homesPatchSchema,
       homesStatusSchema,
       "human",
       "pe",
@@ -1523,7 +1523,7 @@ export const builtinLocalCatalog: readonly HostLocalCatalogEntry[] = [
     origin: "host-local",
     displayName: "Save Setting At Tier",
     description:
-      "Save one value at { owner, tier, path } in that home's Settings/<owner>.json, only when expectedSha256 names the file's current bytes (null: no file yet). A null value removes it from the tier. The prior bytes are kept and one notice names the file, the writer and the receipt.",
+      "Save one value at { owner, tier, path } in that home's Settings/<owner>.json, only when expectedSha256 names the file's current bytes (null: no file yet). A null value removes it from the tier. The home-write receipt names the file, the writer and the prior bytes.",
     visibility: "EscalationVisible",
     costTier: "Mutation",
     needs: "nothing",

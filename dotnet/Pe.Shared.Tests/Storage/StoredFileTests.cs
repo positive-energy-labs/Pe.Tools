@@ -1,7 +1,6 @@
 using Newtonsoft.Json.Linq;
 using Pe.Shared.StorageRuntime;
 using System.Text;
-using Pe.Shared.Product;
 
 namespace Pe.Shared.Tests.Storage;
 
@@ -11,29 +10,13 @@ public class StoredFileTests {
     [SetUp] public void SetUp() => Directory.CreateDirectory(_folder = Path.Combine(Path.GetTempPath(), "pe-stored-" + Guid.NewGuid().ToString("N")));
     [TearDown] public void TearDown() => Directory.Delete(_folder, true);
 
-    [Test]
-    public void Notice_is_TS_compatible_and_deduplicated_by_path_and_hash() {
-        var path = Path.Combine(_folder, "colors.json");
-        var notices = Path.Combine(_folder, "notices.jsonl");
-        File.WriteAllText(path, "bad");
-        for (var i = 0; i < 2; i++) StoredFile.Note(path, StoredPolicy.Keep, "Document colors", new InvalidDataException("bad\nshape"), notices);
-        var rows = File.ReadAllLines(notices);
-        Assert.That(rows.Length, Is.EqualTo(1));
-        var row = JObject.Parse(rows[0]);
-        Assert.That(row.Properties().Select(p => p.Name), Is.EquivalentTo(new[] { "class", "place", "path", "sha256", "reason", "at" }));
-        Assert.That(row.Value<string>("reason"), Is.EqualTo("bad shape"));
-        Assert.That(row.Value<string>("sha256"), Has.Length.EqualTo(64));
-    }
-
     [TestCase(StoredPolicy.Keep, true)]
     [TestCase(StoredPolicy.Discard, false)]
     public void Corrupt_file_obeys_its_class(StoredPolicy policy, bool remains) {
         var path = Path.Combine(_folder, "state.json");
         File.WriteAllText(path, "bad");
-        var notices = Path.Combine(_folder, "notices.jsonl");
-        Assert.That(StoredFile.Read(path, policy, "Fixture", text => JObject.Parse(text), notices), Is.Null);
-        Assert.That(StoredFile.Read(path, policy, "Fixture", text => JObject.Parse(text), notices), Is.Null);
-        Assert.That(File.ReadAllLines(notices).Length, Is.EqualTo(1));
+        Assert.That(StoredFile.Read(path, policy, "Fixture", text => JObject.Parse(text)), Is.Null);
+        Assert.That(StoredFile.Read(path, policy, "Fixture", text => JObject.Parse(text)), Is.Null);
         Assert.That(File.Exists(path), Is.EqualTo(remains));
         if (remains) Assert.That(File.ReadAllText(path), Is.EqualTo("bad"));
     }
@@ -69,54 +52,24 @@ public class StoredFileTests {
     }
 
     [Test]
-    public void Csv_write_IO_failure_posts_no_decode_notice() {
+    public void Csv_write_IO_failure_keeps_published_bytes() {
         var path = Path.Combine(_folder, "usage.csv");
         var csv = new Csv<Usage>(path, "Fixture usage");
         File.WriteAllText(path, "Key,Count\nPlain,1\n");
         using (var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             Assert.That(csv.Write(new() { ["Plain"] = new() { Count = 2 } }), Is.Empty);
-        Assert.That(DefaultNoticesFor(path), Is.Empty);
         Assert.That(File.ReadAllText(path), Does.Contain("Plain,1"));
     }
 
     [Test]
-    public void Read_IO_failure_keeps_bytes_without_a_decode_notice() {
+    public void Read_IO_failure_keeps_locked_bytes() {
         var path = Path.Combine(_folder, "state.json");
-        var notices = Path.Combine(_folder, "notices.jsonl");
         File.WriteAllText(path, "{}");
         using (var held = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-            Assert.That(StoredFile.Read(path, StoredPolicy.Discard, "Fixture", text => JObject.Parse(text), notices), Is.Null);
-        Assert.That(File.Exists(notices), Is.False);
+            Assert.That(StoredFile.Read(path, StoredPolicy.Discard, "Fixture", text => JObject.Parse(text)), Is.Null);
         Assert.That(File.ReadAllText(path), Is.EqualTo("{}"));
     }
 
-    [Test]
-    public void Notice_read_and_append_can_share_a_file_with_another_writer() {
-        var path = Path.Combine(_folder, "bad.json");
-        var notices = Path.Combine(_folder, "notices.jsonl");
-        File.WriteAllText(path, "bad");
-        using (var otherWriter = new FileStream(notices, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite)) {
-            StoredFile.Note(path, StoredPolicy.Keep, "Fixture", new InvalidDataException("bad"), notices);
-            Assert.That(otherWriter.Length, Is.GreaterThan(0));
-            StoredFile.Note(path, StoredPolicy.Keep, "Fixture", new InvalidDataException("bad"), notices);
-        }
-        Assert.That(File.ReadAllLines(notices), Has.Length.EqualTo(1));
-    }
-
-    [Test]
-    public void Deletion_failure_uses_the_callers_notice_feed() {
-        var path = Path.Combine(_folder, "a-directory-not-a-file");
-        Directory.CreateDirectory(path);
-        var notices = Path.Combine(_folder, "notices.jsonl");
-        StoredFile.Refuse(path, StoredPolicy.Discard, "Fixture", new InvalidDataException("bad"), notices);
-        Assert.That(File.ReadAllLines(notices), Has.Length.EqualTo(1));
-        Assert.That(DefaultNoticesFor(path), Is.Empty, "The failed deletion must not leak into the process-default feed");
-    }
-
-    private static IEnumerable<JObject> DefaultNoticesFor(string path) {
-        var notices = Path.Combine(ProductRuntimeLayout.Current.State.RootPath, "stored-notices.jsonl");
-        return File.Exists(notices) ? File.ReadAllLines(notices).Select(JObject.Parse).Where(row => row.Value<string>("path") == path) : [];
-    }
     [Test]
     public void Atomic_replace_never_exposes_a_partial_file_to_a_concurrent_reader() {
         var path = Path.Combine(_folder, "output.json");

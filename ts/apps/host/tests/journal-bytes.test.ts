@@ -1,48 +1,108 @@
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
-import { command } from "@pe/host-internal/command-executor";
+import { command, type CommandExecutor } from "@pe/host-internal/command-executor";
 import { markDispatched } from "../src/action-dispatch.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { freezeScript, scriptMemberFacts } from "../src/operation-script.ts";
 import { settle } from "./effect-test.ts";
-import { executableActionReceiptSchema } from "@pe/agent-contracts";
 
 // A compaction that dies before its rename: the journal's own write throws, as a crash would.
 const crash = vi.hoisted(() => ({
   compaction: false,
   hit: 0,
-  append: undefined as { path: string; kind: "torn" | "complete" } | undefined,
+  beforeOpen: undefined as { path: string; replacement: string } | undefined,
+  append: undefined as
+    | { path: string; kind: "torn" | "complete"; replacement?: string }
+    | undefined,
 }));
 vi.mock("node:fs/promises", async (original) => {
   const fs = await original<typeof import("node:fs/promises")>();
   return {
     ...fs,
-    appendFile: async (path: string, text: string, encoding: BufferEncoding) => {
-      if (crash.append?.path !== path) return fs.appendFile(path, text, encoding);
-      const { kind } = crash.append;
+    open: async (...args: Parameters<typeof fs.open>) => {
+      if (crash.beforeOpen?.path === args[0]) {
+        const { path, replacement } = crash.beforeOpen!;
+        crash.beforeOpen = undefined;
+        await fs.rename(replacement, path);
+      }
+      const handle = await fs.open(...args);
+      if (crash.append?.path !== args[0]) return handle;
+      const failure = crash.append!;
       crash.append = undefined;
-      const bytes = Buffer.from(text, encoding);
-      await fs.appendFile(path, kind === "complete" ? bytes : bytes.subarray(0, 5));
-      throw Error("append acknowledgement lost");
+      const write = handle.write.bind(handle);
+      handle.write = async (
+        bytes: unknown,
+        offset?: unknown,
+        length?: unknown,
+        position?: unknown,
+      ) => {
+        if (
+          !Buffer.isBuffer(bytes) ||
+          typeof offset !== "number" ||
+          typeof length !== "number" ||
+          typeof position !== "number"
+        )
+          throw Error("Expected a positional journal append");
+        await write(bytes, offset, failure.kind === "complete" ? length : 5, position);
+        if (failure.replacement) {
+          // Windows refuses overwrite of an open target, but permits moving it out of the way.
+          await fs.rename(failure.path, failure.path + ".moved");
+          await fs.rename(failure.replacement, failure.path);
+        }
+        throw Error("append acknowledgement lost");
+      };
+      return handle;
     },
   };
+});
+
+test("a same-size journal replacement rebuilds the action join before appending", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pe-journal-same-size-"));
+  const path = join(dir, "partition-operations.json");
+  const replacement = join(dir, "replacement.json");
+  const { journal, close } = await open(dir);
+  try {
+    const key = JSON.stringify(["action", "restored"]);
+    const first = crypto.randomUUID();
+    const restored = crypto.randomUUID();
+    const bytes = (id: string) => '{"version":8}\n' + JSON.stringify({ mapping: [key, id] }) + "\n";
+    await writeFile(path, bytes(first));
+    await writeFile(replacement, bytes(restored));
+    expect((await stat(path)).size).toBe((await stat(replacement)).size);
+    crash.beforeOpen = { path, replacement };
+    expect((await journal.actionJoin("restored")).actionId).toBe(restored);
+    const current = await readFile(path, "utf8");
+    expect(current.startsWith(bytes(restored))).toBe(true);
+    expect(current).not.toContain(first);
+  } finally {
+    crash.beforeOpen = undefined;
+    await close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 vi.mock("@pe/host-contracts/kinds", async (original) => {
   const kinds = await original<typeof import("@pe/host-contracts/kinds")>();
   return {
     ...kinds,
-    writeState: (file: { path: string }, bytes: string) => {
-      if (crash.compaction && file.path.endsWith("partition-operations.json")) {
+    updateState: (...args: Parameters<typeof kinds.updateState>) => {
+      const [file] = args;
+      if (
+        crash.compaction &&
+        file.path.endsWith("partition-operations.json") &&
+        statSync(file.path, { throwIfNoEntry: false })?.size &&
+        statSync(file.path).size > 1 << 20
+      ) {
         crash.hit++;
         throw Error("crash before rename");
       }
-      return kinds.writeState(file as never, bytes);
+      return kinds.updateState(...args);
     },
   };
 });
@@ -81,7 +141,7 @@ const diagnostics = Array.from({ length: 60 }, (_, i) => ({
   message: "x".repeat(150),
 }));
 
-async function open(dir: string) {
+async function open(dir: string, executor?: CommandExecutor) {
   const host = Scope.makeUnsafe();
   const journal = Context.get(
     await settle(Layer.buildWithScope(ActionJournalService.live(null, stateFixture(dir)), host)),
@@ -91,6 +151,7 @@ async function open(dir: string) {
     // A member reads back as the sha it was admitted with: the Pod did not change.
     probe: async (dependency) => ("expected" in dependency ? dependency.expected : null),
     resolve: () =>
+      executor ??
       command(
         {
           says: "Script",
@@ -139,6 +200,71 @@ const run = async (
   return journal.wait(id);
 };
 
+test("completion cannot attach an old result to a replacement intent", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pe-completion-swap-"));
+  const path = join(dir, "partition-operations.json");
+  const replacement = join(dir, "replacement.json");
+  let replacementBytes = "";
+  const executor = command(
+    {
+      says: "Swap fixture",
+      needs: "nothing",
+      effect: "command",
+      dirties: [],
+      input: z.object({ marker: z.string() }),
+    },
+    z.unknown(),
+    {
+      bind: async () => ({ effects: [] }),
+      run: ({ admission }) =>
+        Effect.promise(async () => {
+          const original = await readFile(path, "utf8");
+          const action = original
+            .split("\n")
+            .filter(Boolean)
+            .map((line) => JSON.parse(line))
+            .find((row) => row.receipt?.body.kind === "action").receipt;
+          replacementBytes = original
+            .replaceAll(action.join.actionId, crypto.randomUUID())
+            .replaceAll('"old"', '"new"');
+          expect(Buffer.byteLength(replacementBytes)).toBe(Buffer.byteLength(original));
+          await writeFile(replacement, replacementBytes);
+          const { atime, mtime } = await stat(path);
+          await utimes(replacement, atime, mtime);
+          crash.beforeOpen = { path, replacement };
+          return admission.input.marker;
+        }),
+    },
+  );
+  const { journal, close } = await open(dir, executor);
+  const warn = vi.spyOn(console, "warn");
+  try {
+    const outcome = await run(journal, "completion-swap", { marker: "old" });
+    const reopened = await open(dir, executor);
+    try {
+      expect(await reopened.journal.list(undefined, "completion-swap")).toEqual([
+        expect.objectContaining({ input: { marker: "new" } }),
+      ]);
+      expect(await readFile(path, "utf8")).toBe(replacementBytes);
+      expect(outcome).toMatchObject({
+        state: "succeeded",
+        input: { marker: "old" },
+        result: "old",
+      });
+      expect(warn.mock.calls.filter(([entry]) => entry === "journal-swap-intent-mismatch")).toEqual(
+        [["journal-swap-intent-mismatch"]],
+      );
+    } finally {
+      await reopened.close();
+    }
+  } finally {
+    warn.mockRestore();
+    crash.beforeOpen = undefined;
+    await close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test.each(["torn", "complete"] as const)(
   "D3: a %s append that throws cannot change the prefix replayed after another commit",
   async (kind) => {
@@ -154,8 +280,9 @@ test.each(["torn", "complete"] as const)(
       await expect(run(journal, "unacknowledged", input)).rejects.toThrow(
         "append acknowledgement lost",
       );
-      expect((await readFile(path)).length).toBeGreaterThan(prefix.length);
+      expect(await readFile(path)).toEqual(prefix);
       expect(await journal.list(undefined, "unacknowledged")).toEqual([]);
+      expect(await readFile(path)).toEqual(prefix);
       expect(await run(journal, "next", input)).toMatchObject({ state: "succeeded" });
       await close();
       const reopened = await open(dir);
@@ -175,6 +302,35 @@ test.each(["torn", "complete"] as const)(
     }
   },
 );
+
+test("a failed append only repairs its open file when a valid replacement wins the path", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pe-append-replacement-"));
+  const path = join(dir, "partition-operations.json");
+  const replacement = join(dir, "replacement.json");
+  const { journal, close } = await open(dir);
+  const input = { scriptContent: "return 1;" };
+  try {
+    await run(journal, "committed", input);
+    const prefix = await readFile(path, "utf8");
+    const id = crypto.randomUUID();
+    const bytes =
+      prefix + JSON.stringify({ mapping: [JSON.stringify(["action", "restored"]), id] }) + "\n";
+    await writeFile(replacement, bytes);
+    crash.append = { path, kind: "complete", replacement };
+    await expect(run(journal, "unacknowledged", input)).rejects.toThrow(
+      "append acknowledgement lost",
+    );
+    expect(await readFile(path + ".moved", "utf8")).toBe(prefix);
+    expect(await readFile(path, "utf8")).toBe(bytes);
+    expect((await journal.actionJoin("restored")).actionId).toBe(id);
+    expect((await readFile(path, "utf8")).startsWith(bytes)).toBe(true);
+    expect(await journal.list(undefined, "unacknowledged")).toEqual([]);
+  } finally {
+    crash.append = undefined;
+    await close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 async function measure(kind: "plain" | "pod" | "pod-real", runs: number) {
   const dir = await mkdtemp(join(tmpdir(), "pe-k2-bytes-"));
@@ -391,7 +547,7 @@ test("a byte-triggered compaction that dies leaves the appended journal, every r
   }
 }, 120_000);
 
-test("a journal line from before K2 with inline member bytes loads, and its row re-parses without them", async () => {
+test("obsolete inline member rows stay on disk and do not enter the current journal", async () => {
   const m = await measure("pod-real", 1);
   try {
     await m.close();
@@ -401,11 +557,8 @@ test("a journal line from before K2 with inline member bytes loads, and its row 
     await writeFile(m.path, old);
     const reopened = await open(m.dir);
     try {
-      const [row] = await reopened.journal.list();
-      expect(row!.consumes.filter((fact) => fact.kind === "member")).toHaveLength(podFiles.length);
-      expect(JSON.stringify(row!.consumes)).not.toContain("bytesBase64");
-      // The gate's strict live parse (`action-journal.ts` gate) accepts the recovered row.
-      expect(executableActionReceiptSchema.safeParse(row).success).toBe(true);
+      expect(await reopened.journal.list()).toEqual([]);
+      expect(await readFile(m.path, "utf8")).toBe(old);
       expect(
         await run(reopened.journal, "after-old", { scriptContent: "return 1;" }),
       ).toMatchObject({ state: "succeeded" });

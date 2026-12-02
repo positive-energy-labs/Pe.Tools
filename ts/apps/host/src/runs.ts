@@ -17,8 +17,7 @@ import {
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
 import { summarizeFailure } from "@pe/host-contracts/failure-summary";
-import type { StoredNotice } from "@pe/host-contracts/kinds";
-import { EARLIER_WORK_PLACE, FIRM_HOME_PLACE, SETTING_WRITE_PLACE } from "./stored-notice-facts.ts";
+import type { OutwardSend } from "@pe/host-contracts/outward-sends";
 
 /**
  * A row as built. Its revision is its source's own durable counter (a thread's last seq, a
@@ -33,10 +32,7 @@ export interface NoticeSources {
   readonly receipts: readonly { readonly revision: number; readonly action: ActionReceipt }[];
   readonly works: readonly NavigationWork[];
   readonly machine: Machine | null;
-  /** `notices(machine)`: files refused as kept or discarded. */
-  readonly stored: readonly StoredNotice[];
-  /** False clears the live warning after the roots owner recovers; the durable audit remains. */
-  readonly firmHomeUnavailable?: boolean;
+  readonly outwardSends?: readonly OutwardSend[];
 }
 
 /** A host-restart death leaves the feed after this long; Pea's thread list still holds it. */
@@ -90,118 +86,8 @@ function threadRow(
   return { ...row("unread", "done", says || null), act: { kind: "reply", threadId: session.ref } };
 }
 
-/** A stored-file notice leaves the feed after this long; its line stays, so it is never posted twice. */
-const STORED_FOR_MS = 7 * 24 * 3_600_000;
-
-/** A file that did not decode: discarded, or "can't read, kept" (ADR 0039 rule 1). */
-function storedRow(
-  notice: StoredNotice,
-  now: number,
-  firmHomeUnavailable?: boolean,
-): NoticeDraft | null {
-  if (
-    firmHomeUnavailable === false &&
-    notice.place === FIRM_HOME_PLACE &&
-    notice.reason.startsWith("Firm home unavailable at ")
-  )
-    return null;
-  // ponytail: a fixed window and no dismiss door; add a dismiss act when a person asks for one.
-  if (now - Date.parse(notice.at) > STORED_FOR_MS) return null;
-  if (notice.class === "sent")
-    return {
-      key: `stored:${notice.path}:${notice.sha256}`,
-      group: "unread",
-      revision: 0,
-      verb: "sent",
-      what: notice.path,
-      where: notice.place,
-      says: notice.reason,
-      at: notice.at,
-      url: null,
-    };
-  const kept = notice.class === "keep";
-  if (notice.place === EARLIER_WORK_PLACE)
-    return {
-      key: `stored:${notice.path}:${notice.sha256}`,
-      group: "failed",
-      revision: 0,
-      verb: "kept",
-      what: notice.place,
-      where: "this computer",
-      says: notice.reason,
-      at: notice.at,
-      url: null,
-      refusal: "This version no longer reads this folder",
-      detail: notice.path,
-    };
-  if (notice.place === "Earlier Pea conversations")
-    return {
-      key: `stored:${notice.path}:${notice.sha256}`,
-      group: "unread",
-      revision: 0,
-      verb: "kept",
-      what: notice.place,
-      where: "this computer",
-      says: notice.reason,
-      at: notice.at,
-      url: null,
-      detail: notice.path,
-    };
-  if (notice.place === SETTING_WRITE_PLACE)
-    return {
-      key: `stored:${notice.path}:${notice.sha256}`,
-      group: "unread",
-      revision: 0,
-      verb: "saved",
-      what: notice.place,
-      where: notice.path,
-      // The reason carries the writer and prior bytes; detail links the saved action.
-      says: notice.reason,
-      at: notice.at,
-      url: routeAddress("settings").link(),
-      detail: notice.reason.match(/Receipt [^.]+\./)?.[0],
-      visibleDetail: notice.reason.match(/Receipt [^.]+\./)?.[0],
-    };
-  if (notice.place === FIRM_HOME_PLACE)
-    return {
-      key: `stored:${notice.path}:${notice.sha256}`,
-      group: "failed",
-      revision: 0,
-      verb: "not found",
-      what: notice.place,
-      where: "this computer",
-      says: notice.reason,
-      at: notice.at,
-      url: null,
-      refusal:
-        "Nothing to open: firm Pods, Pages, Catalogs, Settings and keys are off until it is found",
-      detail: notice.reason,
-    };
-  return {
-    key:
-      `stored:${notice.path}:${notice.sha256}` +
-      (notice.documentKey ? ":" + notice.documentKey : ""),
-    group: "failed",
-    // A model recovery identifies the document as well as the shared backup.
-    revision: 0,
-    verb: kept ? "kept" : "discarded",
-    what: notice.place,
-    where: "this computer",
-    says: notice.documentKey
-      ? notice.reason
-      : kept
-        ? `Can't read, kept: ${notice.reason}`
-        : `Could not be read, so it was discarded: ${notice.reason}`,
-    at: notice.at,
-    url: null,
-    refusal: notice.documentKey
-      ? undefined
-      : kept
-        ? "No address yet: fix or remove the file by hand"
-        : "Nothing to open: the file is gone",
-    detail: notice.path,
-  };
-}
+/** Outward sends stay visible for seven days. */
+const OUTWARD_SEND_FOR_MS = 7 * 24 * 3_600_000;
 
 /** Who admitted the action, in words: a principal, never a password. */
 const callerWord = (caller: ActionReceipt["caller"]) =>
@@ -424,10 +310,21 @@ export function buildRuns(sources: NoticeSources, now: number): RegisterRow[] {
         ...nativeTouchedRows(receipt.action).map((row) => identify(row, receipt, threadId)),
       ];
     }),
-    ...sources.stored.flatMap((notice) => {
-      const row = storedRow(notice, now, sources.firmHomeUnavailable);
-      return row ? [identify(row)] : [];
-    }),
+    ...(sources.outwardSends ?? [])
+      .filter((send) => now - Date.parse(send.at) <= OUTWARD_SEND_FOR_MS)
+      .map((send) =>
+        identify({
+          key: "outward:" + send.id,
+          group: "unread",
+          revision: 0,
+          verb: "sent",
+          what: send.file,
+          where: send.service,
+          says: "Sent " + send.file + " to " + send.service + " (" + send.pages + ").",
+          at: send.at,
+          url: null,
+        }),
+      ),
     // Staged Work includes human edits and scope choices; it carries no proposal-actor count.
     ...sources.works
       .filter((work) => work.staged > 0)
