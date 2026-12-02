@@ -1336,7 +1336,8 @@ effectTest(
             return fixture;
           });
         const old = yield* build(join(managed, "releases", "0.172.0", "bin"), "codex", "0.172.0");
-        const current = yield* build(join(managed, "current", "bin"), "codex", "0.172.0");
+        const current = join(managed, "current", "bin", "codex.exe");
+        expect(yield* fs.exists(current)).toBe(false);
         const user = yield* build(join(root, "custom programs"), "codex", "0.172.0");
         const claude = yield* build(join(root, "custom programs"), "claude", "0.172.0");
         const fallback = [root, join(process.env.SystemRoot ?? "C:/Windows", "System32")].join(
@@ -1415,6 +1416,8 @@ effectTest(
         const fake = ChildProcessSpawner.make((cmd) =>
           Effect.gen(function* () {
             if (cmd._tag !== "StandardCommand") throw Error("Unexpected command in fixture");
+            if (cmd.command === old.binaryPath && cmd.args[0] === "--version")
+              return yield* actual.spawn(cmd);
             const stage = cmd.options.env?.PE_CODEX_STAGE;
             if (stage)
               yield* build(join(stage, "package", "bin"), "codex", release).pipe(Effect.orDie);
@@ -1436,10 +1439,23 @@ effectTest(
           engine.providers.act({ kind, instanceId: claudeRoute.instanceId }, "claudeAgent");
         expect(yield* engine.settings.getSettings()).toMatchObject({
           providerInstances: {
-            [codexRoute.instanceId]: { config: { binaryPath: current.binaryPath } },
+            [codexRoute.instanceId]: { config: { binaryPath: current } },
             [claudeRoute.instanceId]: { config: { binaryPath: claude.binaryPath } },
           },
         });
+        yield* engine.refreshProvider(codexRoute.instanceId);
+        expect(engine.providers.engineInstallation("codex")).toEqual({
+          state: "installed",
+          version: "0.172.0",
+        });
+        const door = yield* makeAgentSettingsDoor(engine.settings, () => engine.providers);
+        expect((yield* door.read()).providers).toContainEqual(
+          expect.objectContaining({
+            id: codexRoute.instanceId,
+            installed: true,
+            canInstall: false,
+          }),
+        );
         yield* codex("sign-out");
         const installation = () => {
           const status = Effect.sync(() => engine.providers.codexSetup?.().installation);
@@ -1456,6 +1472,10 @@ effectTest(
         expect(yield* installation()).toMatchObject({
           phase: "succeeded",
           installedVersion: "0.173.0",
+        });
+        expect(engine.providers.engineInstallation("codex")).toEqual({
+          state: "installed",
+          version: "0.173.0",
         });
         yield* saveBinary(engine.settings, "codex", codexRoute.instanceId, user.binaryPath);
         yield* engine.reconcile();
@@ -1480,7 +1500,7 @@ effectTest(
         );
         expect(commands).toEqual(
           expect.arrayContaining([
-            { command: current.binaryPath, args: ["logout"] },
+            { command: current, args: ["logout"] },
             { command: user.binaryPath, args: ["logout"] },
             { command: user.binaryPath, args: ["login", "--device-auth"] },
             { command: claude.binaryPath, args: ["auth", "logout"] },

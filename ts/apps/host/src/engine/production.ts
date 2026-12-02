@@ -23,7 +23,7 @@ import { openEngine } from "./engine.ts";
 import { laneRoute, subscriptionSource, type LaneRoute } from "./lanes.ts";
 import { attachRunBinding } from "./run-binding.ts";
 import { nativeClaudeBin, withClaudeSetup } from "./claude-setup.ts";
-import { withCodexSetup } from "./codex-setup.ts";
+import { makeManagedCodex, withCodexSetup } from "./codex-setup.ts";
 import { AgentSettingsRefusal } from "./agent-settings.ts";
 import {
   gatewayModelConfig,
@@ -171,10 +171,9 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   );
   const codexHome = join(machine.state, "t3-provider-homes", "codex");
   const claudeHome = join(machine.state, "t3-provider-homes", "claude");
-  const codexPackage = join(machine.state, "provider-tools", "codex", "current");
-  const codexBinary = join(codexPackage, "bin", "codex.exe");
+  const managedCodex = yield* makeManagedCodex(join(machine.state, "provider-tools", "codex"));
   const enginePath = mergePath(
-    join(codexPackage, "bin"),
+    dirname(managedCodex.binary),
     yield* freshWindowsPath(),
     nativeClaudeBin(),
   );
@@ -264,6 +263,12 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     const value = asObject(instance?.config).binaryPath;
     return typeof value === "string" ? value : undefined;
   };
+  const ownedCodexPath = (saved: Schema.JsonObject | undefined) => {
+    const binaryPath = configuredBinary(saved);
+    if (!binaryPath || !isAbsolute(binaryPath)) return false;
+    const owned = relative(managedCodex.root, binaryPath);
+    return owned !== "" && owned !== ".." && !owned.startsWith(".." + sep) && !isAbsolute(owned);
+  };
   const authBinary = (name: Lane["engine"]) =>
     readSettings().pipe(
       Effect.map(({ providerInstances }) =>
@@ -275,6 +280,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     entry: LaneRoute,
     saved: Schema.JsonObject | undefined,
     key?: string,
+    redirectCodex = false,
   ) {
     const { lane, route, instanceId } = entry;
     const identity = identityKind.in(machine, instanceId);
@@ -286,16 +292,6 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     if (lane.pays === "firm-key") knownFirmSetups.set(lane.id, lane);
     if (key) diagnosticSecrets.add(key);
     const isCodex = lane.engine === "codex";
-    const binaryPath = configuredBinary(saved);
-    const ownedPath =
-      binaryPath && isAbsolute(binaryPath)
-        ? relative(dirname(codexPackage), binaryPath)
-        : undefined;
-    const managed =
-      ownedPath &&
-      ownedPath !== ".." &&
-      !ownedPath.startsWith(".." + sep) &&
-      !isAbsolute(ownedPath);
     const config = gatewayModelConfig(
       {
         ...asObject(saved?.config),
@@ -304,7 +300,9 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
               setupMode: "existing",
               homePath: codexHome,
               launchArgs: codexLaneArgs(route),
-              ...(managed ? { binaryPath: codexBinary } : {}),
+              ...(redirectCodex && ownedCodexPath(saved)
+                ? { binaryPath: managedCodex.binary }
+                : {}),
             }
           : {
               homePath: claudeHome,
@@ -548,6 +546,11 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         }) ?? Effect.void
       );
     }
+    const redirectCodex =
+      wanted.some(
+        ({ lane, instanceId }) =>
+          lane.engine === "codex" && ownedCodexPath(providerInstances[instanceId]),
+      ) && (yield* managedCodex.ensureActive());
     const added: LaneRoute[] = [];
     for (const entry of wanted) {
       const saved = providerInstances[entry.instanceId];
@@ -556,6 +559,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         entry,
         saved,
         saved ? undefined : firmKeys.get(entry.instanceId),
+        redirectCodex,
       );
       if (
         (changed ||
@@ -623,7 +627,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const codexSetup = yield* withCodexSetup(
     claudeProviders,
     direct("codex").instanceId,
-    codexPackage,
+    managedCodex,
     () =>
       refreshEngine("codex", true).pipe(
         Effect.map((reports) => {

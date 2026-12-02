@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { ProviderInstallation } from "@pe/agent-contracts/agent-settings";
-import { Cause, Effect, Fiber, FileSystem, Option, Schema, Stream } from "effect";
+import { Cause, Effect, Fiber, FileSystem, Option, Schema, Semaphore, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { ProviderRuntime } from "./provider-wire.ts";
-import { engineDiagnostics } from "./diagnostic.ts";
+import { engineDiagnostics, versionEvidence } from "./diagnostic.ts";
 
 const version = /^\d+\.\d+\.\d+$/;
 const supportsInstall = process.platform === "win32" && process.arch === "x64";
@@ -41,10 +41,86 @@ class CodexSetupFailed extends Schema.TaggedError<CodexSetupFailed>()("CodexSetu
   problem: Schema.Literals(["busy", "source-changed", "installer", "checksum"]),
 }) {}
 
+const packageBinary = (directory: string) => join(directory, "bin", "codex.exe");
+
+export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const publication = yield* Semaphore.make(1);
+  const destination = join(root, "current");
+  const binary = packageBinary(destination);
+  const activate = Effect.fn("CodexSetup.activate")(function* (staged: string, replace: boolean) {
+    yield* publication.withPermit(
+      Effect.gen(function* () {
+        if (!replace && (yield* fs.exists(binary))) return;
+        const backup = join(root, `.previous-${randomUUID()}`);
+        const exists = yield* fs.exists(destination);
+        if (exists) yield* fs.rename(destination, backup);
+        yield* fs
+          .rename(staged, destination)
+          .pipe(
+            Effect.onError(() =>
+              exists ? fs.rename(backup, destination).pipe(Effect.ignore) : Effect.void,
+            ),
+          );
+        if (exists) yield* fs.remove(backup, { recursive: true }).pipe(Effect.ignore);
+      }).pipe(Effect.uninterruptible),
+    );
+  });
+  const verify = Effect.fn("CodexSetup.verifyRelease")(
+    function* (file: string, release: string) {
+      if (!(yield* fs.exists(file))) return false;
+      const child = yield* spawner.spawn(
+        ChildProcess.make(file, ["--version"], {
+          stdin: "ignore",
+          stderr: "ignore",
+        }),
+      );
+      const [stdout, exit] = yield* Effect.all(
+        [child.stdout.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
+        { concurrency: 2 },
+      );
+      return exit === 0 && versionEvidence(stdout.trim()) === release;
+    },
+    Effect.scoped,
+    Effect.timeout("5 seconds"),
+    Effect.orElseSucceed(() => false),
+  );
+  const ensureActive = Effect.fn("CodexSetup.ensureActive")(
+    function* () {
+      if (yield* fs.exists(binary)) return true;
+      const releases = join(root, "releases");
+      if (!(yield* fs.exists(releases))) return false;
+      const candidates = (yield* fs.readDirectory(releases))
+        .filter((name) => version.test(name))
+        .sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+      for (const release of candidates) {
+        const source = join(releases, release);
+        if (!(yield* verify(packageBinary(source), release))) continue;
+        // Stage the full package. Existing sessions can keep using the old release.
+        const stage = yield* fs.makeTempDirectoryScoped({ directory: root, prefix: ".promote-" });
+        const staged = join(stage, "package");
+        yield* fs.copy(source, staged);
+        yield* activate(staged, false);
+        return true;
+      }
+      return false;
+    },
+    Effect.scoped,
+    Effect.timeout("20 seconds"),
+    Effect.catch(() =>
+      engineDiagnostics
+        .event("engine-installation", { engine: "codex", outcome: "promotion-unavailable" })
+        .pipe(Effect.as(false)),
+    ),
+  );
+  return { root, binary, ensureActive, activate };
+});
+
 export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(function* (
   runtime: ProviderRuntime,
   instanceId: string,
-  destination: string,
+  managed: Effect.Success<ReturnType<typeof makeManagedCodex>>,
   verifyInstalled: () => Effect.Effect<string | undefined, unknown>,
 ) {
   const scope = yield* Effect.scope;
@@ -54,9 +130,11 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
   let installation: ProviderInstallation | undefined;
   let installFiber: Fiber.Fiber<void> | undefined;
   const install = Effect.fn("CodexSetup.install")(function* (state: ProviderInstallation) {
-    const peReleases = dirname(destination);
-    yield* fs.makeDirectory(peReleases, { recursive: true });
-    const stage = yield* fs.makeTempDirectoryScoped({ directory: peReleases, prefix: ".install-" });
+    yield* fs.makeDirectory(managed.root, { recursive: true });
+    const stage = yield* fs.makeTempDirectoryScoped({
+      directory: managed.root,
+      prefix: ".install-",
+    });
     const env = Object.fromEntries(
       Object.entries(process.env).filter(
         ([key]) => !/^(OPENAI_|CODEX_|ANTHROPIC_|CLAUDE_)/i.test(key),
@@ -101,19 +179,7 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
     if (status !== 0 || !release)
       return yield* new CodexSetupFailed({ problem: status === 2 ? "checksum" : "installer" });
     const installedVersion = release;
-    yield* Effect.gen(function* () {
-      const backup = join(peReleases, `.previous-${randomUUID()}`);
-      const exists = yield* fs.exists(destination);
-      if (exists) yield* fs.rename(destination, backup);
-      yield* fs
-        .rename(join(stage, "package"), destination)
-        .pipe(
-          Effect.onError(() =>
-            exists ? fs.rename(backup, destination).pipe(Effect.ignore) : Effect.void,
-          ),
-        );
-      if (exists) yield* fs.remove(backup, { recursive: true }).pipe(Effect.ignore);
-    }).pipe(Effect.uninterruptible);
+    yield* managed.activate(join(stage, "package"), true);
     const verified = yield* verifyInstalled();
     if (verified !== installedVersion) return yield* new CodexSetupFailed({ problem: "installer" });
     installation = {
