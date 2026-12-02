@@ -3,58 +3,112 @@ from pathlib import Path
 
 import clean
 
+ME = ['-c', 'user.name=t', '-c', 'user.email=t@t']
+
+
+def git(at, *args):
+    subprocess.run(['git', '-C', str(at), *args], check=True, capture_output=True)
+
+
+def trash_in(folder):
+    return [p for p in folder.iterdir() if clean.TRASH.match(p.name)]
+
+
+def wait_gone(folder, seconds=30):
+    deadline = time.monotonic() + seconds
+    while trash_in(folder) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    return not trash_in(folder)
+
 
 class CleanTests(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix='clean-test-')).resolve()
+        self.addCleanup(lambda: (wait_gone(self.base), clean.purge(self.base)))
+
+    def repo(self):
+        """A tiny repo with one worktree, standing in for the checkout the tool belongs to."""
+        repo, tree = self.base / 'repo', self.base / 'tree'
+        repo.mkdir()
+        git(repo, 'init', '-q')
+        (repo / 'a.txt').write_text('a')
+        git(repo, 'add', '-A')
+        git(repo, *ME, 'commit', '-qm', 'a')
+        git(repo, 'worktree', 'add', '-q', str(tree), '-b', 'idea')
+        return repo, tree
+
+    def as_checkout(self, repo):
+        checkout, clean.CHECKOUT = clean.CHECKOUT, repo
+        self.addCleanup(setattr, clean, 'CHECKOUT', checkout)
+        return clean.roots()
+
     def test_removes_inside_a_root_and_refuses_outside(self):
-        base = Path(tempfile.mkdtemp(prefix='clean-test-'))
-        deep = base / 'ts' / 'node_modules' / 'pkg'
+        scratch = self.base / 'scratch'
+        deep = scratch / 'ts' / 'node_modules' / 'pkg'
         deep.mkdir(parents=True)
         locked = deep / 'pack.idx'
         locked.write_text('x')
         os.chmod(locked, stat.S_IREAD)
         allowed = clean.roots()
-        self.assertTrue(clean.clean(str(base), allowed)['removed'])
-        self.assertFalse(base.exists())
+        self.assertTrue(clean.clean(str(scratch), allowed)['removed'])
+        self.assertFalse(scratch.exists())
+        self.assertTrue(wait_gone(self.base), 'the read-only file must not strand the background delete')
         self.assertEqual(clean.clean(tempfile.gettempdir(), allowed)['refused'], 'an allowed root itself')
         self.assertEqual(clean.clean(str(clean.CHECKOUT), allowed)['refused'], 'a checkout itself')
         self.assertEqual(clean.clean(str(Path.home() / 'Documents'), allowed)['refused'], 'outside every allowed root')
 
-    def test_worktree_with_unsaved_work_is_refused_until_forced_and_deletes_in_background(self):
-        base = Path(tempfile.mkdtemp(prefix='clean-test-')).resolve()
-        repo, tree = base / 'repo', base / 'tree'
-        me = ['-c', 'user.name=t', '-c', 'user.email=t@t']
+    def test_unsaved_work_is_refused_until_forced(self):
+        repo, tree = self.repo()
+        allowed = self.as_checkout(repo)
+        (tree / 'new.txt').write_text('unsaved')
+        self.assertIn('1 uncommitted or untracked files', clean.clean(str(tree), allowed)['refused'])
+        self.assertTrue((tree / 'new.txt').exists())
+        self.assertTrue(clean.clean(str(tree), allowed, force=True)['removed'])
+        self.assertNotIn(tree, clean.worktrees())
 
-        def git(*args, at=repo):
-            subprocess.run(['git', '-C', str(at), *args], check=True, capture_output=True)
+    def test_clean_worktree_goes_in_the_background_and_is_unregistered(self):
+        repo, tree = self.repo()
+        allowed = self.as_checkout(repo)
+        result = clean.clean(str(tree), allowed)
+        self.assertEqual((result['removed'], result['deleting']), (True, 'background'))
+        self.assertNotIn(tree, clean.worktrees())
+        self.assertTrue(wait_gone(self.base))
 
-        repo.mkdir()
-        git('init', '-q')
-        (repo / 'a.txt').write_text('a')
-        git('add', '-A')
-        git(*me, 'commit', '-qm', 'a')
-        git('worktree', 'add', '-q', str(tree), '-b', 'idea')
-        checkout, clean.CHECKOUT = clean.CHECKOUT, repo
-        try:
-            allowed = clean.roots()
-            (tree / 'new.txt').write_text('unsaved')
-            self.assertIn('1 uncommitted or untracked files', clean.clean(str(tree), allowed)['refused'])
-            self.assertTrue(tree.exists())
-            (tree / 'new.txt').unlink()
-            result = clean.clean(str(tree), allowed)
-            self.assertEqual((result['removed'], result['deleting']), (True, 'background'))
-            self.assertNotIn(tree, clean.worktrees())
-            deadline = time.monotonic() + 20
-            while list(base.glob(clean.TRASH + '*')) and time.monotonic() < deadline:
-                time.sleep(0.2)
-            self.assertEqual(list(base.glob(clean.TRASH + '*')), [])
-            git('worktree', 'add', '-q', '--detach', str(tree), 'idea')
-            git(*me, 'commit', '-qm', 'loose', '--allow-empty', at=tree)
-            self.assertIn('detached commits', clean.clean(str(tree), allowed)['refused'])
-            self.assertTrue(clean.clean(str(tree), allowed, force=True)['removed'])
-        finally:
-            clean.CHECKOUT = checkout
-            time.sleep(1)
-            clean.clean(str(base), clean.roots())
+    def test_detached_commits_and_locks_are_refused(self):
+        repo, tree = self.repo()
+        allowed = self.as_checkout(repo)
+        git(tree, 'checkout', '-q', '--detach')
+        git(tree, *ME, 'commit', '-qm', 'loose', '--allow-empty')
+        self.assertIn('detached commits', clean.clean(str(tree), allowed)['refused'])
+        git(tree, 'checkout', '-q', 'idea')
+        git(repo, 'worktree', 'lock', str(tree))
+        self.assertIn('locked', clean.clean(str(tree), allowed)['refused'])
+        self.assertTrue(clean.clean(str(tree), allowed, force=True)['removed'])
+        self.assertNotIn(tree, clean.worktrees())
+
+    def test_another_repos_worktree_and_a_parent_folder_are_checked_too(self):
+        repo, tree = self.repo()
+        (tree / 'new.txt').write_text('unsaved')
+        allowed = clean.roots()  # the tool's own checkout: this worktree belongs to a different repo
+        self.assertIn('uncommitted or untracked', clean.clean(str(tree), allowed)['refused'])
+        allowed = self.as_checkout(repo)
+        self.assertIn(str(tree), clean.clean(str(self.base), allowed)['refused'])
+        self.assertTrue(tree.exists())
+
+    def test_purge_and_sweep_touch_only_trees_this_tool_renamed(self):
+        allowed = clean.roots()
+        keep = self.base / '.Trash-1000'
+        keep.mkdir()
+        self.assertEqual(clean.main(['--purge', str(keep)]), 1)
+        self.assertEqual(clean.main(['--purge', str(Path.home() / 'Documents')]), 1)
+        stale = self.base / '.trash-old-0123abcd'
+        stale.mkdir()
+        scratch = self.base / 'scratch'
+        scratch.mkdir()
+        self.assertEqual(clean.main([str(scratch)]), 0)
+        self.assertTrue(wait_gone(self.base), 'the stale renamed tree is finished off')
+        self.assertTrue(keep.exists())
+        self.assertIsNotNone(clean.purge_refusal(Path.home() / '.trash-x-0123abcd', allowed))
 
 
 if __name__ == '__main__':
