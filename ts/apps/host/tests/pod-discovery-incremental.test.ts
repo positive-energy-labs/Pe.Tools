@@ -74,7 +74,7 @@ test("one new Page rereads only its Pod, with global duplicate identity recomput
 });
 
 // Mutant: publish captureDirectory's partial members after a transient member read failure.
-test("an admitted Page whose changed Pod fails mid-read answers try-again, never not-found", async () => {
+test("an admitted Page whose changed Pod fails mid-read keeps its last good admission", async () => {
   const root = await fs.mkdtemp(join(tmpdir(), "pe-incomplete-"));
   try {
     const pods = join(root, "Pods"),
@@ -95,12 +95,16 @@ test("an admitted Page whose changed Pod fails mid-read answers try-again, never
         throw Object.assign(Error("Drive file busy"), { code: "EBUSY" });
       return original(...args);
     });
-    const response = await request();
-    expect(response.status).toBe(503);
-    expect(await response.text()).toContain("pod.discovery.exceeded");
-    await expect(capturePackage("probe", pods)).rejects.toMatchObject({
-      code: "pod.discovery.exceeded",
-    });
+    expect((await request()).status).toBe(200);
+    const kept = await capturePackage("probe", pods);
+    expect(kept.rereadFailure).toBeTruthy();
+    expect(
+      Buffer.from(
+        kept.members.find((member) => member.path === "pages/hello/index.html")!.bytes,
+      ).toString(),
+    ).toBe("<title>old</title>");
+    // The kept Pod serves the Page it admitted, not whatever its folder holds now.
+    expect(await (await request()).text()).toContain("<title>old</title>");
     opened.mockRestore();
     expect(await (await request()).text()).toContain("edited behind the census");
     await fs.rm(join(pods, "probe", "pod.json"));
@@ -178,7 +182,7 @@ test.each([
       expect(response.status).toBe(200);
       expect(await response.text()).toContain(`fresh ${attempt}`);
       if (kind === "persistent-io" || kind === "partial-walk" || kind === "metadata-io")
-        expect((await request("broken")).status).toBe(503);
+        expect((await request("broken")).status).toBe(200); // Its last good admission.
     }
     const listing = await listPackages({ podsRoots: pods });
     if (kind === "invalid-manifest" || kind === "new-io")
@@ -192,7 +196,7 @@ test.each([
   }
 });
 
-test("a script key of an unavailable Pod answers typed try-again at the shared byte door", async () => {
+test("a script key of a Pod whose re-read fails serves its last good bytes at the shared byte door", async () => {
   const root = await fs.mkdtemp(join(tmpdir(), "pe-key-unavailable-"));
   const pods = join(root, "Pods"),
     folder = join(pods, "probe");
@@ -203,7 +207,7 @@ test("a script key of an unavailable Pod answers typed try-again at the shared b
       join(folder, "pod.json"),
       '{"id":"probe","entrypoints":[{"sourcePath":"Run.csx"}]}',
     );
-    await fs.writeFile(join(folder, "Run.csx"), 'Result("old bytes must not run");');
+    await fs.writeFile(join(folder, "Run.csx"), 'Result("last good bytes");');
     content = createContributionContent({
       homeRoot: root,
       worldRoot: stateFixture(join(root, "state", "Agent")),
@@ -233,17 +237,63 @@ test("a script key of an unavailable Pod answers typed try-again at the shared b
     const response = await app.fetch(
       new Request("http://host/pe/contributions?key=script%3A%40probe%2FRun.csx"),
     );
-    expect(response.status).toBe(503);
-    expect(await response.json()).toMatchObject({ code: "pod.discovery.exceeded" });
-    await expect(capturePackage("probe", pods)).rejects.toMatchObject({
-      code: "pod.discovery.exceeded",
+    expect(await response.json()).toMatchObject({ content: 'Result("last good bytes");' });
+    await expect(capturePackage("probe", pods)).resolves.toMatchObject({
+      rereadFailure: expect.any(String),
     });
     rememberCaptureRoots(pods);
     await expect(
       freezeScript({ sourcePath: "Run.csx", sourceBundle: sealed.sourceBundle }),
-    ).rejects.toMatchObject({ status: 503, refusal: { code: "pod.discovery.exceeded" } });
+    ).resolves.toBeDefined();
   } finally {
     await content?.close();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+// Review 65b5d841 #2: a kept last-good Pod runs and reads, but a write needs a read that completed,
+// since its folder may now hold another Pod whose file bytes happen to match.
+test("a member save refuses a Pod kept from a failed re-read and writes once the read completes", async () => {
+  const { saveMember } = await import("../src/settings.ts");
+  const { Effect } = await import("effect");
+  const { NodeServices } = await import("@effect/platform-node");
+  const { createHash } = await import("node:crypto");
+  const root = await fs.mkdtemp(join(tmpdir(), "pe-kept-write-"));
+  try {
+    const folder = join(root, "probe"),
+      file = join(folder, "settings", "file.json"),
+      script = join(folder, "Run.csx");
+    await fs.mkdir(join(folder, "settings"), { recursive: true });
+    await fs.writeFile(join(folder, "pod.json"), '{"id":"probe"}');
+    await fs.writeFile(file, '{"a":1}');
+    await fs.writeFile(script, "1");
+    await listPackages({ podsRoots: root });
+    await fs.writeFile(script, "2");
+    const original = fs.open;
+    const busy = vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      if (String(args[0]) === script) throw Object.assign(Error("Locked"), { code: "EBUSY" });
+      return original(...args);
+    });
+    expect((await capturePackage("probe", root)).rereadFailure).toBeTruthy();
+    const save = () =>
+      // effect-edge: island, phase 5
+      Effect.runPromise(
+        saveMember(
+          {
+            pod: "probe",
+            path: "settings/file.json",
+            content: '{"a":2}',
+            expectedSha256: createHash("sha256").update('{"a":1}').digest("hex"),
+          },
+          { podsRoot: root },
+        ).pipe(Effect.provide(NodeServices.layer)),
+      );
+    await expect(save()).rejects.toMatchObject({ statusCode: 503 });
+    expect(await fs.readFile(file, "utf8")).toBe('{"a":1}');
+    busy.mockRestore();
+    await save();
+    expect(await fs.readFile(file, "utf8")).toBe('{"a":2}');
+  } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
 });

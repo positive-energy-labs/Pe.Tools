@@ -320,7 +320,7 @@ test("one failed member metadata walk loses reuse only for that Pod", async () =
   });
   const opened = vi.spyOn(fs, "open");
   const listing = await listPackages({ podsRoots: pods });
-  expect(listing.packages.find((pod) => pod.id === "other")?.discoveryFailure).toBeTruthy();
+  expect(listing.packages.find((pod) => pod.id === "other")?.rereadFailure).toBeTruthy();
   expect(opened.mock.calls.map(([path]) => String(path))).not.toContain(page("untouched"));
 });
 
@@ -334,7 +334,7 @@ test("an unavailable neighbour's capture is retried only when that Pod is used",
   });
   expect(
     (await listPackages({ podsRoots: pods })).packages.find((pod) => pod.id === "other")
-      ?.discoveryFailure,
+      ?.rereadFailure,
   ).toBeTruthy();
   opened.mockClear();
   await fs.writeFile(page("requested"), "<title>healthy edit beside locked Pod</title>");
@@ -343,9 +343,8 @@ test("an unavailable neighbour's capture is retried only when that Pod is used",
   opened.mockClear();
   expect((await request()).status).toBe(200);
   expect(opened).not.toHaveBeenCalled();
-  const response = await request("other");
-  expect(response.status).toBe(503);
-  expect(await response.text()).toContain("pod.discovery.exceeded");
+  // Using the locked Pod retries it; the retry failure still resolves its last good Page.
+  expect((await request("other")).status).toBe(200);
   expect(opened.mock.calls.map(([path]) => String(path))).toContain(page("other"));
 });
 
@@ -391,25 +390,26 @@ test.each(["before", "after"])(
       if (order === "before") {
         await peerEntered.promise;
         failedGate.resolve();
-        expect((await failing).status).toBe(503);
+        expect((await failing).status).toBe(200);
         peerGate.resolve();
         expect(await (await peer).text()).toContain("fresh peer");
       } else {
         expect(await (await peer).text()).toContain("fresh peer");
         failedGate.resolve();
-        expect((await failing).status).toBe(503);
+        expect((await failing).status).toBe(200);
       }
       opened.mockImplementation(async (...args) => {
         if (String(args[0]) === page("requested"))
           throw Object.assign(Error("still busy"), { code: "EBUSY" });
         return original(...args);
       });
-      await expect(capturePackage("requested", pods)).rejects.toMatchObject({
-        code: "pod.discovery.exceeded",
+      // The retry fails again: the marker stays, and the last good admission stays usable.
+      await expect(capturePackage("requested", pods)).resolves.toMatchObject({
+        rereadFailure: expect.any(String),
       });
       await expect(
         freezeScript({ sourcePath: "Run.csx", sourceBundle: sealed.sourceBundle }),
-      ).rejects.toMatchObject({ status: 503, refusal: { code: "pod.discovery.exceeded" } });
+      ).resolves.toBeDefined();
       opened.mockRestore();
       expect(await (await request()).text()).toContain("failing changed Page");
     } finally {
@@ -441,7 +441,8 @@ test("an older failed capture cannot replace a newer successful capture of that 
     await fs.writeFile(page("requested"), "<title>newer successful observation wins</title>");
     expect(await (await request()).text()).toContain("newer successful observation wins");
     gate.resolve();
-    expect((await older).status).toBe(503);
+    // The older failed read serves the last good admission it saw; it never overwrites the newer one.
+    expect((await older).status).toBe(200);
     opened.mockRestore();
     const pod = await capturePackage("requested", pods);
     expect(
@@ -500,12 +501,11 @@ test("an incomplete root listing cannot remove an admitted Pod that still has it
   });
   await fs.writeFile(page("other"), "<title>fresh beside incomplete enumeration</title>");
   expect(await (await request("other")).text()).toContain("fresh beside incomplete enumeration");
-  await expect(capturePackage("requested", pods)).rejects.toMatchObject({
-    code: "pod.discovery.exceeded",
+  await expect(capturePackage("requested", pods)).resolves.toMatchObject({
+    id: "requested",
+    rereadFailure: expect.any(String),
   });
-  const refused = await request();
-  expect(refused.status).toBe(503);
-  expect(await refused.text()).toContain("pod.discovery.exceeded");
+  expect(await (await request()).text()).toContain("<title>requested</title>");
   listing.mockRestore();
   expect((await request()).status).toBe(200);
   await fs.rm(join(pods, "requested"), { recursive: true });

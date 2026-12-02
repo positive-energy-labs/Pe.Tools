@@ -95,16 +95,18 @@ test.each(["open", "lstat"] as const)(
         console.log("PENDING PODS", kind, Math.round(performance.now() - started), response.status);
         expect(response.status).toBe(200);
         expect(await response.text()).toContain(`fresh ${revision}`);
+        // Each blocked Pod keeps its last good admission while its retry stays pending.
         for (const id of ids.slice(0, 3))
-          await expect(capturePackage(id, pods)).rejects.toMatchObject({
-            code: "pod.discovery.exceeded",
+          await expect(capturePackage(id, pods)).resolves.toMatchObject({
+            id,
+            rereadFailure: expect.any(String),
           });
       }
       gate.resolve();
       vi.restoreAllMocks();
       await new Promise((ok) => setTimeout(ok, 50));
       expect(
-        (await listPackages({ podsRoots: pods })).packages.every((pod) => !pod.discoveryFailure),
+        (await listPackages({ podsRoots: pods })).packages.every((pod) => !pod.rereadFailure),
       ).toBe(true);
       const recovered = await handler(new Request("http://host/pages/broken-0--hello/"));
       expect(recovered.status).toBe(200);

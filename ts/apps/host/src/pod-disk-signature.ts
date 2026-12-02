@@ -41,14 +41,14 @@ export function resolvePackageDiskSignature(
     : new Map<string, unknown[][]>();
   const failures = new Map<string, string>();
   for (const pod of previous?.listing.packages ?? [])
-    if (pod.discoveryFailure) failures.set(resolve(pod.directory), pod.discoveryFailure);
+    if (pod.rereadFailure) failures.set(resolve(pod.directory), pod.rereadFailure);
   return JSON.stringify(
     rows.flatMap((row) => {
       if (!Array.isArray(row) || row[1] !== "retained") return [row];
       const retained = before.get(String(row[0])) ?? [];
       const failure = failures.get(String(row[0]));
       // A previous capture failure is retried when this Pod is used, never as a side effect
-      // of reading a neighbour. Its last identity stays, but its bytes remain unavailable.
+      // of reading a neighbour. Its last good admission stays in use until that retry lands.
       if (failure && !retained.some((row) => row[1] === "unavailable"))
         retained.push([row[0], "unavailable", failure]);
       const manifest = row[2];

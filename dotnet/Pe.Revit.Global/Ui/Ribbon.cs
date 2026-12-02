@@ -167,7 +167,19 @@ public class Ribbon {
         catch (Exception) { return null; } // A ribbon image can depend on unavailable theme resources.
     }
 
-    private static string? EncodeIcon(ImageSource? image) {
+    // Ribbon images are frozen theme resources: one encode per image, not one per command-list read.
+    // The list is re-read while a Page follows the catalog, and PNG encoding was most of each read
+    // on Revit's UI thread (2026-12-01: 205 reads, median 813 ms). A theme swap brings new images.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ImageSource, EncodedIcon> Icons = new();
+    private sealed record EncodedIcon(string? Base64);
+
+    // Only a frozen image is cached: a mutable one can change its pixels in place.
+    private static string? EncodeIcon(ImageSource? image) =>
+        image is null ? null
+        : image.IsFrozen ? Icons.GetValue(image, source => new EncodedIcon(EncodePng(source))).Base64
+        : EncodePng(image);
+
+    private static string? EncodePng(ImageSource image) {
         try {
             if (image is not BitmapSource bitmap || bitmap.PixelWidth is <= 0 or > 256 ||
                 bitmap.PixelHeight is <= 0 or > 256) return null;
