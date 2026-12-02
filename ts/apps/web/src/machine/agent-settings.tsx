@@ -287,10 +287,7 @@ export function MachineAgentSettings({
   return (
     <>
       {snapshot.browserForcedOnByMachine ? (
-        <OutcomeLine
-          kind="advisory"
-          label="The engine’s own browser is forced on by a machine policy."
-        />
+        <OutcomeLine kind="advisory" label="A machine policy forces Pea’s browser on." />
       ) : null}
       <ProviderSettings
         snapshot={snapshot}

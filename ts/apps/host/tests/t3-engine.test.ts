@@ -6,12 +6,16 @@ import { stateRoot, stateTree } from "@pe/host-contracts/service-identity";
 import * as Ownership from "../src/host-ownership.ts";
 import * as CodexSetup from "../src/engine/codex-setup.ts";
 import { openHostEngine } from "../src/engine/production.ts";
-import { checkEngineBrowserPolicy } from "../src/engine/browser-policy.ts";
+import * as BrowserLaunch from "../src/chat-browser-launch.ts";
+import {
+  checkEngineBrowserPolicy,
+  stageDisabledEngineBrowser,
+} from "../src/engine/browser-policy.ts";
 import { execFile } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, normalize } from "node:path";
 import { promisify } from "node:util";
 import {
   Clock,
@@ -566,7 +570,7 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
     sidecar: Effect.Success<ReturnType<typeof startSidecar>>,
   ) => Effect.Effect<void, unknown, import("effect/Scope").Scope>,
   options?: Partial<EngineOptions>,
-  initialSettings?: object,
+  initialSettings?: object | ((workspaceRoot: string) => object),
 ) {
   const root = yield* Effect.tryPromise(() => mkdtemp(join(tmpdir(), "pe-t3-engine-")));
   const { binaryPath, ...provider } = yield* Effect.tryPromise(() => fixtureProvider(root));
@@ -585,7 +589,14 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
         const userdata = join(engineOptions.baseDir, "userdata");
         yield* Effect.tryPromise(async () => {
           await mkdir(userdata, { recursive: true });
-          await writeFile(join(userdata, "settings.json"), JSON.stringify(initialSettings));
+          await writeFile(
+            join(userdata, "settings.json"),
+            JSON.stringify(
+              typeof initialSettings === "function"
+                ? initialSettings(engineOptions.workspaceRoot)
+                : initialSettings,
+            ),
+          );
         });
       }
       const sidecar = yield* startSidecar(
@@ -1751,16 +1762,21 @@ effectTest(
             Effect.tryPromise(() =>
               fetch(host.base + path, {
                 method: body ? "POST" : "GET",
-                headers: body
-                  ? {
-                      "content-type": "application/json",
-                      "sec-fetch-site": "same-origin",
-                      referer: host.base + "/",
-                      origin: host.base,
-                      [HOST_RUNTIME_SERVICE_HEADER]: Ownership.hostOwnership.serviceName,
-                      ...(cookie && { cookie }),
-                    }
-                  : { accept: "text/html", "sec-fetch-mode": "navigate", "sec-fetch-site": "none" },
+                headers:
+                  body || cookie
+                    ? {
+                        "content-type": "application/json",
+                        "sec-fetch-site": "same-origin",
+                        referer: host.base + "/",
+                        origin: host.base,
+                        [HOST_RUNTIME_SERVICE_HEADER]: Ownership.hostOwnership.serviceName,
+                        ...(cookie && { cookie }),
+                      }
+                    : {
+                        accept: "text/html",
+                        "sec-fetch-mode": "navigate",
+                        "sec-fetch-site": "none",
+                      },
                 body: body ? JSON.stringify(body) : undefined,
                 signal: AbortSignal.timeout(15_000),
               }),
@@ -1818,26 +1834,101 @@ effectTest(
           expect(yield* parse(yield* signOut(local))).toMatchObject({ ok: true });
           const removal = yield* Effect.result(Effect.tryPromise(() => access(profile)));
           expect(removal._tag).toBe("Failure");
+
+          const page = {
+            targetId: "fixture-tab",
+            send: vi.fn(async () => ({})),
+            release: vi.fn(async () => {}),
+          };
+          const browser = {
+            page: vi.fn(async () => page),
+            targets: vi.fn(async () => [{ id: page.targetId, url: "http://browser.fixture/" }]),
+            close: vi.fn(async () => {}),
+          };
+          const launch = vi
+            .spyOn(BrowserLaunch, "launchContentBrowser")
+            .mockResolvedValue({ browser, page } as unknown as Awaited<
+              ReturnType<typeof BrowserLaunch.launchContentBrowser>
+            >);
+          yield* Effect.addFinalizer(() => Effect.sync(() => launch.mockRestore()));
+          const response = yield* request(
+            "/pe/agent-sessions/send",
+            {
+              model: fixtureChoice,
+              draftRevision: "handoff-fixture",
+              text: "fixture-browser takeover",
+              attachments: [],
+              context: {},
+            },
+            local,
+          );
+          const sent = Schema.decodeUnknownSync(SendOutcome)(yield* parse(response));
+          if (!sent.ok) throw Error(sent.detail);
+          const { session: thread } = sent.value;
+          const first = yield* waitView(
+            engine,
+            thread,
+            (view) =>
+              view.items.some(
+                (item) => item.kind === "assistant" && item.text.includes("the person has control"),
+              ) && view.runs.some((run) => run.endedAt !== undefined),
+          );
+          const turn = first.runs[0]?.ref.turn;
+          expect(turn).toBeTruthy();
+          const discover = yield* parse(
+            yield* request(`/pe/browser/handoff?thread=${thread}&turn=${turn}`, undefined, local),
+          );
+          expect(discover.state).toBe("the person has control");
+          const handoff = discover.request.handoff;
+          expect(
+            yield* parse(yield* request("/pe/browser/handback", { thread, handoff }, local)),
+          ).toEqual({ state: "handed back" });
+          yield* waitView(engine, thread, (view) =>
+            view.items.some(
+              (item) => item.kind === "assistant" && item.text.includes("the agent has control"),
+            ),
+          );
+          expect(
+            yield* parse(
+              yield* request(
+                `/pe/browser/handoff?thread=${thread}&handoff=${handoff}`,
+                undefined,
+                local,
+              ),
+            ),
+          ).toMatchObject({ state: "handed back", request: { handoff } });
         }),
       ),
     ),
   120_000,
 );
 
+const legacyBrowserSettings = (workspaceRoot: string) => ({
+  enableAgentBrowserAccess: true,
+  projectAgentBrowserAccessOverrides: {
+    [createHash("sha256")
+      .update(JSON.stringify(["Pea workspace", normalize(workspaceRoot)]))
+      .digest("hex")]: true,
+  },
+});
+
 effectTest(
   "the pinned engine reads Pea browser policy at startup and refuses exact browser calls",
   () =>
     TestClock.withLive(
       Effect.gen(function* () {
-        yield* isolatedEngine((engine, binaryPath) =>
-          Effect.gen(function* () {
-            yield* activateFixture(engine, binaryPath);
-            const first = yield* sendFixture(engine, "browser-policy-evidence enabled");
-            const baseline = toolReply(yield* settledFixture(engine, first), first);
-            expect(JSON.parse(baseline!).results).toContainEqual(
-              expect.objectContaining({ name: "t3_preview_list", refused: false }),
-            );
-          }),
+        yield* isolatedEngine(
+          (engine, binaryPath) =>
+            Effect.gen(function* () {
+              yield* activateFixture(engine, binaryPath);
+              const first = yield* sendFixture(engine, "browser-policy-evidence enabled");
+              const baseline = toolReply(yield* settledFixture(engine, first), first);
+              expect(JSON.parse(baseline!).results).toContainEqual(
+                expect.objectContaining({ name: "t3_preview_list", refused: false }),
+              );
+            }),
+          undefined,
+          { enableAgentBrowserAccess: true },
         );
         yield* isolatedEngine(
           (engine, binaryPath) =>
@@ -1872,14 +1963,38 @@ effectTest(
               }
             }),
           { browserPolicy: "disable-browser" },
-          {
-            enableAgentBrowserAccess: true,
-            projectSettingsOverrides: { fixture: { enableAgentBrowserAccess: true } },
-          },
+          legacyBrowserSettings,
         );
       }),
     ),
   180_000,
+);
+
+effectTest("staging clears both saved browser formats when the global setting is already off", () =>
+  Effect.tryPromise(async () => {
+    const root = await mkdtemp(join(tmpdir(), "pe-t3-browser-policy-"));
+    const userdata = join(root, "userdata");
+    const path = join(userdata, "settings.json");
+    await mkdir(userdata);
+    await writeFile(
+      path,
+      JSON.stringify({
+        enableAgentBrowserAccess: false,
+        projectAgentBrowserAccessOverrides: { legacy: true },
+        projectSettingsOverrides: {
+          current: { enableAgentBrowserAccess: true, defaultAutoPull: true },
+        },
+      }),
+    );
+    await stageDisabledEngineBrowser(root);
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
+      enableAgentBrowserAccess: false,
+      projectAgentBrowserAccessOverrides: { legacy: false },
+      projectSettingsOverrides: {
+        current: { enableAgentBrowserAccess: false, defaultAutoPull: true },
+      },
+    });
+  }),
 );
 
 const workReceipt = (run: RunRef, root = run) =>

@@ -34,10 +34,12 @@ export function BrowserHandoffControl({ run }: { run: RunRef }) {
   useEffect(() => {
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    const url = `${browserHandoffPath}?${new URLSearchParams({ thread, turn })}`;
+    let handoff: string | undefined;
     const refresh = async () => {
       const current = revision.current;
       try {
+        const lookup = new URLSearchParams(handoff ? { thread, handoff } : { thread, turn });
+        const url = `${browserHandoffPath}?${lookup}`;
         const response = await hostFetch(url, { signal: abort.signal });
         if (!response.ok)
           throw Error("This handoff is available on the computer with the browser.");
@@ -46,7 +48,10 @@ export function BrowserHandoffControl({ run }: { run: RunRef }) {
           if (revision.current === current) {
             setState(reading.state);
             setExpired(reading.state === "closed" && reading.reason === "expired");
-            if (reading.state !== "closed") setRequest(reading.request);
+            if (reading.state !== "closed") {
+              handoff = reading.request.handoff;
+              setRequest(reading.request);
+            }
           }
           if (reading.state !== "closed") timer = setTimeout(refresh, 3000);
         }

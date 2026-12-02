@@ -421,6 +421,11 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
     (handler) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
+        if (request.headers[browserProxyMarker] !== undefined)
+          return HttpServerResponse.jsonUnsafe(
+            { message: "Pea’s browser proxy cannot use this host." },
+            { status: 403 },
+          );
         // A sandboxed Page's request is cross-origin (ADR 0062); its preflight grants nothing.
         if (
           request.method === "OPTIONS" &&

@@ -22,6 +22,9 @@ class EngineBrowserPolicyRefused extends Schema.TaggedError<EngineBrowserPolicyR
 const savedSettings = Schema.StructWithRest(
   Schema.Struct({
     projectSettingsOverrides: Schema.optionalKey(Schema.Record(Schema.String, Schema.JsonObject)),
+    projectAgentBrowserAccessOverrides: Schema.optionalKey(
+      Schema.Record(Schema.String, Schema.Boolean),
+    ),
   }),
   [Schema.JsonObject],
 );
@@ -38,10 +41,19 @@ export async function stageDisabledEngineBrowser(baseDir: string) {
   const overrides = Object.entries(settings.projectSettingsOverrides ?? {}).filter(
     ([, row]) => row.enableAgentBrowserAccess === true,
   );
-  if (settings.enableAgentBrowserAccess === false && !overrides.length) return;
+  const legacy = Object.entries(settings.projectAgentBrowserAccessOverrides ?? {}).filter(
+    ([, enabled]) => enabled,
+  );
+  if (settings.enableAgentBrowserAccess === false && !overrides.length && !legacy.length) return;
   const next = {
     ...settings,
     enableAgentBrowserAccess: false,
+    ...(legacy.length && {
+      projectAgentBrowserAccessOverrides: {
+        ...settings.projectAgentBrowserAccessOverrides,
+        ...Object.fromEntries(legacy.map(([id]) => [id, false])),
+      },
+    }),
     ...(overrides.length && {
       projectSettingsOverrides: {
         ...settings.projectSettingsOverrides,

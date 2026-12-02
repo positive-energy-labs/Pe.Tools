@@ -62,6 +62,17 @@ effectTest("EventSource query ownership carries its minted human into native adm
       expect(proxyNav.status).toBe(403);
       expect(proxyNav.headers.get("set-cookie")).toBeNull();
       await proxyNav.body?.cancel();
+      const preflight = await fetch(base, {
+        method: "OPTIONS",
+        headers: {
+          [browserProxyMarker]: "1",
+          origin: "null",
+          "access-control-request-method": "GET",
+        },
+      });
+      expect(preflight.status).toBe(403);
+      expect(preflight.headers.get("set-cookie")).toBeNull();
+      await preflight.body?.cancel();
       const nav = await fetch(base, {
         headers: {
           accept: "text/html",

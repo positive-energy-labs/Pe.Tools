@@ -130,11 +130,21 @@ async function connectPea() {
 
 async function browserFixture(threadId, turn, url) {
   const client = await (peaClient ??= connectPea());
-  const result = await client.callTool({
-    name: url === "snapshot" ? "browser_snapshot" : "browser_open",
-    arguments: url === "snapshot" ? {} : { url },
-    _meta: { "x-codex-turn-metadata": { thread_id: threadId, turn_id: turn.id } },
-  });
+  const call = (name, args = {}) =>
+    client.callTool({
+      name,
+      arguments: args,
+      _meta: { "x-codex-turn-metadata": { thread_id: threadId, turn_id: turn.id } },
+    });
+  if (url === "takeover") await call("browser_open", { url: "http://browser.fixture/" });
+  const result =
+    url === "takeover"
+      ? await call("browser_takeover", { reason: "sign-in" })
+      : url === "resume"
+        ? await call("browser_resume")
+        : url === "snapshot"
+          ? await call("browser_snapshot")
+          : await call("browser_open", { url });
   return result.content.find(({ type }) => type === "text")?.text;
 }
 
@@ -400,8 +410,10 @@ for await (const line of createInterface({ input: process.stdin })) {
           const delegationProbe = params.input?.find(({ text }) =>
             text?.startsWith("delegate-evidence"),
           );
-          const browserPrompt = params.input?.find(({ text }) =>
-            text?.startsWith("fixture-browser "),
+          const browserPrompt = params.input?.find(
+            ({ text }) =>
+              text?.startsWith("fixture-browser ") ||
+              text === "I handed the browser back to you. Please continue.",
           );
           const hasCommand = (command) =>
             params.input?.some(({ text }) => text?.split("\n\nViewer at Send (", 1)[0] === command);
@@ -410,7 +422,9 @@ for await (const line of createInterface({ input: process.stdin })) {
             browserResult = await browserFixture(
               threadId,
               turn,
-              browserPrompt.text.split(" ")[1],
+              browserPrompt.text.startsWith("fixture-browser ")
+                ? browserPrompt.text.split(" ")[1]
+                : "resume",
             ).catch((error) => `Browser fixture failed: ${error.message}`);
           if (params.input?.some(({ text }) => text?.startsWith("browser-policy-evidence")))
             browserResult = await browserPolicyFixture(threadId).catch(

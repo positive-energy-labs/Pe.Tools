@@ -10,6 +10,7 @@ import {
   type BrowserCommand,
   type BrowserHandoff,
   type browserHandoffAction,
+  type browserHandoffLookup,
   type browserHandoffRequest,
 } from "@pe/agent-contracts/browser";
 import type { Origin } from "@pe/agent-contracts";
@@ -61,7 +62,14 @@ function makeChatBrowser(
   let window: Window | undefined;
   let ended = false;
   let signingOut = false;
-  const expiredHandoffs = new Map<string, string>();
+  const handoffs = new Map<
+    string,
+    {
+      request: BrowserHandoff;
+      turn: string;
+      outcome?: "resumed" | "expired";
+    }
+  >();
 
   function close(owned: Window) {
     if (owned.closing) return owned.closing;
@@ -144,19 +152,39 @@ function makeChatBrowser(
       unsubscribe();
       if (window) await close(window);
     },
-    async handoffStatus({ thread, turn }: { thread: string; turn: string }) {
+    async handoffStatus(input: z.infer<typeof browserHandoffLookup>) {
+      const record =
+        "handoff" in input
+          ? handoffs.get(input.handoff)
+          : [...handoffs.values()].find(
+              (item) => item.request.thread === input.thread && item.turn === input.turn,
+            );
+      if (!record || record.request.thread !== input.thread) return closed;
+      const terminal = () =>
+        record.outcome === "resumed"
+          ? { state: handedBack, request: record.request }
+          : record.outcome === "expired"
+            ? expired
+            : closed;
       const owned = window;
-      if (owned?.thread !== thread || owned.origin.run?.turn !== turn || owned.closing)
-        return expiredHandoffs.get(thread) === turn ? expired : closed;
-      const control = owned.control;
-      if (!control || !("request" in control)) return closed;
-      if (!(await tabStillOpen(owned))) {
+      const active = () => {
+        const control = owned?.control;
+        return !owned?.closing &&
+          control &&
+          "request" in control &&
+          control.request === record.request
+          ? control
+          : undefined;
+      };
+      if (!owned || !active()) return terminal();
+      const stillOpen = await tabStillOpen(owned);
+      const control = active();
+      if (!control) return terminal();
+      if (!stillOpen) {
         retire(owned);
-        return closed;
+        return terminal();
       }
-      return owned.closing || control !== owned.control
-        ? closed
-        : { state: control.state, request: control.request };
+      return { state: control.state, request: control.request };
     },
     async human({ thread, handoff, action }: z.infer<typeof browserHandoffAction>) {
       const owned = window;
@@ -245,15 +273,12 @@ function makeChatBrowser(
         };
         window = owned;
         try {
-          const { browser, page } = await owned.startup;
+          const { page } = await owned.startup;
           if (owned.closing) return closed;
           owned.targetId = page.targetId;
           owned.control = { state: agentHasControl, page };
           const result = await navigate(page, command.input.url, await proxy);
-          const { windowId } = (await browser.sendRaw("Browser.getWindowForTarget", {
-            targetId: page.targetId,
-          })) as { windowId: number };
-          return { state: agentHasControl, targetId: page.targetId, windowId, ...result };
+          return { state: agentHasControl, targetId: page.targetId, ...result };
         } catch {
           await close(owned);
           return refuse("Pea could not open its browser window.");
@@ -295,6 +320,8 @@ function makeChatBrowser(
           if (owned.closing) return closed;
           owned.origin = origin;
           owned.control = { state: agentHasControl, page };
+          const record = handoffs.get(control.request.handoff);
+          if (record) record.outcome = "resumed";
           return { state: agentHasControl, targetId: page.targetId, url: publicUrl(tab.url) };
         } catch {
           await close(owned);
@@ -338,6 +365,12 @@ function makeChatBrowser(
               reason: command.input.reason,
             };
             owned.control = { state: personHasControl, request };
+            const record: {
+              request: BrowserHandoff;
+              turn: string;
+              outcome?: "resumed" | "expired";
+            } = { request, turn };
+            handoffs.set(request.handoff, record);
             owned.expiresAt = Date.now() + handoffLifetimeMs;
             const waitingForHandback = () =>
               !owned.closing &&
@@ -347,7 +380,7 @@ function makeChatBrowser(
             const watch = async () => {
               if (!waitingForHandback()) return;
               if (owned.expiresAt !== undefined && Date.now() >= owned.expiresAt) {
-                expiredHandoffs.set(thread, turn);
+                record.outcome = "expired";
                 retire(owned);
                 return;
               }

@@ -4,6 +4,7 @@ import type { LookupAddress } from "node:dns";
 import { createServer, request, type IncomingHttpHeaders, type IncomingMessage } from "node:http";
 import { BlockList, connect, isIP, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
+import { windowsBrowserRoutes } from "./browser-routes-policy.ts";
 
 export const browserProxyMarker = "x-pe-browser-proxy";
 
@@ -65,6 +66,7 @@ export async function openBrowserProxy(
   resolve: (name: string) => Promise<LookupAddress[]> = (name) =>
     lookup(name, { all: true, verbatim: true }),
   dial: (address: Address) => Socket = connect,
+  readRoutes: () => Promise<BlockList> = windowsBrowserRoutes,
 ) {
   const password = randomBytes(32).toString("base64url");
   const credential = Buffer.from("Basic " + Buffer.from("pea:" + password).toString("base64"));
@@ -94,7 +96,7 @@ export async function openBrowserProxy(
       addLocal(row.address.split("%")[0]);
     for (const address of (await Promise.all([...protectedNames].map(resolve))).flat())
       addLocal(address.address);
-    const allowed = namedAddresses.find(({ address, family }) => {
+    const publicAddresses = namedAddresses.filter(({ address, family }) => {
       const type = family === 6 ? "ipv6" : "ipv4";
       return (
         (family === 4 || globalV6.check(address, "ipv6")) &&
@@ -102,9 +104,21 @@ export async function openBrowserProxy(
         !local.check(address, type)
       );
     });
-    if (!allowed)
+    if (!publicAddresses.length)
       throw new DestinationRefused(
         "Pea’s browser only connects to public addresses. This destination resolved to a restricted address.",
+      );
+    const routes = await readRoutes().catch(() => {
+      throw new DestinationRefused(
+        "Pea’s browser cannot check which addresses are on the local or office network.",
+      );
+    });
+    const allowed = publicAddresses.find(
+      ({ address, family }) => !routes.check(address, family === 6 ? "ipv6" : "ipv4"),
+    );
+    if (!allowed)
+      throw new DestinationRefused(
+        "Pea’s browser cannot reach addresses routed through a specific local or office network route.",
       );
     return {
       host: allowed.address,
