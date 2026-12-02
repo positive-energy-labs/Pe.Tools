@@ -8,7 +8,7 @@
  * ponytail: sync I/O blocks for one small file and passing Windows locks; add an async twin only
  * when a write is measured slow.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID, type Hash } from "node:crypto";
 import {
   closeSync,
   fstatSync,
@@ -24,7 +24,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { z } from "zod";
 import {
   derivedStoreOf,
@@ -269,13 +269,18 @@ export async function readStateAsync<T>(
   return decodeState(path, bytes, decode, onInvalid);
 }
 
-function decodeStored<T>(file: StoredFile<T, At>, bytes: Buffer) {
-  const text = bytes.toString("utf8").replace(/^\uFEFF/, "");
+function decodeStoredValue<T>(file: StoredFile<T, At>, bytes: Buffer) {
   const parsed = file.kind.schema.safeParse(
-    file.kind.parseBytes ? file.kind.parseBytes(bytes) : (file.kind.parse ?? JSON.parse)(text),
+    file.kind.parseBytes
+      ? file.kind.parseBytes(bytes)
+      : (file.kind.parse ?? JSON.parse)(bytes.toString("utf8").replace(/^\uFEFF/, "")),
   );
   if (!parsed.success) throw Error(z.prettifyError(parsed.error));
-  return { kind: "ok", value: parsed.data, sha256: sha256Hex(bytes) } as const;
+  return parsed.data;
+}
+
+function decodeStored<T>(file: StoredFile<T, At>, bytes: Buffer) {
+  return { kind: "ok", value: decodeStoredValue(file, bytes), sha256: sha256Hex(bytes) } as const;
 }
 
 function decodeLines<T>(log: StoredLog<T>, bytes: Buffer): T[] {
@@ -305,7 +310,7 @@ function readStoredLines<T>(log: StoredLog<T>) {
  * would join the new line onto it and lose both; this closes the torn tail first, so appends
  * continue after a bad line.
  */
-function appendStoredLine(path: string, line: string): void {
+function appendStoredLine(path: string, line: string): string {
   ensureParent(path);
   const file = openSync(path, "a+");
   try {
@@ -314,7 +319,9 @@ function appendStoredLine(path: string, line: string): void {
     const torn = size > 0 && readSync(file, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a;
     // ponytail: one write call per line, as before; two processes appending at once can still
     // interleave on a network drive. These logs are machine state on a local disk.
-    writeFileSync(file, `${torn ? "\n" : ""}${line}\n`);
+    const text = `${torn ? "\n" : ""}${line}\n`;
+    writeFileSync(file, text);
+    return text;
   } finally {
     closeSync(file);
   }
@@ -429,14 +436,22 @@ export function writeHome<T>(
 
 const updating = new Set<StatePath>();
 
-/** The synchronous read, change and rename run without yielding inside the host. */
+/** A synchronous state transaction never yields while allocating and publishing a write. */
+export function serializeStateSync<A>(path: StatePath, work: () => A): A {
+  if (updating.has(path)) throw Error("Nested state update at " + path);
+  updating.add(path);
+  try {
+    return work();
+  } finally {
+    updating.delete(path);
+  }
+}
+
 function changeState(
   path: StatePath,
   change: (bytes: Buffer | null) => Uint8Array | string | undefined,
 ) {
-  if (updating.has(path)) throw Error("Nested state update at " + path);
-  updating.add(path);
-  try {
+  serializeStateSync(path, () => {
     let bytes: Buffer | null;
     try {
       bytes = readOrNull(path);
@@ -445,82 +460,48 @@ function changeState(
     }
     const next = change(bytes);
     if (next !== undefined) writeAtomic(path, next);
-  } finally {
-    updating.delete(path);
-  }
+  });
 }
 
-const stampOf = (info: {
-  dev: bigint;
-  ino: bigint;
-  size: bigint;
-  mtimeNs: bigint;
-  ctimeNs: bigint;
-}) => [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
-
-/** Cache only a successful projection, for the exact file observed through the decode. */
+/** Read the actual bytes every time. Only a successful projection of identical content is reusable. */
 export function createStateCache<T, P>(file: StoredFile<T, "state">, project: (value: T) => P) {
-  let cached: { stamp: string; result: Extract<StateRead<P>, { kind: "ok" }> } | undefined;
-  const syncStamp = () => {
-    const info = statSync(file.path, { bigint: true, throwIfNoEntry: false });
-    return info && stampOf(info);
+  let cached: { hash: Hash; digest: string; value: P } | undefined;
+  const decode = (bytes: Buffer) => {
+    const hash = createHash("sha256").update(bytes);
+    const digest = hash.copy().digest("hex");
+    return cached?.digest === digest
+      ? { kind: "cached" as const, value: cached.value }
+      : { kind: "decoded" as const, value: decodeStoredValue(file, bytes), hash, digest };
   };
-  const asyncStamp = () =>
-    stat(file.path, { bigint: true }).then(stampOf, (error) => {
-      if (errno(error) !== "ENOENT") throw error;
-      return undefined;
-    });
-  const install = (
-    before: string | undefined,
-    after: string | undefined,
-    found: StateRead<T>,
-  ): StateRead<P> => {
-    if (before !== after)
-      return unavailable(file.path, Error("Saved state changed during its read"));
-    if (found.kind !== "ok") return found;
-    const result = { kind: "ok" as const, value: project(found.value) };
-    if (after) cached = { stamp: after, result };
-    return result;
+  const finish = (found: StateRead<ReturnType<typeof decode>>): StateRead<P> => {
+    if (found.kind === "ok") {
+      const decoded = found.value;
+      if (decoded.kind === "cached") return { kind: "ok", value: decoded.value };
+      try {
+        const value = project(decoded.value);
+        cached = { hash: decoded.hash, digest: decoded.digest, value };
+        return { kind: "ok", value };
+      } catch (error) {
+        cached = undefined;
+        return unavailable(file.path, error);
+      }
+    }
+    cached = undefined;
+    return found;
   };
   return {
     read(): StateRead<P> {
-      try {
-        const stamp = syncStamp();
-        if (cached && cached.stamp === stamp) return cached.result;
-        cached = undefined;
-        const found = read(file);
-        return install(stamp, syncStamp(), found);
-      } catch (error) {
-        cached = undefined;
-        return unavailable(file.path, error);
-      }
+      return finish(readState(file.path, decode, file.kind.onInvalid));
     },
     async readAsync(): Promise<StateRead<P>> {
-      try {
-        const stamp = await asyncStamp();
-        if (cached && cached.stamp === stamp) return cached.result;
-        cached = undefined;
-        const found = await readAsync(file);
-        return install(stamp, await asyncStamp(), found);
-      } catch (error) {
-        cached = undefined;
-        return unavailable(file.path, error);
-      }
+      return finish(await readStateAsync(file.path, decode, file.kind.onInvalid));
     },
-    /** Guard a pending repair so it cannot truncate a later replacement. */
-    checkpoint(): () => boolean {
-      const stamp = syncStamp();
-      return () => stamp !== undefined && syncStamp() === stamp;
-    },
-    /** A serialized owner can publish its already-applied projection after a confirmed write. */
-    committed(value: P): void {
-      cached = undefined;
-      try {
-        const stamp = syncStamp();
-        if (stamp) cached = { stamp, result: { kind: "ok", value } };
-      } catch {
-        /* The next read will report an unavailable file. */
-      }
+    /** Publish the projection of the exact bytes the serialized owner confirmed it wrote. */
+    committed(value: P, bytes: string, append = false): void {
+      const hash = append ? cached?.hash : createHash("sha256");
+      if (!hash) return;
+      hash.update(bytes);
+      cached = { hash, digest: hash.copy().digest("hex"), value };
     },
   };
 }
@@ -652,11 +633,10 @@ export function writeRunOutput<T>(file: StoredFile<T, "state">, bytes: Uint8Arra
 }
 
 export const readLines = readStoredLines;
-export const appendStateLine = (path: StatePath, line: string): void => {
-  appendStoredLine(path, line);
-};
-export const appendLine = <T>(log: StoredLog<T>, value: T): void =>
+export const appendStateLine = appendStoredLine;
+export const appendLine = <T>(log: StoredLog<T>, value: T): void => {
   appendStateLine(log.path, JSON.stringify(value));
+};
 
 const removeFile = (path: string) => rmSync(path, { force: true });
 

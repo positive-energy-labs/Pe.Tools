@@ -332,7 +332,7 @@ export function createUpdateReader(options: {
     previous = written.previous ?? [];
     pausedVersion = written.pausedVersion ?? null;
     rejected = false;
-    saved.committed(written);
+    saved.committed(written, JSON.stringify(written));
   }
   const snapshot = (): MachineUpdate => {
     const at = Date.parse(now());

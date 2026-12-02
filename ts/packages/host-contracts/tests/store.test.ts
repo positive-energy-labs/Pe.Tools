@@ -320,7 +320,7 @@ test("a torn middle and final row keep good IDs and allow a later append", () =>
   });
 });
 
-test("a cache reuses only a decoded projection under the same stamp", async () => {
+test("a cache reuses only a decoded projection of identical content", async () => {
   const file = fenceKind({ schema, place: () => "witness", segments: () => ["fence.json"] }).in(
     machine,
   );

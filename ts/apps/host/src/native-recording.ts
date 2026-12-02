@@ -71,6 +71,11 @@ const manifestSchema = Schema.Struct({
   catalog: Schema.String,
 });
 const TRUNCATION = "truncation.json";
+const truncationKind = stateKind({
+  schema: truncationSchema,
+  place: () => "Recording truncation marker",
+  segments: () => [TRUNCATION],
+});
 const io = <A>(run: () => Promise<A>) =>
   Effect.tryPromise({ try: run, catch: (error) => refuse("io", String(error), 500) });
 const missing = (error: unknown) => (error as { code?: string } | null)?.code === "ENOENT";
@@ -253,7 +258,7 @@ const loadBundle = Effect.fn("Recording.load")(function* (
     return yield* refuse("full", "Recording exceeds its bounds", 507);
   const decodeTruncation = (text: string) => truncationSchema.parse(JSON.parse(text));
   const truncation = storage
-    ? ((yield* readRecordingState(recordingFile.in(storage, TRUNCATION).path, (bytes) =>
+    ? ((yield* readRecordingState(truncationKind.in(storage).path, (bytes) =>
         decodeTruncation(bytes.toString("utf8")),
       )) ?? null)
     : yield* bounded(join(dir, TRUNCATION), null).pipe(
@@ -512,9 +517,10 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
           };
           // ponytail: best-effort marker; on an already failed disk only this process knows.
           const marker = truncated;
-          return io(async () =>
-            updateState(recordingFile.in(storage, TRUNCATION), (existing) => existing ?? marker),
-          ).pipe(Effect.orElseSucceed(() => undefined));
+          return io(async () => {
+            truncated =
+              updateState(truncationKind.in(storage), (existing) => existing ?? marker) ?? marker;
+          }).pipe(Effect.orElseSucceed(() => undefined));
         }),
     },
     append: Effect.fn("Recording.append")(function* (input: TakingInput, outcome: Outcome) {

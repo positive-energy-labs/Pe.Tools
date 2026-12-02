@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   HOST_LOG_MAX_ENTRY_BYTES,
@@ -8,10 +8,11 @@ import {
 } from "@pe/agent-contracts";
 import {
   appendStateLine,
+  createStateCache,
   readState,
+  serializeStateSync,
   stateKind,
   type StateDirectory,
-  type StateUnavailable,
 } from "@pe/host-contracts/kinds";
 import { z } from "zod";
 
@@ -24,8 +25,23 @@ const HOST_LOG_LIMITS = {
 
 /** A segment is named by the first id it was opened for, so the floor survives an emptied file. */
 const segmentName = (first: number) => `${String(first).padStart(16, "0")}.jsonl`;
-const segmentKind = stateKind<unknown, [number]>({
-  schema: z.unknown(),
+const hostLogHeaderSchema = hostLogEntrySchema.pick({ id: true }).strip();
+type Cursor = { last: number; bytes: number };
+const segmentKind = stateKind<Cursor, [number]>({
+  schema: z.custom<Cursor>(),
+  parseBytes(bytes) {
+    let last = 0;
+    for (const line of bytes.toString("utf8").split("\n")) {
+      if (!line) continue;
+      try {
+        const header = hostLogHeaderSchema.safeParse(JSON.parse(line));
+        if (header.success) last = Math.max(last, header.data.id);
+      } catch {
+        // A torn row does not hide the prior reserved IDs.
+      }
+    }
+    return { last, bytes: bytes.length };
+  },
   place: () => "Host history",
   segments: (first: number) => [segmentName(first)],
 });
@@ -46,9 +62,9 @@ function oversize(event: HostEvent, bytes: number): HostEvent {
  * Appends and subscriber delivery are synchronous, so every subscriber sees id order.
  */
 export class HostLog {
-  private readonly segments: { first: number; bytes: number }[];
+  private segments: number[] = [];
   private lastId = 0;
-  private tailUnavailable: StateUnavailable | undefined;
+  private tail?: { first: number; cache: ReturnType<typeof createStateCache<Cursor, Cursor>> };
   private readonly listeners = new Set<(entry: HostLogEntry) => void>();
 
   constructor(
@@ -57,22 +73,36 @@ export class HostLog {
     private readonly now: () => number,
     private readonly limits = HOST_LOG_LIMITS,
   ) {
-    const dir = this.dir;
-    mkdirSync(dir, { recursive: true });
-    this.segments = readdirSync(dir)
-      .filter((name) => /^\d{16}\.jsonl$/.test(name))
-      .map((name) => ({ first: Number(name.slice(0, 16)), bytes: statSync(join(dir, name)).size }))
-      .sort((a, b) => a.first - b.first);
-    this.restoreTail();
+    mkdirSync(this.dir, { recursive: true });
+    this.scanSegments();
+    try {
+      this.readTail();
+    } catch {
+      // An unavailable tail can be retried by the next append.
+    }
   }
 
-  private restoreTail() {
-    const tail = this.segments.at(-1);
-    if (!tail) return;
-    const recovered = this.rows(tail.first);
-    this.tailUnavailable = recovered.unavailable;
-    if (this.tailUnavailable) return;
-    this.lastId = recovered.last;
+  private scanSegments() {
+    this.segments = readdirSync(this.dir)
+      .filter((name) => /^\d{16}\.jsonl$/.test(name))
+      .map((name) => Number(name.slice(0, 16)))
+      .sort((a, b) => a - b);
+  }
+
+  private tailCache(first: number) {
+    if (this.tail?.first !== first)
+      this.tail = { first, cache: createStateCache(segmentKind.in(this.storage, first), (v) => v) };
+    return this.tail.cache;
+  }
+
+  private readTail(): Cursor {
+    const first = this.segments.at(-1);
+    if (first === undefined) return { last: 0, bytes: 0 };
+    const read = this.tailCache(first).read();
+    if (read.kind === "unavailable") throw read.error;
+    const cursor = read.kind === "ok" ? read.value : { last: 0, bytes: 0 };
+    this.lastId = Math.max(this.lastId, first - 1, cursor.last);
+    return cursor;
   }
 
   /** The last id appended; a reader that applied it is current. */
@@ -81,12 +111,24 @@ export class HostLog {
   }
   /** The lowest id retention still keeps. */
   get floor() {
-    return this.segments[0]?.first ?? this.lastId + 1;
+    return this.segments[0] ?? this.lastId + 1;
   }
 
   append(event: HostEvent): HostLogEntry {
-    if (this.tailUnavailable) this.restoreTail();
-    if (this.tailUnavailable) throw this.tailUnavailable;
+    const entry = serializeStateSync(this.storage.path, () => this.write(event));
+    for (const listener of this.listeners) {
+      try {
+        listener(entry);
+      } catch (error) {
+        console.error("Host log subscriber failed", error);
+      }
+    }
+    return entry;
+  }
+
+  private write(event: HostEvent): HostLogEntry {
+    this.scanSegments();
+    const cursor = this.readTail();
     const id = this.lastId + 1;
     const at = new Date(this.now()).toISOString();
     let entry: HostLogEntry = { id, at, event };
@@ -96,17 +138,20 @@ export class HostLog {
       entry = { id, at, event: oversize(event, bytes) };
       line = JSON.stringify(entry);
     }
-    let tail = this.segments.at(-1);
-    if (!tail || tail.bytes >= this.limits.segmentBytes) tail = this.open(id);
-    appendStateLine(segmentKind.in(this.storage, tail.first).path, line);
-    tail.bytes += Buffer.byteLength(line) + 1;
+    const tail = this.segments.at(-1);
+    const rotate = tail === undefined || cursor.bytes >= this.limits.segmentBytes;
+    const first = rotate ? id : tail;
+    const written = appendStateLine(segmentKind.in(this.storage, first).path, line);
+    this.tailCache(first).committed(
+      { last: id, bytes: (rotate ? 0 : cursor.bytes) + Buffer.byteLength(written) },
+      written,
+      !rotate,
+    );
     this.lastId = id;
-    for (const listener of this.listeners) {
-      try {
-        listener(entry);
-      } catch (error) {
-        console.error("Host log subscriber failed", error);
-      }
+    if (rotate) {
+      this.segments.push(first);
+      while (this.segments.length > this.limits.segments)
+        rmSync(join(this.dir, segmentName(this.segments.shift()!)), { force: true });
     }
     return entry;
   }
@@ -124,9 +169,9 @@ export class HostLog {
     let gap = after < this.floor - 1 || after > this.lastId;
     this.segments.forEach((segment, i) => {
       const next = this.segments[i + 1];
-      if ((next?.first ?? Infinity) - 1 <= after) return;
-      const rows = this.rows(segment.first);
-      if (rows.dropped || rows.unavailable || (next && rows.last < next.first - 1)) gap = true;
+      if ((next ?? Infinity) - 1 <= after) return;
+      const rows = this.rows(segment);
+      if (rows.dropped || rows.unavailable || (next && rows.last < next - 1)) gap = true;
 
       for (const entry of rows.entries)
         if (entry.id > after && (!match || match(entry))) entries.push(entry);
@@ -139,15 +184,6 @@ export class HostLog {
     return () => {
       this.listeners.delete(listener);
     };
-  }
-
-  private open(first: number) {
-    const segment = { first, bytes: 0 };
-    if (this.segments.at(-1)?.first !== first) this.segments.push(segment);
-    writeFileSync(join(this.dir, segmentName(first)), "", { flag: "a" });
-    while (this.segments.length > this.limits.segments)
-      rmSync(join(this.dir, segmentName(this.segments.shift()!.first)), { force: true });
-    return this.segments.at(-1)!;
   }
 
   private rows(first: number) {
@@ -185,5 +221,3 @@ export class HostLog {
     };
   }
 }
-
-const hostLogHeaderSchema = hostLogEntrySchema.pick({ id: true }).strip();

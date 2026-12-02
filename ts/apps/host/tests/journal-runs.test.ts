@@ -24,16 +24,31 @@ vi.mock("node:fs/promises", async (original) => {
   const fs = await original<typeof import("node:fs/promises")>();
   return {
     ...fs,
-    appendFile: async (...args: Parameters<typeof fs.appendFile>) => {
-      await fs.appendFile(...args);
-      if (
-        terminalAppend.close &&
-        String(args[1])
-          .trim()
-          .split("\n")
-          .some((line) => JSON.parse(line).receipt?.body?.value?.state === "succeeded")
-      )
-        terminalAppend.close();
+    open: async (...args: Parameters<typeof fs.open>) => {
+      const handle = await fs.open(...args);
+      const write = handle.write.bind(handle);
+      if (args[1] === "r+") {
+        handle.write = (async (
+          buffer: Buffer,
+          offset: number,
+          length: number,
+          position: number,
+        ) => {
+          const result = await write(buffer, offset, length, position);
+          if (
+            terminalAppend.close &&
+            buffer
+              .subarray(offset, offset + result.bytesWritten)
+              .toString()
+              .trim()
+              .split("\n")
+              .some((line) => JSON.parse(line).receipt?.body?.value?.state === "succeeded")
+          )
+            terminalAppend.close();
+          return result;
+        }) as typeof handle.write;
+      }
+      return handle;
     },
   };
 });

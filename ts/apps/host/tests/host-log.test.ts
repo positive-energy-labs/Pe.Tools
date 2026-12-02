@@ -1,7 +1,7 @@
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { afterEach, expect, test } from "vite-plus/test";
-import { readdirSync, rmSync } from "node:fs";
+import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { documentKeySchema, type HostEvent } from "@pe/agent-contracts";
@@ -83,4 +83,15 @@ test("a retired conversation row is skipped without reusing its host log id", as
   expect(reopened.read(0).gap).toBe(true);
   expect(reopened.read(0).entries.map((e) => e.id)).toEqual([1]);
   expect(reopened.append(opened(3)).id).toBe(3);
+});
+
+test("a warm writer allocates after the cursor restored on disk", () => {
+  const path = dir();
+  const log = new HostLog(stateFixture(path), Date.now);
+  const first = log.append(opened(1));
+  const file = join(path, readdirSync(path)[0]!);
+  const restored = { ...first, id: 40, event: opened(40) };
+  writeFileSync(file, [first, restored].map((row) => JSON.stringify(row)).join("\n") + "\n");
+  expect(log.append(opened(41)).id).toBe(41);
+  expect(log.read(0).entries.map(({ id }) => id)).toEqual([1, 40, 41]);
 });

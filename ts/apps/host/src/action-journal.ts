@@ -115,7 +115,7 @@ const catalogAxes: Readonly<Record<string, { readonly effect: string }>> = comma
 import { validateNativeInput } from "./native-input.ts";
 import type { ReadOwner } from "./reads/read-ownership.ts";
 import { bindActionDispatch, type DispatchRefusal } from "./action-dispatch.ts";
-import { appendFile, open, readdir } from "node:fs/promises";
+import { open, readdir } from "node:fs/promises";
 import { stateDirectory } from "@pe/host-contracts/service-identity";
 import {
   stateKind,
@@ -716,7 +716,6 @@ export class ActionJournal implements ReceiptReader {
   private compacted = 0;
   private factCount = 0;
   private header = false;
-  private appendFailed?: () => boolean;
   private needsNewline = false;
   private pendingRecovery: readonly ActionReceipt[] = [];
   private committed: Receipt[] = [];
@@ -2594,10 +2593,6 @@ export class ActionJournal implements ReceiptReader {
   }
   private async load(): Promise<void> {
     if (this.diskWrite) await this.diskWrite.catch(() => {});
-    // A failed append may have written a complete row. Until the next save, expose only
-    // the acknowledged prefix if the file still has exactly the post-failure stamp.
-    if (this.appendFailed?.()) return;
-    this.appendFailed = undefined;
     const read = this.saved.read();
     if (read.kind === "ok") return;
     if (read.kind === "unavailable" && !(read.error instanceof StateRejected)) throw read.error;
@@ -2768,17 +2763,39 @@ export class ActionJournal implements ReceiptReader {
     return { mappings, receipts, blocked, fresh, interrupted, rows, changed };
   }
 
-  private async repairAppend() {
-    if (!this.appendFailed?.()) throw Error("The action journal changed after a failed append");
+  private async append(text: string) {
+    // On Windows an append-only handle cannot truncate. Use positional writes on this handle.
     const file = await open(this.path, "r+");
+    const attempted = Buffer.from(text);
     try {
-      if ((await file.stat()).size < this.bytes)
-        throw Error("The action journal lost committed bytes after a failed append");
-      await file.truncate(this.bytes);
+      if ((await file.stat()).size !== this.bytes)
+        throw Error("The action journal changed before append");
+      try {
+        for (let offset = 0; offset < attempted.length; ) {
+          const { bytesWritten } = await file.write(
+            attempted,
+            offset,
+            attempted.length - offset,
+            this.bytes + offset,
+          );
+          if (!bytesWritten) throw Error("The action journal append made no progress");
+          offset += bytesWritten;
+        }
+      } catch (error) {
+        // Only undo bytes from this attempt, through the handle we actually appended to.
+        const suffix = Buffer.alloc(attempted.length);
+        const { bytesRead } = await file.read(suffix, 0, suffix.length, this.bytes);
+        if (
+          bytesRead > 0 &&
+          attempted.subarray(0, bytesRead).equals(suffix.subarray(0, bytesRead)) &&
+          (await file.stat()).size === this.bytes + bytesRead
+        )
+          await file.truncate(this.bytes);
+        throw error;
+      }
     } finally {
       await file.close();
     }
-    this.appendFailed = undefined;
   }
 
   private async commit(rows: readonly ActionReceipt[] = [], facts: readonly Receipt[] = []) {
@@ -2858,31 +2875,26 @@ export class ActionJournal implements ReceiptReader {
       ...this.fresh.map((key) => ({ mapping: [key, this.mappings.get(key)] })),
       ...receipts.map((receipt) => this.line(receipt)),
     ];
+    const append = this.header;
+    let written: string | undefined;
     if (lines.length) {
-      if (this.appendFailed) await this.repairAppend();
       const text = `${this.header ? (this.needsNewline ? "\n" : "") : this.headerLine()}${lines
         .map((line) => `${JSON.stringify(line)}\n`)
         .join("")}`;
-      try {
-        if (this.header) await appendFile(this.path, text, "utf8");
-        else
-          updateFence(
-            this.file,
-            (current) => {
-              if (current.kind === "ok") throw Error("Journal appeared after its last read");
-              if (current.kind === "unavailable" && !this.discarded) throw current.error;
-              return text;
-            },
-            (bytes) => bytes,
-          );
-      } catch (error) {
-        // An atomic first save cannot have left a partial append to truncate.
-        if (this.header) this.appendFailed = this.saved.checkpoint();
-        throw error;
-      }
+      if (append) await this.append(text);
+      else
+        updateFence(
+          this.file,
+          (current) => {
+            if (current.kind === "ok") throw Error("Journal appeared after its last read");
+            if (current.kind === "unavailable" && !this.discarded) throw current.error;
+            return text;
+          },
+          (bytes) => bytes,
+        );
+      written = text;
       this.header = true;
       this.needsNewline = false;
-      this.appendFailed = undefined;
       this.lines += lines.length;
       this.bytes += Buffer.byteLength(text);
     }
@@ -2891,7 +2903,7 @@ export class ActionJournal implements ReceiptReader {
     for (const row of rows) this.index(row);
     for (const receipt of receipts) this.keep(receipt);
     this.committed.push(...receipts);
-    if (lines.length) this.saved.committed(true);
+    if (written) this.saved.committed(true, written, append);
     if (
       this.lines > 2 * Math.max(this.receipts.size, 1000) ||
       this.bytes > Math.max(2 * this.compacted, COMPACT_BYTES) ||
@@ -2936,10 +2948,9 @@ export class ActionJournal implements ReceiptReader {
       () => text,
       (bytes) => bytes,
     );
-    this.saved.committed(true);
+    this.saved.committed(true, text);
     this.bytes = this.compacted = Buffer.byteLength(text);
     this.header = true;
-    this.appendFailed = undefined;
     this.fresh = [];
     this.minted = new Set();
     this.lines = lines.length;

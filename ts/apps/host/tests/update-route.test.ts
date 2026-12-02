@@ -1,6 +1,6 @@
 import { updateFixture } from "./storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context, Deferred, Effect, Layer } from "effect";
@@ -1334,7 +1334,7 @@ test.each(["{}", "{ this is not JSON"])(
   },
 );
 
-test("the same update handler refuses a replay after disk damage and accepts a newly checked plan", async () => {
+test("the same update handler refuses a same-size rewrite and accepts a newly checked plan", async () => {
   const f = await fixture();
   let offered = plan;
   let applied = 0;
@@ -1367,10 +1367,19 @@ test("the same update handler refuses a replay after disk damage and accepts a n
     );
   try {
     expect((await send(plan.planId)).status).toBe(202);
-    await writeFile(f.path, "{torn");
+    const before = await stat(f.path);
+    const damaged = "{".repeat(before.size);
+    await writeFile(f.path, damaged);
+    await utimes(f.path, before.atime, before.mtime);
+    const after = await stat(f.path);
+    expect([after.ino, after.size, after.mtime.getTime()]).toEqual([
+      before.ino,
+      before.size,
+      before.mtime.getTime(),
+    ]);
     expect((await send(plan.planId)).status).toBe(409);
     expect(applied).toBe(1);
-    expect(await readFile(f.path, "utf8")).toBe("{torn");
+    expect(await readFile(f.path, "utf8")).toBe(damaged);
     offered = {
       ...plan,
       planId: crypto.randomUUID(),

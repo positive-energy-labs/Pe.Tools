@@ -17,19 +17,42 @@ import { settle } from "./effect-test.ts";
 const crash = vi.hoisted(() => ({
   compaction: false,
   hit: 0,
-  append: undefined as { path: string; kind: "torn" | "complete" } | undefined,
+  append: undefined as
+    | { path: string; kind: "torn" | "complete"; replacement?: string }
+    | undefined,
 }));
 vi.mock("node:fs/promises", async (original) => {
   const fs = await original<typeof import("node:fs/promises")>();
   return {
     ...fs,
-    appendFile: async (path: string, text: string, encoding: BufferEncoding) => {
-      if (crash.append?.path !== path) return fs.appendFile(path, text, encoding);
-      const { kind } = crash.append;
+    open: async (...args: Parameters<typeof fs.open>) => {
+      const handle = await fs.open(...args);
+      if (crash.append?.path !== args[0]) return handle;
+      const failure = crash.append!;
       crash.append = undefined;
-      const bytes = Buffer.from(text, encoding);
-      await fs.appendFile(path, kind === "complete" ? bytes : bytes.subarray(0, 5));
-      throw Error("append acknowledgement lost");
+      const write = handle.write.bind(handle);
+      handle.write = async (
+        bytes: unknown,
+        offset?: unknown,
+        length?: unknown,
+        position?: unknown,
+      ) => {
+        if (
+          !Buffer.isBuffer(bytes) ||
+          typeof offset !== "number" ||
+          typeof length !== "number" ||
+          typeof position !== "number"
+        )
+          throw Error("Expected a positional journal append");
+        await write(bytes, offset, failure.kind === "complete" ? length : 5, position);
+        if (failure.replacement) {
+          // Windows refuses overwrite of an open target, but permits moving it out of the way.
+          await fs.rename(failure.path, failure.path + ".moved");
+          await fs.rename(failure.replacement, failure.path);
+        }
+        throw Error("append acknowledgement lost");
+      };
+      return handle;
     },
   };
 });
@@ -160,10 +183,9 @@ test.each(["torn", "complete"] as const)(
       await expect(run(journal, "unacknowledged", input)).rejects.toThrow(
         "append acknowledgement lost",
       );
-      const unacknowledged = await readFile(path);
-      expect(unacknowledged.length).toBeGreaterThan(prefix.length);
+      expect(await readFile(path)).toEqual(prefix);
       expect(await journal.list(undefined, "unacknowledged")).toEqual([]);
-      expect(await readFile(path)).toEqual(unacknowledged);
+      expect(await readFile(path)).toEqual(prefix);
       expect(await run(journal, "next", input)).toMatchObject({ state: "succeeded" });
       await close();
       const reopened = await open(dir);
@@ -183,6 +205,35 @@ test.each(["torn", "complete"] as const)(
     }
   },
 );
+
+test("a failed append only repairs its open file when a valid replacement wins the path", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pe-append-replacement-"));
+  const path = join(dir, "partition-operations.json");
+  const replacement = join(dir, "replacement.json");
+  const { journal, close } = await open(dir);
+  const input = { scriptContent: "return 1;" };
+  try {
+    await run(journal, "committed", input);
+    const prefix = await readFile(path, "utf8");
+    const id = crypto.randomUUID();
+    const bytes =
+      prefix + JSON.stringify({ mapping: [JSON.stringify(["action", "restored"]), id] }) + "\n";
+    await writeFile(replacement, bytes);
+    crash.append = { path, kind: "complete", replacement };
+    await expect(run(journal, "unacknowledged", input)).rejects.toThrow(
+      "append acknowledgement lost",
+    );
+    expect(await readFile(path + ".moved", "utf8")).toBe(prefix);
+    expect(await readFile(path, "utf8")).toBe(bytes);
+    expect((await journal.actionJoin("restored")).actionId).toBe(id);
+    expect((await readFile(path, "utf8")).startsWith(bytes)).toBe(true);
+    expect(await journal.list(undefined, "unacknowledged")).toEqual([]);
+  } finally {
+    crash.append = undefined;
+    await close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 async function measure(kind: "plain" | "pod" | "pod-real", runs: number) {
   const dir = await mkdtemp(join(tmpdir(), "pe-k2-bytes-"));

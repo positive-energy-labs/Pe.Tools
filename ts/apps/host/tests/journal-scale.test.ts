@@ -16,7 +16,27 @@ vi.mock("node:fs/promises", async (original) => {
       io.bytes += Buffer.byteLength(String(data));
       return write(path, data, ...rest);
     };
-  return { ...fs, appendFile: counted(fs.appendFile), writeFile: counted(fs.writeFile) };
+  return {
+    ...fs,
+    writeFile: counted(fs.writeFile),
+    open: async (...args: Parameters<typeof fs.open>) => {
+      const handle = await fs.open(...args);
+      const write = handle.write.bind(handle);
+      if (args[1] === "r+") {
+        handle.write = (async (
+          buffer: Buffer,
+          offset: number,
+          length: number,
+          position: number,
+        ) => {
+          const result = await write(buffer, offset, length, position);
+          io.bytes += result.bytesWritten;
+          return result;
+        }) as typeof handle.write;
+      }
+      return handle;
+    },
+  };
 });
 
 const dirs: string[] = [];

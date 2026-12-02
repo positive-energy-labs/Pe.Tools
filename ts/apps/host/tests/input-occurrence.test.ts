@@ -202,6 +202,28 @@ effectTest("live context loss truncates capture and keeps the live answer unchan
   }),
 );
 
+effectTest("an explicit stop replaces a rejected truncation marker and survives reopen", () =>
+  Effect.gen(function* () {
+    const dir = yield* bundle;
+    const path = join(dir, "truncation.json");
+    yield* Effect.promise(() => writeFile(path, "{}"));
+    const store = stateFixture(dir);
+    const writer = yield* openRecordingWriter(store, identity, bounds);
+    const second = yield* openRecordingWriter(store, identity, bounds);
+    expect(writer.capture.truncated()).toBeNull();
+    expect(yield* Effect.promise(() => readFile(path, "utf8"))).toBe("{}");
+    yield* writer.capture.stop(1, "unsupported", { site: "occurrence", op: "files.firm" });
+    const marker = writer.capture.truncated();
+    expect(marker).toMatchObject({ at: 1, reason: "unsupported", op: "files.firm" });
+    yield* second.capture.stop(2, "unsupported", { site: "occurrence", op: "files.firm" });
+    expect(second.capture.truncated()).toEqual(marker);
+    expect(JSON.parse(yield* Effect.promise(() => readFile(path, "utf8")))).toEqual(marker);
+    const reopened = yield* openRecordingWriter(store, identity, bounds);
+    expect(reopened.capture.begin()).toBeNull();
+    expect((yield* openRecordingReader(dir, identity, bounds)).truncation).toEqual(marker);
+  }),
+);
+
 const child = (key: string): ConsumerRecipe => ({ key, input: {}, scope: "{}" });
 const ok = <A>(result: Result.Result<A, unknown>) => {
   if (Result.isFailure(result)) throw result.failure;
