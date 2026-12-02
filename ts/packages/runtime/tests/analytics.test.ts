@@ -2,8 +2,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
-import { notices } from "@pe/host-contracts/kinds";
-import { stateTree } from "@pe/host-contracts/service-identity";
 import { analyticsConfig, readOrCreateInstallId } from "../src/analytics.ts";
 
 const names = ["LOCALAPPDATA", "PE_TOOLS_PRODUCT_HOME", "PE_TOOLS_SHARED_ROOT"] as const;
@@ -72,7 +70,4 @@ test.each([
   expect(replaced).not.toBe(first);
   expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ installId: replaced });
   expect(readOrCreateInstallId()).toBe(replaced);
-  expect(notices(stateTree(root))).toMatchObject([
-    { class: "discard", place: "Install identity", path },
-  ]);
 });

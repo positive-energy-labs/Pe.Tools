@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { stat } from "node:fs/promises";
+import { access, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, extname, join, normalize, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -136,6 +136,70 @@ class AuthProgramMissing extends Schema.TaggedError<AuthProgramMissing>()(
   {},
 ) {}
 
+const isFile = (file: string) =>
+  stat(file).then(
+    (info) => info.isFile(),
+    () => false,
+  );
+
+const claudePackageEntry = async (launcher: string) => {
+  if (process.platform !== "win32" || !/\.(cmd|bat|ps1)$/i.test(launcher)) return launcher;
+  const folder = dirname(launcher);
+  const candidates = [
+    join(folder, "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe"),
+    join(
+      folder,
+      "..",
+      "Packages",
+      "Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe",
+      "claude.exe",
+    ),
+  ];
+  for (const candidate of candidates) if (await isFile(candidate)) return candidate;
+  return launcher;
+};
+
+/** The pinned sidecar does not export its resolver. Bind its default before saving the setup. */
+export const resolveEngineProgram = Effect.fn("EnginePath.resolve")(
+  function* (name: "claude" | "codex", env: NodeJS.ProcessEnv) {
+    return yield* Effect.promise(async () => {
+      const extensions =
+        process.platform === "win32"
+          ? (
+              Object.entries(env).find(([key]) => key.toUpperCase() === "PATHEXT")?.[1] ||
+              ".COM;.EXE;.BAT;.CMD"
+            )
+              .split(";")
+              .map((ext) => ext.trim())
+              .filter(Boolean)
+              .flatMap((ext) => {
+                const suffix = ext.startsWith(".") ? ext : "." + ext;
+                return [...new Set([suffix.toLowerCase(), suffix.toUpperCase()])];
+              })
+          : [""];
+      for (const directory of env.PATH?.split(delimiter) ?? []) {
+        if (!directory.trim()) continue;
+        for (const extension of extensions) {
+          const candidate = resolve(directory.trim().replaceAll('"', ""), name + extension);
+          if (!(await isFile(candidate))) continue;
+          if (
+            process.platform !== "win32" &&
+            !(await access(candidate, 1).then(
+              () => true,
+              () => false,
+            ))
+          )
+            continue;
+          return name === "claude" ? claudePackageEntry(candidate) : candidate;
+        }
+      }
+      return undefined;
+    });
+  },
+  Effect.timeout("5 seconds"),
+  Effect.orElseSucceed(() => undefined),
+);
+
 export const programCommand = Effect.fn("EnginePath.authCommand")(function* (
   name: "claude" | "codex",
   configured: string | undefined,
@@ -143,33 +207,15 @@ export const programCommand = Effect.fn("EnginePath.authCommand")(function* (
   env: NodeJS.ProcessEnv,
 ) {
   if (!configured || !/[/\\]/.test(configured)) return yield* new AuthProgramMissing();
-  const resolved = /^~[/\\]/.test(configured)
+  const command = /^~[/\\]/.test(configured)
     ? join(homedir(), configured.slice(2))
     : resolve(configured);
+  const resolved =
+    name === "claude" ? yield* Effect.promise(() => claudePackageEntry(command)) : command;
+  if (!(yield* Effect.promise(() => isFile(resolved)))) return yield* new AuthProgramMissing();
   const options = { stdin: "ignore" as const, env };
   if (process.platform !== "win32") return ChildProcess.make(resolved, args, options);
-  const isFile = (file: string) =>
-    stat(file).then(
-      (info) => info.isFile(),
-      () => false,
-    );
   const extension = extname(resolved).toLowerCase();
-  if (name === "claude" && [".cmd", ".bat", ".ps1"].includes(extension)) {
-    const folder = dirname(resolved);
-    const npm = join(folder, "node_modules", "@anthropic-ai", "claude-code");
-    const native = join(npm, "bin", "claude.exe");
-    const winget = join(
-      folder,
-      "..",
-      "Packages",
-      "Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe",
-      "claude.exe",
-    );
-    if (yield* Effect.promise(() => isFile(native)))
-      return ChildProcess.make(native, args, options);
-    if (yield* Effect.promise(() => isFile(winget)))
-      return ChildProcess.make(winget, args, options);
-  }
   if (extension === ".cmd" || extension === ".bat") {
     // T3 escapes batch commands for cmd and the target's argv parser.
     const escape = (arg: string) =>

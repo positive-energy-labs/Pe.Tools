@@ -74,7 +74,7 @@ export const findingsWork = {
   description:
     "What Pea and people said about this document's subjects, with a ruling where the kind admits one",
   schema: findingsWorkSchema,
-  // 2: a statement plus a ruling. Version 1 Work (flat `by`/`at`, `place`) is set aside, not migrated.
+  // 2: a statement plus a ruling. Version 1 Work (flat `by`/`at`, `place`) is retired.
   schemaVersion: 2,
   // No generic cell: every write is one of the three doors.
   editable: [],

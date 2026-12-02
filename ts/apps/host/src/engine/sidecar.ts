@@ -37,10 +37,7 @@ function freePort(): Promise<number> {
   });
 }
 
-function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
-  const executable = hostOwnership.installedRoot
-    ? join(hostOwnership.installedRoot, productInstallLayout["VersionedApp:t3"])
-    : join(hostOwnership.sourceRoot!, t3Payload.source!, t3Payload.entry!);
+export function sidecarEnvironment(baseDir: string, extraEnv: NodeJS.ProcessEnv) {
   // T3 owns its cache and state. Ignore ambient T3 configuration from other installations.
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
@@ -63,6 +60,14 @@ function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
       [PE_AGENT_SHELL_VARIABLE]: "t3",
     },
   );
+  return env;
+}
+
+function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
+  const executable = hostOwnership.installedRoot
+    ? join(hostOwnership.installedRoot, productInstallLayout["VersionedApp:t3"])
+    : join(hostOwnership.sourceRoot!, t3Payload.source!, t3Payload.entry!);
+  const env = sidecarEnvironment(baseDir, extraEnv);
   // T3's Windows service launcher uses Node IPC to let the server close its database and children.
   // Effect's child-process port at 4.0.2 has no Node IPC channel.
   const child = spawn(

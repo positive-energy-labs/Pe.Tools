@@ -1341,8 +1341,8 @@ effectTest(
         let unreadableFirmKey = false;
         const machineState = vi.spyOn(Ownership, "hostState").mockReturnValue(machine);
         const firmHome = vi
-          .spyOn(ProductPaths, "firmHomeAsync")
-          .mockResolvedValue({ root: null, looked: [] });
+          .spyOn(ProductPaths, "firmHome")
+          .mockReturnValue({ root: null, looked: [] });
         const firmKey = vi
           .spyOn(SharedKeys, "sharedKeysAsync")
           .mockImplementation(async () =>
@@ -1809,9 +1809,7 @@ effectTest(
         const machine = stateTree(stateRoot("dev", root, root));
         const ownership = vi.spyOn(Ownership, "hostState").mockReturnValue(machine);
         yield* seedFixtureT3(join(machine.state, "t3"));
-        const firm = vi
-          .spyOn(ProductPaths, "firmHomeAsync")
-          .mockResolvedValue({ root: null, looked: [] });
+        const firm = vi.spyOn(ProductPaths, "firmHome").mockReturnValue({ root: null, looked: [] });
         const key = vi
           .spyOn(SharedKeys, "sharedKeysAsync")
           .mockResolvedValue({ keys: { "anthropic.api-key": "fixture-firm-only" } });
@@ -1927,12 +1925,14 @@ effectTest(
         yield* fs.writeFileString(truncated, "MZ");
         yield* fs.makeDirectory(join(managed, "releases", "0.181.0"), { recursive: true });
         const current = join(managed, "current", "bin", "codex.exe");
-        expect(yield* fs.exists(current)).toBe(false);
+        yield* fs.copy(dirname(dirname(old.binaryPath)), join(managed, "current"));
         const user = yield* build(join(root, "custom programs"), "codex", "0.172.0");
         const claude = yield* build(join(root, "custom programs"), "claude", "0.172.0");
-        const fallback = [root, join(process.env.SystemRoot ?? "C:/Windows", "System32")].join(
-          delimiter,
-        );
+        const fallback = [
+          root,
+          dirname(claude.binaryPath),
+          join(process.env.SystemRoot ?? "C:/Windows", "System32"),
+        ].join(delimiter);
         const path = vi
           .spyOn(EnginePath, "freshWindowsPath")
           .mockReturnValue(
@@ -1953,9 +1953,7 @@ effectTest(
           ),
         ).toBe(fallback);
         const ownership = vi.spyOn(Ownership, "hostState").mockReturnValue(machine);
-        const firm = vi
-          .spyOn(ProductPaths, "firmHomeAsync")
-          .mockResolvedValue({ root: null, looked: [] });
+        const firm = vi.spyOn(ProductPaths, "firmHome").mockReturnValue({ root: null, looked: [] });
         const keys = vi.spyOn(SharedKeys, "sharedKeysAsync").mockResolvedValue({ keys: {} });
         vi.stubEnv("HOME", root);
         vi.stubEnv("USERPROFILE", root);
@@ -1982,16 +1980,6 @@ effectTest(
               { ...options.env, ...old.env },
               options.browserPolicy,
             );
-            const rpc = yield* connectT3(sidecar);
-            yield* saveBinary(rpc.settings, "codex", codexRoute.instanceId, old.binaryPath).pipe(
-              Effect.orDie,
-            );
-            yield* saveBinary(
-              rpc.settings,
-              "claudeAgent",
-              claudeRoute.instanceId,
-              claude.binaryPath,
-            ).pipe(Effect.orDie);
             return yield* openEngineOnSidecar(options, sidecar);
           }),
         );
@@ -2012,13 +2000,16 @@ effectTest(
             if (cmd._tag !== "StandardCommand") throw Error("Unexpected command in fixture");
             if (cmd.args[0] === "--version") return yield* actual.spawn(cmd);
             const stage = cmd.options.env?.PE_CODEX_STAGE;
-            if (stage)
-              yield* build(join(stage, "package", "bin"), "codex", release).pipe(Effect.orDie);
-            else commands.push({ command: cmd.command, args: cmd.args });
+            if (!stage) {
+              const child = yield* actual.spawn(cmd);
+              commands.push({ command: cmd.command, args: cmd.args });
+              return child;
+            }
+            yield* build(join(stage, "package", "bin"), "codex", release).pipe(Effect.orDie);
             return yield* actual.spawn(
               ChildProcess.make(process.execPath, [
                 "-e",
-                stage ? `console.log("verifying"); console.log("${release}")` : "process.exit(0)",
+                `console.log("verifying"); console.log("${release}")`,
               ]),
             );
           }),
@@ -2037,6 +2028,8 @@ effectTest(
           },
         });
         yield* engine.refreshProvider(codexRoute.instanceId);
+        yield* engine.refreshProvider(claudeRoute.instanceId);
+        expect(engine.providers.engineInstallation("claude").state).toBe("installed");
         expect(engine.providers.engineInstallation("codex")).toEqual({
           state: "installed",
           version: "0.172.0",
@@ -2050,6 +2043,7 @@ effectTest(
           }),
         );
         yield* codex("sign-out");
+        yield* codex("sign-in");
         const installation = () => {
           const status = Effect.sync(() => engine.providers.codexSetup?.().installation);
           return status.pipe(
@@ -2088,12 +2082,13 @@ effectTest(
         yield* codex("sign-in");
         yield* claudeAuth("sign-in");
         yield* Effect.sync(() => commands.length).pipe(
-          Effect.repeat({ schedule: Schedule.spaced("100 millis"), until: (count) => count === 5 }),
+          Effect.repeat({ schedule: Schedule.spaced("100 millis"), until: (count) => count === 6 }),
           Effect.timeout("10 seconds"),
         );
         expect(commands).toEqual(
           expect.arrayContaining([
             { command: current, args: ["logout"] },
+            { command: current, args: ["login", "--device-auth"] },
             { command: user.binaryPath, args: ["logout"] },
             { command: user.binaryPath, args: ["login", "--device-auth"] },
             { command: claude.binaryPath, args: ["auth", "logout"] },
@@ -3742,9 +3737,7 @@ effectTest(
         const state = stateTree(root);
         const machine = vi.spyOn(Ownership, "hostState").mockReturnValue(state);
         yield* seedFixtureT3(join(state.state, "t3"));
-        const firm = vi
-          .spyOn(ProductPaths, "firmHomeAsync")
-          .mockResolvedValue({ root: null, looked: [] });
+        const firm = vi.spyOn(ProductPaths, "firmHome").mockReturnValue({ root: null, looked: [] });
         let discoveryAt = 0;
         const discovery = vi.spyOn(EnginePath, "freshWindowsPath").mockImplementation(() =>
           Clock.currentTimeMillis.pipe(
@@ -3843,8 +3836,8 @@ effectTest(
               .spyOn(Ownership, "hostState")
               .mockReturnValue(stateTree(stateRoot("dev", root, root)));
             const firmHome = vi
-              .spyOn(ProductPaths, "firmHomeAsync")
-              .mockResolvedValue({ root: null, looked: [] });
+              .spyOn(ProductPaths, "firmHome")
+              .mockReturnValue({ root: null, looked: [] });
             const binary = vi
               .spyOn(EnginePath, "freshWindowsPath")
               .mockReturnValue(Effect.succeed(dirname(binaryPath)));

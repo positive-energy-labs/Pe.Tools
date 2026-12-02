@@ -95,7 +95,7 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
     yield* withPublication(
       Effect.gen(function* () {
         yield* recover();
-        if (!replace && (yield* fs.exists(binary))) return;
+        if (!replace && (yield* verify(binary))) return;
         const backup = join(root, `.previous-${randomUUID()}`);
         const exists = yield* fs.exists(destination);
         if (exists) yield* fs.rename(destination, backup);
@@ -111,20 +111,24 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
     );
   });
   const verify = Effect.fn("CodexSetup.verifyRelease")(
-    function* (file: string, release: string) {
+    function* (file: string, release?: string) {
       if (!(yield* fs.exists(file))) return false;
       // The installer checks the archive digest when supplied, so old packages have no per-file hash.
       const child = yield* spawner.spawn(
         ChildProcess.make(file, ["--version"], {
           stdin: "ignore",
           stderr: "ignore",
+          forceKillAfter: "500 millis",
         }),
       );
       const [stdout, exit] = yield* Effect.all(
         [child.stdout.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
         { concurrency: 2 },
       );
-      return exit === 0 && versionEvidence(stdout.trim()) === release;
+      const observed = versionEvidence(stdout.trim());
+      return (
+        exit === 0 && observed !== undefined && (release === undefined || observed === release)
+      );
     },
     Effect.scoped,
     Effect.timeout("5 seconds"),
@@ -136,27 +140,28 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
     function* (promote: boolean) {
       if (!(yield* fs.exists(root))) return false;
       yield* withPublication(recover().pipe(Effect.uninterruptible));
-      if (yield* fs.exists(binary)) return true;
+      if (yield* verify(binary)) return true;
       if (!promote) return false;
       const releases = join(root, "releases");
       if (!(yield* fs.exists(releases))) return false;
       const candidates = (yield* fs.readDirectory(releases))
         .filter((name) => version.test(name))
         .sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
-      for (const release of candidates) {
-        const source = join(releases, release);
-        if (!(yield* verify(packageBinary(source), release))) continue;
-        // Stage the full package. Existing sessions can keep using the old release.
-        const stage = yield* fs.makeTempDirectoryScoped({ directory: root, prefix: ".promote-" });
-        const staged = join(stage, "package");
-        yield* fs.copy(source, staged);
-        yield* activate(staged, false);
-        return true;
-      }
-      return false;
+      const valid = yield* Effect.forEach(
+        candidates,
+        (release) => verify(packageBinary(join(releases, release)), release),
+        { concurrency: "unbounded" },
+      );
+      const release = candidates[valid.indexOf(true)];
+      if (!release) return false;
+      // Stage the full package. Existing sessions can keep using the old release.
+      const stage = yield* fs.makeTempDirectoryScoped({ directory: root, prefix: ".promote-" });
+      const staged = join(stage, "package");
+      yield* fs.copy(join(releases, release), staged);
+      yield* activate(staged, false);
+      return true;
     },
     Effect.scoped,
-    Effect.timeout("20 seconds"),
     Effect.catch(() =>
       engineDiagnostics
         .event("engine-installation", { engine: "codex", outcome: "promotion-unavailable" })

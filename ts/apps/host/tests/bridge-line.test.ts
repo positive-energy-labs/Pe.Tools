@@ -514,7 +514,7 @@ for (const mode of [
       }
       const action = yield* Effect.promise(() => journal.wait("bridge-unknown"));
       const rows = buildRuns(
-        { threads: [], receipts: [{ revision: 1, action }], works: [], machine: null, stored: [] },
+        { threads: [], receipts: [{ revision: 1, action }], works: [], machine: null },
         0,
       );
       if (mode === "missing-touched") {
@@ -625,10 +625,7 @@ effectTest("socket killed during focused capture recovers restoreFailed and one 
       startedAt: "2026-11-12T00:00:00Z",
     });
     expect(
-      buildRuns(
-        { threads: [], works: [], machine: null, stored: [], receipts: [{ revision: 1, action }] },
-        0,
-      ),
+      buildRuns({ threads: [], works: [], machine: null, receipts: [{ revision: 1, action }] }, 0),
     ).toMatchObject([{ key: `native:${request.requestId}`, verb: "restoreFailed" }]);
   }),
 );

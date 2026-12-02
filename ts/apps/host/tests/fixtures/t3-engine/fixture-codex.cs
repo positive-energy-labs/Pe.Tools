@@ -12,6 +12,10 @@ class FixtureCodex {
             return 0;
         }
         if (args.Length > 0 && args[0] == "--version") {
+            if (version == "hang") {
+                System.IO.File.WriteAllText(stamp + ".pid", Process.GetCurrentProcess().Id.ToString());
+                System.Threading.Thread.Sleep(30000);
+            }
             Console.WriteLine("codex-cli " + version);
             return 0;
         }

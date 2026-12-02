@@ -3,7 +3,7 @@ import { lstat, mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   read as readStoredFile,
-  writeState,
+  updateState,
   stateKind,
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
@@ -143,7 +143,7 @@ export async function publishPeaSkills(
       if (!destinations.has(name))
         await rm(join(root.path, name), { recursive: true, force: true });
     if (canonical(receipt) !== canonical(managed[i]!))
-      writeState(projectionReceiptKind.in(root), JSON.stringify(receipt));
+      updateState(projectionReceiptKind.in(root), () => receipt);
   }
   return { skills, notices };
 }
@@ -179,5 +179,10 @@ const skillFileKind = stateKind({
   segments: (parts: readonly string[]) => parts,
 });
 async function writeFiles(root: StateDirectory, files: readonly SkillFile[]) {
-  for (const file of files) writeState(skillFileKind.in(root, file.path.split("/")), file.bytes);
+  for (const file of files)
+    updateState(
+      skillFileKind.in(root, file.path.split("/")),
+      () => file.bytes,
+      (bytes) => bytes,
+    );
 }

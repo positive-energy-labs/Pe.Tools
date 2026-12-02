@@ -87,6 +87,7 @@ async function journalWith(rows: object[]) {
       recovery: [],
       retirements: "none",
       startedAt: "2026-11-17T14:00:00Z",
+      consumes: [],
       ...row,
     });
     lines.push(

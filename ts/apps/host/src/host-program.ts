@@ -26,7 +26,7 @@ import {
 } from "./pe-routes.ts";
 
 import { createHash } from "node:crypto";
-import { note, type StateDirectory } from "@pe/host-contracts/kinds";
+import { type StateDirectory } from "@pe/host-contracts/kinds";
 import type { ReceiptStamp } from "@pe/agent-contracts";
 import { HostInputContext } from "./input-context.ts";
 import {
@@ -146,23 +146,14 @@ export const hostInputs = (stamp: ReceiptStamp | null, selection: HostInputSelec
       "history",
     );
     const directory = storage.path;
-    // Automatic capture is ancillary to live input: a store that cannot open stops recording before
-    // its first taking, not the host. That now covers every writer error, so a `takings.jsonl` line
-    // torn by a crash (`recording.tamper`) no longer fails host start (ADR 0039: nothing stops the
-    // host). The bundle is never opened for writing and its bytes stay, so tamper stays strict as
-    // evidence; the stop is one notice, de-duplicated by the bundle's path. An explicit
-    // `--recording` read above still fails on the same problems, because that is what was asked for.
+    // Recording is ancillary to live input. A store that cannot open must leave the host usable.
     const lane = yield* openRecordingWriter(storage, identity, bounds).pipe(
       Effect.map((writer): HostInputLane => ({ kind: "live", captureStore: writer })),
       Effect.catch((error) =>
         Effect.sync((): HostInputLane => {
-          note(hostState(), {
-            class: "keep",
-            place: "Recording history",
-            path: directory,
-            sha256: null,
-            reason: `Recording is off for this build (${error.problem}): ${error.message}`,
-          });
+          console.warn(
+            `Recording is off for this build (${error.problem}) at ${directory}: ${error.message}`,
+          );
           return {
             kind: "live",
             captureSetup: {
@@ -212,16 +203,6 @@ export const hostProgram = (
           ReceiptExport.layer(stamps).pipe(Layer.provide(Layer.succeedContext(receipts))),
         ),
         ReceiptExport,
-      );
-      yield* Effect.promise(() =>
-        telemetry.record({
-          kind: "usage",
-          event: "app_boot",
-          counters:
-            inputs.lane.kind === "live" && hostOwnership.lane === "installed"
-              ? installedForeignAddins()
-              : {},
-        }),
       );
       const open = process.argv.includes("--open");
       const showTray = process.argv.includes("--show-tray");
@@ -277,6 +258,26 @@ export const hostProgram = (
 
       const latch = yield* Deferred.make<void>();
       const handle = yield* Deferred.make<ServiceHostHandle>();
+      yield* Effect.forkScoped(
+        Deferred.await(handle).pipe(
+          Effect.andThen(
+            Effect.tryPromise({
+              try: () =>
+                telemetry.record({
+                  kind: "usage",
+                  event: "app_boot",
+                  counters:
+                    inputs.lane.kind === "live" && hostOwnership.lane === "installed"
+                      ? installedForeignAddins()
+                      : {},
+                }),
+              catch: String,
+            }).pipe(
+              Effect.catch((error) => Effect.logWarning(`Could not record host startup: ${error}`)),
+            ),
+          ),
+        ),
+      );
       const webUrl =
         web && inputs.lane.kind === "live" ? yield* Deferred.make<string>() : undefined;
       // The update reader's handoff is a Promise-world callback: it only settles this signal, and

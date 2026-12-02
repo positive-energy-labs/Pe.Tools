@@ -23,7 +23,6 @@ export type ResolvedKey = { value: string; from: "user" | "shared" } | { refused
 const keysFile = z.record(z.string(), z.string().trim().min(1));
 const keysKind = homeKind({
   schema: keysFile,
-  quiet: true,
   place: () => "Firm keys",
   segments: () => ["keys.json"],
 });

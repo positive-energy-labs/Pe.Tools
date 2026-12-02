@@ -6,25 +6,37 @@ import type { Home } from "./product-paths.ts";
 export {
   derivedKey,
   derivedName,
-  storedNoticeSchema,
   sha256Hex,
   read,
   readHomeAsync,
   writeHome,
-  writeState,
-  setAside,
+  updateState,
+  updateFence,
+  patchState,
+  serializeState,
+  serializeStateSync,
+  createStateCache,
+  stateMarker,
+  isStateTemporary,
+  scanStateDirectory,
+  StateRejected,
+  readStateAsync,
+  readState,
+  readAsync,
+  stateValue,
+  StateUnavailable,
+  type StateRead,
+  writeRunOutput,
+  publishStateArtifact,
   readLines,
   appendLine,
+  appendStateLine,
   appendLinesBounded,
   readDerivedIn,
   writeDerivedIn,
-  refuseDerived,
-  notices,
-  note,
   rest,
   rested,
   type HomeWrite,
-  type StoredNotice,
 } from "./store.ts";
 export { writeGenerated } from "./store.ts";
 
@@ -54,18 +66,15 @@ export const generatedKind = (segments: readonly string[]) => ({
 
 import { mintHomePath, mintStatePath, type HomePath, type StatePath } from "./store-paths.ts";
 export type { HomePath, StatePath } from "./store-paths.ts";
-/** `state-kept` is machine state that holds a person's decision: read under the keep rule. */
-export type At = "home" | "state" | "state-kept";
-type PathAt<A extends At> = { home: HomePath; state: StatePath; "state-kept": StatePath }[A];
+export type At = "home" | "state";
+type PathAt<A extends At> = { home: HomePath; state: StatePath }[A];
 
 /**
  * This machine's state root, as the kernel needs it. Minted only by `stateTree()` in
- * `service-identity.ts`, the one table of machine-state paths. It carries the notice file and the
- * blob root, so no reader or writer names either.
+ * `service-identity.ts`, the one table of machine-state paths.
  */
 export type StateRoot = {
   readonly state: StatePath;
-  readonly notices: StatePath;
   readonly blobs: StatePath;
   readonly derived: StatePath;
   readonly work: StatePath;
@@ -76,7 +85,6 @@ export type StateRoot = {
   readonly agent: StatePath;
   readonly apsCredentials: StatePath;
   readonly apsTokens: StatePath;
-  readonly retiredConversations: StatePath;
   readonly peaWork: StatePath;
   readonly homesConfig: StatePath;
   readonly pluginDecisions: StatePath;
@@ -89,7 +97,6 @@ export type StateDirectory = { readonly path: StatePath; readonly machine: State
 type RootAt<A extends At> = {
   home: HomeRoot;
   state: StateRoot | StateDirectory;
-  "state-kept": StateRoot | StateDirectory;
 }[A];
 
 type KindSpec<T, Args extends readonly unknown[]> = {
@@ -100,8 +107,7 @@ type KindSpec<T, Args extends readonly unknown[]> = {
   readonly segments: (...args: Args) => readonly string[];
   /** Replaces `JSON.parse` for a file that is not one JSON value. */
   readonly parse?: (text: string) => unknown;
-  /** A kept file posts no notice, because its owner lists the refusal itself. Never for `state`. */
-  readonly quiet?: true;
+  readonly parseBytes?: (bytes: Buffer) => unknown;
 };
 
 /** What a kind says about every file of it, whatever its arguments. */
@@ -109,7 +115,9 @@ type KindRule<T, A extends At> = {
   readonly at: A;
   readonly schema: z.ZodType<T>;
   readonly parse?: (text: string) => unknown;
-  readonly quiet?: true;
+  readonly parseBytes?: (bytes: Buffer) => unknown;
+  readonly empty?: () => T;
+  readonly onInvalid?: "discard" | "keep" | "fence";
 };
 export type Kind<T, A extends At, Args extends readonly unknown[]> = KindRule<T, A> & {
   /** The only way to a path. A home kind takes a home bound to this machine; a state kind takes the state root. */
@@ -169,12 +177,16 @@ function kind<T, A extends At, Args extends readonly unknown[]>(
   at: A,
   spec: KindSpec<T, Args>,
   bind: (root: RootAt<A>, segments: readonly string[]) => { path: PathAt<A>; machine: StateRoot },
+  empty?: () => T,
+  onInvalid?: "discard" | "keep" | "fence",
 ): Kind<T, A, Args> {
   const made: Kind<T, A, Args> = {
     at,
     schema: spec.schema,
     parse: spec.parse,
-    quiet: spec.quiet,
+    parseBytes: spec.parseBytes,
+    empty,
+    onInvalid,
     in: (root, ...args) =>
       mintStored(made, bind(root, spec.segments(...args)), spec.place(...args)),
   };
@@ -186,26 +198,39 @@ export const homeKind = <T, Args extends readonly unknown[] = []>(spec: KindSpec
     path: mintHomePath(under(root.root, segments)),
     machine: root.machine,
   }));
-/** Machine state, set aside only after its bytes are kept. */
-export const stateKind = <T, Args extends readonly unknown[] = []>(spec: KindSpec<T, Args>) =>
-  kind("state", spec, (root, segments) => ({
-    path: mintStatePath(under("path" in root ? root.path : root.state, segments)),
-    machine: "machine" in root ? root.machine : root,
-  }));
-/** A person's decision in machine state, refused and kept. */
-export const keptStateKind = <T, Args extends readonly unknown[] = []>(spec: KindSpec<T, Args>) =>
-  kind("state-kept", spec, (root, segments) => ({
-    path: mintStatePath(under("path" in root ? root.path : root.state, segments)),
-    machine: "machine" in root ? root.machine : root,
-  }));
+/** Machine state. An optional file is empty when absent. Updates to an absent or rejected file begin with its empty value. */
+export const stateKind = <T, Args extends readonly unknown[] = []>(
+  spec: KindSpec<T, Args> & { empty?: () => NoInfer<T>; onInvalid?: "discard" | "keep" },
+) =>
+  kind(
+    "state",
+    spec,
+    (root, segments) => ({
+      path: mintStatePath(under("path" in root ? root.path : root.state, segments)),
+      machine: "machine" in root ? root.machine : root,
+    }),
+    spec.empty,
+    spec.onInvalid,
+  );
+/** Replay authority cannot turn rejected bytes into an empty default. */
+export const fenceKind = <T, Args extends readonly unknown[] = []>(
+  spec: KindSpec<T, Args> & { empty?: never; onInvalid?: never },
+) =>
+  kind(
+    "state",
+    spec,
+    (root, segments) => ({
+      path: mintStatePath(under("path" in root ? root.path : root.state, segments)),
+      machine: "machine" in root ? root.machine : root,
+    }),
+    undefined,
+    "fence",
+  );
 
 export type Stored<T> =
   | { kind: "ok"; value: T; sha256: string }
   | { kind: "missing" }
-  /** A home file, a `state-kept` file, or any file that could not be read or copied aside. */
-  | { kind: "kept"; reason: string }
-  /** State only, after the copy was verified. `blob` holds the exact bytes. */
-  | { kind: "set-aside"; reason: string; blob: StatePath };
+  | { kind: "kept"; reason: string };
 
 /** An append-only log in machine state, decoded one line at a time. Minted only by `LogKind.in`. */
 export type StoredLog<T> = {

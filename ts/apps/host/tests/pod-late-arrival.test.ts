@@ -134,14 +134,14 @@ test("an export written inside a Pod reconciles its new archive member", async (
 });
 
 test("failed import reconciles rollback after its Pod was admitted", async () => {
-  const writeState = store.writeState;
+  const updateState = store.updateState;
   let wasActive = false;
-  vi.spyOn(store, "writeState").mockImplementation((...args) => {
+  vi.spyOn(store, "updateState").mockImplementation((...args) => {
     if (args[0].path.includes("pod-imports")) {
       wasActive = content.lifecycle.active("rollback");
       throw Error("import record failed after activation");
     }
-    return writeState(...args);
+    return Reflect.apply(updateState, undefined, args);
   });
   const archive = writeZip(new Map([["pod.json", Buffer.from('{"id":"rollback"}')]]));
   await expect(

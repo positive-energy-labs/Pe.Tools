@@ -2,7 +2,6 @@ import { stateSegments } from "@pe/host-contracts/service-identity";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { dirname } from "node:path";
 import { Effect, FileSystem, Schema, Semaphore } from "effect";
 import { HttpBody, HttpClient, UrlParams } from "effect/http";
 import {
@@ -13,18 +12,13 @@ import {
   type ApsTokenRequest,
   type ApsTokenResult,
 } from "@pe/host-contracts/operation-types";
-import { setAside, stateKind } from "@pe/host-contracts/kinds";
+import { read, stateKind } from "@pe/host-contracts/kinds";
 import { z } from "zod";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { runHostChild } from "@pe/host-internal/host-child";
 import { hostState } from "./host-ownership.ts";
 
 const APS_AUTH_BASE_URL = "https://developer.api.autodesk.com/authentication/v2";
-const tokensKind = stateKind({
-  place: () => "Autodesk sign-in",
-  schema: z.unknown(),
-  segments: () => stateSegments("apsTokens"),
-});
 const CALLBACK_PORT = 8080;
 const CALLBACK_URI = `http://localhost:${CALLBACK_PORT}/api/aps/callback/oauth`;
 const EXPIRATION_BUFFER_SECONDS = 60;
@@ -53,22 +47,42 @@ type ApsCredentials = {
 const persistedTokenRecordSchema = Schema.Struct({
   accessToken: Schema.String,
   expiresAtUtc: Schema.String,
-  refreshToken: Schema.optional(Schema.String),
+  refreshToken: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
 });
 
-type PersistedTokenRecord = Schema.Schema.Type<typeof persistedTokenRecordSchema> & {
-  readonly refreshToken: string;
-};
+type PersistedTokenRecord = Schema.Schema.Type<typeof persistedTokenRecordSchema>;
 
-const persistedTokenFileSchema = Schema.Struct({
-  entries: Schema.optional(
-    Schema.Array(
-      Schema.Struct({
-        key: Schema.optional(Schema.String),
-        protectedPayload: Schema.optional(Schema.String),
-      }),
-    ),
-  ),
+const tokenFileSchema = z.looseObject({
+  entries: z.array(z.looseObject({ key: z.string(), protectedPayload: z.unknown() })),
+});
+const tokensKind = stateKind({
+  place: () => "Autodesk sign-in",
+  schema: tokenFileSchema,
+  segments: () => stateSegments("apsTokens"),
+  onInvalid: "keep",
+});
+export const credentialsKind = stateKind({
+  place: () => "Autodesk client configuration",
+  schema: z.object({
+    apswebclientid1: z.string().trim().min(1),
+    apswebclientsecret1: z.string().trim().optional(),
+  }),
+  parse: (text) => {
+    const source: unknown = JSON.parse(text);
+    if (!source || typeof source !== "object" || Array.isArray(source)) return source;
+    const fields: Record<string, string | undefined> = {};
+    for (const [name, value] of Object.entries(source)) {
+      const key = name.toLowerCase();
+      if (key !== "apswebclientid1" && key !== "apswebclientsecret1") continue;
+      if (value == null) fields[key] = undefined;
+      else if (typeof value === "boolean" || typeof value === "number" || typeof value === "string")
+        fields[key] = String(value);
+      else throw Error("Autodesk client credentials must be scalar values");
+    }
+    return fields;
+  },
+  segments: () => stateSegments("apsCredentials"),
+  onInvalid: "keep",
 });
 
 type ApsTokenResponse = {
@@ -114,6 +128,7 @@ export const apsAuthStatus: (input: ApsTokenRequest) => ApsAuthEffect<ApsPersist
         const credentials = yield* readApsCredentials("aps.auth.status", false);
         const token = yield* loadPersistedToken(
           createApsTokenStoreKey(credentials.clientId, request),
+          "aps.auth.status",
         );
         return toPersistedTokenStatus(request, token);
       }),
@@ -148,7 +163,7 @@ export const apsAuthToken: (
       const request = normalizeApsTokenRequest(input);
       const credentials = yield* readApsCredentials("aps.auth.token", true);
       const tokenKey = createApsTokenStoreKey(credentials.clientId, request);
-      const current = yield* loadPersistedToken(tokenKey);
+      const current = yield* loadPersistedToken(tokenKey, "aps.auth.token", interactive);
       if (current && isTokenFresh(current)) return toTokenResult(request, current);
 
       if (request.flowKind === ApsAuthFlowKind.ThreeLeggedConfidential && current?.refreshToken) {
@@ -409,34 +424,25 @@ const readApsCredentials = Effect.fnUntraced(function* (
   operationKey: string,
   requireSecret: boolean,
 ) {
-  const settingsPath = apsCredentialsPath();
-  const fs = yield* FileSystem.FileSystem;
-  const contentResult = yield* Effect.result(fs.readFileString(settingsPath));
-  if (contentResult._tag === "Failure")
+  const file = credentialsKind.in(hostState());
+  const settingsPath = file.path;
+  const settings = read(file);
+  if (settings.kind === "unavailable")
+    return yield* Effect.fail(
+      new LocalOpError(
+        operationKey,
+        `Check the Autodesk client configuration at '${settingsPath}'.`,
+        409,
+      ),
+    );
+  if (settings.kind === "missing")
     return yield* Effect.fail(
       new LocalOpError(operationKey, `APS settings were not found at '${settingsPath}'.`),
     );
 
-  const settings = yield* Effect.try({
-    try: () => JSON.parse(contentResult.success) as Record<string, unknown>,
-    catch: (error) =>
-      new LocalOpError(
-        operationKey,
-        `Failed to read APS settings from '${settingsPath}': ${errorMessage(error)}`,
-      ),
-  });
-  const clientId =
-    typeof settings.ApsWebClientId1 === "string" && settings.ApsWebClientId1.trim()
-      ? settings.ApsWebClientId1.trim()
-      : null;
-  if (!clientId)
-    return yield* Effect.fail(
-      new LocalOpError(operationKey, `ApsWebClientId1 is not configured in '${settingsPath}'.`),
-    );
-  const clientSecret =
-    typeof settings.ApsWebClientSecret1 === "string" && settings.ApsWebClientSecret1.trim()
-      ? settings.ApsWebClientSecret1.trim()
-      : null;
+  const clientId = settings.value.apswebclientid1;
+  const secret = settings.value.apswebclientsecret1;
+  const clientSecret = typeof secret === "string" ? secret.trim() || null : null;
   if (requireSecret && !clientSecret)
     return yield* Effect.fail(
       new LocalOpError(
@@ -447,94 +453,90 @@ const readApsCredentials = Effect.fnUntraced(function* (
   return { clientId, clientSecret } satisfies ApsCredentials;
 });
 
-function apsCredentialsPath(): string {
-  return hostState().apsCredentials;
-}
+const readTokenFile = Effect.fnUntraced(function* (operation: string) {
+  const stored = read(tokensKind.in(hostState()));
+  if (stored.kind === "unavailable")
+    return yield* Effect.fail(
+      new LocalOpError(operation, "The saved Autodesk sign-ins need attention.", 409),
+    );
+  return stored.kind === "ok" ? stored.value : tokenFileSchema.parse({ entries: [] });
+});
 
-const loadPersistedToken = Effect.fnUntraced(function* (key: string) {
-  const map = yield* loadPersistedTokenMap();
-  return map.get(key) ?? null;
+const loadPersistedToken = Effect.fnUntraced(function* (
+  key: string,
+  operation: string,
+  allowSignIn = false,
+) {
+  const file = yield* readTokenFile(operation);
+  const entry = file.entries.find((entry) => entry.key === key);
+  if (!entry) return null;
+  if (typeof entry.protectedPayload === "string") {
+    const token = yield* unprotectUserSecret(entry.protectedPayload).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(persistedTokenRecordSchema))),
+      Effect.option,
+    );
+    if (token._tag === "Some") return token.value;
+  }
+  if (allowSignIn) return null;
+  return yield* Effect.fail(
+    new LocalOpError(operation, "This saved Autodesk sign-in needs attention. Sign in again.", 409),
+  );
 });
 
 const savePersistedToken = Effect.fnUntraced(function* (key: string, token: PersistedTokenRecord) {
-  const map = yield* loadPersistedTokenMap();
-  map.set(key, token);
-  yield* writePersistedTokenMap(map);
+  const protectedPayload = yield* protectUserSecret(JSON.stringify(token));
+  yield* changeSignIns("aps.auth.token", ["save", key, protectedPayload]);
 });
 
-const deletePersistedTokensByClientId = Effect.fnUntraced(function* (clientId: string) {
-  const map = yield* loadPersistedTokenMap();
-  for (const key of map.keys())
-    if (key.toLowerCase().startsWith(`${clientId.toLowerCase()}|`)) map.delete(key);
-  yield* writePersistedTokenMap(map);
-});
+const deletePersistedTokensByClientId = (clientId: string) =>
+  changeSignIns("aps.auth.logout", ["remove", clientId + "|", ""]);
 
-const loadPersistedTokenMap = Effect.fnUntraced(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const fileResult = yield* Effect.result(fs.readFileString(hostState().apsTokens));
-  if (fileResult._tag === "Failure" || !fileResult.success.trim())
-    return new Map<string, PersistedTokenRecord>();
-
-  const file = yield* Effect.try({
-    try: () => JSON.parse(fileResult.success) as unknown,
-    catch: (error) => new LocalOpError("aps.auth.token", errorMessage(error)),
-  }).pipe(
-    Effect.flatMap((parsed) => Schema.decodeUnknownEffect(persistedTokenFileSchema)(parsed)),
-    // `tokens.json` is `discard` (MAP decision log 92bdf2df): tokens that do not decode are
-    // deleted with one notice, and the person signs in to Autodesk again. Before this the read
-    // refused on every call until someone deleted the file by hand.
-    Effect.catch((error) =>
-      Effect.sync(() => {
-        setAside(tokensKind.in(hostState()), errorMessage(error));
-        return null;
-      }),
-    ),
-  );
-  const map = new Map<string, PersistedTokenRecord>();
-  for (const entry of file?.entries ?? []) {
-    if (!entry.key || !entry.protectedPayload) continue;
-    const record = yield* Effect.result(unprotectUserSecret(entry.protectedPayload));
-    if (record._tag !== "Success") continue;
-    const parsed = parsePersistedTokenRecord(record.success);
-    if (parsed) map.set(entry.key, parsed);
-  }
-  return map;
-});
-
-function parsePersistedTokenRecord(value: string): PersistedTokenRecord | null {
+/** Auth writes share exclusion with Revit. They cannot default a damaged credentials file. */
+const changeSignIns = (operation: string, change: readonly string[]) =>
+  runPowershell(
+    operation,
+    String.raw`$ErrorActionPreference = 'Stop'
+$path, $operation, $key, $payload = $inputArgs
+$mutex = New-Object System.Threading.Mutex($false, 'Global\Pe.Tools.AutodeskSignIns')
+try {
+  try { $locked = $mutex.WaitOne(5000) } catch [System.Threading.AbandonedMutexException] { $locked = $true }
+  if (!$locked) { throw 'Autodesk sign-ins are in use.' }
   try {
-    const parsed = Schema.decodeUnknownSync(persistedTokenRecordSchema)(JSON.parse(value));
-    return {
-      accessToken: parsed.accessToken,
-      expiresAtUtc: parsed.expiresAtUtc,
-      refreshToken: parsed.refreshToken ?? "",
-    };
-  } catch (error) {
-    console.warn("ts/apps/host/src/aps-auth.ts: fallback after failure", error);
-    return null;
-  }
-}
-
-const writePersistedTokenMap = Effect.fnUntraced(function* (
-  map: ReadonlyMap<string, PersistedTokenRecord>,
-) {
-  const entries = yield* Effect.all(
-    [...map.entries()]
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([key, record]) =>
-        protectUserSecret(JSON.stringify(record)).pipe(
-          Effect.map((protectedPayload) => ({ key, protectedPayload })),
+    $found = $true
+    try { $text = [IO.File]::ReadAllText($path) } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { $found = $false }
+    if ($found) {
+      $file = ConvertFrom-Json -InputObject $text
+      if ($null -eq $file -or $file -is [Array] -or $file.entries -isnot [Array]) { throw 'Autodesk sign-ins need attention.' }
+      foreach ($row in $file.entries) { if ($row.key -isnot [string]) { throw 'Autodesk sign-ins need attention.' } }
+    } else { $file = [PSCustomObject]@{ entries = @() } }
+    if ($operation -eq 'remove') {
+      $next = @($file.entries | Where-Object { !($_.key.StartsWith($key, [StringComparison]::OrdinalIgnoreCase)) })
+      if ($next.Count -eq $file.entries.Count) { 'ok'; return }
+      $file.entries = $next
+    } else {
+      $file.entries = @($file.entries | Where-Object { $_.key -cne $key }) + @(@{ key = $key; protectedPayload = $payload })
+    }
+    $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+    $temp = $path + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+      [IO.File]::WriteAllText($temp, (ConvertTo-Json -InputObject $file -Depth 64 -Compress))
+      if ($found) { [IO.File]::Replace($temp, $path, [NullString]::Value) } else { [IO.File]::Move($temp, $path) }
+    } finally { [IO.File]::Delete($temp) }
+    'ok'
+  } finally { $mutex.ReleaseMutex() }
+} finally { $mutex.Dispose() }`,
+    [tokensKind.in(hostState()).path, ...change],
+  ).pipe(
+    Effect.mapError(
+      () =>
+        new LocalOpError(
+          operation,
+          "Could not save the Autodesk sign-in. Check the saved sign-ins.",
+          409,
         ),
-      ),
+    ),
+    Effect.asVoid,
   );
-  const fs = yield* FileSystem.FileSystem;
-  yield* fs
-    .makeDirectory(dirname(hostState().apsTokens), { recursive: true })
-    .pipe(Effect.mapError((error) => new LocalOpError("aps.auth.token", error.message)));
-  yield* fs
-    .writeFileString(hostState().apsTokens, `${JSON.stringify({ entries }, null, 2)}\n`)
-    .pipe(Effect.mapError((error) => new LocalOpError("aps.auth.token", error.message)));
-});
 
 const protectUserSecret = Effect.fnUntraced(function* (plainText: string) {
   return yield* runPowershell(

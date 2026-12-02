@@ -5,7 +5,7 @@ import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
  * await, capture binds it to the actual durable taking, and replay selects by read set + input +
  * scope + start. Completion order, equal values and first/latest never supply identity.
  */
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -60,7 +60,7 @@ effectTest("recording export metadata comes from the registered product contract
   }),
 );
 
-effectTest("retired recording read sets are refused with a notice and unchanged bytes", () =>
+effectTest("explicit recording replay refuses retired read sets and preserves their bytes", () =>
   Effect.gen(function* () {
     const dir = yield* bundle;
     const writer = yield* openRecordingWriter(stateFixture(dir), identity, bounds);
@@ -76,7 +76,6 @@ effectTest("retired recording read sets are refused with a notice and unchanged 
     const reader = yield* openRecordingReader(dir, identity, bounds);
     const refusal = yield* Effect.flip(reader.readSets.get(id));
     expect(refusal.message).toContain("retired");
-    expect(refusal.message).toContain("bytes were not changed");
     expect(yield* Effect.promise(() => readFile(path, "utf8"))).toBe(bytes);
   }),
 );
@@ -203,6 +202,28 @@ effectTest("live context loss truncates capture and keeps the live answer unchan
   }),
 );
 
+effectTest("an explicit stop replaces a rejected truncation marker and survives reopen", () =>
+  Effect.gen(function* () {
+    const dir = yield* bundle;
+    const path = join(dir, "truncation.json");
+    yield* Effect.promise(() => writeFile(path, "{}"));
+    const store = stateFixture(dir);
+    const writer = yield* openRecordingWriter(store, identity, bounds);
+    const second = yield* openRecordingWriter(store, identity, bounds);
+    expect(writer.capture.truncated()).toBeNull();
+    expect(yield* Effect.promise(() => readFile(path, "utf8"))).toBe("{}");
+    yield* writer.capture.stop(1, "unsupported", { site: "occurrence", op: "files.firm" });
+    const marker = writer.capture.truncated();
+    expect(marker).toMatchObject({ at: 1, reason: "unsupported", op: "files.firm" });
+    yield* second.capture.stop(2, "unsupported", { site: "occurrence", op: "files.firm" });
+    expect(second.capture.truncated()).toEqual(marker);
+    expect(JSON.parse(yield* Effect.promise(() => readFile(path, "utf8")))).toEqual(marker);
+    const reopened = yield* openRecordingWriter(store, identity, bounds);
+    expect(reopened.capture.begin()).toBeNull();
+    expect((yield* openRecordingReader(dir, identity, bounds)).truncation).toEqual(marker);
+  }),
+);
+
 const child = (key: string): ConsumerRecipe => ({ key, input: {}, scope: "{}" });
 const ok = <A>(result: Result.Result<A, unknown>) => {
   if (Result.isFailure(result)) throw result.failure;
@@ -290,21 +311,28 @@ const record = (
 });
 
 effectTest(
-  "an interrupted read-set save preserves committed ids and still consumes its byte budget",
+  "crash-left metadata temps preserve committed ids and are cleaned on writer reopen",
   () =>
     Effect.gen(function* () {
       const dir = yield* bundle;
       const writer = yield* openRecordingWriter(stateFixture(dir), identity, bounds);
       const committed = record({ id: randomUUID(), recipe });
       yield* writer.readSets.keep(committed);
-      const pending = join(dir, "read-sets", `${randomUUID()}.json.tmp`);
-      yield* Effect.promise(() => writeFile(pending, "unfinished{"));
+      const pending = join(dir, "read-sets", `${randomUUID()}.json.${randomUUID()}.tmp`);
+      const pointTemp = join(dir, "points", `${randomUUID()}.json.${randomUUID()}.tmp`);
+      yield* Effect.promise(async () => {
+        await mkdir(join(dir, "points"), { recursive: true });
+        await writeFile(pending, "unfinished{");
+        await writeFile(pointTemp, "unfinished{");
+      });
       const reader = yield* openRecordingReader(dir, identity, bounds);
       expect(reader.readSets.ids()).toEqual([committed.id]);
       const reopened = yield* openRecordingWriter(stateFixture(dir), identity, bounds);
       expect(reopened.readSets.ids()).toEqual([committed.id]);
-      yield* Effect.promise(() => writeFile(pending, "x".repeat(bounds.maxBytes)));
-      expect(yield* problem(openRecordingReader(dir, identity, bounds))).toBe("recording.full");
+      expect(yield* Effect.promise(() => readdir(join(dir, "read-sets")))).toEqual([
+        committed.id + ".json",
+      ]);
+      expect(yield* Effect.promise(() => readdir(join(dir, "points")))).toEqual([]);
     }),
 );
 
@@ -445,5 +473,40 @@ effectTest(
       const again = yield* off.open(recipe, null);
       ok(again.child(child("ducts.retained")));
       expect(failed(again.child(child("ducts.retained")))).toBe("ok");
+    }),
+);
+
+effectTest(
+  "first append reclaims an oversized all-invalid log and two writers share the one-row quota",
+  () =>
+    Effect.gen(function* () {
+      const dir = yield* bundle;
+      const storage = stateFixture(dir);
+      const quota = { maxBytes: 4096, maxTakings: 1 };
+      yield* openRecordingWriter(storage, identity, quota);
+      const path = join(dir, "takings.jsonl");
+      const old = "x".repeat(8192);
+      const temp = join(dir, "observations", `${"a".repeat(64)}.json.${randomUUID()}.tmp`);
+      yield* Effect.promise(async () => {
+        await writeFile(path, old);
+        await writeFile(temp, "{torn");
+      });
+      const first = yield* openRecordingWriter(storage, identity, quota);
+      const second = yield* openRecordingWriter(storage, identity, quota);
+      expect(yield* Effect.promise(() => readFile(path, "utf8"))).toBe(old);
+      expect(yield* Effect.promise(() => readdir(join(dir, "observations")))).toEqual([]);
+      const input = { input: FIRM, scope: recipe.scope, outputVersion: "fixture/1" };
+      const save = (writer: typeof first) =>
+        Effect.result(writer.append(input, { kind: "observed", value: { fixture: true } }));
+      const results = yield* Effect.all([save(first), save(second)], { concurrency: 2 });
+      expect(results.filter((result) => result._tag === "Success")).toHaveLength(1);
+      expect(results.find((result) => result._tag === "Failure")).toMatchObject({
+        failure: { problem: "recording.full" },
+      });
+      const reopened = yield* openRecordingWriter(storage, identity, quota);
+      expect(reopened.takingCursor()).toBe(1);
+      expect((yield* Effect.promise(() => readFile(path, "utf8"))).trim().split("\n")).toHaveLength(
+        1,
+      );
     }),
 );

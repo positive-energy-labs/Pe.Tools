@@ -23,7 +23,7 @@ export interface RouteStateSpec<TSchema extends z.ZodType> {
   schema: TSchema;
   /**
    * Current decoded Work schema stamp, independent of the transport envelope version. There is no
-   * migration: stored Work at another stamp is set aside with its bytes kept and one notice.
+   * migration. A different stamp resets the saved Work.
    */
   schemaVersion?: number;
   editable?: readonly import("./command.ts").WorkPath[];

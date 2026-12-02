@@ -75,6 +75,7 @@ export interface EngineOptions {
   readonly workspaceRoot: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly defaultChoice?: LaneChoice;
+  readonly readDefault?: () => import("@pe/host-contracts/kinds").StateRead<LaneChoice>;
   readonly saveDefault?: (choice: LaneChoice) => Effect.Effect<void, unknown>;
   readonly lanes: AppliedLanes;
   readonly gatewayReading?: (address: string) => GatewayReading | undefined;
@@ -987,8 +988,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const first =
       lanes.find(({ state, via }) => state.is === "ready" && via.kind === "gateway") ??
       lanes.find(({ state }) => state.is === "ready");
+    const stored = options.readDefault?.();
+    if (stored?.kind === "unavailable") return { lanes };
+    const configured = stored?.kind === "ok" ? stored.value : defaultChoice;
     const choice =
-      (defaultChoice && resolveLaneChoice(lanes, defaultChoice)?.choice) ??
+      (configured && resolveLaneChoice(lanes, configured)?.choice) ??
       (first?.state.is === "ready"
         ? { lane: first.id, model: first.state.models[0].model }
         : undefined);
