@@ -358,9 +358,6 @@
    * Page), so a change is only ever a new answer: the Page's own event stream carries it as `catalog`.
    */
   const catalogListeners = new Set();
-  // The exact opening of the load's document, read once per catalog answer: a catalog change (a document reopened
-  // is one) reads it again. Null on a Page opened on no document, or while its document is not open.
-  let opening;
   const summary = () =>
     whenDiscovered(() =>
       client.response("page.call", doorInput({ key: "revit.context.summary", request: {} })),
@@ -376,21 +373,9 @@
         }
       : null;
   };
-  const currentOpening = () =>
-    (opening ??=
-      target === null
-        ? Promise.resolve(null)
-        : summary().then(
-            (r) => (r.ok ? openingOf(r) : null),
-            (error) => {
-              opening = undefined;
-              throw error;
-            },
-          ));
   // Each change starts a new catalog answer: rows read before it no longer stand in for a read (see `answeredFor`).
   const catalogChanged = () => {
     answeredFor = new WeakMap();
-    opening = undefined;
     for (const change of catalogListeners) change();
   };
   /** Calls `listener()` each time this Page's catalog changes; answers an unsubscribe function. */
@@ -409,8 +394,9 @@
       client.response("page.find", { ...pageInput(), query }),
     );
     const answer = await json(response);
-    // The find door names the opening it answered for; only a Page whose document is not open asks Revit.
-    const opened = openingOf(response) ?? (await currentOpening());
+    // The find door names the opening it answered for. Unnamed (no open document, or it changed during the read),
+    // the rows hold no opening: asking Revit afterwards could stamp an older answer with a later opening.
+    const opened = openingOf(response);
     for (const row of answer.capabilities) answers.set(row, opened);
     return answer;
   };
@@ -1168,7 +1154,8 @@
           if (this.#blocked(opening) || pendingPresses.has(opening.id)) return undefined;
           const clicked = {
             id: opening.id,
-            input: this.input,
+            // By value: a press held for a re-read runs the input that was clicked, not a later edit of it.
+            input: this.input === undefined ? undefined : JSON.parse(JSON.stringify(this.input)),
             inputText: this.getAttribute("input"),
             mode: this.getAttribute("mode"),
           };

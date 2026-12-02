@@ -103,6 +103,8 @@ test("an admitted Page whose changed Pod fails mid-read keeps its last good admi
         kept.members.find((member) => member.path === "pages/hello/index.html")!.bytes,
       ).toString(),
     ).toBe("<title>old</title>");
+    // The kept Pod serves the Page it admitted, not whatever its folder holds now.
+    expect(await (await request()).text()).toContain("<title>old</title>");
     opened.mockRestore();
     expect(await (await request()).text()).toContain("edited behind the census");
     await fs.rm(join(pods, "probe", "pod.json"));

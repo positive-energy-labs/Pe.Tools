@@ -197,6 +197,42 @@ test("a warm ribbon refresh serves its sample, reports failure and recovers thro
   }
 });
 
+// Review 706593a1 #4: a read that lands after an edit made while it was out did not see that edit.
+test("an edit made while the command list is being read gets its own read", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("fetch", async () => Response.json({ operations: [], bridgeSessionId: "a" }));
+  const slow = Promise.withResolvers<ListData>();
+  const read = vi
+    .fn<(_: string) => Promise<ListData>>()
+    .mockResolvedValueOnce(list(wall))
+    .mockReturnValueOnce(slow.promise)
+    .mockResolvedValue(list({ ...wall, canPost: false }));
+  const catalog = owner(read);
+  const selected = scope("a");
+  const release = catalog.observe(vi.fn(), selected);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    await catalog.search(selected, "revit");
+    void catalog.changed({ kind: "edits", sessionId: "a" });
+    await vi.advanceTimersByTimeAsync(1_500);
+    await catalog.search(selected, "revit");
+    expect(read).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(100);
+    void catalog.changed({ kind: "edits", sessionId: "a" }); // while the second read is out
+    slow.resolve(list(wall));
+    await vi.advanceTimersByTimeAsync(1_500);
+    await catalog.search(selected, "revit");
+    expect(read).toHaveBeenCalledTimes(3);
+    expect((await catalog.search(selected, "revit")).capabilities[0]?.availability?.state).not.toBe(
+      "available",
+    );
+  } finally {
+    release();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
 test("model edits keep the ribbon rows on screen and cost one read at the next poll", async () => {
   vi.useFakeTimers();
   vi.stubGlobal("fetch", async () => Response.json({ operations: [], bridgeSessionId: "a" }));

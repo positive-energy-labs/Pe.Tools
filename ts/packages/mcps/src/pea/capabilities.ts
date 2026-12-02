@@ -156,6 +156,8 @@ type Source<T> = {
   settled: number;
   sample?: Sample<T>;
   flight?: Promise<void>;
+  /** Model edits no landed read has seen: the first of the burst and the latest. */
+  edited?: { first: number; last: number };
 };
 
 type Parts = {
@@ -339,12 +341,20 @@ export function createCapabilityCatalogSource(options: {
     return (part.flight ??= Promise.resolve().then(async () => {
       for (;;) {
         const revision = part.wanted;
+        const started = Date.now();
         const value = await read(entry.scope);
         if (revision !== part.wanted) continue;
         const previous = part.sample;
         const unchanged = previous && isDeepStrictEqual(previous.value, value);
         const before = !unchanged || pending(part) ? observedRows(entry) : undefined;
         part.sample = { value: unchanged ? previous.value : value, at: Date.now() };
+        // This read saw the edits made before it started; one made while it was out is still owed.
+        const { edited } = part;
+        if (edited)
+          part.edited =
+            edited.last < started
+              ? undefined
+              : { ...edited, first: Math.max(edited.first, started) };
         part.settled = revision;
         publish(entry, before);
         // Retire in the same continuation as the last revision check. A synchronous
@@ -376,7 +386,10 @@ export function createCapabilityCatalogSource(options: {
     if (!options.revitCommands || !hasCatalogTarget(entry.scope)) return;
     const part = entry.parts.revit;
     if (revalidate) await refresh(entry, part, reads.revit);
-    else if (due(part, REVIT_REFRESH_MS)) {
+    else if (
+      due(part, REVIT_REFRESH_MS) ||
+      (part.edited && Date.now() - part.edited.first >= REVIT_EDIT_SETTLE_MS)
+    ) {
       const task = refresh(entry, part, reads.revit);
       if (!part.sample && waitForFirst) await task;
     }
@@ -578,9 +591,8 @@ export function createCapabilityCatalogSource(options: {
             // A model edit makes the list due REVIT_EDIT_SETTLE_MS after the first edit of a burst, not
             // now: a burst costs one read on Revit's UI thread. Another opening withdraws the old rows first.
             if (event.kind === "edits") {
-              const settled = Date.now() - REVIT_REFRESH_MS + REVIT_EDIT_SETTLE_MS;
-              if (revit.sample && revit.sample.at > settled)
-                revit.sample = { ...revit.sample, at: settled };
+              const now = Date.now();
+              revit.edited = { first: revit.edited?.first ?? now, last: now };
             } else
               tasks.push(
                 invalidateSource(
