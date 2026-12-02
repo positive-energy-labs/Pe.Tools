@@ -1,7 +1,7 @@
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { createHash } from "node:crypto";
-import { access, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -151,6 +151,10 @@ it("downloads the same host-persisted artifact and rejects destination path inje
     }),
   );
   expect(rejected.status).toBe(400);
+  // A GET (a link, an image, a prefetch) is never an export and writes nothing.
+  const fetched = await handle(new Request("http://host/pages/page/export"));
+  expect(fetched.headers.get("x-pe-export-sha256")).toBeNull();
+  expect(await readdir(join(state, "Pages", "page", "exports"))).toEqual([`${hash}.html`]);
 });
 
 it("a `.state` junction planted in a Page's folder is never followed: the export lands in machine state", async () => {

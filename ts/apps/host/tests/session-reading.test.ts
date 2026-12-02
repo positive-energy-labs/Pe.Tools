@@ -16,6 +16,7 @@ test("the transcript sends ordered updates and opens long chats within the frame
   const snapshot: SessionView = {
     ref: session,
     title: "Transcript",
+    environment: "fixture-env",
     lineage: { root: session },
     model: {
       lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" },

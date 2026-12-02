@@ -10,7 +10,12 @@
  * "copied", "show all" unlatches the gate). The one plugin splits a turn's linked element ids out
  * of text (never code or links) so each renders as a Subject token.
  */
-import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
+import ReactMarkdown, {
+  defaultUrlTransform,
+  type Components,
+  type ExtraProps,
+  type UrlTransform,
+} from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { createContext, isValidElement, memo, useContext, useMemo, type ReactNode } from "react";
 
@@ -18,8 +23,7 @@ import { Code } from "@pe/kit/lang/code";
 import { proseIds } from "@pe/kit/lang/subject-text";
 import { cn } from "@pe/kit/lib/utils";
 import { subjectParts, TurnSubjectText, type TurnSubjects } from "./turn-names";
-import { useShellNavigation } from "#/shell/kernel-root";
-import { pageLink } from "./page-link";
+import { ProseImage, ProseLink } from "./prose-links";
 
 const PROSE_CLASS = [
   "prose min-w-0 max-w-none text-ink [overflow-wrap:anywhere]",
@@ -77,6 +81,7 @@ function FencedBlock({ node, children }: { children?: ReactNode } & ExtraProps) 
 
 const MARKDOWN_COMPONENTS: Components = {
   a: ProseLink,
+  img: ProseImage,
   pre: FencedBlock,
   // A table is the one block that can be wider than the lane. It gets its own scroll box so it
   // scrolls inside the message instead of widening the chat column.
@@ -88,34 +93,11 @@ const MARKDOWN_COMPONENTS: Components = {
   ),
 };
 
-function ProseLink({ node: _node, href, ...props }: React.ComponentProps<"a"> & ExtraProps) {
-  const shell = useShellNavigation();
-  const page = href && typeof window !== "undefined" ? pageLink(href, window.location.href) : null;
-  return (
-    <a
-      {...props}
-      href={page?.href ?? href}
-      onClick={(event) => {
-        props.onClick?.(event);
-        if (
-          !page ||
-          !shell ||
-          event.defaultPrevented ||
-          event.button !== 0 ||
-          event.metaKey ||
-          event.ctrlKey ||
-          event.shiftKey ||
-          event.altKey ||
-          props.download !== undefined ||
-          (props.target && props.target !== "_self")
-        )
-          return;
-        event.preventDefault();
-        void shell.open("page", page.page, page.carry);
-      }}
-    />
-  );
-}
+// A link's href and an image's src reach the classifier as written (the default transform blanks
+// `t3-thread:` and drive paths, leaving a live anchor with no destination, and lets any remote
+// image load); `link-target.ts` is the filter for both. Any other URL attribute keeps the default.
+const keepLinks: UrlTransform = (url, key) =>
+  key === "href" || key === "src" ? url : defaultUrlTransform(url);
 
 // GFM, or pea's tables arrive as a paragraph of pipes. It also buys strikethrough, task lists,
 // and bare autolinks.
@@ -193,6 +175,7 @@ export const Markdown = memo(function Markdown({
             remarkPlugins={REMARK_PLUGINS}
             rehypePlugins={rehype}
             components={linked ? SUBJECT_COMPONENTS : MARKDOWN_COMPONENTS}
+            urlTransform={keepLinks}
           >
             {text}
           </ReactMarkdown>

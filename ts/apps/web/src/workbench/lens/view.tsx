@@ -3,6 +3,7 @@ import { ArrowDown } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
 import { annotation } from "#/components/anatomy";
 import { Moments } from "../moments";
+import { ProseSurfaceOf } from "../prose-links";
 import { EmptyState, emptyMark } from "@pe/kit/lang/empty";
 import { toTurns } from "./moments";
 import { TurnPeek } from "./peek";
@@ -47,6 +48,9 @@ export function Lens({
     return [...earlier, ...messages];
   }, [messages, older, session]);
   const remaining = older?.olderItems ?? session?.olderItems ?? 0;
+  // The transcript is a chat surface: its thread links resolve in this chat's engine environment.
+  const environment = session?.environment ?? null;
+  const surface = useMemo(() => ({ kind: "chat" as const, environment }), [environment]);
   const loadOlder = async () => {
     if (!session || loading) return;
     const anchor = older ? history?.anchor : session.items[0]?.ref;
@@ -121,12 +125,14 @@ export function Lens({
               </EmptyState>
             </div>
           ) : null}
-          <Moments
-            messages={displayed}
-            register={registerMoment}
-            harness={session ? (sessionLaneEngine(session.model.lane) ?? "") : ""}
-            thread={session?.ref}
-          />
+          <ProseSurfaceOf value={surface}>
+            <Moments
+              messages={displayed}
+              register={registerMoment}
+              harness={session ? (sessionLaneEngine(session.model.lane) ?? "") : ""}
+              thread={session?.ref}
+            />
+          </ProseSurfaceOf>
           {said}
         </div>
       </div>

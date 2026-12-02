@@ -6,7 +6,12 @@
 import { useEffect, useState } from "react";
 import { Check, Copy, FileText, Image as ImageIcon, Images } from "lucide-react";
 import { mentionToken, toolTitle, type Mention } from "@pe/agent-contracts";
-import { formatBytes, type ChatMessage } from "#/workbench/transcript";
+import {
+  formatBytes,
+  toolImageSrc,
+  type ChatMessage,
+  type ToolImage,
+} from "#/workbench/transcript";
 import { Button } from "@pe/kit/lang/button";
 import { ListPopup } from "@pe/kit/lang/list-popup";
 import { Thumb } from "@pe/kit/lang/thumb";
@@ -22,7 +27,7 @@ export type ThreadAsset = {
   turn: number;
   name: string;
 } & (
-  | { kind: "capture" | "image"; src: string }
+  | { kind: "capture"; image: ToolImage }
   | { kind: "file"; mimeType: string; size: number; data?: string }
   | { kind: "model"; mention: Mention }
 );
@@ -40,19 +45,17 @@ export function threadAssets(messages: ChatMessage[]): ThreadAsset[] {
       .filter((mention) => MODEL_KINDS.has(mention.kind))
       .map((mention): ThreadAsset => ({ ...at, kind: "model", name: mention.title, mention }));
     const parts = message.parts.flatMap((part): ThreadAsset[] => {
-      if (part.type === "image")
-        return [{ ...at, kind: "image", name: part.name ?? "image", src: part.image }];
       if (part.type === "file") return [{ ...at, kind: "file", ...part }];
       if (part.type !== "tool-call") return [];
       const { call } = part;
       const name = call.target
         ? (call.target.split(/[\\/]/).at(-1) ?? call.target)
         : toolTitle(call.title);
-      return call.images.map((src, index) => ({
+      return call.images.map((image, index) => ({
         ...at,
         kind: "capture" as const,
         name: call.images.length > 1 ? `${name} ${index + 1}` : name,
-        src,
+        image,
       }));
     });
     return [...mentions, ...parts];
@@ -71,7 +74,7 @@ export function referModel(draft: ChatDraft, mention: Mention): ChatDraft {
 
 const FILTERS = [
   { word: "captures", test: (asset: ThreadAsset) => asset.kind === "capture" },
-  { word: "files", test: (asset: ThreadAsset) => asset.kind === "image" || asset.kind === "file" },
+  { word: "files", test: (asset: ThreadAsset) => asset.kind === "file" },
   { word: "model", test: (asset: ThreadAsset) => asset.kind === "model" },
 ] as const;
 
@@ -106,7 +109,7 @@ function Glyph({ asset }: { asset: ThreadAsset }) {
 }
 
 const srcOf = (asset: ThreadAsset) =>
-  asset.kind === "capture" || asset.kind === "image" ? asset.src : undefined;
+  asset.kind === "capture" ? toolImageSrc(asset.image) : undefined;
 
 const detailOf = (asset: ThreadAsset) =>
   [
