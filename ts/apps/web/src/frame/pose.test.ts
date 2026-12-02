@@ -51,19 +51,18 @@ test("malformed stored data yields an empty pose and keeps what still parses", (
   expect(pose().current.solution.pose).toEqual({ sizes: {}, folded: [] });
 });
 
-test("unavailable storage never blocks a pose: it reads empty and holds changes in memory", () => {
+test("unavailable storage never blocks a pose: it reads empty, holds changes in memory and never writes blind", () => {
+  const setItem = vi.fn();
   vi.stubGlobal("localStorage", {
     getItem: () => {
       throw Error("denied");
     },
-    setItem: () => {
-      throw Error("denied");
-    },
+    setItem,
   });
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const held = pose();
   expect(held.current.solution.pose).toEqual({ sizes: {}, folded: [] });
   act(() => held.current.dispatch({ kind: "fold", leaf: "tools" }));
   expect(held.current.solution.pose.folded).toEqual(["tools"]);
-  expect(warn).toHaveBeenCalled();
+  // Saved poses it could not read are never overwritten (a3c08c48: saved state is untouched until read).
+  expect(setItem).not.toHaveBeenCalled();
 });
