@@ -98,7 +98,7 @@ type ApsTokenResponse = {
 };
 
 type AuthorizationCallback = {
-  readonly code: Secret | null;
+  readonly code: string | null;
   readonly state: string | null;
   readonly error: string | null;
   readonly errorDescription: string | null;
@@ -316,13 +316,14 @@ const acquireInteractiveToken = Effect.fnUntraced(function* (
     return yield* Effect.fail(
       new LocalOpError("aps.auth.login", "APS authorization callback state did not match."),
     );
-  if (!callback.code)
+  const code = readCredential(() => callback.code || undefined);
+  if (!code)
     return yield* Effect.fail(
       new LocalOpError("aps.auth.login", "APS authorization callback did not include a code."),
     );
 
   const response = yield* requestToken("aps.auth.login", credentials, {
-    code: reveal(callback.code),
+    code: reveal(code),
     grant_type: "authorization_code",
     redirect_uri: CALLBACK_URI,
   });
@@ -655,7 +656,7 @@ function createCallbackListener(): {
         return;
       }
       const result: AuthorizationCallback = {
-        code: readCredential(() => parsed.searchParams.get("code")),
+        code: parsed.searchParams.get("code"),
         state: parsed.searchParams.get("state"),
         error: parsed.searchParams.get("error"),
         errorDescription: parsed.searchParams.get("error_description"),

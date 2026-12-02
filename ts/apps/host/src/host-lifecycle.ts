@@ -1,12 +1,11 @@
 import { reveal } from "@pe/host-contracts/credential-read";
 import { requireHostMount } from "./command-registry.ts";
-import { execFile } from "node:child_process";
+import { execHostFile } from "@pe/host-internal/host-child";
 import { existsSync, readFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
-import { promisify } from "node:util";
 import { Context, Deferred, Effect, Layer, Schedule } from "effect";
 import { HttpRouter, HttpServer, HttpServerResponse as Response } from "effect/http";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
@@ -73,13 +72,13 @@ function tcpListenerPids(stdout: string, port: number): number[] {
 async function readPortOccupants(appBase: string, port: number): Promise<PortOccupant[]> {
   // Get-NetTCPConnection requires CIM, which is unavailable even to SYSTEM in Windows Sandbox.
   // netstat reads the native TCP table; Get-Process/SDK discovery retain independent PID/path/start proof.
-  const tcp = await promisify(execFile)("netstat", ["-ano", "-p", "tcp"], {
+  const tcp = await execHostFile("netstat", ["-ano", "-p", "tcp"], {
     windowsHide: true,
     timeout: 5_000,
   });
   const pids = tcpListenerPids(tcp.stdout, port);
   if (pids.length === 0) return [];
-  const { stdout } = await promisify(execFile)(
+  const { stdout } = await execHostFile(
     "powershell",
     [
       "-NoProfile",
@@ -514,7 +513,7 @@ export async function openWindow(port: number): Promise<void> {
           "Pe.Host.Tray.exe",
         );
   if (!existsSync(executable)) throw Error("Native PWA launcher is not built for this runtime.");
-  await promisify(execFile)(
+  await execHostFile(
     executable,
     [...trayOwnerArguments(hostOwnership), "--launch-window", destination.href],
     {

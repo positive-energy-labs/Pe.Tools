@@ -21,7 +21,7 @@ import {
   laneRoute,
   randomPersonalRevision,
   type LaneRoute,
-  type PersonalRevision,
+  PersonalRevision,
 } from "./lanes.ts";
 import { attachRunBinding } from "./run-binding.ts";
 import { nativeClaudeBin, withClaudeSetup } from "./claude-setup.ts";
@@ -40,6 +40,8 @@ import {
   registerDiagnosticSecrets,
 } from "@pe/agent-contracts/diagnostic-redaction";
 import { openKeyFingerprint } from "./inference-secrets.ts";
+import { publishDiagnosticHomes } from "./diagnostics-homes.ts";
+import { sidecarEngineHomes } from "./sidecar.ts";
 
 const providerSettings = Schema.Struct({
   providerInstances: Schema.Record(Schema.String, Schema.JsonObject),
@@ -79,12 +81,12 @@ const personalLanesKind = stateKind({
     codex: z
       .string()
       .uuid()
-      .transform((value) => value as PersonalRevision)
+      .transform((value) => PersonalRevision.make(value))
       .optional(),
     claude: z
       .string()
       .uuid()
-      .transform((value) => value as PersonalRevision)
+      .transform((value) => PersonalRevision.make(value))
       .optional(),
   }),
   place: () => "Personal inference key references",
@@ -191,6 +193,8 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     if (usesSeed(identity) && !isKeyedSetup(identity.id)) diagnosticSecrets.add(identity.id);
   const codexHome = join(machine.state, "t3-provider-homes", "codex");
   const claudeHome = join(machine.state, "t3-provider-homes", "claude");
+  const isolatedHomes = sidecarEngineHomes(baseDir);
+  publishDiagnosticHomes(codexHome, claudeHome, isolatedHomes);
   const peReleases = join(machine.state, "provider-tools", "codex", "releases");
   const resolveBinary = resolveCodexBinary(
     join(baseDir, "tools", "codex"),
@@ -352,9 +356,14 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     engine.browserPolicyLocks,
   );
   const readSettings = () =>
-    engine.settings
-      .getSettings()
-      .pipe(Effect.flatMap(Schema.decodeUnknownEffect(providerSettings)));
+    engine.settings.getSettings().pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(providerSettings)),
+      Effect.tap((settings) =>
+        Effect.sync(() =>
+          publishDiagnosticHomes(codexHome, claudeHome, isolatedHomes, settings.providerInstances),
+        ),
+      ),
+    );
   const writeInstance = (instanceId: string, instance: Schema.JsonObject & { driver: string }) =>
     engine.settings.updateSettings({
       patch: {},

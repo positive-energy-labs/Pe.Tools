@@ -10,7 +10,7 @@ import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { linkedCatalog } from "@pe/mcps/product-catalog";
 import { createFixtureHost } from "../../../packages/host-contracts/src/fixture-host.ts";
 import { RevitBridge } from "@pe/host-internal/bridge";
-import { RevitBridgeLive } from "../src/bridge.ts";
+import { RevitBridgeFixture as RevitBridgeLive } from "./bridge-layer.fixture.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { connectTestBridge, resolvedFixtureDocument } from "./bridge-fixture.ts";
 import { settle, callRouteOver } from "./effect-test.ts";

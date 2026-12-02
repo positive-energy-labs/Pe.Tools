@@ -22,7 +22,7 @@ import { NodeServices } from "@effect/platform-node";
 import { RunRegistry } from "../src/run-registry.ts";
 import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
 import { laneRoute, randomPersonalRevision, type AppliedLanes } from "../src/engine/lanes.ts";
-import type { SecretDigest } from "../src/engine/inference-secrets.ts";
+import { inferenceDerivations } from "../src/engine/inference-secrets.ts";
 import type { ModelSelection, Projection, Providers } from "../src/engine/wire.ts";
 import { captureLogs, effectTest } from "./effect-test.ts";
 import { fixtureGatewayLane } from "./fixtures/t3-engine/provider.ts";
@@ -257,6 +257,7 @@ const engineFixture = (
         origin: "http://127.0.0.1",
         bearer: readCredential(() => "fixture-sidecar-access"),
         pid: undefined,
+        environment: "fixture-env",
       },
     );
     return { engine, dispatch, get, launch, projection, thread };
@@ -611,7 +612,11 @@ effectTest(
       const firm = laneRoute(
         "codex",
         { gateway: "", credential: "firm-key" },
-        "a".repeat(64) as SecretDigest,
+        inferenceDerivations(Buffer.alloc(32)).firmSetup(
+          "codex",
+          "/fixture",
+          readCredential(() => "fixture-firm-api-key"),
+        ),
       );
       const { engine, dispatch } = yield* engineFixture(undefined, original, undefined, [
         firm,

@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
-import { Effect, Option, Schema } from "effect";
+import { Brand, Effect, Option, Schema } from "effect";
 import type { Lane, LaneIdentity, LaneNeed, SendDelivery } from "@pe/agent-contracts/pea-session";
 import type { AgentSettingsAct, ProviderInstallation } from "@pe/agent-contracts/agent-settings";
 import {
@@ -18,10 +18,11 @@ import {
 
 const urlDetails = /\bhttps?:\/\/[^\s"'<>]+/gi;
 
-declare const fingerprint: unique symbol;
-type KeyFingerprint = string & { readonly [fingerprint]: true };
-declare const auditedModel: unique symbol;
-export type AuditedModel = (string & { readonly [auditedModel]: true }) | "other";
+type KeyFingerprint = string & Brand.Brand<"KeyFingerprint">;
+const keyFingerprint = Brand.nominal<KeyFingerprint>();
+type CatalogModel = string & Brand.Brand<"AuditedModel">;
+const catalogModel = Brand.nominal<CatalogModel>();
+export type AuditedModel = CatalogModel | "other";
 export type DiagnosticReason =
   | LaneNeed
   | "active-work"
@@ -136,7 +137,7 @@ type DiagnosticEvent =
   | "setup-operation"
   | "sidecar";
 export const safeKeyFingerprint = (value: string | undefined): KeyFingerprint | "unknown" =>
-  value && /^[0-9a-f]{16}$/i.test(value) ? (value.toLowerCase() as KeyFingerprint) : "unknown";
+  value && /^[0-9a-f]{16}$/i.test(value) ? keyFingerprint(value.toLowerCase()) : "unknown";
 
 export const unknownEvidence = { source: "unknown" } as const;
 export type SavedSetupEvidence =
@@ -222,10 +223,10 @@ const typedEventFields = new Set([
   "fingerprint",
 ]);
 
-declare const projectedDiagnostic: unique symbol;
-export type ProjectedDiagnostic<Kind extends "event" | "frame"> = string & {
-  readonly [projectedDiagnostic]: Kind;
-};
+export type ProjectedDiagnostic<Kind extends "event" | "frame"> = string &
+  Brand.Brand<`ProjectedDiagnostic:${Kind}`>;
+const projectedEvent = Brand.nominal<ProjectedDiagnostic<"event">>();
+const projectedFrame = Brand.nominal<ProjectedDiagnostic<"frame">>();
 type SendSink = (line: ProjectedDiagnostic<"event">) => void;
 export type FrameSink = (line: ProjectedDiagnostic<"frame">) => void;
 let sendSink: SendSink | undefined;
@@ -249,7 +250,7 @@ export const catalogModelForAudit = (
   !/^(?:https?|wss?|ftp|file|data|mailto|ssh):/i.test(requested) &&
   models.some(({ model }) => model === requested) &&
   passesCredentialScreen(requested, secrets)
-    ? (requested as AuditedModel)
+    ? catalogModel(requested)
     : "other";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -266,11 +267,11 @@ const idShapes: Readonly<Partial<Record<string, RegExp>>> = Object.assign(Object
   gatewayRef: /^[a-f0-9]{16}$/,
 });
 
-declare const validatedId: unique symbol;
-type ValidatedId = string & { readonly [validatedId]: true };
+type ValidatedId = string & Brand.Brand<"DiagnosticId">;
+const diagnosticId = Brand.nominal<ValidatedId>();
 const validateId = (shape: RegExp, value: unknown, secrets: readonly string[]) =>
   typeof value === "string" && shape.test(value) && !secrets.includes(value)
-    ? (value as ValidatedId)
+    ? diagnosticId(value)
     : undefined;
 
 export const versionEvidence = (version: string | null | undefined) =>
@@ -295,10 +296,9 @@ export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => []
 
   // The only constructor for written diagnostic lines. Frames have no trusted fields. Host
   // records declare their fields and still pass text and identifiers through the sink checks.
-  function project<Kind extends "event" | "frame">(
-    kind: Kind,
-    input: Kind extends "event" ? DiagnosticRecord : typeof Schema.Json.Type,
-  ): ProjectedDiagnostic<Kind> {
+  function project(kind: "event", input: DiagnosticRecord): ProjectedDiagnostic<"event">;
+  function project(kind: "frame", input: typeof Schema.Json.Type): ProjectedDiagnostic<"frame">;
+  function project(kind: "event" | "frame", input: DiagnosticRecord | typeof Schema.Json.Type) {
     const secrets = knownSecrets();
     const visit = (value: unknown): unknown => {
       if (typeof value === "string") {
@@ -333,7 +333,8 @@ export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => []
         }),
       );
     };
-    return `${kind === "event" ? "Pea " : ""}${JSON.stringify(visit(input))}` as ProjectedDiagnostic<Kind>;
+    const json = JSON.stringify(visit(input));
+    return kind === "event" ? projectedEvent(`Pea ${json}`) : projectedFrame(json);
   }
 
   const recordFrame = (write: FrameSink, raw: string) => {

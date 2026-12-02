@@ -87,6 +87,7 @@ const run = { thread: ref, turn: "turn-1" };
 const chatOn = (started: SessionLane, extra: Partial<SessionView> = {}): SessionView => ({
   ref,
   title: "Duct sizing on Level 3",
+  environment: "fixture-env",
   lineage: { root: ref },
   model: { model: model.model, lane: started },
   runs: [],

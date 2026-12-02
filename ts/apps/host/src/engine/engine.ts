@@ -11,7 +11,6 @@ import {
   Exit,
   Fiber,
   FiberSet,
-  Option,
   Result,
   Schedule,
   Schema,
@@ -379,7 +378,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   }: Parameters<AgentHandle["organize"]>[0]) {
     if (act.kind === "resumeQueue") {
       const state = yield* view(session);
-      if (!state.snapshot().resumeQueue) return refuse("stale", "The queue is no longer paused.");
+      if (!state.snapshot(sidecar.environment).resumeQueue)
+        return refuse("stale", "The queue is no longer paused.");
       const entry = byInstance(state.modelSelection.instanceId);
       if (!entry)
         return refuse(
@@ -797,7 +797,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         : historicalLane(id);
   };
   const snapshotOf = (view: ThreadView, title?: string) =>
-    view.snapshot(title, sessionLane(view.modelSelection.instanceId));
+    view.snapshot(sidecar.environment, title, sessionLane(view.modelSelection.instanceId));
   // A refusal's words, never a lane's: the web names the chat's setup from its own table.
   const retired = (id: string) =>
     identities.get(id)?.pays === "firm-key" || identities.get(id)?.via.kind === "gateway"

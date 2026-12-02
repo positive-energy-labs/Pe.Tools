@@ -13,11 +13,11 @@ const doc = {
   takenAt: "2026-10-13T00:00:00Z",
 } as unknown as Mention;
 const skill = { ...doc, key: "skill:x", kind: "skill", title: "x" } as unknown as Mention;
-const call = (images: string[], target?: string): ToolCall => ({
+const call = (shas: string[], target?: string): ToolCall => ({
   id: "c",
   title: "capture_view",
   args: {},
-  images,
+  images: shas.map((sha256) => ({ kind: "capture", sha256 })),
   target,
   status: "completed",
 });
@@ -41,17 +41,13 @@ test("the strip reads a thread in order: model mentions, attachments, then captu
       id: "u2",
       role: "user",
       running: false,
-      parts: [
-        { type: "image", image: "data:x", name: "clip.png" },
-        { type: "file", name: "spec.pdf", mimeType: "application/pdf", size: 9 },
-      ],
+      parts: [{ type: "file", name: "spec.pdf", mimeType: "application/pdf", size: 9 }],
     },
   ];
   expect(threadAssets(messages).map((a) => [a.kind, a.name, a.turn, a.messageId])).toEqual([
     ["model", "Model A", 1, "u1"],
     ["capture", "L2 1", 1, "a1"],
     ["capture", "L2 2", 1, "a1"],
-    ["image", "clip.png", 2, "u2"],
     ["file", "spec.pdf", 2, "u2"],
   ]);
 });

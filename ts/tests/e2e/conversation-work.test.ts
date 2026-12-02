@@ -1438,9 +1438,8 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         const frame = new URL(rawFrame ?? "", base);
         expect(frame.searchParams.get("peRuntimeService")).toBeTruthy();
         frame.searchParams.delete("peRuntimeService");
-        expect(frame.pathname + frame.search + frame.hash).toEqual(
-          slug === "chadds-duct-detail" ? `${framePath}?scope=all#airflow` : framePath,
-        );
+        // A model-written Page link carries the Page only: its `?scope=all#airflow` stays behind.
+        expect(frame.pathname + frame.search + frame.hash).toEqual(framePath);
         expect(await p.evaluate(() => performance.timeOrigin)).toBe(origin);
         expect(await composerIdentity()).toBe(pageComposer);
         expect(await draft()).toBe(pageDraft);
@@ -1815,6 +1814,312 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
 });
 
 test("picker keeps the saved default and locks the started chat's lane", pickerJourney);
+
+/**
+ * Every link in a Pea message resolves before it draws (field 0.7.36): a delegated child opens
+ * through the chat navigator, a Page as a Page Place, an external site away from the app, and a
+ * scratch file or malformed target stays copyable text that cannot take the window anywhere.
+ */
+async function linkJourney() {
+  const {
+    CONVERSATION_WORK_ARTIFACT_DIR: dir,
+    WEB_BASE_URL: base,
+    CDP_PORT,
+    CDP_TARGET,
+  } = process.env;
+  if (!dir || !base || !CDP_PORT || !CDP_TARGET)
+    throw Error("PRECONDITION: use the owned conversation-work launcher");
+  const seed = JSON.parse(await readFile(join(dir, "seed.json"), "utf8"));
+  const p = await connect(Number(CDP_PORT), CDP_TARGET);
+  const transcript = "[data-chat-transcript]";
+  const message = 'textarea[aria-label="Message"],input[aria-label="Message"]';
+  const composerVisible = () =>
+    p.read<boolean>(`[...document.querySelectorAll(${JSON.stringify(message)})].some(${visible})`);
+  const reveal = async () => {
+    await p.until(
+      async () =>
+        (await composerVisible()) ||
+        (await p.has(/^Expand chat$/i)) ||
+        (await p.has(/^Expand pea$/i)),
+      "the browser finishes loading the Pea controls",
+      60_000,
+    );
+    if (!(await composerVisible()) && (await p.has(/^Expand pea$/i)))
+      await p.click(/^Expand pea$/i);
+    // A folded Chat keeps its composer laid out off to the side, so unfold by the rail itself.
+    const folded = 'button[data-expands="chat"][aria-expanded="false"]';
+    if (await p.count(folded)) await p.clickAt(folded);
+    await p.until(async () => !(await p.count(folded)), "the Chat pane unfolds");
+  };
+  const thread = async () => new URL(await p.url()).searchParams.get("thread");
+  const here = async () => {
+    const at = new URL(await p.url());
+    return `${at.pathname}${at.search}${at.hash}`;
+  };
+  // What the anchor shows now: an in-place chat link follows the window, so read it at the click.
+  const hrefOf = (text: string) =>
+    p.evaluate(
+      ([root, want]) =>
+        [...document.querySelectorAll(`${root} a`)]
+          .find((a) => a.textContent?.trim() === want)
+          ?.getAttribute("href") ?? null,
+      [transcript, text] as const,
+    );
+  // A link opens exactly the address it shows: the click's first history push is the anchor's href,
+  // byte for byte. The shell may then rewrite the entry for a tab already open (a reused tab's
+  // `place`); the recorder keeps every push and replace, so the order is evidence, not inference.
+  type Entry = { kind: "push" | "replace"; url: string };
+  const followed: { text: string; shown: string; entries: Entry[]; reached: string }[] = [];
+  const entries = () => p.evaluate(() => (window as { __peHistory?: Entry[] }).__peHistory ?? []);
+  const follow = async (text: string, what: string) => {
+    const shown = (await hrefOf(text))!;
+    expect(shown, text).toBeTruthy();
+    await p.evaluate(() => ((window as { __peHistory?: Entry[] }).__peHistory = []).length === 0);
+    await p.click(new RegExp(`^${text}$`), transcript);
+    const pushed = await p.until(
+      async () => (await entries()).find((entry) => entry.kind === "push"),
+      `${what} pushes an address`,
+    );
+    // Settled: the window shows the last entry the history recorded.
+    await p.until(async () => (await here()) === (await entries()).at(-1)?.url, `${what} settles`);
+    const record = { text, shown, entries: await entries(), reached: await here() };
+    followed.push(record);
+    expect(pushed.url, `${what}: ${JSON.stringify(record)}`).toBe(shown);
+  };
+  const back = async () => {
+    const history = await p.send("Page.getNavigationHistory");
+    await p.send("Page.navigateToHistoryEntry", {
+      entryId: history.entries[history.currentIndex - 1].id,
+    });
+  };
+  const documents: string[] = [];
+  const images: string[] = [];
+  const unsubscribe = p.onEvent((event) => {
+    if (event.method === "Network.requestWillBeSent" && event.params?.type === "Document")
+      documents.push(event.params.request.url);
+    if (event.method === "Network.requestWillBeSent" && event.params?.type === "Image")
+      images.push(event.params.request.url);
+  });
+  // The anchors and copyable texts the parent's message drew, as the eye and a click see them.
+  const drawn = () =>
+    p.evaluate((root) => {
+      const box = document.querySelector(root);
+      return {
+        anchors: [...(box?.querySelectorAll("a") ?? [])].map((a) => ({
+          text: a.textContent?.trim(),
+          href: a.getAttribute("href"),
+          target: a.getAttribute("target"),
+          rel: a.getAttribute("rel"),
+        })),
+        copyable: [...(box?.querySelectorAll('code[role="button"]') ?? [])].map((c) =>
+          c.textContent?.trim(),
+        ),
+        // Text drawn from a link target but offered no copy action.
+        plain: [...(box?.querySelectorAll('li code:not([role="button"])') ?? [])].map((c) =>
+          c.textContent?.trim(),
+        ),
+        images: [...(box?.querySelectorAll("img") ?? [])].map((img) => img.getAttribute("src")),
+      };
+    }, transcript);
+  // Inline text can wrap around a line break, so activate it as the Page journey does: focus, Enter.
+  const clickCopyable = async (text: string) => {
+    await p.until(
+      () =>
+        p.evaluate(
+          ([root, want]) => {
+            const found = [
+              ...document.querySelectorAll<HTMLElement>(`${root} code[role="button"]`),
+            ].find((c) => c.getClientRects().length && c.textContent?.trim() === want);
+            found?.focus();
+            return found !== undefined && document.activeElement === found;
+          },
+          [transcript, text] as const,
+        ),
+      `focus the copyable text "${text}"`,
+    );
+    await p.press("Enter");
+  };
+  const file =
+    "C:/Users/fixture/AppData/Local/Positive Energy/Pe.Tools/scratch/tool-output/pe_read-fixture.json";
+  // Installed before any app script, so the router's history writes go through it.
+  await p.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(() => {
+      const record = (kind, original) => function (state, title, url) {
+        if (url !== undefined && url !== null) {
+          const at = new URL(String(url), location.href);
+          (window.__peHistory ??= []).push({ kind, url: at.pathname + at.search + at.hash });
+        }
+        return original.apply(this, arguments);
+      };
+      history.pushState = record("push", history.pushState);
+      history.replaceState = record("replace", history.replaceState);
+    })();`,
+  });
+  try {
+    await p.open(new URL(seed.workUrl, base).href);
+    await reveal();
+    await p.clickAt(message);
+    await p.type("link-kinds");
+    await p.click(/^send$/i);
+    await p.until(
+      async () => (await p.textOf(transcript)).includes("Child audit"),
+      "the parent's message draws its links",
+      60_000,
+    );
+    const parent = await thread();
+    expect(parent).toBeTruthy();
+    const parentUrl = await p.url();
+    const links = await drawn();
+    await writeFile(join(dir, "links-drawn.json"), JSON.stringify(links, null, 2));
+    await p.dump(dir, "links-parent-wide");
+    // The field fault, kept as evidence if it returns: a file path drawn as a link is followed.
+    if (links.anchors.some((a) => a.text === "pe_read-fixture.json")) {
+      await p.click(/^pe_read-fixture\.json$/, transcript);
+      await wait(2_000);
+      await p.dump(dir, "links-file-anchor-followed");
+      throw Error(`A file path drew as a link; following it went to ${await p.url()}`);
+    }
+    // A chat link opens in place: this address with only its chat swapped.
+    const child = new URL(links.anchors.find((a) => a.text === "Child audit")!.href!, base);
+    const childRef = child.searchParams.get("thread")!;
+    expect(childRef).not.toBe(parent);
+    const inPlace = new URL(parentUrl);
+    inPlace.searchParams.set("thread", childRef);
+    expect(child.pathname).toBe(inPlace.pathname);
+    expect([...child.searchParams.keys()].sort()).toEqual(
+      [...inPlace.searchParams.keys()].filter((key) => key !== "turn" && key !== "prompt").sort(),
+    );
+    const external = { target: "_blank", rel: "noopener noreferrer" };
+    expect(links.anchors).toContainEqual({
+      text: "External reference",
+      href: "https://example.invalid/reference",
+      ...external,
+    });
+    // A remote image is its link, labelled by its alt text, and never fetched.
+    expect(links.anchors).toContainEqual({
+      text: "Remote chart",
+      href: "https://example.invalid/pixel.png",
+      ...external,
+    });
+    expect(links.images).toEqual([]);
+    // A tool link carries its path and the chat being read: no draft prompt, document or fragment.
+    const tool = links.anchors.find((a) => a.text === "Duct systems");
+    expect(tool).toMatchObject({ target: null, rel: null });
+    const toolHref = new URL(tool!.href!, base);
+    expect(toolHref.pathname).toBe("/duct-systems");
+    expect(toolHref.searchParams.get("thread")).toBe(parent);
+    for (const key of ["prompt", "target"]) expect(toolHref.searchParams.has(key)).toBe(false);
+    expect(toolHref.hash).toBe("");
+    for (const text of ["pe_read-fixture.json", "Malformed thread", "Elsewhere", "report"])
+      expect(links.anchors.map((a) => a.text)).not.toContain(text);
+    // A chat link naming another engine environment is text, not this host's same-id chat.
+    const elsewhere = `t3-thread://v2/other-env/${childRef}`;
+    expect(links.copyable).toEqual([file, "t3-thread://v2/env-only", elsewhere]);
+    // A path hiding a right-to-left override shows as written, with no copy action.
+    expect(links.plain).toContain("/C:/scratch/report%E2%80%AEnosj.exe");
+    await p.send("Browser.grantPermissions", {
+      origin: new URL(base).origin,
+      permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"],
+    });
+
+    for (const width of [1366, 388]) {
+      if (width !== 1366) {
+        await p.send("Emulation.setDeviceMetricsOverride", {
+          width,
+          height: 900,
+          mobile: false,
+          deviceScaleFactor: 1,
+        });
+        await p.until(() => p.read<boolean>(`innerWidth === ${width}`), `${width}px viewport`);
+        // A narrow window opens on the chat when only one pane fits, as a person reopening it sees.
+        await p.open(parentUrl);
+        await reveal();
+        await p.until(
+          async () => (await p.textOf(transcript)).includes("Child audit"),
+          "the narrow parent draws its links",
+          30_000,
+        );
+      }
+      const origin = await p.evaluate(() => performance.timeOrigin);
+      // A file path and a malformed target are text: activating them copies, the window stays.
+      const before = await p.url();
+      for (const text of [file, "t3-thread://v2/env-only"]) {
+        await clickCopyable(text);
+        await p.until(
+          async () => (await p.evaluate(() => navigator.clipboard.readText())) === text,
+          `the clipboard holds "${text}"`,
+        );
+        expect(await p.url()).toBe(before);
+      }
+      // A tool link opens the tool on its path alone, keeping the chat; Back returns.
+      await follow("Duct systems", "the tool link");
+      await back();
+      await p.until(async () => (await p.url()) === before, "Back returns from the tool");
+      await reveal();
+      // The child opens through the chat navigator, in this window, and Back returns to the parent.
+      await follow("Child audit", "the chat link");
+      expect(await thread()).toBe(childRef);
+      await p.until(
+        async () => (await p.textOf(transcript)).includes("Say PEA_FIXTURE"),
+        "the child's transcript draws",
+        30_000,
+      );
+      await p.dump(dir, `links-child-${width}`);
+      await back();
+      await p.until(async () => (await thread()) === parent, "Back returns to the parent");
+      await p.until(
+        async () => (await p.textOf(transcript)).includes("Child audit"),
+        "the parent's transcript draws again",
+      );
+      // A Page link opens its Page Place; Back returns to the parent chat on its route.
+      await follow("Readiness Page", "the Page link");
+      await p.until(
+        () =>
+          p.evaluate(() =>
+            Boolean(
+              document.querySelector('iframe[title="Page chadds-duct-readiness"]')?.getClientRects()
+                .length,
+            ),
+          ),
+        "the Page frame is visible",
+        30_000,
+      );
+      expect(new URL(await p.url()).pathname).toBe("/page");
+      expect(await thread()).toBe(parent);
+      await p.dump(dir, `links-page-${width}`);
+      await back();
+      await p.until(async () => (await p.url()) === before, "Back returns from the Page");
+      await reveal();
+      // An external site opens in its own tab; this window keeps the app.
+      const targets = async () =>
+        ((await p.send("Target.getTargets")).targetInfos as { targetId: string; url: string }[])
+          .filter((t) => t.url.startsWith("https://example.invalid/"))
+          .map((t) => t.targetId);
+      await p.click(/^External reference$/, transcript);
+      const opened = await p.until(
+        async () => (await targets()).at(0),
+        "the external link opens a tab of its own",
+      );
+      await p.send("Target.closeTarget", { targetId: opened });
+      expect(await p.url()).toBe(before);
+      // No click above reloaded the app.
+      expect(await p.evaluate(() => performance.timeOrigin)).toBe(origin);
+    }
+    await writeFile(join(dir, "links-followed.json"), JSON.stringify(followed, null, 2));
+    expect(documents.filter((url) => new URL(url).pathname.startsWith("/C:"))).toEqual([]);
+    expect(images.filter((url) => url.includes("example.invalid"))).toEqual([]);
+    await p.send("Emulation.clearDeviceMetricsOverride");
+  } catch (error) {
+    await p.dump(dir, "links-failure").catch(() => {});
+    await writeFile(join(dir, "links-documents.json"), JSON.stringify(documents, null, 2));
+    throw error;
+  } finally {
+    unsubscribe();
+    await p.close();
+  }
+}
+
+test("every link in a Pea message resolves before it draws", linkJourney);
 
 test("Pea admits a local chat turn to its browser tools", async () => {
   const dir = process.env.CONVERSATION_WORK_ARTIFACT_DIR!;

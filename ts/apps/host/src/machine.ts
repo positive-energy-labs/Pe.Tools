@@ -1,5 +1,5 @@
 import { cliFence } from "./sdk-document-identity.ts";
-import { execFile } from "node:child_process";
+import { execHostFile } from "@pe/host-internal/host-child";
 import { readdir } from "node:fs/promises";
 import { join, win32 } from "node:path";
 import { Cause, Clock, Context, Deferred, Effect, Layer, Queue, Schedule, Schema } from "effect";
@@ -49,7 +49,7 @@ import {
 } from "@pe/host-contracts/pe-revit-contract";
 import { discoverService, readServiceFile } from "@pe/host-contracts/pe-service";
 import { runPeRevitCli } from "./session-route.ts";
-import { hostOwnership } from "./host-ownership.ts";
+import { hostOwnership, hostRevitState } from "./host-ownership.ts";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { unreadLeg, type UpdateReader } from "./update-reader.ts";
 import type { ActionJournal } from "./action-journal.ts";
@@ -1254,6 +1254,7 @@ export function machineSources(
     attachments: () => bridgeAttachments(bridge),
     // Doctor can report unrelated wiring refusals while still identifying installed years.
     years: Effect.fn("machine.years")(function* () {
+      if (hostRevitState.kind === "isolated") return [];
       // Doctor names skipped checks in `partial`, but its tool probes have their own timeouts.
       // A 5 s budget avoids starting optional work; the 15 s Machine leg still owns cancellation.
       const { result } = yield* sdk<DoctorResult>(doctorArgv({ timeoutSeconds: 5 }), [0, 1, 3]);
@@ -1364,13 +1365,10 @@ async function readAutostart(executablePath: string): Promise<MachineHost["autos
   const name = productIdentity.productName.replaceAll("'", "''");
   const script = `$ErrorActionPreference='Stop'; $r=Get-Item 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -ErrorAction SilentlyContinue; $a=Get-Item 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run' -ErrorAction SilentlyContinue; $command=if($r){$r.GetValue('${name}')}else{$null}; $approved=if($a){$a.GetValue('${name}')}else{$null}; [pscustomobject]@{command=$command;approved=$approved} | ConvertTo-Json -Compress`;
   try {
-    const stdout = await new Promise<string>((resolve, reject) =>
-      execFile(
-        "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-Command", script],
-        { windowsHide: true, timeout: 3_000 },
-        (error, stdout) => (error ? reject(error) : resolve(stdout)),
-      ),
+    const { stdout } = await execHostFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      { windowsHide: true, timeout: 3_000 },
     );
     const entry = z
       .object({ command: z.string().nullable(), approved: z.array(z.number()).nullable() })

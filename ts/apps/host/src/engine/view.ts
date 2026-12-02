@@ -491,7 +491,7 @@ export class ThreadView {
     return this.thread.modelSelection;
   }
 
-  snapshot(parentTitle?: string, lane?: SessionLane): SessionView {
+  snapshot(environment: string | null, parentTitle?: string, lane?: SessionLane): SessionView {
     const { id: ref, title, lineage, modelSelection, forkedFrom } = this.thread;
     const runs = [...this.runs.values()].sort((left, right) => left.ordinal - right.ordinal);
     const items = [...this.items.values()]
@@ -512,6 +512,7 @@ export class ThreadView {
     return {
       ref,
       title,
+      environment,
       lineage: {
         root: lineage.rootThreadId,
         ...(lineage.parentThreadId

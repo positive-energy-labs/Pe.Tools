@@ -323,15 +323,17 @@ test("reading a service file masks its shutdown credential in an unlabeled diagn
       path,
       JSON.stringify({
         schemaVersion: 3,
+        instanceId: "fixture-service",
+        processStartUtc: "2026-12-01T00:00:00Z",
         pid: 123,
         port: 9876,
         token,
       }),
     );
     const file = await readServiceFile(dir, "fixture");
-    expect(file).not.toBeNull();
+    if (!file) throw new Error("The fixture service file did not decode.");
     expect(redactDiagnosticLines(`Service error ${token}`)).toBe("Service error [redacted]");
-    expect(reveal(file!.token)).toBe(token);
+    expect(reveal(file.token)).toBe(token);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

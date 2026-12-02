@@ -119,12 +119,13 @@ ${instrumented}`,
             });
             if (!prompt)
               return new ThreadView(launched.projection).snapshot(
+                sidecar.environment,
                 undefined,
                 retired ? undefined : { kind: "live", ...fixtureLanes[0].lane },
               );
             return yield* rpc["orchestration.getThreadProjection"]({ threadId: id }).pipe(
               Effect.map((projection) =>
-                new ThreadView(projection).snapshot(undefined, {
+                new ThreadView(projection).snapshot(sidecar.environment, undefined, {
                   kind: "live",
                   ...fixtureLanes[0].lane,
                 }),

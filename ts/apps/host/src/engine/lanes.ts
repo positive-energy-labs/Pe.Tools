@@ -1,3 +1,4 @@
+import { Schema } from "effect";
 import { createHash, randomUUID } from "node:crypto";
 import {
   LaneId,
@@ -34,9 +35,12 @@ export type LaneRoute = {
 };
 export type AppliedLanes = readonly LaneRoute[];
 export const isKeyedSetup = (id: string) => /^pea-k[a-f0-9]{59}$/.test(id);
-declare const personalRevision: unique symbol;
-export type PersonalRevision = string & { readonly [personalRevision]: true };
-export const randomPersonalRevision = () => randomUUID() as PersonalRevision;
+export const PersonalRevision = Schema.String.check(Schema.isUUID()).pipe(
+  Schema.brand("PersonalRevision"),
+);
+export type PersonalRevision = typeof PersonalRevision.Type;
+const isPersonalRevision = Schema.is(PersonalRevision);
+export const randomPersonalRevision = () => PersonalRevision.make(randomUUID());
 
 // The old hash is retained only for direct public slots and validated random personal UUIDs.
 const directInstanceId = (
@@ -103,15 +107,11 @@ function makeLaneRoute(
     "gateway-key": "Gateway key",
     "firm-key": "Firm key",
   }[pays];
+  const personal = isPersonalRevision(keyRevision);
   const id =
-    keyRevision && (gateway || pays === "firm-key")
-      ? keyedInstanceId(keyRevision as SecretDigest)
-      : directInstanceId(
-          engine,
-          pays,
-          pays === "personal-key" ? (keyRevision as PersonalRevision) : undefined,
-          !!gateway,
-        );
+    keyRevision && !personal && (gateway || pays === "firm-key")
+      ? keyedInstanceId(keyRevision)
+      : directInstanceId(engine, pays, personal ? keyRevision : undefined, !!gateway);
   return {
     instanceId: id,
     setupInstanceId: directInstanceId(engine, "subscription"),

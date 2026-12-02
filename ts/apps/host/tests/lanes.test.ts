@@ -20,7 +20,7 @@ import { fixtureGatewayLane, fixtureLanes } from "./fixtures/t3-engine/provider.
 import { Effect, FileSystem, Logger } from "effect";
 import { NodeServices } from "@effect/platform-node";
 import { stateTree } from "@pe/host-contracts/service-identity";
-import { openKeyFingerprint, type SecretDigest } from "../src/engine/inference-secrets.ts";
+import { inferenceDerivations, openKeyFingerprint } from "../src/engine/inference-secrets.ts";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { effectTest } from "./effect-test.ts";
@@ -33,7 +33,11 @@ const personal = laneRoute(
 );
 
 const firmRoute = { gateway: "", credential: "firm-key" } as const;
-const fixtureFirmRevision = "a".repeat(64) as SecretDigest;
+const fixtureFirmRevision = inferenceDerivations(Buffer.alloc(32)).firmSetup(
+  "codex",
+  "/fixture",
+  readCredential(() => "fixture-firm-api-key"),
+);
 
 effectTest("firm setup IDs defeat the old path and key guess without the seed", () =>
   Effect.gen(function* () {

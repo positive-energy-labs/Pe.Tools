@@ -1,9 +1,6 @@
-import { execFile } from "node:child_process";
+import { execHostFile } from "@pe/host-internal/host-child";
 import { BlockList, isIP } from "node:net";
 import { networkInterfaces } from "node:os";
-import { promisify } from "node:util";
-
-const exec = promisify(execFile);
 export function parseWindowsRoutes(output: string, family: 4 | 6) {
   const lines = output.trim().split(/\r?\n/);
   // Netsh's headings and route labels are localized. The metric, CIDR and interface index are numeric.
@@ -35,7 +32,7 @@ async function readWindowsRoutes() {
   return (
     await Promise.all(
       ([4, 6] as const).map(async (family) => {
-        const { stdout } = await exec(
+        const { stdout } = await execHostFile(
           "netsh.exe",
           ["interface", `ipv${family}`, "show", "route", "store=active"],
           { timeout: 5000, windowsHide: true, maxBuffer: 1024 * 1024 },

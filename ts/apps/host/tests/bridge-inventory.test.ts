@@ -1,7 +1,7 @@
 import { settle } from "./effect-test.ts";
 import { Effect, Fiber, Queue } from "effect";
 import { expect, test } from "vite-plus/test";
-import { RevitBridgeLive } from "../src/bridge.ts";
+import { RevitBridgeFixture as RevitBridgeLive } from "./bridge-layer.fixture.ts";
 import { listBridgeSessions } from "../src/local-ops.ts";
 import { connectTestBridge } from "./bridge-fixture.ts";
 

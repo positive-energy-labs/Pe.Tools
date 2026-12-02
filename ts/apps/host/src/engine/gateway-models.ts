@@ -146,10 +146,13 @@ export const makeGatewayModelReader = Effect.fn("GatewayModels.makeReader")(func
     lookup: (_gateway: string): Effect.Effect<GatewayReading | undefined> =>
       Effect.succeed(undefined),
   });
+  const decodeKey = Schema.decodeUnknownSync(
+    Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)])),
+  );
   const cache = yield* Cache.makeWith(
     (key: string) => {
-      const [gateway, reference] = JSON.parse(key) as [string, string | undefined];
-      return readGatewayModels(gateway, reference).pipe(
+      const [gateway, reference] = decodeKey(key);
+      return readGatewayModels(gateway, reference ?? undefined).pipe(
         Effect.tap((reading) => (reading ? Cache.set(lastGood, gateway, reading) : Effect.void)),
       );
     },

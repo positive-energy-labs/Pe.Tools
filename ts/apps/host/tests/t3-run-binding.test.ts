@@ -239,6 +239,7 @@ effectTest("Codex's exact T3 run and delegated root reach the receipt through ho
       const session = Schema.decodeUnknownSync(SessionView)({
         ref: root.thread,
         title: "Fixture",
+        environment: "fixture-env",
         lineage: { root: root.thread },
         model: {
           lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" },

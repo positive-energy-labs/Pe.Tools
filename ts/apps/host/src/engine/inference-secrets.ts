@@ -1,9 +1,9 @@
 import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { createHmac, randomBytes } from "node:crypto";
-import { dirname, join } from "node:path";
-import { Effect, FileSystem, Option, Schema } from "effect";
+import { join } from "node:path";
+import { Brand, Effect, FileSystem, Option, Schema } from "effect";
 import { z } from "zod";
-import { stateKind, updateState, type StateRoot } from "@pe/host-contracts/kinds";
+import { createState, stateKind, updateState, type StateRoot } from "@pe/host-contracts/kinds";
 import { runHostChild } from "@pe/host-internal/host-child";
 
 const secretFile = stateKind({
@@ -52,8 +52,8 @@ const transform = Effect.fn("InferenceSecrets.transform")(function* (
   return operation === "unprotect" ? Buffer.from(output, "base64").toString("utf8") : output;
 });
 
-declare const secretDigest: unique symbol;
-export type SecretDigest = string & { readonly [secretDigest]: true };
+export type SecretDigest = string & Brand.Brand<"SecretDigest">;
+const secretDigest = Brand.nominal<SecretDigest>();
 
 function derive(
   seed: Buffer,
@@ -64,9 +64,9 @@ function derive(
     domain === "seed"
       ? "Pea inference fingerprint seed"
       : domain === "fingerprint"
-        ? material[0]!
+        ? (material[0] ?? "")
         : JSON.stringify(["Pea inference", domain, ...material]);
-  return createHmac("sha256", seed).update(message, "utf8").digest("hex") as SecretDigest;
+  return secretDigest(createHmac("sha256", seed).update(message, "utf8").digest("hex"));
 }
 
 export const inferenceDerivations = (seed: Buffer) => ({
@@ -102,21 +102,10 @@ export const openKeyFingerprint = Effect.fn("InferenceSecrets.open")(function* (
     const envelope = yield* transform("protect", JSON.stringify(state));
     const encoded = JSON.stringify(envelope);
     if (bytes === undefined) {
-      // Publish complete bytes with an exclusive hard link. A concurrent reader can never
-      // mistake a partially written first seed for a malformed one.
-      const won = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const parent = dirname(file.path);
-          yield* fs.makeDirectory(parent, { recursive: true });
-          const staging = yield* fs.makeTempDirectoryScoped({ directory: parent });
-          const pending = join(staging, "seed");
-          yield* fs.writeFileString(pending, encoded, { mode: 0o600 });
-          return yield* fs.link(pending, file.path).pipe(
-            Effect.as(true),
-            Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.succeed(false)),
-          );
-        }),
-      );
+      const won = yield* Effect.try({
+        try: () => createState(file, envelope),
+        catch: () => new InferenceSecretFailure({ operation: "write" }),
+      });
       bytes = won ? encoded : yield* readBytes;
       if (!won) {
         state = yield* decode(bytes);

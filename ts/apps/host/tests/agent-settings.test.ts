@@ -282,7 +282,7 @@ effectTest(
     const wire = { providerInstances: { [codexLane]: { driver: "codex", enabled: true } } };
     const updateSettings = vi.fn<T3SettingsClient["updateSettings"]>(() => Effect.succeed(wire));
     const forgetSend = vi.fn<(lane: typeof codexLane) => void>();
-    const setKey = vi.fn(() => Effect.void);
+    const setKey = vi.fn((_entry: unknown, _key?: Secret) => Effect.void);
     const refresh = vi.fn(() => Effect.void);
     const port = {
       ...baseRuntime,
@@ -332,7 +332,9 @@ effectTest(
       value: "personal-fixture",
       secret: false,
     });
-    expect(setKey).toHaveBeenCalledWith(fixtureLanes[0], "personal-fixture");
+    const [entry, key] = setKey.mock.calls[0] ?? [];
+    expect(entry).toEqual(fixtureLanes[0]);
+    expect(key && reveal(key)).toBe("personal-fixture");
     expect(updateSettings).not.toHaveBeenCalled();
     expect(forgetSend.mock.calls).toEqual([[codexLane]]);
     yield* door.act({ kind: "check-again", instanceId: claudeLane });
@@ -523,3 +525,4 @@ test("the settings HTTP door projects gateway origins and maps invalid input and
     await app.dispose();
   }
 });
+import { reveal, type Secret } from "@pe/host-contracts/credential-read";

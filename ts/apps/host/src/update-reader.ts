@@ -33,6 +33,7 @@ import {
   StateRejected,
   updateFence,
 } from "@pe/host-contracts/kinds";
+import { readUpdateTimings } from "./update-timings.ts";
 
 const PREPARATION_MS = 15 * 60_000;
 export const LATE_HANDOFF_WARNING_MS = 5_000;
@@ -259,6 +260,7 @@ export function createUpdateReader(options: {
   readonly boundPort?: () => number | null;
   /** The installed product manifest; the SDK resolves the install root from it (`update.not-installed` otherwise). */
   readonly manifest?: string;
+  readonly serviceFile?: string;
   /** Present means automatic updates are off; absent (the default) means on. */
   readonly automaticOffPath?: string;
   /** The spine's intake for update facts; absent in tests that do not observe them. */
@@ -795,6 +797,7 @@ export function createUpdateReader(options: {
     },
     announce: (fact: UpdateFact) => options.fact?.(fact),
     current,
+    timings: () => readUpdateTimings(current().receipt, options.serviceFile),
     observe(accept: (update: MachineUpdate) => void) {
       listeners.add(accept);
       return () => void listeners.delete(accept);

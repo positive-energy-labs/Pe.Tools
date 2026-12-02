@@ -13,6 +13,7 @@ import {
   closeSync,
   fstatSync,
   fsyncSync,
+  linkSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -87,7 +88,7 @@ const readOrNull = (path: string): Buffer | null => {
  * Machine state, no compare: a temp file in the same directory, then a rename over the target. A
  * reader sees the old bytes or the new ones, never a torn file. Creates the parent directory.
  */
-function writeAtomic(path: string, bytes: Uint8Array | string): void {
+function writeAtomic(path: string, bytes: Uint8Array | string, exclusive = false): void {
   ensureParent(path);
   // A random name keeps two writers from tearing one temp file; a failed write removes its own.
   const temporary = temporaryPath(path);
@@ -105,7 +106,9 @@ function writeAtomic(path: string, bytes: Uint8Array | string): void {
     }
     for (let attempt = 0; ; attempt++) {
       try {
-        return renameSync(temporary, path);
+        if (!exclusive) return renameSync(temporary, path);
+        linkSync(temporary, path);
+        return removeFile(temporary);
       } catch (error) {
         if (attempt >= 5 || !TRANSIENT.has(errno(error))) throw error;
         pause(25 * 2 ** attempt);
@@ -524,6 +527,18 @@ export function stateMarker(path: string) {
   };
 }
 
+/** Publish complete state only if the path is absent, including across host processes. */
+export function createState<T>(file: StoredFile<T, "state">, value: T): boolean {
+  StoredFile.assert(file, ["state"]);
+  try {
+    writeAtomic(file.path, JSON.stringify(value), true);
+    return true;
+  } catch (error) {
+    if (errno(error) === "EEXIST") return false;
+    throw error;
+  }
+}
+
 /** Apply the change to a fresh read. Returning the same value avoids an unnecessary write. */
 export function updateState<T>(
   file: StoredFile<T, "state">,
@@ -585,17 +600,6 @@ export function patchState<T extends object>(
       else if (value !== undefined) next[key] = value as T[keyof T];
     }
     return file.kind.schema.parse(next);
-  });
-}
-
-const queues = new Map<StatePath, Promise<unknown>>();
-
-/** Serialize asynchronous operations that reserve and publish against one state file. */
-export function serializeState<A>(path: StatePath, work: () => Promise<A>): Promise<A> {
-  const next = (queues.get(path) ?? Promise.resolve()).catch(() => {}).then(work);
-  queues.set(path, next);
-  return next.finally(() => {
-    if (queues.get(path) === next) queues.delete(path);
   });
 }
 

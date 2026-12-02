@@ -261,7 +261,12 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
         lanes: fixtureLanes,
         bindRuns: () => Effect.succeed({ closePeRunAuthority: fence }),
       },
-      { origin: "http://127.0.0.1", bearer: readCredential(() => "fixture"), pid: undefined },
+      {
+        origin: "http://127.0.0.1",
+        bearer: readCredential(() => "fixture"),
+        pid: undefined,
+        environment: "fixture-env",
+      },
     );
     expect(
       yield* engine.handle.cancel({
@@ -405,7 +410,12 @@ effectTest("the host refuses a pending question once with zero or two transcript
     yield* Effect.addFinalizer(() => Effect.sync(() => void stub.mockRestore()));
     const engine = yield* openEngineOnSidecar(
       { baseDir: "", workspaceRoot: "", lanes: fixtureLanes },
-      { origin: "http://127.0.0.1", bearer: readCredential(() => "fixture"), pid: undefined },
+      {
+        origin: "http://127.0.0.1",
+        bearer: readCredential(() => "fixture"),
+        pid: undefined,
+        environment: "fixture-env",
+      },
     );
     const refusalFor = (requestId: string) =>
       expect.objectContaining({ type: "runtime-request.respond", requestId, decision: "cancel" });
@@ -454,7 +464,12 @@ effectTest("a missing chat publishes absence once without opening a transcript s
     yield* Effect.addFinalizer(() => Effect.sync(() => void stub.mockRestore()));
     const engine = yield* openEngineOnSidecar(
       { baseDir: "", workspaceRoot: "", lanes: fixtureLanes },
-      { origin: "http://127.0.0.1", bearer: readCredential(() => "fixture"), pid: undefined },
+      {
+        origin: "http://127.0.0.1",
+        bearer: readCredential(() => "fixture"),
+        pid: undefined,
+        environment: "fixture-env",
+      },
     );
     const request = { kind: "agent-session", session: SessionRef.make("retired-chat") } as const;
     const publish = vi.fn();
@@ -511,8 +526,10 @@ effectTest("v0.1.13 shell, thread and turn frames decode and reduce to Pe sessio
       }
     }
     expect(changes).toContain("item");
-    expect(view?.snapshot().runs.some(({ phase }) => phase === "completed")).toBe(true);
-    expect(view?.snapshot().items).toEqual(
+    expect(view?.snapshot("fixture-env").runs.some(({ phase }) => phase === "completed")).toBe(
+      true,
+    );
+    expect(view?.snapshot("fixture-env").items).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ kind: "user", text: "Say PEA_FIXTURE" }),
         expect.objectContaining({ kind: "assistant", text: "PEA_FIXTURE" }),
@@ -523,7 +540,7 @@ effectTest("v0.1.13 shell, thread and turn frames decode and reduce to Pe sessio
       view &&
         (yield* view.apply({
           type: "invalidates-projection",
-          threadId: view.snapshot().ref,
+          threadId: view.snapshot("fixture-env").ref,
           payload: {},
         })),
     ).toBe("refetch");

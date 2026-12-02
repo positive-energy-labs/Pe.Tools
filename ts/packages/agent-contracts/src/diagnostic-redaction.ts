@@ -12,7 +12,7 @@ export function boundDiagnosticText(text: string, limit = fieldLimit): string {
   if (text.length <= limit) return text;
   if (limit <= cut.length) return cut.slice(0, limit);
   let end = limit - cut.length;
-  while (end > 0 && !/\s/.test(text[end]!)) end--;
+  while (end > 0 && !/\s/.test(text.charAt(end))) end--;
   return text.slice(0, end).trimEnd() + cut;
 }
 

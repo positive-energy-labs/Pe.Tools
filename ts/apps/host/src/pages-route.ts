@@ -242,7 +242,7 @@ type PageForward =
   | `${typeof CATALOGUE}?${string}`
   | `/actions?${string}`;
 type PageCatalogScope = { documentKey?: DocumentKey; bridgeSessionId?: string };
-/** The catalog's own change publications for one document scope (the store behind `/pe/capabilities`). */
+/** The catalog's own change publications for one document scope (the store behind `capabilities.find`). */
 type CatalogObserver = (notify: () => void, scope: PageCatalogScope) => () => void;
 let pageCatalog: CatalogObserver | undefined;
 /** Bound at boot by the service that owns the catalog store, as `bindControl` binds its sources. */
@@ -1273,14 +1273,12 @@ export function createPagesHandler(
       });
     const state = stateOf(where);
     const verb = rest.length === 1 ? rest[0] : undefined;
-    if (verb === "export" && (request.method === "GET" || request.method === "POST")) {
-      const sent: unknown =
-        request.method === "POST"
-          ? await request.json().catch((error) => {
-              console.error("pages-route: asynchronous operation failed", error);
-              return undefined;
-            })
-          : {};
+    // Export writes a file, so it is POST only: a GET (a link, an image, a prefetch) never writes.
+    if (verb === "export" && request.method === "POST") {
+      const sent: unknown = await request.json().catch((error) => {
+        console.error("pages-route: asynchronous operation failed", error);
+        return undefined;
+      });
       const parsed = peRoutes["page.export"].body.safeParse(sent);
       if (!parsed.success)
         return problem(400, "a Page export is { target? }; destination paths are host-owned");
@@ -1581,8 +1579,6 @@ export const pagesRoute = (
       // One registration claims the bare `/pages` too (a second `add` is refused at boot; see captures).
       const files = requireHostMount("*", "/pages/*", "File");
       yield* router.add(files.method, files.path, handler);
-      const legacyExport = requireHostMount("GET", peRoutes["page.export"].path, "File");
-      yield* router.add(legacyExport.method, legacyExport.path, handler);
       for (const route of Object.values(httpRoutes)) {
         if (route.owner !== "pages") continue;
         const declared = requirePeMount(
@@ -1593,7 +1589,7 @@ export const pagesRoute = (
         yield* router.add(
           declared.method,
           declared.path,
-          declared.path === "/pe/native-view" ? nativeHandler : handler,
+          declared.path === peRoutes["page.native-view.read"].path ? nativeHandler : handler,
         );
       }
     }),

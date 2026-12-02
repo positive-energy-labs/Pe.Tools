@@ -13,7 +13,7 @@ import type { BridgeSessionListEntry } from "@pe/host-contracts/operation-types"
 import type { Recents } from "#/machine/open-model";
 import { TooltipProvider } from "@pe/kit/lang/tooltip";
 import { createShellState, type ShellState } from "../../../host/src/shell-state.ts";
-import { OpenOwnerContext } from "#/machine/context";
+import { OpenOwnerContext, type OpenOwner } from "#/machine/context";
 import { inertOpenOwner } from "#/machine/open-owner.test-support";
 import { MACHINE_SEEDS, OBSERVED_ICON } from "#/machine/open-examples";
 import { followNotices } from "#/machine/notice-follow";
@@ -25,6 +25,7 @@ import { useMachine } from "#/machine/use-machine";
 import { RegisterFind } from "./find";
 import { SentenceLine } from "./line-sentence";
 import { Desk, DeskStateContext, useDeskState } from "./desk/desk";
+import { machineFixture } from "../../../../packages/agent-contracts/tests/machine-fixture.ts";
 
 let shell: ShellState;
 let inventory: BridgeSessionListEntry[];
@@ -131,14 +132,14 @@ function WholeDesk() {
   );
 }
 
-function mount(body: ReactNode = <WholeDesk />) {
+function mount(body: ReactNode = <WholeDesk />, owner = inertOpenOwner) {
   const router = createRouter({
     routeTree: createRootRoute(),
     history: createMemoryHistory({ initialEntries: ["/pea"] }),
   });
   return render(
     <RouterContextProvider router={router}>
-      <OpenOwnerContext value={inertOpenOwner}>
+      <OpenOwnerContext value={owner}>
         <TooltipProvider>
           <ShellLineScope compact={false}>
             <SentenceLine />
@@ -150,6 +151,38 @@ function mount(body: ReactNode = <WholeDesk />) {
     </RouterContextProvider>,
   );
 }
+
+test("Desk opens a recent model into its controlled home session", async () => {
+  const fixture = machineFixture([{ session: "fixture-bridge", documents: [] }]);
+  machine = { state: "ready", observation: fixture };
+  recents = {
+    result: {
+      recents: [
+        {
+          year: 2025,
+          title: "Fixture coordination",
+          path: "C:/Fixture/Coordination.rvt",
+          rank: 1,
+          savedYear: 2025,
+          savedYearFailure: null,
+          isCloud: false,
+          region: null,
+          modelGuid: null,
+          projectGuid: null,
+        },
+      ],
+    },
+  };
+  const run = vi.fn(async () => ({ state: "done" }));
+  const control = vi.fn<OpenOwner["control"]>(() => ({ label: "Open", refusal: null, run }));
+  mount(<WholeDesk />, { ...inertOpenOwner, control });
+  fireEvent.click(screen.getByRole("button", { name: "Open Fixture coordination" }));
+  await waitFor(() => expect(run).toHaveBeenCalledOnce());
+  expect(control).toHaveBeenCalledWith("open", {
+    request: { source: "C:/Fixture/Coordination.rvt", into: { session: { id: "sdk-0" } } },
+    refusal: null,
+  });
+});
 const chord = (key: string, shiftKey = false) =>
   fireEvent.keyDown(window, { key, ctrlKey: true, shiftKey });
 

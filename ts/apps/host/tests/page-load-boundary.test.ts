@@ -101,6 +101,84 @@ test("a Page load is minted for the person's app frame and for no one else", asy
 }, 60_000);
 
 /**
+ * A Page frame reaches state-changing doors only under its own Page (ADR 0062 rule 3): its own
+ * export is the Pod "Export snapshot" feature; any other write, a host door or another Page's, is
+ * refused, whether the frame sends its load as a header (`pe.fetch`) or form-shaped in the query.
+ */
+test("a Page's load writes only at its own Page's doors, by fetch or by form", async () => {
+  const host = await bootHost();
+  try {
+    const other = join(host.home, "Pages", "other");
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, "index.html"), "<!doctype html><title>other</title>");
+    const runtime = `${HOST_RUNTIME_SERVICE_QUERY}=${hostOwnership.serviceName}`;
+    const framed = await fetch(`${host.base}/pages/carriage/?target=doc-b&${runtime}`, {
+      headers: {
+        cookie: mintBrowserContext({ kind: "local" }).split(";")[0]!,
+        "sec-fetch-site": "same-origin",
+        "sec-fetch-dest": "iframe",
+        accept: "text/html",
+        referer: `${host.base}/page`,
+      },
+    });
+    const load = loadOf(await framed.text())!;
+    expect(load).toBeDefined();
+    const writes: [method: string, path: string][] = [
+      ["POST", "/pages/carriage/export"],
+      ["POST", "/pe/pages/publish"],
+      ["POST", "/host/update"],
+      ["PUT", "/pages/other/text"],
+      ["POST", "/pages/other/export"],
+    ];
+    const asFetch = async ([method, path]: [string, string]) =>
+      (
+        await fetch(`${host.base}${path}`, {
+          method,
+          headers: {
+            "content-type": "application/json",
+            origin: OPAQUE_ORIGIN,
+            ...serviceHeaders(),
+            [PAGE_LOAD_HEADER]: load,
+          },
+          body: "{}",
+        })
+      ).status;
+    // A form cannot set headers: it names the load and runtime in its action's query.
+    const asForm = async ([method, path]: [string, string], withLoad = true) =>
+      (
+        await fetch(
+          `${host.base}${path}?${runtime}${withLoad ? `&${PAGE_LOAD_QUERY}=${load}` : ""}`,
+          {
+            method,
+            headers: {
+              "content-type": "application/x-www-form-urlencoded",
+              origin: OPAQUE_ORIGIN,
+              "sec-fetch-dest": "iframe",
+              "sec-fetch-mode": "navigate",
+            },
+            body: "a=1",
+          },
+        )
+      ).status;
+    const results = [];
+    for (const write of writes)
+      results.push([
+        ...write,
+        await asFetch(write),
+        await asForm(write),
+        await asForm(write, false),
+      ]);
+    const [own, ...elsewhere] = results;
+    // Its own export answers as the Page: by fetch it exports; by form, holding the load, it is
+    // admitted as the Page but a form body is not an export request; without the load, refused.
+    expect(own!.slice(2)).toEqual([200, 400, 403]);
+    for (const row of elsewhere) expect(row.slice(2), String(row[1])).toEqual([403, 403, 403]);
+  } finally {
+    await host.close();
+  }
+}, 60_000);
+
+/**
  * Review 3 finding 2: cookies ignore ports and SameSite compares sites, so a page on another
  * 127.0.0.1 port sends the person's cookie with its frames and top-level links (Chromium rows in
  * review-3-repros/nav.out.json: `same-site`, cookie present, 200). Only the app's own origin mints,

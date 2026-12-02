@@ -1,4 +1,4 @@
-import { Option, Schema } from "effect";
+import { Brand, Option, Schema } from "effect";
 import { redactDiagnosticText } from "./diagnostic-redaction.ts";
 
 export function passesCredentialScreen(value: string, secrets: Iterable<string> = []): boolean {
@@ -17,13 +17,14 @@ export function passesCredentialScreen(value: string, secrets: Iterable<string> 
   );
 }
 
-declare const gatewayHost: unique symbol;
-export type GatewayHost = (string & { readonly [gatewayHost]: true }) | "other";
+type ScreenedHost = string & Brand.Brand<"GatewayHost">;
+const screenedHost = Brand.nominal<ScreenedHost>();
+export type GatewayHost = ScreenedHost | "other";
 
 export function gatewayHostForAudit(url: URL, secrets?: Iterable<string>): GatewayHost {
   const host = url.hostname;
   return /^(?:[a-z0-9.-]+|\[[a-f0-9:]+\])$/i.test(host) && passesCredentialScreen(host, secrets)
-    ? (host as GatewayHost)
+    ? screenedHost(host)
     : "other";
 }
 

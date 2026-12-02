@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import { testInputContext } from "./effect-test.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 /** Real isolated-host browser proof of draft retention across navigation and reconnect. */
@@ -65,7 +66,7 @@ beforeAll(async () => {
   // effect-edge: island, phase 5
   hostDone = Effect.runPromise(program);
   const service = await waitForService(hostOwnership.rootPath);
-  serviceToken = service.token;
+  serviceToken = reveal(service.token);
   hostUrl = `http://127.0.0.1:${service.port}`;
   browserVite = await createViteServer({
     root: webRoot,

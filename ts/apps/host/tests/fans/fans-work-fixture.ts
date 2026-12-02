@@ -33,7 +33,7 @@ import { connectTestBridge, resolvedFixtureDocument } from "../bridge-fixture.ts
 import { ActionJournalService } from "../../src/receipt-services.ts";
 import { sdkSessions } from "../native-receipt-fixture.ts";
 import { RevitBridge, BridgeError } from "@pe/host-internal/bridge";
-import { RevitBridgeLive } from "../../src/bridge.ts";
+import { RevitBridgeFixture as RevitBridgeLive } from "../bridge-layer.fixture.ts";
 import { admittedBuiltinsLayer } from "../../src/admitted-builtins.ts";
 import { RunRegistry } from "../../src/run-registry.ts";
 import { bindControl, currentCaller, workActorOf } from "../../src/control.ts";

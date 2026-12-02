@@ -327,7 +327,7 @@ export async function readRequestIdentity(
               ...(headers[HOST_CONTEXT_HEADER]
                 ? { [HOST_CONTEXT_HEADER]: headers[HOST_CONTEXT_HEADER] }
                 : {}),
-              ...(credential?.audience === "mcp"
+              ...(device && credential?.audience === "mcp"
                 ? { authorization: `Bearer ${credential.token}` }
                 : {}),
             },

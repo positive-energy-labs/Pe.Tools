@@ -152,11 +152,12 @@ export async function adoptTerminalContext() {
   }
   if (process.env[HOST_CONTEXT_VARIABLE]) return;
   try {
-    const token = readCredential(() =>
-      readFileSync(
-        hostContextTokenPath(runtimeRoot(), resolveLaneAndRoot().serviceName),
-        "utf8",
-      ).trim(),
+    const token = readCredential(
+      () =>
+        readFileSync(
+          hostContextTokenPath(runtimeRoot(), resolveLaneAndRoot().serviceName),
+          "utf8",
+        ).trim() || undefined,
     );
     if (token) process.env[HOST_CONTEXT_VARIABLE] = reveal(token);
   } catch (error) {
