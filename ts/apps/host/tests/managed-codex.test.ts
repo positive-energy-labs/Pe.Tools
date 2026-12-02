@@ -8,7 +8,7 @@ import { expect, vi } from "vite-plus/test";
 import * as files from "node:fs/promises";
 import { makeProgramProbe } from "../src/engine/program-probe.ts";
 import { makeManagedCodex } from "../src/engine/codex-setup.ts";
-import { programCommand } from "../src/engine/engine-path.ts";
+import { programCommand, resolveEngineProgram } from "../src/engine/engine-path.ts";
 import { effectTest } from "./effect-test.ts";
 import { fixtureProvider } from "./fixtures/t3-engine/provider.ts";
 
@@ -16,6 +16,39 @@ const fixtureManager = Effect.fn("CodexFixture.managedPackage")(function* (root:
   const fs = yield* FileSystem.FileSystem;
   return yield* makeManagedCodex(root, (path) => fs.remove(path, { recursive: true, force: true }));
 });
+
+effectTest("version discovery quotes Windows batch paths and passes only --version", () =>
+  TestClock.withLive(
+    Effect.gen(function* () {
+      if (process.platform !== "win32") return;
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "pe-batch-probe-" });
+      const bin = join(root, "tools & ^ fixtures");
+      yield* fs.makeDirectory(bin);
+      const batch = (name: string) =>
+        [
+          "@echo off",
+          'if not "%~1"=="--version" exit /b 2',
+          'if not "%~2"=="" exit /b 3',
+          `echo ${name} 0.172.0`,
+        ].join("\r\n");
+      yield* fs.writeFileString(join(bin, "claude.cmd"), batch("claude"));
+      yield* fs.writeFileString(join(bin, "codex.bat"), batch("codex-cli"));
+      const env = { ...process.env, PATH: bin, PATHEXT: ".CMD;.BAT" };
+      const probe = yield* makeProgramProbe();
+      const claude = yield* resolveEngineProgram("claude", env, (path) =>
+        probe("claude", path, env),
+      );
+      const codex = yield* resolveEngineProgram("codex", env, (path) => probe("codex", path, env));
+      expect(claude?.path).toBe(join(bin, "claude.cmd"));
+      expect(codex?.path).toBe(join(bin, "codex.bat"));
+      expect(yield* programCommand("codex", codex?.path, ["--version"], env)).toMatchObject({
+        args: [],
+        options: { shell: expect.stringMatching(/System32[\\/]cmd\.exe$/i) },
+      });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  ),
+);
 
 effectTest("publication and recovery use one lock for a managed home", () =>
   TestClock.withLive(

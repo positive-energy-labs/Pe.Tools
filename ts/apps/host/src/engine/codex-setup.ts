@@ -175,7 +175,10 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
     version: string,
     discover: boolean,
     staged: string,
+    committed: (version: string) => void,
   ) => Effect.Effect<string | undefined, unknown>,
+  startInstall: () => Effect.Effect<void, unknown>,
+  stopInstall: () => void,
 ) {
   const scope = yield* Effect.scope;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -231,15 +234,21 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
     if (status !== 0 || !release)
       return yield* new CodexSetupFailed({ problem: status === 2 ? "checksum" : "installer" });
     const installedVersion = release;
-    const verified = yield* verifyInstalled(installedVersion, discover, join(stage, "package"));
+    const verified = yield* verifyInstalled(
+      installedVersion,
+      discover,
+      join(stage, "package"),
+      (version) => {
+        installation = {
+          ...state,
+          phase: "succeeded",
+          version,
+          installedVersion: version,
+          message: `Codex ${version} installed.`,
+        };
+      },
+    );
     if (verified !== installedVersion) return yield* new CodexSetupFailed({ problem: "installer" });
-    installation = {
-      ...state,
-      phase: "succeeded",
-      version: verified,
-      installedVersion: verified,
-      message: `Codex ${verified} installed.`,
-    };
   });
 
   return {
@@ -256,60 +265,67 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
         if (act.kind !== "install" && act.kind !== "update-runtime")
           return yield* auth.act(act, driver);
         if (installFiber) return yield* new CodexSetupFailed({ problem: "busy" });
-        const state: ProviderInstallation = {
-          operationId: randomUUID(),
-          phase: "downloading",
-          downloadedBytes: 0,
-          totalBytes: null,
-          version: null,
-          installedVersion: null,
-          canRemove: false,
-          message: "Downloading Codex from OpenAI.",
-        };
-        installation = state;
-        installFiber = yield* install(state, act.kind === "install").pipe(
-          Effect.scoped,
-          Effect.timeout("8 minutes"),
-          Effect.onExit((exit) =>
-            Effect.sync(() => {
-              installFiber = undefined;
-              if (exit._tag === "Success" || installation?.phase === "succeeded") return;
-              const cancelled = Cause.hasInterruptsOnly(exit.cause);
-              const error = Cause.findErrorOption(exit.cause);
-              installation = {
-                ...state,
-                phase: cancelled ? "cancelled" : "failed",
-                message: cancelled
-                  ? "Codex installation cancelled."
-                  : Option.isSome(error) &&
-                      error.value instanceof CodexSetupFailed &&
-                      error.value.problem === "checksum"
-                    ? "The Codex download failed checksum verification."
-                    : Option.isSome(error) && error.value instanceof ProgramNotFound
-                      ? error.value.message
-                      : `${installation?.message ?? "Installing Codex."} Installation did not finish.`,
-              };
-            }),
-          ),
-          Effect.onExit((exit) =>
-            diagnostics.event("setup-operation", {
-              act: act.kind,
-              setupId: instanceId,
-              operationId: state.operationId,
-              outcome: installation?.phase,
-              version: installation?.installedVersion,
-              cause:
-                exit._tag === "Failure" && !Cause.hasInterruptsOnly(exit.cause)
-                  ? Option.match(Cause.findErrorOption(exit.cause), {
-                      onNone: () => "unexpected",
-                      onSome: (error) =>
-                        error instanceof CodexSetupFailed ? error.problem : "unavailable",
-                    })
-                  : undefined,
-            }),
-          ),
-          Effect.ignore,
-          Effect.forkIn(scope),
+        return yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            yield* startInstall();
+            const state: ProviderInstallation = {
+              operationId: randomUUID(),
+              phase: "downloading",
+              downloadedBytes: 0,
+              totalBytes: null,
+              version: null,
+              installedVersion: null,
+              canRemove: false,
+              message: "Downloading Codex from OpenAI.",
+            };
+            installation = state;
+            installFiber = yield* install(state, act.kind === "install").pipe(
+              Effect.scoped,
+              Effect.timeout("8 minutes"),
+              Effect.onExit((exit) =>
+                Effect.sync(() => {
+                  installFiber = undefined;
+                  stopInstall();
+                  if (exit._tag === "Success" || installation?.phase === "succeeded") return;
+                  const cancelled = Cause.hasInterruptsOnly(exit.cause);
+                  const error = Cause.findErrorOption(exit.cause);
+                  installation = {
+                    ...state,
+                    phase: cancelled ? "cancelled" : "failed",
+                    message: cancelled
+                      ? "Codex installation cancelled."
+                      : Option.isSome(error) &&
+                          error.value instanceof CodexSetupFailed &&
+                          error.value.problem === "checksum"
+                        ? "The Codex download failed checksum verification."
+                        : Option.isSome(error) && error.value instanceof ProgramNotFound
+                          ? error.value.message
+                          : `${installation?.message ?? "Installing Codex."} Installation did not finish.`,
+                  };
+                }),
+              ),
+              Effect.onExit((exit) =>
+                diagnostics.event("setup-operation", {
+                  act: act.kind,
+                  setupId: instanceId,
+                  operationId: state.operationId,
+                  outcome: installation?.phase,
+                  version: installation?.installedVersion,
+                  cause:
+                    exit._tag === "Failure" && !Cause.hasInterruptsOnly(exit.cause)
+                      ? Option.match(Cause.findErrorOption(exit.cause), {
+                          onNone: () => "unexpected",
+                          onSome: (error) =>
+                            error instanceof CodexSetupFailed ? error.problem : "unavailable",
+                        })
+                      : undefined,
+                }),
+              ),
+              Effect.ignore,
+              Effect.interruptible,
+              Effect.forkIn(scope),
+            );
+          }),
         );
       }),
     }),

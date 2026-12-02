@@ -134,6 +134,7 @@ export interface ProviderRuntime {
   readonly nativeClaude?: string;
   readonly nativeCodex?: string;
   readonly engineInstallation: (name: Lane["engine"]) => EngineInstallation;
+  readonly checkAppliedPrograms?: () => Effect.Effect<void>;
   readonly subscriptionAccount?: (entry: LaneRoute) => SubscriptionAccount;
   readonly codexSetup?: () => {
     installation: ProviderInstallation | undefined;

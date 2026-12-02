@@ -43,7 +43,11 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
   home: string,
   path: string,
   configuredBinary: () => Effect.Effect<string | undefined, unknown>,
-  verifyInstall: () => Effect.Effect<boolean, unknown>,
+  verifyInstall: (
+    committed: (version: string) => void,
+  ) => Effect.Effect<string | undefined, unknown>,
+  startInstall: () => Effect.Effect<void, unknown>,
+  stopInstall: () => void,
 ) {
   const scope = yield* Effect.scope;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -77,91 +81,95 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
       switch (act.kind) {
         case "install": {
           if (installFiber || process.platform !== "win32") return yield* new ClaudeSetupRefused();
-          const state: ProviderInstallation = {
-            operationId: randomUUID(),
-            phase: "downloading",
-            downloadedBytes: 0,
-            totalBytes: null,
-            version: null,
-            installedVersion: null,
-            canRemove: false,
-            message: "Running the Claude Code installer.",
-          };
-          installation = state;
-          let exitCode: number | undefined;
-          const command = ChildProcess.make(
-            join(
-              process.env.SystemRoot ?? "C:\\Windows",
-              "System32",
-              "WindowsPowerShell",
-              "v1.0",
-              "powershell.exe",
-            ),
-            [
-              "-NoLogo",
-              "-NoProfile",
-              "-NonInteractive",
-              "-ExecutionPolicy",
-              "Bypass",
-              "-EncodedCommand",
-              Buffer.from(installScript, "utf16le").toString("base64"),
-            ],
-            { env, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
+          return yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              yield* startInstall();
+              const state: ProviderInstallation = {
+                operationId: randomUUID(),
+                phase: "downloading",
+                downloadedBytes: 0,
+                totalBytes: null,
+                version: null,
+                installedVersion: null,
+                canRemove: false,
+                message: "Running the Claude Code installer.",
+              };
+              installation = state;
+              let exitCode: number | undefined;
+              const command = ChildProcess.make(
+                join(
+                  process.env.SystemRoot ?? "C:\\Windows",
+                  "System32",
+                  "WindowsPowerShell",
+                  "v1.0",
+                  "powershell.exe",
+                ),
+                [
+                  "-NoLogo",
+                  "-NoProfile",
+                  "-NonInteractive",
+                  "-ExecutionPolicy",
+                  "Bypass",
+                  "-EncodedCommand",
+                  Buffer.from(installScript, "utf16le").toString("base64"),
+                ],
+                { env, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
+              );
+              installFiber = yield* Effect.gen(function* () {
+                const status = yield* spawner.exitCode(command);
+                exitCode = status;
+                if (status !== 0) return yield* new ClaudeSetupRefused();
+                const version = yield* verifyInstall(() => {
+                  installation = {
+                    ...state,
+                    phase: "succeeded",
+                    message: "Claude Code installed.",
+                  };
+                });
+                if (!version) return yield* new ClaudeSetupRefused();
+              }).pipe(
+                Effect.timeout("8 minutes"),
+                Effect.onExit((exit) =>
+                  Effect.sync(() => {
+                    const failure =
+                      exit._tag === "Failure"
+                        ? Option.getOrUndefined(Cause.findErrorOption(exit.cause))
+                        : undefined;
+                    installFiber = undefined;
+                    stopInstall();
+                    if (installation?.phase === "succeeded" || exit._tag === "Success") return;
+                    const cancelled = Cause.hasInterruptsOnly(exit.cause);
+                    installation = {
+                      ...state,
+                      phase: cancelled ? "cancelled" : "failed",
+                      message: cancelled
+                        ? "Installation cancelled."
+                        : failure instanceof ProgramNotFound
+                          ? failure.message
+                          : "Claude Code installation did not finish.",
+                    };
+                  }),
+                ),
+                Effect.onExit(() =>
+                  diagnostics.event("setup-operation", {
+                    act: "install",
+                    setupId: instanceId,
+                    operationId: state.operationId,
+                    outcome: installation?.phase,
+                    exitCode,
+                  }),
+                ),
+                Effect.ignore,
+                Effect.interruptible,
+                Effect.forkIn(scope),
+              );
+            }),
           );
-          installFiber = yield* Effect.gen(function* () {
-            const status = yield* spawner.exitCode(command);
-            exitCode = status;
-            if (status !== 0 || !(yield* verifyInstall())) return yield* new ClaudeSetupRefused();
-          }).pipe(
-            Effect.timeout("8 minutes"),
-            Effect.onExit((exit) =>
-              Effect.sync(() => {
-                const failure =
-                  exit._tag === "Failure"
-                    ? Option.getOrUndefined(Cause.findErrorOption(exit.cause))
-                    : undefined;
-                installFiber = undefined;
-                installation =
-                  exit._tag === "Success"
-                    ? { ...state, phase: "succeeded", message: "Claude Code installed." }
-                    : {
-                        ...state,
-                        phase: "failed",
-                        message:
-                          failure instanceof ProgramNotFound
-                            ? failure.message
-                            : "Claude Code installation did not finish.",
-                      };
-              }),
-            ),
-            Effect.onExit((exit) =>
-              diagnostics.event("setup-operation", {
-                act: "install",
-                setupId: instanceId,
-                operationId: state.operationId,
-                outcome:
-                  exit._tag === "Success"
-                    ? "succeeded"
-                    : Cause.hasInterruptsOnly(exit.cause)
-                      ? "cancelled"
-                      : installation?.phase,
-                exitCode,
-              }),
-            ),
-            Effect.ignore,
-            Effect.forkIn(scope),
-          );
-          return;
         }
         case "cancel-install": {
           if (!installFiber || installation?.operationId !== act.operationId)
             return yield* new ClaudeSetupRefused();
           yield* Fiber.interrupt(installFiber);
-          installation = {
-            ...installation,
-            phase: "cancelled",
-            message: "Installation cancelled.",
-          };
           return;
         }
         case "sign-in": {

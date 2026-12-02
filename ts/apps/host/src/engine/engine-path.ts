@@ -181,10 +181,10 @@ export const programFile = (name: "claude" | "codex", path: string) =>
 
 /** The pinned sidecar does not export its resolver. Bind its default before saving the setup. */
 export const resolveEngineProgram = Effect.fn("EnginePath.resolve")(
-  function* (
+  function* <A>(
     name: "claude" | "codex",
     env: NodeJS.ProcessEnv,
-    probe: (path: string) => Effect.Effect<string | undefined, unknown>,
+    probe: (path: string) => Effect.Effect<A | undefined, unknown>,
   ) {
     const extensions =
       process.platform === "win32"
@@ -194,21 +194,33 @@ export const resolveEngineProgram = Effect.fn("EnginePath.resolve")(
           )
             .split(";")
             .map((ext) => ext.trim())
-            .filter(Boolean)
+            .filter((ext) => /^\.?[a-z0-9]+$/i.test(ext))
             .flatMap((ext) => {
               const suffix = ext.startsWith(".") ? ext : "." + ext;
               return [...new Set([suffix.toLowerCase(), suffix.toUpperCase()])];
             })
         : [""];
-    for (const directory of env.PATH?.split(delimiter) ?? []) {
-      if (!directory.trim()) continue;
-      for (const extension of extensions) {
-        const candidate = resolve(directory.trim().replaceAll('"', ""), name + extension);
-        const path = yield* Effect.promise(() => programFile(name, candidate));
-        const version = yield* probe(path).pipe(Effect.orElseSucceed(() => undefined));
-        if (version) return { path, version };
-      }
-    }
+    const candidates = (env.PATH?.split(delimiter) ?? [])
+      .filter((directory) => directory.trim())
+      .flatMap((directory) =>
+        extensions.map((extension) =>
+          resolve(directory.trim().replaceAll('"', ""), name + extension),
+        ),
+      );
+    const results = yield* Effect.forEach(
+      [...new Set(candidates)],
+      (candidate) =>
+        Effect.gen(function* () {
+          const path = yield* Effect.promise(() => programFile(name, candidate));
+          const reading = yield* probe(path);
+          return reading === undefined ? undefined : { path, reading };
+        }).pipe(
+          Effect.timeout("6 seconds"),
+          Effect.orElseSucceed(() => undefined),
+        ),
+      { concurrency: "unbounded" },
+    );
+    return results.find((result) => result !== undefined);
   },
   Effect.timeout("15 seconds"),
   Effect.orElseSucceed(() => undefined),
@@ -228,6 +240,15 @@ export const programCommand = Effect.fn("EnginePath.authCommand")(function* (
   if (process.platform !== "win32") return ChildProcess.make(resolved, args, launch);
   const extension = extname(resolved).toLowerCase();
   if (extension === ".cmd" || extension === ".bat") {
+    if (args.length === 1 && args[0] === "--version") {
+      // Node uses cmd.exe /d /s /c for this shell. Expand the path inside quotes
+      // so path characters cannot become commands or undergo another expansion.
+      return ChildProcess.make('"%PEA_ENGINE_VERSION_PROGRAM%" --version', [], {
+        ...launch,
+        env: { ...env, PEA_ENGINE_VERSION_PROGRAM: resolved },
+        shell: join(env.SystemRoot ?? env.SYSTEMROOT ?? "C:\\Windows", "System32", "cmd.exe"),
+      });
+    }
     // T3 escapes batch commands for cmd and the target's argv parser.
     const escape = (arg: string) =>
       `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1")}"`.replace(

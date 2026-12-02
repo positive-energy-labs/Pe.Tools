@@ -12,6 +12,7 @@ restated here.
 ## Decided
 
 - 2026-12-01, Pea saves one executable path and its source per engine. Paths discovered in the sidecar environment follow the program when it moves. A path chosen in Settings stays where the person put it, including inside the managed Codex directory. Pea discards saved paths without a source under ADR 0065. Launch and auth use the same applied path.
+- 2026-12-02, an executable can disappear after verification. The next Settings read checks its file identity and withdraws the shared installed reading if it is gone.
 - 2026-12-01, all setups share the newest settled T3 installation report in host receipt order. The direct subscription setup wins ties within a report frame. Retiring the setup that supplied the reading preserves it while another enabled setup still reports installation status. A gateway outage withdraws model choices and retains setups while this host has the last good catalog in memory.
 - 2026-12-01, Install, Sign in, Check again and Switch on stay where the person pressed them. Add key and Fix gateway focus the form in the existing compatible Settings tab.
 - 2026-12-01, thread pointers, Work links and chat setup use [ADR 0065](../../adr/0065-reset-only-rejected-host-state.md). Rejected state reads as absent and saves start from a fresh read.

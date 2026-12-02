@@ -117,6 +117,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
       const snapshot = project(current);
       const port = runtime?.();
       if (!port) return snapshot;
+      if (port.checkAppliedPrograms) yield* port.checkAppliedPrograms();
       const { redact, log } = port.diagnostics ?? engineDiagnostics;
       const gateway = yield* (
         port.inference?.gateway().pipe(Effect.mapError(settingsFailure("read"))) ??
