@@ -302,10 +302,11 @@ test("run output is machine state: declaring and filing a run of a firm-only pod
     stateTree(hostOwnership.rootPath).podlessRuns,
   );
   expect(existsSync(runs)).toBe(false);
-  expect(await run(writeRun("theirs", "run-1", { "receipt.json": "{}" }))).toBe(
+  const receipt = JSON.stringify({ operation: "probe", outcome: "Succeeded" });
+  expect(await run(writeRun("theirs", "run-1", { "receipt.json": receipt }))).toBe(
     join(runs, "run-1"),
   );
-  expect(readFileSync(join(runs, "run-1", "receipt.json"), "utf8")).toBe("{}");
+  expect(readFileSync(join(runs, "run-1", "receipt.json"), "utf8")).toBe(receipt);
   expect(
     (await run(listRuns({ pod: "theirs" }))).runs.map((r) => [r.runId, r.receiptPath]),
   ).toEqual([["run-1", join(runs, "run-1", "receipt.json")]]);
