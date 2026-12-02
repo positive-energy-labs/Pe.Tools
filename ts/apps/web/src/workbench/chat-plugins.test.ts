@@ -14,7 +14,15 @@ import {
 } from "@pe/agent-contracts";
 
 import type { SessionView } from "@pe/agent-contracts/pea-session";
-import { groupSummary, peTool, sessionMessages } from "./transcript";
+import {
+  groupSummary,
+  peTool,
+  sessionMessages,
+  toolCaption,
+  toolLabel,
+  type Shown,
+} from "./transcript";
+import { browserHandoffOf } from "./browser-handoff";
 import {
   actionCall,
   actionPlace,
@@ -260,4 +268,33 @@ it("a collapsed tool group never shows the raw command and is capped", () => {
   expect(line("")).toBe("Run a command");
   expect(line("y ".repeat(200)).length).toBeLessThanOrEqual(120);
   expect(line("")).not.toContain("rg x");
+});
+
+it("tool text is built only at its fixed caps", () => {
+  // @ts-expect-error no constructor takes a length: `shown(text, 240)` cannot be written
+  toolLabel("x", 240);
+  // @ts-expect-error a raw string is not capped text
+  const raw: Shown = "acme.sync_sheet_index";
+  void raw;
+  expect(toolLabel("x".repeat(300))).toHaveLength(60);
+  expect(toolCaption("x".repeat(300))).toHaveLength(120);
+});
+
+// After the merge with main: the browser handoff is Pe's own browser_takeover, found by server and
+// name, never by a raw tool title another server could also use.
+it("only Pe's own browser_takeover offers the handoff", () => {
+  const call = (server: string | undefined, status: "completed" | "in_progress") => ({
+    id: "c",
+    ...(server ? { server } : {}),
+    name: "browser_takeover",
+    label: toolLabel("Hand the browser to you"),
+    args: {},
+    images: [],
+    run: { thread: "t", turn: "u" },
+    status,
+  });
+  expect(browserHandoffOf(call("pea", "completed") as never)).toEqual({ thread: "t", turn: "u" });
+  expect(browserHandoffOf(call("pea", "in_progress") as never)).toBeUndefined();
+  expect(browserHandoffOf(call("acme", "completed") as never)).toBeUndefined();
+  expect(browserHandoffOf(call(undefined, "completed") as never)).toBeUndefined();
 });

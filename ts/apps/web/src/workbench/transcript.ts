@@ -16,13 +16,13 @@ type ToolOutcome = { result?: unknown } & (
 );
 
 declare const shownText: unique symbol;
-/** Text a person reads on a tool row, already capped: only `shown` makes it, so an uncapped raw
- *  title, command or path cannot reach a label or caption. */
+/** Text a person reads on a tool row, already capped. Only the two constructors below make it, each
+ *  at its one fixed cap, so an uncapped raw title, command or path cannot reach a label or caption. */
 export type Shown = string & { readonly [shownText]: true };
-export const TOOL_LABEL_MAX = 60;
-export const TOOL_CAPTION_MAX = 120;
-export const shown = (text: string, max: number) =>
+const cap = (text: string, max: number) =>
   (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`) as Shown;
+export const toolLabel = (text: string) => cap(text, 60);
+export const toolCaption = (text: string) => cap(text, 120);
 
 export type ToolCall = {
   id: string;
@@ -108,8 +108,8 @@ function itemParts(item: Item): ChatPart[] {
             id: item.call,
             ...(item.server ? { server: item.server } : {}),
             name: item.name,
-            label: shown(item.label, TOOL_LABEL_MAX),
-            ...(item.title ? { caption: shown(item.title, TOOL_CAPTION_MAX) } : {}),
+            label: toolLabel(item.label),
+            ...(item.title ? { caption: toolCaption(item.title) } : {}),
             args: item.input,
             run: item.run,
             target: toolTarget(item.input),

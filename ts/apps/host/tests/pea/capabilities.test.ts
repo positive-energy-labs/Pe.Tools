@@ -515,6 +515,54 @@ const run = (tool: ExecutableTool, input: unknown, thread = "t1") =>
     () => tool.execute!(input as never, { agent: { toolCallId: "call-1" } } as never),
   );
 
+// Review probe (2026-12-01): a filtered document match said only the catalog's response time, so an
+// old census could pass a closed model off as open. Each match carries the census's own time.
+test.each([
+  ["2026-10-12T12:00:00.000Z", "2026-10-12T12:00:00.000Z"],
+  [null, "unknown"],
+] as const)(
+  "pe_find document matches carry the census observation time (%s)",
+  async (seen, said) => {
+    fakeRuntimeHost("http://127.0.0.1:19999");
+    const key = fixtureDocumentKey("project:unsaved:observed");
+    const machine = machineFixture([
+      {
+        session: "b1",
+        documents: [
+          {
+            openId: "o1",
+            key,
+            title: "Observed.rvt",
+            address: null,
+            isFamilyDocument: false,
+            isActive: true,
+          },
+        ],
+      },
+    ]);
+    const legs = {
+      ...machine.legs,
+      attachments: { ...machine.legs.attachments!, observedAtUtc: seen },
+    };
+    vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname !== "/pe/capabilities") throw Error(`unexpected ${url}`);
+      const listed = {
+        ...catalog(),
+        at: "2026-12-01T00:00:00.000Z",
+        machine: { ...machine, legs },
+      };
+      listed.capabilities.push(...documentRows(listed));
+      return Response.json(listed);
+    });
+    const found = (await run(peFind, { query: "Observed" })) as {
+      matches: { kind: string; observedAt?: string }[];
+    };
+    expect(found.matches.filter((row) => row.kind === "document")).toEqual([
+      expect.objectContaining({ observedAt: said }),
+    ]);
+  },
+);
 test.each([false, true])(
   "C2: Page reads preserve file declarations and pass the cursor, unopened=%s",
   async (unopened) => {

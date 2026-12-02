@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import type { Mention } from "@pe/agent-contracts";
-import { shown, type ChatMessage, type ToolCall } from "#/workbench/transcript";
+import { toolLabel, type ChatMessage, type ToolCall } from "#/workbench/transcript";
 
 import { EMPTY_CHAT_DRAFT } from "#/workbench/prompt";
 import { referModel, threadAssets } from "./capture-strip";
@@ -16,7 +16,7 @@ const skill = { ...doc, key: "skill:x", kind: "skill", title: "x" } as unknown a
 const call = (images: string[], target?: string): ToolCall => ({
   id: "c",
   name: "capture_view",
-  label: shown("Capture a view", 60),
+  label: toolLabel("Capture a view"),
   args: {},
   images,
   target,

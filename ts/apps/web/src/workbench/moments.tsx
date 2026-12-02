@@ -23,6 +23,7 @@ import {
   readRecord,
   toolDetail,
   groupSummary,
+  toolCaption,
   toolOutputForDisplay,
   type ChatMessage,
   type ChatPart,
@@ -379,9 +380,11 @@ function RecordsStack({ parts }: { parts: CallPart[] }) {
   const images = parts.flatMap(({ call }) =>
     call.images.map((src, index) => ({
       src,
-      name: call.target
-        ? (call.target.split(/[\\/]/).at(-1) ?? call.target)
-        : `${call.label} image ${index + 1}`,
+      name: toolCaption(
+        call.target
+          ? (call.target.split(/[\\/]/).at(-1) ?? call.target)
+          : `${call.label} image ${index + 1}`,
+      ),
     })),
   );
   if (shown.length === 0 && images.length === 0 && handoffs.length === 0) return null;

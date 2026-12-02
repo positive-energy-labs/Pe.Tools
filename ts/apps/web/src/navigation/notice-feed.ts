@@ -80,54 +80,76 @@ async function see(key: string, revision: number) {
   if (next && isUnseen(next, { key, revision })) await send(next);
 }
 
+/** Overflow that clips what is inside it: the transcript's scroller and any pane around it. */
+const clips = (el: Element) =>
+  /(auto|scroll|hidden|clip|overlay)/.test(getComputedStyle(el).overflow);
+
+/**
+ * Whether the reply's end has been seen, read from the page as it is now, never from an earlier
+ * sample: a visible page, nothing in the app covering it (`obscuredByApp`), and the marker wholly
+ * inside the viewport and inside every clipping ancestor (the transcript's scroller, a folded pane).
+ */
+export function isReplySeen(mark: HTMLElement): boolean {
+  if (!mark.isConnected || document.visibilityState !== "visible" || obscuredByApp(mark))
+    return false;
+  const box = mark.getBoundingClientRect();
+  if (box.width === 0 && box.height === 0) return false;
+  const holds = (r: { top: number; bottom: number; left: number; right: number }) =>
+    box.top >= r.top && box.bottom <= r.bottom && box.left >= r.left && box.right <= r.right;
+  if (!holds({ top: 0, left: 0, bottom: window.innerHeight, right: window.innerWidth }))
+    return false;
+  for (let el = mark.parentElement; el && el !== document.body; el = el.parentElement)
+    if (clips(el) && !holds(el.getBoundingClientRect())) return false;
+  return true;
+}
+
 /**
  * The read fact's one writer for chat runs: a ref for a mark drawn after the last thing a finished
- * run rendered (Pea's explanation included). The run is read once that mark is wholly inside the
- * viewport while the page is visible and the app covers nothing over it (`obscuredByApp`), and the
- * Register holds that run unread. Focus plays no part. Not seen: another program's window over the
- * browser; a shell that hides its window without the page going hidden (tray and Revit pane are
- * expected to report hidden, unverified).
+ * run rendered (Pea's explanation included). The run is read once `isReplySeen` holds at the moment
+ * of writing and the Register still holds this exact run unread. Checks run on the observer's
+ * callback, a fresh reading, any scroll and the page becoming visible; the observer only triggers,
+ * it never answers. Focus plays no part. Not seen: another program's window over the browser; a
+ * shell that hides its window without the page going hidden (tray and Revit pane are expected to
+ * report hidden, unverified). A toast or non-modal popover over the reply does not block reading.
  */
 export function useAcknowledgeShown(thread: string | undefined, turn: string | undefined) {
   const [mark, setMark] = useState<HTMLElement | null>(null);
   useEffect(() => {
-    // No observer, no proof the run was shown: it stays unread.
-    if (!mark || !thread || !turn || typeof IntersectionObserver === "undefined") return;
+    if (!mark || !thread || !turn) return;
     const key = `thread:${thread}`;
     const readings = shellReadings();
-    let inView = false;
     let sending = false;
+    let done = false;
     let disposed = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    // A covered mark or a refused or failed write is tried again shortly: a dialog closing or a
-    // dropped write raises no other event here. Unmounting (the chat closed) cancels it.
+    // The one timer. Closing an app dialog moves no geometry, reading, scroll or visibility, so a
+    // covered mark is looked at again shortly; so is a refused or failed write.
     const later = () => {
-      if (disposed) return;
+      if (disposed || done) return;
       clearTimeout(retry);
       retry = setTimeout(attempt, 1_000);
     };
-    // Every write, first or retry, decides here, immediately before it is sent: still mounted,
-    // in view on a visible page, uncovered by the app, and this exact run still unread.
+    // Every write, first or retry, decides here, immediately before it is sent.
     const attempt = () => {
-      if (disposed || !inView || sending || document.visibilityState !== "visible") return;
-      if (obscuredByApp(mark)) return later();
+      if (disposed || done || sending) return;
+      if (mark.isConnected && document.visibilityState === "visible" && obscuredByApp(mark))
+        return later();
+      if (!isReplySeen(mark)) return;
       const register = currentRegister(readings.read());
       const row = register?.rows.find(
         (candidate) => candidate.key === key && candidate.run === turn,
       );
-      if (
-        !register ||
-        !row ||
-        row.group === "working" ||
-        row.group === "waits" ||
-        !isUnseen(register, row)
-      )
-        return;
+      if (!register || !row || row.group === "working" || row.group === "waits") return;
+      if (!isUnseen(register, row)) return void (done = true);
       sending = true;
       void putSeen(register, row)
         .then(
           (result) => {
-            if (result.kind === "refused") later();
+            // Committed, or already read by another window: this mounted run is acknowledged.
+            if (result.kind !== "refused" || result.reason === "stale-revision") {
+              done = true;
+              clearTimeout(retry);
+            } else later();
           },
           (error) => {
             if (disposed) return;
@@ -137,21 +159,22 @@ export function useAcknowledgeShown(thread: string | undefined, turn: string | u
         )
         .finally(() => (sending = false));
     };
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        inView = entry?.isIntersecting === true && entry.intersectionRatio >= 1;
-        attempt();
-      },
-      { threshold: 1 },
-    );
-    observer.observe(mark);
+    const observer =
+      typeof IntersectionObserver === "undefined"
+        ? undefined
+        : new IntersectionObserver(attempt, { threshold: 1 });
+    observer?.observe(mark);
     const stop = readings.subscribe(attempt);
+    const scroll = { capture: true, passive: true } as const;
+    document.addEventListener("scroll", attempt, scroll);
     document.addEventListener("visibilitychange", attempt);
+    attempt();
     return () => {
       disposed = true;
       clearTimeout(retry);
-      observer.disconnect();
+      observer?.disconnect();
       stop();
+      document.removeEventListener("scroll", attempt, scroll);
       document.removeEventListener("visibilitychange", attempt);
     };
   }, [mark, thread, turn]);
