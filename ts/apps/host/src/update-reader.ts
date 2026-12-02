@@ -102,6 +102,7 @@ const receiptSchema = z.object({
     .optional(),
 });
 type Receipt = z.infer<typeof receiptSchema>;
+type ReceiptLeg = Receipt["legs"][number];
 const planSchema: z.ZodType<UpdatePlan> = z.object({
   installedRoot: z.string(),
   available: z.boolean(),
@@ -877,11 +878,53 @@ function mergeReceipt(
   return { ...record, receipt, receiptObservedAtUtc: at, receiptError };
 }
 
-const legVerdict = (status: string | undefined): UpdateVerdict => {
-  if (status === "ok") return "succeeded";
-  if (status === "failed" || status === "refused") return "failed";
-  return status === undefined ? "not-attempted" : "not-confirmed";
+const verdicts = {
+  admission: { refused: "failed" },
+  download: { ok: "succeeded", failed: "failed" },
+  stop: { ok: "succeeded", failed: "failed" },
+  failure: { failed: "failed" },
+  handoff: { ok: "succeeded" },
+  install: { started: "not-confirmed", ok: "succeeded", failed: "failed", refused: "failed" },
+  relaunch: { waiting: "not-confirmed", ok: "succeeded", failed: "failed" },
+  reopen: { ok: "succeeded", failed: "failed" },
+  successor: { ok: "succeeded", failed: "failed", unproven: "not-confirmed" },
+  done: { ok: "succeeded", warning: "not-confirmed" },
+} as const satisfies {
+  [Entry in ReceiptLeg as Entry["name"] extends `${infer Stage}:${string}`
+    ? Stage
+    : Entry["name"]]: Record<Entry["status"], Exclude<UpdateVerdict, "not-attempted">>;
 };
+
+function isStopLeg(entry: ReceiptLeg): entry is Extract<ReceiptLeg, { name: `stop:${number}` }> {
+  return entry.name.startsWith("stop:");
+}
+
+function recordedVerdict(entry: ReceiptLeg) {
+  // Keep each lookup coupled to the schema for that leg.
+  switch (entry.name) {
+    case "admission":
+      return verdicts.admission[entry.status];
+    case "download":
+      return verdicts.download[entry.status];
+    case "failure":
+      return verdicts.failure[entry.status];
+    case "handoff":
+      return verdicts.handoff[entry.status];
+    case "install":
+      return verdicts.install[entry.status];
+    case "relaunch":
+      return verdicts.relaunch[entry.status];
+    case "successor":
+      return verdicts.successor[entry.status];
+    case "done":
+      return verdicts.done[entry.status];
+    default:
+      return isStopLeg(entry) ? verdicts.stop[entry.status] : verdicts.reopen[entry.status];
+  }
+}
+
+const legVerdict = (entry: ReceiptLeg | undefined): UpdateVerdict =>
+  entry ? recordedVerdict(entry) : "not-attempted";
 
 function settledState(record: Admission) {
   const { status } = interpretUpdate(record);
@@ -904,6 +947,8 @@ function interpretUpdate(record: Admission): UpdateOutcome {
         };
   if (record.launchFailure) return finish("failed", record.launchFailure);
   if (!receipt) return { status: "pending", evidence: null };
+  if (receipt.legs.some(({ name }) => name === "failure"))
+    return finish("failed", "Pe.Tools could not prepare the update.");
   const install = receipt.legs.findLast(
     (entry): entry is Extract<z.infer<typeof leg>, { name: "install" }> => entry.name === "install",
   );
@@ -949,15 +994,16 @@ function interpretUpdate(record: Admission): UpdateOutcome {
 function evidence(record: Admission): UpdateEvidence {
   const receipt = record.receipt;
   const legs = receipt?.legs ?? [];
-  const status = (name: string) => legs.findLast((leg) => leg.name === name)?.status;
-  const install = status("install");
+  const last = (name: ReceiptLeg["name"]) => legs.findLast((entry) => entry.name === name);
+  const status = (name: ReceiptLeg["name"]) => last(name)?.status;
+  const install = last("install");
   const sources = [
     ...new Set([
       ...(receipt?.reopen ?? []),
       ...legs.filter(({ name }) => name.startsWith("reopen:")).map(({ name }) => name.slice(7)),
     ]),
   ];
-  const reopenVerdicts = sources.map((source) => legVerdict(status(`reopen:${source}`)));
+  const reopenVerdicts = sources.map((source) => legVerdict(last(`reopen:${source}`)));
   // A missing stop leg does not say whether Revit exited independently.
   const closure = record.revits.map(({ pid, label }) => ({
     session: label,
@@ -977,7 +1023,7 @@ function evidence(record: Admission): UpdateEvidence {
     );
   let reason =
     record.launchFailure ??
-    (install === "refused" ? "The installer declined to start the update." : null);
+    (install?.status === "refused" ? "The installer declined to start the update." : null);
   if (!reason && !install) {
     if (receipt?.state === "refused") reason = "The installer declined to start the update.";
     else if (status("download") === "failed")
@@ -990,8 +1036,8 @@ function evidence(record: Admission): UpdateEvidence {
   }
   const context = { closure, reason };
   if (
-    install === "refused" ||
-    (install === "failed" && legs.findLast(({ name }) => name === "install")?.exitCode === null) ||
+    install?.status === "refused" ||
+    (install?.status === "failed" && install.exitCode === null) ||
     (!legs.some(({ name }) => name === "handoff") && !install)
   )
     return { ...context, kind: receipt?.state === "ok" ? "up-to-date" : "not-attempted" };
@@ -1001,21 +1047,19 @@ function evidence(record: Admission): UpdateEvidence {
     successor?.status === "failed" && /^pid \d+ /.test(successor.detail ?? "")
       ? "not-ready"
       : successor
-        ? legVerdict(successor.status)
+        ? recordedVerdict(successor)
         : status("done")
           ? "not-attempted"
           : "not-confirmed";
   return {
     ...context,
     kind: "attempted",
-    installation: install
-      ? (legVerdict(install) as Exclude<UpdateVerdict, "not-attempted">)
-      : "not-confirmed",
+    installation: install ? recordedVerdict(install) : "not-confirmed",
     revitStart: relaunch.some(({ status }) => status === "failed")
       ? "failed"
       : !relaunch.length && (receipt?.restartYears.length || sources.length)
         ? "not-confirmed"
-        : legVerdict(relaunch.at(-1)?.status),
+        : legVerdict(relaunch.at(-1)),
     reopening: documents.length
       ? { verdict: "failed", documents: [...new Set(documents)] }
       : {

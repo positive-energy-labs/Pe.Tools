@@ -1037,6 +1037,63 @@ test.each(["failed", "refused"] as const)(
   },
 );
 
+test("the restarted host settles a preparation failure recorded before the terminal reply", async () => {
+  const f = await fixture();
+  const disconnected: UpdateRunner = async () => {
+    throw Error("Updater exited before its terminal reply");
+  };
+  try {
+    const initial = await f.make(disconnected).apply(plan.planId);
+    expect(initial.lifecycle.state).toBe("preparing");
+    const running = receipt(initial.requestId!);
+    f.confirm({
+      ...running,
+      stub: null,
+      legs: [{ ...running.legs[0]!, name: "failure", status: "failed" }],
+    });
+    const reader = f.make();
+    const restarted = await reader.refresh(false);
+    const reason = "Pe.Tools could not prepare the update.";
+    expect(restarted.lifecycle).toMatchObject({
+      state: "result",
+      outcome: { status: "failed", evidence: { reason } },
+    });
+    expect(restarted.showUpdateResult).toBe(true);
+    const web = HttpRouter.toWebHandler(
+      updateRoutes.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(UpdateReader, reader),
+            Layer.succeed(HostLifecycle, await hostLifecycle()),
+          ),
+        ),
+      ),
+      { disableLogger: true },
+    );
+    try {
+      const reply = await web.handler(
+        new Request("http://host/host/update", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ planId: plan.planId }),
+        }),
+        Context.empty() as never,
+      );
+      expect(reply.status).toBe(409);
+      expect(await reply.json()).toMatchObject({
+        accepted: false,
+        status: "failed",
+        requestId: initial.requestId,
+        error: reason,
+      });
+    } finally {
+      await web.dispose();
+    }
+  } finally {
+    await f.close();
+  }
+});
+
 test("a disconnected admission stays pending across restart and blocks a second plan's apply", async () => {
   const f = await fixture();
   try {
